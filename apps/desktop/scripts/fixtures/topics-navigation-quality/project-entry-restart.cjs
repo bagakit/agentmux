@@ -12,7 +12,23 @@ module.exports = async ({ phase, result, win, evidence, read, click, until }) =>
   assert.equal(result.spatial.graph.bindings.filter(b=>b.spaceId===entry[0].spaceId).length,8)
   result.projectEntry = entry
   if (phase === 'restore') {
-    await click('[aria-label="Actions for project Product research"]')
+    const actions = '[aria-label="Actions for project Product research"]'
+    const point = await read(`(() => {
+      const r = document.querySelector('${selector}').getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })()`)
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await until('original project hover', `document.querySelector('${selector}').matches(':hover')`)
+    result.projectActions = await read(`(() => {
+      const button = document.querySelector('${actions}')
+      const rect = button.getBoundingClientRect()
+      return {
+        visible: button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+        hittable: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+      }
+    })()`)
+    assert.deepEqual(result.projectActions, { visible: true, hittable: true }, 'Project hover exposes its actions to the pointer')
+    await click(actions)
     await until('original project actions', '[...document.querySelectorAll(\'[role="menuitem"]\')].some(node=>node.textContent.includes("Rename project"))')
     await new Promise(resolve => setTimeout(resolve, 300))
     await fs.writeFile(path.join(evidence,'topics-restart-entry-menu.png'),(await win.webContents.capturePage()).toPNG())

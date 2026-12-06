@@ -106,7 +106,11 @@ function button(label: string) {
   const found = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === label || node.textContent === label)
   expect(found, label).toBeDefined(); return found!
 }
-function categoryRow() { return button(category.title + ' overview') }
+function categoryRow() {
+  const row = button(category.title + ' overview · 1 Topic')
+  expect(row.dataset.projectEntrySpace).toBe(category.spaceId)
+  return row
+}
 function topicRow() {
   const rows = [...container.querySelectorAll<HTMLElement>('.workspace-topic-item')]
   expect(rows).toHaveLength(1); return rows[0]!
