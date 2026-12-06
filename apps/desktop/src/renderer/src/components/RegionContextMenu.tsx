@@ -2,7 +2,8 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
 import { useSessionRestart } from './SessionRestart'
-import { agentRegionExecution, useAppStore } from '../store'
+import { agentRegionExecution } from '../store'
+import { useAppStoreWhen } from '../lib/use-observed-app-store'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { formatRegionAddress, formatSessionAddress } from '../lib/agent-address'
@@ -312,12 +313,13 @@ export function RegionContextMenu({
   }
   const restart = useSessionRestart(active)
   const origin = useRef<HTMLElement | null>(null)
-  const target = useAppStore(state => {
-    if ((!contextOpen && !moreOpen) || !agentSessionId) return undefined
-    const execution = agentRegionExecution({ tabId, regionId, agentSessionId })
+  const menuAgent = contextOpen || moreOpen ? agentSessionId : undefined
+  const target = useAppStoreWhen(Boolean(menuAgent), state => {
+    if (!menuAgent) return undefined
+    const execution = agentRegionExecution({ tabId, regionId, agentSessionId: menuAgent })
     if (!execution) return undefined
-    const matches = (agentSessionPresentationIndex(state.sessions).get(agentSessionId) ?? []).filter(session =>
-      session.control.agentSessionId === agentSessionId && session.hostId === execution.hostId && session.control.hostId === execution.hostId)
+    const matches = (agentSessionPresentationIndex(state.sessions).get(menuAgent) ?? []).filter(session =>
+      session.control.agentSessionId === menuAgent && session.hostId === execution.hostId && session.control.hostId === execution.hostId)
     return matches.length === 1 ? matches[0] : undefined
   })
   const name = target?.label ?? agentSessionId

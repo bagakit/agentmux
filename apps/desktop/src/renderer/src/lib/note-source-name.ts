@@ -4,7 +4,8 @@ import type { NoteSource } from './note-knowledge'
 import { parseNoteFile } from './note-knowledge'
 import { useNotebookLibrary, sameNoteResource } from './notebook-library'
 import { documentKey } from './workbench-tabs'
-import { useAppStore, type AppState } from '../store'
+import type { AppState } from '../store'
+import { useWorkfaceField } from './use-observed-app-store'
 import type { FileDocument, WorkspaceRecord } from '../../../shared/contracts'
 
 /** Prefer the already parsed original source; the exact catalog is only a display fallback. */
@@ -20,13 +21,14 @@ function noteSourceTitle(catalog: ReturnType<typeof useNotebookLibrary.getState>
 
 export function useNoteSourceTitle(enabled = true) {
   const catalog = useNotebookLibrary(state => enabled ? state.state : null)
-  const workspaces = useAppStore(state => enabled ? state.config?.workspaces : undefined)
+  const workspaces = useWorkfaceField('config', config => enabled ? config?.workspaces : undefined, enabled)
   return useMemo(() => noteSourceTitle(catalog, workspaces), [catalog, workspaces])
 }
 
 /** Reuse the immutable document parser shared with the Note reader. No discovery or IO. */
 export function useNoteFileName(workspaceId: string | undefined, path: string | undefined): string | undefined {
-  const document = useAppStore(state => workspaceId && path && isNoteMarkdownPath(path) ? state.documents[documentKey(workspaceId, path)] : undefined)
+  const key = workspaceId && path && isNoteMarkdownPath(path) ? documentKey(workspaceId, path) : undefined
+  const document = useWorkfaceField('documents', documents => key ? documents[key] : undefined, Boolean(key))
   const name = useNoteSourceTitle(Boolean(document))
   return noteFileName(document, workspaceId, path, name)
 }

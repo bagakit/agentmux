@@ -452,6 +452,9 @@ export function originalSourceLauncherExecution(state: OriginalSpaceSelectionSta
 }
 
 const sourceSessionPrefix = 'original-source-member:'
+export function isOriginalSourceSession(id: string | null): id is `${typeof sourceSessionPrefix}${string}` {
+  return id?.startsWith(sourceSessionPrefix) ?? false
+}
 /** Canonical draft/queue owner: execution identity, never a movable Space/Tab/Region presentation address. */
 export function originalSourceInputOwnerKey(runtimeId: string, agentSessionId: string): string {
   return JSON.stringify([runtimeId, agentSessionId])
@@ -481,7 +484,7 @@ const sourceMemberCache = new WeakMap<OriginalSourceSnapshot, {
   members: Map<string, OrdinarySpaceMember>
 }>()
 export function originalSourceMember(state: OriginalSpaceSelectionState, reference: OrdinaryMemberReference, graph?: AgentMuxSpatialGraph | null): OrdinarySpaceMember | undefined {
-  if (!reference.sessionId?.startsWith(sourceSessionPrefix)) return undefined
+  if (!isOriginalSourceSession(reference.sessionId)) return undefined
   const tab = state.tabs?.[reference.tabId], surface = tab?.regions[reference.regionId]
   if (!tab || surface?.kind !== 'agent' || surface.sessionId !== reference.sessionId) return unconfirmedSourceMember
   const source = originalSourceProjectionAt(tab, tab.workspaceId, reference.tabId, reference.regionId)

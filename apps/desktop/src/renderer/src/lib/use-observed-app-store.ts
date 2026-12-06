@@ -18,7 +18,7 @@ import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 
 type MeasuredConsumerKind = 'composer' | 'sessionPane'
 type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' |
-  'noticeReceipts' | 'terminal' | 'lifecycle' | 'timeTrack' | 'speaker' | 'timelineObservation' | 'takeover'
+  'spaceMember' | 'sourceMember' | 'noticeReceipts' | 'terminal' | 'lifecycle' | 'timeTrack' | 'speaker' | 'timelineObservation' | 'takeover'
 type State = ReturnType<typeof useAppStore.getState>
 // This is the read protocol for the retained Pane/Composer, not a second Store.
 // A new fact read must join its notification owner here; actions are imperative.
@@ -28,6 +28,8 @@ const sharedFacts = {
     'localHome', 'spaceZoneBindings', 'spatialRequests', 'topicCategories', 'projectGroups'],
   reactions: ['config'],
   avatar: [],
+  spaceMember: ['config'],
+  sourceMember: ['tabs', 'mountedSpaceInputs', 'mountedSpaceObservations'],
   workbenchTab: ['layouts', 'config', 'scratchTopicSnapshots'],
   agentOperation: ['agentOperations'],
   lifecycle: ['notificationEvents', 'loading'],
@@ -49,6 +51,8 @@ const sessionFactsByKind = {
   composer: sessionFacts, sessionPane: paneSessionFacts,
   reactions: ['agentSteerQueues'],
   avatar: [],
+  spaceMember: [],
+  sourceMember: [],
   workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines', 'viewModes'],
   agentOperation: [],
   lifecycle: [],
@@ -116,7 +120,7 @@ type Listener = () => void
 // admission. Session, timeline and draft updates use the scoped routes below.
 type WorkfaceField = 'config' | 'agentComposerHistory' | 'agentOperations' | 'continuityControlIntents' | 'demands' |
   'mailboxNotificationIntents' | 'mailboxNotificationFeedback' | 'mailboxNotificationHistory' |
-  'workbenchSpaceSelection' | 'spaceObjectIcons'
+  'workbenchSpaceSelection' | 'spaceObjectIcons' | 'layouts' | 'documents' | 'dirtyDocuments' | 'mountedSpaceInputs' | 'tabs'
 const fieldReaders = new Map<WorkfaceField, Set<Listener>>()
 const composerCaretReaders = new Map<string | undefined, Set<Listener>>()
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener>; goalKey?: string | undefined; zoneId?: string | undefined }>()
@@ -159,6 +163,7 @@ function changedConfiguration(before: State['config'], after: State['config']): 
       before?.appearance.terminalFontSize !== after?.appearance.terminalFontSize,
     composer: workspace || executor || prior?.completion !== next?.completion,
     reactions: prior?.completion.composerShortcuts !== next?.completion.composerShortcuts,
+    spaceMember: prior?.hosts !== next?.hosts,
     workbenchTab: true,
     speaker: true
   }
@@ -389,7 +394,8 @@ function notify(current: State, previous: State): void {
     const kind = group === 'navigation' ? 'sessionPane' : group
     const sharedChanged = sharedFacts[kind].some(key => key === 'scratchTopicSnapshots' ? directoryChanged :
       key === 'config' ? configuration?.[kind] : current[key] !== previous[key])
-    if (!sharedChanged && !(tabsChanged && kind === 'workbenchTab') &&
+    const membershipChanged = (kind === 'spaceMember' || kind === 'sourceMember') && graph !== beforeGraph
+    if (!sharedChanged && !membershipChanged && !(tabsChanged && kind === 'workbenchTab') &&
       !(navigationChanged && group === 'navigation')) continue
     for (const scope of readers) changed.add(scope)
   }

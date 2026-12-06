@@ -4,6 +4,7 @@ import type { AgentExecutionRecoveryReference } from '../../../shared/contracts'
 import type { AgentMuxRpcResult } from '@agentmux/core'
 import { api } from '../lib/api'
 import { adoptAgentRegionObservation, useAppStore } from '../store'
+import { useWorkfaceField } from '../lib/use-observed-app-store'
 import { sourceCoordinatorInputs, sourceCoordinatorInputKey, type SourceCoordinatorInput } from '../lib/source-coordinator-input'
 import { associateCreatedSourceCoordinator, sendOriginalSourceAssociation } from '../lib/source-coordinator-request'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -13,7 +14,7 @@ import { OriginalLaunchNames } from './OriginalLaunchNames'
 /** Private original C/L intentions. Every action retains the original carrier,
  * request and operation; a read never creates or replays a first message. */
 export function SourceCoordinatorRequests({ origin, active, coordinatorControls = true }: { origin: { launcherId: string } | { tabId: string; regionId: string }; active: boolean; coordinatorControls?: boolean }) {
-  const inputs = useAppStore(state => active ? state.mountedSpaceInputs : undefined)
+  const inputs = useWorkfaceField('mountedSpaceInputs', inputs => active ? inputs : undefined, active)
   const read = useMemo(() => {
     if (!active) return { inputs: [], unreadable: [], issue: undefined }
     try { return { ...sourceCoordinatorInputs(inputs, origin), issue: undefined } } catch (cause) { return { inputs: [], unreadable: [], issue: presentError(cause) } }

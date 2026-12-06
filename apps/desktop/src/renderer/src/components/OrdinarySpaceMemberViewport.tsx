@@ -3,6 +3,8 @@ import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { ConversationRevealIntent } from '../lib/mailbox-message-navigation'
 import { ordinaryAgentSpaceMember, useAppStore } from '../store'
+import { isOriginalSourceSession } from '../lib/original-space-navigation'
+import { useObservedAppStore, useAppStoreWhen, useWorkfaceField } from '../lib/use-observed-app-store'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { SpaceMemberWorkface } from './MountedSpaceAgent'
 import { SurfaceState } from './SurfaceState'
@@ -30,16 +32,22 @@ export function OrdinarySpaceMemberViewport(props: MemberViewportProps) {
   return <SpaceSourceReaders><Viewport {...props} /></SpaceSourceReaders>
 }
 function Viewport({ tabId, groupId, regionId, sessionId, visible, active, interactiveResize = false, children }: MemberViewportProps) {
-  const occurrence = useAppStore(() => ordinaryAgentSpaceMember({ tabId, regionId, sessionId }))
+  const sourceProjection = isOriginalSourceSession(sessionId)
+  const scope = useMemo(() => ({ sessionIds: !sourceProjection && sessionId ? [sessionId] : [],
+    navigation: false, liveSessionDisplay: false }), [sessionId, sourceProjection])
+  const occurrence = useObservedAppStore(sourceProjection ? 'sourceMember' : 'spaceMember', visible, scope,
+    () => ordinaryAgentSpaceMember({ tabId, regionId, sessionId }))
+  const foreign = occurrence.kind === 'foreign'
   const refreshSource = useSpaceSourceReader(occurrence.kind === 'foreign' ? occurrence.source : undefined, visible)
-  const sourceGroup = useAppStore(state => {
+  const sourceGroup = useAppStoreWhen(foreign && sourceProjection, state => {
+    if (!foreign || !sourceProjection) return
     const tab = state.tabs[tabId]
     if (state.mainSurface !== 'workbench' || !tab?.source || state.activeWorkspaceId !== tab.workspaceId) return
     return state.layouts[tab.workspaceId]?.groups.find(group => group.id === groupId && group.tabOrder.includes(tabId))?.id
   })
-  const activeRegion = useAppStore(state => state.tabs[tabId]?.layout.activeRegionId === regionId)
+  const activeRegion = useWorkfaceField('tabs', tabs => foreign && tabs[tabId]?.layout.activeRegionId === regionId, foreign)
   const mountKey = occurrence.kind === 'foreign' ? spaceMountKey(occurrence.source.reference) : ''
-  const { current, last, stale, reading, observedRun, relation, sourceError, reveal } = useAppStore(useShallow((state): Partial<MemberViewObservation> => {
+  const { current, last, stale, reading, observedRun, relation, sourceError, reveal } = useAppStoreWhen(foreign, useShallow((state): Partial<MemberViewObservation> => {
     if (occurrence.kind !== 'foreign') return {}
     const observation = state.mountedSpaceSessions[mountKey], source = state.mountedSpaceObservations[mountKey]
     const intent = visible && state.conversationRevealIntent
@@ -51,9 +59,9 @@ function Viewport({ tabId, groupId, regionId, sessionId, visible, active, intera
   const retainedRun = useRef<{ witness: string; runId: string } | undefined>(undefined)
   const retainedCreationRecovery = useRef<{ witness: string; active: boolean } | undefined>(undefined)
   const retainedSessionRecovery = useRef<{ witness: string; active: boolean } | undefined>(undefined)
-  const sourceProjection = sessionId?.startsWith('original-source-member:') ?? false
-  const failedInputs = useAppStore(state => visible && sourceProjection && !observedRun && current?.state.status === 'missing' &&
-    occurrence.kind === 'foreign' && occurrence.creationOperationId ? state.mountedSpaceInputs : undefined)
+  const needsLaunch = visible && sourceProjection && !observedRun && current?.state.status === 'missing' &&
+    foreign && Boolean(occurrence.creationOperationId)
+  const failedInputs = useWorkfaceField('mountedSpaceInputs', inputs => needsLaunch ? inputs : undefined, needsLaunch)
   const launchFailure = useMemo(() => failedInputs && occurrence.kind === 'foreign'
     ? projectedLaunchFailure(failedInputs, occurrence.source, occurrence.presentation) : undefined, [failedInputs, occurrence])
   const confirmedSession = confirmedMountedSessionState(current, last, stale)

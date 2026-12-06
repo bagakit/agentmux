@@ -127,7 +127,7 @@ import { addressableAgentSessionId, copyableAgentSessionIdForTab } from '../lib/
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { fileViewAbsolutePath, fileViewActionLocation, fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
 import { unplacedWorkbenchCloseTarget, useAppStore } from '../store'
-import { useAppStoreWhen } from '../lib/use-observed-app-store'
+import { useAppStoreWhen, useWorkfaceField } from '../lib/use-observed-app-store'
 import type { SessionStopOutcome } from '../lib/session-stop-intent'
 import { useSessionStopElapsed } from '../lib/use-session-stop-elapsed'
 import { useSessionStop } from './SessionStop'
@@ -237,7 +237,7 @@ function SortableWorkbenchTab({
   const renameAgent = useAppStore.getState().renameAgent
   const moveTabToNewGroup = useAppStore.getState().moveTabToNewGroup
   const arrangeTabRegions = useAppStore.getState().arrangeTabRegions
-  const config = useAppStore((state) => state.config)
+  const config = useWorkfaceField('config', config => config)
   const [menuRequested, setBindingMenuOpen] = useState(false)
   const bindingMenuOpen = visible && menuRequested
   if (!visible && menuRequested) setBindingMenuOpen(false)
@@ -262,7 +262,8 @@ function SortableWorkbenchTab({
   const noteName = useTabNoteName(tab)
   const { name: displayName, agent: titleAgent } = workbenchTabDisplayTitle(tab, sessions, agentNames, timelines, sessionNameMetadata, noteName)
   const copyableAgentSessionId = bindingMenuOpen ? copyableAgentSessionIdForTab(tab) : null
-  const fileMenu = useAppStore(useShallow(state => bindingMenuOpen && surface.kind === 'file'
+  const showFileMenu = bindingMenuOpen && surface.kind === 'file'
+  const fileMenu = useAppStoreWhen(showFileMenu, useShallow(state => showFileMenu
     ? { source: fileViewReadSource(state, tab.id, surface), home: state.localHome } : null))
   const location = fileMenu && surface.kind === 'file' ? fileViewActionLocation(surface, fileMenu.source) : undefined
   const fileHost = location && surface.kind === 'file' ? fileViewHost(location, config?.workspaces.find(item => item.id === surface.workspaceId)?.hostId) : undefined
@@ -274,13 +275,14 @@ function SortableWorkbenchTab({
     home: fileHost === 'local' ? fileMenu.home : '',
     copyPathsAsAbsolute: config?.copyPathsAsAbsolute
   } : undefined
-  const placed = useAppStore(state => workbenchDisplayReferenceMatches(state.layouts[workspaceId], { groupId: group.id, tabId: tab.id }))
+  const placed = useWorkfaceField('layouts', layouts => !projection ||
+    workbenchDisplayReferenceMatches(layouts[workspaceId], { groupId: group.id, tabId: tab.id }), Boolean(projection))
   const unplacedGroup = projection?.entity.kind === 'zone' && group.id === workbenchZoneUnplacedGroupId(projection.entity.zoneId)
   const dirtyKey = surface.kind === 'file' ? fileDocumentKey(surface) : null
-  const dirty = useAppStore(state => dirtyKey !== null && Boolean(state.dirtyDocuments[dirtyKey]))
+  const dirty = useWorkfaceField('dirtyDocuments', dirty => dirtyKey !== null && Boolean(dirty[dirtyKey]), dirtyKey !== null)
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: tab.id,
-    disabled: projection?.placementConfirmed === false || Boolean(projection && !placed),
+    disabled: projection?.placementConfirmed === false || !placed,
     data: { kind: 'tab', tabId: tab.id, groupId: group.id } satisfies DragTabData
   })
   const switchTarget = useMemo(() => ({ presentationId: projection?.presentationId ?? (mote?.floating ? 'mote' : 'space'),
@@ -293,7 +295,7 @@ function SortableWorkbenchTab({
   const tabClose = useWorkbenchTabsClose()
   const { closing } = tabClose
   const [bindingPending, setBindingPending] = useState(false)
-  const menuLayouts = useAppStore(state => bindingMenuOpen ? state.layouts : null)
+  const menuLayouts = useWorkfaceField('layouts', layouts => bindingMenuOpen ? layouts : null, bindingMenuOpen)
   const displayTargets = useMemo(() => {
     if (!menuLayouts) return []
     const names = new Map(config?.workspaces.map(workspace => [workspace.id, workspace.name]))
@@ -363,7 +365,7 @@ function SortableWorkbenchTab({
         canCloseOthers={!unplacedGroup && tabIndex >= 0 && group.tabOrder.length > 1}
         canCloseLeft={!unplacedGroup && tabIndex > 0}
         canCloseRight={!unplacedGroup && tabIndex >= 0 && tabIndex < group.tabOrder.length - 1}
-        canMoveToNewGroup={(!projection || placed) && group.tabOrder.length > 1}
+        canMoveToNewGroup={placed && group.tabOrder.length > 1}
         tabId={tab.id}
         onOpenWindow={() => void openWorkbenchWindow({ kind: 'tab', displayWorkspaceId: workspaceId, groupId: group.id, tabId: tab.id })}
         copyableAgentSessionId={copyableAgentSessionId}
