@@ -149,3 +149,34 @@ it('uses caller-ranked options only for a non-empty search and keeps their origi
   await act(async () => rows()[0]!.click())
   expect(changed).toHaveBeenCalledExactlyOnceWith('c')
 })
+
+it('confirms only a sole enabled search match on explicit opt-in and plain Enter', async () => {
+  const changed = vi.fn()
+  const render = (confirm: boolean) => root.render(<SelectionField label="Find a page" value={null} options={choices}
+    searchable confirmSoleMatch={confirm} onValueChange={changed} />)
+  await act(async () => render(false))
+  await key(container.querySelector('button')!, 'ArrowDown')
+  const input = document.querySelector<HTMLInputElement>('.selection-field__menu input')!
+  const search = async (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await search('alpha')
+  await key(input, 'Enter')
+  expect(changed).not.toHaveBeenCalled()
+  await act(async () => render(true))
+  for (const text of ['a', 'disabled', 'missing', '']) {
+    await search(text)
+    await key(input, 'Enter')
+    expect(changed).not.toHaveBeenCalled()
+  }
+  await search('char')
+  for (const modifier of [{ isComposing: true }, { shiftKey: true }, { metaKey: true }]) {
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...modifier })) })
+    expect(changed).not.toHaveBeenCalled()
+  }
+  await key(input, 'Enter')
+  expect(changed).toHaveBeenCalledExactlyOnceWith('c')
+  expect(document.querySelector('.selection-field__menu')).toBeNull()
+  expect(document.activeElement).toBe(container.querySelector('button'))
+})
