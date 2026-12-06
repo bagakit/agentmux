@@ -196,6 +196,8 @@
     "creation-path-restart": "packages/core/test/agent-creation-path.test.ts",
     "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts",
     "project-topic-commit": "packages/core/test/project-topic.test.ts",
+    "project-model": "packages/core/test/project-model.test.ts",
+    "project-catalog": "packages/core/test/project-catalog-rpc.test.ts",
     "project-markdown-sections": "packages/core/test/project-section.test.ts",
     "project-link-commit": "apps/host/test/project-continuity.test.ts",
     "raw-input-recovery-cost": "packages/core/test/session-resumed-interruption.test.ts",
@@ -353,6 +355,8 @@
       "creation-path-restart",
       "original-takeover-endpoints",
       "project-topic-commit",
+      "project-model",
+      "project-catalog",
       "project-link-commit"
     ],
     "memory": [
@@ -377,5 +381,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "7d00993449b95be09840e9c7c529920283969924550e534f7376cec58c0c4836"
+  "revision": "5b82221df254ae85d50834969777233d9a6e7b4723fedeb67e73133bb22580b6"
 }

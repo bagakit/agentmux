@@ -724,6 +724,9 @@
     "project-template-receipt": "apps/desktop/test/knowledge-template.test.tsx",
     "project-topic-selection": "apps/desktop/test/project-topic.test.tsx",
     "project-knowledge-navigation": "apps/desktop/test/project-knowledge.test.tsx",
+    "project-topic-navigation": "apps/desktop/test/project-topic-navigation.test.tsx",
+    "project-knowledge-access": "apps/desktop/test/project-knowledge-access.test.tsx",
+    "project-managed-links": "apps/desktop/test/project-managed-links.test.tsx",
     "project-topic-restart": "apps/desktop/scripts/verify-project-topic-restart.mjs",
     "settings-domains": "apps/desktop/scripts/verify-settings-domains.mjs",
     "project-topic-entry": "apps/desktop/test/project-entry.test.tsx",
@@ -1215,6 +1218,9 @@
       "project-template-receipt",
       "project-topic-selection",
       "project-knowledge-navigation",
+      "project-topic-navigation",
+      "project-knowledge-access",
+      "project-managed-links",
       "project-topic-restart",
       "settings-domains",
       "project-topic-entry",
@@ -1301,5 +1307,5 @@
       "toolkit-status-metrics"
     ]
   },
-  "revision": "294deb24a5064c7a11b5646d5e5674120eb62a4c3885b17edf1dd78d70807649"
+  "revision": "126c85e7b1ac5792dcdd613f53d03c8dd59a38f846f0d675e87e453c361d95fe"
 }
