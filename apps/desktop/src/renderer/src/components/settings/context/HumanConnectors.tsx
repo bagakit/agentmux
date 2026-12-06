@@ -91,17 +91,24 @@ export function SourceAccount({ source }: { source: Account }) {
 export function AccountPicker({ initialAdapter, initialAccountId, initialFile, ...props }: AccountEvents & {
   active: boolean; initialAdapter?: string | undefined; initialAccountId?: string | undefined; initialFile?: true | undefined
 }) {
-  const [selected, select] = useState<Selection | undefined>(() => {
+  function initialSelection(): Selection | undefined {
     const adapter = humanAdapter(initialAdapter ?? '')
     if (adapter && initialFile && initialAccountId) return { adapter, file: true, expectedFileAccount: initialAccountId }
     if (adapter) return { adapter, ...(initialAccountId && { accountId: initialAccountId }) }
-  })
+  }
+  const [selected, select] = useState(initialSelection)
   const target = initialAdapter && JSON.stringify([initialAdapter,initialAccountId,initialFile])
   const [lastTarget, acknowledge] = useState(target)
   useLayoutEffect(() => { if (!props.active) acknowledge(undefined) }, [props.active])
   const different = initialAdapter !== selected?.adapter.id ||
     initialAccountId && (!!initialFile !== !!selected?.file || initialAccountId !== (props.initialAccount ?? selected?.accountId ?? selected?.expectedFileAccount))
   const requested = target !== lastTarget && different ? humanAdapter(initialAdapter ?? '') : undefined
+  // The directory can stay mounted while the person verifies a file or profile elsewhere.
+  // Never replace an open editor or treat a navigation request as verification.
+  if (props.active && requested && initialAccountId && !selected && !props.initialAccount) {
+    acknowledge(target)
+    select(initialSelection())
+  }
   const changeAccount = () => { props.onReset(); acknowledge(target); select(undefined) }
   return selected ? <div className="context-account-picker">
     {!props.initialAccount && <div><Button onClick={changeAccount}>Change account</Button></div>}

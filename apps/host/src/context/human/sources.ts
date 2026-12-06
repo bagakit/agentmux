@@ -62,7 +62,7 @@ export class PersonalSources {
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
-  configure(input: UserContextParamsMap['context.source']): HumanSource & { existing?: true } {
+  configure(input: UserContextParamsMap['context.source'], validateWrite?: () => void): HumanSource & { existing?: true } {
     const { source, enabled, retention, cancelRange } = input
     const key = sourceKey(source)
     return this.transaction(db => {
@@ -70,6 +70,9 @@ export class PersonalSources {
         const original = this.find(source)
         if (original) return { ...original, existing: true }
       }
+      // A duplicate add only reads the original. Check collection capability
+      // for an actual change, in the same transaction and before any writes.
+      validateWrite?.()
       if (input.expectedRevision || input.expectedPolicy) this.row(source, input)
       if (cancelRange) {
         const cancelled = db.prepare(`UPDATE personal_sources SET replay_cursor=NULL,range_start=NULL,range_end=NULL,

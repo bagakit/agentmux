@@ -83,8 +83,9 @@ export class ContextMux implements UserContextPort {
       case 'context.sources': return this.store.sources.list((input as UserContextParamsMap['context.sources']).after)
       case 'context.source': {
         const settings = input as UserContextParamsMap['context.source']
-        if (settings.enabled) this.adapters.channel(settings.source.adapterId, settings.continuous)
-        const saved=this.store.sources.configure(settings)
+        const saved = this.store.sources.configure(settings, () => {
+          if (settings.enabled) this.adapters.channel(settings.source.adapterId, settings.continuous)
+        })
         if (!saved.existing && saved.continuous) this.checks.wake()
         return saved
       }

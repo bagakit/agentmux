@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { NativeSelect, SearchInput, TextInput } from '@agentmux/client-ui/input'
@@ -43,6 +43,16 @@ function ConversationLabel({ item, compact }: { item: Conversation; compact?: bo
     </span>
   </>
 }
+
+const ConversationOption = memo(function ConversationOption({ item, id, selected, activeRow, choose }: {
+  item: Conversation; id: string; selected: boolean; activeRow: Ref<HTMLDivElement> | undefined; choose(item: Conversation): void
+}) {
+  return <div role="option" id={id} aria-label={item.name ? item.name + ' · ' + item.channelId : item.channelId}
+    aria-selected={selected} ref={activeRow} className="conversation-choice" data-active={!!activeRow} onClick={() => choose(item)}>
+    <ConversationLabel item={item} compact />
+    {selected && <SemanticIcon name="control.checkbox-checked" size={16} aria-hidden="true" />}
+  </div>
+})
 
 function ConversationList({ account, selected, choose, close }: {
   account: Account; selected: string; choose(item: Conversation): void; close(): void
@@ -90,13 +100,8 @@ function ConversationList({ account, selected, choose, close }: {
         }
       }} />
     <div className="conversation-list__results" id={listId} role="listbox" aria-label="Conversations">
-      {results.map((item, i) => <div key={item.channelId} role="option" id={listId + '-' + i}
-        aria-label={item.name ? item.name + ' · ' + item.channelId : item.channelId}
-        aria-selected={item.channelId === selected} ref={i === index ? row : undefined}
-        className="conversation-choice" data-active={i === index} onClick={() => choose(item)}>
-        <ConversationLabel item={item} compact />
-        {item.channelId === selected && <SemanticIcon name="control.checkbox-checked" size={16} aria-hidden="true" />}
-      </div>)}
+      {results.map((item, i) => <ConversationOption key={item.channelId} item={item} id={listId + '-' + i}
+        selected={item.channelId === selected} activeRow={i === index ? row : undefined} choose={choose} />)}
     </div>
     {mismatch ? <p role="alert">Account changed. Check the account again.</p> :
       error ? <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Retry</Button></div> :

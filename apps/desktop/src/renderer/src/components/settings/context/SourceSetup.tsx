@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import { NativeSelect } from '@agentmux/client-ui/input'
@@ -15,8 +15,23 @@ export type Policy = Pick<HumanSource, 'enabled' | 'retention' | 'continuous'>
 const defaultPolicy: Policy = { enabled: true, continuous: false, retention: 'metadata' }
 export const retentionTitles = { metadata: 'Details only', full: 'Full message' }
 
+const PolicyCatalog = createContext<(ReturnType<typeof useHumanConnectors> & { observe(): () => void }) | null>(null)
+
+/** All open policy editors on this page share one capability read and retry. */
+export function SourcePolicies({ children }: { children: ReactNode }) {
+  const readers = useRef(0)
+  const [active, setActive] = useState(false)
+  const catalog = useHumanConnectors(active)
+  const observe = useCallback(() => {
+    if (++readers.current === 1) setActive(true)
+    return () => { if (--readers.current === 0) setActive(false) }
+  }, [])
+  return <PolicyCatalog.Provider value={{ ...catalog, observe }}>{children}</PolicyCatalog.Provider>
+}
+
 export function PolicyFields({ adapterId, value, onChange }: { adapterId: string; value: Policy; onChange(value: Policy): void }) {
-  const { connectors, error, reload } = useHumanConnectors(true)
+  const { connectors, error, reload, observe } = useContext(PolicyCatalog)!
+  useEffect(observe, [observe])
   const connector = connectors?.find(item => item.adapterId === adapterId)
   const manual = connector?.capabilities.includes('on-demand')
   const timing = useId()
@@ -49,12 +64,14 @@ export function PolicyFields({ adapterId, value, onChange }: { adapterId: string
 
 export function AddSource({ active, initialAdapter, initialAccountId, initialFile, onSaved, cancel }: {
   active: boolean; initialAdapter: string | undefined; initialAccountId: string | undefined; initialFile: true | undefined
-  onSaved(value: HumanSource & { existing?: true }, name?: string): void; cancel(): void
+  onSaved(value?: HumanSource & { existing?: true }, name?: string): void; cancel(): void
 }) {
   const [account, setAccount] = useState<Omit<ContextSource, 'channelId'>>()
   const [chat, setChat] = useState<ConversationChoice>()
   const [policy, setPolicy] = useState(defaultPolicy)
   const action = useSettingsSave()
+  const visit = useRef(0)
+  useLayoutEffect(() => { if (!active) visit.current++ }, [active])
   function resetAccount() {
     setAccount(undefined)
     setChat(undefined)
@@ -77,8 +94,10 @@ export function AddSource({ active, initialAdapter, initialAccountId, initialFil
       {canSave && <span>Existing sources keep their settings and progress.</span>}
       <Button onClick={cancel}>Cancel</Button>
       {canSave && <Button variant="primary" onClick={() => void action.run(async () => {
+        const submitted = visit.current
         const saved = await api.userContext.call('context.source', { source: { ...account, channelId }, createOnly: true, ...policy })
-        onSaved(saved, typeof chat === 'object' ? chat.name : undefined)
+        if (visit.current === submitted) onSaved(saved, typeof chat === 'object' ? chat.name : undefined)
+        else onSaved() // A late success refreshes the list without pinning an obsolete revision.
       })}>{action.saving ? 'Saving…' : 'Save source'}</Button>}
     </div>
     {action.error && <p role="alert">{action.error}</p>}

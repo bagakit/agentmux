@@ -11,7 +11,7 @@ import { SourceAccount } from './HumanConnectors'
 import { humanConnectorPage } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
-import { AddSource, PolicyFields, retentionTitles, type Policy } from './SourceSetup'
+import { AddSource, PolicyFields, SourcePolicies, retentionTitles, type Policy } from './SourceSetup'
 
 function sourceKey({ source }: HumanSource) {
   return JSON.stringify([source.adapterId, source.accountId, source.channelId])
@@ -134,9 +134,14 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   const [after, move] = useState<ContextSource>()
   const [adding, add] = useState(false)
   const [saved, setSaved] = useState<Saved>()
-  // The save receipt can pin an off-page row only for this visit. Reopening reads the current revision.
-  useLayoutEffect(() => { if (!active) setSaved(undefined) }, [active])
   const { page, error, reload } = useContextRead(active, 'context.sources', after ? { after } : {})
+  // Retire both the pinned receipt and the old list before reactivating row readers.
+  useLayoutEffect(() => {
+    if (!active) {
+      setSaved(undefined)
+      reload()
+    }
+  }, [active])
   const [retained, setRetained] = useState(new Map<string, HumanSource>())
   const retain = useCallback((item: HumanSource, keep: boolean) => {
     const key = sourceKey(item)
@@ -157,10 +162,10 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     setSaved(undefined)
     move(cursor)
   }
-  return <div className="settings-pane-stack context-settings">
+  return <SourcePolicies><div className="settings-pane-stack context-settings">
     {adding ? <AddSource active={active} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId}
       initialFile={navigationRequest?.humanAccountFile} cancel={() => add(false)}
-      onSaved={(value, name) => { setSaved(name ? { ...value, name } : value); add(false); reload() }} /> : <ContextScene scene="sources" />}
+      onSaved={(value, name) => { setSaved(value && name ? { ...value, name } : value); add(false); reload() }} /> : <ContextScene scene="sources" />}
     <section hidden={adding}>
       <div className="context-line">
         <h3>Personal sources</h3>
@@ -185,5 +190,5 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
       </div>
     </section>
-  </div>
+  </div></SourcePolicies>
 }
