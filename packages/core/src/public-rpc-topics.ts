@@ -10,6 +10,13 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { parseFileReadParams, type FileReadParams, type FileReadResource } from './public-rpc-files.js'
+import type {
+  ArchiveProjectTopic,
+  DeleteProjectTopic,
+  ProjectTopicMutationReceipt,
+  RenameProjectTopic,
+  TransferProjectTopic
+} from './project-topic.js'
 
 /** Host content identities; category membership and conversations remain Core spatial facts. */
 export type TopicCategory = {
@@ -86,6 +93,10 @@ export type TopicSearchObservation = { record: TopicSearchRecord; history: 'save
 export type TopicSearchHistory = { records: TopicSearchRecord[]; hasMore: boolean;
   retention: { maxRecords: number; maxBytes: number; prunedRecords: number }; unavailable: TopicUnavailable[] }
 export type TopicParameterMap = {
+  'space.project-topic.rename': RenameProjectTopic
+  'space.project-topic.archive': ArchiveProjectTopic
+  'space.project-topic.transfer': TransferProjectTopic
+  'space.project-topic.delete': DeleteProjectTopic
   'topic.project.links': ProjectLinksQuery
   'topic.project.link': ProjectLinkChange
   'topic.knowledge.project': ProjectKnowledgeQuery
@@ -109,6 +120,10 @@ export type TopicParameterMap = {
   'topic.knowledge.write': TopicKnowledgeWrite
 }
 export type TopicResultMap = {
+  'space.project-topic.rename': ProjectTopicMutationReceipt
+  'space.project-topic.archive': ProjectTopicMutationReceipt
+  'space.project-topic.transfer': ProjectTopicMutationReceipt
+  'space.project-topic.delete': ProjectTopicMutationReceipt
   'topic.project.links': ProjectLinks
   'topic.project.link': ProjectLinkReceipt
   'topic.knowledge.project': ProjectKnowledgeListing
@@ -138,6 +153,10 @@ export interface AgentMuxRpcTopicsOwner {
   call<M extends TopicMethod>(method: M, params: TopicParams<M>, context?: AgentMuxRpcCallContext): Promise<TopicResult<M>>
 }
 export const AGENTMUX_RPC_TOPIC_METHODS = {
+  'space.project-topic.rename': 'long',
+  'space.project-topic.archive': 'long',
+  'space.project-topic.transfer': 'long',
+  'space.project-topic.delete': 'long',
   'topic.project.links': 'short',
   'topic.project.link': 'long',
   'topic.knowledge.project': 'long',
@@ -294,6 +313,10 @@ export function parseTopicKnowledgeResource(value: unknown, code = 'INVALID_CONT
   return resource as TopicKnowledgeResource
 }
 const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
+  'space.project-topic.rename': ['spaceId','topicId','title','expectedRevision'],
+  'space.project-topic.archive': ['spaceId','topicId','archived','confirmation','expectedRevision'],
+  'space.project-topic.transfer': ['spaceId','topicId','targetSpaceId','confirmation','expectedRevision'],
+  'space.project-topic.delete': ['spaceId','topicId','confirmation','expectedRevision'],
   'topic.project.links': [],
   'topic.project.link': [],
   'topic.knowledge.project': [],
@@ -309,6 +332,23 @@ const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.knowledge.read': ['topicId','entryId','expectedResource'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource']
 }
 export function parseTopicParams<M extends TopicMethod>(method: M, value: unknown): TopicParams<M> {
+  if (method === 'space.project-topic.rename' || method === 'space.project-topic.archive' ||
+      method === 'space.project-topic.transfer' || method === 'space.project-topic.delete') {
+    const p = rpcRecord(value, PARAM_FIELDS[method]), code = 'INVALID_CONTROL_REQUEST'
+    string(p.spaceId, code); if (!isObjectId(p.topicId)) invalid('An exact project Topic identity is required.', code)
+    count(p.expectedRevision, code)
+    if (method === 'space.project-topic.rename') title(p.title, code)
+    if (method === 'space.project-topic.archive') {
+      if (typeof p.archived !== 'boolean' || p.confirmation !== 'archive') invalid('Archiving a Project Topic requires explicit confirmation.', code)
+    }
+    if (method === 'space.project-topic.transfer') {
+      string(p.targetSpaceId, code)
+      if (p.confirmation !== 'transfer') invalid('Transferring a Project Topic requires explicit confirmation.', code)
+    }
+    if (method === 'space.project-topic.delete' && p.confirmation !== 'delete')
+      invalid('Deleting a Project Topic requires explicit confirmation.', code)
+    return p as TopicParams<M>
+  }
   if (method === 'topic.project.links' || method === 'topic.project.link') return parseProjectLinkParams(value, method === 'topic.project.link') as TopicParams<M>
   if (method === 'topic.knowledge.template') return parseProjectTemplateParams(value) as TopicParams<M>
   if (method === 'topic.knowledge.project' || method === 'topic.knowledge.source')
@@ -336,6 +376,19 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
 }
 export function parseTopicResult<M extends TopicMethod>(method: M, value: unknown, params: TopicParams<M>): TopicResult<M> {
   const code = 'CONTROL_PROTOCOL_ERROR', input = params as Record<string, unknown>
+  if (method === 'space.project-topic.rename' || method === 'space.project-topic.archive' ||
+      method === 'space.project-topic.transfer' || method === 'space.project-topic.delete') {
+    const p = rpcRecord(value, ['topicId','zoneId','title','spaceId','state','previousSpaceId','revision','diskDurability'], code)
+    const expectedSpaceId = method === 'space.project-topic.transfer' ? input.targetSpaceId : input.spaceId
+    if (!isObjectId(p.topicId) || p.topicId !== input.topicId || !isObjectId(p.zoneId) ||
+        typeof p.title !== 'string' || !p.title.trim() || typeof p.spaceId !== 'string' || p.spaceId !== expectedSpaceId ||
+        p.state !== (method === 'space.project-topic.delete' ? 'deleted' : p.state) ||
+        p.state !== 'active' && p.state !== 'archived' && p.state !== 'deleted' ||
+        p.previousSpaceId !== undefined && typeof p.previousSpaceId !== 'string' ||
+        !Number.isSafeInteger(p.revision) || (p.revision as number) < 1 || p.diskDurability !== 'confirmed')
+      invalid('The Project Topic lifecycle receipt is invalid.', code)
+    return p as TopicResult<M>
+  }
   if (method === 'topic.project.links' || method === 'topic.project.link') return parseProjectLinks(value, params as ProjectLinksQuery | ProjectLinkChange) as TopicResult<M>
   if (method === 'topic.knowledge.template') return parseProjectTemplateResult(value, params as ProjectTemplateParams) as TopicResult<M>
   if (method === 'topic.knowledge.project' || method === 'topic.knowledge.source')

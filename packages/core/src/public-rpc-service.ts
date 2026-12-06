@@ -179,7 +179,7 @@ import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type Agent
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
 import { AgentMuxSpatialStateStore, spatialCatalog, spatialAgentLocationCatalog, resolveSpatialRegion } from './spatial-state.js'
-import { addProjectTopic, projectTopicZoneId } from './project-topic.js'
+import { addProjectTopic, planProjectTopicMutation, projectTopicZoneId } from './project-topic.js'
 import { spatialDirectoryCatalog } from './spatial-graph.js'
 import { displayLabel, type AgentMuxNameContext } from './display-label.js'
 import { createHash } from 'node:crypto'
@@ -3706,8 +3706,18 @@ export class AgentMuxRpcService {
     }
     if (isTopicMethod(method)) {
       const input = parseTopicParams(method, params)
-      if (!this.ports.topics && !this.ports.forwardControl) throw new AgentMuxError('The original Host Topic content owner is unavailable. Existing content and Agents remain available.', 'CONTROL_UNAVAILABLE')
       context.signal?.throwIfAborted()
+      if (method.startsWith('space.project-topic.')) {
+        const current = await this.spatial.readForLayout()
+        if (!current) throw new AgentMuxError('The original project Space is unavailable. Its Topic identity, files and workface are retained.', 'SPATIAL_STATE_ABSENT')
+        const lifecycleInput = input as import('./project-topic.js').ProjectTopicMutation
+        if (current.revision !== lifecycleInput.expectedRevision)
+          throw new AgentMuxError('The original project changed. Refresh this Topic before changing its lifecycle.', 'SPATIAL_STATE_CONFLICT')
+        const planned = planProjectTopicMutation(current.graph, lifecycleInput)
+        const saved = await this.spatial.commit({ expectedRevision: current.revision, graph: planned.graph })
+        return parseTopicResult(method, { ...planned.receipt, revision: saved.revision }, input) as AgentMuxRpcResult<M>
+      }
+      if (!this.ports.topics && !this.ports.forwardControl) throw new AgentMuxError('The original Host Topic content owner is unavailable. Existing content and Agents remain available.', 'CONTROL_UNAVAILABLE')
       // Template creation uses the same trusted local actor as file.create and file.mkdir.
       // The receiving Core authenticates its own caller when this request is forwarded.
       const localTemplate = this.ports.topics && method === 'topic.knowledge.template'

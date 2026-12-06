@@ -301,6 +301,10 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'notebook.resolve': import('./note-links.js').NotebookResolveParams
   'notebook.apply': import('./notebook-catalog.js').NotebookWrite
   'space.project-topic.create': import('./project-topic.js').CreateProjectTopic
+  'space.project-topic.rename': import('./project-topic.js').RenameProjectTopic
+  'space.project-topic.archive': import('./project-topic.js').ArchiveProjectTopic
+  'space.project-topic.transfer': import('./project-topic.js').TransferProjectTopic
+  'space.project-topic.delete': import('./project-topic.js').DeleteProjectTopic
   'space.state': Record<string, never>
   'space.agent-locations': { runtimeId: string; agentSessionIds: string[] }
   'space.commit': import('./spatial-state.js').AgentMuxSpatialCommit
@@ -456,6 +460,10 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'notebook.resolve': import('./note-links.js').NotebookResolveResult
   'notebook.apply': { state: import('./notebook-catalog.js').NotebookState }
   'space.project-topic.create': import('./project-topic.js').ProjectTopicReceipt
+  'space.project-topic.rename': import('./project-topic.js').ProjectTopicMutationReceipt
+  'space.project-topic.archive': import('./project-topic.js').ProjectTopicMutationReceipt
+  'space.project-topic.transfer': import('./project-topic.js').ProjectTopicMutationReceipt
+  'space.project-topic.delete': import('./project-topic.js').ProjectTopicMutationReceipt
   'space.state': { state: import('./spatial-state.js').AgentMuxSpatialState | null }
   'space.agent-locations': { runtimeId: string; catalog: import('./space-control.js').AgentMuxSpaceCatalog }
   'space.commit': { state: import('./spatial-state.js').AgentMuxSpatialState }
