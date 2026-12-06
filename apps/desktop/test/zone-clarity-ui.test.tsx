@@ -85,7 +85,7 @@ it('shows typed missing/file/unavailable/present-unlisted rows without erasing s
   ready().directories.push({ kind: 'missing', path: paths[0]! }, { kind: 'not-directory', path: paths[1]! }, { kind: 'unavailable', path: paths[2]!, reason: 'EACCES original path' }, { kind: 'directory', path: paths[3]!, canonicalPath: paths[3]! })
   const before = useAppStore.getState()
   await dom.render(<WorkspaceZonesPanel workspace={workspace} onManageWorktrees={() => {}} />); await flush()
-  const item = (id: string) => row(workspaceZoneId(spaceId, id)).parentElement!
+  const item = (id: string) => row(workspaceZoneId(spaceId, id)).closest('.workspace-zone-item')!
   expect(item('extra-0').textContent).toContain('Directory not found')
   expect(item('extra-1').textContent).toContain('Not a directory')
   expect(item('extra-2').querySelector('details p')?.textContent).toContain('EACCES original path')
@@ -93,7 +93,7 @@ it('shows typed missing/file/unavailable/present-unlisted rows without erasing s
   expect(item('extra-3').textContent).toContain('Not listed as a worktree here')
   expect(row('foreign').textContent).not.toContain('feature/review')
   expect(row('unknown').dataset.zoneKind).toBe('unknown')
-  expect(row('nested').parentElement?.textContent).toContain('Git relationship unconfirmed')
+  expect(row('nested').closest('.workspace-zone-item')?.textContent).toContain('Git relationship unconfirmed')
   expect(dom.container.textContent).not.toContain('Not a Git repository')
   expect([...dom.container.querySelectorAll<HTMLButtonElement>('[data-zone-id]')].every(button => !button.disabled)).toBe(true)
   expect(useAppStore.getState().config).toBe(before.config); expect(useAppStore.getState().tabs).toBe(before.tabs)
@@ -105,10 +105,10 @@ it('consumes fresh directory outcomes on Git failure while retaining historical 
   await refresh()
   expect(row(laneZone).textContent).toContain('feature/review')
   expect(row(laneZone).textContent).toContain('Last observed')
-  expect(row(laneZone).parentElement?.querySelector('summary')?.textContent).toBe('Directory not found')
+  expect(row(laneZone).closest('.workspace-zone-item')?.querySelector('summary')?.textContent).toBe('Directory not found')
   read.mockRejectedValueOnce(new Error('Transport offline'))
   await refresh()
-  expect(row(laneZone).parentElement?.querySelector('summary')?.textContent).toBe('Directory not found · Last checked')
+  expect(row(laneZone).closest('.workspace-zone-item')?.querySelector('summary')?.textContent).toBe('Directory not found · Last checked')
   expect(row(laneZone).textContent).toContain('feature/review')
 })
 
