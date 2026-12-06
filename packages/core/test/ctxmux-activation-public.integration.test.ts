@@ -121,3 +121,52 @@ it('compiled public Core keeps a real listener usable when its exact receipt pub
     await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
   }
 }, 30_000)
+
+it('shares one cold launch across Core processes before the original listener exists', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-cold-peer-'))
+  const children = join(root, 'children'), ready = join(root, 'reader'), release = join(root, 'release')
+  await writeFile(children, '')
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_'))),
+    AGENTMUX_RUNTIME_DIRECTORY: join(root, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(root, 'state') }
+  // Keep the original SDK stdio and PID, delaying only the first daemon's exec.
+  // A second launch would race for the same durable directory.
+  const start = (first: boolean) => exec(process.execPath, ['--input-type=module', '-e', `
+    import cp from 'node:child_process'
+    import fs from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    const spawn = cp.spawn
+    cp.spawn = (file, args, options) => {
+      if (!file.endsWith('/ctxmuxd')) return spawn(file, args, options)
+      if (!${first}) throw new Error('Second process attempted an independent activation')
+      const child = spawn('sh', ['-c', 'while [ ! -e "$1" ]; do sleep 0.02; done; shift; exec "$@"', 'cold',
+        ${JSON.stringify(release)}, file, ...args], options)
+      fs.appendFileSync(${JSON.stringify(children)}, String(child.pid) + '\\n')
+      return child
+    }
+    syncBuiltinESMExports()
+    const core = await import(${JSON.stringify(resolve(import.meta.dirname, '../dist/index.js'))})
+    if (!${first}) fs.writeFileSync(${JSON.stringify(ready)}, 'reader')
+    const client = await core.connectLocalAgentMux()
+    try { console.log(JSON.stringify(client.runtimeIdentity())) }
+    finally { await client.dispose() }
+  `], { env, timeout: 15_000 }).then(({ stdout }) => JSON.parse(stdout), error => ({ error: error.message }))
+  let original: ReturnType<typeof start> | undefined, reader: ReturnType<typeof start> | undefined
+  try {
+    original = start(true)
+    await until(() => readFile(children, 'utf8'), text => !!text)
+    reader = start(false)
+    await until(() => readFile(ready, 'utf8').catch(() => ''), Boolean)
+    await new Promise(resolve => setTimeout(resolve, 600))
+    await writeFile(release, '')
+    const [a, b] = await Promise.all([original, reader])
+    expect(a).toMatchObject({ ownership: 'owned', instanceId: expect.any(String) })
+    expect(b).toMatchObject({ instanceId: a.instanceId })
+  } finally {
+    await writeFile(release, '')
+    await Promise.all([original, reader])
+    for (const pid of (await readFile(children, 'utf8')).trim().split('\n').filter(Boolean).map(Number)) {
+      try { process.kill(pid, 'SIGTERM') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  }
+}, 40_000)
