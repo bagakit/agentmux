@@ -51,7 +51,8 @@ import { BrowserViewManager } from '../src/main/browser-view-manager.js'
 import { BrowserRefLedgerStore } from '@agentmux/browser/operations'
 import { BrowserPane } from '../src/renderer/src/components/BrowserPane.js'
 import { BrowserPresentationStage, useBrowserPresentationCapture, type BrowserStagePresentation, type WorkbenchBrowserPresentation } from '../src/renderer/src/components/BrowserPresentationStage.js'
-import { claimSurfaceChords } from '../src/renderer/src/lib/surface-chord-owners.js'
+import { claimSurfaceChords, surfaceOwnsChord } from '../src/renderer/src/lib/surface-chord-owners.js'
+import { routeWindowShortcut } from '../src/renderer/src/lib/shortcut-registry.js'
 import { api } from '../src/renderer/src/lib/api.js'
 import { isMacPlatform } from '../src/renderer/src/lib/host-platform.js'
 import { useAppStore } from '../src/renderer/src/store.js'
@@ -105,6 +106,31 @@ function pages() {
 }
 
 describe("Main's native key entry", () => {
+  it('sends native history keys to their original page without moving focus to the host', async () => {
+    const { manager, host, key, routed, entries } = pages()
+    try {
+      await manager.create('left', 'https://example.invalid/left')
+      await manager.create('right', 'https://example.invalid/right')
+      manager.setBounds('left', { x: 0, y: 70, width: 300, height: 300 })
+      manager.setBounds('right', { x: 300, y: 70, width: 300, height: 300 })
+      const modifiers = mac ? primary : { alt: true }
+      const back = mac ? '[' : 'ArrowLeft'
+      expect(key(1, press(back, modifiers))).toHaveBeenCalledOnce()
+      expect(key(1, press(mac ? ']' : 'ArrowRight', modifiers))).toHaveBeenCalledOnce()
+      for (const extra of [{ isComposing: true }, { shift: true }, { type: 'keyUp' }]) {
+        expect(key(1, press(back, { ...modifiers, ...extra }))).not.toHaveBeenCalled()
+      }
+      const entry = entries.get('right')
+      entry.activity = { ...entry.activity, control: 'agent' }
+      expect(key(1, press(back, modifiers))).not.toHaveBeenCalled()
+      expect(routed()).toEqual([
+        { browserId: 'right', leaseId: null, action: 'back' },
+        { browserId: 'right', leaseId: null, action: 'forward' }
+      ])
+      expect(host.focus).not.toHaveBeenCalled()
+    } finally { manager.dispose() }
+  })
+
   it('consumes the three chords on a shown page and hands them to that exact Browser workface', async () => {
     const { manager, host, key, routed } = pages()
     try {
@@ -220,6 +246,74 @@ describe('BrowserPane acts on the page keys of its own page', () => {
     } finally { await pane.cleanup() }
   })
 
+  it.each([true, false])('routes history only from this toolbar and keeps the original input and workbench bindings (mac=%s)', async isMac => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(isMac ? 'Mac' : 'Windows')
+    const back = vi.spyOn(api.browser, 'back').mockResolvedValue(tab)
+    const forward = vi.spyOn(api.browser, 'forward').mockReturnValue(new Promise(() => {}))
+    const previous = vi.fn(() => true), next = vi.fn(() => true)
+    const pane = await mountPane()
+    const button = (label: string) => pane.container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+    const capture = (event: KeyboardEvent) => {
+      const claimed = surfaceOwnsChord(event.target as Element, event)
+      if (routeWindowShortcut(event, isMac, claimed, { 'workbench.previous-tab': previous, 'workbench.next-tab': next })) event.preventDefault()
+    }
+    const chord = async (target: Element, key: string, extras: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, metaKey: isMac, altKey: !isMac, ...extras })
+      await act(async () => { target.dispatchEvent(event) })
+      return event.defaultPrevented
+    }
+    const left = isMac ? '[' : 'ArrowLeft', right = isMac ? ']' : 'ArrowRight'
+    document.addEventListener('keydown', capture, true)
+    try {
+      expect(button('Back').title).toBe(isMac ? 'Back (⌘[)' : 'Back (Alt+←)')
+      expect(button('Forward').title).toBe(isMac ? 'Forward (⌘])' : 'Forward (Alt+→)')
+      expect(await chord(button('Back'), left, { isComposing: true })).toBe(false)
+      expect(await chord(button('Back'), left, { shiftKey: true })).toBe(false)
+      const release = claimSurfaceChords(button('Back'), () => true)
+      expect(await chord(button('Back'), left)).toBe(false)
+      release()
+      const handled = (event: Event) => event.preventDefault()
+      button('Back').addEventListener('keydown', handled, { once: true })
+      await chord(button('Back'), left)
+      expect(back).not.toHaveBeenCalled()
+      expect(await chord(button('Back'), left)).toBe(true)
+      expect(back).toHaveBeenCalledExactlyOnceWith('browser-1')
+      const address = pane.address()
+      await act(async () => { address.focus(); address.setSelectionRange(1, 4) })
+      expect(await chord(address, right)).toBe(true)
+      expect(forward).toHaveBeenCalledExactlyOnceWith('browser-1')
+      expect(document.activeElement).toBe(address)
+      expect([address.selectionStart, address.selectionEnd]).toEqual([1, 4])
+      await chord(address, left)
+      expect(back, 'busy while forward is pending').toHaveBeenCalledTimes(1)
+      expect(previous).not.toHaveBeenCalled()
+      expect(next).not.toHaveBeenCalled()
+      await chord(document.body, left)
+      expect(previous).toHaveBeenCalledTimes(isMac ? 1 : 0)
+      expect(back).toHaveBeenCalledTimes(1)
+    } finally { document.removeEventListener('keydown', capture, true); await pane.cleanup() }
+  })
+
+  it('does not turn a key inside the More menu into an action on the underlying page', async () => {
+    const back = vi.spyOn(api.browser, 'back').mockResolvedValue(tab)
+    const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(tab)
+    const pane = await mountPane()
+    try {
+      const trigger = pane.container.querySelector<HTMLButtonElement>('[aria-label="More browser tools"]')!
+      await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+      const item = document.querySelector<HTMLElement>('.browser-menu [role="menuitem"]')!
+      expect(item).toBeTruthy()
+      const mac = isMacPlatform()
+      await act(async () => {
+        item.focus()
+        item.dispatchEvent(new KeyboardEvent('keydown', { key: mac ? '[' : 'ArrowLeft', metaKey: mac, altKey: !mac, bubbles: true }))
+        item.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', metaKey: mac, ctrlKey: !mac, bubbles: true }))
+      })
+      expect(back).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+    } finally { await pane.cleanup() }
+  })
+
   it('leaves a chord to a surface inside it that claims it, or a control inside that already handled it', async () => {
     const reload = vi.spyOn(api.browser, 'reload').mockReturnValue(new Promise(() => {}))
     const pane = await mountPane()
@@ -306,6 +400,24 @@ describe('a presentation acts only on the page keys of the lease that holds the 
       expect(document.activeElement).toBe(pane.container.querySelector('.browser-find input'))
     } finally { await pane.cleanup() }
     expect(listeners.size, 'the pane stops listening when it goes away').toBe(0)
+  })
+
+  it('keeps history on the lease Main named and honors unavailable history in that direction', async () => {
+    const bridge = presentationBridge()
+    const back = vi.spyOn(api.browser, 'back').mockReturnValue(new Promise(() => {}))
+    const forward = vi.spyOn(api.browser, 'forward').mockReturnValue(new Promise(() => {}))
+    const pane = await mountRegistered(createElement(BrowserPane, {
+      tab: { ...tab, canGoBack: false }, visible: true, presentations: [presentation('a')], presentationTargetId: 'a'
+    }))
+    try {
+      await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-a', action: 'back' })
+      await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-b', action: 'forward' })
+      await bridge.emit({ browserId: 'other', leaseId: 'lease-a', action: 'forward' })
+      expect(back).not.toHaveBeenCalled()
+      expect(forward).not.toHaveBeenCalled()
+      await bridge.emit({ browserId: 'browser-1', leaseId: 'lease-a', action: 'forward' })
+      expect(forward).toHaveBeenCalledExactlyOnceWith('browser-1')
+    } finally { await pane.cleanup() }
   })
 
   it('reaches the presentation whose lease Main named, and one without page actions never listens', async () => {

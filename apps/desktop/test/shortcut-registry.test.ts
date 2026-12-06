@@ -87,6 +87,8 @@ describe('binding id set', () => {
       'launcher.submit',
       // browser scope: one Browser surface's own handler, declared once for its chrome and native page.
       'browser.focus-address',
+      'browser.back',
+      'browser.forward',
       'browser.reload',
       'browser.find'
     ].sort())
