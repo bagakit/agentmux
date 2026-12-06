@@ -58,9 +58,10 @@ it('shows each original project once under its device and preserves member bindi
 it('keeps one device row with both actions when a managed Project directory is opened as a folder', async () => {
   seedTopicNavigation()
   const folder = { ...topicWorkspace, id: 'local-project', name: 'Product folder', path: topicCategory.directoryPath }
+  const sibling = { ...folder, id: 'sibling', name: topicCategory.title, path: fixturePath('existing/repo') }
   const appearance = vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   const selectWorkspace = vi.fn<ReturnType<typeof useAppStore.getState>['selectWorkspace']>().mockResolvedValue(undefined)
-  useAppStore.setState({ config: { ...topicConfig, workspaces: [...topicConfig.workspaces, folder] },
+  useAppStore.setState({ config: { ...topicConfig, workspaces: [...topicConfig.workspaces, folder, sibling] },
     selectWorkspace, pinnedItems: { [topicWorkspace.id]: [qualityTopics[0]!.id] } })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(qualityTopics)
   await dom.render(<WorkspaceSidebar />)
@@ -68,6 +69,8 @@ it('keeps one device row with both actions when a managed Project directory is o
   const overview = () => dom.container.querySelector<HTMLButtonElement>('[data-project-entry-space]')!
   const entry = row().closest('[data-space-entry]')!
   expect(entry.contains(overview())).toBe(true)
+  expect(row().querySelector('small')?.textContent).toContain('product')
+  expect(dom.container.querySelector('[data-workspace-id="sibling"] small')?.textContent).toContain('repo')
   expect(appearance).toHaveBeenCalledWith({
     kind: 'category', categoryId: topicCategory.categoryId, objectKey: topicCategory.spaceId
   })

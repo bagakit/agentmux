@@ -86,9 +86,10 @@ window.topicsQuality = {
     topicCategories: [{ ...topicCategory, readError: 'Project description is temporarily unavailable.' }] })) },
   registerProjectFolder() {
     const folder = { ...topicWorkspace, id: 'project-folder', path: topicCategory.directoryPath, name: 'Research folder' }
+    const sibling = { ...folder, id: 'research-notes', name: topicCategory.title, path: fixturePath('private/notes') }
     useAppStore.setState(state => ({
-      config: { ...state.config, workspaces: [...state.config.workspaces, folder] },
-      layouts: { ...state.layouts, [folder.id]: createWorkspaceLayout('research-pane') }
+      config: { ...state.config, workspaces: [...state.config.workspaces, folder, sibling] },
+      layouts: { ...state.layouts, [folder.id]: createWorkspaceLayout('research-pane'), [sibling.id]: createWorkspaceLayout('notes-pane') }
     }))
     return topicCategory.spaceId
   },
