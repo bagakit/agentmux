@@ -60,7 +60,7 @@ describe('Browser operation status in existing controls', () => {
     }
   })
 
-  it('keeps the version a clean heading when the saved task name is empty', async () => {
+  it('keeps a first checkpoint reachable when only page input returns to the Agent', async () => {
     let documentState: BrowserTaskAssetDocument | null = null
     const store: BrowserTaskAssetStore = { load: async () => structuredClone(documentState), save: async next => { documentState = structuredClone(next) } }
     const owner = new BrowserTaskAssets(store)
@@ -79,14 +79,29 @@ describe('Browser operation status in existing controls', () => {
     expect(restored.assets[0]!.versions[0]!.name).toBe('')
     expect(restored.selectedRunId).toBe(run.id)
     expect(run.status).toBe('waiting-human')
-    const view = await renderStatus({ operation: null, control: 'human' }, currentControl('human'),
-      { taskAssets: restored, onOpenTaskRun: vi.fn() })
+    const review = vi.fn(), give = vi.fn(), take = vi.fn()
+    const options = { taskAssets: restored, onOpenTaskRun: review, onReturnControl: give, onTakeControl: take }
+    const view = await renderStatus({ operation: null, control: 'human' }, currentControl('human'), options)
     try {
+      const direct = () => view.host.querySelector<HTMLButtonElement>('button[aria-label^="Review checkpoint"]')!
+      expect(direct().title).toContain('Check the page')
+      const returnButton = view.host.querySelector<HTMLButtonElement>('[aria-label="Give page control only to Agent"]')!
+      await act(async () => returnButton.click())
+      expect(give).toHaveBeenCalledOnce()
+      expect(review).not.toHaveBeenCalled()
+      await act(async () => view.root.render(<BrowserOperationStatus browserId={browserId} {...options}
+        activity={{ operation: null, control: 'agent' }} control={currentControl('agent')} />))
+      expect(view.host.querySelector('[data-human-checkpoint]')?.getAttribute('data-task-run-id')).toBe(run.id)
+      await act(async () => direct().click())
+      expect(review).toHaveBeenCalledExactlyOnceWith(published.id, run.version)
+      expect(take).not.toHaveBeenCalled()
       await act(async () => { view.trigger.focus(); view.trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
       const menu = document.querySelector('.browser-operation-menu')!
       expect(menu.querySelector('.browser-operation-menu__identity strong')?.textContent).toBe('v1')
       expect(view.trigger.getAttribute('aria-label')).toContain('Waiting for human checkpoint · v1 · Check the page')
-      expect(menu.querySelector('[aria-label="Review and continue task v1"]')).not.toBeNull()
+      expect(menu.querySelector('[role="menuitem"]')?.getAttribute('aria-label')).toBe('Review and continue task v1')
+      expect(menu.textContent).toContain('Take control to confirm')
+      expect((await owner.state(browserId)).runs).toEqual([run])
     } finally { await view.close() }
   })
 

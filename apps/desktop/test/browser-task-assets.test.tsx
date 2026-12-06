@@ -318,7 +318,10 @@ describe('BrowserTaskAssetEditor', () => {
     }
   })
   it('renders nonempty draft and immutable version preview, keeps deleted steps absent and shows checkpoint progress', async () => {
-    const s = setup(), asset = await saved(s.assets), m = await mount(asset, { run: { id: 'run-1', assetId: asset.id, version: 1, browserId: 'browser-1', nextStep: 1, status: 'waiting-human', operationIds: ['op-1'], pendingCheckpointId: 'cp-1', warning: 'Inspect before returning control', startedAt: 1, updatedAt: 2 } })
+    const s = setup(), asset = await saved(s.assets, draft => ({ ...draft, steps: [
+      draft.steps[0]!, { id: 'cp-1', label: 'Review the account', kind: 'checkpoint', url: draft.url, reviewed: true }
+    ] }))
+    const m = await mount(asset, { agentHoldsPage: true, run: { id: 'run-1', assetId: asset.id, version: 1, browserId: 'browser-1', nextStep: 2, status: 'waiting-human', operationIds: ['op-1'], pendingCheckpointId: 'cp-1', warning: 'Inspect before returning control', startedAt: 1, updatedAt: 2 } })
     try {
       expect(m.host.querySelectorAll('[data-task-step-id]')).toHaveLength(2)
       for (const label of ['Locate task step 1', 'Insert checkpoint after task step 1', 'Delete task step 1']) {
@@ -327,6 +330,9 @@ describe('BrowserTaskAssetEditor', () => {
       }
       expect(m.host.textContent).toContain('Return control and continue')
       expect(m.host.textContent).toContain('Inspect before returning control')
+      const progress = m.host.querySelector('.browser-task-asset__progress')!
+      expect(progress.textContent).toContain('Review the account')
+      expect(progress.textContent).toContain('Choose Take control')
       await act(async () => m.host.querySelector<HTMLButtonElement>('[aria-label="Delete task step 1"]')!.click())
       await act(async () => m.host.querySelector<HTMLButtonElement>('[aria-label="Delete task step 1"]')!.click())
       expect(m.host.querySelectorAll('[data-task-step-id]')).toHaveLength(0)
