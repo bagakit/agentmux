@@ -14,7 +14,14 @@ import { SurfaceState } from './SurfaceState'
 const Info = semanticIconComponent('status.info')
 
 /** Selection and retained requests live in UserState; Source facts remain with their original owner. */
-export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZone }: { workspace: WorkspaceRecord; visible: boolean; objectDirectory?: string | null; objectZone?: string | undefined }) {
+export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZone, externalIssue, externalRetry }: {
+  workspace: WorkspaceRecord
+  visible: boolean
+  objectDirectory?: string | null
+  objectZone?: string | undefined
+  externalIssue?: string | null
+  externalRetry?: (() => Promise<void>) | undefined
+}) {
   const displayPath = usePathDisplay()
   const document = useWorkbenchWindowDocument() ?? undefined
   const input = useAppStore(state => objectDirectory ? undefined : state.sourceFilesInputs.selections[workspace.id])
@@ -30,7 +37,11 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
   const [issue, setIssue] = useState<string | null>(null), [busy, setBusy] = useState(false)
   const check = async () => {
     setBusy(true)
-    try { setResult(await useAppStore.getState().resolveFilesSource(workspace.id)); setIssue(null) }
+    try {
+      if (!objectDirectory) setResult(await useAppStore.getState().resolveFilesSource(workspace.id))
+      setIssue(null)
+      await externalRetry?.()
+    }
     catch (cause) { setIssue(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }
@@ -55,29 +66,33 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
   const retained = Object.entries(pending).filter(([, request]) => owns(request))
   const retainedCreations = Object.entries(creations).filter(([, request]) => owns(request))
   const retainedFolders = objectDirectory ? [] : Object.entries(folderRequests).filter(([, request]) => request.workspace.id === workspace.id)
-  const message = issue ?? (result?.status === 'selection-required' ? result.issue?.message : input?.issue ?? (result?.status === 'unconfirmed' ? result.issue.message : null))
+  const message = issue ?? externalIssue ?? (result?.status === 'selection-required' ? result.issue?.message : input?.issue ?? (result?.status === 'unconfirmed' ? result.issue.message : null))
   const registrationUnknown = input?.registration && input.registrationStatus !== 'confirmed'
   const chooseOriginalPath = !registrationUnknown && workspace.hostId === 'local' && isFolderWorkspace(workspace) && !isScratchWorkspaceId(workspace.id) &&
     result?.status === 'unconfirmed' && result.issue.code === 'SPACE_DIRECTORY_CHANGED'
   const registration = result?.status === 'registration-required' && !registrationUnknown ? result.registration : null
   if ((objectDirectory || input?.locator) && !message && !retained.length && !retainedCreations.length && !retainedFolders.length && !registrationUnknown) return null
   return <div className="file-operation-service" role="status">
-    {!objectDirectory && (registration || registrationUnknown || message) ? <SurfaceState layout="inline" className="file-operation-service__source" aria-busy={busy}
+    {(externalIssue || !objectDirectory && (registration || registrationUnknown || message)) ? <SurfaceState layout="inline" className="file-operation-service__source" aria-busy={busy}
       identity={<Info size={14} aria-hidden="true" />}
-      title={registration ? 'Connect this folder to Files' : result?.status === 'unconfirmed' && result.issue.code === 'SPACE_DIRECTORY_CHANGED'
+      title={externalIssue ? 'Files directory needs checking' : registration ? 'Connect this folder to Files' : result?.status === 'unconfirmed' && result.issue.code === 'SPACE_DIRECTORY_CHANGED'
         ? 'Folder identity changed' : registrationUnknown ? 'Folder registration needs checking' : 'Folder access needs checking'}
-      description={registration ? 'Connect to create, move or delete files. Open editors stay available.'
+      description={externalIssue ? 'The directory read failed. Open editors stay available.'
+        : registration ? 'Connect to create, move or delete files. Open editors stay available.'
         : registrationUnknown ? 'The original registration is saved for checking.' : 'Open editors stay available.'}
-      actions={registration ? <button type="button" className="small-button" disabled={busy} onClick={() => {
+      actions={externalIssue ? <button type="button" className="small-button" disabled={busy} onClick={() => void check()}>
+        {busy ? 'Retrying…' : 'Retry Files'}
+      </button> : registration ? <button type="button" className="small-button" disabled={busy} onClick={() => {
         setBusy(true)
         void useAppStore.getState().useFilesSourceFolder(workspace.id, registration).then(value => { setResult(value); setIssue(null) }, cause => { setIssue(cause instanceof Error ? cause.message : String(cause)) }).finally(() => setBusy(false))
       }}>{busy ? 'Connecting…' : 'Use this folder for Files'}</button> : <button type="button" className="small-button" disabled={busy} onClick={() => void check()}>
         {busy ? 'Checking…' : registrationUnknown ? 'Check original registration' : 'Check original folder'}
       </button>}
       details={message || registrationUnknown ? { summary: 'Details', content: <>
+        {externalIssue ? <p>Directory · {displayPath(objectDirectory ?? workspace.path, workspace.hostId)}</p> : null}
         {message ? <p>{message}</p> : null}
         {registrationUnknown ? <p>Finding the folder now does not confirm the earlier registration.</p> : null}
-        {message && result?.status !== 'registration-required' ? <button type="button" className="small-button" disabled={busy} onClick={() => {
+        {message && (!externalIssue || !objectDirectory) && result?.status !== 'registration-required' ? <button type="button" className="small-button" disabled={busy} onClick={() => {
           setBusy(true)
           const select = chooseOriginalPath ? chooseWorkspaceDirectory(workspace.id, document).then(changed =>
             changed ? useAppStore.getState().resolveFilesSource(workspace.id) : result)

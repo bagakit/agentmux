@@ -53,6 +53,7 @@ export function useWorkspaceFileTree(workspaceId: string, expanded: ReadonlySet<
   const loadTrackerRef = useRef(createFileExplorerDirLoadTracker())
   const staleDirsRef = useRef(new Set<string>())
   const loadScope = useMemo(() => createFileExplorerDirLoadScope(workspaceId), [workspaceId, rootPath, objectDirectory, resource?.hostId, resource?.path, source, readSources])
+  const expandedDirectories = useMemo(() => new Set([...expanded].filter(path => path !== rootPath)), [expanded, rootPath])
   cacheRef.current = dirCache
   const isCurrent = useCallback(() => {
     const state = useAppStore.getState(), current = originalSpaceWorkspace(state, workspaceId, currentCoreSpatialGraph())
@@ -141,7 +142,7 @@ export function useWorkspaceFileTree(workspaceId: string, expanded: ReadonlySet<
 
   useEffect(() => {
     if (!active) return
-    for (const path of expanded) {
+    for (const path of expandedDirectories) {
       const decision = decideExpandedDirLoad(
         cacheRef.current[path],
         staleDirsRef.current.has(path)
@@ -150,25 +151,25 @@ export function useWorkspaceFileTree(workspaceId: string, expanded: ReadonlySet<
         void loadDir(path, decision === 'reload' ? { force: true } : undefined)
       }
     }
-  }, [active, expanded, loadDir])
+  }, [active, expandedDirectories, loadDir])
 
   const refreshTree = useCallback(async () => {
     const admitted = loadTrackerRef.current.runIfActive(loadScope, () => {
-      for (const path of collectStaleDirCachePaths(cacheRef.current, rootPath, expanded)) {
+      for (const path of collectStaleDirCachePaths(cacheRef.current, rootPath, expandedDirectories)) {
         staleDirsRef.current.add(path)
       }
     })
     if (!admitted) return false
     const rootLoaded = await loadDir(rootPath, { force: true, failOnError: true })
     if (!rootLoaded) return false
-    const paths = [...expanded]
+    const paths = [...expandedDirectories]
     for (let index = 0; index < paths.length; index += 4) {
       await Promise.all(
         paths.slice(index, index + 4).map((path) => loadDir(path, { force: true }))
       )
     }
     return true
-  }, [expanded, loadDir, loadScope, rootPath])
+  }, [expandedDirectories, loadDir, loadScope, rootPath])
 
   const refreshDir = useCallback(
     async (path: string) => await loadDir(path, { force: true }),

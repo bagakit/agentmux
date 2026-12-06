@@ -1,6 +1,6 @@
 import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { useCallback, useState, type ComponentProps, type ReactNode } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { usePathDisplay } from '../hooks/usePathDisplay'
@@ -40,6 +40,12 @@ export function WorkspaceFilesFrame({ workspace, visible, presentation, title, s
   const override = useAppStore(state => state.explorerCollapsed[workspace.id])
   const setExplorerCollapsed = useAppStore(state => state.setExplorerCollapsed)
   const collapsed = resolveExplorerCollapsed(override, presentation.explorerCollapsedByDefault)
+  const [explorerIssue, setExplorerIssue] = useState<string | null>(null)
+  const [retryExplorer, setRetryExplorer] = useState<(() => Promise<void>) | undefined>()
+  const onRootErrorChange = useCallback((error: string | null, retry?: (() => Promise<void>) | undefined) => {
+    setExplorerIssue(error)
+    setRetryExplorer(() => retry)
+  }, [])
   const context = <div className="workspace-tool-context workspace-tool-context--collapsible workspace-tool-context--explorer" hidden={!showExplorer}>
       <button type="button" className={`workspace-tool-context__toggle${directoryFirst ? ' workspace-tool-context__toggle--label' : ''}`} aria-expanded={!collapsed}
         aria-label={collapsed ? 'Show file tree' : 'Hide file tree'} title={collapsed ? 'Show file tree' : 'Hide file tree'}
@@ -55,17 +61,22 @@ export function WorkspaceFilesFrame({ workspace, visible, presentation, title, s
   // The original Source service owns discovery and retry. Do not start a second (observer) reader before it resolves.
   const needsSource = useAppStore(state => isOriginalSourceWorkspaceProjection(workspace.id) &&
     !state.sourceFilesInputs.selections[workspace.id]?.locator)
-  const fileContent = !collapsed && !needsSource ? fileIssue ?? <FileExplorer {...explorer} key={explorerKey} active={visible && showExplorer} workspaceId={workspace.id} objectDirectory={directory} toolbarTarget={toolbarTarget} /> : null
+  const fileContent = showExplorer && !collapsed && !needsSource ? fileIssue ?? <FileExplorer {...explorer} key={explorerKey} active={visible}
+    workspaceId={workspace.id} objectDirectory={directory} toolbarTarget={toolbarTarget}
+    onRootErrorChange={onRootErrorChange} suppressRootError /> : null
+  const sourceAccess = showExplorer && !fileIssue ? <SourceFilesAccess key={JSON.stringify([workspace.id, workspace.hostId, workspace.path, directory, objectZone])}
+    workspace={workspace} objectDirectory={directory} objectZone={objectZone} visible={visible}
+    externalIssue={explorerIssue} externalRetry={retryExplorer} /> : null
   const files = <Panel key="files" defaultSize={presentation.fileTreeDefaultSize} minSize={presentation.fileTreeMinSize}
     maxSize={directoryFirst ? 45 : undefined} className={directoryFirst ? 'workspace-topic-files' : undefined}
     style={!showExplorer ? { display: 'none' } : collapsed ? directoryFirst ? { flexGrow: 0, flexShrink: 0, flexBasis: 'var(--topic-files-header-height)' } : { display: 'none' } : undefined}
     aria-hidden={!showExplorer || collapsed && !directoryFirst}>
     {directoryFirst ? context : null}
-    {directoryFirst ? <div className="workspace-topic-files__content">{fileContent}</div> : fileContent}
+    {directoryFirst ? <div className="workspace-topic-files__content">{sourceAccess}{fileContent}</div> : fileContent}
   </Panel>
   return <div className={`workspace-tool-explorer${directoryFirst ? ' workspace-tool-explorer--directory-first' : ''}${!showExplorer ? ' workspace-tool-explorer--content-only' : ''}`}>
     <div className="workspace-files-source">
-      {fileIssue ? null : <SourceFilesAccess key={JSON.stringify([workspace.id, workspace.hostId, workspace.path, directory, objectZone])} workspace={workspace} objectDirectory={directory} objectZone={objectZone} visible={visible && showExplorer} />}
+      {!directoryFirst ? sourceAccess : null}
       {!directoryFirst ? context : null}
       {folderDetails}
     </div>

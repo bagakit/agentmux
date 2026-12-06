@@ -405,7 +405,7 @@ function FileExplorerRootDropTarget({ disabled, rootPath, rootLabel }: { disable
 }
 
 export function FileExplorer({
-  revealRequest, createRequest, onCreateRequestHandled, toolbarTarget, workspaceId: requestedWorkspaceId, objectDirectory, rootPath = '', rootLabel = 'Workspace Root', onOpenPath, onOpenTerminal, onAddKnowledge, active = true
+  revealRequest, createRequest, onCreateRequestHandled, toolbarTarget, workspaceId: requestedWorkspaceId, objectDirectory, rootPath = '', rootLabel = 'Workspace Root', onOpenPath, onOpenTerminal, onAddKnowledge, onRootErrorChange, suppressRootError = false, active = true
 }: {
   active?: boolean
   onCreateRequestHandled?: (() => void) | undefined
@@ -417,6 +417,8 @@ export function FileExplorer({
   onAddKnowledge?: ((path: string, directory: boolean) => void) | undefined
   onOpenPath?: ((path: string) => Promise<unknown>) | undefined
   onOpenTerminal?: ((path: string) => Promise<unknown>) | undefined
+  onRootErrorChange?: ((error: string | null, retry?: (() => Promise<void>) | undefined) => void) | undefined
+  suppressRootError?: boolean
   revealRequest?: FileExplorerRevealRequest | undefined
   /** undefined: own toolbar; null: shared header slot is not attached yet. */
   toolbarTarget?: HTMLElement | null | undefined
@@ -517,7 +519,7 @@ export function FileExplorer({
   const lastRevealRequestIdRef = useRef<number | null>(null)
   const autoRevealRequestIdRef = useRef(0)
   const observedFileRevisionRef = useRef(workspaceFileRevision)
-  const expanded = useMemo(() => new Set([...explorerState.expandedPaths].filter(path => containsPath(path))), [explorerState.expandedPaths, containsPath])
+  const expanded = useMemo(() => new Set([...explorerState.expandedPaths].filter(path => path !== rootPath && containsPath(path))), [explorerState.expandedPaths, containsPath, rootPath])
   const selection = useMemo(() => updateFileExplorerSelectionPaths(explorerState.selection, path => containsPath(path) ? path : null), [explorerState.selection, containsPath])
   const selectedPath = selection.activePath
   const tree = useWorkspaceFileTree(workspaceId ?? 'missing-workspace', expanded, rootPath, active, objectDirectory)
@@ -538,6 +540,14 @@ export function FileExplorer({
     },
     [refreshGitStatus, tree.refreshTree, workspaceId]
   )
+  const retryRootRead = useCallback(async () => {
+    await refreshExplorer()
+  }, [refreshExplorer])
+  useEffect(() => {
+    if (!onRootErrorChange) return
+    onRootErrorChange(tree.rootError, tree.rootError ? retryRootRead : undefined)
+    return () => onRootErrorChange(null, undefined)
+  }, [onRootErrorChange, retryRootRead, tree.rootError])
 
   function setExpanded(update: SetStateAction<Set<string>>): void {
     if (!workspaceId) return
@@ -614,7 +624,7 @@ export function FileExplorer({
     setExpanded((current) => {
       const next = new Set(current)
       for (const path of getRevealAncestorPaths(revealRequest.path)) next.add(path)
-      next.add(revealRequest.path)
+      if (revealRequest.path !== rootPath) next.add(revealRequest.path)
       return next
     })
     setSelection(createSingleFileExplorerSelection(revealRequest.path))
@@ -1266,7 +1276,7 @@ export function FileExplorer({
             </div>
           })}
           </div>
-          {tree.rootError ? (
+          {tree.rootError && !suppressRootError ? (
             <div className="tree-empty tree-empty--error">
               <strong>{rootPath ? 'Could not read this folder' : 'Could not read workspace'}</strong>
               <span>{tree.rootError}</span>
@@ -1283,7 +1293,7 @@ export function FileExplorer({
                 ) : null}
               </div>
             </div>
-          ) : !tree.rootCache?.loading && visibleRows.length === 0 ? (
+          ) : !tree.rootError && !tree.rootCache?.loading && visibleRows.length === 0 ? (
             <div className="tree-empty"><strong>{query ? 'No loaded files match' : rows.length ? 'No visible files' : rootPath ? 'This directory is empty' : 'Workspace is empty'}</strong><span>{query ? 'Expand more folders or change the search.' : rows.length ? 'Change file visibility in Explorer options.' : 'Create a file or folder to begin.'}</span></div>
           ) : null}
         </div>

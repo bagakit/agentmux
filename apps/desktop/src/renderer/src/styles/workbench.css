@@ -228,6 +228,8 @@
 .file-operation-service p { margin: 0 0 6px; }
 .file-operation-service__source { container-type: inline-size; }
 .file-operation-service__source .surface-state__details p { user-select: text; }
+.file-operation-service__source .surface-state__actions { min-width: 0; }
+.file-operation-service__source .surface-state__actions .small-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 @container (min-width: 252px) {
   .file-operation-service__source > .surface-state__content { grid-template-columns: auto max-content minmax(0, 1fr); }
   .file-operation-service__source :is(.surface-state__heading, .surface-state__details[open]) { grid-column: 2 / -1; }
