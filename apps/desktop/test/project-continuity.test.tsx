@@ -6,6 +6,7 @@ import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-grap
 import { WorkspaceZonesPanel } from '../src/renderer/src/components/WorkspaceZonesPanel'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { api } from '../src/renderer/src/lib/api'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
@@ -16,26 +17,32 @@ const repo = { id: 'repo', name: 'Search', hostId: 'local', path: fixturePath('v
 const tree = { ...repo, id: 'tree', name: 'Trial', path: fixturePath('views/trial'), kind: 'worktree' as const, repoPath: repo.path }
 const other = { ...repo, id: 'other', name: 'Elsewhere', path: fixturePath('views/elsewhere') }
 const spaceId = directoryIdentity(repo.hostId, repo.path)
+const otherSpaceId = directoryIdentity(other.hostId, other.path)
 const topicId = '23456789ABCD', topicZoneId = projectTopicZoneId(topicId)
 const scope = { spaceId, topicZoneId }
 const target = { hostId: tree.hostId, zoneId: workspaceZoneId(spaceId, tree.id), workspaceId: tree.id, workspacePath: tree.path, zonePath: tree.path }
-const link = { kind: 'workface' as const, target }
+const link = { kind: 'workface' as const, target, targetSpaceId: spaceId, share: 'workface' as const }
 const original = { ...scope, revision: 1, links: [] }
 const added = { ...scope, revision: 2, links: [link], diskDurability: 'confirmed' as const }
 const show = '[aria-label="Linked views"]'
 const open = 'button.project-link-target'
-const add = '.project-linked-view:last-child > button:last-child'
 const state = useAppStore.getState
 const panel = <WorkspaceZonesPanel workspace={repo} onManageWorktrees={vi.fn()}/>
+function trialAddButton() {
+  return [...dom.container.querySelectorAll<HTMLButtonElement>('.project-linked-view > button:last-child')]
+    .find(button => button.parentElement?.textContent?.includes('Trial'))
+}
 
 async function mount() {
   vi.spyOn(api.git, 'worktrees').mockRejectedValue(new Error('Git observation unavailable'))
   const config = { ...composerConfig, workspaces: [repo, tree, other] }
   useAppStore.setState({ config, activeWorkspaceId: repo.id, layouts: { repo: createWorkspaceLayout('root'), tree: createWorkspaceLayout('trial') },
-    tabs: {}, spaceZoneBindings: {}, workbenchSpaceSelection: null, scratchTopicSnapshots: {}, topicCategories: [], projectGroups: [] })
+    tabs: {}, spaceZoneBindings: {}, workbenchSpaceSelection: null, projectViewTrail: [], scratchTopicSnapshots: {}, topicCategories: [], projectGroups: [] })
   const graph = addProjectTopic(desktopSpatialGraph(state(), []), {
     spaceId, sourceZoneId: workspaceZoneId(spaceId, repo.id), title: 'Ranking', topicId, expectedRevision: 1 })
-  useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, config) })
+  const bindings = desktopBindingsFromSpatial(graph, config)
+  bindings[target.zoneId] = { ...bindings[target.zoneId]!, relations: { ...bindings[target.zoneId]!.relations, [otherSpaceId]: true } }
+  useAppStore.setState({ spaceZoneBindings: bindings })
   state().openLauncher({ workspaceId: repo.id, zoneId: topicZoneId, tabGroupId: 'root', reveal: true })
   const choice = state().workbenchSpaceSelection!
   expect(choice).toMatchObject({ spaceId, zoneId: topicZoneId, regionId: expect.any(String) })
@@ -67,8 +74,10 @@ describe('Project continuity', () => {
       .mockResolvedValueOnce({ ...original, revision: 3, diskDurability: 'confirmed' })
     await dom.click(show)
     expect(call).toHaveBeenCalledWith('topic.project.links', scope)
-    expect(dom.container.querySelector('.project-link-list')!.textContent).not.toContain('Elsewhere')
-    await dom.click(add)
+    expect(dom.container.querySelector('.project-link-list')!.textContent).toContain('Elsewhere')
+    const add = trialAddButton()
+    expect(add).toBeDefined()
+    await act(async () => add!.click())
     expect(call).toHaveBeenCalledWith('topic.project.link', { ...scope, action: 'add', expectedRevision: 1, link })
     expect(focus).not.toHaveBeenCalled()
     await dom.click(open)
@@ -99,10 +108,10 @@ describe('Project continuity', () => {
     call.mockResolvedValueOnce(original).mockRejectedValueOnce(new Error('Confirmation unavailable')).mockResolvedValueOnce(added)
     const focus = vi.spyOn(state(), 'executeControl')
     await dom.click(show)
-    await dom.click(add)
+    await act(async () => trialAddButton()!.click())
     expect(dom.container.textContent).toContain(tree.path)
     expect(dom.container.textContent).toContain('Confirmation unavailable')
-    await dom.click(add)
+    await act(async () => trialAddButton()!.click())
     expect(call).toHaveBeenCalledTimes(2)
     await dom.click('[aria-label="Refresh links"]')
     expect(call).toHaveBeenLastCalledWith('topic.project.links', scope)
@@ -111,5 +120,51 @@ describe('Project continuity', () => {
     await dom.click(open)
     expect(state().workbenchSpaceSelection).toEqual(choice)
     expect(focus).not.toHaveBeenCalled()
+  })
+
+  it('shares files through a separate Launcher instead of reusing the target workface', async () => {
+    const { choice } = await mount()
+    const call = vi.spyOn(api.topics, 'call')
+    const originalLinks = { ...original, revision: 1, links: [] }
+    const filesLink = { ...link, targetSpaceId: otherSpaceId, share: 'files' as const }
+    call.mockResolvedValueOnce({ ...originalLinks, revision: 2, links: [filesLink], diskDurability: 'confirmed' })
+    const report = vi.spyOn(state(), 'reportError')
+    await dom.click(show)
+    await dom.click(open)
+    expect(report).not.toHaveBeenCalled()
+    expect(state().workbenchSpaceSelection).toMatchObject({ spaceId: otherSpaceId, zoneId: target.zoneId, workspaceId: tree.id })
+    await vi.waitFor(() => expect(state().projectViewTrail).toHaveLength(1))
+    await dom.click('.project-view-back')
+    await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({ ...choice }))
+    expect(state().agentComposerDrafts).toEqual({ [choice.regionId!]: 'Original unsent input' })
+  })
+
+  it('finds Topics from an ordinary Worktree and returns to its exact workface', async () => {
+    await mount()
+    const worktreeTopicId = '3456789ABCDE'
+    const graph = addProjectTopic(desktopSpatialGraph(state(), []), {
+      spaceId, sourceZoneId: target.zoneId, title: 'Trial Topic', topicId: worktreeTopicId, expectedRevision: 1
+    })
+    await act(async () => useAppStore.setState(current => ({
+      spaceZoneBindings: desktopBindingsFromSpatial(graph, current.config!)
+    })))
+    await act(async () => {
+      state().prepareWorkbenchLayout(tree.id)
+      expect(state().openLauncher({
+        workspaceId: tree.id, displayWorkspaceId: tree.id, zoneId: target.zoneId,
+        targetSpaceId: spaceId, reveal: true
+      })).toEqual(expect.any(String))
+    })
+    expect(state().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: target.zoneId, workspaceId: tree.id })
+    await dom.render(<WorkspaceZonesPanel workspace={tree} onManageWorktrees={vi.fn()} />)
+    expect(dom.container.textContent).toContain('Topics using this Worktree')
+    expect(dom.container.textContent).toContain('Open Topic Trial Topic')
+    await dom.click('button.project-link-target')
+    await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({
+      spaceId, zoneId: projectTopicZoneId(worktreeTopicId), workspaceId: tree.id
+    }))
+    expect(state().projectViewTrail).toHaveLength(1)
+    await dom.click('.project-view-back')
+    await vi.waitFor(() => expect(state().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: target.zoneId, workspaceId: tree.id }))
   })
 })
