@@ -352,6 +352,10 @@ it.each(['prepared', 'retiring', 'admitting', 'submitted', 'unknown', 'missing']
     const submit = vi.spyOn(f.client, 'submitAgentPrompt')
     const pending = stage === 'prepared' || stage === 'retiring'
     if (stage === 'retiring') {
+      // Retirement inspection needs a confirmed original creation in the retained history.
+      const worker = (await f.store.readMetadata('worker'))!
+      await f.store.compareAndSwap(worker, { ...worker, creation: { createOperationId: 'create-worker', initialPrompt: 'not-requested' } })
+      await f.inner.registry.load('local')
       vi.spyOn(f.client, 'inspectAgentInput').mockImplementationOnce(async () => {
         await adopt()
         f.inner.kernel.prepareStop = async (runId: string, operationKey: string) => ({ daemonInstance: 'fixture-runtime', operationKey, runId })
@@ -380,6 +384,7 @@ it.each(['prepared', 'retiring', 'admitting', 'submitted', 'unknown', 'missing']
     now = due
     await manager.check(now, loopId)
     expect(manager.inspectLoop(loopId)).toMatchObject({ lastOutcome: 'unknown', nextCheckAt: due })
+    if (stage === 'retiring') expect(await f.client.inspectAgentCreation('worker')).toMatchObject({ kind: 'retired-agent' })
     const reopened = open(), prior = reopened.inspectOccurrence(loopId, due)!
     expect(prior).toMatchObject({ agentSessionId: 'worker', accepted: false })
     manager.setMoteScheduleThreads(reopened)
