@@ -160,7 +160,7 @@ it.for([0, 18])('keeps ruler registrations for real reply changes with %i earlie
     writes: write.mock.calls.filter(([key]) => key === '--activity-ruler-height').length,
     clears: remove.mock.calls.filter(([key]) => key === '--activity-ruler-height').length
   }
-  Object.assign(task.meta, { benchmark: { ruler: { shells: shells.length, updates, ...cost } } })
+  Object.assign(task.meta, { benchmark: { [`ruler-${shells.length}`]: { shells: shells.length, updates, ...cost } } })
   expect(cost).toEqual({ reobserved: 0, shellScans: 0, writes: 0, clears: 0 })
   expect(view.feed.querySelector('.activity-ruler__track')?.getAttribute('aria-valuenow')).toBe(String(shells.length))
   expect(view.feed.style.getPropertyValue('--activity-ruler-height')).toBe('64px')
