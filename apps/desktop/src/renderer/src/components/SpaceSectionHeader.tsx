@@ -28,6 +28,7 @@ export function SpaceSectionHeader({ label, count, icon, expanded, filtering, on
   activity?: ReactNode; actions?: ReactNode; selected?: boolean; navigationId?: string; parentNavigationId?: string; collapsible?: boolean; iconTargetKey?: string
 }) {
   const [busy, setBusy] = useState(false)
+  const slug = label === 'All Topics' ? 'topics' : label.toLocaleLowerCase().replace(/\s+/g, '-')
   const hint = useWorkbenchNameTooltip(labelHint?.name ?? '', labelHint?.detail ?? '', !labelHint, { pointerPassThrough: true })
   const reportError = useAppStore((state) => state.reportError)
   const canCollapse = collapsible && count > 0
@@ -35,13 +36,13 @@ export function SpaceSectionHeader({ label, count, icon, expanded, filtering, on
     setBusy(true)
     try { await onCreate?.(invoker) } catch (error) { reportError(error) } finally { setBusy(false) }
   }
-  return <div className={`space-section-heading space-${label.toLowerCase()}-heading`} data-space-entry>
+  return <div className={`space-section-heading space-${slug}-heading`} data-space-entry>
     {canCollapse ? <SpaceDisclosure icon={icon} expanded={expanded} label={`${expanded ? 'Collapse' : 'Expand'} ${label}`}
       disabled={filtering} onToggle={onToggle} /> : <span className="project-rail-row__icon" aria-hidden="true">{icon}</span>}
-    <button type="button" className={`space-section-label space-${label.toLowerCase()}-row`}
+    <button type="button" className={`space-section-label space-${slug}-row`}
       {...hint.props}
       aria-label={openLabel ?? (onOpen ? `${label} overview` : label)} aria-busy={opening || undefined} aria-current={selected ? 'page' : undefined}
-      data-space-nav={navigationId ?? `space:${label.toLowerCase()}`} data-space-expanded={canCollapse && !filtering ? expanded : undefined}
+      data-space-nav={navigationId ?? `space:${slug}`} data-space-expanded={canCollapse && !filtering ? expanded : undefined}
       data-space-parent={parentNavigationId} data-space-icon-target={iconTargetKey}
       disabled={opening || (!canCollapse && !onOpen)} onClick={onOpen ?? (() => { if (!filtering) onToggle() })}>
       <strong>{label}</strong>{labelSuffix}<small>{count}</small>

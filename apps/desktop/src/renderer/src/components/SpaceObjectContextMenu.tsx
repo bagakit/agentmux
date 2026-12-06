@@ -20,7 +20,7 @@ const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 
 
 /** Radix handles pointer menus; these object menus also expose the standard keyboard gesture. */
-export function useSpaceObjectMenu() {
+export function useSpaceObjectMenu(returnFocus?: () => HTMLElement | null) {
   const trigger = useRef<HTMLElement | null>(null)
   const openPicker = useRef<(() => void) | null>(null)
   return {
@@ -41,10 +41,17 @@ export function useSpaceObjectMenu() {
       // Hand focus to the Dialog only after the menu's focus scope closes.
       const next = openPicker.current
       openPicker.current = null
+      const active = document.activeElement
+      const activeInMenu = active?.closest?.('[role="menu"]')
+      if (active && active !== document.body && active !== trigger.current && !activeInMenu) {
+        if (next) next()
+        return
+      }
       const node = trigger.current
       const row = node?.matches('[data-space-icon-target]') ? node : node?.querySelector<HTMLElement>('[data-space-icon-target]')
       const focusTarget = row ?? node
-      focusTarget?.focus()
+      if (focusTarget?.isConnected) focusTarget.focus()
+      else returnFocus?.()?.focus()
       // The next Dialog inherits this original invoker, rather than a removed
       // menu item or body. Its focus and native-popover ancestry stay precise.
       if (next) next()
@@ -69,16 +76,18 @@ export function useSpaceObjectActionsMenu() {
 }
 
 /** A real object menu for Space Motes/Topics; registered Folder menus reuse the same entry. */
-export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuOpen, moteArchive, moteActions, extraActions, container, language }: {
+export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuOpen, moteArchive, moteActions, topicActions, returnFocus, extraActions, container, language }: {
   target: SpaceIconTarget | null; onChangeIcon?(target: SpaceIconTarget): void; children: ReactNode; onMenuOpen?(): void
   moteArchive?: { archived: boolean; name?: string; confirm?: boolean; disabled?: boolean; reason?: string; onChange(): Promise<boolean>; returnFocus?(): HTMLElement | null }
   moteActions?: { pinned?: boolean; onTogglePin?(): void; onEdit(): void; onRename?(): void; onNewDiscussion?(): void; onMaterials?(): void; onOpenSpace?(): void } | undefined
+  topicActions?: { pinned: boolean; onTogglePin(): void } | undefined
+  returnFocus?(): HTMLElement | null
   extraActions?: ReactNode
   container?: () => HTMLElement | null
   language?: 'zh-CN'
 }) {
   const chinese = language === 'zh-CN'
-  const menu = useSpaceObjectMenu()
+  const menu = useSpaceObjectMenu(returnFocus)
   const archiveReturnFocus = useRef<(() => void) | null>(null)
   const archived = useRef(moteArchive?.archived); archived.current = moteArchive?.archived
   const [archiveRequest, setArchiveRequest] = useState<boolean | null>(null)
@@ -165,6 +174,9 @@ export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuO
             <ThemeActionPinIcon size={14} /><span>{moteActions.pinned ? (chinese ? '取消置顶' : 'Unpin Mote') : (chinese ? '置顶' : 'Pin Mote')}</span>
           </ContextMenu.Item></> : null}
         </> : null}
+        {topicActions ? <ContextMenu.Item className="tab-context-menu__item" onSelect={topicActions.onTogglePin}>
+          <ThemeActionPinIcon size={14} /><span>{topicActions.pinned ? (chinese ? '取消置顶' : 'Unpin Topic') : (chinese ? '置顶' : 'Pin Topic')}</span>
+        </ContextMenu.Item> : null}
         {extraActions ? <>{moteActions || target ? <ContextMenu.Separator className="tab-context-menu__separator" /> : null}{extraActions}</> : null}
         {moteArchive ? <ContextMenu.Item className="tab-context-menu__item" disabled={moteArchive.disabled ?? false}
           {...(moteArchive.reason ? { title: moteArchive.reason } : {})} onSelect={() => {
