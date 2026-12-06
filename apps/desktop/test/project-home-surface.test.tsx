@@ -161,20 +161,34 @@ it('opens an existing Topic when there is no recent or recoverable session', asy
 it('puts a recoverable Project session in the next-step action', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
-  const recover = vi.fn(async () => {})
-  const candidate = {
-    agentSessionId: 'recovery-session',
+  let resolveAFirst: ((value: undefined) => void) | undefined
+  let resolveASecond: ((value: undefined) => void) | undefined
+  const candidateA = {
+    agentSessionId: 'recovery-session-a',
     hostId: category.hostId,
     workspacePath: topic.physicalDirectoryPath,
-    label: 'Design direction session',
+    label: 'Design direction session A',
     updatedAt: 42
   } as never
+  const candidateB = {
+    agentSessionId: 'recovery-session-b',
+    hostId: category.hostId,
+    workspacePath: topic.physicalDirectoryPath,
+    label: 'Design direction session B',
+    updatedAt: 84
+  } as never
+  const recover = vi.fn((sessionId: string) => sessionId === 'recovery-session-a'
+    ? new Promise<undefined>(resolve => {
+      if (recover.mock.calls.filter(([id]) => id === 'recovery-session-a').length === 1) resolveAFirst = resolve
+      else resolveASecond = resolve
+    })
+    : Promise.resolve(undefined))
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [scratch] },
     topicCategories: [category],
     spaceObjectIcons: {},
     sessions: [],
-    recoveryCandidates: [candidate],
+    recoveryCandidates: [candidateA],
     scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
     spaceZoneBindings: { [originalTopicAddress(scratch, topic, {})!.zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
     recoverSession: recover,
@@ -184,7 +198,18 @@ it('puts a recoverable Project session in the next-step action', async () => {
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
 
   expect(dom.container.textContent).toContain('Resume your work')
-  await dom.click('[aria-label="Resume Design direction session"]')
-  expect(recover).toHaveBeenCalledWith('recovery-session')
+  await dom.click('[aria-label="Resume Design direction session A"]')
+  expect(recover).toHaveBeenCalledWith('recovery-session-a')
+  await act(async () => useAppStore.setState({ recoveryCandidates: [candidateA, candidateB] }))
+  expect(dom.container.querySelector('[aria-label="Resume Design direction session B"]')).not.toBeNull()
+  expect(dom.container.textContent).not.toContain('Restoring the original workface')
+  await act(async () => useAppStore.setState({ recoveryCandidates: [candidateA] }))
+  const retryA = dom.container.querySelector<HTMLButtonElement>('[aria-label="Resume Design direction session A"]')!
+  expect(retryA.disabled).toBe(false)
+  await dom.click('[aria-label="Resume Design direction session A"]')
+  expect(recover).toHaveBeenCalledTimes(2)
+  await act(async () => resolveAFirst?.(undefined))
+  expect(dom.container.textContent).toContain('Restoring the original workface')
+  await act(async () => resolveASecond?.(undefined))
   expect(dom.container.textContent).toContain('The original workface is kept. Recovery is not confirmed yet.')
 })
