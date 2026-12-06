@@ -4,8 +4,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { api } from '../src/renderer/src/lib/api'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { useAppStore } from '../src/renderer/src/store'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
+import { directoryIdentity, originalTopicAddress } from '../src/shared/space-addresses'
 import { allStyles } from './helpers/styles'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { qualityTopics, seedTopicNavigation, topicConfig, topicCategory, topicWorkspace } from './fixtures/topics-navigation-quality'
@@ -31,12 +33,44 @@ async function key(target: HTMLElement, value: string): Promise<void> {
   await act(async () => target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })))
 }
 
+async function search(query: string) {
+  const input = container!.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+function topicProject() {
+  return [...container!.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
+    .find(entry => entry.dataset.projectEntrySpace === topicCategory.spaceId)
+}
+
+function expectTopicCount(count: number | null) {
+  const label = count === null ? 'Topic count unavailable' : `${count} ${count === 1 ? 'Topic' : 'Topics'}`
+  const button = topicProject()
+  expect(button?.getAttribute('aria-label')).toBe(`${topicCategory.title} overview · ${label}`)
+  expect(button?.querySelector('.project-rail-row__path')?.textContent).toBe(String(count ?? '—'))
+}
+
+const pinned = qualityTopics[0]!
+const zoneId = originalTopicAddress(topicWorkspace, pinned, {})!.zoneId
+function projectPin() {
+  return topicProject()!.closest('[data-space-entry]')!.querySelector<HTMLButtonElement>(`[aria-label="Open pinned Topic · ${pinned.title}"]`)
+}
+
+async function refresh(topics: typeof qualityTopics) {
+  vi.mocked(api.scratch.listTopics).mockResolvedValueOnce(topics)
+  await act(() => useAppStore.getState().refreshScratchTopics(topicWorkspace.id, true))
+}
+
 afterEach(async () => {
   if (root) await act(async () => root!.unmount())
   container?.remove()
   root = undefined
   container = undefined
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   useAppStore.setState(initial, true)
 })
 
@@ -58,8 +92,7 @@ async function mount(): Promise<void> {
 
 it('aligns TopicProjectEntry with ordinary project rows and keeps its exact owner selection', async () => {
   await mount()
-  const topicButton = [...container!.querySelectorAll<HTMLElement>('[data-project-entry-space]')]
-    .find(entry => entry.dataset.projectEntrySpace === topicCategory.spaceId)!
+  const topicButton = topicProject()!
   const topicEntry = topicButton.closest<HTMLElement>('.project-rail-entry')!
   const topicShell = topicEntry.querySelector<HTMLElement>('.project-rail-row-shell')!
   const projectShell = container!.querySelector<HTMLElement>('[data-workspace-id="alpha"]')!.closest<HTMLElement>('.project-rail-row-shell')!
@@ -76,19 +109,12 @@ it('aligns TopicProjectEntry with ordinary project rows and keeps its exact owne
 
 it('keeps project query filtering and disclosure keyboard navigation on real rail rows', async () => {
   await mount()
-  const input = container!.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Knowledge')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  await search('Knowledge')
   expect(container!.querySelectorAll('[data-project-entry-space]')).toHaveLength(1)
   expect(container!.querySelectorAll('[data-workspace-id]')).toHaveLength(0)
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  await search('')
   const group = navigationRow(groupKey)
-  group.focus()
+  await act(async () => group.focus())
   await key(group, 'ArrowRight')
   expect(document.activeElement).toBe(container!.querySelector('[data-workspace-id="alpha"]'))
   await key(document.activeElement as HTMLElement, 'ArrowRight')
@@ -98,6 +124,110 @@ it('keeps project query filtering and disclosure keyboard navigation on real rai
   await key(document.activeElement as HTMLElement, 'ArrowLeft')
   await key(document.activeElement as HTMLElement, 'ArrowLeft')
   expect(document.activeElement).toBe(group)
+})
+
+it.each([
+  ['file-ahead', { kind: 'mote' }, 'topic', 1],
+  ['binding-ahead', { kind: 'topic' }, 'mote', 1],
+  ['active Mote', { kind: 'mote', moteArchive: { state: 'active', version: 'current' } }, 'mote', 0],
+  ['archived Mote', { kind: 'mote', moteArchive: { state: 'archived', version: 'saved' } }, 'mote', 0]
+] as const)('keeps the Project count, pin and title search coherent for %s', async (_label, observed, contentKind, count) => {
+  await mount()
+  await act(async () => useAppStore.setState(state => ({
+    spaceZoneBindings: { [zoneId]: { ...state.spaceZoneBindings[zoneId]!, contentKind } },
+    pinnedItems: { [topicWorkspace.id]: [pinned.id] }
+  })))
+  await refresh([{ ...pinned, ...observed }])
+  expectTopicCount(count)
+  expect(projectPin() !== null).toBe(count === 1)
+  await search(pinned.title)
+  if (count === 0) expect(topicProject()).toBeUndefined()
+  else {
+    expectTopicCount(1)
+    expect(projectPin()).not.toBeNull()
+  }
+})
+
+it('keeps confirmed Project counts through local, other Project and Mote detail errors', async () => {
+  await mount()
+  const other = qualityTopics[1]!
+  const otherZone = originalTopicAddress(topicWorkspace, other, {})!.zoneId
+  const otherSpace = directoryIdentity(beta.hostId, beta.path)
+  await act(async () => useAppStore.setState(state => ({
+    spaceZoneBindings: {
+      [zoneId]: state.spaceZoneBindings[zoneId]!,
+      [otherZone]: { ...state.spaceZoneBindings[otherZone]!, spaceId: otherSpace, relations: { [otherSpace]: true, [topicCategory.spaceId]: false } }
+    },
+    pinnedItems: { [topicWorkspace.id]: [pinned.id] }
+  })))
+  for (const topics of [
+    [{ ...pinned, readError: 'Topic details unavailable' }, other],
+    [pinned, { ...other, readError: 'Other Topic details unavailable' }],
+    [pinned, { ...qualityTopics[2]!, kind: 'mote' as const, motePersonalityIssue: 'Personality unavailable' }]
+  ]) {
+    await refresh(topics)
+    expect(useAppStore.getState().scratchTopicSnapshots[topicWorkspace.id]?.error).toContain('unavailable')
+    expectTopicCount(1)
+    expect(projectPin()).not.toBeNull()
+  }
+})
+
+it('keeps the known pinned Topic openable during discovery failure and restores the count after retry', async () => {
+  await mount()
+  await act(async () => useAppStore.setState({ pinnedItems: { [topicWorkspace.id]: [pinned.id] }, workbenchSpaceSelection: null }))
+  const read = vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(pinned)
+  vi.mocked(api.scratch.listTopics).mockRejectedValueOnce(new Error('Directory unavailable'))
+  await act(() => useAppStore.getState().refreshScratchTopics(topicWorkspace.id, true))
+  expectTopicCount(null)
+  await search(pinned.title)
+  expectTopicCount(null)
+  await act(async () => projectPin()!.click())
+  expect(read).toHaveBeenCalledWith(topicWorkspace.id, pinned.id)
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({
+    spaceId: topicCategory.spaceId, zoneId, workspaceId: topicWorkspace.id, topicId: pinned.id
+  })
+  expectTopicCount(null)
+  await refresh([pinned])
+  expectTopicCount(1)
+})
+
+it('distinguishes missing, pending and foreign directories from a confirmed empty Project', async () => {
+  await mount()
+  const snapshot = useAppStore.getState().scratchTopicSnapshots[topicWorkspace.id]!
+  await act(async () => useAppStore.setState({ pinnedItems: { [topicWorkspace.id]: [pinned.id] }, scratchTopicSnapshots: {} }))
+  expectTopicCount(null)
+  for (const change of [{ topics: null, reading: true }, { scope: scratchTopicsScope(beta) }]) {
+    await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [topicWorkspace.id]: { ...snapshot, ...change } } }))
+    expectTopicCount(null)
+    expect(projectPin()).toBeNull()
+  }
+  await refresh([])
+  expectTopicCount(0)
+})
+
+it('reuses Project membership across search and directory status changes until a new publication', async () => {
+  await mount()
+  const { scratchTopicSnapshots, spaceZoneBindings } = useAppStore.getState()
+  const snapshot = scratchTopicSnapshots[topicWorkspace.id]!
+  let reads = 0
+  const relations = { get [topicCategory.spaceId]() { reads++; return true } }
+  await act(async () => useAppStore.setState({
+    spaceZoneBindings: Object.fromEntries(Object.entries(spaceZoneBindings).map(([zone, binding]) => [zone, { ...binding, relations }]))
+  }))
+  expectTopicCount(qualityTopics.length)
+  expect(reads).toBeGreaterThan(0)
+  reads = 0
+  await search(pinned.title)
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [topicWorkspace.id]: { ...snapshot, reading: true } } }))
+  expectTopicCount(qualityTopics.length)
+  await act(async () => useAppStore.setState({
+    scratchTopicSnapshots: { [topicWorkspace.id]: { ...snapshot, discoveryError: 'Incomplete scan' } }
+  }))
+  expectTopicCount(null)
+  expect(reads).toBe(0)
+  await refresh([pinned])
+  expectTopicCount(1)
+  expect(reads).toBeGreaterThan(0)
 })
 
 it('weakens continuous path groups without removing their project identity or collapse control', async () => {
