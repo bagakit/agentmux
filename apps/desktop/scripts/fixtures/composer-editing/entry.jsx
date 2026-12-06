@@ -156,6 +156,35 @@ function foldState() {
   }
 }
 
+function foldVisibility(id = 'agent') {
+  const element = field(id)
+  if (element instanceof HTMLTextAreaElement) return { caretVisible: true, tailVisible: true, buttonVisible: false, overlap: 0 }
+  const viewport = element.getBoundingClientRect()
+  const editor = element.editor
+  const caret = editor.view.coordsAtPos(editor.state.selection.head)
+  const toggle = element.closest('.composer')?.querySelector('.composer-long-paste-toggle')
+  const toggleRect = toggle?.getBoundingClientRect()
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  let last
+  while (walker.nextNode()) {
+    const node = walker.currentNode
+    if (!node.textContent || node.parentElement?.closest('.composer-long-paste-hidden, .composer-long-paste-toggle, [contenteditable="false"]')) continue
+    last = node
+  }
+  if (!last) return { caretVisible: false, tailVisible: false, buttonVisible: false, overlap: 0 }
+  const tailRange = document.createRange()
+  tailRange.setStart(last, last.textContent.length - 1)
+  tailRange.setEnd(last, last.textContent.length)
+  const tail = tailRange.getBoundingClientRect()
+  const overlap = toggleRect
+    ? Math.max(0, Math.min(tail.right, toggleRect.right) - Math.max(tail.left, toggleRect.left)) *
+      Math.max(0, Math.min(tail.bottom, toggleRect.bottom) - Math.max(tail.top, toggleRect.top))
+    : 0
+  const within = rect => rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom + 1 &&
+    rect.left >= viewport.left - 1 && rect.right <= viewport.right + 1
+  return { caretVisible: within(caret), tailVisible: within(tail), buttonVisible: !toggleRect || within(toggleRect), overlap }
+}
+
 function selectionState(id) {
   const element = field(id)
   if (element instanceof HTMLTextAreaElement) return { start: element.selectionStart, end: element.selectionEnd, empty: element.selectionStart === element.selectionEnd }
@@ -283,6 +312,7 @@ window.comparison = {
   async snapshot() {
     return { body: values.get('agent'), selection: selectionState('agent'), fold: foldState() }
   },
+  foldVisibility(id = 'agent') { return foldVisibility(id) },
   async undo() {
     const editor = document.querySelector('#agent .tiptap').editor
     editor.commands.undo()

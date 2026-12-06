@@ -181,6 +181,9 @@ async function runMode(mode) {
       await page.evaluate((value, caret) => window.comparison.focus('agent', value, caret), profile.foldPaste.seed, profile.foldPaste.seed.length)
       const pasted = await page.evaluate(text => window.comparison.paste(text), pasteText)
       await page.evaluate((expected, caret) => window.comparison.verifyCaret('agent', expected, caret), pasteExpected, pasteExpected.length)
+      const pastedVisibility = await page.evaluate(() => window.comparison.foldVisibility('agent'))
+      assert.ok(pastedVisibility.caretVisible && pastedVisibility.tailVisible && pastedVisibility.buttonVisible &&
+        pastedVisibility.overlap === 0, `Folded paste visibility failed: ${JSON.stringify(pastedVisibility)}`)
       assert.equal(pasted.body, pasteExpected)
       assert.equal(pasted.selection.empty, true)
       assert.ok(pasted.selection.start > profile.foldPaste.seed.length)
@@ -203,6 +206,9 @@ async function runMode(mode) {
       }
       assert.equal(continued.body, pasteExpected + 'x')
       assert.equal(continued.selection.empty, true)
+      const continuedVisibility = await page.evaluate(() => window.comparison.foldVisibility('agent'))
+      assert.ok(continuedVisibility.caretVisible && continuedVisibility.tailVisible && continuedVisibility.buttonVisible &&
+        continuedVisibility.overlap === 0, `Folded continuation visibility failed: ${JSON.stringify(continuedVisibility)}`)
       continuationSamples.push({ index, state: pasted.state, pasteSelection: pasted.selection, ...continued })
     }
     await page.evaluate(value => window.comparison.reset(value), profile.foldPaste.seed)
