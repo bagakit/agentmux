@@ -80,11 +80,16 @@ it('refresh preserves the same expanded device identity and retains its facts wh
 })
 it('revokes only the opened original device while preserving the connection and record controls', async () => {
   const f = await mount(); records().open = true; record().open = true
+  f.read.mockRejectedValueOnce(new Error('Read after revoke failed'))
   const button = record().querySelector<HTMLButtonElement>('.device-management__record-body > button')!
   await act(async () => button.click())
   expect(f.revoke).toHaveBeenCalledExactlyOnceWith({ deviceId: 'connected-id' })
   expect(dom.container.textContent).toContain('Agent sessions are preserved')
-  expect(records().open).toBe(true); expect(record().open).toBe(true)
+  expect(records().open).toBe(true)
+  expect(record()).toBeNull()
+  expect(record('disconnected-id')).not.toBeNull()
+  expect(records().textContent).toContain('2 authorized')
+  expect(dom.container.textContent).toContain('Read after revoke failed')
 })
 it('allows a slow device observation to finish before the next poll', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'setTimeout', 'clearInterval', 'clearTimeout'] })
@@ -120,4 +125,45 @@ it('does not offer empty records when the first read failed', async () => {
   expect(records()).toBeNull()
   await click('Refresh')
   expect(records().textContent).toContain('No devices paired')
+})
+
+it('coalesces repeated pane activations during a slow read and checks again on return', async () => {
+  let complete!: (value: ReturnType<typeof list>) => void
+  const read = vi.spyOn(api.deviceManagement, 'ls')
+    .mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    .mockResolvedValue({ ...list(), devices: [] })
+  await dom.render(<DeviceManagementSettings active />)
+  for (let index = 0; index < 3; index++) {
+    await dom.render(<DeviceManagementSettings active={false} />)
+    await dom.render(<DeviceManagementSettings active />)
+  }
+  expect(read).toHaveBeenCalledTimes(1)
+  await act(async () => complete(list()))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(records().textContent).toContain('No devices paired')
+})
+
+it('does not restore a revoked device from an earlier in-flight observation', async () => {
+  const f = await mount()
+  let complete!: (value: ReturnType<typeof list>) => void
+  f.read.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    .mockRejectedValueOnce(new Error('Latest inventory unavailable'))
+  await click('Refresh')
+  await dom.click('[data-device-record="connected-id"] .danger-button')
+  expect(record()).toBeNull()
+  expect(f.read).toHaveBeenCalledTimes(2)
+  await act(async () => complete(list()))
+  expect(f.read).toHaveBeenCalledTimes(3)
+  expect(record()).toBeNull()
+  expect(record('disconnected-id')).not.toBeNull()
+  expect(dom.container.textContent).toContain('Latest inventory unavailable')
+})
+
+it('does not remove a device on a reply from another Host', async () => {
+  const f = await mount()
+  f.revoke.mockResolvedValueOnce({ hostId: 'other-host', device: { ...f.value.devices[0]!, revokedAt: _reshape_fixtureEpoch(0, 0, 6_000) } })
+  f.read.mockRejectedValueOnce(new Error('Inventory unavailable'))
+  await dom.click('[data-device-record="connected-id"] .danger-button')
+  expect(record()).not.toBeNull()
+  expect(dom.container.textContent).toContain('Revocation is unconfirmed')
 })

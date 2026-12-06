@@ -69,6 +69,8 @@ it('shows a declined alternate separately from the healthy default registration'
 })
 
 it.each([
+  [true, ['editor command', 'show editor command', 'command editor'], 'editor.show-commands'],
+  [false, ['editor command'], 'editor.show-commands'],
   [true, ['⌘P', 'cmd+p', 'command p'], 'quick-switch.toggle'],
   [true, ['⌘⇧2', 'cmd+shift+2'], SCREENSHOT_SHORTCUT.id],
   [true, ['⌘⌥⇧2', 'command option shift 2'], SCREENSHOT_SHORTCUT_ALTERNATE.id],

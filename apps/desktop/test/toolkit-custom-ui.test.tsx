@@ -407,3 +407,28 @@ it('returns from missing and built-in tools to the empty narrow library with a d
     expect(dom.container.querySelectorAll('[data-tool-editor]')).toHaveLength(1)
   } finally { rect.mockRestore() }
 })
+
+it.each(['inline', 'package'] as const)('does not delete a newer %s configuration under the old confirmation', async kind => {
+  const original = definition('unchanged-name')
+  const tool = (revision: string): ToolkitToolConfiguration => kind === 'inline'
+    ? { ...original, revision, script: 'console.log("' + revision + '")' }
+    : { id: original.id, revision, kind, enabled: true, statusBar: 'icon', args: [], workspacePath: original.workspacePath, packagePath: _hygiene_fixturePath(revision) }
+  vi.spyOn(api.toolkit, 'list').mockResolvedValue([])
+  const remove = vi.spyOn(api.toolkit, 'remove').mockResolvedValue({ toolId: original.id, removed: true })
+  const view = (revision: string) => <toolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [tool(revision)] } }} active />
+  const confirm = async () => {
+    const button = document.querySelector<HTMLButtonElement>('[data-confirm-label="Delete tool"]')!
+    expect(button.isConnected).toBe(true)
+    await act(async () => button.click())
+  }
+  await dom.render(view('original'))
+  await dom.click('.toolkit-editor__footer > button')
+  await dom.render(view('newer'))
+  await confirm()
+  expect(remove).not.toHaveBeenCalled()
+  expect(dom.container.textContent).toContain('Review the updated tool')
+  await dom.click('.toolkit-editor__footer > button')
+  await confirm()
+  expect(remove).toHaveBeenCalledExactlyOnceWith(original.id, expect.objectContaining(kind === 'inline'
+    ? { script: 'console.log("newer")' } : { packagePath: _hygiene_fixturePath('newer') }))
+})

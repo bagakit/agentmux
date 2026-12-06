@@ -234,3 +234,21 @@ it('clears a removed selection even when it was never applied', async () => {
   await click('Save appearance')
   expect(config.appearance.terminalFontSize).toBe(19)
 })
+
+it('requires a new review when the same theme changes while removal is open', async () => {
+  const id = 'custom.test'
+  const first = themeValue({ ...GRAPHITE_THEME, id })
+  config.appearance.customThemes = { [id]: first }
+  await render()
+  await act(async () => container.querySelector<HTMLInputElement>('input[value="custom.test"]')!.click())
+  await click('Remove custom theme')
+  const newer = { ...first, description: 'Updated in another window' }
+  config = { ...config, appearance: { ...config.appearance, customThemes: { [id]: newer } } }
+  await render()
+  await click('Remove saved theme')
+  expect(config.appearance.customThemes?.[id]).toEqual(newer)
+  expect(container.textContent).toContain('Review the updated theme')
+  await click('Remove custom theme')
+  await click('Remove saved theme')
+  expect(config.appearance.customThemes?.[id]).toBeUndefined()
+})
