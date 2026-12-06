@@ -19,9 +19,9 @@ let root: ReturnType<typeof createClientUiRoot>, host: HTMLDivElement, browser: 
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const page = await api.browser.create('linked-agent-page', 'https://example.test', 'workspace')
-  browser = { ...page, kind: 'browser', browserId: page.id, regionId: reference.regionId, workspaceId: 'workspace',
-    control: { owner: 'human', activeOperationId: null, revision: 1, inputIsolation: 'inactive',
-      agent: { hostId: original.control.hostId, agentSessionId: original.control.agentSessionId } } }
+  const control = { owner: 'human', activeOperationId: null, revision: 1, inputIsolation: 'inactive',
+    agent: { hostId: original.control.hostId, agentSessionId: original.control.agentSessionId } } as const
+  browser = { ...page, kind: 'browser', browserId: page.id, regionId: reference.regionId, workspaceId: 'workspace', control }
   const tab = createWorkbenchTab(reference.tabId, browser)
   useAppStore.setState({ ...initial, config: { ...composerConfig, browser: { ...composerConfig.browser, agentAutomation: true } },
     sessions: [original], tabs: { [tab.id]: tab }, layouts: { workspace: createWorkspaceLayout(reference.groupId, [tab.id]) },
@@ -31,7 +31,7 @@ beforeEach(async () => {
   vi.spyOn(api.browser, 'setAnnotationMarkers').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'listTargets').mockResolvedValue({ targets: [{ id: page.id, url: page.url, title: page.title,
-    workspaceId: 'workspace', source: 'embedded', status: 'ready', capabilities: [], control: browser.control }], warnings: [] })
+    workspaceId: 'workspace', source: 'embedded', status: 'ready', capabilities: [], control }], warnings: [] })
   host = document.createElement('div'); document.body.append(host); root = createClientUiRoot(host)
 })
 afterEach(async () => {

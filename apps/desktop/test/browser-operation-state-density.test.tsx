@@ -237,7 +237,7 @@ describe('Browser operation status in existing controls', () => {
       const items = Array.from(document.querySelectorAll<HTMLElement>('.browser-operation-menu [role="menuitem"]'))
       expect(items.map(item => item.textContent)).toEqual(['Return to Agent', 'Activity'])
       expect(view.host.querySelector('.browser-operation-status')!.getAttribute('data-phase')).toBe(phase ?? 'idle')
-      if (phase) expect(view.trigger.querySelector('.browser-operation-status__owner')?.textContent).toBe('Your input')
+      if (phase) expect(view.trigger.querySelector('.browser-operation-status__owner')?.textContent).toBe('You control')
       const label = phase === null ? 'You have control' : phase === 'completed' ? 'Completed' : phase === 'failed' ? 'Failed' : phase === 'stopped' ? 'Stopped' : 'Needs review'
       expect(view.trigger.getAttribute('aria-label')).toContain(label)
       await act(async () => { items[0]!.focus(); items[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
@@ -257,7 +257,7 @@ describe('Browser operation status in existing controls', () => {
       const items = Array.from(document.querySelectorAll<HTMLElement>('.browser-operation-menu [role="menuitem"]'))
       expect(items.map(item => item.textContent)).toEqual(['Take control', 'Activity'])
       expect(view.trigger.getAttribute('aria-label')).toContain(phase ? 'Agent retains control' : 'Agent has control')
-      if (phase) expect(view.trigger.querySelector('.browser-operation-status__owner')?.textContent).toBe('Agent input')
+      if (phase) expect(view.trigger.querySelector('.browser-operation-status__owner')?.textContent).toBe('Agent controls')
       await act(async () => items[0]!.click())
       expect(resume).not.toHaveBeenCalled()
       expect(stop).not.toHaveBeenCalled()
