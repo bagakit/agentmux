@@ -6,7 +6,8 @@ import { BROWSER_PROFILE_EXIT_CHECK_URL_LIMIT, validBrowserProfileExitCheckUrl }
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useId, useState } from 'react'
 import type { AppLinkSchemeChoice, BrowserConfig } from '../../../../shared/contracts'
-import { useSettingDraftRecord } from './use-setting-draft'
+import { saveConfigSlice } from './save-config-slice'
+import { useSettingDraft, useSettingDraftRecord } from './use-setting-draft'
 import { DefaultBrowserSetting } from './DefaultBrowserSetting'
 import { RetainedBrowserUploads } from './RetainedBrowserUploads'
 import { ExternalBrowserConnections } from './ExternalBrowserConnections'
@@ -39,14 +40,33 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
     newPageSpace: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'space'),
     newPageFocus: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'focus'),
     newPageSurvey: resolveBrowserNewPagePlacement(browser.newPagePlacement, 'survey') }
-  const draft = useSettingDraftRecord(saved)
+  const { agentAutomation, ...other } = saved
+  const access = useSettingDraft(agentAutomation)
+  const draft = useSettingDraftRecord(other)
+  const resolution = {
+    useSaved() { draft.useSaved(); access.useSaved() },
+    keepMine() { draft.keepMine(); access.keepMine() }
+  }
   const saveState = useSettingsSave()
   const exitCheckValid = validBrowserProfileExitCheckUrl(draft.value.exitCheckUrl.trim())
   const exitCheckHint = `Use an https:// address of up to ${BROWSER_PROFILE_EXIT_CHECK_URL_LIMIT} characters without a user name or password.`
 
   async function save(): Promise<void> {
+    const permission = access.beginSave()
     const submitted = draft.beginSave()
-    submitted.finish(await saveState.run(() => onSave(submitted.value, submitted.expected)))
+    const ok = await saveState.run(() => onSave(
+      { ...submitted.value, agentAutomation: permission.value },
+      { ...submitted.expected, agentAutomation: permission.expected }
+    ))
+    submitted.finish(ok)
+    permission.finish(ok)
+  }
+
+  async function disableAccess() {
+    const permission = access.beginSave()
+    permission.finish(await saveState.run(async () => {
+      await saveConfigSlice((current, agentAutomation: boolean) => ({ ...current, browser: { ...current.browser, agentAutomation } }), false, permission.expected)
+    }))
   }
 
   return (
@@ -74,15 +94,17 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
       </section>
       <section className="settings-group" data-settings-reveal-scope>
         <header><span>Browser Use</span><small>Saved: {saved.agentAutomation ? 'On' : 'Off'}
-          {draft.value.agentAutomation !== saved.agentAutomation && <strong> → {draft.value.agentAutomation ? 'On' : 'Off'} on save</strong>}
+          {access.value !== saved.agentAutomation && <strong> → {access.value ? 'On' : 'Off'} on save</strong>}
         </small></header>
         <label className="settings-browser__toggle" data-settings-field="agent-automation">
           <span><strong>Let agents interact with browser pages</strong>
             <small>Agents can use your signed-in accounts to read pages and submit forms, including actions that spend money.</small>
-            <small>{draft.value.agentAutomation ? 'Only Profiles that allow Agent access can be used.' : 'Off blocks Agent access across all Profiles. Individual Profile choices are kept.'}</small></span>
-          <Switch aria-label="Let agents interact with browser pages" checked={draft.value.agentAutomation}
-            onChange={event => draft.setField('agentAutomation', event.target.checked)} />
+            <small>{access.value ? 'Only Profiles that allow Agent access can be used.' : 'Off blocks Agent access across all Profiles. Individual Profile choices are kept.'}</small></span>
+          <Switch aria-label="Let agents interact with browser pages" checked={access.value}
+            onChange={event => access.setValue(event.target.checked)} />
         </label>
+        {saved.agentAutomation && !access.value && draft.dirty &&
+          <Button type="button" disabled={saveState.saving} data-disable-browser-use onClick={() => void disableAccess()}>Turn off Browser Use only</Button>}
       </section>
       <SettingsDisclosure title="Network check" description="Optional address for testing a Profile’s connection.">
         <label className="browser-start-settings__field settings-browser__exit" data-settings-field="exit-check"><span>Check address</span>
@@ -93,7 +115,7 @@ export function BrowserSettingsPane({ browser, active, onSave, onForget }: {
           : exitCheckHint}</p>
         {draft.value.exitCheckUrl !== saved.exitCheckUrl ? <p className="settings-browser__note">Saved: {saved.exitCheckUrl || 'Off'}</p> : null}
       </SettingsDisclosure>
-      <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} scopeLabel="Browser preferences" blocked={exitCheckValid ? undefined : exitCheckHint} label="Save browser" onSave={() => void save()} />
+      <SettingsSaveBar save={saveState} dirty={draft.dirty || access.dirty} resolution={resolution} scopeLabel="Browser preferences" blocked={exitCheckValid ? undefined : exitCheckHint} label="Save browser" onSave={() => void save()} />
       </section>
       <DefaultBrowserSetting active={active} />
       <AppLinkSchemes browser={browser} onForget={onForget} />
@@ -110,7 +132,7 @@ function BrowserManagementSettings({ active }: { active: boolean }) {
   return <SettingsDisclosure title="Browser management" description="Inspect open pages, shared tabs and selected files." onOpenChange={setManagementOpen}>
     <BrowserResources active={observing} directory={directory} app={observation.snapshot?.observation?.app} observationError={observation.error} />
     <ExternalBrowserConnections targets={directory.rows.map(row => row.target).filter(target => target.source === 'external')}
-      observedIds={directory.observedIds} />
+      coverage={directory.coverage} observedIds={directory.observedIds} />
     <RetainedBrowserUploads active={observing} />
   </SettingsDisclosure>
 }

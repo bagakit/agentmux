@@ -12,6 +12,20 @@ import { SettingsNavigation } from '../SettingsNavigation'
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 
 type RouteMode = BrowserProfileNetwork['mode']
+type RouteDraft = { mode: RouteMode; server: string; bypass: string; revision: string }
+export function useProfileRoutes() {
+  const [routes, setRoutes] = useState(() => new Map<string, RouteDraft>())
+  function update(id: string, value: RouteDraft | undefined, expected?: RouteDraft) {
+    setRoutes(previous => {
+      if (expected && previous.get(id) !== expected) return previous
+      const next = new Map(previous)
+      if (value) next.set(id, value)
+      else next.delete(id)
+      return next
+    })
+  }
+  return { routes, update }
+}
 const ROUTE_OPTIONS = [
   { value: 'system', label: 'System' },
   { value: 'direct', label: 'Direct' },
@@ -23,10 +37,10 @@ const ROUTE_OPTIONS = [
  * pasted line, and the Don't proxy list under More. Apply is the only way to change it: Main applies the
  * route to the Profile's session before saving, so a route that cannot be applied leaves the old one in use.
  */
-export function ProfileNetworkRoute({ profile, proxy, openBrowsers, run, baselineRefresh = 0 }: {
+export function ProfileNetworkRoute({ profile, proxy, openBrowsers, run, drafts }: {
   profile: BrowserProfileSummary
   proxy?: import('@agentmux/core/control').BrowserProxyAsset | undefined
-  baselineRefresh?: number
+  drafts?: ReturnType<typeof useProfileRoutes>
   /** How many of this Profile's Browsers are open now; they reconnect through the new route. */
   openBrowsers: number
   run(key: string, action: () => Promise<unknown>): Promise<boolean>
@@ -35,13 +49,13 @@ export function ProfileNetworkRoute({ profile, proxy, openBrowsers, run, baselin
   const saved = profile.network ?? { mode: 'system' as const }
   const savedServer = saved.mode === 'proxy' ? formatBrowserProfileProxyServer(saved.server) : ''
   const savedBypass = saved.mode === 'proxy' ? (saved.bypass ?? []).join(', ') : ''
-  const draftRevision = useRef(profile.revision), dirty = useRef(false)
-  useEffect(() => { draftRevision.current = profile.revision }, [baselineRefresh])
-  const beginEdit = () => { if (!dirty.current) draftRevision.current = profile.revision; dirty.current = true }
-  const [mode, setMode] = useState<RouteMode>(saved.mode)
-  const [server, setServer] = useState(savedServer)
-  const [bypass, setBypass] = useState(savedBypass)
-  const [more, setMore] = useState(savedBypass !== '')
+  const local = useProfileRoutes()
+  const { routes, update } = drafts ?? local
+  const pending = routes.get(profile.id)
+  const current = pending ?? { mode: saved.mode, server: savedServer, bypass: savedBypass, revision: profile.revision }
+  const { mode, server, bypass } = current
+  const edit = (fields: Partial<RouteDraft>) => update(profile.id, { ...current, ...fields })
+  const [more, setMore] = useState(bypass !== '')
   // The same parser Main uses decides here, so what Apply sends is exactly what Main will accept.
   let draft: NonNullable<BrowserProfileEdit['network']> = { mode: mode === 'proxy' ? 'system' : mode }
   let problem: string | null = null
@@ -55,11 +69,11 @@ export function ProfileNetworkRoute({ profile, proxy, openBrowsers, run, baselin
       {profile.proxyBinding ? <p className="browser-profile-editor__quiet">Proxy library · {proxy?.label ?? 'Original asset unavailable'}{proxy && proxy.revision !== profile.proxyBinding.revision ? ' · A different asset version is available' : ''}. Editing this route removes that binding.</p> : null}
       <p className="browser-profile-editor__quiet" role="status">{profile.networkApplication?.status === 'applied' ? 'Native route configuration confirmed.' : profile.networkApplication?.status === 'pending' ? 'Native route configuration is pending.' : 'Native route configuration is unconfirmed.'} Exit and protocol checks are separate.</p>
       <SegmentedControl className="browser-profile-editor__route-modes" aria-label="Network route" options={ROUTE_OPTIONS}
-        value={mode} onValueChange={next => { beginEdit(); setMode(next) }} />
+        value={mode} onValueChange={next => edit({ mode: next })} />
       {mode === 'proxy' ? <div className="browser-profile-editor__route-fields">
         <TextInput aria-label="Proxy server" placeholder="host:port or socks5://host:port" value={server} spellCheck={false}
-          aria-describedby={routeHintId} aria-invalid={problem !== null && server.trim() !== ''} onChange={event => { beginEdit(); setServer(event.target.value) }} />
-        {more ? <TextInput aria-label="Don’t proxy" placeholder="*.corp.example, localhost" value={bypass} spellCheck={false} onChange={event => { beginEdit(); setBypass(event.target.value) }} />
+          aria-describedby={routeHintId} aria-invalid={problem !== null && server.trim() !== ''} onChange={event => edit({ server: event.target.value })} />
+        {more ? <TextInput aria-label="Don’t proxy" placeholder="*.corp.example, localhost" value={bypass} spellCheck={false} onChange={event => edit({ bypass: event.target.value })} />
           : <button type="button" className="browser-profile-editor__link" onClick={() => setMore(true)}>More</button>}
       </div> : null}
       <p id={routeHintId} className={problem && server.trim() ? 'browser-profile-editor__error' : 'browser-profile-editor__quiet'} role={problem && server.trim() ? 'alert' : undefined}>
@@ -68,9 +82,9 @@ export function ProfileNetworkRoute({ profile, proxy, openBrowsers, run, baselin
           : 'Every page of this Profile goes through this server. If it cannot be reached, its pages do not open rather than connecting directly.'}
       </p>
       {changed ? <div className="browser-profile-editor__route-apply">
-        <button type="button" className="small-button" onClick={() => { dirty.current = false; draftRevision.current = profile.revision; setMode(saved.mode); setServer(savedServer); setBypass(savedBypass) }}>Revert</button>
+        <button type="button" className="small-button" onClick={() => update(profile.id, undefined)}>Revert</button>
         <button type="button" className="primary-button" disabled={problem !== null}
-          onClick={() => void run('network', () => api.browser.updateProfile(profile.id, { network: draft.mode === 'system' ? null : draft }, draftRevision.current)).then(ok => { if (ok) dirty.current = false })}>Apply network{reconnect}</button>
+          onClick={() => void run('network', () => api.browser.updateProfile(profile.id, { network: draft.mode === 'system' ? null : draft }, current.revision)).then(ok => { if (ok) update(profile.id, undefined, current) })}>Apply network{reconnect}</button>
       </div> : null}
     </section>
   )
@@ -163,7 +177,7 @@ export function ProfileExitCheck({ profile, address }: { profile: BrowserProfile
         {address
           ? <button type="button" className="small-button" disabled={state.kind === 'checking'} onClick={() => void check()}>
             {state.kind === 'checking' ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : null}{state.kind === 'done' ? 'Check again' : 'Check'}</button>
-          : <button type="button" className="browser-profile-editor__link" onClick={() => settings?.open('browser')}>Set a check address</button>}
+          : <button type="button" className="browser-profile-editor__link" onClick={() => settings?.open('browser', undefined, 'exit-check')}>Set a check address</button>}
       </p>
     </section>
   )

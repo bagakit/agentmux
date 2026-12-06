@@ -70,6 +70,10 @@ export function BrowserAgentControlSettingsPane({ preferences, active, onSave }:
         </section>
         <details className="browser-agent-control__advanced" data-settings-preview-group="fine-tuning">
           <summary>Fine tuning</summary>
+          {(!value.showCursor || !value.pointerTween) && <p className="settings-group-note">Cursor travel applies when the cursor and movement are on.</p>}
+          {!value.clickRipple && <p className="settings-group-note">Ripple duration and radius apply when click ripples are on.</p>}
+          {!value.glowEnabled ? <p className="settings-group-note">Glow settings apply when edge highlighting is on.</p>
+            : value.glowAnimation === 'none' && <p className="settings-group-note">Glow cycle applies to animated edges.</p>}
           <div>{slider('pointerDurationMs', 'Cursor travel', ' ms')}{slider('clickDurationMs', 'Ripple duration', ' ms')}{slider('clickRadius', 'Ripple radius', ' px')}{slider('glowSoftness', 'Glow softness', ' px')}{slider('glowDurationMs', 'Glow cycle', ' ms')}{previewButton('fine-tuning', 'Fine tuning')}</div>
         </details>
         <Button type="button" className="browser-agent-control__reset" disabled={defaultsSelected} onClick={() => { for (const key of Object.keys(DEFAULT_BROWSER_AGENT_CONTROL) as (keyof BrowserAgentControlPreferences)[]) draft.setField(key, DEFAULT_BROWSER_AGENT_CONTROL[key]) }}>Reset draft to defaults</Button>

@@ -13,13 +13,15 @@ const ThemeActionUnlinkIcon = semanticIconComponent('action.unlink')
 
 
 /** Person-only connection controls. Pairing never shares a tab or changes a workbench. */
-export function ExternalBrowserConnections({ targets: catalog, observedIds }: {
+export function ExternalBrowserConnections({ targets: catalog, observedIds, coverage }: {
   targets: readonly AgentMuxBrowserTarget[]
   observedIds: ReadonlySet<string>
+  coverage: 'partial' | 'complete' | null
 }) {
   const workspaceId = useAppStore(state => state.activeWorkspaceId)
   const workspaces = useAppStore(state => state.config?.workspaces)
   const targets = catalog
+  const ready = targets.filter(row => observedIds.has(row.id) && row.status === 'ready').length
   const [pairing, setPairing] = useState<AgentMuxExternalBrowserPairing | null>(null)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -32,7 +34,7 @@ export function ExternalBrowserConnections({ targets: catalog, observedIds }: {
     finally { setBusy(false) }
   }
   return <section className="settings-group external-browser-connections">
-    <header><span>Share an external tab</span><small>{targets.filter(row => observedIds.has(row.id) && row.status === 'ready').length} ready in latest query</small></header>
+    <header><span>Share an external tab</span><small>{coverage === null ? 'Ready count unconfirmed' : (coverage === 'partial' ? 'At least ' : '') + ready + ' ready in latest query'}</small></header>
     <p className="settings-group-note">Keep your page in its own browser. Load the AgentMux extension, connect it here, then choose <strong>Share this tab</strong> in the extension. Other tabs stay outside the connection.</p>
     <div className="external-browser-connections__actions">
       <button className="small-button" disabled={busy} onClick={() => void perform(() => api.browser.revealExternalExtension())}><ThemeObjectFolderOpenIcon size={13} /> Extension folder</button>

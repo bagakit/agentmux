@@ -20,7 +20,7 @@ import { tabGroupForTab, workbenchSurfaces } from '../../lib/workbench-tabs'
 import { PROFILE_HUES, ProfileMark, profileTone, assignProfileHues } from '../ProfileMark'
 import { BrowserProfileLibrary } from './BrowserProfileLibrary'
 import { BrowserProfileTrash } from './BrowserProfileTrash'
-import { ProfileExitCheck, ProfileNetworkRoute, ProfileProxySignIn } from './BrowserProfileNetwork'
+import { ProfileExitCheck, ProfileNetworkRoute, ProfileProxySignIn, useProfileRoutes } from './BrowserProfileNetwork'
 import { ProfileNetworkDiagnostics } from './ProfileNetworkDiagnostics'
 import { ProfileEnvironmentEditor } from './ProfileEnvironmentEditor'
 import { BrowserProfileOrganization } from './BrowserProfileOrganization'
@@ -137,10 +137,10 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const { view, setView, narrow, host, editor, rememberFocus, openEditor } = useSettingsLibraryView(active, 'editor', 720)
   const [returnFocus, setReturnFocus] = useState<{ id: string | null } | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  // The refusal's machine code decides recovery; the shown sentence never does.
-  const [errorCode, setErrorCode] = useState<string | null>(null)
+  const routes = useProfileRoutes()
+  const [operations, setOperations] = useState(() => new Map<string | null, {
+    busy: string | null; error?: string; code?: string | null; failedAction?: string
+  }>())
   // A confirmed recycle/restore notice outlives the editor without discarding its draft.
   const [notice, setNotice] = useState<string | null>(null)
   const [copyTarget, setCopyTarget] = useState<{ id: string; label: string } | null>(null)
@@ -161,17 +161,23 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
     if (active) { void browserProfiles.refresh(); void textDrafts.load() }
   }, [active, textDrafts])
 
+  const operation = operations.get(selected?.id ?? null)
+  const busy = operation?.busy ?? null
   const run = (async (key: string, action: () => Promise<unknown>, report = false) => {
-    if (busy) return report ? { code: null, message: '' } : false
-    setBusy(key); setError(null); setErrorCode(null)
-    try { await action(); return true }
+    const id = key === 'create' ? null : selected?.id ?? null
+    if (operations.get(id)?.busy) return report ? { code: null, message: '' } : false
+    setOperations(previous => new Map(previous).set(id, { busy: key }))
+    try {
+      await action()
+      setOperations(previous => { const next = new Map(previous); next.delete(id); return next })
+      return true
+    }
     catch (cause) {
       const failure = { code: describeError(cause).code ?? null, message: presentError(cause) }
-      setError(failure.message); setErrorCode(failure.code)
-      if (failure.code === 'BROWSER_PROFILE_WRITE_UNCONFIRMED') { setNotice(failure.message); setCopyTarget(null) }
+      setOperations(previous => new Map(previous).set(id, { busy: null, error: failure.message, code: failure.code, failedAction: key }))
+      if (failure.code === 'BROWSER_PROFILE_WRITE_UNCONFIRMED') { setNotice(selected && id ? selected.label + ' · ' + failure.message : failure.message); setCopyTarget(null) }
       return report ? failure : false
     }
-    finally { setBusy(null) }
   }) as Run
   const [renameRequest, setRenameRequest] = useState<string | null>(null)
   const create = async () => {
@@ -203,12 +209,13 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
       <BrowserProfilePendingCreations />
       <div className="settings-pane-toolbar" hidden={showTrash}>
         <strong>Profiles <span>{list.profiles ? profiles.length : '…'}</span></strong>
-        <button className="small-button" type="button" aria-label="New Profile" title="New Profile" disabled={busy !== null || !list.profiles} onClick={() => void create()}>
-          {busy === 'create' ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionCreateIcon size={13} />} New
+        <button className="small-button" type="button" aria-label="New Profile" title="New Profile" disabled={!!operations.get(null)?.busy || !list.profiles} onClick={() => void create()}>
+          {operations.get(null)?.busy === 'create' ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionCreateIcon size={13} />} New
         </button>
         <button className="small-button" type="button" onClick={() => setShowTrash(true)}>Recycled Profiles</button>
         <ImportMenu disabled={busy !== null || !list.profiles} onImported={id => { setSelectedId(id); setView('editor') }} />
       </div>
+      {operations.get(null)?.error && <p className="browser-profiles-settings__service" role="alert">{operations.get(null)?.error}</p>}
       {notice ? <p className="browser-profiles-settings__service" role="status">{notice}{' '}
         {copyTarget ? <button type="button" onClick={() => { setSelectedId(copyTarget.id); setView('editor'); setRenameRequest(copyTarget.id); setCopyTarget(null); setNotice(null) }}>Edit copy</button> : null}{' '}
         {restoredTarget ? <button type="button" onClick={() => { setSelectedId(restoredTarget.id); setShowTrash(false); setView('editor'); setRestoredTarget(null); setNotice(null) }}>Edit restored Profile</button> : null}{' '}
@@ -224,7 +231,7 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
       <BrowserProfileTrash active={active && showTrash} folders={folders} onBack={backToProfiles} onRestored={(id, label) => { setRestoredTarget({ id, label }); setNotice(`Restored \"${label}\" with its original sign-ins and site data.`) }} />
       <div className="settings-resource-split" hidden={showTrash}>
         <BrowserProfileLibrary list={list} active={active && !showTrash} selectedId={selected?.id ?? null} focusRequest={returnFocus} assignment={hueAssignment} openCounts={usage.openCounts} detailLine={detailLine}
-          onFocus={() => rememberFocus('library')} onSelect={id => { setSelectedId(id); openEditor(true); setError(null); setErrorCode(null) }} />
+          onFocus={() => rememberFocus('library')} onSelect={id => { setSelectedId(id); openEditor(true) }} />
         <div ref={element => { editor.current = element }} className="settings-resource-editor" tabIndex={-1} onFocusCapture={() => rememberFocus('editor')}>
           {!selectedIsActive && selected ? <p className="browser-profiles-settings__service" role="status">This Profile is recycled. Its editor draft is kept. <button type="button" onClick={() => setShowTrash(true)}>Show recycled Profiles</button></p> : null}
           <div hidden={!selectedIsActive}>
@@ -232,11 +239,11 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
             <ThemeNavigationBackIcon size={13} />All Profiles
           </button> : null}
           {selected && list.revision !== null ? <ProfileEditor titleInPageHeader={profileInPageHeader} active={active && !showTrash} assignment={hueAssignment} key={selected.id} profile={selected} textDrafts={textDrafts} revision={list.revision} folders={folders} proxies={list.proxies ?? []}
-            uses={usage.byProfile.get(selected.id) ?? []} busy={busy} run={run} error={error} errorCode={errorCode} automation={automation} onOpenBrowserUse={onOpenBrowserUse} exitCheckUrl={exitCheckUrl}
+            uses={usage.byProfile.get(selected.id) ?? []} busy={busy} run={run} routes={routes} error={operation?.error ?? null} errorCode={operation?.code ?? null} networkConflict={operation?.failedAction === 'network'} automation={automation} onOpenBrowserUse={onOpenBrowserUse} exitCheckUrl={exitCheckUrl}
             onShow={use => void showBrowser(use, onClose)} onOpen={() => void openInProfile(selected.id, onClose)}
             onCopy={() => void copy(selected, selected.revision)}
             editName={renameRequest === selected.id} onNameEdited={() => setRenameRequest(null)}
-            onDeleted={() => { setSelectedId(selected.id); setShowTrash(true); setError(null); setErrorCode(null); setCopyTarget(null); setNotice(`Recycled \"${selected.label}\". Its original sign-ins, site data and saved settings are kept.`) }} />
+            onDeleted={() => { setSelectedId(selected.id); setShowTrash(true); setCopyTarget(null); setNotice(`Recycled \"${selected.label}\". Its original sign-ins, site data and saved settings are kept.`) }} />
             : <p className="settings-resource-empty" role="status">{list.reading ? 'Loading Profiles…' : 'No Profile selected.'}</p>}
           </div>
         </div>
@@ -245,7 +252,7 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {}, onOpen
   )
 }
 
-function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDrafts, revision, uses, busy, run, error, errorCode, automation, onOpenBrowserUse, exitCheckUrl, editName, onNameEdited, onDeleted, onShow, onOpen, onCopy, folders, proxies }: {
+function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDrafts, revision, uses, busy, run, error, errorCode, networkConflict, routes, automation, onOpenBrowserUse, exitCheckUrl, editName, onNameEdited, onDeleted, onShow, onOpen, onCopy, folders, proxies }: {
   titleInPageHeader: boolean
   active: boolean
   profile: BrowserProfileSummary
@@ -257,6 +264,8 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
   uses: Use[]
   busy: string | null
   run: Run
+  routes: ReturnType<typeof useProfileRoutes>
+  networkConflict: boolean
   error: string | null
   errorCode: string | null
   automation: boolean
@@ -280,7 +289,6 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
   useEffect(() => { if (editName) onNameEdited() }, [editName, onNameEdited])
   const [confirm, setConfirm] = useState<'delete' | null>(null)
   const recycleRevision = useRef(profile.revision)
-  const [baselineRefresh, setBaselineRefresh] = useState(0)
   const markButton = useRef<HTMLButtonElement>(null)
   const moreButton = useRef<HTMLButtonElement>(null)
   const huesGroup = useRef<HTMLDivElement>(null)
@@ -375,7 +383,9 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
       {error ? <p className="browser-profile-editor__error" role="alert">{error}{errorCode === 'BROWSER_PROFILE_REVISION_CONFLICT' ? <> <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => void (async () => {
         await browserProfiles.refresh()
         const current = browserProfiles.get().profiles?.find(value => value.id === profile.id)
-        if (current) setBaselineRefresh(value => value + 1)
+        const route = routes.routes.get(profile.id)
+        if (networkConflict && current && route && !browserProfiles.get().error)
+          routes.update(profile.id, { ...route, revision: current.revision }, route)
       })()}>Reload</button></> : null}</p> : null}
 
       <BrowserProfileOrganization profile={profile} folders={folders} revision={revision} busy={busy !== null} run={run} onEdit={commit} />
@@ -387,7 +397,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
 
       <section className="browser-profile-editor__section" aria-label="Agents" data-profile-section="access">
         <div className="browser-profile-editor__access">
-          <h4>Agents</h4>
+          <h4>Agents{!automation && ' · Browser Use is off'}</h4>
           {onOpenBrowserUse && <button type="button" data-open-browser-use className="small-button" title="Settings › Infra › Browser › Pages &amp; Resources › Browser Use" onClick={onOpenBrowserUse}>
             Browser Use <ThemeNavigationNextIcon size={12} aria-hidden="true" />
           </button>}
@@ -400,7 +410,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
               void commit({ agentAccess: control.checked })
             }} />
           <span>
-            <strong>Let agents use Browsers in this Profile</strong>
+            <strong>Let agents use Browsers in this Profile · Saved immediately</strong>
             <small>{!automation ? 'Browser Use is off for all Profiles. This switch applies only when Browser Use is on.'
               : profile.agentAccess === false ? 'Agents are refused here. You can still run your own steps.'
               : 'Agents may read and act on pages in this Profile’s Browsers, with its sign-ins.'}</small>
@@ -431,7 +441,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
           <ProfileEnvironmentEditor profile={profile} />
 
           {/* The editor is already keyed by Profile, so each section starts fresh per Profile without a key of its own. */}
-          <ProfileNetworkRoute profile={profile} proxy={proxies.find(proxy => proxy.id === profile.proxyBinding?.proxyId)} baselineRefresh={baselineRefresh} openBrowsers={open.length} run={run} />
+          <ProfileNetworkRoute profile={profile} proxy={proxies.find(proxy => proxy.id === profile.proxyBinding?.proxyId)} drafts={routes} openBrowsers={open.length} run={run} />
           {profile.network?.mode === 'proxy' ? <ProfileProxySignIn profile={profile} /> : null}
 
           {/* A reading belongs to the route and check address that produced it, including late results. */}
