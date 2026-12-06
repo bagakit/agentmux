@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import WebSocket from 'ws'
 import { hashPublisherToken } from '@agentmux/relay/gateway'
 import { RelayMeshNetwork } from '../../relay/src/mesh-network.js'
@@ -15,6 +15,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { startHeadlessAgentMux } from '../src/headless-runtime.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { attachAgentMuxRpcRelaySocket } from '../src/rpc-relay-publisher.js'
 import { CoreRelayGateway } from '../src/public-rpc-relay-gateway.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { MeshNetworkState } from '../src/mesh-network-state.js'
@@ -433,6 +434,28 @@ it('a failed new listener retains the exact previous live listener and applied r
   expect((await f.rpc.call('system.endpoint', {})).publication!.state).toBe('available')
 })
 
+it.each(['valid', 'invalid', 'notification', 'unknown'])('keeps a refused Mesh peer out of dispatch (%s)', async mode => {
+  const events = new EventEmitter(), send = vi.fn(), close = vi.fn(), openAuthenticatedFrames = vi.fn()
+  const metadata = { transport: 'relay' as const, peerPublicKeyB64: exportPublicKey(generateKeyPair().publicKey),
+    externalSessionKey: 'original', relayConnectionId: 'original' }
+  const failure = new AgentMuxError('Private endpoint diagnostic', mode === 'unknown' ? 'CONTROL_UNAVAILABLE' : 'CONTROL_PERMISSION_DENIED')
+  const attachment = attachAgentMuxRpcRelaySocket({ meshDomain: 'studio', metadata, server: { openAuthenticatedFrames },
+    socket: Object.assign(events, { send, close, readyState: WebSocket.OPEN }), authorize: async () => { throw failure } })
+  if (mode === 'unknown') await expect(attachment).rejects.toBe(failure)
+  else await attachment
+  const frame = JSON.stringify({ jsonrpc: '2.0', id: 'first', method: 'space.ls' })
+  events.emit('message', mode === 'invalid' ? '{' : mode === 'notification' ? JSON.stringify({ jsonrpc: '2.0', method: 'note' }) : frame)
+  events.emit('message', frame)
+  await Promise.resolve()
+  expect(openAuthenticatedFrames).not.toHaveBeenCalled()
+  expect(close).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledTimes(mode === 'valid' ? 1 : 0)
+  if (mode === 'valid') {
+    expect(JSON.parse(send.mock.calls[0]![0])).toMatchObject({ id: 'first', error: { data: { code: 'CONTROL_PERMISSION_DENIED' } } })
+    expect(send.mock.calls[0]![0]).not.toContain(failure.message)
+  }
+})
+
 it('device ingress remains device, explicit pins precede original authorization, and removing a pin closes only that reader', async () => {
   const key = generateKeyPair(), retainedKey = generateKeyPair(), reverseKey = generateKeyPair(), daemon = generateKeyPair(), calls: string[] = []
   const f = await fixture({ endpoint: async () => ({ serverId: 'original-host-endpoint', keyPair: daemon, authorize: async publicKey => { calls.push(publicKey); return { principal: { kind: 'device', id: 'original-host:original-device' } } } }) })
@@ -451,7 +474,13 @@ it('device ingress remains device, explicit pins precede original authorization,
   await expect(remote.call('settings.mesh.configure', { expectedRevision: saved.settings.revision, operationId: 'device-cannot-configure', configuration: f.config() })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   expect(calls).toEqual([exportPublicKey(key.publicKey)])
   const stranger = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: network.endpoint.offer }, relayKeyPair: generateKeyPair() }); cleanup.push(() => stranger.dispose())
-  await expect(stranger.call('system.endpoint', {})).rejects.toBeDefined(); expect(calls).toHaveLength(1)
+  // The same opaque Relay carries both the refusal and successful replies. A
+  // transport close alone cannot prove that the endpoint refused this device.
+  for (const read of ['runtime.owner.identity', 'system.endpoint'] as const) {
+    await expect(stranger.call(read, {}), read).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED',
+      controlFailure: { disposition: 'not_applied', confirmedInputBytes: null } })
+  }
+  expect(calls).toHaveLength(1)
   const retained = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: network.endpoint.offer }, relayKeyPair: retainedKey })
   cleanup.push(() => retained.dispose())
   const reverseEndpoint = await vi.waitFor(async () => {
