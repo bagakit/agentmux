@@ -43,6 +43,13 @@ Choose full to keep content or metadata to omit bodies and attachments. Setting
 enabled to false stops personal collection and keeps saved history. Managing
 a source does not authorize a Mote to read it or act on your behalf.
 
+When adding a source, send `createOnly: true` with the source and policy to
+`context.source`. If the source already exists, the result includes
+`existing: true` and the current source. No policy is changed. Review it and
+use its revision for an explicit edit. Do not combine createOnly with
+expectedRevision, expectedPolicy or cancelRange. Omitting createOnly keeps
+the existing create-or-update behavior.
+
 To act on a source as you last saw it, pass its opaque `revision` as
 `expectedRevision` to collect or source. This also protects a stop request
 when the same dates have been reopened. If the policy or page changed,
