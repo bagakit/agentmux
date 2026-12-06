@@ -1,3 +1,7 @@
+.project-knowledge__scope { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-2) var(--sp-4) var(--sp-3); min-width: 0; font-size: var(--fs-meta); }
+.project-knowledge__scope > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-knowledge__scope .selection-field { width: 100%; min-width: 0; }
+.project-knowledge__coverage { display: grid; gap: var(--sp-1); color: var(--text-3); line-height: 1.4; overflow-wrap: anywhere; }
 .project-knowledge__body { min-height: 0; overflow: auto; padding: 0 var(--sp-4) var(--sp-4); overflow-wrap: anywhere; font-size: var(--fs-meta); color: var(--text-2); }
 .project-knowledge__body summary { padding: var(--sp-3) 0; cursor: pointer; }
 .project-knowledge__line { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }

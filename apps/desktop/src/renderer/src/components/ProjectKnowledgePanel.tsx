@@ -15,6 +15,7 @@ import { openWorkspaceZoneFile } from '../lib/workspace-zone-file-actions'
 import { desktopProjectCatalog, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { workbenchNavigationSources } from '../lib/workbench-navigation-catalog'
 import { scratchTopicsForConfig, scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
+import { SelectionField } from './SelectionField'
 import { ProjectKnowledgeTemplate } from './ProjectKnowledgeTemplate'
 import { ProjectSections, type SectionFile } from './ProjectSections'
 import './project-knowledge.css'
@@ -207,23 +208,25 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
       <IconButton type="button" title="Refresh sources" aria-label="Refresh sources" onClick={refresh}><Refresh size={14}/></IconButton>
       <IconButton type="button" title="Back to project" aria-label="Back to project" onClick={onClose}><Close size={14}/></IconButton>
     </header>
-    <label className="project-knowledge__scope">
-      <span>Original project</span>
-      <select aria-label="Original project for Markdown" value={knowledgeSpaceId} onChange={event => {
-        setKnowledgeSpaceId(event.target.value)
-        setListing(undefined)
-        setSelection(undefined)
-        setRequest({ query: query.trim() })
-      }}>
-        {knowledgeSpaces.map(value => <option key={value.spaceId} value={value.spaceId}>{value.name} · {value.directoryPath}</option>)}
-      </select>
-    </label>
-    <p className="project-knowledge__coverage" role="status">
-      {canEditKnowledge ? 'Current project knowledge' : 'Read-only knowledge from the selected project'}
-      {' · '}{knowledgeSpace?.directoryPath ?? 'Original project unavailable'}
-      {listing ? ` · ${listing.sources.length} selected source${listing.sources.length === 1 ? '' : 's'} · ${listing.documents.length} Markdown file${listing.documents.length === 1 ? '' : 's'}` : ' · Reading selected sources…'}
-      {listing?.nextCursor ? ' · Partial result' : listing?.unavailable.length ? ' · Coverage incomplete' : ''}
-    </p>
+    <div className="project-knowledge__scope" title={knowledgeSpace?.directoryPath}>
+      {knowledgeSpaces.length > 1 ? <SelectionField appearance="compact" label="Original project for Markdown"
+        value={knowledgeSpaceId} searchable
+        options={knowledgeSpaces.map(project => ({ value: project.spaceId, label: project.name,
+          description: project.hostId + ' · ' + project.directoryPath }))}
+        onValueChange={id => {
+          if (id === knowledgeSpaceId) return
+          setKnowledgeSpaceId(id)
+          setListing(undefined)
+          setSelection(undefined)
+          setRequest({ query: query.trim() })
+        }} /> : <strong>{knowledgeSpace?.name ?? 'Original project unavailable'}</strong>}
+      <div className="project-knowledge__coverage" role="status">
+        {!canEditKnowledge && knowledgeSpace ? <span>Read-only knowledge from the selected project</span> : null}
+        {listing ? <span>{listing.sources.length} source{listing.sources.length === 1 ? '' : 's'}
+          {' · '}{listing.documents.length} Markdown file{listing.documents.length === 1 ? '' : 's'}</span> : null}
+        {listing?.nextCursor ? <span>Partial result</span> : listing?.unavailable.length ? <span>Coverage incomplete</span> : null}
+      </div>
+    </div>
     <form className="topic-knowledge-search" role="search" onSubmit={event=>{ event.preventDefault(); setRequest({query:query.trim()}) }}>
       <Search size={14}/>
       <TextInput aria-label="Search project Markdown" placeholder="Search Markdown" value={query} onChange={e=>setQuery(e.target.value)}/>
