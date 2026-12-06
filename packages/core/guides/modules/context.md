@@ -31,7 +31,9 @@ subscription. Agent Sessions cannot perform them, even for a subscribed channel.
 Pass `{}` to connectors to compare the capabilities declared for each Agent
 and Human identity. Capabilities never grant access. Pass `{}` to sources to
 read the first 50 personal sources. For the next page pass `{"after":SOURCE}`
-with the exact source returned as next.
+with the exact source returned as next. To check one saved source directly,
+pass `{"source":SOURCE}` without `after`. The result has zero or one source
+and no next page. Match the adapter, account and channel together.
 
 After checking the account, use source with input like this.
 
@@ -140,7 +142,14 @@ Example input with placeholders
 {"userId":"local","subscriptionId":"project-a","target":{"spaceId":"SPACE","zoneId":"ZONE","expectedResource":{"hostId":"local","workspaceId":"WORKSPACE","workspacePath":"/original/workspace"}},"source":{"adapterId":"feishu","accountId":"ou_USER","channelId":"oc_CHAT"}}
 ~~~
 
-Use a fresh ID. By default the grant reads shared intake only. To limit fields,
+Use a fresh ID. For a saved source, pass its confirmed `retention` as
+`expectedRetention` (either `metadata` or `full`). Creating the grant fails
+if the exact source is missing or the value changed. Read it again and
+confirm the new setting. Collection progress alone does not affect the check.
+The check is optional and does not limit future retention or change the read
+scope. Retry an uncertain grant with the original ID and input.
+
+By default the grant reads shared intake only. To limit fields,
 add `"scope":{"read":"metadata"}` for identifiers, type and timestamps or use
 `summary` for plain text only. Media, structured content and messages with
 native mentions or attachment references have no preview body in this scope.
