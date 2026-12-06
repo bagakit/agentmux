@@ -5,7 +5,7 @@ import type { ScratchTopicSnapshot } from './mote-topic-model.js'
 import { scratchTopicIdentityPath } from './mote-topic-model.js'
 import { isMoteDirectoryEntry } from './mote-directory.js'
 import { directoryIdentity, homeZoneId } from './mote-model.js'
-type SpaceZoneBindings = Record<string, { topicId?: string; contentKind?: string }>
+type SpaceZoneBindings = Record<string, { topicId?: string; contentKind?: string; relations?: Record<string, boolean> }>
 
 export const UNCLASSIFIED_TOPIC_CATEGORY_ID = '00000000-0000-4000-8000-000000000000'
 export function isKnowledgeTopic(topic: ScratchTopicSnapshot): boolean {
@@ -14,6 +14,13 @@ export function isKnowledgeTopic(topic: ScratchTopicSnapshot): boolean {
 /** A temporary Host metadata gap does not erase a confirmed original Mote identity. */
 export function isKnowledgeTopicInBindings(topic: ScratchTopicSnapshot, bindings: SpaceZoneBindings): boolean {
   return isKnowledgeTopic(topic) && !Object.values(bindings).some(binding => binding.topicId === topic.id && binding.contentKind === 'mote')
+}
+export function isTopicVisibleInBinding(topic: ScratchTopicSnapshot, binding: SpaceZoneBindings[string] | undefined,
+  bindings: SpaceZoneBindings, categorySpaceId?: string): boolean {
+  if (categorySpaceId !== undefined && binding?.relations?.[categorySpaceId] !== true) return false
+  return isKnowledgeTopicInBindings(topic, bindings) ||
+    binding?.contentKind === 'topic' ||
+    isKnowledgeTopic(topic) && binding?.contentKind === 'mote' && !topic.moteArchive
 }
 export function topicContentSpaceId(workspace: Pick<WorkspaceRecord, 'hostId' | 'path'>, topic: Pick<ScratchTopicSnapshot, 'directoryPath' | 'identityDirectoryPath'>): string {
   return directoryIdentity(workspace.hostId, scratchTopicIdentityPath(workspace, topic))

@@ -2,7 +2,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import type { TopicCategory } from '@agentmux/core/control'
-import { isKnowledgeTopicInBindings } from '@agentmux/host/topic-categories'
+import { isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
 import { SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
 import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { categorySpaceIconTarget } from '../lib/space-object-appearance'
@@ -38,9 +38,8 @@ function categoryTopics(
   workspace: WorkspaceRecord
 ): ScratchTopicSnapshot[] {
   return (topics ?? []).filter(topic => {
-    if (!isKnowledgeTopicInBindings(topic, bindings)) return false
     const address = originalTopicAddress(workspace, topic, bindings)
-    return Boolean(address && bindings[address.zoneId]?.relations?.[category.spaceId] === true)
+    return Boolean(address && isTopicVisibleInBinding(topic, bindings[address.zoneId], bindings, category.spaceId))
   })
 }
 

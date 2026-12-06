@@ -3,7 +3,7 @@ import { formatZoneAddress } from '@agentmux/core/sharing'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { usePathDisplay } from '../hooks/usePathDisplay'
-import { isKnowledgeTopicInBindings } from '@agentmux/host/topic-categories'
+import { isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -83,7 +83,6 @@ export function WorkspaceTopicsPanel({
 }) {
   const displayPath = usePathDisplay()
   const bindings = useAppStore(state => state.spaceZoneBindings)
-  const categories = useAppStore(state => state.topicCategories)
   const category = useAppStore(state => state.topicCategories.find(category => category.spaceId === categorySpaceId))
   const layout = useAppStore((state) => state.layouts[workspace.id])
   const tabs = useAppStore(useShallow(state => workbenchDisplayTabs(state.tabs, workspace.id, layout)))
@@ -134,13 +133,8 @@ export function WorkspaceTopicsPanel({
   const userTopics = useMemo(() => topics?.filter(topic => {
     const address = originalTopicAddress(workspace, topic, bindings)
     const original = address ? bindings[address.zoneId] : undefined
-    // The original Category keeps its same-object entry. A partial personality write
-    // cannot make a still-confirmed Topic vanish while its operation is recoverable.
-    const inCategory = categories.some(item => original?.relations?.[item.spaceId] === true)
-    const visibleKind = isKnowledgeTopicInBindings(topic, bindings) || original?.contentKind === 'topic' ||
-      original?.contentKind === 'mote' && inCategory && !topic.moteArchive
-    return visibleKind && (!categorySpaceId || original?.relations?.[categorySpaceId] === true)
-  }) ?? null, [topics, bindings, categories, categorySpaceId, workspace])
+    return isTopicVisibleInBinding(topic, original, bindings, categorySpaceId)
+  }) ?? null, [topics, bindings, categorySpaceId, workspace])
   const projected = useMemo(() => {
     if (!userTopics) return null
     const byId = new Map(userTopics.map(topic => [topic.id, topic]))
