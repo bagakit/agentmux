@@ -125,10 +125,11 @@ export function useSourceFolderNavigation(query: string, actions?: {
 /** One tree for a confirmed device. The tree key is a resource Host, never the
  * connection path. Only a matching runtime can join its configured SSH host. */
 export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostId = 'local', parentId = 'space:folders', context = '',
-  configured = empty, deviceLabel = context, catalog, configuredRow, visible = false, meshRoutes, runtimeId }: {
+  configured = empty, deviceLabel = context, catalog, configuredRow, matchesConfigured, visible = false, meshRoutes, runtimeId }: {
   deviceLabel?: string
   catalog?: DirectoryCatalog | undefined
   configured?: WorkspaceProject[]
+  matchesConfigured?(id: string): boolean
   configuredRow?(node: ProjectRailNode, parent: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined): ReactNode
   visible?: boolean
   meshRoutes?: readonly string[] | undefined
@@ -180,7 +181,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   const filtering = Boolean(navigation.query.trim())
   const groups = filtering ? filterProjectRail(tree, (project, group) => project.source
     ? matchesSourceProject(displayPath, navigation.query, context, project.source, group)
-    : matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId))) : tree
+    : (!project.entry && matchesConfigured?.(project.id) === true) || matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId))) : tree
   function open(fact: SourceFolderFact) {
     const carrierHostId = fact.carrierHostId ?? navigation.carrier?.id
     if (!carrierHostId) return

@@ -1,5 +1,13 @@
 .space-topics-tree, .space-topics-tree .space-section { min-width: 0; }
 .space-category-heading { display: flex; align-items: center; min-width: 0; }
+button.project-topic-overview {
+  border: 0; background: transparent; cursor: pointer;
+  display: inline-flex; align-items: center; gap: var(--sp-1); flex: none;
+  min-height: var(--rail-row-min); padding-inline: var(--sp-1); border-radius: var(--radius-sm);
+  color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums;
+}
+.project-topic-overview:focus:not(:focus-visible) { outline: none; }
+.project-topic-overview:is(:hover, :focus-visible, [aria-current="page"]) { color: var(--text); background: var(--surface-2); }
 .topic-project-entry__content { flex: 1; min-width: 0; display: grid; align-content: start; gap: var(--sp-1); }
 .project-rail-entry:is(:hover, :focus-within) > .space-row-action[aria-haspopup="menu"],
 .project-rail-entry > .space-row-action[aria-expanded="true"] { opacity: 1; pointer-events: auto; }

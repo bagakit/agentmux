@@ -1,4 +1,4 @@
-import { type CSSProperties, useMemo } from 'react'
+import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import type { TopicCategory } from '@agentmux/core/control'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -18,7 +18,8 @@ import { SpaceObjectContextMenu } from './SpaceObjectContextMenu'
 import { TopicCategoryContextMenu, TopicCategoryActionsMenu } from './TopicCategoryMenu'
 
 type PinnedTopic = { topic: ScratchTopicSnapshot; target: SpaceIconTarget | null }
-type Entry = { category: TopicCategory; count: number | null; matches: boolean; pinnedTopics: PinnedTopic[] }
+export type TopicProject = { category: TopicCategory; count: number | null; matches: boolean; pinnedTopics: PinnedTopic[] }
+const ThemeObjectTopicIcon = semanticIconComponent('object.topic')
 const ThemeActionPinIcon = semanticIconComponent('action.pin')
 const NO_PINNED_TOPIC_IDS: readonly string[] = []
 
@@ -49,9 +50,9 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
     return bySpace
   }, [workspace, topics, bindings])
   return useMemo(() => {
-    const byHost = new Map<string, Entry[]>()
-    if (!workspace) return byHost
-    const bySpace = new Map<string, Entry>()
+    const byHost = new Map<string, TopicProject[]>()
+    const bySpace = new Map<string, TopicProject>()
+    if (!workspace) return { byHost, bySpace }
     const pinned = new Set(pinnedIds)
     for (const category of categories) {
       if (bySpace.has(category.spaceId)) continue
@@ -74,7 +75,7 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
         })
       }
     }
-    return byHost
+    return { byHost, bySpace }
   }, [workspace, categories, topicsBySpace, countKnown, bindings, pinnedIds, query, catalog])
 }
 
@@ -84,8 +85,9 @@ export function openTopicProject(workspace: WorkspaceRecord, category: TopicCate
     retainedSpatialFocus: null, workbenchNavigationInputPolicy: null })
 }
 
-export function TopicProjectEntry({ entry, workspace, parentId, active, icons, onChangeIcon, onRename }: {
-  entry: Entry; workspace: WorkspaceRecord; parentId: string; active: boolean; icons: SpaceIconOverrides
+export function TopicProjectEntry({ entry, workspace, parentId, active, icons, onChangeIcon, onRename, folder }: {
+  folder?: { depth: number; render(overview: ReactNode, target: SpaceIconTarget): ReactNode }
+  entry: TopicProject; workspace: WorkspaceRecord; parentId: string; active: boolean; icons: SpaceIconOverrides
   onChangeIcon(target: SpaceIconTarget): void; onRename(category: TopicCategory): void
 }) {
   const { category, count } = entry
@@ -96,16 +98,23 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
   const openTopic = useAppStore(state => state.openScratchTopic)
   const togglePinned = useAppStore(state => state.togglePinnedItem)
   const reportError = useAppStore(state => state.reportError)
-  const categoryNavigationId = local ? `topic-category:${category.categoryId}` : `topic-project:${category.spaceId}`
+  const categoryNavigationId = folder ? category.spaceId : local ? `topic-category:${category.categoryId}` : `topic-project:${category.spaceId}`
   const actions = { target, ...(local ? { onChangeIcon, onRename: () => onRename(category) } : {}),
     onCopyLink: () => void copyTextToClipboard(formatSpaceAddress({ spaceId: category.spaceId }), useAppStore.getState().reportError) }
+  const overviewLabel = `${category.title} overview · ${count === null ? 'Topic count unavailable' : `${count} ${count === 1 ? 'Topic' : 'Topics'}`}`
   return <div className="project-rail-entry" data-space-entry>
     <div className="topic-project-entry__content">
-      <TopicCategoryContextMenu {...actions}>
+      {folder ? folder.render(
+        <button type="button" className="project-topic-overview" data-project-entry-space={category.spaceId}
+          title={overviewLabel} aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
+          onClick={() => openTopicProject(workspace, category)}>
+          <ThemeObjectTopicIcon size={13} aria-hidden="true" />{count ?? '—'}
+        </button>, target
+      ) : <TopicCategoryContextMenu {...actions}>
         <div className="project-rail-row-shell space-category-heading" style={{ '--rail-depth': 1 } as CSSProperties }>
           <ProjectPathButton name={category.title} detail={category.hostId + ' · ' + category.directoryPath} type="button"
             className={'project-rail-row' + (active ? ' project-rail-row--active' : '')}
-            aria-label={`${category.title} overview · ${count === null ? 'Topic count unavailable' : `${count} ${count === 1 ? 'Topic' : 'Topics'}`}`} aria-current={active ? 'page' : undefined}
+            aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
             data-project-entry-space={category.spaceId} data-space-nav={categoryNavigationId}
             data-space-parent={parentId} data-space-icon-target={target.key}
             onClick={() => openTopicProject(workspace, category)}>
@@ -115,17 +124,17 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
             </span>
           </ProjectPathButton>
         </div>
-      </TopicCategoryContextMenu>
+      </TopicCategoryContextMenu>}
       {entry.pinnedTopics.map(({ topic, target: topicTarget }) => {
         const selected = activeWorkspaceId === workspace.id && selection?.topicId === topic.id
         return <SpaceObjectContextMenu key={topic.id} target={topicTarget} onChangeIcon={onChangeIcon}
           returnFocus={() => {
             const sibling = [...document.querySelectorAll<HTMLButtonElement>('[data-space-pin-owner="__scratch__"]')]
               .find(button => button.dataset.spaceParent === categoryNavigationId && button.dataset.spaceNav !== `topic:${topic.id}`)
-            return sibling ?? document.querySelector<HTMLButtonElement>(`[data-space-nav="${categoryNavigationId}"]`)
+            return sibling ?? document.querySelector<HTMLButtonElement>(`[data-space-nav="${CSS.escape(categoryNavigationId)}"]`)
           }}
           topicActions={{ pinned: true, onTogglePin: () => togglePinned(SCRATCH_WORKSPACE_ID, topic.id) }}>
-          <div className="project-rail-row-shell" style={{ '--rail-depth': 2 } as CSSProperties}>
+          <div className="project-rail-row-shell" style={{ '--rail-depth': (folder?.depth ?? 1) + 1 } as CSSProperties}>
             <button type="button" className={`project-rail-row project-rail-row--pinned-child${selected ? ' project-rail-row--active' : ''}`}
               data-space-nav={`topic:${topic.id}`} data-space-parent={categoryNavigationId} data-space-pin-owner={SCRATCH_WORKSPACE_ID}
               {...(topicTarget ? { 'data-space-icon-target': topicTarget.key } : {})}
