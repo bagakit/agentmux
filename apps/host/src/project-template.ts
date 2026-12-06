@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { AgentMuxRpcCallContext, AgentMuxSpatialStateStore } from '@agentmux/core'
 import type { ProjectTemplateParams, ProjectTemplateResult } from '@agentmux/core/control'
-import type { AgentMuxRpcFilesOwner, FileEntryWitness, FileReadResource, FileWriteContext } from '@agentmux/core/files'
-import { zoneFileResource } from './file-resource-model.js'
+import type { AgentMuxRpcFilesOwner, FileEntryWitness, FileWriteContext } from '@agentmux/core/files'
+import { confirmsProjectFile, projectFileResource } from './project-resource.js'
 
 const readme = '# Knowledge\n\n## Context\n\n## Sources\n\n[References](refs/)\n\n## Results\n\n[Outcomes](outcome/)\n'
 const paths = ['README.md', 'refs', 'outcome'] as const
@@ -16,7 +16,7 @@ const witness = (entry: FileEntryWitness) => [...generation(entry), entry.size, 
 /** Use the original Files operations. The preview is a directory precondition, never a grant. */
 export async function applyProjectTemplate(
   raw: ProjectTemplateParams, files: AgentMuxRpcFilesOwner,
-  spatial: Pick<AgentMuxSpatialStateStore, 'readSpaceZone'>, context?: TemplateContext
+  spatial: Pick<AgentMuxSpatialStateStore, 'readProjectZone'>, context?: TemplateContext
 ): Promise<ProjectTemplateResult> {
   const params = structuredClone(raw), { action, spaceId, resource } = params
   const { hostId, workspaceId, workspacePath, zoneId, zonePath } = resource
@@ -25,28 +25,23 @@ export async function applyProjectTemplate(
   const reply: ProjectTemplateResult = { action, spaceId, resource, items, ...(operationId ? { operationId } : {}) }
   const actor = context?.actor ?? context?.principal
   const base = { spaceId, zoneId, expectedResource: { hostId, workspaceId, workspacePath } }
-  const original = async () => {
+  const changed = (): never => {
+    throw new Error('The original project or directory binding changed. Check the original Zone.')
+  }
+  const original = async (path: string) => {
     context?.signal?.throwIfAborted()
     await context?.assertCurrent?.()
-    const point = await spatial.readSpaceZone(zoneId, spaceId)
+    const point = await spatial.readProjectZone(zoneId, spaceId)
     context?.signal?.throwIfAborted()
-    const zone = point?.zones.find(z => z.zoneId === zoneId)
-    if (!zone || !point?.spaces.some(s => s.spaceId === spaceId && s.kind === 'folder' && s.hostId === hostId) ||
-        !point.bindings.some(b => b.spaceId === spaceId && b.zoneId === zoneId) ||
-        zone.workspaceId !== workspaceId || zone.hostId !== hostId || zone.directoryPath !== zonePath ||
-        (zone.kind !== 'directory' && zone.kind !== 'worktree'))
-      throw new Error('The original project or directory binding changed. Check the original Zone.')
-    return zone
+    if (!point) return changed()
+    return projectFileResource(point, spaceId, resource, path, changed)
   }
   const check = async (path: string) => {
-    const zone = await original()
+    const expected = await original(path)
     if (!files.stat) throw new Error('The original Files path owner is unavailable.')
-    const mapped = zoneFileResource({ id: workspaceId, hostId, path: workspacePath }, zone, path)
-    const expected: FileReadResource = { ...resource, path: mapped.path }
     const { resource: actual, result } = await files.stat({ ...base, path })
     if (result.status !== 'observed') throw new Error(result.message)
-    if (!actual || actual.logicalDirectory !== undefined || Object.keys(expected).some(key =>
-      expected[key as keyof FileReadResource] !== actual[key as keyof FileReadResource]))
+    if (!confirmsProjectFile(actual, expected))
       throw new Error('The original Files target changed. Recheck this project directory.')
     return { expected, observation: result.observation }
   }
@@ -89,8 +84,7 @@ export async function applyProjectTemplate(
     }
 
     const listing = await files.list({ ...base, path: '.', mode: 'directory', limit: 1 })
-    if (listing.result.status !== 'directory-listed' || listing.resource?.zonePath !== zonePath ||
-        listing.resource.path !== directory.expected.path) return stopped(listing.result.status === 'unknown' ? listing.result.message : 'The original directory listing is unconfirmed.')
+    if (listing.result.status !== 'directory-listed' || !confirmsProjectFile(listing.resource, directory.expected)) return stopped(listing.result.status === 'unknown' ? listing.result.message : 'The original directory listing is unconfirmed.')
     const empty = listing.result.complete && listing.result.entries.length === 0
     for (const item of items) {
       const { observation } = await target(item.path)
@@ -114,7 +108,7 @@ export async function applyProjectTemplate(
           item.status = 'exists'
           item.message = 'This path appeared after preview. Existing content was kept.'
         } else if (item.kind === 'directory') {
-          await original()
+          await original(path)
           const { result } = await files.mkdir({ ...base, path, expectedResource: expected, operationId: operation(path),
             expected: { root: observation.root, parent: observation.parent }, expectedAbsent: true }, { ...context, actor })
           item.status = result.filesystem === 'created' && result.durability === 'confirmed' ? 'created'
@@ -122,7 +116,7 @@ export async function applyProjectTemplate(
           if (item.status !== 'created') item.message = result.message ?? 'Inspect the original directory operation before continuing.'
         } else {
           const { result } = await files.create({ ...base, path, expectedResource: expected, content: readme, expectedRevision: null },
-            { ...context, actor, beforeWrite: async () => { await context?.beforeWrite?.(); await target(path); await original() } })
+            { ...context, actor, beforeWrite: async () => { await context?.beforeWrite?.(); await target(path); await original(path) } })
           item.status = result.status === 'written' ? 'created' : result.status === 'unknown' ? 'unknown' : 'failed'
           if (result.status !== 'written') item.message = result.status === 'conflict' ? 'A file already exists. The original was kept.' : result.message
         }

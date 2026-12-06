@@ -1,9 +1,9 @@
 import { AgentMuxError, PROJECT_KNOWLEDGE_MAX_SOURCES, parseFileListResult, parseFileReadResult, parseProjectKnowledgeResult, projectSourceKey,
-  type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore, type FileReadResource, type ProjectKnowledgeChange,
+  type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore, type ProjectKnowledgeChange,
   type ProjectKnowledgeListing, type ProjectKnowledgeQuery, type ProjectKnowledgeSource } from '@agentmux/core'
-import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
+import { isProjectSpace, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { FileReadOwner } from './file-read-owner.js'
-import { zoneFileResource } from './file-resource-model.js'
+import { confirmsProjectFile, projectFileResource } from './project-resource.js'
 import { DOCUMENT_MAX_BYTES, SEARCH_MAX_BYTES, SEARCH_MAX_CANDIDATES } from './knowledge-budget.js'
 
 const key = (spaceId: string) => 'owned:project-knowledge:' + spaceId
@@ -18,7 +18,7 @@ function mismatch(): never {
   throw new AgentMuxError('The project or its original Zone changed. Keep the original reference and inspect the project before retrying.', 'PROJECT_KNOWLEDGE_RESOURCE_CHANGED')
 }
 function sources(graph: Readonly<AgentMuxSpatialGraph> | undefined, spaceId: string) {
-  if (!graph?.spaces.some(space => space.spaceId === spaceId && space.kind === 'folder' && Boolean(space.projectId))) mismatch()
+  if (!graph || !isProjectSpace(graph, graph.spaces.find(space => space.spaceId === spaceId))) mismatch()
   const saved = graph.resources[key(spaceId)]
   if (saved === undefined) return { spaceId, revision: 0, sources: [] }
   if (!saved || Array.isArray(saved) || typeof saved !== 'object') mismatch()
@@ -27,22 +27,12 @@ function sources(graph: Readonly<AgentMuxSpatialGraph> | undefined, spaceId: str
   return { spaceId, revision: result.revision, sources: result.sources }
 }
 function mapped(graph: Readonly<AgentMuxSpatialGraph>, spaceId: string, source: ProjectKnowledgeSource) {
-  const { zoneId, hostId, workspaceId, workspacePath, zonePath } = source.resource
-  const zone = graph.zones.find(z => z.zoneId === zoneId)
-  if (!zone || !graph.bindings.some(b => b.zoneId === zoneId && b.spaceId === spaceId) ||
-      zone.kind !== 'directory' && zone.kind !== 'worktree') mismatch()
-  const result = zoneFileResource({ id: workspaceId, hostId, path: workspacePath }, zone, source.path)
-  if (result.directoryPath !== zonePath) mismatch()
-  return result.path
+  return projectFileResource(graph, spaceId, source.resource, source.path, mismatch)
 }
 
 function request(spaceId: string, { resource, path }: ProjectKnowledgeSource) {
   const { hostId, workspaceId, workspacePath, zoneId } = resource
   return { spaceId, zoneId, path, expectedResource: { hostId, workspaceId, workspacePath } }
-}
-function check(r: FileReadResource | null, source: ProjectKnowledgeSource, path: string) {
-  if (!r || r.path !== path || r.zoneId !== source.resource.zoneId || r.zonePath !== source.resource.zonePath ||
-      r.workspaceId !== source.resource.workspaceId || r.workspacePath !== source.resource.workspacePath || r.hostId !== source.resource.hostId) mismatch()
 }
 function encodeCursor(cursor: ProjectKnowledgeCursor): string {
   return Buffer.from(JSON.stringify(cursor)).toString('base64url')
@@ -82,7 +72,7 @@ export async function changeProjectSource(input: ProjectKnowledgeChange, files: 
     const expectedKind = source.kind === 'markdown' ? 'file' : 'directory'
     if (observation.status !== 'observed' || observation.observation.entry.kind !== expectedKind)
       throw new AgentMuxError('message' in observation ? observation.message : 'Select an existing directory or Markdown file.', 'PROJECT_KNOWLEDGE_SOURCE_UNCONFIRMED')
-    check(result.resource, source, original)
+    if (!confirmsProjectFile(result.resource, original)) mismatch()
   }
   const remaining = old.sources.filter(item => projectSourceKey(item) !== projectSourceKey(source))
   const next = { spaceId, revision: expectedRevision + 1, sources: action === 'remove' ? remaining :
@@ -125,7 +115,7 @@ export async function projectKnowledge(input: ProjectKnowledgeQuery, files: File
         const target = { ...request(spaceId, source), limit: PROJECT_KNOWLEDGE_FILE_DISCOVERY_LIMIT }
         const result = parseFileListResult(await files.list(target, signal ? { signal } : {}), target)
         if (result.result.status !== 'listed') throw new Error(result.result.status === 'unknown' ? result.result.message : 'Directory listing unavailable.')
-        check(result.resource, source, original)
+        if (!confirmsProjectFile(result.resource, original)) mismatch()
         seen.add(directory)
         if (!result.result.complete || result.result.omitted !== 'none')
           listing.unavailable.push(source.path + ': ' + (result.result.partialReason ?? result.result.omitted))
@@ -159,7 +149,7 @@ export async function projectKnowledge(input: ProjectKnowledgeQuery, files: File
               listing.unavailable.push(path + ': ' + ('message' in observed.result ? observed.result.message : 'Markdown source is unavailable.'))
               continue
             }
-            check(observed.resource, source, original)
+            if (!confirmsProjectFile(observed.resource, original)) mismatch()
           }
           listing.documents.push({ sourceIndex, path, snippet: null })
           continue
@@ -178,9 +168,9 @@ export async function projectKnowledge(input: ProjectKnowledgeQuery, files: File
           listing.unavailable.push(path + ': ' + ('message' in result.result ? result.result.message : result.result.status))
           continue
         }
-        const workspacePath = source.kind === 'markdown' ? original
-          : (original === '.' ? '' : original + '/') + (source.path === '.' ? path : path.slice(source.path.length + 1))
-        check(result.resource, child, workspacePath)
+        const workspacePath = source.kind === 'markdown' ? original.path
+          : (original.path === '.' ? '' : original.path + '/') + (source.path === '.' ? path : path.slice(source.path.length + 1))
+        if (!confirmsProjectFile(result.resource, { ...original, path: workspacePath })) mismatch()
         const body = result.result.document.content
         const offset = body.toLocaleLowerCase().indexOf(query)
         if (offset >= 0) listing.documents.push({ sourceIndex, path, snippet: body.slice(Math.max(0,offset-40),offset+120) })

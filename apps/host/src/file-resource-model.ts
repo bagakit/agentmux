@@ -20,8 +20,12 @@ export function zoneFileResource(workspace: Pick<FileWorkspace, 'id' | 'hostId' 
   if (relativeDirectory.split('/').some(segment => segment === '.' || segment === '..' || outside && segment.includes('\\'))) {
     throw new Error('The confirmed Zone directory cannot be represented in the original Files scope.')
   }
+  return { directoryPath, relativeDirectory, ...(outside ? { logicalDirectory: relativeDirectory } : {}), path: zoneFilePath(relativeDirectory, requestedPath) }
+}
+
+export function zoneFilePath(relativeDirectory: string, requestedPath: string): string {
   if (requestedPath && (requestedPath.startsWith('/') || /^[A-Za-z]:/.test(requestedPath) ||
       requestedPath.includes('\0') || requestedPath.split('/').some(segment => segment === '..'))) throw new Error('Choose a relative path inside the selected Zone directory.')
   const relativePath = requestedPath.split('/').filter(segment => segment && segment !== '.').join('/')
-  return { directoryPath, relativeDirectory, ...(outside ? { logicalDirectory: relativeDirectory } : {}), path: relativeDirectory && relativePath ? `${relativeDirectory}/${relativePath}` : relativeDirectory || relativePath || (requestedPath ? '.' : '') }
+  return relativeDirectory && relativePath ? `${relativeDirectory}/${relativePath}` : relativeDirectory || relativePath || (requestedPath ? '.' : '')
 }
