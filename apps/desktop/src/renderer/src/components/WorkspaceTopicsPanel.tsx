@@ -148,6 +148,7 @@ export function WorkspaceTopicsPanel({
   }, [userTopics, topicOrder, pinnedTopics])
   const currentTopic = projected?.find(topic => topic.id === topicId)
   const topicsComplete = topics !== null && !discoveryError
+  const topicReadErrorCount = projected?.filter(topic => topic.readError).length ?? 0
   const paths = useTopicSessionPaths(workspace, topics ?? NO_TOPICS)
   const openWorkSurfaces = useMemo(() => openTopicWorkSurfaces(layout, tabs), [layout, tabs])
   const isPending = (operation: PendingOperation): boolean => pendingOperations.current.has(operation)
@@ -498,6 +499,10 @@ export function WorkspaceTopicsPanel({
         </DndContext>
       ) : null}
       {discoveryError && (projected?.length ?? 0) > 0 ? <div className="surface-inline-error" role="alert">Topics could not be refreshed: {discoveryError}. Existing work surfaces remain available. <Button type="button" aria-label="Retry Topics" onClick={retryDiscovery}>Retry Topics</Button></div> : null}
+      {topicReadErrorCount > 0 && !discoveryError ? <div className="surface-inline-error" role="alert">
+        {topicReadErrorCount === 1 ? 'A Topic directory could not be confirmed.' : `${topicReadErrorCount} Topic directories could not be confirmed.`}
+        {' '}Existing work surfaces remain available. <Button type="button" aria-label="Retry Topics" onClick={retryDiscovery}>Retry Topics</Button>
+      </div> : null}
       <TopicPromotionDialog target={promotionTarget} onClose={() => setPromotionTarget(null)} onPromoted={receipt => setPromoted({ topicId: receipt.topicId, categorySpaceId: promotionTarget?.categorySpaceId })} />
       <TopicMoveDialog target={moveTarget} onClose={() => setMoveTarget(null)} />
       <SpaceIconPicker target={iconTarget} onClose={() => setIconTarget(null)} returnFocus={() =>
