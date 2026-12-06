@@ -177,6 +177,83 @@ it('reads saved choices when opening Derive and freezes the choices confirmed th
   await originalPreserved()
 })
 
+it('confirms an empty Automation transfer across directories before closing only the selected source', async () => {
+  const starts = f.started.length
+  await chooseTargetAndAgent(true, true, false)
+  const operation = await firstTakeoverResult(), report = operation.report!
+  expect(report.agent?.cwd).not.toBe(f.source.workspacePath)
+  expect(report.agent?.takeoverRecipient?.handoff).toBe('confirmed')
+  expect(operation.phase, JSON.stringify(report.issues)).toBe('succeeded')
+  const transfer = report.automationTransfer
+  expect(transfer).toMatchObject({ sourceSessionId: f.source.agentSessionId, recipientSessionId: report.agent!.agentSessionId,
+    operationId: report.agent!.takeover!.source.automationOperationId, arrangementIds: [] })
+  expect(report.sourceStop).toMatchObject({ agentSessionId: f.source.agentSessionId, expectedRun: f.source.run })
+  const inspection = await f.rpc.call('space.inspect', { target: { operationId: operation.operationId } })
+  expect(inspection.request?.report?.automationTransfer).toEqual(transfer)
+  expect((await f.rpc.call('agent.open', operation.takeoverSource.coreRequest!)).automationTransfer).toEqual(transfer)
+  expect(f.started).toHaveLength(starts + 1)
+})
+
+it('retains a paused arrangement and the source when Automation would cross execution directories', async () => {
+  const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
+  const { schedule } = await f.rpc.call('schedule.create', { operationId: 'owned-rule', target, everyMs: 10_800_000, prompt: 'Retained instruction' })
+  const { schedule: paused } = await f.rpc.call('schedule.pause', { operationId: 'pause-rule', scheduleId: schedule.loopId, expectedRevision: 1 })
+  await chooseTargetAndAgent(true, true, false)
+  const operation = await firstTakeoverResult(), report = operation.report!
+  expect(report.agent?.takeoverRecipient?.handoff).toBe('confirmed')
+  expect(report.issues).toContainEqual(expect.objectContaining({ step: 'automation-transfer', message: expect.stringContaining('execution directory') }))
+  expect(report.automationTransfer).toBeUndefined()
+  expect(report.sourceStop).toBeUndefined()
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toMatchObject({ run: f.source.run })
+  expect((await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule).toEqual(paused)
+  expect(await automationStore.readAutomationTransfer(report.agent!.takeover!.source.automationOperationId!)).toBeNull()
+})
+
+it('keeps the confirmed handoff visible on inspection and continues only the selected source actions', async () => {
+  const starts = f.started.length
+  const transfer = automation.takeoverAutomation.bind(automation)
+  const attempt = vi.spyOn(automation, 'takeoverAutomation').mockImplementationOnce(async (input, advance) => {
+    if (!advance) return transfer(input)
+    throw Error('Transfer owner unavailable')
+  })
+  await chooseTargetAndAgent(true, true, false)
+  const { report, ...held } = await firstTakeoverResult()
+  expect(report?.agent?.takeoverRecipient?.handoff).toBe('confirmed')
+  expect(report?.automationTransfer).toBeUndefined()
+  expect(report?.sourceStop).toBeUndefined()
+  const reviewCard = () => document.querySelector('.session-takeover__promotion-path')!
+  expect(reviewCard().querySelector('h3')?.textContent).toBe('Handoff confirmed')
+  expect(reviewCard().textContent).toContain('Closing the original session requires a confirmed transfer.')
+  expect(reviewCard().textContent).not.toContain('Agent acceptance is unconfirmed')
+  expect(document.body.textContent).not.toContain('Unfinished Takeovers')
+  const writes = () => attempt.mock.calls.filter(([, advance]) => advance).map(([input]) => input)
+  const originalWrite = writes()[0]!
+  expect(writes()).toHaveLength(1)
+  await act(async () => {
+    useAppStore.setState({ agentOperations: restoredAgentOperations({
+      [agentOperationKey(held)]: { ...held, phase: 'unconfirmed' }
+    }) })
+  })
+  await dom.render(<SessionTakeoverSurface key="review-source-actions" source={source} active onClose={() => {}} />)
+  const review = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Review original Takeover'))!
+  await act(async () => { review.closest('details')!.open = true; review.click() })
+  await vi.waitFor(() => expect(reviewCard()?.querySelector('h3')?.textContent).toBe('Handoff confirmed'))
+  expect(reviewCard().textContent).toContain('Open created Agent')
+  expect(writes()).toHaveLength(1)
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toMatchObject({ run: f.source.run })
+  const resume = [...reviewCard().querySelectorAll('button')].find(button => button.textContent === 'Continue transfer and close original')!
+  await act(async () => resume.click())
+  await act(async () => {
+    await vi.waitFor(() => expect(retained().phase).toBe('succeeded'), { timeout: 10_000 })
+  })
+  expect(retained().operationId).toBe(held.operationId)
+  expect(writes()).toEqual([originalWrite, originalWrite])
+  expect(retained().report?.sourceStop?.expectedRun).toEqual(f.source.run)
+  expect(reviewCard().textContent).toContain('No Automation to transfer.')
+  expect(reviewCard().textContent).toContain('Original session closed.')
+  expect(f.started).toHaveLength(starts + 1)
+})
+
 it('transfers the original automation through Derive and confirms the separate Stop only after the transfer', async () => {
   const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
   const { schedule } = await f.rpc.call('schedule.create', { operationId: 'retained-automation', target, everyMs: 10_800_000, prompt: 'Original scheduled instruction' })
