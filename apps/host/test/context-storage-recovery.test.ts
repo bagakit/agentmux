@@ -231,6 +231,18 @@ it('restores a missing Context database without reviving old grants or Hook auth
     INSERT INTO context_hooks VALUES ('old-active',1);
     CREATE TABLE hook_watches(subscription TEXT PRIMARY KEY, since INTEGER NOT NULL, cursor TEXT, more INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL, issue TEXT);
     INSERT INTO hook_watches(subscription,since,due) VALUES ('old-active',1,0);
+    CREATE TABLE hook_rules(id TEXT PRIMARY KEY, subscription TEXT NOT NULL, event TEXT NOT NULL,
+      body TEXT NOT NULL, start INTEGER NOT NULL, managed INTEGER NOT NULL);
+    CREATE TABLE hook_delegates(subscription TEXT PRIMARY KEY);
+    CREATE TABLE hook_observation(subscription TEXT PRIMARY KEY, scope TEXT NOT NULL);
+    INSERT INTO hook_delegates VALUES ('old-active');
+    CREATE TABLE hook_batches(id INTEGER PRIMARY KEY, rule TEXT NOT NULL, event TEXT NOT NULL,
+      revision INTEGER NOT NULL, status TEXT NOT NULL, due INTEGER NOT NULL, size INTEGER NOT NULL,
+      threadId TEXT, agentSessionId TEXT, issue TEXT);
+    INSERT INTO context_ready(id,scope,at,subscription,schedule,submission,through)
+      VALUES (7,'scope',10,'old-active','rule','operation',1);
+    INSERT INTO hook_batches(id,rule,event,revision,status,due,size,threadId,agentSessionId)
+      VALUES (7,'rule','group',1,'unknown',0,1,'thread-1','agent-1');
   `)
   database.prepare('INSERT INTO actions(id,subscription,body,status) VALUES (?,?,?,?)')
     .run('pending-operation','old-active','draft','unknown')
@@ -252,6 +264,22 @@ it('restores a missing Context database without reviving old grants or Hook auth
   try {
     expect(restored.prepare('SELECT count(*) AS count FROM context_hooks').get()?.count).toBe(0)
     expect(restored.prepare('SELECT count(*) AS count FROM hook_watches').get()?.count).toBe(0)
+    expect(restored.prepare('SELECT status,due,threadId,agentSessionId FROM hook_batches WHERE id=7').get())
+      .toMatchObject({status:'unknown',due:0,threadId:'thread-1',agentSessionId:'agent-1'})
   } finally { restored.close() }
+  const rules = recovered.hooks.rules!
+  expect(rules.submitted(0).map(batch => batch.id)).toContain(7)
+  rules.finish(7,'accepted',{threadId:'thread-1',agentSessionId:'agent-1'})
+  expect(rules.execution(7)?.status).toBe('accepted')
+  expect(recovered.sources.info(source)).toMatchObject({
+    enabled:false, issue:expect.stringContaining('current user confirmation')
+  })
+  const confirmed = recovered.sources.configure({source,enabled:true,retention:'metadata',continuous:false})
+  expect(confirmed).toMatchObject({enabled:true,retention:'metadata',issue:null})
+  expect(confirmed).not.toHaveProperty('continuous')
+  const access = recovered.sources.access(source)
+  recovered.append({source,generation:access.generation,retention:access.retention},null,
+    {cursor:'manual',more:false,events:[live('manual') as ContextSignal]})
+  expect(recovered.item({source,sequence:2}).event).toMatchObject({id:'manual'})
   recovered.close()
 })
