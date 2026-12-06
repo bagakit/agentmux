@@ -183,7 +183,8 @@ function PresentedInlineComposer(props: InlineComposerProps) {
         }
         const insert: ComposerInsertionHandle['insert'] = (resolve, options) => insertComposerContent(editor, resolve, draftDocument, options, history)
         // Handle the original file before ProseMirror reads unrelated text or HTML.
-        if (files.length > 1 && onDropFiles) {
+        const isSingleNonImageFile = files.length === 1 && !image
+        if (onDropFiles && (files.length > 1 || isSingleNonImageFile)) {
           event.preventDefault()
           onDropFiles(files, insert)
           return true

@@ -3,7 +3,7 @@ import type { FileUploadIdentity } from '@agentmux/core/files'
 import type { AgentSessionControl } from '../../../shared/contracts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ComposerInsert, ComposerInsertionHandle, ComposerImagePreparation } from '@agentmux/client-ui/composer-insertion'
-import { appendFileReferences, appendSelectedFileReferences } from '@agentmux/client-ui/composer-file-reference'
+import { appendSelectedFileReferences } from '@agentmux/client-ui/composer-file-reference'
 import { PASTED_IMAGE_MIME_TYPES } from '@agentmux/client-ui/pasted-images'
 import { describeError, presentError } from '@agentmux/client-ui/error-presentation'
 import type { WorkbenchWindowDocument } from '../../../shared/workbench-windows'
@@ -50,6 +50,9 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   function referenceWorkspace(resource = requireFileResource()) {
     return referenceWorkspacePath ?? resource.workspacePath
   }
+  function formatFileReferences(paths: readonly string[], resource = requireFileResource()): string {
+    return appendSelectedFileReferences('', paths, referenceWorkspace(resource)).trimEnd()
+  }
   function requireLocal() {
     if (hostId !== 'local') throw new Error('This resource has not been transferred to the selected machine. Your draft is kept; use Files to reference a resource in that project.')
   }
@@ -60,9 +63,9 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
     await (insert ?? editor.insert)(async () => {
       const value = await resolve()
       return isCurrent() && insertion.current === editor ? value : null
-    }, { separate: true, ...(images ? { images } : {}) })
+    }, { separate: 'attachment', ...(images ? { images } : {}) })
   }
-  async function selectedImage(text: string, bytes: Uint8Array, mimeType: string, savedPath: string): Promise<string> {
+  async function selectedImage(savedPath: string, bytes: Uint8Array, mimeType: string): Promise<string> {
     if (retainImage) {
       const selected = await retainImage(bytes, mimeType)
       if (selected.observation === 'unavailable' || selected.issue) {
@@ -75,6 +78,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
       // A local preview path must never become a claimed remote filesystem reference.
       return encodeSelectedImageReference('[Selected image]', selected.upload)
     }
+    const text = '@' + savedPath
     if (!sessionControl) return text
     try {
       const selected = await api.ui.retainInputImage({ session: sessionControl, bytes, mimeType })
@@ -91,7 +95,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
     if (signal.aborted || !isCurrent()) return null
     const path = await api.ui.savePastedImage({ bytes, extension })
     if (signal.aborted || !isCurrent()) return null
-    try { return await selectedImage(appendFileReferences('', [path]), bytes, file.type, path) }
+    try { return await selectedImage(path, bytes, file.type) }
     catch (cause) { throw new Error(`The image is saved at ${path}. ${presentError(cause)}`, { cause }) }
   }
   function fileReference(file: File): string {
@@ -99,7 +103,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
     if (resource.hostId !== 'local') throw new Error('This local file has not been transferred to the project machine. Your draft is kept; use Files to reference a file in that project.')
     const path = api.ui.pathForFile(file)
     if (!path) throw new Error('The original local file path is unavailable. Use Files to reference the original file.')
-    return appendSelectedFileReferences('', [path], referenceWorkspace(resource))
+    return formatFileReferences([path], resource)
   }
   async function insertFiles(files: readonly File[], insert: ComposerInsert, singlePaste: boolean) {
     if (!isCurrent()) return
@@ -195,7 +199,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
     await insertResolved(async () => {
       const chooser = defaultPath ? { defaultPath } : resource.workspacePath ? { defaultPath: resource.workspacePath } : undefined
       const paths = await api.ui.chooseFiles(chooser, document)
-      return paths?.length ? appendSelectedFileReferences('', paths, referenceWorkspace(resource)) : null
+      return paths?.length ? formatFileReferences(paths, resource) : null
     })
   }, 'choose-files')
   const shortcutKey = JSON.stringify([scope, document?.windowId, document?.documentGeneration])
@@ -211,12 +215,12 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
           throw new Error('The original message editor changed; your drafts were not replaced.')
         }
         if (!savedPath) return null
-        const text = appendFileReferences('', [savedPath])
+        const text = '@' + savedPath
         if (!sessionControl && !retainImage) return text
         const data = await api.ui.readPastedImage(savedPath)
         const match = data?.dataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/u)
         if (!match && retainImage) throw new Error('The original captured image bytes are unavailable for upload. No remote reference was inserted.')
-        return match ? await selectedImage(text, Uint8Array.from(atob(match[2]!), char => char.charCodeAt(0)), match[1]!, savedPath) : text
+        return match ? await selectedImage(savedPath, Uint8Array.from(atob(match[2]!), char => char.charCodeAt(0)), match[1]!) : text
       })
     } catch (cause) {
       if (savedPath) throw new Error(`Screenshot insertion into the original draft was not confirmed. The image is saved at ${savedPath}. ${presentError(cause)} Check the original draft and reference this image there if needed.`, { cause })
@@ -254,6 +258,6 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   const relativeReferencePath = (path: string) => logicalDirectory && (path === logicalDirectory || path.startsWith(logicalDirectory + '/'))
     ? path.slice(logicalDirectory.length + 1) : path
   const referencePaths = (paths: readonly string[]) => feedback.run(() => insertResolved(() =>
-    appendSelectedFileReferences('', paths.map(relativeReferencePath), referenceWorkspace())))
+    formatFileReferences(paths.map(relativeReferencePath))))
   return { pasteImage, dropFiles, chooseFiles, capture, referencePaths, claimScreenshotTarget, preparingImage: images?.target === target }
 }
