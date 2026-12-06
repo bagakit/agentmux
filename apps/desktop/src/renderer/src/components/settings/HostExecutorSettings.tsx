@@ -121,7 +121,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
   const visibleDescriptors = descriptors.filter(item => (!providerFilter || item.providerId === providerFilter) &&
     `${item.label} ${item.executorId} ${item.command}`.toLowerCase().includes(queryText))
   const selectedExecutor = descriptors.find(item => item.executorId === selected && (!providerFilter || item.providerId === providerFilter))
-  const checking = inventory?.state === 'checking'
+  const checking = observed?.state === 'checking'
   const compactDetail = narrow && view === 'editor' && !adding && Boolean(selectedExecutor)
   function backToExecutors() {
     returnToLibrary(() => Array.from(pane.current?.querySelectorAll<HTMLButtonElement>('[data-resource-row]') ?? [])
@@ -183,7 +183,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     </div>
     {providerFilter ? <div className="settings-pane-toolbar" hidden={compactDetail}><span>Provider <strong>{providers.find(item => item.id === providerFilter)?.label ?? agentProviderLabel(providerFilter)}</strong></span><button className="small-button" type="button" onClick={() => setProviderFilter(undefined)}>Show all executors</button></div> : null}
     <p className="settings-group-note" hidden={compactDetail}>Commands and launch configuration belong to {host?.label ?? hostId}. Custom wrappers need an explicit target command. Discovery does not install software.</p>
-    {inventory?.state === 'error' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: 'Host Executor discovery failed', mode: inventory.detail ?? 'Current Host inventory is unknown. The last configurations are retained.', restore: 'Refresh this Host after restoring its connection. Existing Sessions remain available.' } }} /> : null}
+    {observed?.state === 'error' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: 'Host Executor discovery failed', mode: observed.detail ?? 'Current Host inventory is unknown. The last configurations are retained.', restore: 'Refresh this Host after restoring its connection. Existing Sessions remain available.' } }} /> : null}
     {error ? <p role="alert" className="dialog-error">{error}</p> : null}
     {removalError && sameHostConnectionConfiguration(removalError.host, host) && removalError.executorId === selected ? <p role="alert" className="dialog-error">{removalError.detail}</p> : null}
     {adding ? <section className="agent-settings-card">
@@ -221,7 +221,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
         items={visibleDescriptors.length === 0 && observed?.state !== 'ready' ? null : visibleDescriptors.map(item => ({ id: item.executorId, name: item.label,
           detail: `${agentProviderLabel(item.providerId)} · ${item.executorId}`,
           mark: <AgentAvatar executorId={item.executorId} providerId={item.providerId} label={item.label} size={22} />,
-          status: <span>{inventory?.state === 'error' ? 'Check failed' : item.availability === 'available' ? 'Available' : item.availability === 'missing' ? missingExecutableLabel(item.cause) : item.availability === 'check-failed' ? 'Check failed' : 'Not checked'}</span>
+          status: <span>{observed?.state === 'error' ? 'Check failed' : item.availability === 'available' ? 'Available' : item.availability === 'missing' ? missingExecutableLabel(item.cause) : item.availability === 'check-failed' ? 'Check failed' : 'Not checked'}</span>
         }))} />
       <section ref={editor} tabIndex={-1} className="settings-resource-editor" hidden={narrow && !compactDetail && Boolean(selectedExecutor)}>
       {compactDetail && !displayedExecutor ? <button className="small-button" type="button" onClick={backToExecutors}><ThemeNavigationBackIcon size={13} />All executors</button> : null}
@@ -239,7 +239,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
           <div className="settings-host-executor-actions"><button className="small-button" disabled={saving || !selectedExecutor.registrationRevision} onClick={() => void unregister()}>Remove registration</button></div>
         </div> : null}
         {selectedExecutor.cause ? <p className="settings-group-note">{selectedExecutor.cause.message}</p> : null}
-      </section> : <div className="settings-resource-editor__empty"><ThemeObjectAgentIcon size={28} /><strong>{checking ? 'Reading Host configurations…' : inventory?.state === 'error' ? 'Host inventory is unknown' : 'Choose a Host Executor'}</strong><p>Inspect the command and availability supplied by this Host.</p></div>}</section>
+      </section> : <div className="settings-resource-editor__empty"><ThemeObjectAgentIcon size={28} /><strong>{checking ? 'Reading Host configurations…' : observed?.state === 'error' ? 'Host inventory is unknown' : 'Choose a Host Executor'}</strong><p>Inspect the command and availability supplied by this Host.</p></div>}</section>
     </div>}
   </div>
 }

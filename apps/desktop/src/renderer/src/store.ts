@@ -2654,7 +2654,6 @@ export function executorAvailabilityFromCheckState(state: AsyncCheckState | unde
 const detectionRequestIds = new Map<string, symbol>()
 const pendingExecutorDetections = new Map<string, { input: ExecutorDetectionInput; promise: Promise<void> }>()
 let startupAvailabilityEpoch = 0
-const hostExecutorRequests = new Map<string, symbol>()
 const pendingHostExecutorDiscoveries = new Map<string, { input: HostConfig; promise: Promise<void> }>()
 const hostCheckRequestIds = new Map<string, number>()
 type TimelineRead = {
@@ -12218,14 +12217,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const prior = get().hostExecutorInventories[hostId]
     const pending = pendingHostExecutorDiscoveries.get(hostId)
     if (pending && sameHostConnectionConfiguration(pending.input, host)) { await pending.promise; return }
-    const request = Symbol(), input = structuredClone(host)
-    hostExecutorRequests.set(hostId, request)
-    const retained = prior && sameHostConnectionConfiguration(prior.input, input) ? prior.result : undefined
-    set(state => ({ hostExecutorInventories: { ...state.hostExecutorInventories, [hostId]: {
+    const input = structuredClone(host)
+    const previous = prior && sameHostConnectionConfiguration(prior.input, input) ? prior : undefined
+    const retained = previous?.result
+    // The exact checking entry owns this request, even if the same Host ID is reused.
+    const checking: HostExecutorInventoryState = {
       input, state: 'checking', ...(retained ? { result: retained } : {}),
-      ...(prior && sameHostConnectionConfiguration(prior.input, input) && prior.detail ? { detail: prior.detail } : {})
-    } } }))
-    const current = () => hostExecutorRequests.get(hostId) === request &&
+      ...(previous?.detail ? { detail: previous.detail } : {})
+    }
+    set(state => ({ hostExecutorInventories: { ...state.hostExecutorInventories, [hostId]: checking } }))
+    const current = () => get().hostExecutorInventories[hostId] === checking &&
       sameHostConnectionConfiguration(get().config?.hosts.find(item => item.id === hostId), input)
     const promise = (async () => {
       try {
@@ -12242,7 +12243,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })()
     pendingHostExecutorDiscoveries.set(hostId, { input, promise })
     try { await promise }
-    finally { if (pendingHostExecutorDiscoveries.get(hostId)?.promise === promise) pendingHostExecutorDiscoveries.delete(hostId) }
+    finally {
+      if (pendingHostExecutorDiscoveries.get(hostId)?.promise === promise) pendingHostExecutorDiscoveries.delete(hostId)
+      // A disconnected or replaced route may have no active reader to start its next discovery.
+      if (get().hostExecutorInventories[hostId] === checking) {
+        const inventories = { ...get().hostExecutorInventories }
+        if (previous && previous.state !== 'checking') inventories[hostId] = previous
+        else delete inventories[hostId]
+        set({ hostExecutorInventories: inventories })
+      }
+    }
   },
   async detectExecutors(hostId, options) {
     const config = get().config, host = config?.hosts.find(host => host.id === hostId)

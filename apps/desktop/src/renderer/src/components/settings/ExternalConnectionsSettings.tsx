@@ -56,9 +56,12 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const pending = useAppStore(state => state.manualConnectionIntents[intentKey]?.pending)
   const navigation = useContext(SettingsNavigation), origin = navigationRequest?.channelOrigin
   const moteOrigin = navigationRequest?.moteConnectionOrigin
-  const botOrigin = navigationRequest?.botOrigin
-  const applicationOrigin = origin ?? (moteOrigin?.connection ? moteOrigin : undefined)
-    ?? (botOrigin && JSON.stringify(botOrigin.hostingTarget) === ownerKey ? botOrigin : undefined)
+  // A manual hosting switch keeps the Agent return route, but must not replay
+  // its application selection on a different Host or Runtime.
+  const direct = navigationRequest?.botOrigin ?? origin
+  const sameTarget = direct?.hostingTarget && hostingTarget && direct.hostingTarget.hostId === hostingTarget.hostId &&
+    direct.hostingTarget.runtimeId === hostingTarget.runtimeId
+  const applicationOrigin = sameTarget ? direct : moteOrigin?.connection ? moteOrigin : undefined
   const [routeIssue, setRouteIssue] = useState('')
   const originalAgent = useAppStore(state => {
     if (!active || !origin) return undefined
@@ -330,7 +333,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   useEffect(() => {
     if (!active || appliedRoute.current === navigationRequest || !applicationOrigin?.connection) return
     if (pending) { setRouteIssue('Check the current original save before opening another application. Your draft and original request are kept.'); return }
-    if ((botOrigin || moteOrigin) && (view === 'new' || view === 'edit')) {
+    if (view === 'new' || view === 'edit') {
       setRouteIssue('Your draft is kept. Finish it or return to the bot list before choosing a saved bot.')
       return
     }
