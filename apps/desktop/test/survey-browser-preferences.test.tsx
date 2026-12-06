@@ -9,6 +9,7 @@ import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { GlobalSurveySurface } from '../src/renderer/src/components/GlobalSurveySurface'
 import { api } from '../src/renderer/src/lib/api'
 import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
+import { surveyPageHints } from '../src/renderer/src/lib/survey-page-labels'
 import { localDayStart, surveyPageKey, surveyPagesByTime, updateSurveyPageTimes } from '../src/renderer/src/lib/survey-page-organization'
 import { SURVEY_PIN_SCOPE, surveyPinKey } from '../src/renderer/src/lib/survey-pins'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -147,10 +148,26 @@ it('keeps site neighbors and the selected Browser in place when collapsing the s
   for (const collapsed of [true, false]) {
     await act(async () => useAppStore.setState({ surveySidebarCollapsed: collapsed }))
     expect(groups().map(savedNames)).toEqual([['first-doc', 'second-doc'], ['article']])
+    expect(groups().flatMap(group => [...group.querySelectorAll('.survey-item-glyph')].map(icon => icon.getAttribute('data-ordinal')))).toEqual(['1', '2', null])
+    expect(dom.container.querySelector('.survey-page-hint')).toBeNull()
     expect(groups()[0]!.querySelector('h3') === null).toBe(collapsed)
     expect(selected()).toBe(original)
   }
   expect(useAppStore.getState().surveyPageReferences).toBe(order)
+})
+
+it('uses one saved site order for rail and title collisions without grouping private or capsule addresses', () => {
+  const { refs, tabs } = setupPages()
+  const owner = tabs['tab-first-doc']!.regions['first-doc']!
+  if (owner.kind !== 'browser') throw new Error('Expected a Browser fixture')
+  const labels = surveyPageHints(refs, page => ({ ...owner, ...page, title: page === refs[1] ? 'Notes' : 'Report' }))
+  expect(refs.map(page => labels.get(surveyPageKey(page)))).toEqual([
+    { label: '#1 · docs.example.test', ordinal: 1 }, { ordinal: 2 },
+    { label: '#3 · docs.example.test', ordinal: 3 }, { label: '#4 · docs.example.test', ordinal: 4 }
+  ])
+  const hidden = surveyPageHints(refs.slice(0, 2), page => page === refs[0] ? { ...owner, mode: 'private', profileId: null }
+    : { ...owner, capsuleId: 'retained' })
+  expect([...hidden.values()]).toEqual([{ label: '#1' }, { label: '#2' }])
 })
 
 it('distinguishes duplicate page names and actual operators without exposing the full address', async () => {
@@ -181,8 +198,34 @@ it('distinguishes duplicate page names and actual operators without exposing the
   await act(async () => useAppStore.setState({ surveySidebarCollapsed: true, pinnedItems: {
     [SURVEY_PIN_SCOPE]: [surveyPinKey({ kind: 'page', ...second! })] } }))
   expect(hints()).toEqual(['#1 · docs.example.test', '#2 · docs.example.test', 'journal.example.test'])
-  expect(button(first!).title).toContain('Dashboard · #1 · docs.example.test')
+  const glyph = (page: typeof refs[number]) => button(page).querySelector<HTMLElement>('.survey-item-glyph')!
+  expect(pages.map(page => glyph(page).dataset.ordinal)).toEqual(['1', '2', undefined])
+  expect(pages.map(page => glyph(page).dataset.activity)).toEqual(['agent', 'unknown', undefined])
+  expect(button(first!).getAttribute('aria-label')).toContain('Dashboard · #1 · docs.example.test')
   expect(button(first!).getAttribute('aria-label')).not.toBe(button(second!).getAttribute('aria-label'))
+  const description = button(first!).getAttribute('aria-describedby')
+  const tooltip = () => document.querySelector('[role="tooltip"]')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await act(async () => {
+      button(first!).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      await vi.runOnlyPendingTimersAsync()
+    })
+  } finally { vi.useRealTimers() }
+  expect(tooltip()?.textContent).toContain('Dashboard · #1 · docs.example.test')
+  expect(tooltip()?.textContent).toContain('Agent operating · Reader')
+  expect(tooltip()?.textContent).not.toContain('q=source')
+  expect(button(first!).getAttribute('aria-describedby')?.split(' ')).toContain(tooltip()!.id)
+  expect(description).toBeTruthy()
+  expect(button(first!).getAttribute('aria-describedby')?.split(' ')).toContain(description)
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(tooltip()).toBeNull()
+  expect(button(first!).getAttribute('aria-describedby')).toBe(description)
+  await act(async () => button(second!).focus())
+  expect(tooltip()?.textContent).toContain('Dashboard · #2 · docs.example.test')
+  expect(tooltip()?.textContent).toContain('Page status unconfirmed')
+  expect(document.activeElement).toBe(button(second!))
+  expect(useAppStore.getState().surveyZoneSelection).toBeNull()
   update(first!, { activity: { control: 'agent', operation: { ...operation, browserId: 'other' } } })
   await act(async () => useAppStore.setState({ tabs: { ...tabs } }))
   expect(button(first!).getAttribute('aria-description')).toBe('Agent operating')
@@ -215,7 +258,7 @@ it('reveals the selected original in the list without moving input or following 
   const list = dom.container.querySelector<HTMLElement>('.survey-page-list')!
   const row = list.querySelector<HTMLElement>('[data-survey-page-region-id="article"]')!
   const origin = list.querySelector<HTMLButtonElement>('.survey-item')!
-  origin.focus()
+  await act(async () => origin.focus())
   vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 160, 120))
   vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 300, 160, 32))
   await render(true)
