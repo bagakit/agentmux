@@ -27,9 +27,10 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
 type UtilityKind = 'terminal' | 'browser' | 'note'
-export function LauncherSecondarySurfaces({ workspace, tabGroupId, launcherRef, launcherId, materializeLauncher, sections, onSectionChange, warmPreview, terminalThemeId, terminalFontSize, visible, busy, onRun, projectTools }: {
+export function LauncherSecondarySurfaces({ workspace, workspacePath: renderPath, tabGroupId, launcherRef, launcherId, materializeLauncher, sections, onSectionChange, warmPreview, terminalThemeId, terminalFontSize, visible, busy, onRun, projectTools }: {
   projectTools: LauncherProjectTools
   workspace: WorkspaceRecord | undefined
+  workspacePath?: string | undefined
   tabGroupId: string
   launcherRef: { tabId: string; regionId: string } | undefined
   launcherId: string
@@ -122,10 +123,10 @@ export function LauncherSecondarySurfaces({ workspace, tabGroupId, launcherRef, 
     if (projectTools.terminal) return openLauncherTerminal(launcherId, projectTools.terminal, workspace.path)
     const target = materializeLauncher ? materializeLauncher() : launcherRef
     if (materializeLauncher && !target) return
-    return promoteWarmTerminal(tabGroupId, target)
+    return promoteWarmTerminal(tabGroupId, target, renderPath)
   }) }
   function checkWarmTerminal() {
-    if (workspace && projectTools.warmTerminal) void onRun('terminal', () => retryWarmTerminal(workspace.id, launcherId))
+    if (workspace && projectTools.warmTerminal) void onRun('terminal', () => retryWarmTerminal(workspace.id, launcherId, false, renderPath))
   }
   function openBrowser(submittedAddress: string) { void onRun('browser', async () => {
     if (browserDisabled) return

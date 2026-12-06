@@ -1,5 +1,5 @@
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
-import { indexScratchTopicPaths, isMoteDirectoryEntry, moteArchiveIssue, moteDirectoryTopics, PMO_TEAMS_TOPIC_ID, PMO_TEAMS_TOPIC_TITLE, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
+import { indexScratchTopicPaths, isMoteDirectoryEntry, moteArchiveIssue, moteDirectoryTopics, PMO_TEAMS_TOPIC_ID, PMO_TEAMS_TOPIC_TITLE, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicPhysicalPath, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
 
 /** Latest filesystem read; never persisted or copied into Tab/Session identity. */
 export type ScratchTopicsSnapshot = {
@@ -27,6 +27,15 @@ export function scratchTopicsForWorkspace(
   if (!workspace) return null
   const snapshot = snapshots[workspace.id]
   return snapshot?.scope === scratchTopicsScope(workspace) ? snapshot.topics : null
+}
+
+export function confirmedScratchTopicPhysicalPath(
+  workspace: Pick<WorkspaceRecord, 'path'>,
+  topic: Pick<ScratchTopicSnapshot, 'directoryPath' | 'physicalDirectoryPath' | 'confirmedDirectoryPaths' | 'readError'>
+): string | null {
+  if (topic.readError || !topic.physicalDirectoryPath ||
+      topic.confirmedDirectoryPaths !== undefined && !topic.confirmedDirectoryPaths.includes(topic.physicalDirectoryPath)) return null
+  return scratchTopicPhysicalPath(workspace, topic)
 }
 
 const DEFAULT_MOTE: ScratchTopicSnapshot = {

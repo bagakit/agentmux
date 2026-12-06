@@ -321,6 +321,7 @@ import {
   MOTE_COORDINATION_ROLE,
   SCRATCH_WORKSPACE_ID,
   scratchTopicDirectoryName,
+  scratchTopicPhysicalPath,
   scratchTopicIdentityPath,
   scratchTopicLogicalPath,
   scratchTopicIdFromWorkspacePath,
@@ -358,7 +359,7 @@ import { workbenchTabDisplayWorkspaceId } from './lib/workbench-resource-display
 import type { OpenDestination, OpenHttpLinkOrigin } from './lib/open-destination'
 import { resolveSessionPlacement } from './lib/session-placement'
 import { regionFocusClaimsCaret, type RegionFocusCause } from './lib/region-focus'
-import { scratchTopicsForWorkspace, scratchTopicsScope, scratchTopicKind, type ScratchTopicsSnapshot } from './lib/scratch-topic-snapshots'
+import { confirmedScratchTopicPhysicalPath, scratchTopicsForWorkspace, scratchTopicsScope, scratchTopicKind, type ScratchTopicsSnapshot } from './lib/scratch-topic-snapshots'
 import { createNoteWithAvailableName } from './lib/note-names'
 import { rendererResourceOwnerCounts } from './lib/resource-owner-counts'
 import { terminalAddonOwnerCounts, terminalResourceOwnerCounts } from './lib/terminal-resource-owners'
@@ -2102,13 +2103,14 @@ export type AppState = GitReadingActions & {
     workspacePath?: string
   ): Promise<void>
   // Reuse an idle candidate for this exact target, or create an independent shell.
-  prewarmTerminal(workspaceId: string, ownerLauncherId: string): void
-  releaseWarmTerminal(workspaceId: string, ownerLauncherId: string): void
-  retryWarmTerminal(workspaceId: string, ownerLauncherId: string, hostRestored?: boolean): Promise<SessionSnapshot | null>
+  prewarmTerminal(workspaceId: string, ownerLauncherId: string, workspacePath?: string): void
+  releaseWarmTerminal(workspaceId: string, ownerLauncherId: string, workspacePath?: string): void
+  retryWarmTerminal(workspaceId: string, ownerLauncherId: string, hostRestored?: boolean, workspacePath?: string): Promise<SessionSnapshot | null>
   // Claims the exact warm shell or uses the ordinary Terminal launch path if none exists.
   promoteWarmTerminal(
     tabGroupId: string,
-    launcher?: { tabId: string; regionId: string }
+    launcher?: { tabId: string; regionId: string },
+    workspacePath?: string
   ): Promise<void>
   createBrowser(
     tabGroupId: string,
@@ -5162,6 +5164,64 @@ type WarmTerminal = {
 
 export function warmTerminalKey(hostId: string, workspacePath: string): string {
   return `${hostId}\0${workspacePath}`
+}
+
+export function launcherWorkspacePath(
+  state: Pick<AppState, 'scratchTopicSnapshots'>,
+  workspace: Pick<WorkspaceRecord, 'id' | 'hostId' | 'path'>,
+  topicId?: string
+): string | null {
+  if (!topicId || workspace.id !== SCRATCH_WORKSPACE_ID) return workspace.path
+  const topicSnapshot = state.scratchTopicSnapshots[workspace.id]
+  const topics = topicSnapshot?.scope === scratchTopicsScope(workspace) ? topicSnapshot.topics : null
+  const topic = topics?.find(item => item.id === topicId)
+  return topic ? confirmedScratchTopicPhysicalPath(workspace, topic) : null
+}
+
+function launcherRequestWorkspacePath(
+  state: Pick<AppState, 'scratchTopicSnapshots'>,
+  workspace: Pick<WorkspaceRecord, 'id' | 'hostId' | 'path'>,
+  topicId: string | undefined,
+  requestedPath: string | undefined
+): string | null {
+  const confirmedPath = launcherWorkspacePath(state, workspace, topicId)
+  if (!topicId) return requestedPath ?? confirmedPath
+  if (!confirmedPath || requestedPath !== undefined && requestedPath !== confirmedPath) return null
+  return confirmedPath
+}
+
+function topicIdForWarmLauncher(state: Pick<AppState, 'tabs'>, workspaceId: string, ownerLauncherId: string): string | undefined {
+  if (!ownerLauncherId.startsWith('region:')) return undefined
+  const regionId = ownerLauncherId.slice('region:'.length)
+  const tab = Object.values(state.tabs).find(candidate => {
+    const surface = candidate.regions[regionId]
+    return surface?.kind === 'launcher' && surface.workspaceId === workspaceId
+  })
+  return tab?.topicId
+}
+
+function warmTerminalPathFromKey(key: string, hostId: string): string | null {
+  const prefix = `${hostId}\0`
+  return key.startsWith(prefix) ? key.slice(prefix.length) : null
+}
+
+function warmTerminalWorkspacePath(
+  state: Pick<AppState, 'tabs' | 'scratchTopicSnapshots' | 'warmTerminals'>,
+  workspace: Pick<WorkspaceRecord, 'id' | 'hostId' | 'path'>,
+  ownerLauncherId: string,
+  requestedPath: string | undefined,
+  preserveHeldSlot: boolean
+): string | null {
+  if (!isScratchWorkspaceId(workspace.id)) return requestedPath ?? workspace.path
+  const topicId = topicIdForWarmLauncher(state, workspace.id, ownerLauncherId)
+  if (!topicId) return requestedPath ?? workspace.path
+  const confirmedPath = launcherRequestWorkspacePath(state, workspace, topicId, requestedPath)
+  if (confirmedPath) return confirmedPath
+  if (!preserveHeldSlot) return null
+  const held = Object.values(state.warmTerminals).flat().find(candidate =>
+    candidate.ownerLauncherId === ownerLauncherId &&
+    (requestedPath === undefined || warmTerminalPathFromKey(candidate.key, workspace.hostId) === requestedPath))
+  return held ? warmTerminalPathFromKey(held.key, workspace.hostId) : null
 }
 
 async function stopTerminalSession(session: SessionSnapshot): Promise<boolean> {
@@ -14314,9 +14374,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!workbenchViewCloseAllowsView(state.closingWorkbenchViews, tabId)) throw new Error('The View is closing')
     const regionId = launcher?.regionId ?? targetTab.layout.activeRegionId
     const sessionId = mintObjectId()
+    const effectiveWorkspacePath = launcherRequestWorkspacePath(state, workspace, targetTab.topicId, workspacePath)
+    if (!effectiveWorkspacePath) throw new Error('The original Topic directory is unconfirmed. Its Launcher and draft are kept; refresh the Topic before opening Terminal.')
     const request: TerminalLaunchInput = {
       hostId: workspace.hostId,
-      workspacePath: workspacePath ?? workspace.path,
+      workspacePath: effectiveWorkspacePath,
       createOperationId: mintObjectId()
     }
     const pendingSurface: TerminalWorkbenchSurface = {
@@ -14388,11 +14450,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       throw error
     }
   },
-  prewarmTerminal(workspaceId, ownerLauncherId) {
-    const workspace = get().config?.workspaces.find(item => item.id === workspaceId)
+  prewarmTerminal(workspaceId, ownerLauncherId, workspacePath) {
+    const state = get()
+    const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
     if (!workspace) return
-    const key = warmTerminalKey(workspace.hostId, workspace.path)
-    const existing = warmTerminalForLauncher(get().warmTerminals[key], ownerLauncherId)
+    const exactPath = warmTerminalWorkspacePath(state, workspace, ownerLauncherId, workspacePath, false)
+    if (!exactPath) return
+    const key = warmTerminalKey(workspace.hostId, exactPath)
+    const existing = warmTerminalForLauncher(state.warmTerminals[key], ownerLauncherId)
     if (existing) {
       if (existing.ownerLauncherId !== ownerLauncherId || existing.previewReleased) set(state => ({
         warmTerminals: updateWarmTerminal(state.warmTerminals, key, candidate => candidate === existing,
@@ -14405,7 +14470,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     const request: TerminalLaunchInput = {
       hostId: workspace.hostId,
-      workspacePath: workspace.path,
+      workspacePath: exactPath,
       createOperationId: mintObjectId()
     }
     const creation: WarmTerminalCreation = { request, inFlight: true }
@@ -14430,21 +14495,27 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     set(state => ({ warmTerminals: { ...state.warmTerminals,
       [key]: [...state.warmTerminals[key] ?? [], { key, ownerLauncherId, ready, session: null, creation }] } }))
   },
-  releaseWarmTerminal(workspaceId, ownerLauncherId) {
-    const workspace = get().config?.workspaces.find(item => item.id === workspaceId)
+  releaseWarmTerminal(workspaceId, ownerLauncherId, workspacePath) {
+    const state = get()
+    const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
     if (!workspace) return
-    const key = warmTerminalKey(workspace.hostId, workspace.path)
+    const exactPath = warmTerminalWorkspacePath(state, workspace, ownerLauncherId, workspacePath, true)
+    if (!exactPath) return
+    const key = warmTerminalKey(workspace.hostId, exactPath)
     set(state => ({ warmTerminals: updateWarmTerminal(state.warmTerminals, key,
       candidate => candidate.ownerLauncherId === ownerLauncherId && !candidate.claimToken,
       candidate => candidate.session
         ? { ...candidate, ownerLauncherId: null }
         : { ...candidate, previewReleased: true }) }))
   },
-  async retryWarmTerminal(workspaceId, ownerLauncherId, hostRestored = false) {
-    const workspace = get().config?.workspaces.find(item => item.id === workspaceId)
+  async retryWarmTerminal(workspaceId, ownerLauncherId, hostRestored = false, workspacePath) {
+    const state = get()
+    const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
     if (!workspace) return null
-    const key = warmTerminalKey(workspace.hostId, workspace.path)
-    const held = warmTerminalForLauncher(get().warmTerminals[key], ownerLauncherId)
+    const exactPath = warmTerminalWorkspacePath(state, workspace, ownerLauncherId, workspacePath, true)
+    if (!exactPath) return null
+    const key = warmTerminalKey(workspace.hostId, exactPath)
+    const held = warmTerminalForLauncher(state.warmTerminals[key], ownerLauncherId)
     if (!held) return null
     const creation = held.creation
     if (held.session || !creation?.issue || creation.inFlight) return await held.ready
@@ -14475,7 +14546,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     return session
   },
-  promoteWarmTerminal(tabGroupId, launcher) {
+  promoteWarmTerminal(tabGroupId, launcher, workspacePath) {
     const initial = get()
     const surface = launcher ? initial.tabs[launcher.tabId]?.regions[launcher.regionId] : undefined
     const openingKey = JSON.stringify([tabGroupId, launcher?.tabId, launcher?.regionId, launcher ? null : initial.activeWorkspaceId])
@@ -14503,17 +14574,21 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       })
       const workspace = state.config?.workspaces.find((item) => item.id === workspaceId)
       if (!workspace) throw new Error('Select a workspace first')
-      const key = warmTerminalKey(workspace.hostId, workspace.path)
       const displayWorkspaceId = launcherTab ? workbenchTabDisplayWorkspaceId(state.layouts, launcherTab.id, tabGroupId) : workspace.id
       const layout = displayWorkspaceId ? state.layouts[displayWorkspaceId] : undefined
       if (!layout || !groupIds(layout.root).includes(tabGroupId) || !findGroup(layout, tabGroupId) || launcherTab && !findGroup(layout, tabGroupId)!.tabOrder.includes(launcherTab.id)) throw new Error('The exact Terminal display position is unavailable')
       const ownerLauncherId = warmLauncherId({ tabGroupId, regionId: launcher?.regionId })
+      const exactWorkspacePath = warmTerminalWorkspacePath(state, workspace, ownerLauncherId, workspacePath, true)
+      if (!exactWorkspacePath) throw new Error('The original Topic directory is unconfirmed. Its Launcher and draft are kept; refresh the Topic before opening Terminal.')
+      const key = warmTerminalKey(workspace.hostId, exactWorkspacePath)
       let held = warmTerminalForLauncher(state.warmTerminals[key], ownerLauncherId) ??
         state.warmTerminals[key]?.find(candidate => (candidate.ownerLauncherId === null || candidate.previewReleased) && !candidate.claimToken) ?? null
-      if (!held || held.claimToken || held.creation?.issue && !held.explicitOpening) {
+      const currentTopicPath = launcherTab?.topicId ? launcherWorkspacePath(state, workspace, launcherTab.topicId) : undefined
+      const canStartNewTopicRequest = !launcherTab?.topicId || currentTopicPath === exactWorkspacePath
+      if (!held || held.claimToken || held.creation?.issue && !held.explicitOpening && canStartNewTopicRequest) {
         // Speculative cache failure cannot block a new explicit opening. Check again
         // keeps the original unknown request; this action has its own creation identity.
-        const opening = get().launchTerminal(tabGroupId, launcher)
+        const opening = get().launchTerminal(tabGroupId, launcher, exactWorkspacePath)
         if (launcher) flight.pendingSurface = get().tabs[launcher.tabId]?.regions[launcher.regionId]
         await opening
         return
@@ -14525,7 +14600,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         candidate => candidate.ready === candidateReady, candidate => ({ ...candidate, ownerLauncherId, explicitOpening: true, claimToken })) }))
       try {
         if (held.creation?.issue) {
-          const confirmed = await get().retryWarmTerminal(workspace.id, ownerLauncherId)
+          const confirmed = await get().retryWarmTerminal(workspace.id, ownerLauncherId, false, exactWorkspacePath)
           if (!confirmed) {
             const issue = get().warmTerminals[key]?.find(candidate => candidate.claimToken === claimToken)?.creation?.issue ?? held.creation.issue
             throw Object.assign(new Error(issue.message), issue)
@@ -17191,8 +17266,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         for (const warm of candidates) {
           const request = warm.creation?.request
           if (!warm.creation?.issue || request?.hostId !== event.hostId || warm.ownerLauncherId === null) continue
-          const workspace = get().config?.workspaces.find(item => item.hostId === request.hostId && item.path === request.workspacePath)
-          if (workspace) void get().retryWarmTerminal(workspace.id, warm.ownerLauncherId, true)
+          const workspace = get().config?.workspaces.find(item => item.hostId === request.hostId && item.path === request.workspacePath) ??
+            get().config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID && item.hostId === request.hostId)
+          if (workspace) void get().retryWarmTerminal(workspace.id, warm.ownerLauncherId, true, request.workspacePath)
         }
       }
       if (state.errorNoticeContext?.startupProviderCatalog ||
