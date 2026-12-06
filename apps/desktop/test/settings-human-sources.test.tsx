@@ -635,3 +635,76 @@ it('discards the account’s policy and manual ID on cancel without writing a so
   expect(dom.container.textContent).not.toContain('Save source')
   expect(calls.filter(([method]) => ['context.discover','context.collect','context.source'].includes(method))).toEqual([])
 })
+
+it.each([false, true])('refreshes without pinning an old receipt when an add finishes after leaving Sources, returned=%s', async returned => {
+  await openPicker()
+  await click('Enter ID')
+  await change(dom.container.querySelector('[aria-label="Conversation ID"]')!, source.channelId)
+  const pending = Promise.withResolvers<UserContextResultMap['context.source']>()
+  const client = vi.mocked(api.userContext.call).mockReturnValueOnce(pending.promise)
+  await click('Save source')
+  await render(false)
+  if (returned) await render()
+  const readsBefore = calls.filter(([name]) => name === 'context.sources').length
+  await act(async () => pending.resolve(row({ revision: 'old' })))
+  if (!returned) {
+    expect(calls.filter(([name]) => name === 'context.sources')).toHaveLength(readsBefore)
+    await render()
+  }
+  expect(calls.filter(([name]) => name === 'context.sources')).toHaveLength(readsBefore + 1)
+  expect(client.mock.calls.filter(([name]) => name === 'context.source')).toHaveLength(1)
+  expect(dom.container.querySelector('[data-just-saved]')).toBeNull()
+  expect(dom.container.querySelector('[data-personal-source]')).toBeNull()
+  items = [row({ revision: 'current', enabled: false })]
+  await click('Refresh')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+})
+
+it('shares one on-demand capability read across multiple source editors and their retry', async () => {
+  items = Array.from({ length: 50 }, (_, n) => row({ source: { ...source, channelId: 'CROOM' + n } }))
+  await render()
+  const client = vi.mocked(api.userContext.call)
+  const requests = () => client.mock.calls.filter(([name]) => name === 'context.connectors').length
+  expect(requests()).toBe(0)
+  client.mockRejectedValueOnce(new Error('Capability read failed'))
+  const editors = [...dom.container.querySelectorAll('button')].filter(button => button.textContent === 'Edit source')
+  await act(async () => editors.forEach(button => button.click()))
+  expect(requests()).toBe(1)
+  expect(dom.container.querySelectorAll('.source-policy')).toHaveLength(50)
+  await click('Retry connectors')
+  expect(requests()).toBe(2)
+  expect(dom.container.querySelectorAll('.source-policy option[value="background"]')).toHaveLength(50)
+  await change(dom.container.querySelector('.source-policy select')!, 'off')
+  await render(false)
+  expect(requests()).toBe(2)
+  await render()
+  expect(requests()).toBe(3)
+  expect(dom.container.querySelector<HTMLSelectElement>('.source-policy select')?.value).toBe('off')
+  expect(dom.container.querySelectorAll('.source-policy option[value="background"]')).toHaveLength(50)
+})
+
+it('keeps arrow navigation local to the changed conversation labels across loaded pages', async () => {
+  await openPicker()
+  let namesRead = 0
+  const client = vi.mocked(api.userContext.call)
+  for (let n = 0; n < 4; n++) {
+    client.mockResolvedValueOnce({ ...directoryAccount, next: n === 3 ? null : 'page-' + (n + 1),
+      conversations: Array.from({ length: 50 }, (_, i) => ({
+        channelId: 'CTEST' + (n * 50 + i),
+        get name() { namesRead++; return 'Available ' + (n * 50 + i) }
+      })) })
+  }
+  await click('Browse conversations')
+  namesRead = 0
+  await key('ArrowDown')
+  const onePage = namesRead
+  for (let n = 0; n < 3; n++) await click('Load more')
+  expect(options()).toHaveLength(200)
+  namesRead = 0
+  await key('ArrowDown')
+  expect(namesRead).toBeLessThanOrEqual(onePage)
+  await change(searchBox(), 'CTEST199')
+  await key('Enter')
+  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('CTEST199')
+  expect(client.mock.calls.filter(([name]) => name === 'context.discover')).toHaveLength(4)
+})

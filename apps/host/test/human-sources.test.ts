@@ -377,7 +377,9 @@ else if (command==='api' && method==='GET') {
   const policy = {source,enabled:true,retention:'full' as const}
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('sources',{})).toEqual({sources:[],next:null})
-  await cli('source',policy)
+  const originalPolicy = await cli('source',policy)
+  expect(await cli('source',{...policy,createOnly:true,continuous:true})).toEqual({ ...originalPolicy, existing:true })
+  await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('collect',{source,range})).toMatchObject({source,issue:null,more:false})
   expect(fetch).not.toHaveBeenCalled()
   expect(f.authorize).not.toHaveBeenCalled()

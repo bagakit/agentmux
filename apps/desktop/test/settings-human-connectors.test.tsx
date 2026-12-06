@@ -310,3 +310,49 @@ it('reports a CLI-only read failure near the empty API account list', async () =
   expect(dom.container.querySelector('.context-account-picker [role=status]')?.textContent).toContain('CLI profiles could not be confirmed')
   expect(dom.container.querySelectorAll('[data-connector-type]')).toHaveLength(3)
 })
+
+it('adopts an incoming verified file route in an empty source picker without auto-verifying or replacing an edit', async () => {
+  const { verify } = setup()
+  const show = (section: 'context-sources' | 'human-lark') =>
+    dom.render(<SettingsPanel onClose={() => {}} initialSection={section} navigationRequest={{ section }} />)
+  await show('context-sources')
+  await click('Add source')
+  expect(dom.container.querySelector('.source-setup [data-connector-instance="slack:file"]')).not.toBeNull()
+  await show('human-lark')
+  await click('Check token file')
+  await click('Open Sources')
+  const setupPane = () => dom.container.querySelector('.source-setup')!
+  expect(setupPane().querySelector('[data-account-editor="feishu"]')).not.toBeNull()
+  expect(setupPane().textContent).toContain(lark.accountId)
+  expect(verify).toHaveBeenCalledTimes(1)
+  verify.mockResolvedValueOnce({ ...lark, accountId: 'changed-file-owner' })
+  await click('Check account')
+  expect(setupPane().textContent).toContain('different account')
+  expect(setupPane().querySelector('.source-policy')).toBeNull()
+  await click('Change account')
+  await dom.click('[data-connector-instance="slack:file"]')
+  await click('Check account')
+  await dom.click('.source-setup [data-option=full]')
+  await show('human-lark')
+  await click('Check token file')
+  await click('Open Sources')
+  expect(setupPane().textContent).toContain('draft is still open')
+  expect(setupPane().textContent).toContain(slack.accountId)
+  expect(setupPane().querySelector('[data-option=full]')?.getAttribute('aria-checked')).toBe('true')
+})
+
+it('opens the requested managed profile in a returning empty picker and checks only on demand', async () => {
+  const accountId = 'feishu:work:cli_demo:ou_person'
+  const adapterId = 'feishu-cli'
+  const { verify } = setup({ [adapterId]: { accountIds: [accountId], hasDefault: false } })
+  const props = { onReset: vi.fn(), onVerified: vi.fn() }
+  await dom.render(<AccountPicker active {...props} />)
+  await dom.render(<AccountPicker active={false} {...props} />)
+  await dom.render(<AccountPicker active {...props} initialAdapter={adapterId} initialAccountId={accountId} />)
+  expect(dom.container.querySelector('[data-account-editor]')?.textContent).toContain(accountId)
+  expect(verify).not.toHaveBeenCalled()
+  verify.mockResolvedValueOnce({ adapterId, accountId })
+  await click('Check account')
+  expect(verify.mock.calls).toEqual([[{ adapterId, accountId }]])
+  expect(props.onVerified).toHaveBeenCalledWith(adapterId, accountId)
+})
