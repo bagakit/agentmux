@@ -178,7 +178,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
         {zone.recovery ? <span className="focus-project-lanes__recovery">{zone.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}
       </span> : undefined
     return { id: zone.id, name: zone.label, kind: 'worktree', summary: zone.summary, notice,
-      section: <span className="focus-zone-heading" data-focus-zone-id={zone.id} key={zone.id}>{control}{notice}
+      content: <span className="focus-zone-heading" data-focus-zone-id={zone.id} key={zone.id}>{control}{notice}
         {zone.summary ? <span className="focus-project-lanes__summary" title={zone.summary}>{zone.summary}</span> : null}</span>,
       tagContent: <span className="focus-zone-heading" data-focus-zone-id={zone.id} key={zone.id}>{control}</span> }
   }

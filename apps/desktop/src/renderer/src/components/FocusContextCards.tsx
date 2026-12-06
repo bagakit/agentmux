@@ -267,7 +267,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       : undefined
     const listCreationPorts = list && Boolean(creationRelatedKeys?.has(key) || (selected && creationRelatedKeys?.size))
     const listCreationMark = listCreationPorts || Boolean(incoming && !branch?.depth && !branch?.childCount)
-    return <Fragment key={key}>{heading ? <div className="focus-topic-section" data-focus-topic-section={heading.kind === 'worktree' ? undefined : heading.id} aria-label={`${heading.kind === 'worktree' ? 'Zone' : 'Topic'} · ${heading.name}`} data-focus-zone-section={heading.kind === 'worktree' ? heading.id : undefined}>{heading.section ?? <FocusTopicLabel topic={heading} />}</div> : null}
+    return <Fragment key={key}>{heading ? <div className="focus-topic-section" data-focus-topic-section={heading.kind === 'worktree' ? undefined : heading.id} aria-label={`${heading.kind === 'worktree' ? 'Zone' : 'Topic'} · ${heading.name}`} data-focus-zone-section={heading.kind === 'worktree' ? heading.id : undefined}>{heading.content ?? <FocusTopicLabel topic={heading} />}</div> : null}
     <FocusCardSlot cardKey={key} register={register} requested={Boolean(requested)} visible={visible}
       context={context} list={list} pinGroup={pinGroup} pinKey={pin?.key} pinMode={pin?.mode}
       renderPin={pinPlacement?.renderPin} onOpenPin={pinPlacement?.onOpen} onUnpin={pinPlacement?.onUnpin}

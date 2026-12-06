@@ -7,7 +7,7 @@ import { focusLaneOrderKey, focusLaneProjectKey, type FocusProjectLane } from '.
 import { focusContextIdentityKey } from './focus-context-identity'
 import { focusCollectionPreferenceKey } from '../../../shared/focus-project-preferences'
 
-export type FocusTopicHeading = { id: string; manualIcon?: SpaceIconChoice; name: string; summary: string | null; kind?: 'worktree'; members?: readonly FocusTopicHeading[]; section?: ReactNode; tagContent?: ReactNode; notice?: ReactNode }
+export type FocusTopicHeading = { id: string; manualIcon?: SpaceIconChoice; name: string; summary: string | null; kind?: 'worktree'; members?: readonly FocusTopicHeading[]; content?: ReactNode; tagContent?: ReactNode; notice?: ReactNode }
 export type FocusScanLane = FocusProjectLane & {
   /** Disposable scan projection; none of these IDs is a new Core Space/Session. */
   /** Original worktree lanes, held by one stable project scan in either organization mode. */
@@ -158,7 +158,7 @@ export function focusCollectionTopics(lane: FocusScanLane, icons?: Readonly<Reco
     result.set(key, {
       members: held, id: JSON.stringify(held.map(item => item.id)), name: held.map(item => item.name).join(' / '),
       summary: held.map(item => item.summary).filter(Boolean).join('\n') || null,
-      ...(lane.zones ? { kind: 'worktree' as const, section: held.map(item => item.section), tagContent: held.map(item => item.tagContent),
+      ...(lane.zones ? { kind: 'worktree' as const, content: held.map(item => item.content), tagContent: held.map(item => item.tagContent),
         ...(held.some(item => item.notice !== undefined) ? { notice: held.map(item => item.notice) } : {}) } : {})
     })
   }
