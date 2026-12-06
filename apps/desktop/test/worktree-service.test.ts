@@ -1,6 +1,6 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LocalExecutionHost, type ExecutionHost } from '@agentmux/core'
@@ -146,6 +146,63 @@ describe('WorktreeService', () => {
     expect(vi.mocked(executionHost.run).mock.calls[1]?.[1].at(-1)).toBe(_hygiene_fixturePath('srv/plain-folder'))
 
   })
+
+  it('observes a real repository with only its main worktree', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agentmux-worktree-observe-main-only-test-'))
+    temporaryRoots.push(root)
+    const repoPath = join(root, 'repo')
+    await mkdir(repoPath)
+    const executionHost = new LocalExecutionHost()
+    expect((await executionHost.run('git', ['-C', repoPath, 'init', '-b', 'main'])).exitCode).toBe(0)
+    await writeFile(join(repoPath, 'README.md'), '# fixture\n')
+    expect((await executionHost.run('git', ['-C', repoPath, 'add', 'README.md'])).exitCode).toBe(0)
+    expect((await executionHost.run('git', [
+      '-C', repoPath,
+      '-c', 'user.name=AgentMux Test',
+      '-c', 'user.email=agentmux@example.invalid',
+      'commit', '-m', 'fixture'
+    ])).exitCode).toBe(0)
+
+    const service = new WorktreeService(() => executionHost, { save: vi.fn() })
+    const observed = await service.observe('repo', {
+      ...config,
+      workspaces: [{ id: 'repo', name: 'repo', hostId: 'local', path: repoPath, kind: 'folder' }]
+    })
+    const canonicalPath = await realpath(repoPath)
+
+    expect(observed).toMatchObject({
+      kind: 'ready',
+      hostId: 'local',
+      workspacePath: repoPath,
+      repoPath: canonicalPath,
+      worktrees: [{ path: canonicalPath, branch: 'main', kind: 'main', detached: false, aliases: [repoPath] }],
+    })
+    expect(observed.directories).toEqual(expect.arrayContaining([
+      { path: repoPath, kind: 'directory', canonicalPath },
+      { path: canonicalPath, kind: 'directory', canonicalPath }
+    ]))
+  }, 20000)
+
+  it('observes a real plain directory without inventing Git worktrees', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agentmux-worktree-observe-plain-directory-test-'))
+    temporaryRoots.push(root)
+    const directoryPath = join(root, 'plain')
+    await mkdir(directoryPath)
+
+    const service = new WorktreeService(() => new LocalExecutionHost(), { save: vi.fn() })
+    const observed = await service.observe('plain', {
+      ...config,
+      workspaces: [{ id: 'plain', name: 'plain', hostId: 'local', path: directoryPath, kind: 'folder' }]
+    })
+    const canonicalPath = await realpath(directoryPath)
+
+    expect(observed).toMatchObject({
+      kind: 'not-a-git-repository',
+      hostId: 'local',
+      workspacePath: directoryPath,
+      directories: [{ path: directoryPath, kind: 'directory', canonicalPath }]
+    })
+  }, 20000)
 
   it.each([
     ("fatal: detected dubious ownership in repository at " + _hygiene_fixturePath("srv/repo") + "\n"),
