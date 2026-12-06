@@ -80,7 +80,7 @@ async function fixture(files = settingsWorkspaceFiles()) {
     const handler=ipc.handlers.get(channel);expect(handler).toBeTypeOf('function')
     return await handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'),sender} as unknown as IpcMainInvokeEvent,...values) as T
   }
-  const cli=async(input:Record<string,unknown>)=>{
+  const cli=async(input:Extract<AgentMuxControlRequest,{ operation: 'settings.workspaces.add' }>['input'])=>{
     expect(ipc.execute).toBeTypeOf('function')
     const result=await ipc.execute!({...envelope,operation:'settings.workspaces.add',input})
     if(result.operation!=='settings.workspaces.add')throw new Error('Wrong Workspace registration receipt')
