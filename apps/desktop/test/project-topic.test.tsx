@@ -60,6 +60,30 @@ it.each([true, false])('projects two same-directory Topics without merging their
   expect(start).not.toHaveBeenCalled()
 })
 
+it('refuses to create a nested Project Topic from an existing Topic Zone', async () => {
+  vi.spyOn(api.git, 'worktrees').mockResolvedValue({
+    kind: 'ready', hostId: workspace.hostId, workspacePath: workspace.path, repoPath: workspace.path, checkedAt: 1,
+    warnings: [], directories: [{ path: workspace.path, kind: 'directory', canonicalPath: workspace.path }],
+    worktrees: [{ path: workspace.path, branch: 'main', kind: 'main', detached: false, aliases: [] }]
+  })
+  const config = { ...composerConfig, workspaces: [workspace] }
+  useAppStore.setState({ config, activeWorkspaceId: workspace.id, layouts: { repo: createWorkspaceLayout('initial') },
+    tabs: {}, spaceZoneBindings: {}, workbenchSpaceSelection: {
+      spaceId, zoneId: projectTopicZoneId(ids[0]!), workspaceId: workspace.id,
+      displayWorkspaceId: workspace.id, groupId: 'initial', tabId: null, regionId: null, topicId: ids[0]
+    }, scratchTopicSnapshots: {}, topicCategories: [], projectGroups: [] })
+  const graph = addProjectTopic(desktopSpatialGraph(useAppStore.getState(), []), {
+    spaceId, sourceZoneId, title, topicId: ids[0]!, expectedRevision: 1
+  })
+  useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, config) })
+  const create = vi.spyOn(useAppStore.getState(), 'createProjectTopic')
+  const report = vi.spyOn(useAppStore.getState(), 'reportError')
+  await dom.render(<WorkspaceZonesPanel workspace={workspace} onManageWorktrees={vi.fn()} />)
+  await dom.click('[aria-label="New project Topic"]')
+  expect(create).not.toHaveBeenCalled()
+  expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: 'Select a saved project directory to start a Topic. Your current work is kept.' }))
+})
+
 it('freezes unconfirmed intent and does not steal focus after a late save', async () => {
   vi.spyOn(api.git, 'worktrees').mockRejectedValue(new Error('Git unavailable'))
   const config = { ...composerConfig, workspaces: [workspace] }
