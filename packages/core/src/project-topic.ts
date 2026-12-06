@@ -1,5 +1,6 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId, isObjectId } from './object-id.js'
+import { legacyProjectLinksResourceKey, projectLinksResourceEquivalent, projectLinksResourceKey } from './public-rpc-project-links.js'
 import type { AgentMuxSpatialGraph } from './spatial-graph.js'
 
 /** A named work partition over existing project files. No Scratch directory or Session. */
@@ -109,6 +110,22 @@ function withProjectTopicResource(graph: AgentMuxSpatialGraph, zoneId: string, s
   return resource ? { ...graph, resources: { ...graph.resources, ['zone:' + zoneId]: resource as unknown as import('./spatial-graph.js').SpatialJson } } : graph
 }
 
+function projectLinksRevision(value: unknown): number | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const revision = (value as Record<string, unknown>).revision
+  return Number.isSafeInteger(revision) ? revision as number : null
+}
+
+function projectLinksLegacyOrigin(value: unknown): { sourceSpaceId: string; sourceRevision: number } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const origin = (value as Record<string, unknown>).legacyOrigin
+  if (!origin || typeof origin !== 'object' || Array.isArray(origin)) return null
+  const sourceSpaceId = (origin as Record<string, unknown>).sourceSpaceId
+  const sourceRevision = (origin as Record<string, unknown>).sourceRevision
+  return typeof sourceSpaceId === 'string' && Number.isSafeInteger(sourceRevision)
+    ? { sourceSpaceId, sourceRevision: sourceRevision as number } : null
+}
+
 export function planProjectTopicMutation(graph: AgentMuxSpatialGraph, input: ProjectTopicMutation): {
   graph: AgentMuxSpatialGraph
   receipt: Omit<ProjectTopicMutationReceipt, 'revision'>
@@ -150,6 +167,19 @@ export function planProjectTopicMutation(graph: AgentMuxSpatialGraph, input: Pro
       throw new AgentMuxError('Choose a confirmed Project Space on the same Host as the original Topic owner.', 'PROJECT_TOPIC_TARGET_CHANGED')
     if (graph.bindings.some(value => value.zoneId === zoneId && value.spaceId === input.targetSpaceId))
       throw new AgentMuxError('This Project already owns the Topic. Refresh the original Space before retrying.', 'PROJECT_TOPIC_TARGET_CHANGED')
+    const stableLinks = graph.resources[projectLinksResourceKey(zoneId)]
+    const sourceLinks = stableLinks ?? graph.resources[legacyProjectLinksResourceKey({ spaceId: owner.spaceId, topicZoneId: zoneId })]
+    const targetLinks = graph.resources[legacyProjectLinksResourceKey({ spaceId: input.targetSpaceId, topicZoneId: zoneId })]
+    const targetRevision = projectLinksRevision(targetLinks)
+    const stableOrigin = projectLinksLegacyOrigin(stableLinks)
+    if (targetLinks !== undefined && sourceLinks !== undefined &&
+        (stableLinks === undefined
+          ? !projectLinksResourceEquivalent(sourceLinks, targetLinks)
+          : stableOrigin === null || targetRevision === null ||
+            (targetLinks && typeof targetLinks === 'object' && !Array.isArray(targetLinks) &&
+              (targetLinks as Record<string, unknown>).spaceId !== stableOrigin.sourceSpaceId) ||
+            targetRevision !== stableOrigin.sourceRevision))
+      throw new AgentMuxError('The destination Project already has owned links for this Topic. Refresh the destination before transferring.', 'PROJECT_TOPIC_TARGET_CHANGED')
     return {
       graph: withProjectTopicResource({ ...graph,
         bindings: graph.bindings.filter((_, index) => index !== owner.bindingIndex).concat({ zoneId, spaceId: input.targetSpaceId }) },

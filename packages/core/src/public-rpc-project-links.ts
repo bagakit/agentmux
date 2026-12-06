@@ -37,8 +37,25 @@ export type ProjectSessionLink = {
 export type ProjectLink = ProjectWorkfaceLink | ProjectSectionLink | ProjectSessionLink
 export type ProjectLinksQuery = { spaceId: string; topicZoneId: string }
 export type ProjectLinkChange = ProjectLinksQuery & { action: 'add' | 'remove'; expectedRevision: number; link: ProjectLink }
-export type ProjectLinks = ProjectLinksQuery & { revision: number; links: ProjectLink[] }
+export type ProjectLinksLegacyOrigin = { sourceSpaceId: string; sourceRevision: number }
+export type ProjectLinks = ProjectLinksQuery & { revision: number; links: ProjectLink[]; legacyOrigin?: ProjectLinksLegacyOrigin }
 export type ProjectLinkReceipt = ProjectLinks & { diskDurability: 'confirmed' }
+
+export function projectLinksResourceKey(topicZoneId: string): string {
+  return 'owned:project-links:' + JSON.stringify([topicZoneId])
+}
+
+export function legacyProjectLinksResourceKey({ spaceId, topicZoneId }: ProjectLinksQuery): string {
+  return 'owned:project-links:' + JSON.stringify([spaceId, topicZoneId])
+}
+
+export function projectLinksResourceEquivalent(left: unknown, right: unknown): boolean {
+  if (!left || typeof left !== 'object' || Array.isArray(left) ||
+      !right || typeof right !== 'object' || Array.isArray(right)) return left === right
+  const { spaceId: _leftSpace, legacyOrigin: _leftOrigin, ...leftPayload } = left as Record<string, unknown>
+  const { spaceId: _rightSpace, legacyOrigin: _rightOrigin, ...rightPayload } = right as Record<string, unknown>
+  return JSON.stringify(leftPayload) === JSON.stringify(rightPayload)
+}
 
 function invalid(code: string): never {
   throw new AgentMuxError('Check the original project, Topic Zone, target and link revision.', code)
@@ -94,10 +111,15 @@ export function parseProjectLinkParams(value: unknown, mutation: boolean): Proje
 }
 export function parseProjectLinks(value: unknown, input: ProjectLinksQuery | ProjectLinkChange): ProjectLinks | ProjectLinkReceipt {
   const code = 'CONTROL_PROTOCOL_ERROR'
-  const fields = ['spaceId', 'topicZoneId', 'revision', 'links']
+  const fields = ['spaceId', 'topicZoneId', 'revision', 'links', 'legacyOrigin']
   const p = rpcRecord(value, 'action' in input ? [...fields, 'diskDurability'] : fields, code)
   if (p.spaceId !== input.spaceId || p.topicZoneId !== input.topicZoneId || !Number.isSafeInteger(p.revision) ||
       (p.revision as number) < 0 || !Array.isArray(p.links)) invalid(code)
+  if (p.legacyOrigin !== undefined) {
+    const origin = rpcRecord(p.legacyOrigin, ['sourceSpaceId', 'sourceRevision'], code)
+    if (!label(origin.sourceSpaceId) || !Number.isSafeInteger(origin.sourceRevision) || (origin.sourceRevision as number) < 0)
+      invalid(code)
+  }
   const keys = new Set(p.links.map(item => projectLinkKeyForSpace(link(item, input.topicZoneId, code), input.spaceId)))
   if (keys.size !== p.links.length) invalid(code)
   if ('action' in input && (p.revision !== input.expectedRevision + 1 || p.diskDurability !== 'confirmed' ||
