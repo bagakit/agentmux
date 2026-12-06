@@ -45,6 +45,8 @@
     "project-knowledge-scan": "apps/host/test/project-knowledge.test.ts",
     "project-template-creation": "apps/host/test/project-knowledge-template.test.ts",
     "project-links": "apps/host/test/project-continuity.test.ts",
+    "managed-topic-membership": "apps/desktop/test/topic-category-spatial.test.ts",
+    "managed-topic-creation": "apps/desktop/test/topic-knowledge-owner.test.ts",
     "project-managed-resources": "apps/host/test/project-managed-resources.test.ts",
     "goal-delivery-inspection": "apps/host/test/continuous-progress-manual-check.test.ts",
     "project-icon-discovery": "apps/desktop/test/project-appearance.test.ts",
@@ -85,6 +87,8 @@
       "context-delivery",
       "project-knowledge-scan",
       "project-links",
+      "managed-topic-membership",
+      "managed-topic-creation",
       "project-managed-resources",
       "project-icon-discovery",
       "native-mesh-space-directory"
@@ -99,5 +103,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "71c58463854375fd5357a7f32a7e5f8ad77cbfb1d27e8420964d35acdf3ecb58"
+  "revision": "ee3a29ccc7282280a139664b6b495f5b1b9d4fb9a25f1076d735fcc84d7f9028"
 }
