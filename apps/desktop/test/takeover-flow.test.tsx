@@ -1165,6 +1165,55 @@ it.each(['both', 'transfer', 'stop'] as const)('explains the remaining handoff a
   expect(stop).not.toHaveBeenCalled()
   expect(transfers).toHaveLength(0)
   expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
+  // The creation still resolves when the status reader is temporarily unavailable.
+  // Its historical delivery can survive a second restore without supplying live authority.
+  const status = f.client.statusAgent.bind(f.client)
+  const outage = vi.spyOn(f.client, 'statusAgent').mockImplementation((id, options) =>
+    id === child.agentSessionId && options?.inspectTakeover === operation.operationId
+      ? Promise.reject(Error('Recipient status unavailable')) : status(id, options))
+  await act(async () => action('check').click())
+  await vi.waitFor(() => expect(retained().report?.issues.some(issue => issue.step === 'takeover-recipient-observation')).toBe(true))
+  outage.mockRestore()
+  expect(retained().report?.agent?.takeoverRecipient).toBeUndefined()
+  expect(dom.container.textContent).toContain('交接已送达 · 后续待核对')
+  expect(summary()).toContain('新 Agent 已收到交接')
+  expect(summary()).not.toContain('已就绪')
+  const interrupted = JSON.parse(JSON.stringify(persistedAgentOperations(useAppStore.getState().agentOperations)))
+  for (const change of ['agentSessionId', 'hostId', 'runId', 'runtimeId'] as const) {
+    const changed = restoredAgentOperations(structuredClone(interrupted))
+    const agent = Object.values(changed).find(item => item.operationId === operation.operationId)!.report!.agent!
+    if (change === 'runtimeId') agent.takeover!.destination.owner.runtimeId = 'other-owner'
+    else agent[change] = 'different-recipient'
+    if (change === 'runId') agent.createdRun!.runId = 'different-recipient'
+    await act(async () => useAppStore.setState({ agentOperations: changed }))
+    expect(dom.container.textContent).not.toContain('交接已送达')
+  }
+  await act(async () => useAppStore.setState({ agentOperations: restoredAgentOperations(interrupted) }))
+  expect(dom.container.textContent).toContain('交接已送达 · 后续待核对')
+  expect(action('cancel').textContent).toBe('取消后续操作')
+  expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
+  expect(transfers).toHaveLength(0)
+  expect(stop).not.toHaveBeenCalled()
+  // An exited Run can have received its original input. Keep that evidence even
+  // though Core has withdrawn permission to start any new source action.
+  const exited = vi.spyOn(f.client, 'statusAgent').mockImplementation(async (id, options) => {
+    const observed = await status(id, options)
+    const recipient = observed.takeoverRecipient
+    if (recipient && id === child.agentSessionId && options?.inspectTakeover === operation.operationId)
+      return { ...observed, takeoverRecipient: { ...recipient, handoff: 'unconfirmed' as const, initialInput: 'native-admitted' as const,
+        run: { ...recipient.run, state: 'exited' as const } } }
+    return observed
+  })
+  await act(async () => action('check').click())
+  await vi.waitFor(() => expect(retained().report?.agent?.takeoverRecipient).toMatchObject({
+    run: { state: 'exited' }, handoff: 'unconfirmed', initialInput: 'native-admitted'
+  }))
+  exited.mockRestore()
+  expect(dom.container.textContent).toContain('交接已送达 · 后续待核对')
+  expect(summary()).not.toContain('已就绪')
+  expect(transfers).toHaveLength(0)
+  expect(stop).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ agentOperations: restoredAgentOperations(interrupted) }))
   // Checking after restore must preserve delivery. Opening the named action is read-only too.
   await act(async () => action('check').click())
   await vi.waitFor(() => expect(dom.container.textContent).toContain(delivered))

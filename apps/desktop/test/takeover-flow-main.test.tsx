@@ -755,7 +755,24 @@ it('finishes a retained transfer through the workbench and refreshes the open re
   const card = () => document.querySelector('.session-takeover__promotion-path')?.textContent
   expect(card()).toContain('Closing the original session requires a confirmed transfer.')
   expect(card()).toContain('recheck these steps automatically')
+  const status = f.client.statusAgent.bind(f.client)
+  const unavailable = vi.spyOn(f.client, 'statusAgent').mockImplementation((id, options) =>
+    id === first.report!.agent!.agentSessionId && options?.inspectTakeover === first.operationId
+      ? Promise.reject(Error('Recipient status unavailable')) : status(id, options))
+  const stop = vi.spyOn(f.client, 'stopAgent')
   cleanup.push(observeTakeoverActions())
+  await act(async () => {
+    await vi.waitFor(() => expect(retained().report?.issues.some(issue => issue.step === 'takeover-recipient-observation'))
+      .toBe(true), { timeout: 10_000 })
+  })
+  expect(retained().report?.agent?.takeoverRecipient).toBeUndefined()
+  expect(card()).toContain('Handoff confirmed')
+  expect(card()).toContain('Recipient status unavailable')
+  expect(card()).toContain('Current readiness is unconfirmed')
+  expect(card()).not.toContain('Its handoff is unconfirmed')
+  expect(calls.mock.calls.filter(([, advance]) => advance)).toHaveLength(1)
+  expect(stop).not.toHaveBeenCalled()
+  unavailable.mockRestore()
   await act(async () => {
     await vi.waitFor(() => expect(retained().phase, retained().message).toBe('succeeded'), { timeout: 10_000 })
   })
@@ -766,6 +783,7 @@ it('finishes a retained transfer through the workbench and refreshes the open re
   expect(calls.mock.calls.filter(([, advance]) => advance).map(([input]) => input.operationId))
     .toEqual([receipt.automationTransfer!.operationId, receipt.automationTransfer!.operationId])
   expect(f.started).toHaveLength(starts + 1)
+  expect(stop).toHaveBeenCalledTimes(1)
   expect(card()).toContain('Original session closed.')
   expect(card()).toContain('No Automation to transfer.')
   expect(card()).not.toContain('Continue transfer and close original')
