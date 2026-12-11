@@ -289,7 +289,10 @@ it('keeps the chosen directory Host when opening a platform, and stops offering 
   const remote = { kind: 'ssh' as const, id: 'remote', hostname: 'remote.invalid', label: 'Remote' }
   const config = { ...moteConfig, hosts: [...moteConfig.hosts, remote] }
   useAppStore.setState({ config })
-  const identity = vi.spyOn(api.connections, 'hostingTarget').mockImplementation(async (id = 'local') => ({ hostId: id, runtimeId: id + '-runtime' }))
+  const identity = vi.spyOn(api.connections, 'hostingTarget').mockImplementation(async (id = 'local') => {
+    if (typeof id !== 'string') throw new Error('Expected the selected Host')
+    return { hostId: id, runtimeId: id + '-runtime' }
+  })
   vi.spyOn(api.connections, 'call').mockImplementation(async (method, _, target) => {
     if (method === 'connection.ls') return { connections: [bot(target!.hostId)] }
     throw new Error('Unconfirmed')
@@ -406,4 +409,24 @@ it.each(['new', 'edit'])('keeps the %s draft when an Agent requests another appl
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Connection name"]')?.value).toBe('Unsubmitted label')
   expect(dom.container.querySelector('[data-channel-target-issue]')?.textContent).toContain('Your draft is kept')
   expect(dom.container.querySelector('[data-connection-editor]')?.textContent).not.toContain('cli_requested')
+})
+
+it.each([
+  ['Sources', 'context-sources'],
+  ['Sharing Overview', 'context-sharing'],
+  ['Access & Permissions', 'context-access'],
+])('opens %s from About Me and returns to the unsaved profile without granting access', async (label, section) => {
+  const save = vi.spyOn(api.config, 'save')
+  const context = vi.spyOn(api.userContext, 'call')
+  await dom.render(<SettingsPanel initialSection="profile" onClose={() => {}} />)
+  await searchFor('Display name', 'Draft name')
+  expect(context).not.toHaveBeenCalled()
+  const link = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-settings-pane="profile"] button')].find(button => button.textContent === label)
+  expect(link).toBeDefined()
+  await act(async () => link!.click())
+  expect(dom.container.querySelector('[data-settings-pane="' + section + '"]:not([hidden])')).not.toBeNull()
+  await dom.click('nav [data-settings-target="profile"]')
+  expect(dom.container.querySelector<HTMLInputElement>('[data-settings-pane="profile"]:not([hidden]) [aria-label="Display name"]')?.value).toBe('Draft name')
+  expect(save).not.toHaveBeenCalled()
+  expect(context.mock.calls.some(([method]) => ['context.collect', 'context.source', 'context.discover', 'context.subscribe'].includes(method))).toBe(false)
 })

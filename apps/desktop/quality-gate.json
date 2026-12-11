@@ -726,6 +726,7 @@
     "settings-connector-identity": "apps/desktop/test/settings-connector-groups.test.tsx",
     "settings-human-connectors": "apps/desktop/test/settings-human-connectors.test.tsx",
     "settings-human-sources": "apps/desktop/test/settings-human-sources.test.tsx",
+    "settings-profile-draft": "apps/desktop/test/settings-profile-draft.test.tsx",
     "settings-context-consumption": "apps/desktop/test/settings-context.test.tsx",
     "settings-context-ipc": "apps/desktop/test/settings-context-ipc.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
@@ -1119,6 +1120,7 @@
       "device-access-direction",
       "work-settings-navigation",
       "settings-human-connectors",
+      "settings-profile-draft",
       "settings-human-sources",
       "settings-context-consumption",
       "topic-directory-access",
@@ -1350,5 +1352,5 @@
       "toolkit-status-metrics"
     ]
   },
-  "revision": "2b6455e1e9083f1fa34610cd63532fc74a302481fc555061b59531b36cb81562"
+  "revision": "2448be211f32720572a8641021a7eeffb3a40bf6a27d57d11bf8ea1b8cfa5dc5"
 }

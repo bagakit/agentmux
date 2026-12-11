@@ -11,6 +11,13 @@ import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { moteConfig } from './fixtures/mote-workface'
 
+function pendingContext<M extends DesktopContextMethod>() {
+  let resolve!: (page: UserContextResultMap[M]) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<UserContextResultMap[M]>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+
 const dom = composerDOM()
 const { Pane } = contextSourcesSettingsModule
 const navigate = vi.fn()
@@ -151,7 +158,7 @@ it('keeps manual entry available after discovery fails and retires a retry on ac
   await click('Add source')
   await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
-  const late = Promise.withResolvers<UserContextResultMap['context.discover']>()
+  const late = pendingContext<'context.discover'>()
   vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Directory unavailable'))
   await click('Browse conversations')
   expect(dom.container.textContent).toContain('Directory unavailable')
@@ -376,7 +383,7 @@ it('keeps on-demand collection available while capabilities load, fail and recov
   const profile = {adapterId:'feishu-cli',accountId:'feishu:work:cli_demo:ou_person',channelId:'oc_team'}
   items = [row({source:profile})]
   await render()
-  const held = Promise.withResolvers<UserContextResultMap['context.connectors']>()
+  const held = pendingContext<'context.connectors'>()
   vi.mocked(api.userContext.call).mockReturnValueOnce(held.promise).mockResolvedValueOnce({
     connectors:[{adapterId:profile.adapterId,identity:'human',capabilities:['history','on-demand']}]
   })
@@ -474,7 +481,75 @@ async function key(key: string, isComposing = false) {
   await act(async () => { searchBox().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing })) })
 }
 
-it('filters loaded names and IDs across pages, retries the same cursor and preserves the exact selected conversation', async () => {
+it('continues a search through partial and empty pages, without disclosing search text or selecting a hit', async () => {
+  await openPicker()
+  const directory = vi.mocked(api.userContext.call)
+  const partial = { name: 'Design archive', channelId: 'CARCHIVE' }
+  const target = { name: 'Design', channelId: source.channelId }
+  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [partial], next: 'more' })
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: 'last' })
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [target, partial], next: null })
+  await click('Browse conversations')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    await advance()
+    expect(directory.mock.calls.at(-1)).toEqual(['context.discover', directoryAccount])
+    await change(searchBox(), 'other')
+    await change(searchBox(), 'Design')
+    expect(options()).toEqual(['Design archive · CARCHIVE'])
+    expect(dom.container.textContent).toContain('Searching')
+    await advance()
+    await advance()
+    expect(directory.mock.calls.slice(-3)).toEqual([['context.discover', directoryAccount],
+      ['context.discover', { ...directoryAccount, after: 'more' }], ['context.discover', { ...directoryAccount, after: 'last' }]])
+    expect(options()).toEqual(['Design · CROOM123', 'Design archive · CARCHIVE'])
+    expect(document.activeElement).toBe(searchBox())
+    await change(searchBox(), 'absent')
+    expect(dom.container.textContent).toContain('No conversations found')
+    expect(dom.container.textContent).not.toContain('Searching')
+  } finally { vi.useRealTimers() }
+})
+
+it('stops advancing after clearing the query even if the last page arrives later', async () => {
+  await openPicker()
+  const late = pendingContext<'context.discover'>()
+  const directory = vi.mocked(api.userContext.call)
+  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: 'more' }).mockReturnValueOnce(late.promise)
+  await click('Browse conversations')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    await change(searchBox(), 'a')
+    await dom.click('[aria-label="Clear search"]')
+    await advance()
+    expect(directory.mock.calls.at(-1)).toEqual(['context.discover', directoryAccount])
+    await change(searchBox(), 'late')
+    await advance()
+    expect(directory.mock.calls.at(-1)).toEqual(['context.discover', { ...directoryAccount, after: 'more' }])
+    await dom.click('[aria-label="Clear search"]')
+    await act(async () => late.resolve({ ...directoryAccount, conversations: [{ channelId: 'C1' }], next: 'stop' }))
+    await advance()
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(2)
+    expect(options()).toEqual(['C1'])
+    expect(dom.container.textContent).toContain('Load more')
+  } finally { vi.useRealTimers() }
+})
+
+it('stops a repeated cursor without losing results or making another automatic request', async () => {
+  await openPicker()
+  const directory = vi.mocked(api.userContext.call)
+  const result = { ...directoryAccount, conversations: [{ channelId: 'C1' }], next: 'same' }
+  directory.mockResolvedValueOnce(result).mockResolvedValueOnce(result)
+  await click('Browse conversations')
+  await click('Load more')
+  await change(searchBox(), 'C1')
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('previous page')
+  expect(options()).toEqual(['C1'])
+  expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(2)
+})
+
+it('searches names and IDs across pages, retries the same cursor and preserves the exact selected conversation', async () => {
   await openPicker()
   const first = { name: 'Design 评审', channelId: 'CROOM456' }
   const second = { name: 'Design 评审', channelId: source.channelId }
@@ -485,17 +560,20 @@ it('filters loaded names and IDs across pages, retries the same cursor and prese
   await click('Browse conversations')
   expect(document.activeElement).toBe(searchBox())
   expect(options()).toEqual(['Design 评审 · CROOM456', 'DOTHER'])
-  await change(searchBox(), '评审 123')
-  expect(dom.container.textContent).toContain('No matches in 2 loaded')
-  await click('Load more')
-  expect(dom.container.textContent).toContain('Try later')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await change(searchBox(), '评审 123')
+    expect(dom.container.textContent).toContain('Searching')
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(dom.container.textContent).toContain('Try later')
+  } finally { vi.useRealTimers() }
   await click('Retry')
   expect(directory.mock.calls.slice(-2)).toEqual(Array(2).fill(['context.discover', { ...directoryAccount, after: 'page-2' }]))
   expect(searchBox().value).toBe('评审 123')
   expect(options()).toEqual(['Design 评审 · CROOM123'])
   await change(searchBox(), 'DESign')
   expect(options()).toEqual(['Design 评审 · CROOM456', 'Design 评审 · CROOM123'])
-  expect(dom.container.textContent).toContain('2 matches · 3 loaded')
+  expect(dom.container.textContent).toContain('2 conversations found')
   await key('Enter', true)
   expect(searchBox()).not.toBeNull()
   await key('ArrowDown')
@@ -556,7 +634,7 @@ it.each([{ accountId: 'TOTHER:U12345' }, { adapterId: 'feishu' }])('rejects a mi
 
 it('retires open results on leaving Sources without reopening a directory on return', async () => {
   await openPicker()
-  const request = Promise.withResolvers<UserContextResultMap['context.discover']>()
+  const request = pendingContext<'context.discover'>()
   const client = vi.mocked(api.userContext.call).mockReturnValueOnce(request.promise)
   await click('Browse conversations')
   await render(false)
@@ -645,7 +723,7 @@ it.each([false, true])('refreshes without pinning an old receipt when an add fin
   await openPicker()
   await click('Enter ID')
   await change(dom.container.querySelector('[aria-label="Conversation ID"]')!, source.channelId)
-  const pending = Promise.withResolvers<UserContextResultMap['context.source']>()
+  const pending = pendingContext<'context.source'>()
   const client = vi.mocked(api.userContext.call).mockReturnValueOnce(pending.promise)
   await click('Save source')
   await render(false)

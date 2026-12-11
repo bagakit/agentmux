@@ -66,3 +66,21 @@ it('the real message consumer observes the human avatar, preserves recorded iden
     expect(html).toContain('data-speaker-id="' + role + '"')
   }
 })
+
+it('previews only the text a new Agent would receive after saving, without changing the saved profile', async () => {
+  const onSave = vi.fn(async () => {})
+  const profile = { ...DEFAULT_USER_PROFILE, avatar: 'data:image/png;base64,YQ==' }
+  await dom.render(<ProfileSettingsPane profile={profile} onSave={onSave} />)
+  const preview = () => dom.container.querySelector('details pre')?.textContent
+  const toggle = () => dom.click('[data-settings-field="profile-sharing"] input')
+  await toggle()
+  expect(preview()).toBeUndefined()
+  expect(dom.container.textContent).toContain('Add a name')
+  await input('Display name', '  Rui  ')
+  await input('About you and how you work', 'Review decisions first.')
+  expect(preview()).toBe('User-provided profile for this machine:\nPreferred name: Rui\nBackground and working preferences:\nReview decisions first.')
+  expect(dom.container.querySelector('summary')?.textContent).toContain('after saving')
+  await toggle()
+  expect(preview()).toBeUndefined()
+  expect(onSave).not.toHaveBeenCalled()
+})
