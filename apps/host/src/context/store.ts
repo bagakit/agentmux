@@ -35,6 +35,13 @@ export type ContextQuotaAdmission = {
   issue?: string
 }
 
+export type ContextPageRunner = (
+  db: DatabaseSync,
+  events: ContextSignal[],
+  writePage: (events: ContextSignal[]) => void,
+  writeRetractions: (events: ContextSignal[]) => void
+) => ContextQuotaAdmission
+
 const conflict = () => { throw new AgentMuxError('Keep the original subscription, user channel and operation. Inspect its original receipt.', 'INVALID_CONTROL_REQUEST') }
 export function denied(): never {
   throw new AgentMuxError('Use an active subscription for this exact Mote. Grants and action approvals require the local user.', 'CONTROL_PERMISSION_DENIED')
@@ -90,7 +97,7 @@ export class ContextStore {
   get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this)) }
   private journal?: AutomationJournal
   get hooks() {
-    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.admitContextPage.bind(this))
+    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.runContextPage.bind(this))
   }
   constructor(private readonly path: string, private readonly quotaBytes?: number) {}
   close() { this.closed = true; this.database?.close() }
@@ -109,9 +116,15 @@ export class ContextStore {
       }
       const applicationId = Number(db.prepare('PRAGMA application_id').get()?.application_id ?? 0)
       const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-      const legacy = Number(db.prepare(`SELECT count(*) AS count FROM sqlite_master
+      const legacy = applicationId === 0 && version === 0 && Number(db.prepare(`SELECT count(*) AS count FROM sqlite_master
         WHERE type='table' AND name IN ('channels','subscriptions')`).get()?.count ?? 0) === 2
       const hasIdentity = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_identity'").get()
+      const hasContextSchema = Number(db.prepare(`SELECT count(*) AS count FROM sqlite_master
+        WHERE type='table' AND name IN ('context_identity','channels','subscriptions','context_delivery','signals',
+          'personal_sources','personal_signals','past_signals','actions','disclosures')`).get()?.count ?? 0) > 0
+      const initialized = applicationId !== 0 || version !== 0 || hasContextSchema
+      if (savedIdentity === null && initialized && !legacy)
+        throw new AgentMuxError('The initialized User Context database is missing its identity file. Preserve the database and restore its original identity before reopening it.', 'CONTROL_UNAVAILABLE')
       if (applicationId !== 0 && applicationId !== CONTEXT_STORAGE_APPLICATION_ID ||
           version > CONTEXT_STORAGE_SCHEMA_VERSION ||
           savedIdentity !== null && !legacy && !hasIdentity ||
@@ -182,6 +195,38 @@ export class ContextStore {
     return retractions.length === events.length
       ? { events: retractions, advance: true }
       : { events: retractions, advance: false, issue: contextQuotaIssue }
+  }
+  runContextPage(db: DatabaseSync, events: ContextSignal[],
+    writePage: (events: ContextSignal[]) => void,
+    writeRetractions: (events: ContextSignal[]) => void) {
+    const admission = this.admitContextPage(db,events)
+    if (admission.events.length !== events.length || !admission.advance) {
+      if (admission.events.length) writeRetractions(admission.events)
+      return admission
+    }
+    if (!events.length || events.every(event => event.deleted) || this.quotaBytes === undefined) {
+      writePage(events)
+      return admission
+    }
+    db.exec('SAVEPOINT context_quota_page')
+    let fits = false
+    try {
+      writePage(events)
+      fits = this.storageBytes(db) <= this.quotaBytes
+    } catch (error) {
+      db.exec('ROLLBACK TO context_quota_page')
+      db.exec('RELEASE context_quota_page')
+      throw error
+    }
+    if (fits) {
+      db.exec('RELEASE context_quota_page')
+      return admission
+    }
+    db.exec('ROLLBACK TO context_quota_page')
+    db.exec('RELEASE context_quota_page')
+    const retractions = events.filter(event => event.deleted)
+    if (retractions.length) writeRetractions(retractions)
+    return { events: retractions, advance: false, issue: contextQuotaIssue }
   }
   inspectStorage(quotaBytes = this.quotaBytes): ContextStorageInspection {
     const db = this.db
@@ -333,8 +378,6 @@ export class ContextStore {
   append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
     const key = sourceKey(access.source)
     this.transaction(db => {
-      const admission = this.admitContextPage(db, page.events)
-      const { events, advance } = admission
       if ('generation' in access) {
         this.sources.access(access.source, access.generation)
         if (this.sources.checkpoint(access.source).cursor !== prior) conflict()
@@ -342,15 +385,17 @@ export class ContextStore {
         if (!this.receiving(access.subscriptionId,access.deliveryRevision)) denied()
         if (!db.prepare('SELECT 1 FROM channels WHERE source=? AND cursor IS ?').get(key,prior)) conflict()
       }
-      if (events.length) appendSignals(db,key,access,events)
-      if ('generation' in access) {
-        if (advance) this.sources.commit(access.source,prior,page)
-        else this.sources.issue(access.source,prior,admission.issue ?? contextQuotaIssue)
-      } else if (advance) {
-        if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
-          .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
-      } else {
-        if (!db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
+      const admission = this.runContextPage(db,page.events,
+        pageEvents => {
+          if (pageEvents.length) appendSignals(db,key,access,pageEvents)
+          if ('generation' in access) this.sources.commit(access.source,prior,page)
+          else if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
+            .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
+        },
+        retractions => { if (retractions.length) appendSignals(db,key,access,retractions) })
+      if (!admission.advance) {
+        if ('generation' in access) this.sources.issue(access.source,prior,admission.issue ?? contextQuotaIssue)
+        else if (!db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
           .run(admission.issue ?? contextQuotaIssue,key,prior).changes) conflict()
       }
     })

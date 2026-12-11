@@ -1,6 +1,6 @@
 import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
-import { denied, type ContextQuotaAdmission } from './context/store.js'
+import { denied, type ContextPageRunner } from './context/store.js'
 import type { UserContextCaller } from '@agentmux/core'
 import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
@@ -35,7 +35,7 @@ export class AutomationJournal {
     private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
     private readonly position: (target: MotePreferencesTarget, mote: string, id: string) =>
       { source: ContextSource; reviewed: number; through: number },
-    private readonly quotaAdmission?: (db: DatabaseSync, events: ContextSignal[]) => ContextQuotaAdmission) {
+    private readonly quotaAdmission?: ContextPageRunner) {
     // Existing journals can be read before the next rule change.
     if (this.installed()) db.exec(latestIndex)
   }
