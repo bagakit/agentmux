@@ -8,6 +8,7 @@ import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { AgentMuxNotesStorage } from '../src/notes-storage.js'
 import { readSpaceSnapshot, observeSpace } from '../src/space-authority-stream.js'
 import { folderSpaceFacts } from '../src/space-folder.js'
+import { folderDirectoryResourceKey } from '../src/space-folder-resources.js'
 import { mintObjectId } from '../src/object-id.js'
 import { directoryIdentity, homeZoneId } from '../src/space-identity.js'
 import { mergeProjectSpace, type AgentMuxSpatialGraph } from '../src/spatial-graph.js'
@@ -233,6 +234,27 @@ it.each(['configured', 'directory', 'retained', 'folder-first'])('registers both
   expect((await f.rpc.call('file.read', { spaceId, zoneId: saved.zoneId, path: 'hello.txt',
     expectedResource: { hostId, workspaceId: saved.workspaceId, workspacePath: directoryPath } })).result)
     .toMatchObject({ status: 'read', document: { content: 'Source original file\n' } })
+})
+
+it('retains a previously admitted Workspace address and ignores its other display binding', async () => {
+  const f = await fixture(), runtimeId = f.source.runtimeId
+  const inspect = () => f.rpc.call('space.folder.inspect', { runtimeId, path: f.directory })
+  const directory = (await inspect()).resource!
+  const resource = { id: 'existing', hostId: 'local', path: f.directory, name: 'Original', kind: 'folder' }
+  const { space, zone } = folderSpaceFacts(resource)
+  const zoneId = 'original-zone', spaceId = space.spaceId
+  const display = { ...space, spaceId: 'display', projectId: 'other', directoryPath: join(f.root, 'different') }
+  const base = await f.spatial.commit({ expectedRevision: 0, graph: {
+    spaces: [space, display], zones: [{ ...zone, zoneId }], tabs: [], regions: [],
+    bindings: [{ spaceId, zoneId }, { spaceId: display.spaceId, zoneId }], layouts: {}, tabLayouts: {}, resources: {}
+  } })
+  const { state } = await f.spatial.commitOwnedResource({ key: folderDirectoryResourceKey(resource.id), expectedRevision: base.revision,
+    value: { runtimeId, resource, directory, spaceId, zoneId } })
+  expect(await inspect()).toMatchObject({ resource: directory, registrations: [{ reference: { spaceId }, zoneId, workspaceId: resource.id }] })
+  expect(await f.rpc.call('space.folder.register', { runtimeId, directory })).toMatchObject({
+    created: false, revision: state.revision, reference: { spaceId }, zoneId, workspaceId: resource.id
+  })
+  expect(await f.spatial.read()).toEqual(state)
 })
 
 async function retainedDirectory(variant: 'directory' | 'topic' | 'home' | 'other-zone' | 'ambiguous' | 'other-host') {
