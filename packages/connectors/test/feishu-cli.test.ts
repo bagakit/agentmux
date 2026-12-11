@@ -169,7 +169,7 @@ it('checks the active user once, pins the selected profile even after switching 
   }
 })
 
-it('uses the Lark chat list for a query and binds its cursor to that query', async () => {
+it('uses the Lark chat list without sending the query and follows its native cursor', async () => {
   listPage([{ chat_id: 'oc_vca', name: 'VCA' }], 'list-next')
   const recheck = vi.fn(current)
   expect(await channel.discover!(accountId, undefined, recheck, undefined, 'VCA'))
@@ -202,6 +202,21 @@ it('matches multiple query terms across the conversation name and ID', async () 
   listPage([{ chat_id: 'oc_room123', name: 'Design 评审' }, { chat_id: 'oc_other', name: '评审' }])
   expect(await channel.discover!(accountId, undefined, current, undefined, '  评审   123 '))
     .toEqual({ conversations: [{ channelId: 'oc_room123', name: 'Design 评审' }], next: null })
+})
+
+it('keeps the native order and both same-name chats after 50 local misses', async () => {
+  const query = 'Peer'
+  listPage(Array.from({ length: 50 }, (_, index) => ({ chat_id: 'oc_' + index, name: 'Other' })), 'next-directory')
+  const first = await channel.discover!(accountId, undefined, current, undefined, query)
+  expect(first).toEqual({ conversations: [], next: 'next-directory' })
+  listPage([{ chat_id: 'oc_archive', name: 'Old Peer' }, { chat_id: 'oc_group', name: 'Peer', chat_mode: 'group' },
+    { chat_id: 'oc_direct', name: 'Peer', chat_mode: 'p2p' }])
+  expect(await channel.discover!(accountId, first.next!, current, undefined, query)).toEqual({
+    conversations: [{ channelId: 'oc_archive', name: 'Old Peer' }, { channelId: 'oc_group', name: 'Peer' },
+      { channelId: 'oc_direct', name: 'Peer' }], next: null
+  })
+  expect(calls().filter(call => call.args[0] === 'im')).toHaveLength(2)
+  expect(JSON.stringify(calls())).not.toContain(query)
 })
 
 it('rejects an oversized chat-list page before returning search results', async () => {

@@ -519,8 +519,8 @@ it('continues a search through partial and empty pages, without disclosing searc
     directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: null })
     await change(searchBox(), 'absent')
     await advance()
-    await advance()
     expect(dom.container.textContent).toContain('No conversations found')
+    expect(dom.container.textContent).toContain('Try another name or use Enter ID')
     expect(dom.container.textContent).not.toContain('Searching')
   } finally { vi.useRealTimers() }
 })
@@ -571,9 +571,10 @@ it('resets the same query after direct A to B to A and discards its late old pag
       { ...directoryAccount, query: 'A', after: 'old-cursor' }
     ])
     await advance()
-    await act(async () => late.resolve({ ...directoryAccount, conversations: [{ name: 'Cold result', channelId: 'COLD123' }], next: null }))
+    expect(options()).toEqual(['B result · CB1'])
     await change(searchBox(), 'A')
     await advance()
+    await act(async () => late.resolve({ ...directoryAccount, conversations: [{ name: 'A late', channelId: 'COLD123' }], next: null }))
     expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
       directoryAccount,
       { ...directoryAccount, query: 'A' },
@@ -581,30 +582,127 @@ it('resets the same query after direct A to B to A and discards its late old pag
       { ...directoryAccount, query: 'B' },
       { ...directoryAccount, query: 'A' }
     ])
-    expect(options()).not.toContain('Cold result · COLD123')
+    expect(options()).toEqual(['A again · CA2'])
   } finally { vi.useRealTimers() }
 })
 
-it('keeps a quickly loaded second page after the empty-query debounce settles', async () => {
+it('keeps a confirmed result without rereading when a draft is reverted before debounce', async () => {
+  await openPicker()
+  const directory = vi.mocked(api.userContext.call)
+  const confirmed = { name: 'AB team', channelId: 'C12' }
+  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: null })
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [confirmed, { channelId: 'CA3' }], next: null })
+    .mockRejectedValueOnce(new Error('Rate limited'))
+  await click('Browse conversations')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await change(searchBox(), 'A')
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(options()).toEqual(['AB team · C12', 'CA3'])
+    await change(searchBox(), 'AB')
+    await act(async () => { await vi.advanceTimersByTimeAsync(299) })
+    expect(options()).toEqual(['AB team · C12'])
+    await change(searchBox(), ' A ')
+    await act(async () => { await vi.advanceTimersByTimeAsync(301) })
+    expect(options()).toEqual(['AB team · C12', 'CA3'])
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toEqual([
+      ['context.discover', directoryAccount], ['context.discover', { ...directoryAccount, query: 'A' }]
+    ])
+  } finally { vi.useRealTimers() }
+})
+
+it('retires an old page while a replacement query is still debouncing', async () => {
+  await openPicker()
+  const late = pendingContext<'context.discover'>()
+  const directory = vi.mocked(api.userContext.call)
+  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: null })
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [{ name: 'B result', channelId: 'CB1' }], next: null })
+  await click('Browse conversations')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    await change(searchBox(), 'A')
+    await advance()
+    await change(searchBox(), 'B')
+    await act(async () => late.resolve({ ...directoryAccount, conversations: [{ name: 'Stale B', channelId: 'COLD123' }], next: null }))
+    expect(options()).not.toContain('Stale B · COLD123')
+    await advance()
+    expect(options()).toEqual(['B result · CB1'])
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
+      directoryAccount,
+      { ...directoryAccount, query: 'A' },
+      { ...directoryAccount, query: 'B' }
+    ])
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['CPEER123', 'Pe'])('keeps a local hit for %s through failed and partial searches and retires it after a confirmed miss', async query => {
+  await openPicker()
+  const directory = vi.mocked(api.userContext.call)
+  const chat = { channelId: 'CPEER123', name: 'Peer' }
+  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [chat], next: null })
+    .mockRejectedValueOnce(new Error('Try later'))
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: 'more' })
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: null })
+  await click('Browse conversations')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    const revertDraft = async () => {
+      await change(searchBox(), query === 'Pe' ? 'Pee' : 'CPEER12')
+      expect(options()).toEqual(['Peer · CPEER123'])
+      await change(searchBox(), query)
+      expect(options()).toEqual(['Peer · CPEER123'])
+    }
+    await change(searchBox(), query)
+    expect(options()).toEqual(['Peer · CPEER123'])
+    await advance()
+    expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Try later')
+    expect(options()).toEqual(['Peer · CPEER123'])
+    await revertDraft()
+    await advance()
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(2)
+    await click('Retry')
+    expect(options()).toEqual(['Peer · CPEER123'])
+    expect(dom.container.textContent).toContain('Searching')
+    await revertDraft()
+    await advance()
+    expect(options()).toEqual([])
+    expect(dom.container.textContent).toContain('No conversations found')
+    await key('Enter')
+    expect(searchBox()).not.toBeNull()
+    const search = { ...directoryAccount, query }
+    expect(directory.mock.calls.slice(-3)).toEqual([
+      ['context.discover', search], ['context.discover', search], ['context.discover', { ...search, after: 'more' }]
+    ])
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['opening', 'clearing a draft', 'clearing a search'])('keeps a quickly loaded second page after %s', async scenario => {
   await openPicker()
   const directory = vi.mocked(api.userContext.call)
   const first = { name: 'First page', channelId: 'CFIRST' }
   const second = { name: 'Second page', channelId: 'CSECOND' }
-  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [first], next: 'page-2' })
-    .mockResolvedValueOnce({ ...directoryAccount, conversations: [second], next: null })
+  const browse = { ...directoryAccount, conversations: [first], next: 'page-2' }
+  directory.mockResolvedValueOnce(browse)
+  if (scenario === 'clearing a search') directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: null })
+    .mockResolvedValueOnce(browse)
+  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [second], next: null })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     await click('Browse conversations')
     expect(options()).toEqual(['First page · CFIRST'])
-    await act(async () => { await vi.advanceTimersByTimeAsync(330) })
-    expect(options()).toEqual(['First page · CFIRST'])
-    await change(searchBox(), 'Needle')
-    await dom.click('[aria-label="Clear search"]')
+    if (scenario !== 'opening') {
+      await change(searchBox(), 'Needle')
+      if (scenario === 'clearing a search') await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+      await dom.click('[aria-label="Clear search"]')
+    }
     await click('Load more')
     expect(options()).toEqual(['First page · CFIRST', 'Second page · CSECOND'])
-    const requests = directory.mock.calls.filter(([method]) => method === 'context.discover').length
     await act(async () => { await vi.advanceTimersByTimeAsync(330) })
-    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(requests)
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(scenario === 'clearing a search' ? 4 : 2)
+    expect(directory.mock.calls.at(-1)).toEqual(['context.discover', { ...directoryAccount, after: 'page-2' }])
     expect(options()).toEqual(['First page · CFIRST', 'Second page · CSECOND'])
   } finally { vi.useRealTimers() }
 })
@@ -627,6 +725,7 @@ it('pauses automatic search after the first page plus twenty continuations', asy
     const requests = directory.mock.calls.filter(([method, input]) => method === 'context.discover' && 'query' in input)
     expect(requests).toHaveLength(21)
     expect(dom.container.textContent).toContain('Search paused after 20 automatic continuations')
+    expect(dom.container.textContent).not.toContain('Searching')
     expect([...dom.container.querySelectorAll('button')].some(button => button.textContent === 'Load more')).toBe(true)
     await click('Load more')
     await advance()
@@ -645,10 +744,13 @@ it('stops a repeated cursor without losing results or making another automatic r
     const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     await click('Browse conversations')
     await click('Load more')
-    await change(searchBox(), 'C1')
+    await advance()
     expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('previous page')
     expect(options()).toEqual(['C1'])
     expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(2)
+    await change(searchBox(), 'C1')
+    expect(dom.container.querySelector('[role=alert]')).toBeNull()
+    expect(options()).toEqual(['C1'])
     await advance()
     expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
       directoryAccount,
@@ -660,26 +762,25 @@ it('stops a repeated cursor without losing results or making another automatic r
   } finally { vi.useRealTimers() }
 })
 
-it('stops automatic search after a repeated cursor without issuing another page request', async () => {
+it.each([{ tokens: ['first', 'first'] }, { tokens: ['first', 'second', 'first'] }])('stops automatic search after a repeated cursor $tokens', async ({ tokens }) => {
   await openPicker()
   const directory = vi.mocked(api.userContext.call)
-  const result = { ...directoryAccount, conversations: [{ channelId: 'C1' }], next: 'same' }
-  directory.mockResolvedValueOnce(result).mockResolvedValueOnce(result).mockResolvedValueOnce(result)
+  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: null })
+  for (const next of tokens) directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [{ channelId: 'C1' }], next })
   await click('Browse conversations')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     await change(searchBox(), 'C1')
-    await advance()
-    await advance()
+    for (const _token of tokens) await advance()
     expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('previous page')
+    expect(options()).toEqual(['C1'])
+    await advance()
     expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
       directoryAccount,
       { ...directoryAccount, query: 'C1' },
-      { ...directoryAccount, query: 'C1', after: 'same' }
+      ...tokens.slice(0, -1).map(after => ({ ...directoryAccount, query: 'C1', after }))
     ])
-    await advance()
-    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(3)
   } finally { vi.useRealTimers() }
 })
 

@@ -4,6 +4,7 @@ import { agentMuxCliGroupHelp, agentMuxCommandHelp } from '../src/agentmux-cli-h
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import { parseUserContextParams as params, parseUserContextResult as result, requiresLocalContextUser, type UserContextPort } from '../src/context/amux.js'
 import { parseContextSignal } from '../src/context/human.js'
+import { humanConversationMatcher } from '../src/context/discovery.js'
 import type { HumanSource, HumanSourceParamsMap, HumanSourceResultMap } from '../src/context/human-sources.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
@@ -67,6 +68,8 @@ it('checks one exact source independently of pagination, including a missing sou
 
 it('discovers each local-only source method in the group, offline help and module guide', () => {
   const group = agentMuxCliGroupHelp('context'), guide = agentMuxModuleSkill('context')
+  expect(agentMuxCommandHelp('context.discover', 'full')).toContain('query?')
+  expect(guide).toContain('filters each page locally')
   expect(agentMuxCommandHelp('context.source', 'full')).toContain('expectedPolicy')
   expect(agentMuxCommandHelp('context.subscribe', 'full')).toContain('expectedRetention')
   expect(guide).toContain('expectedRetention')
@@ -176,6 +179,18 @@ it('rejects forged authority, platform cursors, conflicting windows and invalid 
   for (const extra of [{ limit: 0 }, { limit: 21 }, { after: -1 }, { after: 0.1 }])
     expect(() => params('context.history', { source, ...extra })).toThrow()
   expect(() => params('context.item', { source, sequence: 0 })).toThrow()
+})
+
+it('matches conversation terms across names and IDs with one shared local rule', () => {
+  const item = { name: 'Design 评审', channelId: 'oc_room123' }
+  expect(humanConversationMatcher('  OC_ROOM123 ')(item)).toBe('id')
+  expect(humanConversationMatcher('design 评审')(item)).toBe('name')
+  expect(humanConversationMatcher('Design')(item)).toBe('prefix')
+  expect(humanConversationMatcher(' DESign　 123 ')(item)).toBe('contains')
+  expect(humanConversationMatcher('评审 room')(item)).toBe('contains')
+  expect(humanConversationMatcher('design missing')(item)).toBeUndefined()
+  expect(humanConversationMatcher('room')({ channelId: 'oc_room123' })).toBe('contains')
+  expect([item].filter(humanConversationMatcher('   '))).toEqual([item])
 })
 
 it('keeps both connector identities distinct and verifies source, policy and paging receipts', () => {

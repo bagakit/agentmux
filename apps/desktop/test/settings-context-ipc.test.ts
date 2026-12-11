@@ -156,6 +156,20 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
         ...verified, conversations: [{ channelId: source.channelId }], next: null
       })
       expect(discover.mock.calls.map(([, after]) => after)).toEqual([undefined, 'channel-page'])
+      const search = { ...verified, query: 'Project 123' }
+      const partial = await call('context.discover', search)
+      expect(partial.conversations).toEqual([])
+      expect(partial.next).toBeTruthy()
+      for (const wrong of [verified, { ...search, accountId: 'other' }, { ...search, query: 'other' }])
+        await expect(call('context.discover', { ...wrong, after: partial.next! })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      await expect(call('context.discover', { ...search, after: first.next! })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      expect(discover).toHaveBeenCalledTimes(3)
+      expect(await call('context.discover', { ...search, after: partial.next! })).toEqual({
+        ...verified, conversations: [{ channelId: source.channelId }], next: null
+      })
+      expect(discover.mock.calls.slice(-2).map(([, after, , , query]) => [after, query])).toEqual([
+        [undefined, search.query], ['channel-page', search.query]
+      ])
       const settings = { source, enabled: true, retention: 'full' as const }
       const stale = await call('context.source', { ...settings, retention: 'metadata' })
       const original = await rpc.call('context.source', settings)
