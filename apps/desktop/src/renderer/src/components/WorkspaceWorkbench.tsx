@@ -650,7 +650,6 @@ const SurfaceContentBody = memo(function SurfaceContentBody({
         visible={nativeSurfacesVisible}
         released={browserReleased}
         presentationTargetId={windowTarget?.hostId ?? primaryPresentationHostId ?? browserPresentation.tabHostId}
-        controlPanelOpen={browserPresentation.survey ? browserPresentation.controlsOpen : undefined}
         onControlConfirmation={browserPresentation.onBrowserControlConfirmation}
       />
     )

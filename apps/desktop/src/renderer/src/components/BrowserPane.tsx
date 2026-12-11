@@ -312,7 +312,6 @@ function BrowserPaneContent({
   visible,
   released = false,
   presentationTargetId,
-  controlPanelOpen,
   onControlConfirmation,
   presentations = [],
   primaryStage,
@@ -341,8 +340,6 @@ function BrowserPaneContent({
   released?: boolean
   /** The actual presentation host may change without changing page visibility or size. */
   presentationTargetId?: string | undefined
-  /** Survey has its own controls; hidden Space dock state cannot cover this page. */
-  controlPanelOpen?: boolean | undefined
   /** Presentation notice from this sole native owner; it never drives lifecycle. */
   onControlConfirmation?: ((regionId: string, unconfirmed: boolean) => void) | undefined
 }) {
@@ -400,7 +397,6 @@ function BrowserPaneContent({
   const [bookmarkSave, setBookmarkSave] = useState<BookmarkSave | null>(null)
   const [unconfirmedBookmarks, setUnconfirmedBookmarks] = useState<UnconfirmedBookmark[]>([])
   const bookmarkRequest = useRef<BookmarkSource | null>(null)
-  const inSurvey = controlPanelOpen !== undefined
   const [busy, setBusy] = useState(false)
   const browserIdentity = useRef({ id: tab.browserId, navigationId: tab.navigationId })
   if (browserIdentity.current.id !== tab.browserId || browserIdentity.current.navigationId !== tab.navigationId) {
@@ -1090,7 +1086,7 @@ function BrowserPaneContent({
     const managementOpen = management === 'open'
     const toolbar = visible && managementOpen && savedToolbar && toolbarEdit.open
       ? browserToolbarValue(savedToolbar, toolbarEdit.record) : savedToolbar
-    const regionSurface = presentation?.target.surface ?? regionSplitSurface
+    const regionSurface = stagePresentation?.target.surface ?? regionSplitSurface
     const inSurvey = regionSurface === 'survey'
     const startPageConfig = presentation ? presentation.target.browserStartPage : startPage
     const regionSplitAllowed = regionSurface !== undefined && regionSurface !== 'survey'
@@ -1099,8 +1095,10 @@ function BrowserPaneContent({
         onSelect: () => onRegionSplit(action.direction) }))}
       Item={DropdownMenu.Item} Group={DropdownMenu.Group} Label={DropdownMenu.Label} /> : null
     const connectionUnavailable = released || restoring || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable || restoreError !== null
+    // Survey's visibility already accounts for the panel in its own window.
+    const toolsCoverPage = !inSurvey && (stagePresentation?.target.controlsOpen ?? toolsOpen) && window.innerWidth <= 900
     const blocked = connectionUnavailable || capture.screenshotOpen || capture.selectionOpen || Boolean(tab.error) || Boolean(tab.certificateRequest) || tab.appLinkPrompt !== null || tab.url === 'about:blank' ||
-      Boolean((stagePresentation?.target.controlsOpen ?? controlPanelOpen ?? toolsOpen) && window.innerWidth <= (inSurvey ? 1100 : 900))
+      toolsCoverPage
     const stageContent = <>
 
         {capture.screenshotOpen ? (
