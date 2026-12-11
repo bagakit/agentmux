@@ -229,13 +229,15 @@ Session Store 随新 claim 增加 `(Session, MID)` 到原准入位置的索引�
 
 | 路径 | 接线 |
 | --- | --- |
-| 启动 guide、Scratch Topic／Wiki／SOUL | [Core `composeAgentLaunchPrompt`](../../packages/core/src/agent-outbound-message.ts) 把 guide 与 `agentMuxNote` 放进同一个 amux 包装；[Desktop `RuntimeController`](../../apps/desktop/src/main/runtime-controller.ts) 提供 Topic note，[Core Client](../../packages/core/src/client.ts) 按实际 producer 保留独立的 `systemContext` 记录。 |
+| 启动握手与首条输入 | [Core Client](../../packages/core/src/client.ts) 按已确认的作者生成 H2A 或 A2A，另传创建说明和平台任务。[启动组合器](../../packages/core/src/agent-outbound-message.ts) 原样保留首条消息，只从显式提交的 note 读取自动触发声明，放在平台段首行。只有既无请求也无任务的平台说明才提示等待。可选上下文和后续问题按最终发出文本的字节预算取舍。 |
 | Goal／PMO 任务上下文 | [Desktop `openGoalPmo`](../../apps/desktop/src/renderer/src/store.ts) 把职责、项目与执行上下文作为显式 `agentMuxNote`，与用户请求分开交给 Core；队列与同 Region 启动器分别保留 note 与可编辑正文，重试不重算已冻结的上下文，正文中的 amux 标签不升级为平台来源。 |
 | Goals 探索与 Browser annotations | [Goals `startGoalExploration`](../../apps/desktop/src/renderer/src/lib/goals-entry-actions.ts) 在请求发起时冻结项目说明，以显式 `agentMuxNote` 沿 Region 草稿与启动通路交给 Core，正文独立保留；缺少 Executor 或准备未确认时，两者仍留在同一个启动器。[Browser context formatter](../../apps/desktop/src/renderer/src/lib/browser-annotations.ts) 沿共用的分享外框，经 [Browser Tools Panel](../../apps/desktop/src/renderer/src/components/BrowserToolsPanel.tsx) 加入可编辑草稿；用户编辑、审批后的整段仍按用户正文发送。两者都不新增专用信封，也不从正文标签恢复平台来源。 |
 | Core 的普通提交、恢复与 Host 通路 | [Core `composeAgentPrompt`](../../packages/core/src/agent-outbound-message.ts) 统一组合显式平台内容与用户正文，启动引导委托同一个组合 owner；独立的热上下文不附加启动等待语。公开 SDK、Hosted RPC、Main 与 Preload 显式传递 `agentMuxNote`，Core 分别记录平台来源与正文来源。首次 Input 的完整 wire、来源分界与作者冻结在持久意图里；同一 operation 的相同 wire 不允许改变来源，缺少来源事实时明确未知，并保留 Input 与健康 Run。原生 resume 保留用户的空白与换行。 |
-| Mailbox Progress | [Host Loop Manager](../../apps/host/src/continuous-progress-loop-manager.ts) 在符合资格的发送首次 claim 时，保存 `loop.prompt` 与 Core 同源的共享消息规则；[Host `deliverContinuousProgress`](../../apps/host/src/continuous-progress-delivery.ts) 把冻结的正文与显式平台说明分开提交。同一次重试或冷恢复沿 operation、condition 与内容进行；缺少内容事实时明确未知，保留健康 Run 与手动输入。规则只伴随既有的自动发送，不新增 Reminder 周期、任务或配置；用户的 continuation prompt 不升级为平台自产内容。 |
+| 自动推进与已保存的日程 | [Host Loop Manager](../../apps/host/src/continuous-progress-loop-manager.ts) 首次认领普通推进时冻结用户原文。平台段保留自动触发声明、原安排标识和短通信入口。按需加入签到、Goal 角色和工作流预算说明。已有未来消息时，核对原操作和正文后复用 [Core 保存的消息](../../apps/host/src/goal-runtime.ts)。[投递](../../apps/host/src/continuous-progress-delivery.ts) 沿原操作和条件分别提交正文与平台说明，回执未知时保留原内容。 |
 
-启动引导与非空 resume 由 [`agent-outbound-message`](../../packages/core/src/agent-outbound-message.ts) 组合；[`agent-messaging-guidance`](../../packages/core/src/agent-messaging-guidance.ts) 持有完整协作合同、短通信入口与 A2A 接收提醒。启动给出短的发现路线，resume 与新的 Progress 输入使用短通信入口，完整协作合同只由 `message --skill` 展开。已冻结的输入与安排保留原平台内容，不按新版指南重组。
+[恢复入口](../../packages/core/src/agent-session-recovery/lifecycle.ts) 优先使用已冻结的输入。新提交的普通恢复输入由 [`composeAgentResumePrompt`](../../packages/core/src/agent-outbound-message.ts) 加入短通信入口，并保留触发声明的首行位置。无输入时不生成消息，独立的 Goal 确认保持完整。
+
+[启动握手](../../packages/core/protocols/agent-runtime.amux.prompt.md)与恢复、自动推进共用[短通信入口](../../packages/core/src/agent-messaging-entries.ts)。[协作模板](../../packages/core/protocols/peer-messaging.amux.prompt.md)另有 A2A 原信和引用通知两种提醒。完整协作合同由 [`message --skill`](../../packages/core/src/agent-messaging-guidance.ts) 展开。
 
 `whoami` 的[公共类型、服务与严格 codec](../specs/public-capabilities.md) 只返回 Session、状态、View 与 unavailable，不带静态 Topic 提示或通信指南。模块目录与本地 Skill 由 [`agentmux-cli-module-skills`](../../packages/core/src/agentmux-cli-module-skills.ts) 按实际命令根生成，基础目录不内联模块全文。已知任务域可以直接读取对应模块；root／object help 由注册表列出下一层，叶子 help 给出该操作的参数、选项与回执说明。Browser program／task、原生恢复、空间 playbook 等各在自己的入口可达，不在所有相邻模块与叶子重复展开。路由由 [`agentmux-cli-help`](../../packages/core/src/agentmux-cli-help.ts) 持有，不新增规则或已读状态 Store；文本可达和被读取，不证明当前模型已经采用。
 
