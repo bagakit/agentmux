@@ -98,8 +98,9 @@ Use amux knowledge memory --help for lasting Markdown changes. Register first.
 When repairing the same missing draft, finish the existing ticket. Inspect before
 claiming a save. Use amux knowledge correct --help for individual edits.
 Keep document revisions separate from business identifiers. Preserve the nearest
-exception. On conflict or uncertain outcome retain the draft and check the original
-and any receipt before retrying.
+exception. Read the exact file, save with that revision/CAS and read back
+before reporting the change. On conflict or uncertain outcome retain the draft
+and check the original and any receipt before retrying.
 
 On reuse, follow the index and read the current linked original before applying it.
 Use actual results and counterexamples to narrow, correct or withdraw that same method.
