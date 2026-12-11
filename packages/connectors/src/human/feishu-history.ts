@@ -83,9 +83,10 @@ export function chatListPage(after?: string) {
 }
 
 export function filterChatPage(page: { conversations: { channelId: string; name?: string }[]; next: string | null }, query: string) {
-  const text = query.toLowerCase()
+  const terms = query.trim().toLowerCase().split(/\s+/u).filter(Boolean)
   return {
-    conversations: page.conversations.filter(item => item.channelId.toLowerCase().includes(text) || item.name?.toLowerCase().includes(text)),
+    conversations: page.conversations.filter(item => terms.every(term =>
+      item.channelId.toLowerCase().includes(term) || item.name?.toLowerCase().includes(term))),
     next: page.next
   }
 }

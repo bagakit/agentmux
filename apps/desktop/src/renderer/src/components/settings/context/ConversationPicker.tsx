@@ -54,7 +54,10 @@ const ConversationOption = memo(function ConversationOption({ item, id, selected
   </div>
 })
 
-function directoryStatus(searching: boolean, count: number, loading: boolean, more: boolean) {
+const MAX_AUTOMATIC_SEARCH_CONTINUATIONS = 20
+
+function directoryStatus(searching: boolean, count: number, loading: boolean, more: boolean, paused: boolean) {
+  if (paused) return 'Search paused after 20 automatic continuations. Load more to continue.'
   if (searching && (loading || more)) return 'Searching conversations…'
   if (loading) return 'Loading conversations…'
   if (!count) return more ? 'No conversations on this page.' : 'No conversations found.'
@@ -65,7 +68,9 @@ function directoryStatus(searching: boolean, count: number, loading: boolean, mo
 function ConversationList({ account, selected, choose, close }: {
   account: Account; selected: string; choose(item: Conversation): void; close(): void
 }) {
-  const [cursor, setCursor] = useState<{ query: string; after?: string; previous: Conversation[]; visited: Set<string> }>({ query: '', previous: [], visited: new Set() })
+  const [cursor, setCursor] = useState<{ query: string; after?: string; previous: Conversation[]; visited: Set<string>; pages: number }>({
+    query: '', previous: [], visited: new Set(), pages: 0
+  })
   const [query, search] = useState('')
   const term = query.trim()
   const [remoteTerm, setRemoteTerm] = useState('')
@@ -73,7 +78,7 @@ function ConversationList({ account, selected, choose, close }: {
     const timer = setTimeout(() => setRemoteTerm(term), 300)
     return () => clearTimeout(timer)
   }, [term])
-  const activeCursor = cursor.query === remoteTerm ? cursor : { query: remoteTerm, previous: [], visited: new Set<string>() }
+  const activeCursor = cursor.query === remoteTerm ? cursor : { query: remoteTerm, previous: [], visited: new Set<string>(), pages: 0 }
   const { page, error, reload } = useContextRead(true, 'context.discover', {
     ...account, ...(remoteTerm && { query: remoteTerm }), ...(activeCursor.after && { after: activeCursor.after })
   })
@@ -87,15 +92,17 @@ function ConversationList({ account, selected, choose, close }: {
   const next = mismatch ? null : page?.next
   const repeated = next && activeCursor.visited.has(next)
   const advance = useCallback(() => {
-    if (next && !repeated) setCursor({ query: remoteTerm, previous: items, after: next, visited: new Set(activeCursor.visited).add(next) })
+    if (next && !repeated) setCursor({
+      query: remoteTerm, previous: items, after: next, visited: new Set(activeCursor.visited).add(next), pages: activeCursor.pages + 1
+    })
   }, [next, repeated, items, activeCursor, remoteTerm])
 
   // Discovery is account-scoped. Keep the query local and pace one page at a time.
   useEffect(() => {
-    if (!term || remoteTerm !== term || !next || repeated) return
+    if (!term || remoteTerm !== term || !next || repeated || activeCursor.pages >= MAX_AUTOMATIC_SEARCH_CONTINUATIONS) return
     const timer = setTimeout(advance, 300)
     return () => clearTimeout(timer)
-  }, [term, remoteTerm, next, repeated, advance])
+  }, [term, remoteTerm, next, repeated, activeCursor.pages, advance])
 
   const [highlight, setHighlight] = useState(selected)
   const results = useMemo(() => filterConversations(items, query), [items, query])
@@ -119,7 +126,10 @@ function ConversationList({ account, selected, choose, close }: {
       placeholder="Search by name or ID" value={query} clearLabel="Clear search" spellCheck={false}
       onValueChange={value => {
         search(value)
-        if (!value.trim()) setRemoteTerm('')
+        if (!value.trim()) {
+          setRemoteTerm('')
+          setCursor({ query: '', previous: [], visited: new Set(), pages: 0 })
+        }
         setHighlight('')
       }}
       onKeyDown={event => {
@@ -141,8 +151,9 @@ function ConversationList({ account, selected, choose, close }: {
       repeated ? <p role="alert">The directory returned a previous page. Reopen the list to search again.</p> :
       error ? <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Retry</Button></div> :
       <div className="conversation-list__footer">
-        <span role="status">{directoryStatus(!!term, results.length, !page || remoteTerm !== term, !!next)}</span>
-        {!term && next && <Button onClick={() => {
+        <span role="status">{directoryStatus(!!term, results.length, !page || remoteTerm !== term, !!next,
+          !!term && activeCursor.pages >= MAX_AUTOMATIC_SEARCH_CONTINUATIONS && !!next)}</span>
+        {next && (!term || activeCursor.pages >= MAX_AUTOMATIC_SEARCH_CONTINUATIONS) && <Button onClick={() => {
           field.current?.focus({ preventScroll: true })
           advance()
         }}>Load more</Button>}
