@@ -92,14 +92,14 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, obs
       <div><dt>Network identity</dt><dd>{separateRuntimeId ? 'Separate Mesh identity' : 'This Mac'}</dd></div>
       <div><dt>Participation</dt><dd>{network}{currentNetwork?.networkId ? <small title={currentNetwork.networkId}>{currentNetwork.networkId}</small> : null}</dd></div>
       <div><dt>Direct neighbors</dt><dd>{connected ?? 'Unobserved'}</dd></div>
-      <div><dt>{issue && snapshot ? 'Last confirmed' : 'Observed'}</dt><dd>{snapshot
+      <div><dt>{issue && snapshot ? 'Last confirmed' : 'Last check'}</dt><dd>{snapshot
         ? <time dateTime={new Date(snapshot.observedAt).toISOString()}>{new Date(snapshot.observedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
-        : busy ? 'Reading…' : 'Unobserved'}</dd></div>
+        : busy ? 'Reading…' : 'Unavailable'}</dd></div>
     </dl>
     {currentNetwork?.state === 'active' ? <p className="mesh-paths-scope">{membership
       ? <><strong>{memberCount} signed group {memberCount === 1 ? 'member' : 'members'}.</strong> Open members from Devices when a route is available.</>
       : <><strong>Manual peer network.</strong> This Mac verifies paths using its saved peer approvals. The map may list other peers.</>}</p> : null}
-    {issue ? <div className="mesh-paths-issue" role="status"><strong>Network observation unavailable.</strong><p>{snapshot ? 'Showing the last confirmed network.' : 'Current network state is unknown.'}</p><details><summary>Read details</summary><p>{issue}</p></details></div> : null}
+    {issue ? <div className="mesh-paths-issue" role="status"><strong>Network observation unavailable.</strong><p>{snapshot ? 'Showing the last confirmed network. Refresh to check again.' : 'Use Refresh network to check again.'}</p><details><summary>Read details</summary><p>{issue}</p></details></div> : null}
     <div ref={locationEditor} hidden={editingLocation === undefined}>
       <MeshLocationsPanel targets={targets} peerLocations={peerLocations} locations={locations} active={active} editing={editingLocation} onEdit={editLocation} />
     </div>

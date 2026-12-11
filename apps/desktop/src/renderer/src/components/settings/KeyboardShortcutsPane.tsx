@@ -10,13 +10,13 @@ import '../../styles/settings-keyboard-shortcuts.css'
 
 function scopeDescription(binding: ShortcutBinding): string {
   switch (binding.scope) {
-    case 'system': return 'System-wide · also available while another app has focus'
-    case 'window': return binding.gate === 'not-in-editable' ? 'Window · outside text inputs and terminals' : 'Window · available while typing'
-    case 'terminal': return 'Terminal · when a terminal has focus'
-    case 'editor': return 'Editor · when an editor has focus'
-    case 'launcher': return 'Start page · in the prompt input'
-    case 'message-tool': return 'Message Tool · in the message editor or its suggestion list'
-    case 'browser': return 'Browser · when a Browser page or its toolbar has focus'
+    case 'system': return 'Also available from other apps'
+    case 'window': return binding.gate === 'not-in-editable' ? 'Outside text inputs and terminals' : 'Available while typing'
+    case 'terminal': return 'When a terminal has focus'
+    case 'editor': return 'When an editor has focus'
+    case 'launcher': return 'In the prompt input'
+    case 'message-tool': return 'In the message editor or its suggestion list'
+    case 'browser': return 'When a page or its toolbar has focus'
   }
 }
 
@@ -90,12 +90,16 @@ export function KeyboardShortcutsPane({ group: groupId }: { group?: CheatSheetGr
       {groups.map(group => <button key={group.id} type="button" aria-pressed={selectedGroup === group.id} onClick={() => setSelectedGroup(group.id)}>{group.title}</button>)}
     </div> : null}
     {count === 0 ? <div className="keyboard-shortcuts__empty"><p>No shortcuts match “{query}”.</p><Button type="button" onClick={clearSearch}>Clear search</Button></div> : null}
-    {visible.map(group => <section key={group.id} className="keyboard-shortcuts__group" data-shortcut-group={group.id}>
-      {!groupId ? <header><h3>{group.title}</h3><p>{scopeDescription(bindingById(group.rows[0]!.id)!)}</p></header> : null}
+    {visible.map(group => {
+      const captures = group.rows.every(row => SCREENSHOT_SHORTCUTS.some(binding => binding.id === row.id))
+      return <section key={group.id} className="keyboard-shortcuts__group" data-shortcut-group={group.id}>
+      {!groupId ? <header><h3>{group.title}</h3><p>{scopeDescription(bindingById(group.rows[0]!.id)!)}</p>
+        {captures ? <p>Copies the image to the clipboard and attaches it to the focused local message input.</p> : null}
+      </header> : null}
       <ul>{groupedRows(group.rows).map(bindings => { const row = bindings[0]!; return <li key={row.id} data-binding-id={bindings.length === 1 ? row.id : undefined} data-tab-selection={row.id.startsWith('workbench.select-tab.') || undefined}>
-        <span className="keyboard-shortcuts__label">{row.label}{row.description ? <small>{row.description}</small> : null}{captureRegistration(row.id) ? <small role="status">{captureRegistration(row.id)}</small> : null}</span>
+        <span className="keyboard-shortcuts__label">{row.label}{!captures && row.description ? <small>{row.description}</small> : null}{captureRegistration(row.id) ? <small role="status">{captureRegistration(row.id)}</small> : null}</span>
         <span className="keyboard-shortcuts__alternatives">{bindings.map(binding => <span key={binding.id} data-binding-id={bindings.length === 1 ? undefined : binding.id} className="keyboard-shortcuts__chord">{binding.keys.map((token, index) => <kbd key={index}>{token}</kbd>)}</span>)}</span>
       </li>})}</ul>
-    </section>)}
+    </section>})}
   </div>
 }

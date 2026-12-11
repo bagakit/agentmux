@@ -405,7 +405,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
           onChange={event => { setSaved(false); notes.change(event.currentTarget.value) }} onKeyDown={notes.onKeyDown} onBlur={notes.onBlur}
           onFocus={notes.onFocus} onCompositionStart={notes.onCompositionStart} onCompositionEnd={notes.onCompositionEnd} />
         : <button ref={notes.opener} type="button" className="browser-profile-editor__note" data-empty={profile.notes ? undefined : ''} onClick={notes.start}>
-          {profile.notes || 'What is this environment for?'}
+          {profile.notes || 'Add a Profile note…'}
         </button>}
       {notes.draft ? <ProfileTextFeedback id={notesFeedback} field="notes" editor={notes} /> : null}
 

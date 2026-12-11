@@ -54,13 +54,13 @@ export function ConversationPreview({ level, showReceipts, confirmedReceipt, kin
   }), [host, level, showReceipts, confirmedReceipt])
   const value = kind === 'reading' ? { page: readingPage, ...reading } : receipts[phase]
   return <figure className="conversation-reading-preview" data-conversation-preview={kind}>
-    <figcaption><span><SemanticIcon name="action.preview" size={14} />Preview</span><span>Illustrative conversation</span></figcaption>
+    <figcaption><span><SemanticIcon name="action.preview" size={14} />{kind === 'reading' ? 'Conversation preview' : 'Receipt preview'}</span>
+      {kind === 'receipts' ? <span>No message is sent</span> : null}</figcaption>
     {kind === 'receipts' ? <SurfaceModeSwitch value={phase} options={[{ value: 'pending', label: 'Before confirmation' }, { value: 'confirmed', label: 'After confirmation' }]} onChange={setPhase} active={active} ariaLabel="Send receipt example" /> : null}
     <div className="conversation-reading-preview__body" data-workbench-reading-scroll><ClientUiProvider platform={platform}>
       <ConversationView key={kind === 'receipts' ? phase : kind} sessionId={sessionId} executionHostId={hostId} page={value.page} records={value.records} originalRecords={value.originalRecords} coverage={value.timeline.coverage} active={active} detailsOnlyMetadata sourceLabelsInDetails coverageSummary="Example sources" language="en"
         describeSpeaker={speaker => ({ name: speaker.role === 'human' ? 'You' : 'Agent' })}
         renderProcess={process => <NativeProcessObservation {...process} compact language="en" />} />
     </ClientUiProvider></div>
-    <p className="conversation-reading-preview__note">{kind === 'reading' ? 'The same example, with the detail you choose.' : 'A sample receipt — no message is sent.'}</p>
   </figure>
 }

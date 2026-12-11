@@ -108,20 +108,30 @@
   position: relative;
   isolation: isolate;
   display: grid;
-  align-content: end;
+  align-content: center;
   overflow: hidden;
-  min-height: 265px;
+  min-height: 150px;
   color: #f2f4ed;
-  background: #182724;
+  background: linear-gradient(115deg, #182d28, #12231e 38%, #1c1612 72%);
   border: 1px solid rgb(129 171 151 / .36);
-  border-radius: 17px;
+  border-radius: 14px;
 }
-.cluster-landing::after, .cluster-landing img { position: absolute; inset: 0; width: 100%; height: 100%; }
-.cluster-landing img { object-fit: cover; object-position: 71% 53%; z-index: -2; }
-.cluster-landing::after { content: ""; z-index: -1; background: linear-gradient(90deg, #111c1af5 0%, #172520e8 33%, #15251e42 69%, transparent 100%); }
-.cluster-landing > div { display: grid; justify-items: start; gap: 10px; max-width: 54%; padding: clamp(16px, 4cqi, 38px); }
-.cluster-landing p { color: #cfdbd4; text-wrap: pretty; }
-.cluster-landing button { margin-top: 6px; }
+.cluster-landing img {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(44%, 330px);
+  height: 100%;
+  object-fit: contain;
+  object-position: right center;
+  mask-image: linear-gradient(to right, transparent, black 12%);
+  z-index: -1;
+}
+.cluster-landing > div { display: grid; justify-items: start; gap: 8px; max-width: 56%; padding: 18px clamp(14px, 3cqi, 28px); }
+.cluster-workspace .cluster-landing p { color: #cfdbd4; text-wrap: pretty; }
+.cluster-landing button { margin-top: 4px; }
+.cluster-landing .primary-button { background: #a1e7c4; border-color: transparent; color: #0d2a20; }
+.cluster-landing .primary-button:hover { background: #c4f6d9; }
+.cluster-landing button:focus-visible { outline: 2px solid #c6f8df; outline-offset: 2px; }
 .cluster-landing--compact { min-height: 96px; }
 .cluster-task-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
 .cluster-task-grid > button {
@@ -142,16 +152,12 @@
 .cluster-task-grid > button:hover { translate: 0 -2px; background: var(--surface-2); border-color: var(--line); }
 .cluster-task-grid > button:active { translate: 0 1px; }
 .cluster-task-grid strong { display: block; font-size: var(--fs-body); margin-bottom: 3px; }
-.cluster-task-grid small { display: block; color: var(--text-3); line-height: 1.38; }
+.cluster-task-grid small { display: block; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
 .cluster-task-icon { width: 39px; height: 39px; border-radius: 10px; }
 .cluster-task-arrow { color: var(--text-3); transition: translate 220ms var(--cluster-ease); }
 .cluster-task-grid > button:hover .cluster-task-arrow { translate: 2px -2px; }
 .cluster-quick-links { margin-top: 13px; justify-content: flex-start; gap: 8px; }
 .cluster-quick .cluster-landing > div > strong { font-size: clamp(18px, 2.3cqi, 26px); line-height: 1.2; text-wrap: balance; }
-@container (min-width: 601px) {
-  .cluster-quick .cluster-landing { min-height: 172px; align-content: center; }
-  .cluster-quick .cluster-landing > div { padding-block: 24px; }
-}
 .cluster-journey-nav { justify-content: flex-start; }
 .cluster-journey-nav:focus { outline: none; }
 .cluster-task-content { display: grid; gap: 14px; }
@@ -194,17 +200,18 @@
 }
 @container cluster (max-width: 690px) {
   .cluster-local-diagnostics { justify-items: start; margin-inline-start: 0; }
-  .cluster-landing > div { max-width: 67%; }
+  .cluster-landing > div { max-width: 59%; }
+  .cluster-landing img { width: 41%; }
   .cluster-task-grid { grid-template-columns: 1fr; }
 }
 @container cluster (max-width: 440px) {
   .cluster-network-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cluster-node-tabs { min-width: 0; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cluster-node-tabs button { white-space: normal; padding-inline: 6px; }
-  .cluster-landing { min-height: 260px; }
-  .cluster-landing img { object-position: 72% 40%; }
-  .cluster-landing::after { background: linear-gradient(0deg, #101b18 0%, #13201cec 39%, #13201c22 93%); }
-  .cluster-landing > div { max-width: 100%; padding: 18px; }
+  .cluster-landing { min-height: 0; }
+  .cluster-landing img { width: 36%; height: 62%; }
+  .cluster-landing > div { max-width: 100%; padding: 14px; }
+  .cluster-landing :is(strong, p) { max-width: 64%; }
   .cluster-checklist li { grid-template-columns: 24px minmax(0, 1fr); }
   .cluster-checklist li > button { grid-column: 2; justify-self: start; }
 }

@@ -5,11 +5,9 @@
 .general-settings__path-preview { display: grid; gap: var(--sp-3); margin: 0; padding: var(--sp-4); border-radius: var(--radius); border: 1px solid var(--line-soft); background: radial-gradient(ellipse at 0 0, color-mix(in srgb, var(--green) 6%, transparent), transparent 75%), var(--surface-1); }
 .general-settings__path-object { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
 .general-settings__path-object > svg { flex: none; color: var(--text-3); }
-.general-settings__path-preview figcaption { display: flex; justify-content: space-between; gap: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
+.general-settings__path-preview figcaption { display: flex; color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; }
 .general-settings__path-preview code { color: var(--text); font: var(--fs-prose)/1.6 var(--font-mono); overflow-wrap: anywhere; }
-.general-settings__path-preview code span { color: var(--green); }
-.general-settings__path-preview code b { color: var(--text-3); font-weight: 400; }
-.general-settings__path-preview small, .general-settings__scope { color: var(--text-3); font-size: var(--fs-body); line-height: 1.6; }
+.general-settings__path-preview small, .general-settings__scope { color: var(--text-2); font-size: var(--fs-body); line-height: 1.6; }
 .general-settings__scope { margin: var(--sp-4) 0 0; }
 .general-settings__data dl { margin: 0; }
 .general-settings__data .settings-workflows__inline-action { flex-flow: row wrap; }

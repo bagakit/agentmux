@@ -101,3 +101,5 @@
 @container recovery-activity (max-width:480px) {
   .recovery-heatmap-times span:nth-child(3) { visibility:hidden; }
 }
+.recovery-activity__issue { display: grid; gap: var(--sp-1); padding: var(--sp-4); border-inline-start: 2px solid var(--amber-line); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-2); font-size: var(--fs-body); line-height: 1.6; }
+.recovery-activity__issue strong { color: var(--text); font-weight: 600; }

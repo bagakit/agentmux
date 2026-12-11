@@ -129,7 +129,7 @@ function BrowserManagementSettings({ active }: { active: boolean }) {
   const observing = active && managementOpen
   const directory = useBrowserDirectory(observing)
   const observation = usePerformanceObservation(api.toolkit, observing)
-  return <SettingsDisclosure title="Browser management" description="Inspect open pages, shared tabs and selected files." onOpenChange={setManagementOpen}>
+  return <SettingsDisclosure title="Browser management" description="Browser resources, shared tabs and selected files." onOpenChange={setManagementOpen}>
     <BrowserResources active={observing} directory={directory} app={observation.snapshot?.observation?.app} observationError={observation.error} />
     <ExternalBrowserConnections targets={directory.rows.map(row => row.target).filter(target => target.source === 'external')}
       coverage={directory.coverage} observedIds={directory.observedIds} />

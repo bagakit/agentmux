@@ -44,7 +44,7 @@ export function BrowserAgentControlSettingsPane({ preferences, active, onSave }:
     return <Button type="button" className="settings-preview-open" data-settings-preview-open={group} data-settings-preview-title={title} onClick={event => preview.open(event.currentTarget)}><PreviewIcon size={14} />View preview</Button>
   }
   return <div ref={preview.rootRef} className="settings-pane-stack browser-agent-control-settings" onFocusCapture={preview.remember} onInputCapture={preview.remember} onChangeCapture={preview.remember} onClickCapture={preview.remember}>
-    <p className="settings-group-note">These effects only change what you see. Browser Use and each Profile control Agent access.</p>
+    <p className="settings-group-note">Appearance only. Browser Use and each Profile control Agent access.</p>
     <div className="browser-agent-control__layout">
       <div className="browser-agent-control__editor">
         <section className="settings-group" data-settings-preview-group="cursor">

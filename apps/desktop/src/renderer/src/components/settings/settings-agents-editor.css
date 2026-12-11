@@ -201,3 +201,8 @@
   .settings-host-executors .settings-resource-library__list { max-block-size: 11rem; }
 }
 .settings-agent-toolbar[hidden] { display: none; }
+.settings-provider-catalog .settings-resource-row[aria-selected='false']:not(:hover) { border-color: transparent; background: transparent; }
+.settings-provider-catalog .settings-resource-row[aria-selected='false'] strong { font-weight: 450; }
+.settings-provider-catalog .settings-resource-row[aria-selected='true'] { border-color: var(--green-line); background: var(--green-bg); }
+.settings-executor-detail-layout .settings-resource-row[aria-selected='true'] { box-shadow: inset 3px 0 0 var(--green); }
+.settings-executor-detail-layout .settings-resource-row__status > svg { display: none; }

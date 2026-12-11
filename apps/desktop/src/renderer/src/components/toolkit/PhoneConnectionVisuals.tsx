@@ -67,7 +67,7 @@ export function PhoneConnectionSteps() {
   return <ol className="phone-connection-steps">
     <li><span>1</span>Put your phone on the same network as this Mac</li>
     <li><span>2</span>Scan the code, or open the link on your phone</li>
-    <li><span>3</span>Your agents are on your phone</li>
+    <li><span>3</span>Check for your phone under Paired devices</li>
   </ol>
 }
 

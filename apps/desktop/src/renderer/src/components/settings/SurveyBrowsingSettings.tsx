@@ -23,10 +23,9 @@ export function SurveyBrowsingSettings({ preferences, onSave }: {
 
   return <section className="settings-group settings-survey-browsing" aria-label="Survey browsing">
     <header><span>Saved webpages</span></header>
-    <p className="settings-workflows__note">Survey keeps research pages together so you can return to a source without opening another copy.</p>
     <label className="settings-survey-browsing__reuse" data-settings-field="reuse-open-pages">
       <span>Switch to an already open page
-        <small>Matches the full link in the same browser environment.</small></span>
+        <small>Reuse the page only when the full link and browser environment match.</small></span>
       <Switch aria-label="Switch to an already open page" checked={draft.value.reuseOpenPages}
         onChange={event => draft.setField('reuseOpenPages', event.target.checked)} />
     </label>

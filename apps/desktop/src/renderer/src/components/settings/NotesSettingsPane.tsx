@@ -102,11 +102,9 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
     }))
   }
   return <div className="settings-pane-stack settings-recall">
-    <RecallIntroduction />
-    <div className="settings-workflows__inline-action">
-      <p className="settings-workflows__note">Continue where you left off.</p>
+    <RecallIntroduction>
       <Button type="button" data-settings-field="notes-open" onClick={onOpenNotes}>Open Recall</Button>
-    </div>
+    </RecallIntroduction>
     <section className="settings-group">
       <header><span>Reading</span><small>Saved: {saved.fontSize} px · {saved.contentWidth === 'wide' ? 'Wide' : 'Standard'}</small></header>
       <div className="settings-recall__reading"><div className="settings-recall__controls">

@@ -222,7 +222,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
   return (
     <div ref={host} className="settings-pane-stack prompt-workbench" data-view={view} data-creation-empty={!drafts.length}>
       <div className="prompt-goals-link">
-        <span>Manage shortcut order and visibility in Goals.</span>
+        <span>Change shortcut order and visibility in Goals.</span>
         <Button type="button" onClick={onOpenGoals}>Goals common actions</Button>
         {documentation ? <Button type="button" onClick={() => documentation.open('protocols')}>amux Protocols</Button> : null}
       </div>
@@ -235,8 +235,8 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
         </button>)}
       </div>
       <div className="settings-pane-toolbar prompt-workbench__toolbar" onFocusCapture={() => rememberFocus('library')}>
-        <span className="settings-resource-count">{visible.length === drafts.length ? drafts.length : `${visible.length} of ${drafts.length}`} {drafts.length === 1 ? 'prompt' : 'prompts'}</span>
-        <Button type="button" onClick={() => add()}><ThemeActionCreatePromptIcon size={13} /> Add prompt</Button>
+        <span className="settings-resource-count">{visible.length === drafts.length ? 'Prompt library' : `${visible.length} of ${drafts.length} prompts`}</span>
+        <Button type="button" variant="primary" onClick={() => add()}><ThemeActionCreatePromptIcon size={13} /> Add prompt</Button>
         {PROMPT_REACTION_STARTERS.some(starter => !drafts.some(candidate => candidate.id === starter.id || candidate.keyword === starter.keyword)) ?
           <Button type="button" onClick={addReactionStarters}><ThemeActionAddQuickRepliesIcon size={13} /> Add quick replies</Button> : null}
       </div>

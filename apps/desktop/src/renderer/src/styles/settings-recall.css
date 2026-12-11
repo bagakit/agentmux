@@ -8,7 +8,6 @@
 .settings-recall .settings-reading-preview[data-width='wide'] > div { max-width: none; }
 .settings-recall .settings-reading-preview > div > span { display: block; margin-bottom: var(--sp-3); }
 .settings-recall .settings-reading-preview h3 { font-weight: 550; }
-.settings-recall .settings-workflows__inline-action { flex-flow: row wrap; align-items: center; justify-content: space-between; }
 .settings-recall .settings-group > header { flex-wrap: wrap; gap: var(--sp-2); }
 /* A new focus inside the pane replaces the temporary search highlight. */
 .settings-recall:focus-within [data-settings-search-highlight]:not(:focus-within) { outline: none; animation: none; }

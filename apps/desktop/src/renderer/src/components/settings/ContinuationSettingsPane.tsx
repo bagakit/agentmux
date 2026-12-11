@@ -10,15 +10,15 @@ export function ContinuationSettingsPane({ preferences, onSave }: {
   onSave(value: ContinuationSettings, expected: ContinuationSettings): Promise<void>
 }) {
   const draft = useSettingDraftRecord(continuationSettings(normalizeAgentContinuityPolicy(preferences))), saveState = useSettingsSave()
-  const facts = (key: keyof ContinuationSettings) => <small className="continuity-field-facts">Default: {DEFAULT_AGENT_CONTINUITY_POLICY[key] ? 'On' : 'Off'} · {Object.hasOwn(preferences ?? {}, key) ? 'Custom saved value' : 'Built-in default'}</small>
+  const facts = (key: keyof ContinuationSettings) => <small className="continuity-field-facts">Built-in default · {DEFAULT_AGENT_CONTINUITY_POLICY[key] ? 'On' : 'Off'}{Object.hasOwn(preferences ?? {}, key) && ' · Custom saved value'}</small>
   async function save() {
     const submitted = draft.beginSave()
     submitted.finish(await saveState.run(() => onSave(submitted.value, submitted.expected)))
   }
   return <section className="settings-group continuity-settings continuation-settings" data-continuity-interruption-settings>
-    <header><span>After recovery</span><small>Saved: {normalizeAgentContinuityPolicy(preferences).continuationEnabled ? 'Continue interrupted work' : 'No continuation'}</small></header>
+    <header><span>Interrupted work</span><small>Saved: {normalizeAgentContinuityPolicy(preferences).continuationEnabled ? 'Continue interrupted work' : 'No continuation'}</small></header>
     <label className="browser-automation-toggle" data-settings-field="continuationEnabled"><Switch aria-label="Continue interrupted work after recovery" checked={draft.value.continuationEnabled} onChange={event => draft.setField('continuationEnabled', event.target.checked)} />
-      <span><strong>Continue interrupted work after recovery</strong><small className="continuation-effect" role="status">{draft.value.continuationEnabled ? 'Interrupted work receives one fixed continuation after recovery. Healthy reconnects send nothing.' : 'Recovery restores the conversation without sending a continuation.'}</small>{facts('continuationEnabled')}</span></label>
+      <span><strong>Continue after recovery</strong><small className="continuation-effect" role="status">{draft.value.continuationEnabled ? 'Send one fixed continuation when recovery succeeds. Healthy reconnects send nothing.' : 'Recovery restores the conversation without sending a continuation.'}</small>{facts('continuationEnabled')}</span></label>
     <details className="continuity-disclosure continuation-detection">
       <summary><span>Interruption detection<small>Last active state fallback: {draft.value.activeInterruptionFallback ? 'On' : 'Off'}{!draft.value.continuationEnabled && ' · Inactive while continuation is off'}</small></span></summary>
       <label className="browser-automation-toggle" data-settings-field="activeInterruptionFallback"><Switch aria-label="Use active state when interruption detection is unsupported" checked={draft.value.activeInterruptionFallback} onChange={event => draft.setField('activeInterruptionFallback', event.target.checked)} />

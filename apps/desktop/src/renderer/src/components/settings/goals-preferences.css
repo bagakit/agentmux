@@ -1,0 +1,12 @@
+.goals-preference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-5);
+  padding-block: var(--sp-2);
+  cursor: pointer;
+}
+.goals-preference > input { flex: none; order: 1; }
+.goals-preference > span { display: grid; gap: var(--sp-1); }
+.goals-preference strong { color: var(--text); font-size: var(--fs-body); font-weight: 550; }
+.goals-preference small { color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }

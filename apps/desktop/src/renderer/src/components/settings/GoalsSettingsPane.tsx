@@ -9,6 +9,7 @@ import type { AppConfig } from '../../../../shared/contracts'
 import { useGoalsPrompts } from './GoalsPromptDrafts'
 import { GoalsCommonActionsSettings } from './GoalsCommonActionsSettings'
 import '../../styles/settings-workflows.css'
+import './goals-preferences.css'
 
 const freshnessFields = [
   ['agingDays', 'Aging after'],
@@ -88,8 +89,8 @@ export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness
     <GoalsIntroduction />
     <section className="settings-group" data-settings-field="starting-view">
       <header><span>Starting view</span><small>Saved: {savedView.defaultView === 'board' ? 'Board' : 'List'}</small></header>
-      <p className="settings-workflows__note">Used when you open a new Goals view. You can still switch views while working.</p>
-      <fieldset className="settings-goals-view"><legend>Default Goals view</legend>
+      <p className="settings-workflows__note">New Goals views start here. You can switch views at any time.</p>
+      <fieldset className="settings-goals-view" aria-label="Default Goals view">
         {GOALS_VIEW_IDS.map(choice => <label key={choice} data-selected={view.value === choice}>
           <input type="radio" name={viewGroup} checked={view.value === choice} onChange={() => view.setValue(choice)} />
           <span className="settings-goals-view__preview" aria-hidden="true" data-view={choice}>
@@ -100,16 +101,16 @@ export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness
           <span>{choice === 'list' ? 'List' : 'Board'}</span>
         </label>)}
       </fieldset>
-      <label className="browser-automation-toggle" data-settings-field="finished-goals"><Switch checked={finished.value} onChange={event => finished.setValue(event.target.checked)} aria-label="Expand history by default" />
-        <span><strong>Expand history by default</strong><small>Open the Goals view with the first page of older finished goals already visible.</small></span>
+      <label className="goals-preference" data-settings-field="finished-goals"><Switch checked={finished.value} onChange={event => finished.setValue(event.target.checked)} aria-label="Expand history by default" />
+        <span><strong>Expand history by default</strong><small>Show the first page of older finished goals when you open Goals.</small></span>
       </label>
     </section>
     <section className="settings-group" data-settings-field="goal-supervisor">
       <header><span>Supervisor for new goals</span><small>Saved: {savedView.requesterAsSupervisor ? 'Requester' : 'Choose manually'}</small></header>
-      <label className="browser-automation-toggle"><Switch checked={supervisor.value} onChange={event => supervisor.setValue(event.target.checked)} aria-label="Use the requesting Agent as Supervisor" />
+      <label className="goals-preference"><Switch checked={supervisor.value} onChange={event => supervisor.setValue(event.target.checked)} aria-label="Use the requesting Agent as Supervisor" />
         <span><strong>Use the requesting Agent as Supervisor</strong><small>The original Agent or PMO becomes Supervisor, assignee and related Session for a new goal. Continue starts separately.</small></span>
       </label>
-      <p className="settings-workflows__note">Existing goals and your manual choices stay as saved. Without a confirmed source, choose a Supervisor in the goal.</p>
+      <p className="settings-workflows__note">Existing goals and manual choices stay unchanged. If the requester is unknown, choose a Supervisor in the goal.</p>
     </section>
     <SettingsSaveBar scopeLabel="Goals preferences" label="Save Goals preferences" save={saveState} dirty={view.dirty || finished.dirty || supervisor.dirty} resolution={{ useSaved: () => { for (const field of [view, finished, supervisor]) field.useSaved() }, keepMine: () => { for (const field of [view, finished, supervisor]) field.keepMine() } }} onSave={() => void save()} />
     <GoalsCommonActionsSettings config={config} prompts={Object.values(owner.resource.value)} directory={owner.common} saving={owner.saveState.saving || owner.resource.saving} disclosureRef={disclosure}

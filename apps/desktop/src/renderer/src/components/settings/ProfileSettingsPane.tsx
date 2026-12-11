@@ -77,7 +77,7 @@ export function ProfileSettingsPane({ profile, onSave, onNavigate }: {
         </div>
       </div>
       <div className="settings-profile__identity-text">
-        <h3 id="profile-identity-title">Your identity on this Mac</h3>
+        <h3 id="profile-identity-title">Conversation profile</h3>
         <label htmlFor="profile-display-name" data-settings-field="display-name">Display name</label>
         <TextInput id="profile-display-name" aria-label="Display name" aria-describedby="profile-display-name-hint" value={value.displayName} maxLength={USER_PROFILE_NAME_LIMIT}
           placeholder="Your name" autoComplete="nickname" onChange={event => draft.setField('displayName', event.currentTarget.value)} />
@@ -106,7 +106,7 @@ export function ProfileSettingsPane({ profile, onSave, onNavigate }: {
     </section>
     <section className="settings-profile__distribution">
       <label className="settings-profile__sharing" data-settings-field="profile-sharing">
-        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">Include your saved name and introduction when an Agent starts on this Mac. Motes with active subscriptions can also read this text. Existing conversations keep their context.</small></span>
+        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">New Agents on this Mac get your saved name and introduction. Motes with active subscriptions can also read it. Existing conversations keep their context.</small></span>
         <Switch aria-label="Share with new agents" aria-describedby="profile-sharing-hint" checked={value.shareWithAgents} onChange={event => draft.setField('shareWithAgents', event.currentTarget.checked)} />
       </label>
       {introduction ? <details className="settings-profile__preview">
@@ -117,7 +117,7 @@ export function ProfileSettingsPane({ profile, onSave, onNavigate }: {
     </section>
     {onNavigate && <section className="settings-profile__conversations" aria-labelledby="profile-conversations-title">
       <h3 id="profile-conversations-title">Human Context</h3>
-      <p>Sharing your introduction gives no access to chats. Choose which conversations to collect and who can read them.</p>
+      <p>Sharing your introduction gives no access to chats. Manage collection and access separately.</p>
       <div>
         <Button onClick={() => onNavigate('context-sources')}>Sources</Button>
         <Button onClick={() => onNavigate('context-sharing')}>Sharing Overview</Button>

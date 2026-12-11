@@ -7,7 +7,7 @@ const artwork = new URL('../../../assets/connector-icons/slack.png', import.meta
 function ChannelIcon({ size = 14 }: { size?: number | undefined }) { return <img src={artwork} width={size} height={size} alt="" /> }
 export const slackSettingsModule = {
   id: 'slack', archetype: 'console', group: 'connectors', connectorIdentity: 'agent', title: platform.title,
-  description: 'Connect a Slack bot with bot and app tokens from the same Socket Mode app.',
+  description: 'Use bot and app tokens from the same Socket Mode app.',
   channel: { adapterId: platform.adapterId, domains: [{ domain: platform.domain, title: platform.title }], icon: ChannelIcon },
   icon: ChannelIcon, keywords: 'slack channel bot token app token socket mode app mention slack bot slack 机器人 频道 群 机器人 工作区',
   savedSummary: () => 'Workspace, bot tokens and channel setup',

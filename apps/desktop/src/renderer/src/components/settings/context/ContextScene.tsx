@@ -10,8 +10,8 @@ import './context-settings.css'
 
 const scenes = {
   account: {
-    title: 'Your account on this Host',
-    description: 'Verify your account before choosing a conversation. This check reads no messages and grants no access to a Mote.',
+    title: 'Verify your identity',
+    description: 'Check your account before choosing a conversation. Verification reads no messages and gives Motes no access.',
     art: [navigatorArt]
   },
   addSource: {
@@ -20,18 +20,18 @@ const scenes = {
     art: [routeReader]
   },
   sources: {
-    title: 'Personal collection',
-    description: 'Start with the last 24 hours. Collect on demand or, where supported, in the background. Saving a source grants no Mote access.',
+    title: 'Start with the last 24 hours',
+    description: 'Collect on demand or, where supported, in the background. Saving a source grants no Mote access.',
     art: [routeReader]
   },
   access: {
-    title: 'Read access and one-time approvals',
-    description: 'Choose a Mote and its reading limits. Sending as you always needs approval for the exact message and destination.',
+    title: 'Sending as you',
+    description: 'Read access alone never allows sending. You approve the exact message and destination each time.',
     art: [steward, seal]
   },
   subscriptions: {
-    title: 'Delivery to one Mote',
-    description: 'Pausing keeps the grant but stops reading, sync and triggers for that conversation. Other grants and work already delivered are unaffected.',
+    title: 'What pausing keeps',
+    description: 'The grant stays in place. Reading, sync and triggers stop for this conversation. Other grants and delivered work stay unchanged.',
     art: [companion, ledger]
   }
 }

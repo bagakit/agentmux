@@ -1,6 +1,6 @@
 .continuation-settings > .browser-automation-toggle { padding-inline: 0; }
 .continuation-settings .continuation-effect { color: var(--text-2); }
-.automation-save-scope { margin: var(--sp-3) 0 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
+.automation-save-scope { margin: var(--sp-3) 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
 .automation-prompt-disclosure > summary { padding-block: var(--sp-3); }
 .automation-prompt-disclosure .automation-defaults-prompt { padding-top: 0; }
 .automation-defaults > .settings-pane-actions { margin-top: var(--sp-3); }
@@ -49,7 +49,7 @@
   top: 4px;
   width: 100%;
   height: 1px;
-  background: color-mix(in srgb, var(--green) 45%, var(--line));
+  background: var(--line);
 }
 .automation-flow > li::before {
   content: "";
@@ -59,7 +59,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--green);
+  background: var(--text-3);
 }
 .automation-flow strong { color: var(--text); font-weight: 550; font-size: var(--fs-body); }
 @media (max-width: 540px) {
@@ -74,3 +74,12 @@
 .automation-quiet-clock__track span { position: absolute; inset-block: 0; background: var(--green); }
 .automation-quiet-clock__ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; font-size: var(--fs-micro); color: var(--text-3); }
 .automation-defaults [data-settings-field='calendarTimezone'] input { width: min(100%, 22rem); }
+.automation-defaults .settings-group > header, .continuation-settings > header { flex-wrap: wrap; gap: var(--sp-2); overflow-wrap: anywhere; }
+.automation-defaults :is(.continuity-setting-row small, .continuity-number), .automation-hook-guide + section > .context-line > p { color: var(--text-2); }
+.automation-task-preview { margin: 0; padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-2); font-size: var(--fs-body); }
+.automation-quiet-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: var(--sp-2) var(--sp-5); }
+.automation-quiet-times .continuity-setting-row { flex-wrap: wrap; gap: var(--sp-2); }
+.automation-quiet-times input { min-width: 7em; font-variant-numeric: tabular-nums; }
+@media (max-width: 620px) {
+  .automation-quiet-times input { width: 100%; }
+}

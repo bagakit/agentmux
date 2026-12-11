@@ -226,7 +226,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
       <img src={devicesArt} alt="" width="1100" height="619" draggable={false} />
       <div className="cluster-machines-hero__content">
         <strong>{deviceCount} {deviceCount === 1 ? 'local or saved device' : 'local and saved devices'}{unconfirmedLinks ? ` · ${unconfirmedLinks} unconfirmed ${unconfirmedLinks === 1 ? 'link' : 'links'}` : null}</strong>
-        <span className="cluster-machines-coverage" role="status">{observed} / {deviceCount} sampled{separateSource ? ' · 1 separate identity on this Mac' : ''}</span>
+        <span className="cluster-machines-coverage" role="status">Resources · {observed} / {deviceCount} sampled{separateSource ? ' · 1 separate identity on this Mac' : ''}</span>
         {onAddDevice || onShareDevice ? <div className="cluster-machines-hero__actions">
           {onAddDevice ? <Button variant="primary" className="cluster-add-device" data-settings-field="add-device" aria-expanded={Boolean(addDeviceContent)} onClick={onAddDevice}>
             <SemanticIcon name="action.add-item" size={14} /> Add device

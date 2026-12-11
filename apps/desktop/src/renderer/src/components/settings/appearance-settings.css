@@ -26,3 +26,7 @@
 .settings-appearance .terminal-theme-choice__copy { gap: var(--sp-1); }
 .settings-appearance .terminal-theme-choice > svg { margin-top: var(--sp-1); }
 @media (max-width: 700px) { .settings-appearance .settings-theme-grid { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); } }
+.settings-appearance .settings-app-icons + .settings-hint { padding: var(--sp-4) 0 0; font-size: var(--fs-meta); line-height: 1.6; color: var(--text-2); }
+.settings-appearance .settings-appearance__theme-name strong { min-width: 0; display: flex; align-items: center; gap: var(--sp-2); overflow-wrap: anywhere; }
+.settings-appearance__theme-name strong > svg { color: var(--green); flex: none; }
+.settings-appearance .theme-library-actions .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

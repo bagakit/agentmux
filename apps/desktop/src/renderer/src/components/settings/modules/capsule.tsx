@@ -6,7 +6,7 @@ const CapsuleIcon = semanticIconComponent('object.capsule')
 
 export const capsuleSettingsModule = {
   id: 'capsule', archetype: 'console', group: 'capsule', title: 'Capsule', icon: CapsuleIcon,
-  description: 'Host generated pages, choose how they run and manage your page library.',
+  description: 'Manage page hosting, isolation and storage.',
   keywords: 'capsule persistent pages html static spa managed storage root isolated injected theme hitl 胶囊 页面 托管 隔离 注入',
   searchTargets: [
     { id: 'capsule-service', title: 'Page Hosting', onThisPage: true, keywords: 'page service runtime start stop independent 页面托管 页面服务', kind: 'action' },

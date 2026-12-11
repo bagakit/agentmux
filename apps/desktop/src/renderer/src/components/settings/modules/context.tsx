@@ -26,7 +26,7 @@ export const humanAdapterSettingsModules = humanAdapters.map(adapter => ({
 
 export const contextSourcesSettingsModule = {
   id: 'context-sources', branch: 'Human Context', group: 'human-context', archetype: 'console',
-  title: 'Sources', description: 'Collect personal conversations on this Host, manage retention and backfill earlier dates.',
+  title: 'Sources', description: 'Choose which chats to keep on this Host and backfill earlier dates.',
   icon: semanticIconComponent('object.folder-link'),
   keywords: 'human sources context channels sync collection history backfill retention 个人上下文 回填 留存 个人数据源 同步 采集 渠道',
   savedSummary: () => 'Personal chats, retention and saved history',
@@ -44,7 +44,7 @@ export const contextSharingSettingsModule = {
 
 export const contextAccessSettingsModule = {
   id: 'context-access', group: 'human-context', archetype: 'console',
-  title: 'Access & Permissions', description: 'Grant a Mote read access and approve individual messages sent on your behalf.',
+  title: 'Access & Permissions', description: 'Set reading limits for a Mote and review requests to send as you.',
   icon: semanticIconComponent('object.connection-code'),
   keywords: 'human context permissions grant revoke access privacy share disclosure approvals 访问权限 读取权限 个人 授权 访问 撤销 披露 批准',
   savedSummary: () => 'Read access and one-time approvals',
@@ -53,7 +53,7 @@ export const contextAccessSettingsModule = {
 
 export const contextSubscriptionsSettingsModule = {
   id: 'context-subscriptions', group: 'mote', branch: 'Agent Context', archetype: 'console',
-  title: 'Subscriptions', description: 'Pause or resume an existing grant’s delivery and check reading progress for one Mote.',
+  title: 'Subscriptions', description: 'Manage delivery and track reading progress for one Mote.',
   icon: semanticIconComponent('object.bookmark'),
   keywords: 'mote context subscriptions receive pause resume reviewed unread progress 伙伴上下文 伙伴订阅 伙伴接收 暂停接收 恢复接收 阅读进度 伙伴 订阅 开关 接收 暂停 恢复 进度 已读',
   savedSummary: () => 'Receiving, sync and reading progress',

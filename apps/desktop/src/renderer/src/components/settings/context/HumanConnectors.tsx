@@ -151,8 +151,8 @@ export function HumanConnectorPane({ adapter, active, onNavigate, navigationRequ
     <section>
       <h3>Connector capabilities</h3>
       {error ? <div className="context-line context-notice" role="alert">
-        <p>{error}</p>
-        <Button onClick={reload}>Retry</Button>
+        <div><strong>Could not load capabilities</strong><p>{error}</p></div>
+        <Button onClick={reload}>Retry capabilities</Button>
       </div> : capabilities?.length ? <>
         <p>{capabilities.includes('send') ? 'Each message needs your approval before sending.' : 'This connector is read-only.'} Actual access depends on your account permissions.</p>
         <ul className="human-capabilities" aria-label="Connector capabilities">

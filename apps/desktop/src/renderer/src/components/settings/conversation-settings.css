@@ -22,7 +22,6 @@
 .conversation-reading-preview > figcaption > span:first-child { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-2); }
 .conversation-reading-preview__body { min-width: 0; max-height: 360px; overflow: auto; overscroll-behavior: contain; padding: var(--sp-3); }
 .conversation-reading-preview > .surface-mode-switch { margin: var(--sp-3) var(--sp-4) 0; }
-.conversation-reading-preview__note { margin: 0; padding: var(--sp-2) var(--sp-4) var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
 .conversation-settings__view-guide { color: var(--text-2); font-size: var(--fs-body); }
 .conversation-settings__view-guide > summary { padding: var(--sp-3) 0; cursor: pointer; }
 @media (max-width: 620px) {

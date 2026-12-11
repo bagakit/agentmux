@@ -19,12 +19,12 @@ function PromotionSettings({ config }: Pick<SettingsPaneProps, 'config'>) {
     }))
   }
   return <section className="settings-group settings-promotion-policy" data-settings-field="promotion.enabled">
-    <header><span>New promotions</span><small>Saved: {saved ? 'Allowed' : 'Off'}</small></header>
+    <header><span>Policy</span><small>Saved: {saved ? 'Allowed' : 'Off'}</small></header>
     <label className="settings-promotion-policy__toggle">
-      <span><strong>Allow promotion</strong><small>Allow Topics to become Motes and Agents to continue work in a Mote.</small></span>
+      <span><strong>Allow promotion</strong><small>Topics can become Motes. Agents can pass work to a new or existing Mote.</small></span>
       <Switch aria-label="Allow promotion" checked={draft.value} onChange={event => draft.setValue(event.target.checked)} />
     </label>
-    <p className="settings-workflows__note">Turning this off prevents new promotions. Existing Motes and unfinished operations remain available, and Agents keep working.</p>
+    <p className="settings-workflows__note">Off blocks new promotions only. Existing Motes and unfinished operations stay available. Agents keep working.</p>
     <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} scopeLabel="Promotion settings" label="Save Promotion settings" onSave={() => void commit()} />
   </section>
 }
@@ -42,7 +42,7 @@ export function PromotionSettingsPane({ config, onClose }: Pick<SettingsPaneProp
     <section className="settings-concept-intro promotion-settings__intro" aria-label="Promotion">
       <div className="settings-concept-intro__copy">
         <h3 className="settings-concept-intro__title" id="promotion-routes-title">Paths into a Mote</h3>
-        <p className="settings-concept-intro__description">A Topic gains its own identity. An Agent’s work continues in a new or existing Mote.</p>
+        <p className="settings-concept-intro__description">Compare what carries over and who continues the work.</p>
       </div>
       <div className="settings-concept-intro__art" aria-hidden="true"><img src={promotionArt} alt="" loading="lazy" decoding="async" draggable={false} /></div>
     </section>
@@ -58,7 +58,7 @@ export function PromotionSettingsPane({ config, onClose }: Pick<SettingsPaneProp
           <PromotionPath from="Agent" to="Existing Mote" action="Continue in a Mote"
             result="A new Agent takes over the original work in a Thread. The Mote keeps its current Main." />
           <PromotionPath from="Agent" to="New Mote" action="Create a Mote"
-            result="Create a Mote and give it its first Main. The Agent receives an initial task to organize the Mote’s files and context." />
+            result="The first Main receives a task to organize the new Mote’s files and context." />
         </dl>
         <p className="promotion-settings__continuity">Your original Agent session and work stay available.</p>
       </section>

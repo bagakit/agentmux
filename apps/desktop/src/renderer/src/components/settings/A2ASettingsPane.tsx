@@ -10,9 +10,9 @@ import { SettingsConceptSummary } from './SettingsConceptSummary'
 import './a2a-settings.css'
 
 const choices = {
-  'follow-global': ['Follow global', 'Use the banner and sound preferences in Notifications.'],
-  silent: ['Silent', 'Keep messages in the mailbox without a system banner.'],
-  notify: ['Notify', 'Show banners even when global notifications are off.']
+  'follow-global': ['Follow global', 'Use the settings in Notifications.'],
+  silent: ['Silent', 'Deliver to the mailbox without a banner.'],
+  notify: ['Notify', 'Show banners even when global banners are off.']
 } as const
 
 export function A2ASettingsPane({ notifications, globalNotifications, onSave, onOpenNotifications }: {
@@ -30,29 +30,28 @@ export function A2ASettingsPane({ notifications, globalNotifications, onSave, on
   }
   return <div className="settings-pane-stack" data-a2a-settings>
     <section className="settings-group" data-settings-field="a2a-notifications">
-      <header><span>Incoming message notifications</span><small>Saved: {choices[notifications][0]}</small></header>
+      <header><span>System banners</span><small>Saved: {choices[notifications][0]}</small></header>
       <div className="a2a-settings__choice-preview">
-      <fieldset className="settings-reading-width">
-        <legend>System banners</legend>
+      <fieldset className="settings-reading-width" aria-label="System banners">
         {A2A_NOTIFICATION_IDS.map(value => <label key={value} data-selected={draft.value === value}>
           <input type="radio" name={group} value={value} checked={draft.value === value} onChange={() => draft.setValue(value)} />
           <span><strong>{choices[value][0]}</strong><small>{choices[value][1]}</small></span>
         </label>)}
       </fieldset>
       <figure className="a2a-settings__preview" aria-label="A2A notification preview" data-a2a-preview={tier.id}>
-        <figcaption><span>Background message</span><span>{draft.dirty ? 'Unsaved preview' : 'Saved settings'}</span></figcaption>
-        <div className="a2a-settings__message"><SemanticIcon name="object.inbox" size={20} aria-hidden="true" /><div><strong>Research → Review</strong><p>The findings are ready for your review.</p><small>Example message · kept in the mailbox</small></div></div>
+        <figcaption><span>Background message</span><span>{draft.dirty ? 'Unsaved preview' : 'Preview'}</span></figcaption>
+        <div className="a2a-settings__message"><SemanticIcon name="object.inbox" size={20} aria-hidden="true" /><div><strong>Research → Review</strong><p>The findings are ready for your review.</p><small>Example message</small></div></div>
         <div className="a2a-settings__outcome">
           <strong>{presentation ? `${tier.label} banner` : 'No system banner'}</strong>
           <span>{presentation ? `Sound ${presentation.sound ? 'on' : 'off'}` : 'Mailbox only'}</span>
-          <p>{tier.description}</p>
+          {presentation ? <p>{tier.description}</p> : null}
         </div>
         <p className="a2a-settings__preview-note">{presentation ? 'Your system may adjust banner duration.' : 'Messages remain available to the receiving Agent.'}</p>
       </figure>
       </div>
-      {onOpenNotifications && <div className="a2a-settings__global"><span>Review global banner duration and sound.</span><Button type="button" onClick={onOpenNotifications}>Open Notifications</Button></div>}
+      {onOpenNotifications && <div className="a2a-settings__global"><span>Global duration and sound</span><Button type="button" onClick={onOpenNotifications}>Open Notifications</Button></div>}
     </section>
-    <p className="a2a-settings__scope">Banners only affect what you see. A banner does not mark a message read or accepted.</p>
+    <p className="a2a-settings__scope">A banner does not mark a message read or accepted.</p>
     <SettingsDisclosure title="How messages are delivered" description="A2A handoffs, H2A inputs and Mailbox receipts">
       <SettingsConceptSummary icon="object.agent-messaging" title="A2A · Agent to Agent"
         description="Agents receive a reference when their Provider offers an automatic opportunity. In Mailbox → Agent messages → Received or Sent, open a message and use the reminder action if available."

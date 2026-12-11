@@ -15,8 +15,8 @@
   transition: background-color var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast);
 }
 .settings-sidebar nav > .liquid-selection {
-  border: 0; background: color-mix(in srgb, var(--green) 10%, var(--surface-2));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 18%, transparent), var(--hl);
+  border: 0; background: color-mix(in srgb, var(--green) 13%, var(--surface-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 29%, transparent), var(--hl);
 }
 .settings-sidebar nav button[data-settings-target].selected {
   background: transparent;
@@ -43,7 +43,7 @@
   grid-template-columns: minmax(0, 1fr) fit-content(48%);
   align-items: center;
 }
-.settings-pane-actions[data-settings-save-bar] > .settings-save-feedback { margin: 0; align-items: start; }
+.settings-pane-actions[data-settings-save-bar] > .settings-save-feedback { margin: 0; align-items: safe center; }
 .settings-pane-actions[data-settings-save-bar] > button {
   grid-column: 2;
   grid-row: 1;

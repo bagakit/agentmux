@@ -127,8 +127,10 @@ export function AppearanceSettingsPane({ appearance, onSave, active = true }: {
                 <i style={{ background: item.value.variants[mode].colors.surface2 }} /><b style={{ color: item.value.variants[mode].colors.action }}>Aa</b><em style={{ background: item.value.variants[mode].colors.surface1 }} />
               </span>)}
             </span>
-            <span className="settings-appearance__theme-name"><strong>{item.value.name}</strong><small>{item.readonly ? 'Built-in' : 'Custom'}</small></span>
-            {theme.value === item.id ? <SemanticIcon name="status.selected" className="settings-theme-choice__check" size={13} /> : null}
+            <span className="settings-appearance__theme-name"><strong>
+              {theme.value === item.id ? <SemanticIcon name="status.selected" size={14} aria-hidden="true" /> : null}
+              {item.value.name}
+            </strong><small>{item.readonly ? 'Built-in' : 'Custom'}</small></span>
           </label>)}
         </div>
         {selectedTheme ? <div className="settings-appearance__selection" data-theme-description={selectedTheme.id}><p>{selectedTheme.value.description}</p><code>{selectedTheme.id}</code></div> : null}

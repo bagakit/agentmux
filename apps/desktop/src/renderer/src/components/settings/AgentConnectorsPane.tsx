@@ -40,6 +40,7 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
     return () => { current = false }
   }, [active, host, owner, revision])
 
+  const localHostLabel = 'Background Host on this device'
   const instances = library?.records.map(record => {
     const { application, adapterId, connectionId, label } = record.config
     const platform = settingsCatalog.channelPresentation(application, adapterId)
@@ -62,7 +63,7 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
           setHost(event.target.value)
         }}>
           {!owner && host !== 'local' && <option value={host}>{host} · unavailable</option>}
-          <option value="local">Background Host on this device</option>
+          <option value="local">{localHostLabel}</option>
           {config.hosts.filter(host => host.id !== 'local').map(host => <option key={host.id} value={host.id}>{host.label}</option>)}
         </NativeSelect>
         <Button type="button" onClick={() => setRevision(value => value + 1)}><Refresh size={14} />Refresh</Button>
@@ -75,7 +76,7 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
     </section>
     <section className="settings-group" aria-label="Platforms">
       <header><h3>Platforms</h3></header>
-      <p className="settings-group-note">Platforms open on {owner?.label ?? host}. Check Bot hosting before setting up a connection.</p>
+      <p className="settings-group-note">Bot hosting · {host === 'local' ? localHostLabel : owner?.label ?? host}</p>
       <ConnectorTypeGrid items={types} />
     </section>
   </div>

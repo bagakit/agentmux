@@ -15,19 +15,19 @@ const threadKinds = [
   },
   {
     id: 'mote-thread-club', title: 'Club', icon: 'object.club', destination: 'Mote group chat',
-    description: 'Each Mote has its own Thread in the Club. Open it to resume the conversation.',
+    description: 'Each Mote has its own Thread in the Club.',
     action: 'Open Club Threads', route: 'group',
     keywords: 'club group member 群 群内会话'
   },
   {
     id: 'mote-thread-external', title: 'External', icon: 'object.settings-channels', destination: 'Connected conversation',
-    description: 'Authorized messages can start or resume an Agent. Chat types vary by connector.',
+    description: 'Authorized messages start or resume an Agent. Chat types vary by connector.',
     action: 'Open External Threads', route: 'private',
     keywords: 'external connector private direct group 外部 连接器 私聊 群聊'
   },
   {
     id: 'mote-thread-handson', title: 'Handson', icon: 'object.folder-link', destination: 'Project',
-    description: 'Choose a Project for the Agent. Both the Project and the Mote Thread open the same Session.',
+    description: 'Both the Project and the Mote Thread open the same Session.',
     action: 'Open Handson Threads', route: 'handson',
     keywords: 'handson project session work thread 项目 执行'
   }
@@ -55,7 +55,7 @@ function MoteThreadsSettingsPane({ onClose }: Pick<SettingsPaneProps, 'onClose'>
 
 export const moteThreadsSettingsModule = {
   id: 'mote-threads', archetype: 'reference', group: 'mote', title: 'Threads', icon: ThreadsIcon,
-  description: 'Open Main settings or return to a Mote’s Club, External or Handson Threads.',
+  description: 'Choose how to continue a conversation with a Mote.',
   keywords: 'mote thread agent session type 伙伴会话 对话线程 线程 会话 创建 接续',
   searchTargets: [
     ...threadKinds.map(({ id, title, keywords }) => ({ id, title: `${title} Thread`, keywords, kind: 'info' as const })),

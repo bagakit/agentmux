@@ -294,7 +294,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
       <span className="settings-resource-count">{officials.length + drafts.length} editable actions</span>
       {atLimit && <span role="status">Limit of {AGENT_DERIVED_ACTION_LIMITS.actions} custom actions. Remove one to add another.</span>}
       <Button ref={focusOnReturn} type="button" data-derived-matrix="" onClick={() => setMatrix(true)}><MatrixIcon size={13} /> Support matrix</Button>
-      <Button type="button" onClick={() => add()} disabled={atLimit}><AddIcon size={13} /> Add action</Button>
+      <Button type="button" variant="primary" onClick={() => add()} disabled={atLimit}><AddIcon size={13} /> Add action</Button>
     </div>}
     <div className="prompt-workbench__body" hidden={matrix}>
       <section ref={library} className="prompt-library" aria-label="Derived actions" onFocusCapture={() => rememberFocus('library')}>
@@ -332,8 +332,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
         </section> : null}
         <dl className="derived-actions__facts">{OFFICIAL_FACTS[official.id].map(([term, detail]) => <div key={term}><dt>{term}</dt><dd>{detail}</dd></div>)}</dl>
         {!official.hidden ? <section className="derived-actions__block" aria-label="Menu placement">
-          {official.single.length ? <div><h4>In the Agent menu</h4>{preview(official.id, 1)}</div> : null}
-          {official.multiple.length ? <div><h4>Multiple Agents</h4>{preview(official.id, 2)}</div> : null}
+          {official.single.length ? <div><h4>Agent menu preview</h4>{preview(official.id, 1)}</div> : null}
+          {official.multiple.length ? <div><h4>Multiple Agents menu preview</h4>{preview(official.id, 2)}</div> : null}
         </section> : null}
         {official.flow === 'takeover' ? <div className="derived-actions__actions"><Button type="button" disabled={atLimit} onClick={() => add({ label: 'Take over with a note', base: 'new-agent', instruction: 'Continue the original work. Before you start, ' })}>
           <DerivedIcon size={13} /> Start your own from this</Button><small>Keeps the full original context; you add the instruction.</small></div> : null}
@@ -368,8 +368,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
               ? 'Sent first to the forked conversation, exactly as written.' : 'The recipient also gets a reference to the selected work and how to read it.'}</small></label>
           {definition.configurableExecutors ? <DerivedExecutorSettings definition={definition} config={config} update={patch => update(custom.id, patch)} /> : null}
           <section className="derived-actions__block derived-actions__preview-grid" aria-label="Menu placement">
-            {definition.single.length ? <div><h4>Agent menu</h4>{preview(`custom:${custom.id}`, 1)}</div> : null}
-            {definition.multiple.length ? <div><h4>Multiple Agents</h4>{preview(`custom:${custom.id}`, 2)}</div> : null}
+            {definition.single.length ? <div><h4>Agent menu preview</h4>{preview(`custom:${custom.id}`, 1)}</div> : null}
+            {definition.multiple.length ? <div><h4>Multiple Agents menu preview</h4>{preview(`custom:${custom.id}`, 2)}</div> : null}
           </section>
           <div className="prompt-editor__remove"><Button type="button" onClick={() => remove(custom.id)}>{Object.hasOwn(resource.expected, custom.id)
             ? <><RemoveIcon size={13} /> Delete action</> : <><CancelIcon size={13} /> Cancel new action</>}</Button></div>

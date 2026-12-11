@@ -432,7 +432,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           searching={searching} visible={visible} navigationKey={route} onOpen={openNavigation} />
       </aside>
       <main className="settings-content" data-settings-active={showResults ? undefined : active} data-wide-content={wideContent ? '' : undefined}>
-        <header className="settings-content__header" data-picker-title={!detail && !library && !showResults && !currentSection?.connectorIdentity ? '' : undefined}>
+        <header className="settings-content__header" data-picker-title={!detail && !library && !showResults ? '' : undefined}>
           {detail ? <Button type="button" className="settings-content__back" aria-label={`Back to ${detail.backLabel}`} onClick={detail.onBack}>
             <ThemeNavigationBackIcon size={14} />{detail.backLabel}
           </Button> : library && !showResults ? <Button type="button" className="settings-content__back"

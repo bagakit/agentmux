@@ -26,3 +26,8 @@
 .toolkit-palette__name svg { flex-shrink: 0; color: var(--green); }
 .toolkit-palette__choice > small { color: var(--text-3); font-size: var(--fs-micro); line-height: 1.4; }
 .toolkit-palette__summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 26px; font-size: var(--fs-meta); color: var(--text-3); }
+.toolkit-workbench__detail .settings-starting-points { max-width: 62ch; }
+.toolkit-workbench__detail .settings-starting-points__item { padding: var(--sp-6); gap: var(--sp-3); }
+.toolkit-workbench__detail .settings-starting-points__item small,
+.toolkit-workbench__detail .settings-starting-points__note { font-size: var(--fs-body); color: var(--text-2); }
+.toolkit-workbench__detail .settings-starting-points__action { font-size: var(--fs-body); font-weight: 550; }

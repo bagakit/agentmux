@@ -9,12 +9,16 @@
 .browser-agent-control-settings .browser-agent-control__pair { gap: var(--sp-4); padding-block: var(--sp-4); }
 .browser-agent-control-settings .browser-agent-control__advanced { border-color: var(--line-soft); }
 .browser-agent-control-settings .browser-agent-preview { border-color: var(--line-soft); border-radius: var(--radius-lg); }
-.browser-agent-control-settings .browser-agent-preview__header { flex-wrap: wrap; padding: var(--sp-4); }
+.browser-agent-control-settings .browser-agent-preview > header.browser-agent-preview__header { flex-wrap: wrap; padding: var(--sp-4); }
+.browser-agent-preview__header .settings-preview-header-actions { flex: 1 1 max-content; flex-wrap: wrap; justify-content: space-between; }
+.browser-agent-preview__header .settings-preview-return { flex: 0 1 auto; }
+.browser-agent-preview__header .browser-agent-preview__playback { margin-left: auto; }
+.browser-agent-control-settings .browser-agent-preview__header > span > small { white-space: normal; color: var(--text-2); }
 .browser-agent-control-settings .browser-agent-preview__header strong { font-size: var(--fs-body); font-weight: 550; }
 .browser-agent-control-settings .browser-agent-preview__header small { font-size: var(--fs-meta); }
 .browser-agent-control-settings .browser-agent-preview__options { padding-inline: var(--sp-4); gap: var(--sp-3) var(--sp-4); }
-.browser-agent-control-settings .browser-agent-preview__options label { font-size: var(--fs-meta); }
-.browser-agent-control-settings .browser-agent-preview__caption { min-height: 0; padding: var(--sp-4); font-size: var(--fs-meta); line-height: 1.6; }
+.browser-agent-control-settings .browser-agent-preview__options label { font-size: var(--fs-meta); color: var(--text-2); }
+.browser-agent-control-settings .browser-agent-preview__caption { min-height: 0; padding: var(--sp-3) var(--sp-4); font-size: var(--fs-meta); line-height: 1.6; color: var(--text-2); }
 .browser-agent-control-settings :is(input[type="range"], input[type="color"], summary):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 3px; }
 @container agent-control-settings (max-width: 639px) {
   .browser-agent-control-settings .browser-agent-preview { position: static; }

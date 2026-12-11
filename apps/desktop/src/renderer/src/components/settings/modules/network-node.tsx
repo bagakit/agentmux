@@ -11,7 +11,7 @@ export const networkNodeSettingsModule = {
   icon: NodePublicationIcon,
   savedSummary: () => 'Sharing, Gateway, Tailcat and Connections',
   searchTargets: [
-    { id: 'publishing', title: 'Node profile and shared folders', keywords: '共享文件夹 共享目录 节点发布', kind: 'field' },
+    { id: 'publishing', title: 'Node profile and shared folders', keywords: 'Node alias 节点别名 共享文件夹 共享目录 节点发布', kind: 'field' },
     { id: 'monitoring', title: 'Private service resources', keywords: '服务资源', kind: 'info' },
     { id: 'mesh-configuration', title: 'Gateway settings', description: 'Network role, peer trust and Relay addresses.', keywords: '网关设置 中继地址', kind: 'field' },
     { id: 'mesh-link', title: 'Original node access link', description: 'Create a link to an original endpoint.', keywords: '访问链接', kind: 'action' },

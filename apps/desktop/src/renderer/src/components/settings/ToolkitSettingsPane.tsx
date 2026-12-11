@@ -156,13 +156,13 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
         {!listStarter && builtIn ? null : selected && selectedId !== null ? isPackageDraft(selected) ? <ToolkitPackageEditor titleInHeader={displayedTool} key={selectedId} id={selectedId} entry={selected} fact={selected.expected ? packageFact(selected.expected, metadata.packages) : undefined} active={active && (!narrow || view === 'editor')} pathInput={nameInput} save={resource.saveFor(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => void resource.save(selectedId, writer)} onRemove={remove} onRun={() => onRunTool(selectedId, { kind: 'package', revision: selected.expected!.revision })} onBack={editorBack} onRefresh={metadata.refresh} /> : isInlineDraft(selected) ? <ToolkitToolEditor key={selectedId} id={selectedId} entry={selected} active={active && (!narrow || view === 'editor')} nameInput={nameInput} save={resource.saveFor(selectedId)} palette={palettes.forTool(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => { const id = selectedId; void (async () => { if (toolkitDraftDirty(selected) && !await resource.save(id, writer)) return; await palettes.save(id) })() }} onRemove={remove} onRun={definition => onRunTool(definition.id, { kind: 'inline', revision: definition.revision })} onBack={editorBack} /> : null : !listStarter && selectedId !== null ? <section className="toolkit-workbench__empty">
           {editorBack ? <Button type="button" className="toolkit-editor__back" onClick={editorBack}><ThemeNavigationBackIcon size={13} /> Back to tools</Button> : null}
           <ThemeObjectToolsIcon size={28} /><h3>This saved tool is unavailable.</h3><p>The requested tool <code>{selectedId}</code> is not in the current configuration. No other tool has been substituted.</p></section> : <section className="settings-starting-points" aria-label="Tool starting points">
-          <SettingsConceptSummary icon="object.tool-library" title="A small tool for your workflow"
-            description="Combine a script, its results and optional actions. Built-in tools are ready in the library." />
+          <SettingsConceptSummary icon="object.tool-library" title="Start from an example"
+            description="Adapt the script below or select a built-in tool from the library." />
           <button type="button" className="settings-starting-points__item" disabled={entries.length >= 128}
             data-tool-starting-point="workspace-snapshot" onClick={() => add(workspaceStartingPoint)}>
             <span><strong>Workspace snapshot</strong><code>Node.js</code></span>
-            <small>Show the working directory and Node version as a JSON result. Start with this read-only script and adapt it.</small>
-            <span className="settings-starting-points__action">Edit this tool <ThemeActionCreateToolIcon size={12} aria-hidden="true" /></span>
+            <small>This read-only script reports the working directory and Node.js version as JSON.</small>
+            <span className="settings-starting-points__action"><ThemeActionCreateToolIcon size={13} aria-hidden="true" /> Create draft from example</span>
           </button>
           <p className="settings-starting-points__note">Opens a disabled, unsaved draft. Review the script and working directory before saving or running it.</p>
         </section>}

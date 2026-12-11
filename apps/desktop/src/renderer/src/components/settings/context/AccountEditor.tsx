@@ -77,6 +77,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
     }
   }
 
+  const refreshProfiles = <Button disabled={pending} onClick={() => { bind(undefined); setFailure(undefined); reload() }}>Refresh profiles</Button>
   if (!fixed && !page && !verified && !error) return <p role="status">Loading accounts…</p>
   const custom = !profile && (page?.custom || failure?.detail === tokenVariable(adapter))
   const editing = !profile && !verified && !custom && (updating || !file && !accountId)
@@ -97,7 +98,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
         <h3><HumanConnectorIcon adapterId={adapter.id} />Personal {adapter.name} account</h3>
         {verified ? <p role="status">Verified user <code>{verified.accountId}</code></p> :
           selection.expectedFileAccount ? <p>Check the token file for <code>{selection.expectedFileAccount}</code> again before choosing a conversation.</p> :
-          profile ? <p>Use a signed-in profile on this Host. You choose when to read messages. The CLI keeps your credentials.</p> :
+          profile ? <p>Choose a local profile to read messages on demand. Credentials stay with the CLI.</p> :
           accountId ? <p><code>{accountId}</code></p> : null}
       </div>
       {verified && <div className="context-actions">
@@ -107,7 +108,10 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
     </div>
     {failure && <p role="alert">{failure.message}</p>}
     {!verified && profile && <>
-      {fixed ? <p>Original profile <code>{fixed}</code></p> : error ? <p role="alert">{error}</p> :
+      {fixed ? <p>Original profile <code>{fixed}</code></p> : error ? <div className="context-line context-notice" role="alert">
+        <div><strong>Could not load local profiles</strong><p>{error}</p></div>
+        {refreshProfiles}
+      </div> :
         profiles.length ? <label>Local profile
           <NativeSelect disabled={pending} value={accountId ?? ''} onChange={e => { bind(e.target.value); setFailure(undefined) }}>
             {!accountId && <option value="">Choose a profile</option>}
@@ -121,23 +125,26 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
       <div className="context-actions">
         {(fixed || !!profiles.length) && checkButton}
         {fixed && failure && onChooseProfile && <Button onClick={onChooseProfile}>Choose another profile</Button>}
-        {!fixed && <Button disabled={pending} onClick={() => { bind(undefined); setFailure(undefined); reload() }}>Refresh profiles</Button>}
+        {!fixed && !error && refreshProfiles}
       </div>
     </>}
     {!verified && !profile && <>
-      {error && <div className="context-line context-notice" role="alert"><p>{error}</p><Button onClick={reload}>Refresh accounts</Button></div>}
+      {error && <div className="context-line context-notice" role="alert">
+        <div><strong>Could not load saved accounts</strong><p>{error}</p></div>
+        <Button onClick={reload}>Refresh accounts</Button>
+      </div>}
       {custom && <TokenSetup adapter={adapter} source={tokenVariable(adapter)} />}
       {!editing && <div className="context-actions">
         {checkButton}
         {!custom && <Button onClick={() => setUpdating(true)}>{accountId ? 'Update token' : 'Connect with a token'}</Button>}
       </div>}
       {editing && active && <>
-        <label>Personal user token
+        <label>{adapter.token}
           <TextInput ref={token} type="password" aria-label="Personal user token" autoComplete="off" spellCheck={false}
-            disabled={pending} placeholder={adapter.token} />
+            disabled={pending} placeholder="Paste your token" />
         </label>
         <div className="human-token-note">
-          <p>Only tokens verified by {adapter.name} are saved privately on this Host. No Mote gets access.</p>
+          <p>This Host saves your token privately only after {adapter.name} verifies it.</p>
           <SetupHelp title="How do I get a personal token?" text={adapter.tokenHelp} guide={adapter.tokenGuide} />
         </div>
         <div className="context-actions">

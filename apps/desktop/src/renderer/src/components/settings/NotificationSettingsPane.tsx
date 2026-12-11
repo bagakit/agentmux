@@ -68,7 +68,7 @@ export function NotificationSettingsPane({ notifications, onSave, a2a, onOpenA2A
     <div className="settings-pane-stack settings-notifications">
       <div className="notification-settings__workspace">
       <section className="settings-group" data-settings-field="notification-dwell">
-        <header><span>Desktop banner duration</span><small>{active.label}</small></header>
+        <header><span>Desktop banner duration</span></header>
         <div className="notification-dwell" style={{ '--notification-stops': NOTIFICATION_TIERS.length } as CSSProperties}>
           <input
             className="notification-dwell__slider"
@@ -90,7 +90,7 @@ export function NotificationSettingsPane({ notifications, onSave, a2a, onOpenA2A
                 className="notification-dwell__tick"
                 data-selected={tier.id === mode ? '' : undefined}
               >
-                <button type="button" tabIndex={-1} onClick={() => setMode(tier.id)}>{tier.label}</button>
+                <button type="button" tabIndex={-1} title={tier.label} onClick={() => setMode(tier.id)}>{tier.mode.kind === 'until-acknowledged' ? 'Keep' : tier.label}</button>
               </li>
             ))}
           </ol>
@@ -100,7 +100,7 @@ export function NotificationSettingsPane({ notifications, onSave, a2a, onOpenA2A
       <figure className="notification-preview" aria-label="Desktop banner preview" data-notification-mode={mode}>
         <figcaption><span>Example desktop banner</span><span>{modeDraft.dirty || soundDraft.dirty ? 'Unsaved preview' : 'Saved settings'}</span></figcaption>
         {mode === 'off' ? <p className="notification-preview__sample">{offBannerSummary(a2a, sound)}</p> : <div className="notification-preview__sample">
-        <div className="notification-preview__chrome"><b>AgentMux</b><span>{active.label}</span></div>
+        <div className="notification-preview__chrome"><b>AgentMux</b><span>{active.mode.kind === 'dwell' ? `~${active.mode.dwellMs / 1000}s` : active.label} · {sound ? 'Sound on' : 'Silent'}</span></div>
         <div className="notification-preview__title">
           <span className="status status--waiting" aria-hidden="true"><span className="status__dot" /></span>
           Review Agent — Needs you

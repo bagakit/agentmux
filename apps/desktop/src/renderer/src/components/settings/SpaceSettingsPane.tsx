@@ -31,14 +31,9 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
   }
   return <div className="settings-pane-stack settings-space">
     <SpaceIntroduction />
-    <div className="settings-workflows__destinations">
-        <button type="button" data-settings-field="project-hosts" onClick={() => onNavigate('network-node', 'mesh-devices')}>
-          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Find projects by Host</strong><small>In Node → Connections, select a Host and open Projects to see its folders and worktrees.</small></span>
-        </button>
-    </div>
     <section className="settings-group" data-settings-field="project-rail">
-      <header><span>Project sidebar</span><small>Saved: {projectRailDensityLabel(saved)}</small></header>
-      <fieldset className="settings-workflows__density"><legend>Project rail density</legend>
+      <header><span>Project sidebar density</span><small>Saved: {projectRailDensityLabel(saved)}</small></header>
+      <fieldset className="settings-workflows__density" aria-label="Project sidebar density">
         {PROJECT_RAIL_DENSITY_IDS.map(value => <label key={value} data-selected={draft.value.projectRailDensity === value}>
           <span className="settings-workflows__rail-preview" data-density={value} aria-hidden="true">
             {['Workspace', 'Research', 'Tools'].map(name => <span key={name}><ThemeObjectFolderOpenIcon size={11} /><span>{name}</span></span>)}
@@ -46,13 +41,13 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
           <span className="settings-workflows__choice"><input type="radio" name="space-rail-density" value={value} checked={draft.value.projectRailDensity === value} onChange={() => draft.setField('projectRailDensity', value)} />{projectRailDensityLabel(value)}</span>
         </label>)}
       </fieldset>
-      <p className="settings-workflows__note">Density changes row spacing. Projects, Topics and layouts stay in place.</p>
+      <p className="settings-workflows__note">Only row spacing changes. Projects, Topics and layouts stay in place.</p>
     </section>
     <section className="settings-group" data-settings-field="git-history-time">
       <header><span>Git History</span><small>Saved: {showHistoryTime !== false ? 'Time shown' : 'Time hidden'}</small></header>
       <label className="browser-automation-toggle">
         <Switch aria-label="Show commit time" checked={draft.value.gitHistoryShowTime} onChange={event => draft.setField('gitHistoryShowTime', event.target.checked)} />
-        <span><strong>Show commit time</strong><small>Show recorded author time beside each commit in the history tree.</small></span>
+        <span><strong>Show commit time</strong><small>Display the author’s timestamp in the history tree.</small></span>
       </label>
       <div className="settings-space__commit" aria-label="Git History display preview">
         <span>Example history</span>
@@ -73,6 +68,9 @@ export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<
     <section className="settings-group">
       <header><span>Related destinations</span></header>
       <div className="settings-workflows__destinations">
+        <button type="button" data-settings-field="project-hosts" onClick={() => onNavigate('network-node', 'mesh-devices')}>
+          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Find projects by Host</strong><small>In Node → Connections, select a Host and open Projects to see its folders and worktrees.</small></span>
+        </button>
         <TopicDirectoryAction config={config} onClose={onClose} destination />
         <button type="button" data-workflows-manage="projects" onClick={() => onNavigate('hosts')}>
           <MeshIcon size={17} aria-hidden="true" /><span><strong>View Mesh</strong><small>Inspect network paths and devices.</small></span>

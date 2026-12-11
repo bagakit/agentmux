@@ -43,7 +43,12 @@
 .mote-thread-settings__destination button { flex: none; }
 @container mote-thread-settings (max-width: 560px) {
   .mote-thread-settings__kinds { grid-template-columns: minmax(0, 1fr); }
-  .mote-thread-settings__kind { padding: var(--sp-5); }
+  .mote-thread-settings__kind { padding: var(--sp-5); gap: var(--sp-3); }
   .mote-thread-settings__kind > button { justify-self: start; }
-  .mote-thread-settings__destination { align-items: start; flex-direction: column; gap: var(--sp-4); }
+  .mote-thread-settings__destination { flex-wrap: wrap; gap: var(--sp-3); }
+}
+@container mote-thread-settings (380px <= width <= 560px) {
+  .mote-thread-settings__kind { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; align-items: center; }
+  .mote-thread-settings__kind > button { grid-area: 1 / 2; }
+  .mote-thread-settings__details { grid-column: 1 / -1; }
 }

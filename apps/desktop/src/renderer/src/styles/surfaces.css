@@ -31,6 +31,7 @@
 .settings-sidebar { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding-top: 34px; border-right: 1px solid var(--line-soft); background: var(--surface-1); }
 .settings-sidebar > header { display: flex; align-items: center; padding: var(--sp-4) var(--sp-4) var(--sp-5); }
 .settings-sidebar__identity { display: flex; align-items: center; gap: var(--sp-3); min-height: 28px; padding-inline: var(--sp-3); }
+.settings-sidebar__identity .brand-icon { border-radius: 23%; }
 .settings-sidebar__identity strong { font-size: var(--fs-title); font-weight: 600; letter-spacing: -.015em; }
 .settings-nav-section { margin-top: var(--sp-2); }
 .settings-nav-group { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 28px; padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font-size: var(--fs-meta); font-weight: 600; line-height: 1.5; text-align: left; cursor: pointer; }
@@ -71,11 +72,17 @@
   padding: var(--sp-5) var(--settings-inset); background: var(--surface-0);
 }
 .settings-content__title { grid-area: title; align-self: center; min-width: 0; overflow-wrap: anywhere; }
-.settings-content__breadcrumb { grid-area: context; margin-block-end: var(--sp-1); color: var(--text-3); font-size: var(--fs-meta); }
+.settings-content__breadcrumb {
+  grid-area: context; display: flex; align-items: center; gap: var(--sp-3);
+  margin-block-end: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); font-weight: 500;
+}
+.settings-content__breadcrumb::before {
+  content: ""; inline-size: 16px; block-size: 2px; background: var(--green); border-radius: 1px;
+}
 .settings-content__back { grid-area: context; justify-self: start; margin-block-end: var(--sp-2); }
-.settings-content__header h2 { margin: 0; font-size: var(--fs-display); font-weight: 650; letter-spacing: -.025em; line-height: 1.3; }
+.settings-content__header h2 { margin: 0; font-size: var(--fs-display); font-weight: 650; letter-spacing: -.02em; line-height: 1.3; }
 .settings-content__header p { margin: 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; }
-.settings-content__description { grid-area: description; padding-top: var(--sp-1); max-inline-size: var(--settings-content-width); overflow-wrap: anywhere; }
+.settings-content__description { grid-area: description; text-wrap: pretty; padding-top: var(--sp-2); max-inline-size: var(--settings-content-width); overflow-wrap: anywhere; }
 .settings-content__actions { grid-area: actions; display: flex; align-items: center; gap: var(--sp-3); }
 .settings-content__hint { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .settings-content__hint kbd { min-width: 24px; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); color: var(--text-2); font: var(--fs-micro)/1 var(--font-mono); text-align: center; }
@@ -112,7 +119,7 @@
 .settings-pane-toolbar > div span { color: var(--text-3); font-size: var(--fs-meta); }
 .settings-compact-field { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-2); font-size: var(--fs-body); }
 .settings-compact-field select { min-inline-size: min(120px, 100%); }
-.settings-group > header { min-height: 36px; display: flex; align-items: center; justify-content: space-between; padding: var(--sp-4) 0; color: var(--text); font-size: var(--fs-body); font-weight: 600; }
+.settings-group > header { min-height: 36px; display: flex; align-items: center; gap: var(--sp-3); justify-content: space-between; padding: var(--sp-4) 0; color: var(--text); font-size: var(--fs-prose); font-weight: 600; }
 .settings-group > header small { color: var(--text-3); font-size: var(--fs-meta); font-weight: 400; }
 .settings-disclosure-icon { color: var(--text-3); transition: transform var(--dur-fast); }
 .settings-inline-error { margin: 0; color: var(--red-text); font-size: var(--fs-body); }
@@ -157,9 +164,9 @@
 .browser-automation-toggle > span,
 .notification-sound-toggle > span { display: grid; gap:var(--sp-2); }
 .browser-automation-toggle strong,
-.notification-sound-toggle strong { color: var(--text); font-size: var(--fs-meta); font-weight: 600; }
+.notification-sound-toggle strong { color: var(--text); font-size: var(--fs-body); font-weight: 550; }
 .browser-automation-toggle small,
-.notification-sound-toggle small { color: var(--text-3); font-size: var(--fs-micro); line-height: 1.5; }
+.notification-sound-toggle small { color: var(--text-2); font-size: var(--fs-meta); line-height: 1.55; text-wrap: pretty; }
 /* 一个失效的开关必须看起来失效——通知整体关掉时，声音这一格没有可应用的对象。 */
 .notification-sound-toggle:has(input:disabled) { cursor: default; opacity: .55; }
 .browser-automation-toggle code { padding:0 var(--sp-1); border-radius: var(--radius-sm); color: var(--text-2); background: var(--surface-3); font: var(--fs-micro)/1.4 "SFMono-Regular", monospace; }
@@ -226,20 +233,21 @@
   .settings-sidebar { flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); align-items: center; gap: var(--sp-3); padding: 34px var(--sp-4) var(--sp-4); border-right: 0; border-bottom: 1px solid var(--line-soft); }
   .settings-sidebar > header { grid-column: 1 / -1; padding: 0; }
   .settings-sidebar nav { display: none; }
-  .settings-section-picker { display: flex; width: 100%; min-width: 0; min-block-size: 46px; white-space: normal; text-align: left; }
+  .settings-section-picker { display: flex; font-size: var(--fs-prose); font-weight: 550; overflow-wrap: anywhere; width: 100%; min-width: 0; min-block-size: 46px; white-space: normal; text-align: left; }
   .settings-content { --settings-gutter: var(--sp-4); min-height: 0; flex: 1 1 auto; padding-top: 0; }
   .settings-content__header h2 { font-size: var(--fs-title); letter-spacing: -.015em; }
   .settings-content__header { padding-block: var(--sp-4); }
   /* The picker already names this editor. Keep the heading in the accessibility tree. */
-  .settings-content__header[data-picker-title] { grid-template: "description actions" / minmax(0, 1fr) auto; align-items: center; }
+  .settings-content__header[data-picker-title] { grid-template: "description" / minmax(0, 1fr); }
   .settings-content__header[data-picker-title] h2 {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
   .settings-content__header[data-picker-title]:not(:has(.settings-content__description)) { padding-block: 0; }
-  .settings-content__header[data-picker-title]:not(:has(.settings-content__description)) .settings-content__actions {
+  /* Close belongs to Settings, outside the editable page and its description. */
+  .settings-content__actions {
     position: absolute; inset-block-start: 34px; inset-inline-end: var(--sp-4);
   }
-  .settings-content__breadcrumb:not([data-connector-identity]) { display: none; }
+  .settings-content__breadcrumb { display: none; }
   .settings-detection-tools { margin-left: auto; }
   .settings-content__hint { display: none; }
   .settings-content__scroll { padding-block-start: var(--sp-3); }

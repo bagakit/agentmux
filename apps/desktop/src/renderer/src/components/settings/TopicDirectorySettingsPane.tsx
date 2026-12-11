@@ -36,7 +36,7 @@ export function TopicDirectorySettingsPane({ config, onClose }: Pick<SettingsPan
     <section className="settings-concept-intro" aria-label="Topic">
       <div className="settings-concept-intro__copy">
         <h3 className="settings-concept-intro__title">Organize discussions by Topic.</h3>
-        <p className="settings-concept-intro__description">Group Topics by category, then save discoveries alongside the discussion. You can start without choosing a Project.</p>
+        <p className="settings-concept-intro__description">Group Topics by category and save discoveries alongside each discussion, with or without a Project.</p>
       </div>
       <div className="settings-concept-intro__art" aria-hidden="true"><img src={topicArt} alt="" loading="lazy" decoding="async" draggable={false} /></div>
     </section>

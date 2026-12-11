@@ -1,6 +1,5 @@
 import { ComposerTextarea, NativeSelect, TextInput } from '@agentmux/client-ui/input'
 import { useId, useState } from 'react'
-import { AutomationFlow } from './AutomationFlow'
 import { automationCalendarTimezone, DEFAULT_AUTOMATION_PREFERENCES, resolveAutomationPreferences, validateAutomationPreferences, type AutomationDefaults, type AutomationPreferences } from '../../../../../shared/automation-preferences'
 import { SettingsSaveBar, useSettingsSave } from '../SettingsSaveBar'
 import { useSettingDraftRecord } from '../use-setting-draft'
@@ -71,10 +70,10 @@ export function ScheduleDefaultsPane({ config }: SettingsPaneProps) {
   const saved = resolveAutomationPreferences(config.automation)
   const { draft, id, parsed, saveBar } = useTaskDefaults({ calendarTimezone: saved.calendarTimezone }, value => value, 'Save timezone')
   return <div className="settings-pane-stack continuity-settings automation-defaults">
-    <section className="settings-group"><header><span>Default timezone for new schedules</span><small>Saved: {saved.calendarTimezone || 'System timezone'}</small></header>
-      <div className="continuity-setting-row" data-settings-field="calendarTimezone"><label htmlFor={`${id}-timezone`}><strong>Default arrangement timezone</strong><small id={`${id}-timezone-hint`}>Blank uses the system timezone when a new form opens. Or enter an IANA name, such as Asia/Shanghai.</small></label>
+    <section className="settings-group"><header><span>Schedule defaults</span><small>Saved: {saved.calendarTimezone || 'System timezone'}</small></header>
+      <div className="continuity-setting-row" data-settings-field="calendarTimezone"><label htmlFor={`${id}-timezone`}><strong>Timezone</strong><small id={`${id}-timezone-hint`}>Leave blank for the system timezone or enter an IANA name such as Asia/Shanghai.</small></label>
         <TextInput id={`${id}-timezone`} aria-label="Default arrangement timezone" aria-describedby={`${id}-timezone-hint`} placeholder="System timezone" value={draft.value.calendarTimezone} onChange={event => draft.setField('calendarTimezone', event.target.value)} /></div>
-      {parsed && <p className="continuity-hint" aria-live="polite">New form preview · <strong>{automationCalendarTimezone(resolveAutomationPreferences(parsed))}</strong></p>}
+      {parsed && <p className="continuity-hint" aria-live="polite">New schedule preview · <strong>{automationCalendarTimezone(resolveAutomationPreferences(parsed))}</strong></p>}
     </section>
     <p className="automation-save-scope">Existing schedules and open drafts keep their timezone.</p>
     {saveBar}
@@ -91,13 +90,9 @@ export function ProgressDefaultsPane({ config }: SettingsPaneProps) {
     progressIntervalMs: String(saved.progressIntervalMs / units.progressIntervalMs), progressPrompt: saved.progressPrompt
   }, value => ({ progressIntervalMs: duration('progressIntervalMs', value.progressIntervalMs), progressPrompt: value.progressPrompt }), 'Save progress defaults')
   return <div className="settings-pane-stack continuity-settings automation-defaults">
-    <section className="settings-group"><header><span>New progress tasks</span><small>Saved: {saved.progressIntervalMs / 60_000} minutes</small></header>
-      {number('progressIntervalMs', 'Default progress interval', 'minutes', 'Built-in default: 30 minutes. At least one minute.')}
-      {parsed && <AutomationFlow label="New progress task preview" steps={[
-        ['New task', 'Review the defaults'],
-        ['Repeat interval', readableSettingsDuration(parsed.progressIntervalMs)],
-        ['Instruction', parsed.progressPrompt.trim() ? 'Custom prompt' : 'Starts blank']
-      ]} />}
+    <section className="settings-group"><header><span>New progress tasks</span><small>Saved: {readableSettingsDuration(saved.progressIntervalMs)}</small></header>
+      {number('progressIntervalMs', 'Default progress interval', Number(draft.value.progressIntervalMs) === 1 ? 'minute' : 'minutes',
+        saved.progressIntervalMs === DEFAULT_AUTOMATION_PREFERENCES.progressIntervalMs ? 'Built-in default · Minimum 1 minute' : 'Built-in default 30 minutes · Minimum 1 minute')}
       <details className="continuity-disclosure automation-prompt-disclosure" data-settings-field="progressPrompt">
         <summary><span>Default progress prompt<small>{draft.value.progressPrompt.trim() ? 'Custom instruction for new progress tasks' : 'Optional · starts blank'}</small></span></summary>
         <div className="automation-defaults-prompt">
@@ -105,6 +100,9 @@ export function ProgressDefaultsPane({ config }: SettingsPaneProps) {
           <ComposerTextarea variant="compact" syntax="markdown" id={`${id}-prompt`} aria-label="Default progress prompt" aria-describedby={`${id}-prompt-hint`} value={draft.value.progressPrompt} onValueChange={value => draft.setField('progressPrompt', value)} />
         </div>
       </details>
+      {parsed && draft.dirty && <p className="automation-task-preview" role="status" aria-label="New progress task preview">
+        Draft · Every {readableSettingsDuration(parsed.progressIntervalMs)} · {parsed.progressPrompt.trim() ? 'Custom prompt' : 'No prompt'}
+      </p>}
     </section>
     <p className="automation-save-scope">Saves progress defaults for new tasks. Existing tasks and open drafts keep their settings. Saving sends no message.</p>
     {saveBar}
@@ -141,22 +139,24 @@ export function CheckInDefaultsPane({ config }: SettingsPaneProps) {
   return <div className="settings-pane-stack continuity-settings automation-defaults">
     <section className="settings-group" data-automation-quiet-defaults>
       <header><span>Quiet hours</span><small>Saved: {saved.checkInQuietStart}–{saved.checkInQuietEnd}</small></header>
-      <p className="continuity-hint">Used only when you enable quiet follow-up on a new arrangement. Quiet hours use that arrangement’s timezone.</p>
-      {(['checkInQuietStart', 'checkInQuietEnd'] as const).map(key => <div className="continuity-setting-row" data-settings-field={key} key={key}><label htmlFor={`${id}-${key}`}><strong>{key === 'checkInQuietStart' ? 'Quiet period starts' : 'Quiet period ends'}</strong><small id={`${id}-${key}-hint`}>Built-in default: {DEFAULT_AUTOMATION_PREFERENCES[key]}.</small></label>
+      <p className="continuity-hint">When enabled, follow-ups use the new schedule’s timezone.</p>
+      <div className="automation-quiet-times">
+        {(['checkInQuietStart', 'checkInQuietEnd'] as const).map(key => <div className="continuity-setting-row" data-settings-field={key} key={key}><label htmlFor={`${id}-${key}`}><strong>{key === 'checkInQuietStart' ? 'Quiet period starts' : 'Quiet period ends'}</strong><small id={`${id}-${key}-hint`}>Built-in default: {DEFAULT_AUTOMATION_PREFERENCES[key]}.</small></label>
         <TextInput id={`${id}-${key}`} aria-label={key === 'checkInQuietStart' ? 'Quiet period starts' : 'Quiet period ends'} type="time" aria-describedby={`${id}-${key}-hint`} value={draft.value[key]} onChange={event => draft.setField(key, event.target.value)} /></div>)}
+      </div>
       {parsed && <QuietClock start={parsed.checkInQuietStart} end={parsed.checkInQuietEnd} />}
     </section>
     <section className="settings-group">
       <header><span>Follow-up limits</span><small>Saved: {saved.checkInDailyBudget} per day</small></header>
-      {number('checkInSilenceMs', 'Minimum silence before follow-up', 'hours', 'Built-in default: 18 hours. Choose a duration from 5 minutes to 30 days.')}
-      {number('checkInMinIntervalMs', 'Minimum follow-up interval', 'hours', 'Built-in default: 20 hours. Choose a duration from 5 minutes to 30 days.')}
-      {number('checkInDailyBudget', 'Daily follow-up budget', Number(draft.value.checkInDailyBudget) === 1 ? 'attempt' : 'attempts', 'Built-in default: 1 attempt per local day. Choose 1 to 3.')}
+      {number('checkInSilenceMs', 'Minimum silence before follow-up', 'hours', 'Default 18 hours · 5 minutes to 30 days')}
+      {number('checkInMinIntervalMs', 'Minimum follow-up interval', 'hours', 'Default 20 hours · 5 minutes to 30 days')}
+      {number('checkInDailyBudget', 'Daily follow-up budget', Number(draft.value.checkInDailyBudget) === 1 ? 'attempt' : 'attempts', 'Default 1 · 1 to 3 per local day')}
       {parsed && <aside className="automation-policy-example" aria-label="Quiet follow-up example">
         <header><strong>When a follow-up can happen</strong><small>Draft example</small></header>
         <p>All conditions must hold at the scheduled check.</p>
         <dl>
           <div><dt>Silence</dt><dd>At least <strong>{readableSettingsDuration(parsed.checkInSilenceMs)}</strong> since your confirmed message.</dd></div>
-          <div><dt>Quiet hours</dt><dd>No question from <strong>{parsed.checkInQuietStart} to {parsed.checkInQuietEnd}</strong>, in the arrangement’s timezone.</dd></div>
+          <div><dt>Quiet hours</dt><dd>No question from <strong>{parsed.checkInQuietStart} to {parsed.checkInQuietEnd}</strong>, in the schedule’s timezone.</dd></div>
           <div><dt>Attempts</dt><dd>At least <strong>{readableSettingsDuration(parsed.checkInMinIntervalMs)}</strong> apart · at most <strong>{parsed.checkInDailyBudget} {parsed.checkInDailyBudget === 1 ? 'attempt' : 'attempts'} per local day</strong>.</dd></div>
         </dl>
         <p className="continuity-hint">Another question also needs a confirmed reply from you. This example schedules and sends nothing.</p>

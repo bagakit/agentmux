@@ -4,9 +4,9 @@
 .settings-profile__portrait { position: relative; width: 96px; height: 96px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 24px; color: var(--green); background: radial-gradient(ellipse at 35% 20%, color-mix(in srgb, var(--green) 16%, var(--surface-1)), var(--surface-2) 80%); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 22%, transparent), 0 6px 18px color-mix(in srgb, var(--background) 25%, transparent); }
 .settings-profile__portrait:has(.settings-profile__portrait-label) > svg { transform: translateY(-7px); }
 .settings-profile__portrait-label { position: absolute; inset-inline: 0; bottom: 10px; text-align: center; font-size: var(--fs-micro); font-weight: 550; line-height: 1; }
-.settings-profile__navigator { width: 26%; height: 144px; object-fit: contain; }
+.settings-profile__navigator { width: min(21%, 132px); height: 124px; object-fit: contain; }
 .settings-profile h3 { margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 600; }
-.settings-profile__identity h3 { font-size: var(--fs-title); margin-bottom: var(--sp-2); }
+.settings-profile__identity h3 { font-size: var(--fs-title); }
 .settings-profile__portrait img { width: 100%; height: 100%; object-fit: cover; }
 .settings-profile__identity-text { display: grid; min-width: 0; gap: 8px; flex: 1; }
 .settings-profile__identity-hint { margin: 0; font-size: var(--fs-body); color: var(--text-3); line-height: 1.5; }

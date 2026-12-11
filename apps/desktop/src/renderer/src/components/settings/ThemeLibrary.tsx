@@ -102,8 +102,8 @@ export function ThemeLibrary({ selected, appearance, active, editing, onCustomiz
   return <div className="theme-library">
     <div className="theme-library-actions">
       <Button type="button" onClick={() => { if (!selected) { setFeedback('Selected theme is unavailable. Choose an available theme to customize; its original saved data is retained.'); return }; if (imported) { setFeedback('Finish or cancel the import review before opening the editor. Your import is retained.'); return }; uploadEpoch.current++; onCustomize() }}><SemanticIcon name="action.edit" size={13} />{editing ? 'Show open editor' : 'Customize selected theme'}</Button>
-      <Button type="button" disabled={save.saving} onClick={() => { if (editing) { setFeedback('Close the theme editor before importing. Your draft is retained.'); return }; input.current?.click() }}><SemanticIcon name="action.upload" size={13} />Import theme file</Button>
-      <Button type="button" onClick={() => void download()}><SemanticIcon name="action.download" size={13} />Export selected theme</Button>
+      <Button type="button" disabled={save.saving} onClick={() => { if (editing) { setFeedback('Close the theme editor before importing. Your draft is retained.'); return }; input.current?.click() }}><SemanticIcon name="action.upload" size={13} />Import<span className="sr-only"> theme file</span></Button>
+      <Button type="button" onClick={() => void download()}><SemanticIcon name="action.download" size={13} />Export<span className="sr-only"> selected theme</span></Button>
       {selected && !selected.readonly ? <Button type="button" disabled={save.saving} onClick={() => setRemove({ id: selected.id, raw: appearance.customThemes?.[selected.id] })}>Remove custom theme</Button> : null}
       <input ref={input} type="file" accept="application/json,.json" aria-label="Upload theme file" hidden disabled={save.saving} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void upload(file) }} />
     </div>

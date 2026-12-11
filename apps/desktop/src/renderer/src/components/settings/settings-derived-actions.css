@@ -9,7 +9,8 @@
 .derived-actions__item[aria-pressed='true'] .derived-actions__glyph { color: var(--green); background: color-mix(in srgb, var(--green) 12%, var(--surface-1)); }
 .derived-actions__item[data-hidden] .prompt-library__name strong { color: var(--text-3); }
 .derived-actions__item[data-hidden] .derived-actions__glyph { opacity: .55; }
-.derived-actions__detail { padding-left: calc(20px + var(--sp-3)); }
+.derived-actions .derived-actions__detail { padding-left: calc(20px + var(--sp-3)); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
+.derived-actions .derived-actions__detail > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
 .derived-actions__badge { flex: none; padding: 0 var(--sp-2); border-radius: var(--radius-sm); background: var(--wash-1); color: var(--text-3); font-size: var(--fs-micro); line-height: 18px; }
 .derived-actions__badge[data-status='unsaved'] { color: var(--amber-text); }
 .derived-actions__badge[data-status='invalid'] { color: var(--red-text); }

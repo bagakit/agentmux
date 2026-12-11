@@ -12,7 +12,7 @@ const lark = {
   chatHelp: 'Use the chat_id returned by Lark for this conversation. For a group, look it up in the list of chats you belong to.'
 }
 export const larkApi = {
-  ...lark, id: 'feishu', page: 'human-lark', name: 'Lark OpenAPI', mode: 'API', description: 'Feishu user token',
+  ...lark, id: 'feishu', page: 'human-lark', name: 'Lark OpenAPI', mode: 'API', description: 'Feishu account · user token',
   chatHelp: 'Browse lists groups. For direct messages, enter the exact oc_ chat ID or choose Lark CLI to browse group and direct conversations.',
   keywords: 'feishu lark account credentials 飞书个人账号 飞书账号 令牌',
   tokenGuide: 'https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token',
@@ -30,7 +30,7 @@ export const slack = {
   conversationGuide: 'https://docs.slack.dev/reference/methods/conversations.list/',
   tokenHelp: 'Use a user token issued for your own account and workspace by a Slack app. A bot token cannot verify you.',
   chatHelp: 'Use the conversation ID from Slack’s channel details or conversations.list. Channel names and user IDs won’t work.',
-  artwork: slackArtwork, id: 'slack', name: 'Slack OpenAPI', mode: 'API', description: 'Slack user token', hint: 'C… / G… / D…', channel: /^[CGD][A-Z0-9]+$/u, token: 'Slack user token (xoxp-…)'
+  artwork: slackArtwork, id: 'slack', name: 'Slack OpenAPI', mode: 'API', description: 'Workspace account · user token', hint: 'C… / G… / D…', channel: /^[CGD][A-Z0-9]+$/u, token: 'Slack user token (xoxp-…)'
 } as const
 export const humanAdapters = [larkCli, larkApi, slack]
 export const humanAdapter = (id: string) => humanAdapters.find(item => item.id === id)

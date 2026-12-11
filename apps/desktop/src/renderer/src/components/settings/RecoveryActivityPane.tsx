@@ -133,9 +133,12 @@ export function RecoveryActivityPane({ hosts, active, onOpen }: {
       </NativeSelect></label>
       <button type="button" className="recovery-secondary" disabled={reading || !hostId} onClick={() => setRefresh(value => value + 1)}>Refresh</button>
     </div>
-    {report?.error ? <p className="recovery-coverage" role="status">{snapshot
+    {report?.error ? <div className="recovery-activity__issue" role="status">
+      <strong>{snapshot
       ? `The latest read is unavailable. Showing the observation from ${clockTime(snapshot.observedAt)}.`
-      : 'The original Host could not report recovery activity.'} {report.error}</p> : null}
+      : 'The original Host could not report recovery activity.'}</strong>
+      <span>{report.error}</span>
+    </div> : null}
     {!snapshot || !checking || !starts ? !report?.error ? <p className="recovery-coverage" role="status">{hostId ? 'Reading recovery activity from the original Host…' : 'No recovery Host is configured.'}</p> : null : <>
       <div className="recovery-activity-summary">
         <div className="recovery-summary-copy">

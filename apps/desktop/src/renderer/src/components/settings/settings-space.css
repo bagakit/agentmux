@@ -2,6 +2,10 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 65%, var(--line));
   background: color-mix(in srgb, var(--green) 9%, var(--surface-1));
 }
+.settings-space .settings-workflows__density { margin-top: var(--sp-2); }
+.settings-space .settings-workflows__density label[data-selected='false']:hover { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.settings-space .settings-workflows__density label:has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.settings-space .settings-workflows__choice, .settings-space .settings-workflows__note { color: var(--text-2); }
 .settings-space__commit > div { position: relative; padding-inline-start: var(--sp-6); }
 .settings-space__commit > div::before {
   content: '';

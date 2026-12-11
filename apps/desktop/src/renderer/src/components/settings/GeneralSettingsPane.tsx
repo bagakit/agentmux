@@ -57,9 +57,9 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
           {attributes => <Switch {...attributes} name="copyPathsAsAbsolute" checked={draft.value.copyPathsAsAbsolute} onChange={(event) => draft.setField('copyPathsAsAbsolute', event.target.checked)} />}
         </FormRow>
         <figure className="general-settings__path-preview" aria-label="Project path draft preview" data-path-format={draft.value.copyPathsAsAbsolute ? 'absolute' : 'abbreviated'}>
-          <figcaption>{draft.value.copyPathsAsAbsolute ? 'Full path' : 'Abbreviated path'}<small>Example</small></figcaption>
+          <figcaption>{draft.dirty ? 'Unsaved preview' : 'Path preview'}</figcaption>
           <div className="general-settings__path-object"><SemanticIcon name="object.folder" size={20} aria-hidden="true" /><code>{formatPathForDisplay('/Users/example/project', { home: '/Users/example', ...draft.value })}</code></div>
-          <small>Shown in paths, tooltips and Copy Path.</small>
+          <small>Applies to tooltips and Copy Path.</small>
         </figure></div>
         <p className="general-settings__scope">Remote paths and paths belonging to another user stay complete.</p>
       </section>

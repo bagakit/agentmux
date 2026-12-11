@@ -55,7 +55,6 @@ export function ConnectionHostingSettings(props: { active: boolean; platform: { 
   const unresolved = request ?? (failedHost || requestedHost || 'local')
   const key = JSON.stringify([channel, target]), connections = useMemo(() => connectionSettingsPort(target ?? null), [key])
   return <div className="settings-pane-stack channel-settings">
-    <ChannelHeaderControl key={props.platform.adapterId} platform={props.platform} />
     <div className="channel-environment">
     <section className="channel-hosting" data-connection-hosting>
       <label className="channel-hosting__selection"><span><HostIcon size={15} />Bot hosting</span>
@@ -79,14 +78,15 @@ export function ConnectionHostingSettings(props: { active: boolean; platform: { 
     </section>
     {target !== undefined ? <div className="channel-environment__policy">
       <ConnectorServiceControl active={props.active} hostingTarget={target} platform={props.platform} />
-      <p className="settings-group-note">{globalSummary === 'sync off' ? 'Host sync is off. Automatic messages are paused for every platform.' :
-        globalSummary === 'sync unconfirmed' ? 'Host sync is unconfirmed. The platform switch shows its own preference.' :
-          'Host sync is on. Automatic messages also require the platform and bot to be enabled.'}</p>
+      <p className="settings-group-note">{globalSummary === 'sync off' ? 'Host sync is off. All platforms pause automatic messages, even when enabled.' :
+        globalSummary === 'sync unconfirmed' ? 'Host sync is unconfirmed. The switch only shows the platform preference.' :
+          'Host sync is on. Enable both the platform and bot for automatic messages.'}</p>
       <details className="channel-environment__global"><summary>All channels on this Host · {globalSummary}</summary>
         <ConnectorServiceControl active={props.active} hostingTarget={target} />
       </details>
     </div> : null}
     </div>
     {target !== undefined ? <ExternalConnectionsSettings key={key} {...props} connections={connections} hostingTarget={target} onOpenOriginalHost={original => { setRequest(null); setFailedHost(''); selectManualConnectionOwner(channel, original); setTarget(original); setIssue('') }} /> : null}
+    <ChannelHeaderControl key={props.platform.adapterId} platform={props.platform} />
   </div>
 }

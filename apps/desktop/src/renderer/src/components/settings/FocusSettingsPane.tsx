@@ -57,7 +57,7 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
   }
   return <div ref={preview.rootRef} className="settings-pane-stack focus-settings" data-active={active} onFocusCapture={preview.remember} onInputCapture={preview.remember} onChangeCapture={preview.remember} onClickCapture={preview.remember}>
     <FocusIntroduction />
-    <div className="focus-settings__intro"><p>Preview your choices before saving.</p><Button type="button" onClick={reset}>Restore defaults</Button></div>
+    <div className="focus-settings__intro"><p>Preview changes before saving.</p><Button type="button" onClick={reset}>Restore defaults</Button></div>
     <div className="focus-settings__workspace">
       <div className="focus-settings__controls">
         <section className="settings-group" data-settings-preview-group="project-scanning"><header><span>Project scanning</span></header>
@@ -66,9 +66,9 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
             { value: 'cards', label: 'Cards', hint: 'Tasks and updates' },
             { value: 'map', label: 'Map', hint: 'Collaboration and connections' }
           ]} onChange={value => change('defaultView', value, value === 'cards' ? 'board' : value)} />
-          <p className="focus-settings-description">Used when you first enter Focus after startup. An open Focus workspace resumes its previous view.</p>
+          <p className="focus-settings-description">Applies on first entry after startup. Restored workspaces keep their last view.</p>
           <Choices id="recent-activity" legend="Recent activity window" value={draft.value.recentActivityHours} options={FOCUS_RECENT_ACTIVITY_HOURS.map(value => ({ value, label: value === 168 ? '1 week' : `${value}h` }))} onChange={value => change('recentActivityHours', value, 'board')} />
-          <p className="focus-settings-description">This window defines recent activity for priority sorting. By default, unpinned groups follow the latest activity and hold their position while you interact with them.</p>
+          <p className="focus-settings-description">Sets the time range for priority sorting. By default, unpinned groups follow recent activity and stay put while you interact.</p>
           <Choices id="default-agent-pin-mode" legend="Default Agent pin placement" value={draft.value.defaultAgentPinMode}
             options={FOCUS_AGENT_PIN_MODES.map(value => ({ value, label: <><FocusAgentPinMark mode={value} />{focusAgentPinLabels[value]}</> }))}
             onChange={value => change('defaultAgentPinMode', value, scanning)} />

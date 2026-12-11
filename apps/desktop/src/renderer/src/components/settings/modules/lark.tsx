@@ -7,7 +7,7 @@ function ChannelIcon({ size = 14 }: { size?: number | undefined }) { return <img
 const platform = CHANNEL_PRESENTATIONS.lark
 export const larkSettingsModule = {
   id: 'lark', archetype: 'console', group: 'connectors', connectorIdentity: 'agent', title: 'Lark',
-  description: 'Connect a Feishu or Lark bot to chat with your Agents.',
+  description: 'Create a bot or link a Feishu or Lark app.',
   channel: { adapterId: platform.adapterId, domains: [{ domain: 'open.feishu.cn', title: 'Feishu' }, { domain: 'open.larksuite.com', title: 'Lark' }], icon: ChannelIcon },
   icon: ChannelIcon, keywords: 'channel agent conversation feishu lark chat connector application bot scan qr lark bot feishu bot 对话 飞书机器人 飞书 群聊 连接器 扫码 机器人',
   searchTargets: [

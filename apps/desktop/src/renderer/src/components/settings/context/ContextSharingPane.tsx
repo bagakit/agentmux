@@ -68,6 +68,7 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
     if (source === chat && after === cursor) reload()
   }
 
+  const refresh = <Button disabled={action.saving} onClick={() => show(source, after)}>Refresh</Button>
   return <div className="settings-pane-stack context-settings">
     <section>
       <div className="context-line">
@@ -76,13 +77,13 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
           {source && <Button onClick={() => show()}>All conversations</Button>}
           <Button onClick={() => onNavigate('context-sources')}>Sources</Button>
           <Button onClick={() => onNavigate('context-access')}>Grant access</Button>
-          <Button disabled={action.saving} onClick={() => show(source, after)}>Refresh</Button>
+          {!error && refresh}
         </div>
       </div>
       {page && !error && <p>This snapshot shows saved settings and activity at last refresh. Live connection status is unknown.</p>}
       {directory.error && <p role="alert">Could not verify Mote homes. Check Mote availability in the directory.</p>}
       {action.error && <p role="alert">Revocation unconfirmed. Refresh to check access.</p>}
-      {error ? <p role="alert" className="context-notice">Sharing status unknown. Refresh to retry.</p> :
+      {error ? <div role="alert" className="context-line context-notice"><p>Sharing status unknown. Refresh to check access.</p>{refresh}</div> :
         !page ? <p role="status">Loading shared conversations…</p> :
           !page.items.length ? <p>{after ? 'No more grants.' : source ? 'No grants for this conversation.' : 'No conversations shared yet.'}</p> :
             <ul>{page.items.map(item => {

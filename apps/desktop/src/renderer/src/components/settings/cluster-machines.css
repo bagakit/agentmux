@@ -9,32 +9,26 @@
   position: relative;
   display: grid;
   align-items: center;
-  min-height: 152px;
+  min-height: 140px;
   margin-bottom: 16px;
   isolation: isolate;
   overflow: hidden;
   border: 1px solid #53695a;
   border-radius: 13px;
-  background: #16241e;
+  background: linear-gradient(115deg, #182d28, #12231e 38%, #1c1612 72%);
   color: #f2f7f1;
 }
 .cluster-machines-hero img {
   position: absolute;
   z-index: -2;
   inset: 0 0 0 auto;
-  width: 58%;
+  width: min(40%, 290px);
   height: 100%;
-  object-fit: cover;
-  object-position: 70% 40%;
+  object-fit: contain;
+  object-position: right center;
+  mask-image: linear-gradient(to right, transparent, black 12%);
 }
-.cluster-machines-hero::after {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: linear-gradient(90deg, #14251e 8%, #172820 42%, #17282090 58%, #17282016 84%);
-  content: '';
-}
-.cluster-machines-hero__content { display: grid; justify-items: start; gap: 4px; padding: 20px clamp(16px, 3cqi, 30px); }
+.cluster-machines-hero__content { display: grid; justify-items: start; max-width: 60%; gap: 4px; padding: 16px clamp(14px, 3cqi, 28px); }
 .cluster-machines-hero__content > strong { font-size: 28px; font-weight: 635; letter-spacing: -.032em; line-height: 1.12; }
 .cluster-machines-coverage { font-size: var(--fs-meta); color: #bed3c5; font-variant-numeric: tabular-nums; }
 .cluster-machines-hero__actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
@@ -289,12 +283,15 @@
 }
 @container (max-width: 540px) {
   .cluster-machines-hero { min-height: 132px; }
-  .cluster-machines-hero img { width: 75%; object-position: 72% 58%; }
-  .cluster-machines-hero::after { background: linear-gradient(90deg, #14251e 9%, #172820dc 43%, #17282029 100%); }
-  .cluster-machines-hero__content > strong { font-size: 24px; }
+  .cluster-machines-hero__content > strong { font-size: 20px; }
   .cluster-machines-actions { width: 100%; }
   .cluster-machines-actions .ui-search-field { flex: 1; min-width: 110px; }
   .cluster-machine-detail-grid > section, .cluster-machine-diagnostics { padding-inline: 12px; }
+}
+@container (max-width: 460px) {
+  .cluster-machines-hero__content { max-width: 100%; }
+  .cluster-machines-hero__content > :is(strong, .cluster-machines-coverage) { max-width: 64%; }
+  .cluster-machines-hero img { width: 36%; height: 62%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cluster-machine-details:not([hidden]) { animation: none; }
