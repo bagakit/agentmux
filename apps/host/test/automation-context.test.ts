@@ -168,6 +168,261 @@ it('reconciles one submitted receipt without reading unrelated history or rewrit
   expect(threads.dispatch).toHaveBeenCalledOnce()
 })
 
+it('backs off repeated history observation while retaining an unknown receipt for recovery',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  threads.reconcileOccurrence.mockResolvedValueOnce(undefined).mockResolvedValue(accepted)
+  threads.readHistory.mockResolvedValueOnce({coverage:'unconfirmed',entries:[]}).mockResolvedValue({
+    coverage:'recorded-inputs',
+    entries:[{operationId:receipt.submissionId,agentSessionId:'worker',nativeResult:{state:'completed'}}]
+  })
+  const history=()=>f.host.automationHooks.call('automation.history',{target,from:0,to:Number.MAX_SAFE_INTEGER},person)
+
+  const first=await history()
+  expect(first.events[0]?.execution).toMatchObject({status:'unknown'})
+  await history()
+  expect(threads.reconcileOccurrence).toHaveBeenCalledOnce()
+  expect(threads.readHistory).not.toHaveBeenCalled()
+
+  vi.setSystemTime(Date.now()+1000)
+  const acceptedPage=await history()
+  expect(acceptedPage.events[0]?.execution).toMatchObject({status:'accepted',issue:expect.stringContaining('Refresh')})
+  expect(threads.reconcileOccurrence).toHaveBeenCalledTimes(2)
+  expect(threads.readHistory).toHaveBeenCalledOnce()
+
+  vi.setSystemTime(Date.now()+1999)
+  await history()
+  expect(threads.readHistory).toHaveBeenCalledOnce()
+
+  vi.setSystemTime(Date.now()+1)
+  const completed=await history()
+  expect(completed.events[0]?.execution?.status).toBe('completed')
+  expect(threads.readHistory).toHaveBeenCalledTimes(2)
+})
+
+it('coalesces concurrent history reads for one receipt',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  let release:(value:typeof accepted)=>void=()=>{}
+  threads.reconcileOccurrence.mockImplementation(()=>new Promise<typeof accepted>(resolve=>{release=resolve}))
+  threads.readHistory.mockResolvedValue({coverage:'unconfirmed',entries:[]})
+  const history=()=>f.host.automationHooks.call('automation.history',{target,from:0,to:Number.MAX_SAFE_INTEGER},person)
+  const first=history()
+  for (let attempt=0; attempt<20 && !threads.reconcileOccurrence.mock.calls.length; attempt++)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+  expect(threads.reconcileOccurrence).toHaveBeenCalledOnce()
+
+  const second=history()
+  await new Promise<void>(resolve=>setImmediate(resolve))
+  expect(threads.reconcileOccurrence).toHaveBeenCalledOnce()
+  release(accepted)
+  const pages=await Promise.all([first,second])
+  expect(pages.every(page=>page.events[0]?.execution?.status==='accepted')).toBe(true)
+  expect(threads.readHistory).toHaveBeenCalledOnce()
+  expect(receipt.id).toBe(pages[0]!.events[0]!.id)
+})
+
+it('limits new external observations to four receipts per history page',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  threads.reconcileOccurrence.mockResolvedValue(accepted)
+  threads.readHistory.mockResolvedValue({coverage:'unconfirmed',entries:[]})
+  const events=Array.from({length:50},(_,index)=>({
+    ...receipt,
+    id:receipt.id+index,
+    scheduleId:`schedule-${index}`,
+    submissionId:`submission-${index}`,
+    execution:{...receipt.execution!,status:'accepted' as const}
+  }))
+
+  await f.host.runner.observe(events,person)
+
+  expect(threads.reconcileOccurrence).toHaveBeenCalledTimes(4)
+  expect(threads.readHistory).toHaveBeenCalledTimes(4)
+  expect(events.slice(4).every(event=>event.execution?.status==='accepted')).toBe(true)
+})
+
+it('round-robins eight due receipts across repeated history pages',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  threads.reconcileOccurrence.mockResolvedValue(undefined)
+  const events=Array.from({length:8},(_,index)=>({
+    ...receipt,
+    id:receipt.id+index,
+    scheduleId:`schedule-${index}`,
+    submissionId:`submission-${index}`,
+    execution:{...receipt.execution!,status:'accepted' as const}
+  }))
+  const observedSchedules=()=>threads.reconcileOccurrence.mock.calls.map(([schedule])=>schedule)
+
+  for (let round=0; round<5; round++) {
+    await f.host.runner.observe(events,person)
+    if (round<4) vi.setSystemTime(Date.now()+31000)
+  }
+
+  expect(observedSchedules()).toEqual([
+    'schedule-0','schedule-1','schedule-2','schedule-3',
+    'schedule-4','schedule-5','schedule-6','schedule-7',
+    'schedule-0','schedule-1','schedule-2','schedule-3',
+    'schedule-4','schedule-5','schedule-6','schedule-7',
+    'schedule-0','schedule-1','schedule-2','schedule-3'
+  ])
+  expect(new Set(observedSchedules())).toHaveLength(8)
+})
+
+it('isolates the first cancelled history reader from a shared observation',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  let release:(value:typeof accepted)=>void=()=>{}
+  threads.reconcileOccurrence.mockImplementation(()=>new Promise<typeof accepted>(resolve=>{release=resolve}))
+  threads.readHistory.mockResolvedValue({coverage:'unconfirmed',entries:[]})
+  let cancelled=false
+  const firstCaller={assertCurrent:async()=>{if (cancelled) throw Error('Cancelled reader one')}}
+  const secondCaller={assertCurrent:async()=>{}}
+  const event={...receipt,execution:{...receipt.execution!,status:'accepted' as const}}
+  const first=f.host.runner.observe([{...event}],firstCaller)
+  for (let attempt=0; attempt<20 && !threads.reconcileOccurrence.mock.calls.length; attempt++)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+  const second=f.host.runner.observe([{...event}],secondCaller)
+  cancelled=true
+  release(accepted)
+
+  await expect(first).rejects.toThrow('Cancelled reader one')
+  await expect(second).resolves.toBeUndefined()
+  expect(threads.reconcileOccurrence).toHaveBeenCalledOnce()
+  expect(threads.readHistory).toHaveBeenCalledOnce()
+})
+
+it('isolates the second cancelled history reader from a healthy first reader',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  let release:(value:typeof accepted)=>void=()=>{}
+  threads.reconcileOccurrence.mockImplementation(()=>new Promise<typeof accepted>(resolve=>{release=resolve}))
+  threads.readHistory.mockResolvedValue({coverage:'unconfirmed',entries:[]})
+  let cancelled=false
+  const firstCaller={assertCurrent:async()=>{}}
+  const secondCaller={assertCurrent:async()=>{if (cancelled) throw Error('Cancelled reader two')}}
+  const event={...receipt,execution:{...receipt.execution!,status:'accepted' as const}}
+  const first=f.host.runner.observe([{...event}],firstCaller)
+  for (let attempt=0; attempt<20 && !threads.reconcileOccurrence.mock.calls.length; attempt++)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+  const second=f.host.runner.observe([{...event}],secondCaller)
+  cancelled=true
+  release(accepted)
+
+  await expect(first).resolves.toBeUndefined()
+  await expect(second).rejects.toThrow('Cancelled reader two')
+  expect(threads.reconcileOccurrence).toHaveBeenCalledOnce()
+  expect(threads.readHistory).toHaveBeenCalledOnce()
+})
+
+it('isolates a changed permission reader from a healthy shared observer',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  let release:(value:typeof accepted)=>void=()=>{}
+  threads.reconcileOccurrence.mockImplementation(()=>new Promise<typeof accepted>(resolve=>{release=resolve}))
+  threads.readHistory.mockResolvedValue({coverage:'unconfirmed',entries:[]})
+  let changed=false
+  const changedCaller={assertCurrent:async()=>{if (changed) throw Error('Permission changed')}}
+  const healthyCaller={assertCurrent:async()=>{}}
+  const event={...receipt,execution:{...receipt.execution!,status:'accepted' as const}}
+  const changedRead=f.host.runner.observe([{...event}],changedCaller)
+  for (let attempt=0; attempt<20 && !threads.reconcileOccurrence.mock.calls.length; attempt++)
+    await new Promise<void>(resolve=>setImmediate(resolve))
+  const healthyRead=f.host.runner.observe([{...event}],healthyCaller)
+  changed=true
+  release(accepted)
+
+  await expect(changedRead).rejects.toThrow('Permission changed')
+  await expect(healthyRead).resolves.toBeUndefined()
+  expect(threads.reconcileOccurrence).toHaveBeenCalledOnce()
+  expect(threads.readHistory).toHaveBeenCalledOnce()
+})
+
+it('deduplicates an accepted receipt after a confirmed terminal result',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  threads.reconcileOccurrence.mockResolvedValue(accepted)
+  threads.readHistory.mockResolvedValue({
+    coverage:'recorded-inputs',
+    entries:[{operationId:receipt.submissionId,agentSessionId:'worker',nativeResult:{state:'completed'}}]
+  })
+  const first={...receipt,execution:{...receipt.execution!,status:'accepted' as const}}
+  await f.host.runner.observe([first],person)
+  expect(first.execution?.status).toBe('completed')
+
+  const second={...first,execution:{...first.execution!}}
+  await f.host.runner.observe([second],person)
+  expect(second.execution?.status).toBe('completed')
+  expect(threads.reconcileOccurrence).toHaveBeenCalledOnce()
+  expect(threads.readHistory).toHaveBeenCalledOnce()
+})
+
+it('parent paths-nb check observes later receipts across slow periodic history checks',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  threads.reconcileOccurrence.mockResolvedValue(undefined)
+  const events=Array.from({length:8},(_,index)=>({
+    ...receipt,
+    id:receipt.id+index,
+    scheduleId:`job-${index}`,
+    submissionId:`run-${index}`,
+    execution:{...receipt.execution!,status:'unknown' as const}
+  }))
+  for (let round=0; round<5; round++) {
+    await f.host.runner.observe(events,person)
+    vi.setSystemTime(Date.now()+31000)
+  }
+  const seen=[...new Set(threads.reconcileOccurrence.mock.calls.map(call=>call[0]))]
+  expect(seen).toHaveLength(8)
+})
+
+it('parent paths-nb check isolates first history caller cancellation',async()=>{
+  const {f,threads}=await reopenUnconfirmed()
+  const abort=new AbortController()
+  const started=Promise.withResolvers<void>()
+  const release=Promise.withResolvers<void>()
+  threads.reconcileOccurrence.mockImplementation(async()=>{
+    started.resolve()
+    await release.promise
+    return accepted
+  })
+  threads.readHistory.mockResolvedValue({coverage:'unconfirmed',entries:[]})
+  const read=(caller:UserContextCaller)=>f.host.automationHooks.call(
+    'automation.history',{target,from:0,to:Number.MAX_SAFE_INTEGER},caller)
+  const first=read({...person,signal:abort.signal,async assertCurrent(){abort.signal.throwIfAborted()}})
+  await started.promise
+  const second=read(person)
+  const both=Promise.allSettled([first,second])
+  await new Promise<void>(resolve=>setImmediate(resolve))
+  abort.abort(new Error('Cancelled reader one'))
+  release.resolve()
+  const results=await both
+  expect(results[1]?.status).toBe('fulfilled')
+})
+
+it('parent paths-nb race coalesces one receipt across simultaneous history readers',async()=>{
+  const {f,threads}=await reopenUnconfirmed()
+  const release=Promise.withResolvers<void>()
+  threads.reconcileOccurrence.mockImplementation(async()=>{
+    await release.promise
+    return undefined
+  })
+  const read=()=>f.host.automationHooks.call('automation.history',{target,from:0,to:Number.MAX_SAFE_INTEGER},person)
+  const both=Promise.all([read(),read()])
+  await new Promise<void>(resolve=>setImmediate(resolve))
+  expect(threads.reconcileOccurrence).toHaveBeenCalledOnce()
+  release.resolve()
+  await both
+})
+
+it('parent paths-nb race coalesces every receipt on a simultaneous history page',async()=>{
+  const {f,threads,receipt}=await reopenUnconfirmed()
+  threads.reconcileOccurrence.mockResolvedValue(undefined)
+  const events=()=>Array.from({length:4},(_,index)=>({
+    ...receipt,
+    id:receipt.id+index,
+    scheduleId:`job-${index}`,
+    submissionId:`run-${index}`,
+    execution:{...receipt.execution!,status:'unknown' as const}
+  }))
+  await Promise.all([f.host.runner.observe(events(),person),f.host.runner.observe(events(),person)])
+  const jobs=threads.reconcileOccurrence.mock.calls.map(call=>call[0])
+  expect(jobs).toHaveLength(4)
+  expect(new Set(jobs).size).toBe(4)
+})
+
 it('does not restore a worker’s earlier access when the user reopens the subscription',async()=>{
   const {f,readHit,hit,hooks}=await batch('hits')
   expect((await readHit()).event?.text).toBe('body-c')
