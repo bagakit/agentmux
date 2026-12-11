@@ -1249,13 +1249,17 @@ it('the mounted Agent workface consumes the real member handle for original Term
     const release=vi.spyOn(f.d.core,'releaseRunAttachment').mockResolvedValue()
     const bytes=vi.spyOn(f.d.core,'writeAgent').mockResolvedValue({runId:original.run.runId,appliedByteRange:null,acceptedThroughByte:1})
     const prompt=vi.spyOn(f.d.core,'submitAgentPrompt')
-    const main=spaceMountTransport(cleanup,[{id:'original-B-carrier',carrier:{forwardRpc:f.b.rpc.call.bind(f.b.rpc),subscribeRpc:f.b.rpc.subscribe.bind(f.b.rpc)}}],structuredClone(DEFAULT_CONFIG))
+    // Fail only this member's update stream. Fixed reads and terminal IO use the original carrier.
+    const subscribeRpc: typeof f.b.rpc.subscribe = async (method, params, handlers) => {
+      if (method === 'space.member.watch' && 'call' in params && params.call.method === 'runtime.events')
+        throw new Error('Private session updates unavailable')
+      return f.b.rpc.subscribe(method, params, handlers)
+    }
+    const main=spaceMountTransport(cleanup,[{id:'original-B-carrier',carrier:{forwardRpc:f.b.rpc.call.bind(f.b.rpc),subscribeRpc}}],structuredClone(DEFAULT_CONFIG))
     let memberToken:unknown
     const originalMemberOpen=main.handlers.get('spaceMounts:member')!
     main.handlers.set('spaceMounts:member',(event,...args)=>{memberToken=args[0];return originalMemberOpen(event,...args)})
-    let deliver:Parameters<typeof api.spaceMounts.member>[1]=()=>{}
-    // Only the general session event delivery is unavailable; the original fixed read/IO remain real.
-    vi.spyOn(api.spaceMounts,'member').mockImplementation((input,listener,signal)=>{deliver=listener;listener({type:'observation-error',error:{code:'PRIVATE_UPDATES_UNAVAILABLE',message:'Private session updates unavailable'}});return main.api.member(input,event=>{if(event.type!=='session')listener(event)},signal)})
+    vi.spyOn(api.spaceMounts,'member').mockImplementation(main.api.member)
     const target={hostId:'original-B-carrier',target:{reference:f.reference,regionId:admitted.address.regionId,runtimeId:f.d.owner.runtimeId,agentSessionId:sid,expectedRun:original.run,expectedAdmission:{kind:'creation' as const,operationId:'visible-member-creation'}}}
     const runtime=Object.assign(Object.create(RuntimeController.prototype),{hosts:new Map([['original-B-carrier',{client:{forwardRpc:f.b.rpc.call.bind(f.b.rpc),subscribeRpc:f.b.rpc.subscribe.bind(f.b.rpc)}}]]),hostOperations:new Map(),hostReconfigurationReservations:new Set()}) as RuntimeController
     vi.spyOn(api.sessions,'submitPrompt').mockImplementation((route,text,operationId,condition,choice,human,note,channel,_continuation,_pmo,_dispatch,capture,images)=>runtime.submitPrompt(route,text,operationId,condition,undefined,choice,human,note,channel,capture,images))
@@ -1267,8 +1271,13 @@ it('the mounted Agent workface consumes the real member handle for original Term
     const sessions=useAppStore.getState().sessions
     const view=(visible:boolean)=><DesktopClientUiProvider><MountedSpaceAgent target={target} visible={visible} active={visible} sourceTabId={tabId}/></DesktopClientUiProvider>
     await act(async()=>root.render(view(true)))
-    await vi.waitFor(async()=>{await act(async()=>{});expect(container.querySelector('.composer-send')).not.toBeNull();expect(fixture.terminals,container.textContent??'').toHaveLength(1);expect(contents(fixture.terminals[0]!)).toContain('The original D terminal')})
-    expect(container.textContent).toContain('Private session updates unavailable')
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(container.querySelector('.composer-send')).not.toBeNull()
+      expect(fixture.terminals, container.textContent ?? '').toHaveLength(1)
+      expect(contents(fixture.terminals[0]!)).toContain('The original D terminal')
+      expect(container.textContent).toContain('Private session updates unavailable')
+    })
     fixture.terminals[0]!.input('x');await vi.waitFor(()=>expect(bytes).toHaveBeenCalledOnce())
     await act(async()=>container.querySelector<HTMLButtonElement>('.composer-send')!.click())
     await vi.waitFor(()=>expect(prompt).toHaveBeenCalledOnce())
@@ -1277,7 +1286,7 @@ it('the mounted Agent workface consumes the real member handle for original Term
     expect(attach).not.toHaveBeenCalled();expect(write).not.toHaveBeenCalled()
     expect(container.textContent).not.toContain('Stop Agent');expect(container.textContent).not.toContain('Approve')
     const handle=await vi.mocked(api.spaceMounts.member).mock.results[0]!.value,confirmed=await handle.call('read',{})
-    await act(async()=>deliver({type:'session',session:confirmed}))
+    await act(async () => { main.renderer.emit('spaceMounts:memberEvent', {}, { token: memberToken, observation: { type: 'session', session: confirmed } }) })
     expect(container.textContent).toContain('Private session updates unavailable')
     expect(typeof memberToken).toBe('string')
     await act(async()=>{expect(()=>main.renderer.emit('spaceMounts:memberEvent',{}, {token:memberToken,observation:{type:'error',error:{code:'PRIVATE_READER_CLOSED',message:'Private member reader closed'}}})).not.toThrow()})
