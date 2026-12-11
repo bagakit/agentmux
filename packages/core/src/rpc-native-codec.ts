@@ -1305,7 +1305,10 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         record(p, ['revision', 'projects', 'topics'])
         count(p.revision, true)
         if (p.revision === 0) fail()
-        const members = new Map<string, { topics: Set<string>; hostId: unknown; managed: boolean }>()
+        const projects: Record<string, unknown>[] = []
+        const members = new Map<string, {
+          topics: Set<string>; hostId: unknown; category: boolean; directories?: Set<string>; owned?: Set<string>; legacyOwned?: string[]
+        }>()
         const seen = new Set<string>()
         const keys = (v: unknown): Set<string> => {
           const ids = new Set<string>()
@@ -1317,13 +1320,27 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
           return ids
         }
         array(p.projects, item => {
-          const row = record(item, ['spaceId', 'hostId', 'name', 'directoryPath', 'categoryId', 'zoneIds', 'topicZoneIds'])
+          const row = record(item, ['spaceId', 'hostId', 'name', 'directoryPath', 'projectId', 'categoryId', 'zoneIds', 'directoryZoneIds', 'topicZoneIds', 'ownedTopicZoneIds'])
           string(row.spaceId); string(row.hostId); text(row.name); string(row.directoryPath)
           if (row.categoryId !== undefined) string(row.categoryId)
+          if (row.projectId !== undefined) string(row.projectId)
           if (input.spaceId !== undefined && input.spaceId !== row.spaceId || members.has(row.spaceId as string)) fail()
           const zones = keys(row.zoneIds), topics = keys(row.topicZoneIds)
           for (const id of topics) if (!zones.has(id)) fail()
-          members.set(row.spaceId as string, { topics, hostId: row.hostId, managed: row.categoryId !== undefined })
+          const base = { topics, hostId: row.hostId, category: row.categoryId !== undefined }
+          if (row.projectId === undefined && row.directoryZoneIds === undefined && row.ownedTopicZoneIds === undefined) {
+            // An older peer did not report directory capabilities. Do not infer them from a display binding.
+            const legacyOwned: string[] = []
+            members.set(row.spaceId as string, { ...base, legacyOwned })
+            projects.push({ ...row, directoryZoneIds: [], ownedTopicZoneIds: legacyOwned })
+          } else {
+            if (row.projectId === undefined && !base.category) fail()
+            const directories = keys(row.directoryZoneIds), owned = keys(row.ownedTopicZoneIds)
+            for (const id of directories) if (!zones.has(id)) fail()
+            for (const id of owned) if (!topics.has(id)) fail()
+            members.set(row.spaceId as string, { ...base, directories, owned })
+            projects.push(row)
+          }
         })
         array(p.topics, item => {
           const row = record(item, ['topicId', 'zoneId', 'spaceIds', 'ownerSpaceId', 'source', 'title', 'archived', 'hostId', 'workspaceId', 'directoryPath'])
@@ -1341,17 +1358,21 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
           if (row.source === 'managed') {
             const address: unknown = JSON.parse(id)
             if (!Array.isArray(address) || typeof address[0] !== 'string' || !address[0] || homeZoneId(address[0]) !== id ||
-                owner && (!owner.managed || row.hostId === null)) fail()
+                row.ownerSpaceId !== null && row.hostId === null || owner?.legacyOwned && !owner.category) fail()
           }
           for (const space of owners) {
             if (input.spaceId !== undefined && space !== input.spaceId) continue
-            if (!members.get(space)?.topics.delete(id)) fail()
+            const project = members.get(space) ?? fail()
+            if (!project.topics.delete(id)) fail()
+            if (project.owned && project.owned.has(id) !== (space === row.ownerSpaceId)) fail()
+            if (project.directories?.has(id) && (row.source !== 'directory' || project.hostId !== row.hostId || row.directoryPath === null)) fail()
+            if (space === row.ownerSpaceId) project.legacyOwned?.push(id)
           }
           seen.add(id)
         })
         if (p.revision === null && (members.size || seen.size)) fail()
         for (const { topics } of members.values()) if (topics.size) fail()
-        break
+        return { ...p, projects }
       }
       case 'space.project-topic.create': {
         const fields = ['spaceId', 'sourceZoneId', 'topicId', 'title', 'expectedRevision']

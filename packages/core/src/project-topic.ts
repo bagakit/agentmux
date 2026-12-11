@@ -1,7 +1,7 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId, isObjectId } from './object-id.js'
 import { legacyProjectLinksResourceKey, projectLinksResourceEquivalent, projectLinksResourceKey } from './public-rpc-project-links.js'
-import { isProjectSpace, projectCatalog, projectZoneTopic } from './project-model.js'
+import { isProjectDirectory, isProjectSpace, projectCatalog, projectZoneTopic } from './project-model.js'
 import type { AgentMuxSpatialGraph } from './spatial-graph.js'
 
 /** A named work partition over existing project files. No Scratch directory or Session. */
@@ -49,8 +49,7 @@ export function addProjectTopic(graph: AgentMuxSpatialGraph, input: CreateProjec
     throw new AgentMuxError('Choose a fresh product ID, single-line title and observed spatial revision.', 'INVALID_CONTROL_REQUEST')
   const space = graph.spaces.find(value => value.spaceId === spaceId)
   const source = graph.zones.find(value => value.zoneId === sourceZoneId)
-  if (!isProjectSpace(graph, space) || !source?.directoryPath || source.hostId !== space.hostId ||
-      source.kind !== 'directory' && source.kind !== 'worktree' ||
+  if (!isProjectSpace(graph, space) || !source || !isProjectDirectory(space, source) ||
       !graph.bindings.some(binding => binding.spaceId === spaceId && binding.zoneId === sourceZoneId))
     throw new AgentMuxError('Choose a bound project directory on the same Host. Existing files and workfaces are kept.', 'SPACE_RESOURCE_UNKNOWN')
   const zoneId = projectTopicZoneId(topicId)
@@ -164,8 +163,6 @@ export function planProjectTopicMutation(graph: AgentMuxSpatialGraph, input: Pro
       throw new AgentMuxError('Choose a confirmed Project as the new Topic owner.', 'PROJECT_TOPIC_TARGET_CHANGED')
     if (target.hostId !== owner.space.hostId)
       throw new AgentMuxError('Choose a confirmed Project Space on the same Host as the original Topic owner.', 'PROJECT_TOPIC_TARGET_CHANGED')
-    if (graph.bindings.some(value => value.zoneId === zoneId && value.spaceId === input.targetSpaceId))
-      throw new AgentMuxError('The selected Project already has a binding to this Topic. Refresh the original Space before retrying.', 'PROJECT_TOPIC_TARGET_CHANGED')
     const stableLinks = graph.resources[projectLinksResourceKey(zoneId)]
     const sourceLinks = stableLinks ?? graph.resources[legacyProjectLinksResourceKey({ spaceId: owner.spaceId, topicZoneId: zoneId })]
     const targetLinks = graph.resources[legacyProjectLinksResourceKey({ spaceId: input.targetSpaceId, topicZoneId: zoneId })]
@@ -179,10 +176,11 @@ export function planProjectTopicMutation(graph: AgentMuxSpatialGraph, input: Pro
               (targetLinks as Record<string, unknown>).spaceId !== stableOrigin.sourceSpaceId) ||
             targetRevision !== stableOrigin.sourceRevision))
       throw new AgentMuxError('The destination Project already has owned links for this Topic. Refresh the destination before transferring.', 'PROJECT_TOPIC_TARGET_CHANGED')
+    const bindings = graph.bindings.filter((_, index) => index !== owner.bindingIndex)
+    if (!bindings.some(value => value.zoneId === zoneId && value.spaceId === input.targetSpaceId))
+      bindings.push({ zoneId, spaceId: input.targetSpaceId })
     return {
-      graph: withProjectTopicResource({ ...graph,
-        bindings: graph.bindings.filter((_, index) => index !== owner.bindingIndex).concat({ zoneId, spaceId: input.targetSpaceId }) },
-      owner.zone, input.targetSpaceId),
+      graph: withProjectTopicResource({ ...graph, bindings }, owner.zone, input.targetSpaceId),
       receipt: { topicId: topic.topicId, zoneId, title: topic.title, spaceId: input.targetSpaceId,
         previousSpaceId: owner.spaceId, state: topic.archived ? 'archived' : 'active', diskDurability: 'confirmed' }
     }
