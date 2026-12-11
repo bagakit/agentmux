@@ -50,7 +50,12 @@
     "project-managed-resources": "apps/host/test/project-managed-resources.test.ts",
     "goal-delivery-inspection": "apps/host/test/continuous-progress-manual-check.test.ts",
     "project-icon-discovery": "apps/desktop/test/project-appearance.test.ts",
-    "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts"
+    "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
+    "project-directory-binding": "apps/host/test/folder-directory.test.ts",
+    "project-search-budget": "apps/desktop/test/topic-search-history.test.ts",
+    "topic-document-budget": "apps/desktop/test/topic-knowledge-documents.test.ts",
+    "topic-knowledge-identity": "apps/desktop/test/topic-knowledge-content.test.ts",
+    "topic-search-history-cli": "apps/desktop/test/topic-search-history-cli.test.ts"
   },
   "coverage": {
     "performance": [
@@ -91,7 +96,10 @@
       "managed-topic-creation",
       "project-managed-resources",
       "project-icon-discovery",
-      "native-mesh-space-directory"
+      "native-mesh-space-directory",
+      "project-directory-binding",
+      "project-search-budget",
+      "topic-document-budget"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -103,5 +111,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "05c6c4ee9707d7cc184176f0eeee4af1b09415b3e5d8f3ac864ec9abe8a17760"
+  "revision": "f40eabf656dbf0e4a7dab6ed2999804e99e1b4b7c6098046839a811694285b2c"
 }

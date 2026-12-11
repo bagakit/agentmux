@@ -208,7 +208,8 @@
     "goal-report-provenance": "packages/core/test/goal-plan-state.test.ts",
     "hosted-replay-backpressure": "packages/core/test/terminal-attachment-transfer.test.ts",
     "terminal-read-position": "packages/core/test/client-terminal-read-position.integration.test.ts",
-    "run-tool-metrics": "packages/core/test/run-tool-metrics.test.ts"
+    "run-tool-metrics": "packages/core/test/run-tool-metrics.test.ts",
+    "project-knowledge-scope": "packages/core/test/topic-cui.test.ts"
   },
   "coverage": {
     "performance": [
@@ -325,7 +326,8 @@
       "creation-path-restart",
       "raw-input-recovery-cost",
       "terminal-read-position",
-      "hosted-replay-backpressure"
+      "hosted-replay-backpressure",
+      "project-knowledge-scope"
     ],
     "disk": [
       "terminal-readiness",
@@ -395,5 +397,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "339a363c182f6281efce2863ee8cd3245bd8445e9c1fccb86d306c64ea0d8d4f"
+  "revision": "cba8071abeb98fdd1e10a39c46b4874f74e106d5d01cf09adf0fb1c81ff37d6e"
 }

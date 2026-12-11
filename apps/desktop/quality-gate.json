@@ -963,7 +963,12 @@
     "run-tool-disclosure": "apps/desktop/test/performance-workbench.test.tsx",
     "progress-input-ingress": "apps/desktop/test/continuous-progress-unified-ingress.test.ts",
     "progress-input-product": "apps/desktop/test/continuous-progress-product.test.tsx",
-    "terminal-region-refresh": "apps/desktop/test/region-terminal-refresh.test.tsx"
+    "terminal-region-refresh": "apps/desktop/test/region-terminal-refresh.test.tsx",
+    "focus-project-tracks": "apps/desktop/test/focus-timeline-project-scope.test.tsx",
+    "focus-history-project": "apps/desktop/test/focus-history-project-association.test.tsx",
+    "project-search-continuity": "apps/desktop/test/topic-knowledge-ui.test.tsx",
+    "project-empty-workface": "apps/desktop/test/topic-empty-workbench.test.tsx",
+    "mote-display-isolation": "apps/desktop/test/topic-mote-isolation.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1467,7 +1472,12 @@
       "focus-card-previews",
       "run-tool-disclosure",
       "progress-input-product",
-      "terminal-region-refresh"
+      "terminal-region-refresh",
+      "focus-project-tracks",
+      "focus-history-project",
+      "project-search-continuity",
+      "project-empty-workface",
+      "mote-display-isolation"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1530,5 +1540,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "8f22740a323a12794c95123e79586a3cf4dc8389ebd65e51f480c1e94c45d001"
+  "revision": "f8ffa9c48a8625969337f28bd81a5db21e25d2f91c51ef5e3467ef1be7279fad"
 }
