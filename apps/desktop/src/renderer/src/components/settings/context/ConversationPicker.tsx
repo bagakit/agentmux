@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { NativeSelect, SearchInput, TextInput } from '@agentmux/client-ui/input'
@@ -54,10 +54,18 @@ const ConversationOption = memo(function ConversationOption({ item, id, selected
   </div>
 })
 
+function directoryStatus(searching: boolean, count: number, loading: boolean, more: boolean) {
+  if (searching && (loading || more)) return 'Searching conversations…'
+  if (loading) return 'Loading conversations…'
+  if (!count) return more ? 'No conversations on this page.' : 'No conversations found.'
+  if (!searching) return count + ' loaded'
+  return count === 1 ? '1 conversation found' : count + ' conversations found'
+}
+
 function ConversationList({ account, selected, choose, close }: {
   account: Account; selected: string; choose(item: Conversation): void; close(): void
 }) {
-  const [cursor, setCursor] = useState<{ after?: string; previous: Conversation[] }>({ previous: [] })
+  const [cursor, setCursor] = useState<{ after?: string; previous: Conversation[]; visited: Set<string> }>({ previous: [], visited: new Set() })
   const { page, error, reload } = useContextRead(true, 'context.discover', { ...account, ...(cursor.after && { after: cursor.after }) })
   const mismatch = page && (page.adapterId !== account.adapterId || page.accountId !== account.accountId)
   const items = useMemo(() => {
@@ -67,6 +75,20 @@ function ConversationList({ account, selected, choose, close }: {
     return [...unique.values()]
   }, [cursor, page, mismatch])
   const [query, search] = useState('')
+  const term = query.trim()
+  const next = mismatch ? null : page?.next
+  const repeated = next && cursor.visited.has(next)
+  const advance = useCallback(() => {
+    if (next && !repeated) setCursor({ previous: items, after: next, visited: new Set(cursor.visited).add(next) })
+  }, [next, repeated, items, cursor.visited])
+
+  // Discovery is account-scoped. Keep the query local and pace one page at a time.
+  useEffect(() => {
+    if (!term || !next || repeated) return
+    const timer = setTimeout(advance, 300)
+    return () => clearTimeout(timer)
+  }, [term, next, repeated, advance])
+
   const [highlight, setHighlight] = useState(selected)
   const results = useMemo(() => filterConversations(items, query), [items, query])
   const index = Math.max(0, results.findIndex(item => item.channelId === highlight))
@@ -85,7 +107,7 @@ function ConversationList({ account, selected, choose, close }: {
     }
   }}>
     <SearchInput ref={field} role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
-      aria-activedescendant={current ? listId + '-' + index : undefined} aria-label="Search loaded conversations"
+      aria-activedescendant={current ? listId + '-' + index : undefined} aria-label="Search conversations"
       placeholder="Search by name or ID" value={query} clearLabel="Clear search" spellCheck={false}
       onValueChange={value => { search(value); setHighlight('') }}
       onKeyDown={event => {
@@ -104,17 +126,15 @@ function ConversationList({ account, selected, choose, close }: {
         selected={item.channelId === selected} activeRow={i === index ? row : undefined} choose={choose} />)}
     </div>
     {mismatch ? <p role="alert">Account changed. Check the account again.</p> :
+      repeated ? <p role="alert">The directory returned a previous page. Reopen the list to search again.</p> :
       error ? <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Retry</Button></div> :
-        !page ? <p role="status">Loading conversations…</p> :
-          <div className="conversation-list__footer">
-            <span role="status">{!items.length ? page.next ? 'No conversations on this page.' : 'No conversations found.' :
-              !results.length ? 'No matches in ' + items.length + ' loaded.' :
-                query.trim() ? results.length + (results.length === 1 ? ' match' : ' matches') + ' · ' + items.length + ' loaded' : items.length + ' loaded'}</span>
-            {page.next && <Button onClick={() => {
-              field.current?.focus({ preventScroll: true })
-              setCursor({ previous: items, after: page.next! })
-            }}>Load more</Button>}
-          </div>}
+      <div className="conversation-list__footer">
+        <span role="status">{directoryStatus(!!term, results.length, !page, !!next)}</span>
+        {!term && next && <Button onClick={() => {
+          field.current?.focus({ preventScroll: true })
+          advance()
+        }}>Load more</Button>}
+      </div>}
   </div>
 }
 

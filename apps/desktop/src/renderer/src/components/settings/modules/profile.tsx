@@ -13,7 +13,7 @@ async function saveProfile(profile: UserProfile, expected: UserProfile): Promise
 
 export const profileSettingsModule = {
   id: 'profile', archetype: 'preference', group: 'human-context', title: 'About Me',
-  description: 'Your photo, background, and how you work with agents.', icon: HumanIcon,
+  description: 'Your identity on this Mac and what you share with agents.', icon: HumanIcon,
   keywords: 'user human person avatar photo name about background collaboration identity profile context mote soul my profile 关于我 个人资料 我的资料',
   searchTargets: [
     { id: 'display-name', title: 'Display name', keywords: 'name identity nickname 显示名称 昵称' },
@@ -25,5 +25,5 @@ export const profileSettingsModule = {
     const profile = resolveUserProfile(config.profile)
     return profile.displayName || 'Name, photo and introduction'
   },
-  Pane({ config }) { return <ProfileSettingsPane profile={config.profile} onSave={saveProfile} /> }
+  Pane({ config, onNavigate }) { return <ProfileSettingsPane onNavigate={onNavigate} profile={config.profile} onSave={saveProfile} /> }
 } as const satisfies SettingsModule

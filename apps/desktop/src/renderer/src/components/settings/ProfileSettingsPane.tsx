@@ -1,11 +1,13 @@
 import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useRef, useState } from 'react'
-import { resolveUserProfile, USER_PROFILE_NAME_LIMIT, USER_PROFILE_ABOUT_LIMIT, validProfileAvatar, type UserProfile } from '@agentmux/host/mote-model'
+import { profileAgentContext, resolveUserProfile, USER_PROFILE_NAME_LIMIT, USER_PROFILE_ABOUT_LIMIT, validProfileAvatar, type UserProfile } from '@agentmux/host/mote-model'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MoteAvatarCrop } from '../MoteAvatarCrop'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraftRecord } from './use-setting-draft'
+import navigatorArt from '@agentmux/client-ui/brand/illustrations/concepts/human-navigator.webp'
+import type { SettingsPaneProps } from './settings-catalog'
 import './profile-settings.css'
 
 const ThemeObjectUserIcon = semanticIconComponent('object.user')
@@ -13,12 +15,14 @@ const ThemeActionCaptureIcon = semanticIconComponent('action.capture')
 const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
 
 
-export function ProfileSettingsPane({ profile, onSave }: {
+export function ProfileSettingsPane({ profile, onSave, onNavigate }: {
+  onNavigate?: SettingsPaneProps['onNavigate']
   profile: UserProfile | undefined
   onSave: (value: UserProfile, expected: UserProfile) => Promise<void>
 }) {
   const draft = useSettingDraftRecord(resolveUserProfile(profile))
   const value = draft.value, saveState = useSettingsSave()
+  const introduction = profileAgentContext(value)
   const upload = useRef<HTMLInputElement>(null), canvas = useRef<HTMLCanvasElement>(null)
   const photoButton = useRef<HTMLButtonElement>(null)
   const imageRequest = useRef(0)
@@ -64,23 +68,24 @@ export function ProfileSettingsPane({ profile, onSave }: {
   return <div className="settings-pane-stack settings-profile" aria-label="About Me">
     <section className="settings-profile__identity" aria-labelledby="profile-identity-title">
       <div className="settings-profile__photo" data-settings-field="profile-photo">
-      <div className="settings-profile__portrait" role="img" aria-label={value.displayName || 'Your avatar'}>
-        {value.avatar ? <img src={value.avatar} alt="" /> : <><ThemeObjectUserIcon size={34} strokeWidth={1.5} aria-hidden="true" /><span className="settings-profile__portrait-label" aria-hidden="true">You</span></>}
-      </div>
-      <div className="settings-profile__image-actions">
-        <Button ref={photoButton} type="button" onClick={() => upload.current?.click()}><ThemeActionCaptureIcon size={13} aria-hidden="true" /> Change photo</Button>
-        {value.avatar && <Button type="button" onClick={() => draft.setField('avatar', '')}>Remove photo</Button>}
-      </div>
+        <div className="settings-profile__portrait" role="img" aria-label={value.displayName || 'Your avatar'}>
+          {value.avatar ? <img src={value.avatar} alt="" /> : <><ThemeObjectUserIcon size={34} strokeWidth={1.5} aria-hidden="true" /><span className="settings-profile__portrait-label" aria-hidden="true">You</span></>}
+        </div>
+        <div className="settings-profile__image-actions">
+          <Button ref={photoButton} type="button" onClick={() => upload.current?.click()}><ThemeActionCaptureIcon size={13} aria-hidden="true" /> Change photo</Button>
+          {value.avatar && <Button type="button" onClick={() => draft.setField('avatar', '')}>Remove photo</Button>}
+        </div>
       </div>
       <div className="settings-profile__identity-text">
-        <div className="settings-profile__identity-heading"><h3 id="profile-identity-title">Your identity</h3><small>On this Mac</small></div>
+        <h3 id="profile-identity-title">Your identity on this Mac</h3>
         <label htmlFor="profile-display-name" data-settings-field="display-name">Display name</label>
         <TextInput id="profile-display-name" aria-label="Display name" aria-describedby="profile-display-name-hint" value={value.displayName} maxLength={USER_PROFILE_NAME_LIMIT}
           placeholder="Your name" autoComplete="nickname" onChange={event => draft.setField('displayName', event.currentTarget.value)} />
-        <p id="profile-display-name-hint" className="settings-profile__identity-hint">Shown with your messages and shared context.</p>
+        <p id="profile-display-name-hint" className="settings-profile__identity-hint">Your name and photo appear in your conversations.</p>
         <input ref={upload} hidden type="file" accept="image/png,image/jpeg" aria-label="Choose profile photo"
           onChange={event => { void chooseImage(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} />
       </div>
+      <img className="settings-profile__navigator" src={navigatorArt} alt="" draggable={false} />
     </section>
     {source && <section className="settings-profile__crop" aria-label="Crop profile photo">
       <header><strong>Make it yours</strong><button type="button" className="icon-button" aria-label="Cancel photo crop" onClick={() => { imageRequest.current++; setSource(null); photoButton.current?.focus() }}><ThemeActionCancelIcon size={14} /></button></header>
@@ -89,22 +94,36 @@ export function ProfileSettingsPane({ profile, onSave }: {
       <Button type="button" disabled={!ready} onClick={useCrop}>Use this photo</Button>
     </section>}
     {imageError && <p className="settings-inline-error" role="alert">{imageError}</p>}
-    <div className="settings-profile__details">
     <section className="settings-profile__context" data-settings-field="profile-about">
-      <header><h3><label htmlFor="profile-about">About you &amp; how you work</label></h3><p id="profile-about-hint">Your work, experience and communication preferences.</p></header>
+      <header>
+        <h3><label htmlFor="profile-about">Your introduction</label></h3>
+        <small>{value.about.length} / {USER_PROFILE_ABOUT_LIMIT}</small>
+      </header>
+      <p id="profile-about-hint">Describe your work and how you like to collaborate. Each Mote keeps its own instructions.</p>
       <ComposerTextarea variant="compact" id="profile-about" aria-label="About you and how you work" aria-describedby="profile-about-hint" value={value.about} maxLength={USER_PROFILE_ABOUT_LIMIT}
-        placeholder="For example: I build desktop apps. Prefer concise answers, concrete examples and clear tradeoffs."
+        placeholder="I build desktop apps. I prefer short answers with concrete examples."
         onValueChange={value => draft.setField('about', value)} />
-      <div className="settings-profile__context-footer"><span>This is your context. Each Mote keeps its own role and instructions.</span><small>{value.about.length} / {USER_PROFILE_ABOUT_LIMIT}</small></div>
     </section>
     <section className="settings-profile__distribution">
       <label className="settings-profile__sharing" data-settings-field="profile-sharing">
+        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">Include your saved name and introduction when an Agent starts on this Mac. Motes with active subscriptions can also read this text. Existing conversations keep their context.</small></span>
         <Switch aria-label="Share with new agents" aria-describedby="profile-sharing-hint" checked={value.shareWithAgents} onChange={event => draft.setField('shareWithAgents', event.currentTarget.checked)} />
-        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">Include your saved name and About when a new Agent starts on this Mac. Existing conversations keep their context.</small></span>
       </label>
-      <p className="settings-profile__note">Your photo stays in conversations. Sharing this introduction grants no access to your chats. Authorized Agents can also read your saved profile through the settings CLI.</p>
+      {introduction ? <details className="settings-profile__preview">
+        <summary>{draft.dirty ? 'Preview after saving' : 'Preview introduction'}</summary>
+        <pre>{introduction}</pre>
+      </details> : value.shareWithAgents && <p role="status">Add a name or introduction to include it at startup.</p>}
+      <p className="settings-profile__note">Agents with settings access can still read your saved profile through the CLI.</p>
     </section>
-    </div>
+    {onNavigate && <section className="settings-profile__conversations" aria-labelledby="profile-conversations-title">
+      <h3 id="profile-conversations-title">Human Context</h3>
+      <p>Sharing your introduction gives no access to chats. Choose which conversations to collect and who can read them.</p>
+      <div>
+        <Button onClick={() => onNavigate('context-sources')}>Sources</Button>
+        <Button onClick={() => onNavigate('context-sharing')}>Sharing Overview</Button>
+        <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
+      </div>
+    </section>}
     <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} onSave={() => void save()} />
   </div>
 }
