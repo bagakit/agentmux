@@ -52,7 +52,7 @@ it('actual Session uses the original skill owner at an interior caret, preserves
   const dispatch = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   await text('left $rev right', 'left $rev'.length)
-  await choose(button => button.textContent?.includes('Original project skill') ?? false)
+  await choose(button => button.querySelector('small')?.textContent === 'Original project skill')
   const typed = expandSemanticReferences(dom.draft()!)
   expect(typed).toBe(("left @" + _historyFixturePath("original/skills/review/SKILL.md") + "  right"))
   await act(async () => { expect(editor().commands.undo()).toBe(true) })
@@ -65,6 +65,22 @@ it('actual Session uses the original skill owner at an interior caret, preserves
   await act(async () => [...document.querySelectorAll<HTMLElement>('button[data-choice]')].find(item => item.textContent?.includes('Original project skill'))!.click())
   expect(expandSemanticReferences(dom.draft()!)).toBe(("left @" + _historyFixturePath("original/skills/review/SKILL.md") + " right"))
   expect(dispatch).not.toHaveBeenCalled()
+})
+
+it('distinguishes equally named skills without displacing their descriptions or changing the selected reference', async () => {
+  const skills = (['project', 'user'] as const).map(source => ({
+    source, name: 'review', description: 'Inspect changes', path: _historyFixturePath(source + '/review/SKILL.md')
+  }))
+  vi.mocked(api.ui.listAgentSkills).mockResolvedValue(skills)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('$rev')
+  await wait(() => expect(options()).toHaveLength(2))
+  expect(options().map(item => item.querySelector('small')?.textContent)).toEqual(['Inspect changes', 'Inspect changes'])
+  expect(options().map(item => item.querySelector('.composer__suggestion-label')?.textContent)).toEqual([
+    'review · Project · ' + skills[0]!.path, 'review · User · ' + skills[1]!.path
+  ])
+  await choose(button => button.querySelector('.composer__suggestion-context')?.textContent?.startsWith(' · User · ') ?? false)
+  expect(expandSemanticReferences(dom.draft()!).trim()).toBe('@' + skills[1]!.path)
 })
 
 it('original command tools search the visible prompt label and keep working when quick-input prefixes are disabled', async () => {
@@ -142,7 +158,7 @@ it('Launcher consumes the same configured skill and Agent menu without starting 
     config: { ...useAppStore.getState().config!, messageToolCompletion: { command: '/', skill: '%', reference: '@', keywords: true } } })
   await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
   await text('left %rev right', 'left %rev'.length)
-  await choose(button => button.textContent?.includes('Original project skill') ?? false)
+  await choose(button => button.querySelector('small')?.textContent === 'Original project skill')
   expect(api.ui.listWorkspaceSkills).toHaveBeenCalledWith('workspace', expect.objectContaining({ hostId: 'local', providerId: 'codex', executorId: 'codex' }))
   expect(editor().getText()).toContain('review')
   await text('launch @Review later', 'launch @Review'.length)

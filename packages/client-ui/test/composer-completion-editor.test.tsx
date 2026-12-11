@@ -155,6 +155,19 @@ it('retains real focused-option arrow/Enter/Escape ownership without taking ordi
   expect(document.activeElement).toBe(host.querySelector('.tiptap'))
   await key('Enter'); expect(queued).toHaveBeenCalledTimes(1)
 })
+it('dismisses the current skill query until the user edits and types the same trigger again', async () => {
+  const skills = [{ text: '$review', description: 'Inspect changes' }]
+  const { update } = await mount('$', { skills })
+  await caretAtText('$')
+  expect(options()).toHaveLength(1)
+  await key('Escape')
+  await update({ skills: [...skills] })
+  expect(options()).toHaveLength(0)
+  await act(async () => { editor().commands.clearContent() })
+  await act(async () => { editor().commands.insertContent('$') })
+  expect(options()).toHaveLength(1)
+  expect(draft()).toBe('$')
+})
 it('keeps detailed Agent references in one list without changing exact keyboard insertion', async () => {
   const references = [
     { text: '@Same', label: '研究下', description: 'This Mac · Project One · agent-one', group: 'Agents', layout: 'list' as const, searchText: 'Same research one', insertText: agent('agent-one') },

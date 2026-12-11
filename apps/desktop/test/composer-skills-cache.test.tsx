@@ -55,7 +55,7 @@ it.each(['Session', 'Launcher'] as const)('keeps the original selectable skill d
   const draftKey = consumer === 'Session' ? 'agent-1' : 'region'
   const draft = dom.draft(draftKey)
   await open()
-  expect(choice()?.textContent).toContain('Project · Version 2.4.1')
+  expect(choice()?.querySelector('small')?.textContent).toBe('Review changes · Project · Version 2.4.1 · ' + skill.path)
   await close()
   await open()
   expect(choice(), 'previously read skill while the same source refreshes').not.toBeNull()
@@ -107,6 +107,6 @@ it('shows a first discovery failure and retries through the original Session on 
   expect(choice()).toBeNull()
   await close()
   await open()
-  expect(choice()?.textContent).toContain('User · Version not declared')
+  expect(choice()?.querySelector('small')?.textContent).toBe('User · ' + skill.path)
   expect(menu().textContent).not.toContain('discovery boom')
 })
