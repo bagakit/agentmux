@@ -10,7 +10,9 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { originalSourceEntryForSelection, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation'
-import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
+import { moteTopic, scratchWorkspace } from './fixtures/mote-workface'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
+import { directoryIdentity, homeZoneId, workspaceZoneId, type SpaceZoneBindings } from '../src/shared/space-addresses'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
 const dom = composerDOM()
@@ -135,4 +137,65 @@ it('the original multi-project filter supplies a union and retains an unavailabl
   await act(async () => { const state = useAppStore.getState(); useAppStore.setState({ config: { ...state.config!, workspaces: state.config!.workspaces.filter(workspace => workspace.id !== 'beta') }, sessions: state.sessions.filter(session => session.id !== 'agent-beta') }) })
   expect(scope()).toEqual([key('alpha'), key('beta')])
   expect(dom.container.querySelector('.recent-focus__scope')?.textContent).toContain('beta')
+})
+
+it('groups current Topic tracks like the board without turning a display set or retained visit into a single new project', async () => {
+  const categories = ['Research', 'Writing'].map((title, index) => {
+    const directoryPath = scratchWorkspace.path + '/' + title
+    return { title, directoryPath, hostId: scratchWorkspace.hostId, categoryId: String(index), revision: 'initial',
+      spaceId: directoryIdentity(scratchWorkspace.hostId, directoryPath) }
+  })
+  const topics = ['First paper', 'Second paper', 'Shared paper', 'Missing membership'].map((title, index) =>
+    ({ ...moteTopic('launcher:timeline-' + index, title, false), kind: 'topic' as const }))
+  const bindings: SpaceZoneBindings = {}
+  const sessions = topics.map((topic, index) => {
+    const home = directoryIdentity(scratchWorkspace.hostId, topic.directoryPath)
+    const members = index < 2 ? categories.slice(0, 1) : index === 2 ? categories : []
+    bindings[homeZoneId(home)] = { spaceId: home, workspaceId: scratchWorkspace.id, topicId: topic.id, directoryPath: topic.directoryPath,
+      contentKind: 'topic', relations: Object.fromEntries(members.map(category => [category.spaceId, true])),
+      resource: { kind: 'home', hostId: scratchWorkspace.hostId, directoryPath: topic.directoryPath, branch: null } }
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() }
+    return { ...composerSession('task-' + index), workspacePath: topic.directoryPath, status,
+      semanticStatus: { ...status, stateEnteredAt: Date.now() - 1000 } }
+  })
+  const visit = { sessionId: sessions[0]!.id, focusedAt: Date.now() - 1000, identity: { name: 'Past task', kind: 'agent' as const,
+    providerId: 'codex', hostId: scratchWorkspace.hostId, workspacePath: topics[0]!.directoryPath, project: { id: scratchWorkspace.id, name: 'Earlier group' } } }
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [scratchWorkspace] }, sessions,
+    mainSurface: 'agents', activeWorkspaceId: scratchWorkspace.id, tabs: {}, layouts: {}, timelines: {}, agentNames: {},
+    topicCategories: categories, spaceZoneBindings: bindings, workbenchSpaceSelection: null,
+    scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics, error: null, reading: false } },
+    agentFocus: { execution: { sessionId: null, history: [visit] }, pmo: { sessionId: null } } })
+  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), topics) })
+  await initializeSpatialControlFixture(topics)
+  await dom.render(<GlobalFocusSurface />)
+  const current = (index: number) => dom.container.querySelector<HTMLElement>(`[data-focus-timeline-id="task-${index}"]:not([data-history-only])`)!
+  const group = (row: HTMLElement) => row.closest<HTMLElement>('[data-timeline-project]')!
+  const past = dom.container.querySelector<HTMLElement>('[data-focus-timeline-id="task-0"][data-history-only]')!
+  const research = group(current(0))
+  expect(research.dataset.timelineProject).toBe(key(categories[0]!.spaceId))
+  expect(research.querySelector('strong')?.textContent).toBe('Research')
+  expect(group(current(1))).toBe(research)
+  expect(group(past).querySelector('strong')?.textContent).toBe('Earlier group')
+  for (const [index, topic] of topics.entries()) {
+    const track = current(index)
+    expect(track.querySelector('.recent-focus__identity small')?.textContent).toBe(topic.title)
+    expect(track.querySelector('.recent-focus__gutter')?.getAttribute('title')).toContain(topic.title)
+    if (index > 1) expect(group(track).dataset.timelineProject).toBe(key('unknown-project'))
+  }
+  const boardName = () => dom.container.querySelector('[data-session-id="task-0"]')?.closest('.focus-project-lanes__row')?.querySelector('.focus-project-lanes__axis')?.textContent
+  expect(boardName()).toContain('Research')
+  const before = useAppStore.getState()
+  await act(async () => useAppStore.setState({ topicCategories: [{ ...categories[0]!, title: 'Science' }, categories[1]!] }))
+  expect(boardName()).toContain('Science')
+  expect(group(current(0))).toBe(research)
+  expect(research.querySelector('strong')?.textContent).toBe('Science')
+  expect(group(past).querySelector('strong')?.textContent).toBe('Earlier group')
+  const folder = { ...composerConfig.workspaces[0]!, id: 'registered-folder', path: categories[0]!.directoryPath }
+  await act(async () => useAppStore.setState({ config: { ...before.config!, workspaces: [scratchWorkspace, folder] }, activeWorkspaceId: folder.id }))
+  expect(scope()).toEqual([key(folder.id)])
+  expect(group(current(0)).dataset.timelineProject).toBe(key(folder.id))
+  expect(group(current(1)).querySelector('strong')?.textContent).toBe('Science')
+  expect(current(2)).toBeNull()
+  expect(current(3)).toBeNull()
+  for (const field of ['sessions', 'agentFocus', 'tabs', 'layouts'] as const) expect(useAppStore.getState()[field]).toBe(before[field])
 })
