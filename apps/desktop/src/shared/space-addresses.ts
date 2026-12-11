@@ -268,7 +268,8 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
     addZone(homeZoneId(container), scratch.id, container, scratch.path)
     for (const category of categories) {
       const current = spaces.get(category.spaceId)
-      if (current && (current.kind !== 'folder' || current.topicId !== undefined ||
+      if (category.spaceId === container) continue
+      if (current && ((current.kind !== 'folder' && current.kind !== 'container') || current.topicId !== undefined ||
           current.hostId !== category.hostId || current.directoryPath !== category.directoryPath)) continue
       spaces.set(category.spaceId, mergeProjectSpace(current, categorySpaceFact(category)))
     }
