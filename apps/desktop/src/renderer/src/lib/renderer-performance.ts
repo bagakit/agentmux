@@ -1,3 +1,4 @@
+import { add, timing } from './renderer-work-timing'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { createInputPerformanceRecorder, isTerminalMouseReportPayload, readInputObservation, RENDERER_SESSION_EVENT_TYPES, RENDERER_SURFACE_MODULES, RENDERER_TIMING_KINDS } from '@agentmux/core/control'
 import type { RendererSurfaceModule, RendererSurfaceModuleCost } from '@agentmux/core/control'
@@ -6,12 +7,7 @@ import type { DesktopRuntimeEvent } from '../../../shared/contracts'
 import { tabSwitchObservation } from './tab-switch-observation'
 import { surfaceSwitchObservation } from './surface-switch-observation'
 
-const timing = (): RendererWorkTiming => ({ count: 0, totalMs: 0, maxMs: 0 })
 const consumer = (): RendererConsumerCost => ({ checks: 0, changes: 0, commits: 0 })
-function add(target: RendererWorkTiming, duration: number) {
-  const ms = Math.max(0, duration)
-  target.count++; target.totalMs += ms; target.maxMs = Math.max(target.maxMs, ms)
-}
 const timingKinds = RENDERER_TIMING_KINDS
 const SLOW_EVENT_MIN_MS = 50
 type TimingKind = typeof timingKinds[number]

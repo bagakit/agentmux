@@ -1,11 +1,8 @@
-import type { RendererTerminalCost, RendererWorkSource, RendererWorkTiming } from '@agentmux/core/control'
+import { add, timing } from './renderer-work-timing'
+import type { RendererTerminalCost, RendererWorkSource } from '@agentmux/core/control'
 
 type Interaction = RendererTerminalCost['interaction']
 type Context = Omit<NonNullable<Interaction['lastEvent']>, 'kind' | 'observedAt' | 'delayMs'>
-const timing = (): RendererWorkTiming => ({ count: 0, totalMs: 0, maxMs: 0 })
-function add(timing: RendererWorkTiming, duration: number) {
-  timing.count++; timing.totalMs += duration; timing.maxMs = Math.max(timing.maxMs, duration)
-}
 
 /** Passive observations only: no input values, DOM reads, timers or capability decisions. */
 export function createTerminalInteractionObservation({ host, readContext, readSource, slow,
