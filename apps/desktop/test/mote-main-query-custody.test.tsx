@@ -127,15 +127,49 @@ it('actual App admits an independent new Query when old creation observation is 
 },45000)
 
 it('the shared creation projection excludes old bound input custody while keeping its original inspection',async()=>{
-  const f=await originalBoundQuery(),readings:Array<{ready:boolean;pending:string[]}> = [],creations:string[][]=[]
+  const f=await originalBoundQuery(),readings:Array<{ready:boolean;pending:string[];inspect:(id:string)=>void}> = [],creations:string[][]=[]
   await app!.mount(<MoteDialogueViewProvider scope={f.scope} active><MoteMainActions scope={f.scope} active onConfigure={()=>{}}
-    onPendingCreation={ids=>creations.push(ids)} renderStart={state=>{readings.push({ready:state.ready,pending:state.pending});return null}} /></MoteDialogueViewProvider>)
+    onPendingCreation={ids=>creations.push(ids)} renderStart={state=>{readings.push({ready:state.ready,pending:state.pending,inspect:state.inspect});return null}} /></MoteDialogueViewProvider>)
   await wait(()=>expect(readings.at(-1)?.pending).toContain(f.oldId))
   await wait(()=>expect(creations.at(-1)).toEqual([]))
   expect(readings.at(-1)?.ready).toBe(true)
   expect(readings.at(-1)?.pending).toContain(f.oldId)
+  expect(f.inspect).not.toHaveBeenCalled()
+  await act(async()=>readings.at(-1)!.inspect(f.oldId))
   expect(f.inspect.mock.calls.some(([input])=>input.creation.operationId===f.oldId)).toBe(true)
   expect(f.open).not.toHaveBeenCalled()
+})
+
+it.each([false,true])('keeps one historical question inspectable without making its unavailable setup block a new Main (retained=%s)',async retained=>{
+  const f=await originalBoundQuery()
+  if(!retained)useAppStore.setState({moteMainCreationReferences:{}})
+  const inspect=f.inspect.getMockImplementation()!
+  f.inspect.mockImplementation(async input=>{
+    if(input.creation.operationId===f.oldId)throw Error('Historical setup unavailable')
+    return inspect(input)
+  })
+  const reading=await readMoteMainAction(f.scope)
+  expect(reading).toMatchObject({pendingOperationId:null,pendingStarts:[f.oldId],previousCreation:null,issue:null})
+  expect(f.inspect).not.toHaveBeenCalled()
+  await app!.mount();await settleMoteApp();await click(app!.container,'Discussion')
+  await click(app!.container,'主 Agent');await click(document.body,'更换主 Agent…')
+  const prompt='New question while historical setup is unavailable'
+  await act(async()=>useLauncherState.getState().setDraft(f.key,'prompt',prompt))
+  await wait(()=>expect(button(app!.container,'Send')?.disabled).toBe(false))
+  const history=app!.container.querySelector('[data-main-original-request]')!
+  expect(history.textContent).toContain(f.oldId)
+  await act(async()=>history.querySelector('summary')!.click())
+  await click(history,'核对原开始请求')
+  await wait(()=>expect(f.inspect.mock.calls.some(([input])=>input.creation.operationId===f.oldId)).toBe(true))
+  expect(button(app!.container,'Send')?.disabled).toBe(false)
+  expect(f.advance).not.toHaveBeenCalled()
+  await click(app!.container,'Send')
+  await wait(()=>expect(f.advance).toHaveBeenCalledOnce())
+  expect(f.open).toHaveBeenCalledOnce()
+  const request=f.open.mock.calls[0]![0]
+  expect(request.operationId).not.toBe(f.oldId)
+  expect(request.moteMain?.deferredInput?.prompt).toBe(prompt)
+  expect(spatialAgentOpenRecord((await f.spatial.read())!.graph,f.oldId)).toEqual(f.original)
 })
 
 it('a genuinely pending Core creation keeps its original inspection and does not admit a second creation',async()=>{
