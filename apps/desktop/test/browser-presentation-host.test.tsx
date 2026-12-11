@@ -8,7 +8,8 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { BrowserPane } from '../src/renderer/src/components/BrowserPane'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
-import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { createWorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
+import type { BrowserSnapshot } from '../src/shared/contracts'
 import type { WorkbenchBrowserPresentation } from '../src/renderer/src/components/BrowserPresentationStage'
 import { installDesktopPresentationOwner, readDesktopPresentation } from '../src/renderer/src/lib/desktop-presentation'
 import { workbenchRegionProjectionSlotId } from '../src/renderer/src/lib/workbench-projection'
@@ -179,6 +180,128 @@ it('uses Survey window coverage for its live page even when the main window has 
   } finally { width.mockRestore(); rect.mockRestore(); select.mockRestore(); preview.mockRestore() }
 })
 
+it('[browser-app-link] keeps the original page interactive and scopes each answer to the exact question', async () => {
+  expect(__AGENTMUX_WEB_PREVIEW__).toBe(false)
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 80, 720, 360))
+  const select = vi.spyOn(api.browser, 'activatePresentation').mockResolvedValue({ outcome: 'selected' })
+  const preview = vi.spyOn(api.browser, 'armPresentationCapture').mockRejectedValue(new Error('Preview unavailable'))
+  const recovery = vi.spyOn(api.browser, 'getRecoveryPreview')
+  const reload = vi.spyOn(api.browser, 'reload')
+  const navigate = vi.spyOn(api.browser, 'navigate')
+  let acknowledge!: (snapshot: BrowserSnapshot) => void
+  const answer = vi.spyOn(api.browser, 'answerAppLink').mockImplementation(() => new Promise(resolve => { acknowledge = resolve }))
+  try {
+    await withPane('page', true, async ({ host, primary, publish, browser, create }) => {
+      const stage = host.querySelector('[data-native-browser-stage]')
+      const address = host.querySelector<HTMLInputElement>('[aria-label="Browser address"]')!
+      const choices = (parent: HTMLElement) => parent.querySelector<HTMLInputElement>('.browser-app-link input[type="checkbox"]')!
+      const visibility = () => vi.mocked(api.browser.updatePresentation).mock.calls
+        .filter(([id]) => id === 'survey-original-lease').map(([, geometry]) => geometry.visible)
+      expect(stage).not.toBeNull()
+      expect(select).toHaveBeenCalledWith('survey-original-lease', { kind: 'select', focus: 'preserve' })
+      await act(async () => {
+        address.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(address, 'draft address')
+        address.dispatchEvent(new Event('input', { bubbles: true }))
+        address.setSelectionRange(2, 6)
+      })
+      const first = { requestId: 'first', url: 'demo://object/verify', scheme: 'demo' }
+      await publish({ appLinkPrompt: first })
+      expect(document.activeElement).toBe(address)
+      expect(host.querySelector('.browser-app-link code')?.textContent).toBe(first.url)
+      await act(async () => choices(host).click())
+      expect(choices(primary).checked).toBe(false)
+      await publish({ appLinkPrompt: { ...first }, title: 'Updated title' })
+      expect(choices(host).checked).toBe(true)
+      // Same URI, distinct request. The previous choice must not grant a persistent preference.
+      await publish({ appLinkPrompt: { ...first, requestId: 'next' } })
+      expect(choices(host).checked).toBe(false)
+      const open = [...host.querySelectorAll<HTMLButtonElement>('.browser-app-link button')].find(button => button.textContent === 'Open')!
+      await act(async () => open.click())
+      expect(answer.mock.calls).toEqual([[browser.browserId, 'next', true, false]])
+      expect(open.disabled).toBe(true)
+      const message = 'Could not confirm opening the demo: link. Check the destination before trying again.'
+      const appLinkNotice = { requestId: 'next', message }
+      await publish({ appLinkNotice })
+      // An earlier IPC acknowledgement may follow the authoritative system result.
+      await act(async () => acknowledge({ ...browser, appLinkNotice: null }))
+      expect(useAppStore.getState().tabs['original-tab']?.regions[browser.regionId]).toMatchObject({ appLinkNotice })
+      expect(host.querySelector('.browser-app-link-prompt')).toBeNull()
+      expect(host.textContent).toContain(message)
+      expect(primary.textContent).toContain(message)
+      await act(async () => host.querySelector<HTMLButtonElement>('.browser-app-link [aria-expanded="true"]')!.click())
+      expect(host.textContent).not.toContain(message)
+      expect(primary.textContent).toContain(message)
+      await act(async () => host.querySelector<HTMLButtonElement>('.browser-app-link [aria-expanded="false"]')!.click())
+      expect(host.textContent).toContain(message)
+      await act(async () => host.querySelector<HTMLButtonElement>('.browser-app-link [aria-expanded="true"]')!.click())
+      await publish({ appLinkNotice: { ...appLinkNotice } })
+      expect(host.textContent).not.toContain(message)
+      const repeated = { requestId: 'repeated', message }
+      await publish({ appLinkNotice: repeated })
+      expect(host.textContent).toContain(message)
+      expect(host.querySelector('[data-native-browser-stage]')).toBe(stage)
+      expect(host.querySelector('[aria-label="Browser address"]')).toBe(address)
+      expect(address.value).toBe('draft address')
+      expect([address.selectionStart, address.selectionEnd]).toEqual([2, 6])
+      expect(visibility()).toContain(true)
+      expect(visibility()).not.toContain(false)
+      for (const action of [create, navigate, reload, recovery, api.browser.removePresentation]) expect(action).not.toHaveBeenCalled()
+      expect(answer).toHaveBeenCalledOnce()
+      await publish({ certificateRequest: { requestId: 'review', url: browser.url, navigationId: browser.navigationId,
+        error: 'net::ERR_CERT_AUTHORITY_INVALID', fingerprint: 'AB'.repeat(32), subject: 'Subject', issuer: 'Issuer',
+        validFrom: 'Start of validity', validTo: 'End of validity', scope: 'profile-connections' }, appLinkPrompt: first })
+      expect(host.querySelector('[aria-label="Server certificate decision"]')).not.toBeNull()
+      expect(host.querySelector('.browser-app-link')).toBeNull()
+      expect(visibility().at(-1)).toBe(false)
+      await publish({})
+      expect(visibility().at(-1)).toBe(true)
+      await publish({ error: 'ERR_NAME_NOT_RESOLVED (-105)', appLinkNotice: repeated })
+      assertPane(host, 'error')
+      expect(visibility().at(-1)).toBe(false)
+      expect(recovery).toHaveBeenCalledWith(browser.browserId)
+    })
+  } finally { for (const spy of [rect, select, preview, recovery, reload, navigate, answer]) spy.mockRestore() }
+})
+
+it('[browser-app-link] keeps an unconfirmed answer reviewable without replaying it or leaking the IPC error', async () => {
+  const answer = vi.spyOn(api.browser, 'answerAppLink').mockRejectedValueOnce(new Error('Private handler details'))
+  try {
+    await withPane('page', true, async ({ host, publish, browser }) => {
+      const actions = () => [...host.querySelectorAll<HTMLButtonElement>('.browser-app-link-prompt button')]
+      const prompt = { requestId: 'compose', url: 'other+app://compose/\u202etxt', scheme: 'other+app' }
+      const unreadable = 'Could not check saved app link choices. Review this request or check Settings › Browser.'
+      await publish({ appLinkPrompt: prompt, appLinkNotice: { requestId: prompt.requestId, message: unreadable } })
+      expect(host.textContent).toContain(unreadable)
+      expect(host.textContent).toContain('Open in another app?')
+      expect(host.querySelector('.browser-app-link code')?.textContent).toBe('other+app://compose/%E2%80%AEtxt')
+      expect(actions().map(button => button.textContent)).toEqual(['Not now', 'Open'])
+      const deny = actions()[0]!
+      await act(async () => deny.click())
+      expect(answer.mock.calls).toEqual([[browser.browserId, 'compose', false, false]])
+      expect(host.textContent).toContain('Your answer could not be confirmed')
+      expect(host.textContent).not.toContain('Private handler details')
+      expect(deny.disabled).toBe(false)
+      await act(async () => host.querySelector<HTMLInputElement>('.browser-app-link input')!.click())
+      expect(actions().map(button => button.textContent)).toEqual(['Block', 'Allow'])
+      answer.mockResolvedValue(browser)
+      await act(async () => actions()[0]!.click())
+      expect(answer.mock.calls[1]).toEqual([browser.browserId, 'compose', false, true])
+      const result = 'You chose not to open this other+app: link. Could not confirm saving your choice. Check Settings › Browser.'
+      await publish({ appLinkNotice: { requestId: prompt.requestId, message: result } })
+      expect(host.textContent).toContain(result)
+      expect(host.textContent).not.toContain('Your answer could not be confirmed')
+      await publish({ appLinkPrompt: { requestId: 'object', url: 'amux://object/path', scheme: 'amux' }, appLinkNotice: null })
+      expect(host.textContent).toContain('Open this object in AgentMux?')
+      expect(host.textContent).not.toContain(result)
+      expect(actions().map(button => button.textContent)).toEqual(['Not now', 'Open'])
+      await publish({ appLinkNotice: null })
+      expect(host.querySelector('.browser-app-link')).toBeNull()
+      expect(answer).toHaveBeenCalledTimes(2)
+    })
+  } finally { answer.mockRestore() }
+})
+
 it.each(['initial-missing', 'retargeted-missing'] as const)(
   '[browser-secondary-placement] keeps positive-size %s content Native-invisible until its exact frame arrives',
   async mode => {
@@ -330,7 +453,7 @@ function assertPane(host: HTMLElement, shape: Shape) {
 async function withPane(shape: Shape, early: boolean, check: (fixture: {
   root: ReturnType<typeof createRoot>; primary: HTMLElement; host: HTMLElement;
   render: (next?: WorkbenchBrowserPresentation[], primaryHost?: string) => Promise<void>;
-  browser: ReturnType<typeof createWorkbenchTab>['regions'][string];
+  browser: BrowserWorkbenchSurface; publish: (change: Partial<BrowserSnapshot>) => Promise<void>;
   create: MockInstance<typeof api.browser.create>; presentations: WorkbenchBrowserPresentation[]
 }) => Promise<void>, showSpaceFirst = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -358,11 +481,20 @@ async function withPane(shape: Shape, early: boolean, check: (fixture: {
     vi.spyOn(api.browser, 'onPresentationEvent').mockImplementation(() => () => {})]
   const primary = document.createElement('div'); primary.hidden = !showSpaceFirst; document.body.append(primary); const root = createRoot(primary)
   const host = document.createElement('div'); host.id = presentations[1]!.stageHostId; if (early) document.body.append(host)
-  const render = (next = presentations, primaryHost = 'space-original-host') => act(async () => root.render(createElement(BrowserPane, {
-    tab: browser, presentations: next, visible: false, presentationTargetId: primaryHost,
-    renderPresentationFrame: content => createElement('section', { 'data-workbench-region-id': browser.regionId }, content)
-  })))
-  try { await render(); await settle(); await check({ root, primary, host, render, browser, create, presentations }) }
+  const render = (next = presentations, primaryHost = 'space-original-host') => act(async () => {
+    const current = useAppStore.getState().tabs[tab.id]?.regions[browser.regionId]
+    if (current?.kind !== 'browser') throw new Error('Missing original browser')
+    root.render(createElement(BrowserPane, {
+      tab: current, presentations: next, visible: false, presentationTargetId: primaryHost,
+      renderPresentationFrame: content => createElement('section', { 'data-workbench-region-id': browser.regionId }, content)
+    }))
+  })
+  const publish = async (change: Partial<BrowserSnapshot>) => {
+    await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated',
+      browser: { ...page, loading: false, appLinkNotice: null, certificateRequest: null, ...change } }))
+    await render()
+  }
+  try { await render(); await settle(); await check({ root, primary, host, render, browser, publish, create, presentations }) }
   catch (error) { if (error instanceof AggregateError) throw new Error(error.errors.map(entry => entry?.stack ?? String(entry)).join("\n")); throw error }
   finally { await act(async () => root.unmount()); primary.remove(); host.remove(); useAppStore.setState(initial, true); spies.forEach(spy => spy.mockRestore()); vi.unstubAllGlobals() }
 }

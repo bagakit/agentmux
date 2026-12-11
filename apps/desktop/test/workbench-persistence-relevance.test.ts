@@ -881,7 +881,8 @@ describe('actual Store persistence relevance', () => {
     for (let index = 0; index < 20; index += 1) {
       vi.advanceTimersByTime(100)
       store.getState().applyBrowserEvent({ type: 'updated', browser: { ...next, loading: index % 2 === 0,
-        driving: true, appLinkPrompt: { url: 'generic-app://private-fixture', scheme: 'generic-app' } } })
+        driving: true, appLinkPrompt: { requestId: 'private-question', url: 'generic-app://private-fixture', scheme: 'generic-app' },
+        appLinkNotice: { requestId: 'private-question', message: 'A transient app link result' } } })
     }
     expect(writes.map(({ at }) => at - start)).toEqual([400])
     expect(saved().state.toolsOpen).toBe(false)
