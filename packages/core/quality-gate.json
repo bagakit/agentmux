@@ -202,7 +202,8 @@
     "project-markdown-sections": "packages/core/test/project-section.test.ts",
     "project-link-commit": "apps/host/test/project-continuity.test.ts",
     "raw-input-recovery-cost": "packages/core/test/session-resumed-interruption.test.ts",
-    "goal-report-provenance": "packages/core/test/goal-plan-state.test.ts"
+    "goal-report-provenance": "packages/core/test/goal-plan-state.test.ts",
+    "hosted-replay-backpressure": "packages/core/test/terminal-attachment-transfer.test.ts"
   },
   "coverage": {
     "performance": [
@@ -278,7 +279,8 @@
       "retained-creation-branches",
       "creation-path-restart",
       "original-takeover-endpoints",
-      "raw-input-recovery-cost"
+      "raw-input-recovery-cost",
+      "hosted-replay-backpressure"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -316,7 +318,8 @@
       "agent-derive-targets",
       "derive-cli-source-scope",
       "creation-path-restart",
-      "raw-input-recovery-cost"
+      "raw-input-recovery-cost",
+      "hosted-replay-backpressure"
     ],
     "disk": [
       "terminal-readiness",
@@ -383,5 +386,5 @@
       "original-takeover-endpoints"
     ]
   },
-  "revision": "3ffc5d4e8b9252ce1a35c2dc4cec86f13c24860fd134f9d0f3d1ea5b92e7878f"
+  "revision": "02a3327b3bd86df1aafea59f7c00c6a7af65d68d2ccb2dd5ec3458c36f70402a"
 }
