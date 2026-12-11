@@ -7,6 +7,7 @@ import type { SessionControl } from '../../../apps/desktop/src/shared/contracts.
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { HostedAttachmentOpening, splitHostedAttachment } from '../src/hosted-attachment-transfer.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
+import type { AgentMuxHostedStreamValue } from '../src/hosted-client-contract.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { AgentMuxHostedTransferReader, AGENTMUX_HOSTED_TRANSFER_CHUNK_BYTES, AGENTMUX_HOSTED_TRANSFER_MAX_BYTES } from '../src/hosted-value.js'
 import { hostedCarrierPerformance } from '../src/performance-diagnostics.js'
@@ -141,6 +142,70 @@ it.each(['small', 'paged', 'cancel'] as const)('bounds work before the first wri
   if (mode === 'cancel') expect(hostedCarrierPerformance.snapshot().encodedBytes).toBe(cancelledAt)
   expect(kinds).toEqual(mode === 'cancel' ? ['attachment-opening'] : mode === 'small' ? ['initial', 'terminal-output']
     : ['attachment-opening', ...replay.map(() => 'attachment-replay'), 'attachment-complete', 'terminal-output'])
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('releases both drained replays while same-Run readers still share live output', async () => {
+  const f = await rpcOwnerFixture(['original-agent']); cleanup.push(f.close)
+  const runId = 'run-original-agent', end = 310_001
+  const openings: Array<{ source: string; bytes: WeakRef<ArrayBufferLike> }> = []
+  // Plain functions keep mock result histories from owning either replay.
+  const read = (source: string) => async (id: string, startByte: number) => {
+    const dataBytes = new Uint8Array(end - startByte).fill(97)
+    openings.push({ source, bytes: new WeakRef(dataBytes.buffer) })
+    return { run: { ...f.run(id), latestOutputBytes: end }, terminal: { type: 'not-requested' }, gap: null, resizeRevision: 0,
+      replay: [{ type: 'data', runId: id, startByte, endByte: end, dataBytes, data: 'a'.repeat(dataBytes.length) }] }
+  }
+  f.inner.kernel.attach = read('refresh')
+  f.inner.kernel.replay = read('replay')
+  const hosted = new AgentMuxHostedRuntimeService(f.client, null, () => hostedTestOwner(f.client)); cleanup.push(() => hosted.dispose())
+  const watch = async (consumerId: string, afterByte: number) => {
+    const reader = new AgentMuxHostedTransferReader(), initial: number[][] = [], live: string[] = []
+    let opening: HostedAttachmentOpening | undefined
+    const handle = await hosted.subscribe('runtime.attachment-watch', { consumerId, fence: hostedTestFence,
+      target: { kind: 'run', runId }, view: 'raw', afterByte }, event => {
+      if (event.type !== 'snapshot') throw Error('Unexpected attachment failure')
+      const frame = reader.accept(event.data) as AgentMuxHostedStreamValue | undefined
+      if (frame?.kind === 'attachment-opening') opening = new HostedAttachmentOpening(frame)
+      else if (frame?.kind === 'attachment-replay' || frame?.kind === 'attachment-complete') {
+        const value = opening!.accept(frame)
+        if (value && !('attachment' in value)) {
+          for (const item of value.replay) initial.push([item.startByte, item.endByte, item.dataBytes.length])
+          opening = undefined
+        }
+      } else if (frame?.kind === 'event' && frame.event.type === 'terminal-output') live.push(new TextDecoder().decode(frame.event.dataBytes))
+    })
+    await handle.start!()
+    expect(initial).toEqual([[afterByte, end, end - afterByte]])
+    return { handle, live }
+  }
+  const first = await watch('reader-first', 0), second = await watch('reader-second', 1)
+  expect(openings.map(item => item.source)).toEqual(['refresh', 'replay'])
+
+  const { setFlagsFromString } = await import('node:v8')
+  const { runInNewContext } = await import('node:vm')
+  const { setImmediate: nextJob } = await import('node:timers/promises')
+  const exposed = runInNewContext('typeof gc === "function"')
+  if (!exposed) setFlagsFromString('--expose-gc')
+  try {
+    const collect: () => void = runInNewContext('gc')
+    for (let i = 0; i < 4; i++) { await nextJob(); collect(); await nextJob() }
+  } finally { if (!exposed) setFlagsFromString('--no-expose-gc') }
+  expect(openings.filter(item => item.bytes.deref()).map(item => item.source)).toEqual([])
+
+  const core = f.client as unknown as { acceptKernelEvent(event: AgentMuxRunDataEvent): void }
+  const send = async (startByte: number, data: string) => {
+    core.acceptKernelEvent({ type: 'data', runId, startByte, endByte: startByte + 1, data, dataBytes: Buffer.from(data) })
+    await nextJob()
+  }
+  await send(end, 'x')
+  expect([first.live, second.live]).toEqual([['x'], ['x']])
+  await first.handle.dispose()
+  expect(f.inner.kernel.detach).not.toHaveBeenCalled()
+  await send(end + 1, 'y')
+  expect([first.live, second.live]).toEqual([['x'], ['x', 'y']])
+  await second.handle.dispose()
+  expect(f.inner.kernel.detach).toHaveBeenCalledExactlyOnceWith(runId)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
