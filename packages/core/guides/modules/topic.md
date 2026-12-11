@@ -102,13 +102,23 @@ uses the original `expectedRevision`. Use `--entry-resources` on knowledge list 
 to retain the resource observed with each returned Topic’s entries. A matching saved body
 is a current observation. Only the original write response certifies that submission.
 
+## Search a Project's Topics
+
+Use `topic knowledge search --space ID --query TEXT` with the Space from
+`project ls`. Add `--topic ID` to narrow the search to one Topic displayed
+in that Project. The Host selects members before counting matches. A document
+may match even when no saved entry matches. Open the returned file target
+directly. Use `topic knowledge project --space ID --query TEXT` for the
+Project's explicitly collected Markdown sources.
+
 ## Read an original search observation
 
 `topic knowledge search` returns `observation.record.searchId` together with the original
 query, scope, outcome and measured costs. Use `topic knowledge history --search ID` to read
 that retained observation without repeating the search or reading document bodies. Optional
-`--topic ID`, `--query TEXT` and `--limit N` filter the original records; query text matches
-exactly. Read the leaf help for the current accepted fields and limits.
+`--space ID`, `--topic ID` and `--query TEXT` match the original recorded scope
+and query exactly. The Project filter excludes older records with no recorded
+Space. Apply `--limit N` to the matching records.
 
 History reports `hasMore`, retention and unavailable independently. An absent record can
 mean it was not saved or has been pruned; it never proves that the search did not run.
