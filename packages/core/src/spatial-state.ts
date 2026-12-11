@@ -1,9 +1,8 @@
 import { TAKEOVER_CANCELLATION_RESOURCE, takeoverCancellationRecord, type TakeoverCancellationAdmission } from './agent-takeover-cancellation-record.js';
 import { SPACE_LINK_RESOURCE, spaceLinkDocument, type SpaceLinkTarget, type SpaceLinkAddress } from './space-link.js';
-import { directoryIdentity } from './space-identity.js';
-import { mergeProjectSpace, projectSpace } from './project-model.js';
-import { folderSpaceFacts, folderResourceIdentity, isFolderWorkspaceZone, type FolderSpaceResource, type FolderDirectoryResource } from './space-folder.js';
-import { folderDirectoryFacts, folderDirectoryResourceKey, retainFolderDirectoryIdentity } from './space-folder-resources.js';
+import { originalFolderWorkspace, registerFolderWorkspace } from './project-registration.js';
+import { folderResourceIdentity, type FolderSpaceResource, type FolderDirectoryResource } from './space-folder.js';
+import { folderDirectoryFacts, folderDirectoryResourceKey, folderWorkspaceBindings, retainFolderDirectoryIdentity } from './space-folder-resources.js';
 import { mintObjectId } from './object-id.js';
 import { watch, type FSWatcher } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -545,81 +544,39 @@ export class AgentMuxSpatialStateStore {
   }
   /** Explicit registration of an already configured resource; reads never ensure it. */
   async registerFolder(resource: FolderSpaceResource) {
-    const { space, zone } = folderSpaceFacts(resource);
     return this.locked(async () => {
       const current = await this.read();
       const graph: AgentMuxSpatialGraph = current ? structuredClone(current.graph) : { spaces: [], zones: [], tabs: [], regions: [], bindings: [], layouts: {}, tabLayouts: {}, resources: {} };
-      const originalSpace = graph.spaces.find(value => value.spaceId === space.spaceId);
-      const originalZone = graph.zones.find(value => value.zoneId === zone.zoneId);
-      const category = originalSpace?.kind === 'container' && projectSpace(graph, originalSpace)?.categoryId;
-      if (originalSpace && !category && (originalSpace.kind !== space.kind || originalSpace.hostId !== space.hostId ||
-          originalSpace.directoryPath !== space.directoryPath || originalSpace.projectId !== space.projectId) ||
-          originalZone && (!isFolderWorkspaceZone(space, originalZone) || originalZone.kind !== zone.kind ||
-            originalZone.workspaceId !== zone.workspaceId || originalZone.directoryPath !== zone.directoryPath)) {
-        throw new AgentMuxError('The registered Folder identity contradicts its original Space or Zone. Existing members, names and Runs are retained.', 'SPACE_RESOURCE_CHANGED');
-      }
-      const binding = graph.bindings.some(value => value.spaceId === space.spaceId && value.zoneId === zone.zoneId);
-      const created = !!category || !originalSpace || !originalZone || !binding;
-      if (!created) return { state: projectSpatialState(current!), spaceId: space.spaceId, zoneId: zone.zoneId, created: false };
-      if (!originalSpace) graph.spaces.push(space);
-      else if (category) Object.assign(originalSpace, mergeProjectSpace(originalSpace, space));
-      if (!originalZone) graph.zones.push(zone);
-      if (!binding) graph.bindings.push({ spaceId: space.spaceId, zoneId: zone.zoneId });
-      const state = await this.writeLocked(current, parseAgentMuxSpatialGraph(graph));
-      return { state: projectSpatialState(state), spaceId: space.spaceId, zoneId: zone.zoneId, created: true };
+      const expected = folderResourceIdentity(resource);
+      const original = originalFolderWorkspace(folderWorkspaceBindings(graph, expected).workspaces, expected.projectRootPath, resource.id);
+      const registration = registerFolderWorkspace(graph, resource, original);
+      const state = registration.created ? await this.writeLocked(current, parseAgentMuxSpatialGraph(graph)) : current!;
+      return { ...registration, state: projectSpatialState(state) };
     });
   }
   /** A new explicit Source directory shares the original graph and lock, never the client config writer. */
   async registerDirectory(input: { runtimeId: string; directory: FolderDirectoryResource; workspaceId?: string },
-    configured: (graph: AgentMuxSpatialGraph) => Promise<readonly FolderSpaceResource[]>, assertCurrent: () => Promise<void>) {
+    configured: (graph: AgentMuxSpatialGraph, bindings: ReturnType<typeof folderWorkspaceBindings>['workspaces']) => Promise<readonly FolderSpaceResource[]>, assertCurrent: () => Promise<void>) {
     return this.locked(async () => {
       const current = await this.read();
       const graph: AgentMuxSpatialGraph = current ? structuredClone(current.graph) : { spaces: [], zones: [], tabs: [], regions: [], bindings: [], layouts: {}, tabLayouts: {}, resources: {} };
       const expected = input.directory;
       const matches = (r: FolderSpaceResource) => { const actual = folderResourceIdentity(r); return actual.hostId === expected.hostId && actual.workspacePath === expected.workspacePath && actual.projectRootPath === expected.projectRootPath; };
-      const configuredResources = await configured(graph);
+      const { workspaces } = folderWorkspaceBindings(graph, expected);
+      const configuredResources = await configured(graph, workspaces);
       const registered = configuredResources.filter(r => matches(r) && (input.workspaceId === undefined || input.workspaceId === r.id));
-      const spacesById = new Map(graph.spaces.map(space => [space.spaceId,space])), zonesById = new Map(graph.zones.map(zone => [zone.zoneId,zone]));
-      const directorySpaceId = directoryIdentity(expected.hostId, expected.projectRootPath);
-      const admitted = new Map(folderDirectoryFacts(graph).folders.map(f => [f.resource.id, f]));
-      const originals = graph.bindings.flatMap(binding => {
-        const space = spacesById.get(binding.spaceId), zone = zonesById.get(binding.zoneId);
-        if (!space || !zone || space.hostId !== expected.hostId || space.directoryPath !== expected.projectRootPath ||
-            !isFolderWorkspaceZone(space, zone, admitted.get(zone.workspaceId)) || zone.directoryPath !== expected.workspacePath ||
-            (input.workspaceId !== undefined && zone.workspaceId !== input.workspaceId)) return [];
-        // A saved workspace binding can outlive Folder discovery. Only the canonical
-        // directory pair qualifies, never a topic, a Home or a display-only link.
-        const retained = space.kind === 'container' && space.projectId === null && space.topicId === undefined &&
-          space.spaceId === directorySpaceId && (expected.projectRootPath === expected.workspacePath && zone.kind === 'directory' ||
-            projectSpace(graph, space)?.categoryId);
-        return retained || space.kind === 'folder' ? [{ space, zone }] : [];
-      });
-      const ids = new Set([...registered.map(r => r.id), ...originals.map(r => r.zone.workspaceId)]);
-      if (ids.size > 1 || originals.length > 1 || registered.length > 1) throw new AgentMuxError('Several original Folder resources match this directory. Inspect them and choose an exact original Workspace or Space; no identity was selected.', 'SPACE_REGISTRATION_AMBIGUOUS');
-      if (input.workspaceId !== undefined && !ids.has(input.workspaceId)) throw new AgentMuxError('The selected Workspace is not an original candidate for this directory.', 'SPACE_RESOURCE_CHANGED');
-      const original = originals[0], id = ids.size ? [...ids][0]! : mintObjectId();
+      const original = originalFolderWorkspace(workspaces, expected.projectRootPath, input.workspaceId);
+      const selected = registered[0]?.id ?? original?.zone.workspaceId;
+      if (registered.length > 1 || original && original.zone.workspaceId !== selected) throw new AgentMuxError('Several original Folder resources match this directory. Inspect them and choose an exact original Workspace or Space; no identity was selected.', 'SPACE_REGISTRATION_AMBIGUOUS');
+      if (input.workspaceId !== undefined && input.workspaceId !== selected) throw new AgentMuxError('The selected Workspace is not an original candidate for this directory.', 'SPACE_RESOURCE_CHANGED');
+      const id = selected ?? mintObjectId();
       if (configuredResources.some(r => r.id === id && !matches(r))) throw new AgentMuxError('The original Workspace ID now describes another configured resource. Keep both original records and inspect the Source.', 'SPACE_RESOURCE_CHANGED');
       const resource: FolderSpaceResource = registered[0] ?? { id, hostId: expected.hostId, path: expected.workspacePath,
         name: original?.space.name ?? basename(expected.workspacePath), kind: original?.zone.kind === 'worktree' ? 'worktree' : 'folder',
         ...(expected.projectRootPath === expected.workspacePath ? {} : { repoPath: expected.projectRootPath }),
         ...(original?.zone.branch ? { branch: original.zone.branch } : {}) };
-      // Reuse the bound objects in the locked graph copy. A failed witness recheck
-      // discards the copy; no second Space, Zone or Workspace is created.
-      const facts = folderSpaceFacts(resource), space = original?.space ?? facts.space, zone = original?.zone ?? facts.zone;
-      const existingSpace = spacesById.get(space.spaceId), existingZone = zonesById.get(zone.zoneId);
-      const restored = existingSpace?.kind === 'container' && (projectSpace(graph, existingSpace)?.categoryId ||
-        original && !graph.bindings.some(b => b.spaceId === directorySpaceId && zonesById.get(b.zoneId)?.kind === 'home'));
-      if (existingSpace && restored) {
-        Object.assign(existingSpace, mergeProjectSpace(existingSpace, facts.space));
-        delete existingSpace.issue;
-      }
-      if (existingSpace && (existingSpace.kind !== 'folder' || existingSpace.hostId !== expected.hostId || existingSpace.directoryPath !== expected.projectRootPath) ||
-          existingZone && (!isFolderWorkspaceZone(space, existingZone, admitted.get(id)) || existingZone.workspaceId !== id || existingZone.directoryPath !== expected.workspacePath)) throw new AgentMuxError('The original Folder identity names another resource. Existing work is retained.', 'SPACE_RESOURCE_CHANGED');
-      const bound = graph.bindings.some(b => b.spaceId === space.spaceId && b.zoneId === zone.zoneId);
-      let changed = !!restored || !existingSpace || !existingZone || !bound;
-      if (!existingSpace) graph.spaces.push(space);
-      if (!existingZone) graph.zones.push(zone);
-      if (!bound) graph.bindings.push({ spaceId: space.spaceId, zoneId: zone.zoneId });
+      const { spaceId, zoneId, created } = registerFolderWorkspace(graph, resource, original);
+      let changed = created;
       // Configured resources keep their original owner. Only a Core-owned directory adds this fact.
       const key = folderDirectoryResourceKey(id);
       if (!registered.length || Object.hasOwn(graph.resources,key)) {
@@ -629,13 +586,13 @@ export class AgentMuxSpatialStateStore {
         const saved = previous && typeof previous === 'object' && !Array.isArray(previous) && previous.resource;
         const name = saved && typeof saved === 'object' && !Array.isArray(saved) && saved.name;
         const admission = typeof name === 'string' && name ? { ...resource, name } : resource;
-        const fact = { runtimeId: input.runtimeId, resource: admission, directory: input.directory, spaceId: space.spaceId, zoneId: zone.zoneId };
+        const fact = { runtimeId: input.runtimeId, resource: admission, directory: input.directory, spaceId, zoneId };
         if (!isDeepStrictEqual(previous,fact)) { graph.resources[key] = fact; changed = true; }
       }
       await assertCurrent();
-      if (!changed) return { state: projectSpatialState(current!), spaceId: space.spaceId, zoneId: zone.zoneId, workspaceId: id, created: false };
+      if (!changed) return { state: projectSpatialState(current!), spaceId, zoneId, workspaceId: id, created: false };
       const state = await this.writeLocked(current, parseAgentMuxSpatialGraph(graph));
-      return { state: projectSpatialState(state), spaceId: space.spaceId, zoneId: zone.zoneId, workspaceId: id, created: true };
+      return { state: projectSpatialState(state), spaceId, zoneId, workspaceId: id, created: true };
     });
   }
   async admitTakeoverCancellation(admission: TakeoverCancellationAdmission) {

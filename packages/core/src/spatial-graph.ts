@@ -4,6 +4,7 @@ export * from './display-label.js';
 export * from './spatial-tab-composition.js';
 export * from './project-topic.js';
 export * from './project-model.js';
+export { registerProjectDescription } from './project-registration.js';
 import { isProjectTopicZone } from './project-topic.js';
 import type { AgentMuxSpaceCatalog, AgentMuxSpaceSelector } from './space-control.js';
 export type { AgentMuxProjectGroupFact } from './space-control.js';
