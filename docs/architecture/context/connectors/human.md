@@ -52,7 +52,9 @@ Lark OpenAPI 只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取
 
 ## 账号与会话发现
 
-`discover` 每次由原连接器核对用户账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号用 `next` 续查。Desktop 自动续查首屏后的最多 20 页，暂停后由用户显式继续。发现不查询对方资料，也不创建订阅。
+`discover` 每次由原连接器核对用户账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号与原查询词用 `next` 续查。Desktop 自动续查首屏后的最多 20 页，暂停后由用户显式继续。发现不查询对方资料，也不创建订阅。
+
+Desktop 和 Lark CLI 连接器共用 [`@agentmux/core/context-discovery`](../../../../packages/core/src/context/discovery.ts) 的本机匹配规则。连接器保留平台顺序和原始续页位置。Desktop 按精确 ID、精确名称、前缀和其余命中分组。当前输入用已确认的结果即时预览，停顿后提交的新查询独占一套游标。预览不参与续页，完整结果返回后以本次查到的 ID 为准。
 
 - Lark CLI 没有查询词时仍按原用户请求群和单聊列表，使用 `types=p2p,group` 的原始 API。输入查询词时使用 `im +chat-list --types p2p,group` 逐页读取，并按空白分词筛选。每个词都必须命中群名、单聊名或会话 ID 的至少一处，分页游标绑定原查询词。只保留会话 ID 与可用名称。
 - Lark OpenAPI 沿用飞书的[群列表](https://open.feishu.cn/document/server-docs/group/chat/list)只含用户加入的群，不含单聊。应用需启用机器人能力并具备群信息读取权限，如 `im:chat:read`。调用仍使用用户令牌。按 `has_more` 和 `page_token` 续查。
