@@ -198,17 +198,58 @@ it('reopens a PTY receipt before its native page without publishing or moving th
 
 it('does not promote a changed wire or conflicting off-page originals to acceptance', async () => {
   const f = await fixture({ textCarrier: true, saved: true })
-  const read = async () => projectConversationWindow(await complete(input => f.rpc.call('agent.conversation.inspect', input),
-    { ...f.reference, limit: 1 })).inputs.find(input => input.records.some(record => record.original.kind === 'captured'))!
+  const read = (limit: number, cursor?: string) => complete(input => f.rpc.call('agent.conversation.inspect', input),
+    { ...f.reference, limit, ...(cursor ? { cursor } : {}) })
   await appendFile(f.transcriptPath, jsonl([user('changed', [{ type: 'text', text: f.wire + '!' }]), user('latest')]))
-  expect((await read()).event.relations).toEqual([])
+  const captured = (snapshot: ConversationWindowSnapshot) => projectConversationWindow(snapshot).inputs.find(input =>
+    input.records.some(record => record.original.kind === 'captured'))!
+  expect(captured(await read(1)).event.relations).toEqual([])
   await appendFile(f.transcriptPath, jsonl([f.native('one', false), f.native('two', false), user('newest')]))
-  const ambiguous = await read()
-  expect(ambiguous.event.inputAdoption?.witnesses).toHaveLength(2)
-  expect(ambiguous.event.relations).toEqual([])
-  const { records } = projectConversationWindow(await f.read())
-  const record = records.find(row => row.records?.some(part => part.original.kind === 'captured'))!
-  expect(conversationSubmissionAdoption(record, record.records!.find(part => part.original.kind === 'captured')!)).toBe('ambiguous')
+  // Both off-page, split at the page boundary, then both in view.
+  const first = await read(1)
+  expect(first.window.navigation.older).toBeTruthy()
+  const next = await read(1, first.window.navigation.older!)
+  expect(next.window.navigation.older).toBeTruthy()
+  for (const snapshot of [first, next, await read(1, next.window.navigation.older!), await read(2), await read(100)]) {
+    const ambiguous = captured(snapshot)
+    expect(ambiguous.event.inputAdoption?.witnesses).toHaveLength(2)
+    expect(ambiguous.event.relations).toEqual([])
+    const record = projectConversationWindow(snapshot).records.find(row => row.records?.some(part => part.original.kind === 'captured'))!
+    expect(conversationSubmissionAdoption(record, record.records!.find(part => part.original.kind === 'captured')!)).toBe('ambiguous')
+  }
+})
+
+it('keeps a visible singleton readable but unconfirmed only while its bounded check is unavailable', async () => {
+  const f = await fixture({ textCarrier: true, saved: true })
+  await appendFile(f.transcriptPath, jsonl([user('earlier'), f.native('unique', false)]))
+  const probe = vi.spyOn(f.client.providers.get('codex'), 'readNativeMessageCandidates')
+  probe.mockRejectedValueOnce(new Error('Earlier messages unavailable'))
+  const read = (cursor?: string) => complete(input => f.rpc.call('agent.conversation.inspect', input),
+    { ...f.reference, limit: 1, ...(cursor ? { cursor } : {}) })
+  const adoption = (snapshot: ConversationWindowSnapshot) => {
+    const record = projectConversationWindow(snapshot).records.find(row => row.records?.some(part => part.original.kind === 'captured'))!
+    return conversationSubmissionAdoption(record, record.records!.find(part => part.original.kind === 'captured')!)
+  }
+  const first = await read()
+  expect(adoption(first)).toBe('unconfirmed')
+  expect(first.window.navigation.older).toBeTruthy()
+  expect(adoption(await read(first.window.navigation.older!))).toBe('confirmed')
+  expect(adoption(await read())).toBe('confirmed')
+  expect(probe.mock.calls.map(([context]) => context.messageIds)).toEqual([[f.messageId], [f.messageId], [f.messageId]])
+  probe.mockRestore()
+})
+
+it('does not treat an overflowing candidate read as proof that the visible record is unique', async () => {
+  const f = await fixture({ textCarrier: true, saved: true })
+  await appendFile(f.transcriptPath, jsonl(Array.from({ length: 102 }, (_, i) => f.native('original-' + i, false))))
+  const read = (cursor?: string) => complete(input => f.rpc.call('agent.conversation.inspect', input),
+    { ...f.reference, limit: 1, ...(cursor ? { cursor } : {}) })
+  const first = await read()
+  for (const [snapshot, status] of [[first, 'unconfirmed'], [await read(first.window.navigation.older!), 'ambiguous']] as const) {
+    const record = projectConversationWindow(snapshot).records.find(row => row.records?.some(part => part.original.kind === 'captured'))!
+    expect(conversationSubmissionAdoption(record, record.records!.find(part => part.original.kind === 'captured')!)).toBe(status)
+    expect(record.event?.relations).toEqual([])
+  }
 })
 
 it('batches three original receipts in one bounded read regardless of unrelated older JSONL', async () => {
