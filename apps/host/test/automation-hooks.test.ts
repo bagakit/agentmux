@@ -174,9 +174,9 @@ it('pages receipts for one grant within the original Home without reading other 
     expect(page.next).toBe(page.events[0]!.id)
     const reads = trace.mock.calls.map(([sql]) => sql).filter(sql => sql.includes('FROM context_ready'))
     trace.mockRestore()
-    expect(reads).toHaveLength(1)
-    expect(database.prepare('EXPLAIN QUERY PLAN ' + reads[0]).all().map(step => step.detail))
-      .toEqual([expect.stringMatching(/SEARCH context_ready USING INDEX latest_subscription .*subscription=.*id</)])
+    expect(reads.map(sql => database.prepare('EXPLAIN QUERY PLAN ' + sql).all()[0]!.detail))
+      .toEqual([expect.stringMatching(/SEARCH context_ready USING INDEX latest_subscription .*subscription=.*id</),
+        expect.stringMatching(/SEARCH context_ready USING INDEX context_ready_subscription_window .*subscription=.*at>/)])
     host.reopen()
     const older = await host.history({ ...query, before: page.next! })
     expect(older.events.map(item => item.submissionId)).toEqual(['submission-20'])
@@ -185,6 +185,47 @@ it('pages receipts for one grant within the original Home without reading other 
     expect((await host.history({ ...query, subscriptionId: 'missing' })).events).toEqual([])
     await host.host.owner.call('context.revoke', ref, person)
     expect(await host.history(query)).toEqual(page)
+  } finally { database.close() }
+})
+
+it('seeks old and empty grant windows by time after one bounded page, even on a migrated busy journal', async () => {
+  const owner = fixture()
+  await owner.grant()
+  await owner.set(true)
+  owner.batch('seed')
+  await owner.tick('seed')
+  const database = new DatabaseSync(owner.path)
+  try {
+    database.exec(`DROP INDEX IF EXISTS context_ready_subscription_window;
+      WITH RECURSIVE burst(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM burst WHERE n<10000)
+      INSERT INTO context_ready(scope,at,subscription,schedule,submission,through)
+      SELECT seed.scope,n,grantId,'busy',n,n FROM burst CROSS JOIN (SELECT scope FROM context_ready LIMIT 1) seed
+      CROSS JOIN (SELECT 'first' AS grantId UNION ALL SELECT 'neighbor')`)
+    owner.reopen()
+    const trace = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    const plans = () => {
+      const reads = trace.mock.calls.map(([sql]) => sql).filter(sql => sql.startsWith('SELECT') && sql.includes('FROM context_ready'))
+      trace.mockClear()
+      return reads.map(sql => String(database.prepare('EXPLAIN QUERY PLAN ' + sql).all()[0]!.detail))
+    }
+    const page = expect.stringMatching(/USING INDEX latest_subscription .*subscription=.*id</)
+    const window = expect.stringMatching(/USING INDEX context_ready_subscription_window .*subscription=.*at>.*at</)
+    const installed = () => !!database.prepare("SELECT 1 FROM sqlite_master WHERE name='context_ready_subscription_window'").get()
+    expect((await owner.history({ ...ref, limit: 5 })).events.map(item => item.at)).toEqual([10000,9999,9998,9997,9996])
+    expect(plans()).toEqual([page])
+    expect(installed()).toBe(false)
+    const query = { ...ref, limit: 5, from: 1, to: 7 }
+    const early = await owner.history(query)
+    expect(early.events.map(item => item.at)).toEqual([6,5,4,3,2])
+    expect(plans()).toEqual([page, window])
+    expect(installed()).toBe(true)
+    expect((await owner.history({ ...query, before: early.next! })).events.map(item => item.at)).toEqual([1])
+    expect(plans()).toEqual([page])
+    expect((await owner.history({ ...ref, from: 0, to: 1, limit: 5 })).events).toEqual([])
+    expect(plans()).toEqual([page, window])
+    expect((await owner.history({ ...query, target: other })).events).toEqual([])
+    expect(plans()).toEqual([])
+    trace.mockRestore()
   } finally { database.close() }
 })
 
