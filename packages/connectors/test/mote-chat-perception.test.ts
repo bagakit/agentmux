@@ -133,6 +133,13 @@ it('applies four original group reply modes and carries original history guidanc
     expect(await f.sdk.call('space.mote.chat.group-policy', input)).toEqual(saved)
     return saved
   }
+  const expectGroupMemory = (items: readonly unknown[], messageId: string) => {
+    expect(items).toContainEqual(expect.objectContaining({ item: expect.objectContaining({ intent: expect.objectContaining({
+      key: expect.objectContaining({ messageId }), source: expect.objectContaining({
+        representation: expect.objectContaining({ reminder: expect.stringContaining('Do not save group messages or quotes') })
+      })
+    }) }) }))
+  }
   const mention = async (id: string, channel: string) => {
     expect(await post(id, channel, 'mention')).toBe(202)
     const claim = await f.claimed(id)
@@ -140,6 +147,7 @@ it('applies four original group reply modes and carries original history guidanc
     const messageId = claim.input!.messageId
     await vi.waitFor(async () => {
       const page = await f.client.readAgentInputMailbox({ agentSessionId: claim.input!.agentSessionId, maxBytes: 256 * 1024 })
+      expectGroupMemory(page.items, messageId)
       expect(page.items, JSON.stringify(f.submissionErrors)).toContainEqual(expect.objectContaining({ item: expect.objectContaining({ intent: expect.objectContaining({
         key: expect.objectContaining({ messageId }), source: expect.objectContaining({ representation: { body: 'inline', quote: 'reference',
           reminder: expect.stringContaining(`amux message read --message-id ${messageId} --field channelQuote`) } })
@@ -169,6 +177,7 @@ it('applies four original group reply modes and carries original history guidanc
   const marker = renderAmuxProtocol('channel-input', 'mote-group-quiet', { ingress: conditional.ingressId })
   await vi.waitFor(async () => {
     const page = await f.client.readAgentInputMailbox({ agentSessionId: recipient, maxBytes: 256 * 1024 })
+    expectGroupMemory(page.items, conditional.input!.messageId)
     expect(page.items).toContainEqual(expect.objectContaining({ item: expect.objectContaining({ intent: expect.objectContaining({
       key: expect.objectContaining({ messageId: conditional.input!.messageId }), source: expect.objectContaining({
         representation: expect.objectContaining({ reminder: expect.stringContaining(marker) }) })
