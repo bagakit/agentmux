@@ -138,6 +138,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
               return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule}
                 drafts={drafts} draftKey={JSON.stringify([key, subscriptionId, event])}
                 receiving={hook.context?.receiving} executable={!!executable} available={available} saving={save.saving}
+                moteName={home.name} source={source} subscriptionId={subscriptionId}
                 onSave={(enabled, input) => change(hook, { enabled, rule: input })} />
             })}
           </section>

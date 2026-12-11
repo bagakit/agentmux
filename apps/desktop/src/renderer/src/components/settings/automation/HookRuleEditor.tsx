@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
-import type { AutomationHookParamsMap, AutomationConversationChoice, AutomationConversationTarget } from '@agentmux/core'
+import type { AutomationHook, AutomationHookParamsMap, AutomationConversationChoice, AutomationConversationTarget } from '@agentmux/core'
 import { hookLabels, threadLabels, type HookRule } from '../../../lib/mote-automation'
+import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
 
 type RuleInput = NonNullable<AutomationHookParamsMap['automation.hook']['rule']>
 type Place = NonNullable<RuleInput['thread']> | AutomationConversationTarget['kind']
@@ -31,9 +32,10 @@ function milliseconds(seconds: string) {
   return /^\d+(?:\.\d{1,3})?$/.test(seconds) ? Math.round(Number(seconds) * 1000) : NaN
 }
 
-export function HookRuleEditor({ event, rule, available, executable, saving, onSave, receiving, drafts, draftKey }: {
+export function HookRuleEditor({ event, rule, available, executable, saving, onSave, receiving, drafts, draftKey, moteName, source, subscriptionId }: {
   drafts: HookDrafts; draftKey: string
   event: HookRule['event']; receiving: boolean | undefined; rule: HookRule | undefined; available: boolean; executable: boolean; saving: boolean
+  moteName: string; source: AutomationHook['source']; subscriptionId: string
   onSave(enabled: boolean, input: RuleInput): Promise<boolean>
 }) {
   const [draft, edit] = useState(() => drafts.get(draftKey))
@@ -79,6 +81,15 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
     </div>
     {rule?.issue && <p role="alert">{rule.issue}</p>}
     {draft && <fieldset disabled={saving}>
+      <div className="hook-edit-context" data-hook-edit-context aria-label="Current hook target">
+        <div>
+          <strong>Editing for {moteName}</strong>
+          <p><HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></p>
+        </div>
+        <p className="hook-edit-context__ids">
+          Account <code>{source.accountId}</code> · Subscription <code>{subscriptionId}</code>
+        </p>
+      </div>
       <label>Prompt<Textarea rows={3} aria-label="Hook prompt" maxLength={8192} placeholder="What should this Mote do when messages arrive?"
         value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} /></label>
       <label>Run in<NativeSelect aria-label="Hook Thread" value={draft.place}
@@ -116,6 +127,10 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
       <p>Quiet time restarts with each match. Max wait limits the batch from its first match. Delivery may take longer.</p>
       {invalidTime && <p role="alert">Use 0–3600 seconds with up to 3 decimals. Max wait must be positive and at least as long as quiet time.</p>}
       {stale && <p role="alert">The saved rule changed. Copy any edits before reloading.</p>}
+      <p className="hook-edit-context__save" data-hook-edit-context-save aria-label="Current hook target">
+        Saving for <strong>{moteName}</strong> · <HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code>
+        {' · '}Account <code>{source.accountId}</code> · Subscription <code>{subscriptionId}</code>
+      </p>
       <div className="context-actions">
         {stale ? <Button onClick={open}>Reload rule</Button> :
           <Button variant="primary" disabled={!available || !draft.prompt.trim() ||

@@ -3,6 +3,12 @@
 .hook-source .context-line > :first-child:not(:only-child) { flex-basis: 9rem; }
 .hook-source .hook-rule { padding-top: var(--sp-3); border-top: 1px solid var(--line-soft); }
 .context-settings .hook-rule fieldset:not([hidden]) { margin-top: var(--sp-3); }
+.hook-edit-context { display: grid; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); }
+.hook-edit-context p { margin-top: 0; }
+.hook-edit-context .human-connector-icon { margin-right: var(--sp-2); }
+.hook-edit-context__ids { color: var(--text-3); font-size: var(--fs-meta); }
+.hook-edit-context__save { margin: var(--sp-3) 0 0; padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line-soft); color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.hook-edit-context__save .human-connector-icon { margin: 0 var(--sp-1); }
 .hook-rule fieldset > p { margin-top: calc(-1 * var(--sp-2)); }
 .hook-rule textarea { resize: vertical; min-height: 5rem; }
 .hook-timing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); max-width: 32rem; }
