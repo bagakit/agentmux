@@ -117,7 +117,8 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
 const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
 const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 type ScheduleThreads = Pick<ReturnType<typeof createMoteScheduleThreads>,
-  'resource' | 'hasUnpreparedOccurrence' | 'dispatch' | 'reportingInput' | 'readHistory'>
+  'resource' | 'hasUnpreparedOccurrence' | 'dispatch' | 'reportingInput' | 'readHistory' |
+  'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching'>
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
 type PreparedAutomationTransfer = { receipt: AutomationTransfer; candidates: ContinuousProgressLoop[] }
@@ -2473,12 +2474,16 @@ export class ContinuousProgressLoopManager {
         this.patch(loopId, { targetAgentId })
         await this.saveLoop(loopId)
       }
-      delivery.inputStarted = true
       const occurrence = { scheduleId: loopId, occurrenceAt, operationId, ...(loop.lastMotePublication ? { previous: loop.lastMotePublication } : {}) }
-      const publication = internal
-        ? await threads!.dispatch(work, prompt, occurrence, assertCurrent, Boolean(loop.subscription), loop.workspacePath, authorizeNewInput,
-          loop.threadMigration || loop.threadSpace ? loop.agentSessionId : undefined, targetAgentId)
-        : await owner!.dispatch(work, prompt, occurrence, assertCurrent)
+      let publication: Awaited<ReturnType<NonNullable<ScheduleThreads['dispatch']>>>
+      if (internal) {
+        publication = await threads!.dispatch(work, prompt, occurrence, assertCurrent, Boolean(loop.subscription), loop.workspacePath, authorizeNewInput,
+          loop.threadMigration || loop.threadSpace ? loop.agentSessionId : undefined, targetAgentId, undefined,
+          () => { delivery.inputStarted = true })
+      } else {
+        delivery.inputStarted = true
+        publication = await owner!.dispatch(work, prompt, occurrence, assertCurrent)
+      }
       const { pendingCompletion: _, ...settled } = this.require(loopId)
       const status = settled.status
       this.completeScheduledOccurrence(settled, occurrenceAt, checkAt)
@@ -2490,24 +2495,71 @@ export class ContinuousProgressLoopManager {
     } catch (error) {
       const current = this.require(loopId)
       const lastDecision = error instanceof Error ? error.message : String(error)
+      let sourceHandled = false
       if (sourceDecision && current.status === 'active') {
         if (sourceDecision.action === 'pause') this.pauseWithReason(loopId, 'source-changed')
         else this.deferCheck(loopId, checkAt)
         this.patch(loopId, { lastDecision: sourceDecision.reason })
-      } else if (internal && error instanceof AutomaticInputNotDispatchedError && current.status === 'active') {
-        const { pendingCompletion: _, ...settled } = current
+        sourceHandled = true
+      }
+      const afterSource = this.require(loopId)
+      if (!delivery.inputStarted && afterSource.status !== 'active' &&
+          afterSource.pendingCompletion?.operationId === operationId) {
+        const settled = await this.reconcileCancelledMoteOccurrence(afterSource, work, occurrenceAt, operationId)
+        if (settled) this.deferredChecks.delete(loopId)
+      } else if (!sourceHandled && internal && error instanceof AutomaticInputNotDispatchedError && afterSource.status === 'active') {
+        const { pendingCompletion: _, ...settled } = afterSource
         const { lastOccurrenceAt } = settled
         this.completeScheduledOccurrence(settled, occurrenceAt, checkAt)
         if (lastOccurrenceAt === undefined) delete settled.lastOccurrenceAt
         else settled.lastOccurrenceAt = lastOccurrenceAt
         this.scheduler.replace(loopId, { ...settled, lastOutcome: 'skipped', lastDecision })
         this.deferredChecks.delete(loopId)
-      } else {
-        if (current.status === 'active') this.deferCheck(loopId, checkAt)
+      } else if (!sourceHandled) {
+        if (afterSource.status === 'active') this.deferCheck(loopId, checkAt)
         this.patch(loopId, { lastOutcome: 'unknown', lastDecision })
       }
     }
     await this.persist(loopId)
+  }
+
+  private async reconcileCancelledMoteOccurrence(loop: ContinuousProgressLoop,
+    work: NonNullable<ContinuousProgressLoop['moteWork']> | WorkspaceScheduleThread, occurrenceAt: number, operationId: string): Promise<boolean> {
+    const retainUnknown = (lastDecision: string): boolean => {
+      const current = this.require(loop.loopId)
+      if (current.pendingCompletion?.operationId !== operationId) return false
+      this.patch(loop.loopId, { lastOutcome: 'unknown', lastDecision })
+      return true
+    }
+    const threads = this.moteThreads
+    if (!threads || (work.kind !== 'internal' && work.kind !== 'workspace') ||
+        !loop.pendingCompletion || loop.pendingCompletion.operationId !== operationId)
+      return retainUnknown(`The original Mote occurrence ${operationId} remains unconfirmed after cancellation. Its original operation is retained.`)
+    let saved: ReturnType<ScheduleThreads['inspectOccurrence']>
+    let reconciled: ReturnType<ScheduleThreads['reconcileOccurrence']> extends Promise<infer Result> ? Result : never
+    try {
+      saved = threads.inspectOccurrence(loop.loopId, occurrenceAt)
+      reconciled = await threads.reconcileOccurrence(loop.loopId, occurrenceAt)
+    } catch {
+      return retainUnknown(`The original Mote occurrence ${operationId} could not be reconciled after cancellation. Its original operation is retained.`)
+    }
+    const occurrence = reconciled ?? saved
+    if (occurrence?.refused) {
+      const { pendingCompletion: _, ...settled } = loop
+      this.scheduler.replace(loop.loopId, { ...settled, lastOutcome: 'skipped',
+        lastDecision: 'Core confirmed that the original Mote occurrence was not applied.' })
+      return true
+    }
+    if (occurrence?.accepted)
+      return retainUnknown(`Core accepted the original Mote occurrence ${operationId}; its original operation is retained for inspection.`)
+    if (occurrence?.agentSessionId)
+      return retainUnknown(`The original Mote occurrence ${operationId} has a durable Thread claim, but Core delivery is unconfirmed. Its original operation is retained.`)
+    if (threads.isDispatching(work, loop.loopId, occurrenceAt))
+      return retainUnknown(`Another Thread owner is still reconciling the original Mote occurrence ${operationId}. Its original operation is retained.`)
+    const { pendingCompletion: _, ...settled } = loop
+    this.scheduler.replace(loop.loopId, { ...settled, lastOutcome: 'skipped',
+      lastDecision: 'The original Mote occurrence was cancelled before Core submission.' })
+    return true
   }
 
   private completeScheduledOccurrence(loop: ContinuousProgressLoop, occurrenceAt: number, now: number): void {
