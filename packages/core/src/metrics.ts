@@ -315,6 +315,8 @@ const performanceParser = record({ startedAt: number, observedAt: number, record
   longTasks: record({ state: v => { if (!['observing','unsupported','stopped','unavailable'].includes(v as string)) invalid() }, reason: nullable(text), timing: timingParser }),
   terminals: boundedArray(64, record({ hostId: identity, sessionId: identity, runId: identity, regionId: nullable(identity), instanceId: count,
     writes: record({ live: terminalWriteCostParser, history: terminalWriteCostParser, checkpoint: terminalWriteCostParser }), renderCallbacks: count,
+    liveDelivery: record({ events: count, bytes: count, peakQueuedBytes: count, peakQueuedItems: count, evictedBytes: count,
+      queueWait: timingParser, compose: timingParser }),
     visible: boolean, visibleSinceAt: nullable(number), readySinceAt: nullable(number), revealed: boolean, liveReady: boolean, acceptsInput: boolean,
     replaying: boolean, inFlightWrites: count, queuedItems: count, queuedBytes: count, pendingItems: count, pendingBytes: count,
     cols: count, rows: count, normalLines: count, alternateLines: count, interaction: terminalInteractionParser })), omittedTerminals: count, unavailableTerminals: count,

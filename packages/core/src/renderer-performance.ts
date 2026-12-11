@@ -36,6 +36,16 @@ export type RendererTerminalWriteCost = {
 export type RendererTerminalCost = {
   hostId: string; sessionId: string; runId: string; regionId: string | null; instanceId: number
   writes: Record<RendererTerminalWriteContext['cause'], RendererTerminalWriteCost>
+  /** Lifetime live data arrivals before batching, with queue peaks after admission. */
+  liveDelivery: {
+    events: number; bytes: number; peakQueuedBytes: number; peakQueuedItems: number
+    /** Bytes evicted from the local queue may still be recoverable from Runtime. */
+    evictedBytes: number
+    /** Wall time from the first enqueue of each round until the drain starts running. */
+    queueWait: RendererWorkTiming
+    /** Synchronous time composing each live batch for the terminal. */
+    compose: RendererWorkTiming
+  }
   renderCallbacks: number
   visible: boolean; visibleSinceAt: number | null; readySinceAt: number | null
   revealed: boolean; liveReady: boolean; acceptsInput: boolean; replaying: boolean
