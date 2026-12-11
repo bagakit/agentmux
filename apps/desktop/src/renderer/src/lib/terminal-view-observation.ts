@@ -6,8 +6,8 @@ export type TerminalInputGeometry = {
   readOverlapTop(popup: DOMRect): number | undefined
   subscribe(onChange: () => void): () => void
 }
-type Reader = { observation: ObservationReader; inputGeometry?: TerminalInputGeometry; checkpointReading?: () => Promise<void> }
-type Region = { reader?: Reader; consumers: Set<() => void> }
+type Reader = { observation: ObservationReader; inputGeometry?: TerminalInputGeometry }
+type Region = { reader?: Reader; consumers: Set<() => void>; checkpointReading?: () => Promise<void> }
 
 // This client owns callbacks only. Buffer, mode and input facts remain in the mounted terminal.
 const readers = new Map<string, Region>()
@@ -22,13 +22,13 @@ function notifyConsumers(region: Region) {
   }
 }
 function releaseEmptyRegion(regionId: string, region: Region) {
-  if (!region.reader && !region.consumers.size && readers.get(regionId) === region) readers.delete(regionId)
+  if (!region.reader && !region.checkpointReading && !region.consumers.size && readers.get(regionId) === region) readers.delete(regionId)
 }
 
 export function registerTerminalViewObservation(
   identity: TerminalViewIdentity,
   read: () => AgentMuxTerminalViewObservation | undefined,
-  inputGeometry?: TerminalInputGeometry, checkpointReading?: () => Promise<void>
+  inputGeometry?: TerminalInputGeometry
 ): () => void {
   const { regionId, sessionId, runId } = identity
   const region = regionOwner(regionId)
@@ -37,7 +37,7 @@ export function registerTerminalViewObservation(
     const observed = read()
     return observed?.runId === runId ? observed : undefined
   }
-  const reader: Reader = { observation, ...(checkpointReading ? { checkpointReading } : {}), ...(inputGeometry ? { inputGeometry: {
+  const reader: Reader = { observation, ...(inputGeometry ? { inputGeometry: {
     readOverlapTop: popup => read()?.runId === runId ? inputGeometry.readOverlapTop(popup) : undefined,
     subscribe: onChange => read()?.runId === runId
       ? inputGeometry.subscribe(() => { if (region.reader === reader && read()?.runId === runId) onChange() })
@@ -53,9 +53,20 @@ export function registerTerminalViewObservation(
   }
 }
 
+/** A member owns its Region reading without exposing a local terminal observer or input geometry. */
+export function registerTerminalReadingCheckpoint(regionId: string, checkpoint: () => Promise<void>): () => void {
+  const region = regionOwner(regionId)
+  region.checkpointReading = checkpoint
+  return () => {
+    if (region.checkpointReading !== checkpoint) return
+    delete region.checkpointReading
+    releaseEmptyRegion(regionId, region)
+  }
+}
+
 /** A controlled Desktop transition captures only its mounted terminal Regions. */
 export async function checkpointTerminalViewReadings(): Promise<void> {
-  await Promise.all([...readers.values()].map(({ reader }) => reader?.checkpointReading?.()))
+  await Promise.all([...readers.values()].map(region => region.checkpointReading?.()))
 }
 
 export function readTerminalViewObservation(identity: TerminalViewIdentity): AgentMuxTerminalViewObservation | undefined {

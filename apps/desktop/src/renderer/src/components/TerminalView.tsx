@@ -18,7 +18,7 @@ import type { AgentMuxTerminalViewObservation, RendererTabSwitchTerminal, Render
 import type { AgentMuxRunAttachment, AgentMuxTerminalReplyProfile, AgentMuxTerminalResize } from '@agentmux/core'
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
-import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
+import { registerTerminalReadingCheckpoint, registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
 import { attachTerminalReading, captureTerminalReading, followTerminalReadingCut, loadTerminalRegionReading, readTerminalRegionPreference, rememberTerminalRegionReading, takeTerminalRegionReading, terminalRegionReadPosition, trackTerminalReadingSelection, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
@@ -301,7 +301,6 @@ function TerminalViewOwner({
   const terminalDocumentRef = useRef<Document | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
-  const checkpointReadingRef = useRef<(() => Promise<void>) | null>(null)
   const observationReaderRef = useRef<(() => AgentMuxTerminalViewObservation | undefined) | null>(null)
   const switchReaderRef = useRef<(() => RendererTabSwitchTerminal | null) | null>(null)
   const presentation = useWorkbenchBrowserPresentation()
@@ -2628,7 +2627,7 @@ function TerminalViewOwner({
         savedReading = record
       } catch (error) { reportError(error) }
     }
-    checkpointReadingRef.current = checkpointReading
+    const releaseCheckpoint = readingRegionId && registerTerminalReadingCheckpoint(readingRegionId, checkpointReading)
     return () => {
       disposed = true
       delivery.flush()
@@ -2641,7 +2640,7 @@ function TerminalViewOwner({
         try { release() } catch (error) { disposalFailure ??= { error } }
       }
       if (stopReadingIntent) cleanup(stopReadingIntent)
-      if (checkpointReadingRef.current === checkpointReading) checkpointReadingRef.current = null
+      if (releaseCheckpoint) cleanup(releaseCheckpoint)
       cleanup(() => { void checkpointReading() })
       cleanup(() => focusWindow.cancelAnimationFrame(focusFrame))
       cleanup(() => incidents?.mark('observation-unavailable'))
@@ -2724,7 +2723,7 @@ function TerminalViewOwner({
     }, () => observationReaderRef.current?.(), {
       readOverlapTop: popup => inputGeometryRef.current?.readOverlapTop(popup),
       subscribe: onChange => inputGeometryRef.current?.subscribe(onChange) ?? (() => {})
-    }, async () => { await checkpointReadingRef.current?.() })
+    })
   }, [linkOrigin?.regionId, session.id, session.control.run.runId, sessionSource])
 
   async function redrawCurrentScreen(): Promise<boolean> {
