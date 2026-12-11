@@ -80,21 +80,21 @@ export function classifyBrowserTarget(rawUrl: string): BrowserTarget {
 export type { AppLinkSchemeChoice }
 
 /**
- * 一次应用链接移交的结局。`open` 是唯一带副作用的一档，由 `appLinkOutcome` 自己执行——
+ * 一次应用链接移交的结局。`dispatched` 是唯一带副作用的一档，由 `appLinkOutcome` 自己执行——
  * 让调用方 `if (decision.shouldOpen) shell.openExternal(...)` 是**实测可被劫持**的形状
  * （见 `window-security.ts` 里 `windowOpenOutcome` 的注释：消费侧当时没人守，取反或删掉整行
  * 都能在全绿下存活）。所以这里同样把判定和它唯一的副作用收在一次调用里。
  */
 export type AppLinkOutcome =
-  /** 已经记住了 allow，直接开了。 */
-  | { readonly kind: 'opened'; readonly scheme: string }
+  /** 只确认已调用。宿主回执独立确认本次移交。 */
+  | { readonly kind: 'dispatched'; readonly scheme: string }
   /** 没记过，要问用户。 */
   | { readonly kind: 'ask'; readonly scheme: string; readonly url: string }
-  /** 记住了 deny。不开，也要说出来。 */
+  /** 本次回答或已保存的选择拒绝移交。 */
   | { readonly kind: 'refused'; readonly scheme: string }
 
 /**
- * 按已记住的选择决定这一次怎么走，并在该开的时候**真的开**。
+ * 仅将用户明确允许的原始 URI 移交给宿主。
  *
  * `openExternal` 由调用方注入而不是在这里 import electron（本文件必须保持纯），且必须以
  * `shell.openExternal.bind(shell)` 或箭头包一层的方式传入——直接摘方法会丢掉原生 receiver
@@ -103,13 +103,13 @@ export type AppLinkOutcome =
 export function appLinkOutcome(
   url: string,
   scheme: string,
-  remembered: AppLinkSchemeChoice | undefined,
+  choice: AppLinkSchemeChoice | undefined,
   openExternal: (target: string) => void
 ): AppLinkOutcome {
-  if (remembered === undefined) return { kind: 'ask', scheme, url }
-  if (remembered === 'deny') return { kind: 'refused', scheme }
+  if (choice === 'deny') return { kind: 'refused', scheme }
+  if (choice !== 'allow') return { kind: 'ask', scheme, url }
   openExternal(url)
-  return { kind: 'opened', scheme }
+  return { kind: 'dispatched', scheme }
 }
 
 /**
@@ -153,10 +153,14 @@ export function browserWindowOpenOutcome(
  * 到不了，本仓在 `agentAutomation` 那次已经吃过一遍（记忆
  * copy-must-name-an-action-reachable-from-this-state）。
  */
-export function appLinkRefusedMessage(scheme: string): string {
-  return (
-    `You chose not to let this page open ${scheme}: links in another app. ` +
-    `Nothing was opened and the page did not navigate. ` +
-    `To be asked again, forget that choice under "App links you answered" in Settings › Browser.`
-  )
+export function appLinkRefusedMessage(scheme: string, remembered = true): string {
+  if (!remembered) return `You chose not to open this ${scheme}: link. Select the link again to reconsider.`
+  return `Your saved choice blocked this ${scheme}: link. To be asked again, forget that choice under "Remembered app links" in Settings › Browser.`
+}
+
+/** OS errors can include the full URI or local paths. Only name the protocol and the failed step. */
+export function appLinkOpenFailure(scheme: string): string {
+  return scheme === 'amux'
+    ? 'Could not confirm opening this object link. Check the main window before retrying.'
+    : `Could not confirm opening the ${scheme}: link. Check the app before retrying.`
 }

@@ -148,6 +148,7 @@ import { capturePageImage } from '@agentmux/native-desktop/image'
 import { browserPagePixels, exportBrowserPageImage } from './browser-image.js'
 import {
   appLinkOutcome,
+  appLinkOpenFailure,
   appLinkRefusedMessage,
   classifyBrowserTarget,
   type AppLinkSchemeChoice
@@ -249,8 +250,6 @@ type BrowserEntry = {
    * 已 attach 的 page 第二次会抛，`runScript` 第一件事就是它。
    */
   driving: boolean
-  /** 这一页上待答的那个应用链接提问。回答掉或换页就清。 */
-  appLinkPrompt: { url: string; scheme: string; request: AppLinkRequest } | null
   appLinkRequest: AppLinkRequest | null
   certificateDecision: BrowserCertificateDecision | null
   activity: BrowserActivityState
@@ -463,12 +462,16 @@ export interface BrowserProfileResolver extends BrowserProfileActivityPorts {
   onEnvironmentApplicationChange?(listener: (profileId: string) => void): () => void
 }
 
-/**
- * 应用链接移交要用到的两样外部能力。做成一个注入的接口而不是让 manager 自己 import electron +
- * ConfigStore：这个类必须能在没有 Electron 的单测里被直接质询（既有的 `profiles` / `refLedgers`
- * 就是同一个理由）。
- */
-type AppLinkRequest = { source?: ObjectLinkSource }
+/** One document's latest link action. Retain its exact URI only until the person answers. */
+type AppLinkRequest = {
+  requestId: string
+  view: WebContentsView
+  navigationId: string
+  source?: ObjectLinkSource
+  prompt?: { url: string; scheme: string }
+  notice?: string
+  preferenceNotice?: string
+}
 
 export interface AppLinkHost {
   /** 读这一刻记住的答案。每次现读而不是构造时快照一份——设置面改完不该等重启才生效。 */
@@ -2222,7 +2225,6 @@ export class BrowserViewManager {
       viewport: cloneBrowserViewport(viewport),
       error: null,
       driving: false,
-      appLinkPrompt: null,
       appLinkRequest: null,
       certificateDecision: null,
       activity: { operation: null, control: 'human', ...(retiredInputShield ? { warning: 'An earlier native Browser input surface could not be fully released. The original Browser has reopened; explicitly hand it to its Agent to retry cleanup before starting a fresh isolated program.' } : {}) },
@@ -2626,6 +2628,7 @@ export class BrowserViewManager {
       entry.nativeChild?.closing?.settle(false)
       this.sitePermissions?.cancel(entry.id, authoritativeView.webContents)
       entry.view = candidate
+      entry.appLinkRequest = null
       entry.zoomFactor = candidate.webContents.getZoomFactor()
       this.forgetZoomScope(authoritativeView)
       this.indexZoomScope(entry)
@@ -4500,69 +4503,74 @@ export class BrowserViewManager {
     }
   }
 
-  /**
-   * 一个应用链接想走。按已记住的答案决定这一次怎么办：记过 allow 就直接开，记过 deny 就说出来，
-   * 没记过就把这一问挂上快照等人回答。
-   *
-   * 判定与「真的开」都在 `appLinkOutcome` 里，这里只负责把结局投影出去——让这里写成
-   * `if (decision.shouldOpen) this.appLinks.openExternal(url)` 是**实测可被劫持**的形状，
-   * 见 `window-security.ts` 里 `windowOpenOutcome` 的注释。
-   */
-  private async handOffAppLink(entry: BrowserEntry, url: string, scheme: string): Promise<void> {
-    const view = entry.view, navigationId = entry.navigationId
-    const source = scheme === 'amux' ? this.openingSource(entry).source : undefined
-    const request: AppLinkRequest = source ? { source: { browserId: source.browserId, occurrence: source.location } } : {}
-    entry.appLinkRequest = request
-    const current = () => this.owns(entry, view) && entry.navigationId === navigationId && entry.appLinkRequest === request
-    const remembered = (await this.appLinks.rememberedSchemes())[scheme]
-    // 读盘是异步的，这中间页面可能已经换掉或被顶掉。既有的每一处异步回写都先判这一句。
-    if (!current()) return
-    this.projectAppLinkOutcome(entry, appLinkOutcome(url, scheme, remembered, (target) => {
-      void this.openExternalWithFeedback(entry, target, request, current)
-    }), request)
+  private currentAppLink(entry: BrowserEntry, request: AppLinkRequest): boolean {
+    return this.owns(entry, request.view) && !request.view.webContents.isDestroyed() &&
+      entry.navigationId === request.navigationId && entry.appLinkRequest === request
   }
 
-  private async openExternalWithFeedback(entry: BrowserEntry, target: string, request: AppLinkRequest, current: () => boolean): Promise<void> {
+  private async handOffAppLink(entry: BrowserEntry, url: string, scheme: string): Promise<void> {
+    const source = scheme === 'amux' ? this.openingSource(entry).source : undefined
+    const request: AppLinkRequest = { requestId: mintObjectId(), view: entry.view, navigationId: entry.navigationId,
+      ...(source ? { source: { browserId: source.browserId, occurrence: source.location } } : {}) }
+    entry.appLinkRequest = request
+    let choice: AppLinkSchemeChoice | undefined
+    try {
+      const saved = await this.appLinks.rememberedSchemes()
+      if (Object.hasOwn(saved, scheme)) choice = saved[scheme]
+    } catch {
+      request.preferenceNotice = 'Could not check saved app link choices. Review this request or check Settings › Browser.'
+    }
+    if (!this.currentAppLink(entry, request)) return
+    this.applyAppLinkChoice(entry, request, url, scheme, choice, true)
+  }
+
+  private applyAppLinkChoice(entry: BrowserEntry, request: AppLinkRequest, url: string, scheme: string,
+    choice: AppLinkSchemeChoice | undefined, saved: boolean): void {
+    const outcome = appLinkOutcome(url, scheme, choice, target => {
+      void this.openExternalWithFeedback(entry, request, target, scheme)
+    })
+    if (outcome.kind === 'ask') request.prompt = { url, scheme }
+    if (outcome.kind === 'refused') request.notice = appLinkRefusedMessage(scheme, saved)
+    this.emit(entry)
+  }
+
+  private async openExternalWithFeedback(entry: BrowserEntry, request: AppLinkRequest, target: string, scheme: string): Promise<void> {
     try {
       if (request.source) await this.appLinks.openExternal(target, request.source)
       else await this.appLinks.openExternal(target)
-    } catch (error) {
-      if (!current()) return
-      entry.error = `Could not open this link: ${error instanceof Error ? error.message : String(error)}. Inspect the exact target before trying the link again.`
+    } catch {
+      if (!this.currentAppLink(entry, request)) return
+      request.notice = appLinkOpenFailure(scheme)
       this.emit(entry)
     }
   }
 
-  /** 把一次移交结局写进 entry 并广播。三档各自对应快照上不同的一组字段，不许有第二处这样写。 */
-  private projectAppLinkOutcome(
-    entry: BrowserEntry,
-    outcome: ReturnType<typeof appLinkOutcome>,
-    request: AppLinkRequest
-  ): void {
-    entry.appLinkPrompt = outcome.kind === 'ask' ? { url: outcome.url, scheme: outcome.scheme, request } : null
-    entry.error = outcome.kind === 'refused' ? appLinkRefusedMessage(outcome.scheme) : null
+  private async rememberAppLinkChoice(entry: BrowserEntry, request: AppLinkRequest, scheme: string, choice: AppLinkSchemeChoice): Promise<void> {
+    try {
+      await this.appLinks.rememberScheme(scheme, choice)
+      if (!this.currentAppLink(entry, request)) return
+      if (choice === 'allow' && !request.preferenceNotice) return
+      delete request.preferenceNotice
+      if (choice === 'deny') request.notice = appLinkRefusedMessage(scheme)
+    } catch {
+      if (!this.currentAppLink(entry, request)) return
+      request.preferenceNotice = 'Could not confirm saving this choice. Check Settings › Browser.'
+    }
     this.emit(entry)
   }
 
-  /**
-   * 用户回答了那个提问。
-   *
-   * url 取自 entry 上挂着的那一次，不从渲染进程收——渲染进程回传 url 等于开了第二个事实源，
-   * 页面可以在人回答之前又发起一次，两边就对不上了。
-   */
-  async answerAppLink(id: string, allow: boolean, remember: boolean): Promise<BrowserSnapshot> {
+  /** Consume the exact displayed question once, before either independent host operation can yield. */
+  async answerAppLink(id: string, requestId: string, allow: boolean, remember: boolean): Promise<BrowserSnapshot> {
     const entry = this.require(id)
-    const pending = entry.appLinkPrompt
-    if (!pending) throw new Error('No app link is waiting for an answer on this Browser')
-    const request = pending.request, view = entry.view, navigationId = entry.navigationId
-    const current = () => this.owns(entry, view) && entry.navigationId === navigationId && entry.appLinkRequest === request
-    const choice: AppLinkSchemeChoice = allow ? 'allow' : 'deny'
-    if (remember && current()) await this.appLinks.rememberScheme(pending.scheme, choice)
-    if (!current() || entry.appLinkPrompt !== pending) return this.snapshot(entry)
-    // 记不记得住是两回事：这一次照答案走。传 choice 而不是 remembered，才让「只答这一次」成立。
-    this.projectAppLinkOutcome(entry, appLinkOutcome(pending.url, pending.scheme, choice, (target) => {
-      void this.openExternalWithFeedback(entry, target, request, current)
-    }), request)
+    const request = entry.appLinkRequest, pending = request?.prompt
+    if (!request || !pending || request.requestId !== requestId || !this.currentAppLink(entry, request) ||
+      typeof allow !== 'boolean' || typeof remember !== 'boolean') {
+      throw new Error('This app link answer does not match the current request. Check the page and review its latest link.')
+    }
+    delete request.prompt
+    const choice = allow ? 'allow' : 'deny'
+    this.applyAppLinkChoice(entry, request, pending.url, pending.scheme, choice, false)
+    if (remember) void this.rememberAppLinkChoice(entry, request, pending.scheme, choice)
     return this.snapshot(entry)
   }
 
@@ -5227,10 +5235,11 @@ export class BrowserViewManager {
       try {
         assertAllowedBrowserUrl(event.url)
         if (this.owns(entry, view)) entry.nativeChild?.closing?.settle(false)
-      } catch (error) {
+      } catch {
         event.preventDefault()
         if (!this.owns(entry, view)) return
-        entry.error = error instanceof Error ? error.message : String(error)
+        entry.appLinkRequest = { requestId: mintObjectId(), view, navigationId: entry.navigationId,
+          notice: 'This address cannot open in the Browser. Check the link or ask for a supported web address.' }
         this.emit(entry)
       }
     }
@@ -5338,7 +5347,6 @@ export class BrowserViewManager {
         ...(details.isSameDocument && previousAppearance?.title !== undefined ? { title: previousAppearance.title } : {}) }
       if (details.isSameDocument) this.sitePermissions?.rebind(entry.id, contents, origin => this.permissionContext(contents, origin))
       entry.appLinkRequest = null
-      entry.appLinkPrompt = null
       entry.committedNavigationId = null
       if (details.isSameDocument && entry.capsuleResponse?.navigationId === previousNavigationId) entry.capsuleResponse.navigationId = entry.navigationId
       else { entry.capsuleRequest = null; entry.capsuleResponse = null }
@@ -5441,7 +5449,6 @@ export class BrowserViewManager {
     entry.certificateDecision?.settle(false)
     entry.committedNavigationId = null
     entry.appLinkRequest = null
-    entry.appLinkPrompt = null
     this.cancelRecoveryPreview(entry)
     this.revokePresentationCapture(entry, 'source-replaced')
     entry.error = `Browser renderer stopped: ${reason}`
@@ -5937,6 +5944,8 @@ export class BrowserViewManager {
     const activityWarning = entry.storage.mode === 'normal' && entry.storage.profileId ? this.profileActivity.warning(entry.storage.profileId) : undefined
     const nativeWarnings = [proxySignInWarning, this.profileEnvironmentWarning(entry.storage), activityWarning, this.viewportTouchWarning(entry)].filter(Boolean).join('\n')
     const warning = this.closingWarning(entry.id, nativeWarnings ? appendWarning(currentWarnings, nativeWarnings) : currentWarnings || undefined)
+    const link = entry.appLinkRequest
+    const message = link && [link.notice, link.preferenceNotice].filter(Boolean).join(' ')
     return {
       id: entry.id,
       ...(entry.source ? { source: entry.source } : {}),
@@ -5964,7 +5973,8 @@ export class BrowserViewManager {
       control: this.controlState(entry),
       ...(entry.demonstration ? { demonstration: entry.demonstration } : {}),
       ...(entry.taskAssets ? { taskAssets: entry.taskAssets } : {}),
-      appLinkPrompt: entry.appLinkPrompt && { url: entry.appLinkPrompt.url, scheme: entry.appLinkPrompt.scheme },
+      appLinkPrompt: link?.prompt ? { requestId: link.requestId, ...link.prompt } : null,
+      appLinkNotice: link && message ? { requestId: link.requestId, message } : null,
       certificateRequest: entry.certificateDecision?.request ?? null,
       ...(sitePermissions ? { sitePermissions } : {}),
       activity: warning

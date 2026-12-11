@@ -296,14 +296,23 @@
 .browser-selection-result textarea { min-height: 76px; resize: vertical; padding:var(--sp-4) var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius-sm); outline: none; color: var(--text); background: var(--bg); font-family: inherit; font-size: var(--fs-meta); line-height: 1.5; }
 .browser-selection-result textarea:focus { border-color: var(--focus-line); box-shadow: var(--focus-ring); }
 .browser-selection-result > footer { display: flex; justify-content: flex-end; gap:var(--sp-3); }
-/* A frozen screenshot is a regular Renderer workface, with fixed completion controls. */
-/* 应用链接的那一问。骨架用既有的 .pane-state（居中列 + gap），这里只补它没有的三样：
-   URL 的等宽省略、勾选行、以及一行两个按钮。 */
-.browser-app-link-prompt svg { color: var(--text-3); }
-.browser-app-link-prompt code { padding:0 var(--sp-1); border-radius: var(--radius-sm); color: var(--text-2); background: var(--surface-2); font: var(--fs-micro)/1.45 "SFMono-Regular", monospace; }
-.browser-app-link-prompt__url { max-width: min(420px, 100%); overflow: hidden; color: var(--text-3); font: var(--fs-micro)/1.45 "SFMono-Regular", monospace; text-overflow: ellipsis; white-space: nowrap; }
-.browser-app-link-prompt__remember { display: flex; align-items: center; gap:var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
-.browser-app-link-prompt__actions { display: flex; gap:var(--sp-3); margin-top:var(--sp-1); }
+/* Keep the full target inspectable without covering the native page in a short Region. */
+.browser-app-link { flex: none; min-width: 0; max-height: 40%; overflow: auto; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--surface-1); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45; overflow-wrap: anywhere; }
+.browser-app-link-prompt, .browser-app-link-prompt__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.browser-app-link-prompt__target { flex: 1 1 240px; min-width: 0; }
+.browser-app-link-prompt__target strong { display: flex; align-items: center; gap: var(--sp-2); color: var(--text); font-weight: 550; }
+.browser-app-link-prompt__url { display: block; max-height: 3lh; overflow: auto; margin-top: var(--sp-1); font: var(--fs-micro)/1.45 var(--font-mono); white-space: pre-wrap; user-select: text; }
+.browser-app-link-prompt__actions { min-width: 0; justify-content: flex-end; margin-left: auto; }
+.browser-app-link-prompt__actions label { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; margin-right: auto; cursor: pointer; }
+.browser-app-link-prompt__actions input { flex: none; margin: 0; accent-color: var(--green); }
+.browser-app-link-prompt > [role="status"] { flex-basis: 100%; color: var(--amber-text); }
+.browser-app-link-notice { display: flex; align-items: center; gap: var(--sp-3); }
+.browser-app-link-notice > span { flex: 1; min-width: 0; user-select: text; }
+.browser-app-link-notice > svg, .browser-app-link-notice > button { flex: none; }
+.browser-app-link-prompt + .browser-app-link-notice { margin-top: var(--sp-2); }
+@container browser-pane (max-width: 640px) {
+  .browser-app-link-prompt__actions { width: 100%; }
+}
 
 /* 正常轨迹占页面一侧；极窄 Pane 的显式详情沿 SSOT 下方阅读区例外。
    两种布局都由真实 stage 矩形让出空间，原生页面不被详情覆盖。 */

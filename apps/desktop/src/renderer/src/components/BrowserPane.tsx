@@ -3,6 +3,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { presentKnowledgeSurface } from '../lib/knowledge-surface-navigation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { BrowserSitePermissions } from './BrowserSitePermissions'
+import { BrowserAppLink } from './BrowserAppLink'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { browserTaskCreateInput, type BrowserTaskCreateInput } from '@agentmux/core/control'
 import { submitBrowserTaskCreation, inspectBrowserTaskCreation, type BrowserTaskCreationPorts } from '../lib/browser-task-creation'
@@ -616,12 +617,6 @@ function BrowserPaneContent({
       catch (cause) { setAddressError(`Private page could not open: ${presentError(cause)}. The original page and exact preparation are kept; retry here.`) }
     })
   }
-  // 「记住」的勾选是**这一问的草稿**，不是已保存的状态——真正记住发生在主进程，由回答那一次带过去。
-  // 留在渲染进程做本地 state 而不是读 config：读 config 会让这个勾选看起来像已生效的设置。
-  const [rememberAppLink, setRememberAppLink] = useState(false)
-  // 每换一个 scheme 就把勾选清回去。不清的话，上一次勾了「记住」会让下一个**不同的** scheme
-  // 一出现就预先勾着——用户扫一眼点 Open，等于替他记住了一件他没答应的事。
-  useEffect(() => setRememberAppLink(false), [tab.appLinkPrompt?.scheme])
   const { restoring, restoreError, retryConnection, nativeLifecycleRef } = connection
   const reloadPage = () => {
     if (busy || released || restoring) return
@@ -1097,8 +1092,8 @@ function BrowserPaneContent({
     const connectionUnavailable = released || restoring || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable || restoreError !== null
     // Survey's visibility already accounts for the panel in its own window.
     const toolsCoverPage = !inSurvey && (stagePresentation?.target.controlsOpen ?? toolsOpen) && window.innerWidth <= 900
-    const blocked = connectionUnavailable || capture.screenshotOpen || capture.selectionOpen || Boolean(tab.error) || Boolean(tab.certificateRequest) || tab.appLinkPrompt !== null || tab.url === 'about:blank' ||
-      toolsCoverPage
+    const blocked = connectionUnavailable || capture.screenshotOpen || capture.selectionOpen || Boolean(tab.error) ||
+      Boolean(tab.certificateRequest) || tab.url === 'about:blank' || toolsCoverPage
     const stageContent = <>
 
         {capture.screenshotOpen ? (
@@ -1122,35 +1117,6 @@ function BrowserPaneContent({
             applyBrowserEvent({ type: 'updated', browser })
           }} /> : capture.selectionOpen ? (
           capture.selectionView
-        ) : tab.appLinkPrompt ? (
-          <div className="pane-state browser-app-link-prompt">
-            <ThemeActionOpenExternalIcon size={20} />
-            <strong>Open this link in another app?</strong>
-            <span>
-              This page wants to hand <code>{tab.appLinkPrompt.scheme}:</code> links to an app on your
-              computer. AgentMux cannot show them itself.
-            </span>
-            <small className="browser-app-link-prompt__url">{tab.appLinkPrompt.url}</small>
-            <label className="browser-app-link-prompt__remember">
-              <input
-                type="checkbox"
-                checked={rememberAppLink}
-                onChange={(event) => setRememberAppLink(event.target.checked)}
-              />
-              <span>Remember for every <code>{tab.appLinkPrompt.scheme}:</code> link</span>
-            </label>
-            <div className="browser-app-link-prompt__actions">
-              <Button
-                type="button"
-                onClick={() => void run(async () => await api.browser.answerAppLink(tab.browserId, false, rememberAppLink))}
-              >Not now</Button>
-              <Button
-                variant="primary"
-                type="button"
-                onClick={() => void run(async () => await api.browser.answerAppLink(tab.browserId, true, rememberAppLink))}
-              >Open</Button>
-            </div>
-          </div>
         ) : tab.error ? (
           <BrowserRecoverySurface visible={visible} url={tab.url} objectLink={tab.objectLink} title={tab.title} faviconDataUrl={tab.faviconDataUrl}
             preview={currentRecoveryPreview}
@@ -1442,6 +1408,8 @@ function BrowserPaneContent({
       {addressError ? <p className="browser-address-error" role="alert">{addressError}{research.current ? <Button type="button" disabled={busy} onClick={event => void startResearch(event.currentTarget.ownerDocument)}>Retry same research</Button> : null}{privateCreation.current ? <Button type="button" disabled={busy} onClick={() => void startPrivatePage()}>Retry same private page</Button> : null}</p> : null}
       {inputHistoryNotice ? <p className="browser-address-error" role="status">{inputHistoryNotice}</p> : null}
       <BrowserOperationWarning key={tab.profileId ?? tab.browserId} activity={browserActivity} />
+      {!connectionUnavailable && !tab.certificateRequest ?
+        <BrowserAppLink browserId={tab.browserId} prompt={tab.appLinkPrompt} notice={tab.appLinkNotice} /> : null}
       <BrowserSitePermissions key={`${tab.browserId}:${tab.navigationId}`} state={tab.sitePermissions}
         onAnswer={async input => applyBrowserEvent({ type: 'updated', browser: await api.browser.answerSitePermission(tab.browserId, input) })}
         onForget={async input => applyBrowserEvent({ type: 'updated', browser: await api.browser.forgetSitePermission(tab.browserId, input) })}

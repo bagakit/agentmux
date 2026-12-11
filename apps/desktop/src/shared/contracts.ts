@@ -1586,7 +1586,9 @@ export type BrowserSnapshot = {
    * 和 `driving` 一样是**瞬时事实，不进持久化**：冷启动复活一个待答的提问，问的是一个早就不在的
    * 页面上的一次点击。
    */
-  appLinkPrompt: { url: string; scheme: string } | null
+  appLinkPrompt: { requestId: string; url: string; scheme: string } | null
+  /** Transient feedback for the latest link action. Independent of the loaded document's error. */
+  appLinkNotice?: { requestId: string; message: string } | null
   /** Main-owned original native certificate callback; never persisted or Agent-approved. */
   certificateRequest?: import('@agentmux/core').AgentMuxBrowserCertificateRequest | null
   sitePermissions?: import('./browser-site-permissions.js').BrowserSitePermissionState
@@ -2615,13 +2617,12 @@ export type AgentMuxDesktopApi = {
     returnControl(id: string, input?: BrowserControlHandoff): Promise<BrowserSnapshot>
     selectElement(id: string): Promise<BrowserElementSelection | null>
     /**
-     * 回答这一页上待答的那个应用链接提问。`remember` 为真时把这个答案按 scheme 记进
-     * `BrowserConfig.appLinkSchemes`，此后同 scheme 不再问。
+     * 回答这一页上待答的应用链接。勾选 remember 时独立请求按 scheme 保存，
+     * 本次回答不等待保存回执，后续结果通过 BrowserEvent 通知。
      *
-     * 只收一个 id 而不收 url：待答的那一次就挂在这个 entry 上（`BrowserSnapshot.appLinkPrompt`），
-     * 让渲染进程回传 url 等于开了第二个事实源——页面可以在人回答之前又发起一次，两边就对不上了。
+     * 只回传所见提问的身份。Main 持有原地址，拒绝错代、过期或已消费的答案。
      */
-    answerAppLink(id: string, allow: boolean, remember: boolean): Promise<BrowserSnapshot>
+    answerAppLink(id: string, requestId: string, allow: boolean, remember: boolean): Promise<BrowserSnapshot>
     answerCertificate(id: string, input: { requestId: string; navigationId: string; fingerprint: string; allow: boolean }): Promise<BrowserSnapshot>
     answerSitePermission(id: string, input: import('./browser-site-permissions.js').BrowserSitePermissionAnswer): Promise<BrowserSnapshot>
     forgetSitePermission(id: string, input: Pick<import('./browser-site-permissions.js').BrowserSitePermissionDecision, 'origin' | 'embeddingOrigin' | 'permission'>): Promise<BrowserSnapshot>

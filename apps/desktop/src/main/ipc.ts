@@ -3002,8 +3002,8 @@ export async function registerIpc(args: {
   handleWithEvent('browser:stopTaskAsset', async (event, id: string, runId: string) => {
     return await browsers.stopTaskAsset(id, runId)
   })
-  handleWithEvent('browser:answerAppLink', async (event, id: string, allow: boolean, remember: boolean) => {
-    return await browsers.answerAppLink(id, allow, remember)
+  handleWithEvent('browser:answerAppLink', async (event, id: string, requestId: string, allow: boolean, remember: boolean) => {
+    return await browsers.answerAppLink(id, requestId, allow, remember)
   })
   handleWithEvent('browser:answerSitePermission', (_event, id: string, input: Parameters<BrowserViewManager['answerSitePermission']>[1]) => browsers.answerSitePermission(id, input))
   handleWithEvent('browser:forgetSitePermission', (_event, id: string, input: Parameters<BrowserViewManager['forgetSitePermission']>[1]) => browsers.forgetSitePermission(id, input))

@@ -1085,8 +1085,8 @@ const api: AgentMuxPreloadApi = {
     takeControl: (id: string) => ipcRenderer.invoke('browser:takeControl', id),
     returnControl: (id, input) => ipcRenderer.invoke('browser:returnControl', id, input),
     selectElement: (id: string) => ipcRenderer.invoke('browser:selectElement', id),
-    answerAppLink: (id: string, allow: boolean, remember: boolean) =>
-      ipcRenderer.invoke('browser:answerAppLink', id, allow, remember),
+    answerAppLink: (id: string, requestId: string, allow: boolean, remember: boolean) =>
+      ipcRenderer.invoke('browser:answerAppLink', id, requestId, allow, remember),
     answerSitePermission: (id, input) => ipcRenderer.invoke('browser:answerSitePermission', id, input),
     forgetSitePermission: (id, input) => ipcRenderer.invoke('browser:forgetSitePermission', id, input),
     retrySitePermissions: id => ipcRenderer.invoke('browser:retrySitePermissions', id),
