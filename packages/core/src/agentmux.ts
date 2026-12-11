@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { correctKnowledge, type KnowledgeCorrection } from './knowledge-correction.js'
 import { verifyGoalTicketProof } from '@agentmux/demand/goal-ticket-crypto'
 import { meshPeerCode, decodeMeshPeerCode } from './mesh-peer-code.js'
 import type { MeshNetworkSettings } from './mesh-network.js'
@@ -329,7 +330,7 @@ async function main(): Promise<number> {
     return 0
   }
   if (method === 'system.endpoint') invocation.params = {}
-  if (!isAgentMuxRpcMethod(method)) throw new AgentMuxError('Command has no public service method.', 'INVALID_CLI_ARGUMENT')
+  if (method !== 'knowledge.correct' && !isAgentMuxRpcMethod(method)) throw new AgentMuxError('Command has no public service method.', 'INVALID_CLI_ARGUMENT')
   const credentials = agentMuxRpcEnvironmentCredentials()
   if (credentials && invocation.sourceHost && (method === 'goal.plan.discover' || method === 'goal.plan.review-request' ||
       (method === 'goal.plan.active' || method === 'goal.plan.claim' || method === 'goal.plan') && invocation.params.hostId !== undefined))
@@ -337,6 +338,12 @@ async function main(): Promise<number> {
   const client = await connectAgentMuxCliSource({ endpoint, ...(invocation.sourceHost === undefined ? {} : { sourceHost: invocation.sourceHost }), ...(credentials ? { credentials } : {}) })
   selectedSource = client.source
   try {
+    if (method === 'knowledge.correct') {
+      const result = await correctKnowledge(client, invocation.params as KnowledgeCorrection)
+      const ok = result.status === 'verified' || result.status === 'current'
+      write({ ok, operation: method, result })
+      return ok ? 0 : 1
+    }
     let callOptions: AgentMuxRpcCallOptions | undefined
     if (isConnectionCredentialMethod(method) && method !== 'connection.credential.discover') {
       const prepared = await prepareConnectionCredentialCli(client, method, invocation.params)

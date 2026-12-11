@@ -1,0 +1,168 @@
+import { AgentMuxError } from './errors.js'
+import { isNoteMarkdownPath } from './note-format-metadata.js'
+import type { AgentMuxRpcClient } from './public-rpc-client.js'
+import { fileUploadRevision, parseFileCreateParams, parseFileCreateResult, parseFileReadResource, parseFileReadResult,
+  parseFileWriteParams, parseFileWriteResult, type FileReadResource, type FileWriteReceipt } from './public-rpc-files.js'
+import { rpcRecord, rpcString } from './rpc-data.js'
+
+/** An authorized, literal correction to an ordinary Markdown original. No pattern language or implicit append. */
+export type KnowledgeEdit = {
+  path: string; expectedResource: FileReadResource; expectedRevision: string | null
+  before: string | null; after: string; keep?: string[]; exclude?: string[]
+}
+export type KnowledgeCorrection = {
+  mode: 'check' | 'apply'; sourceRef: string; scopeRef: string; spaceId?: string
+  entry: KnowledgeEdit; index?: KnowledgeEdit
+}
+export type KnowledgeObservation = {
+  resource: FileReadResource; expectedRevision: string | null; observedRevision?: string | null
+  proposedRevision?: string; savedRevision?: string; readBackRevision?: string | null
+  write: 'none' | FileWriteReceipt['status']
+  status: 'current' | 'verified' | 'different' | 'conflict' | 'ambiguous' | 'guard-failed' |
+    'unavailable' | 'unconfirmed' | 'diverged' | 'skipped'
+  code?: string; failedKeep?: number[]; failedExclude?: number[]
+}
+export type KnowledgeCorrectionResult = Pick<KnowledgeCorrection, 'sourceRef' | 'scopeRef' | 'mode'> & {
+  status: 'current' | 'verified' | 'partial' | 'review'
+  entry: KnowledgeObservation; index?: KnowledgeObservation
+}
+type FilesClient = Pick<AgentMuxRpcClient, 'call'>
+const limit = 1024 * 1024
+const bytes = (text: string) => new TextEncoder().encode(text)
+const digest = (text: string) => fileUploadRevision(bytes(text))
+function invalid(message: string): never { throw new AgentMuxError(message, 'INVALID_CONTROL_REQUEST') }
+function fragment(value: unknown, empty = false): string {
+  if (typeof value !== 'string' || (!empty && !value.trim()) || value.includes('\0') || bytes(value).length > limit ||
+      new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes(value)) !== value) invalid('Use exact UTF-8 Markdown fragments up to 1 MiB.')
+  return value
+}
+function guards(input: unknown): string[] {
+  if (input === undefined) return []
+  if (!Array.isArray(input) || input.length > 16) invalid('Supply at most 16 literal checks per list.')
+  return Array.from(input, item => fragment(rpcString(item, 'Guard')))
+}
+
+function target(edit: KnowledgeEdit, spaceId?: string) {
+  return { zoneId: edit.expectedResource.zoneId, ...(spaceId === undefined ? {} : { spaceId }),
+    path: edit.path, expectedResource: edit.expectedResource, expectedRevision: edit.expectedRevision }
+}
+function parseEdit(input: unknown, spaceId?: string): KnowledgeEdit {
+  const p = rpcRecord(input, ['path', 'expectedResource', 'expectedRevision', 'before', 'after', 'keep', 'exclude'])
+  const path = rpcString(p.path, 'Zone-relative Markdown path')
+  const resource = { ...parseFileReadResource(p.expectedResource) }
+  if (!/\.md$/iu.test(path) || isNoteMarkdownPath(path) || isNoteMarkdownPath(resource.path)) invalid('Use ordinary Markdown only. Keep Notebook edits on their original Note workflow.')
+  const create = p.expectedRevision === null
+  const before = p.before === null ? null : fragment(p.before)
+  const after = fragment(p.after, !create)
+  if (create !== (before === null) || after === before) invalid('Use null before only for creation and supply a distinct change.')
+  if (p.expectedRevision !== null && typeof p.expectedRevision !== 'string') invalid('Use the complete original revision or null.')
+  const edit = { path, expectedResource: resource, expectedRevision: p.expectedRevision, before, after,
+    keep: guards(p.keep), exclude: guards(p.exclude) }
+  const fields = { ...target(edit, spaceId), content: after }
+  if (create) parseFileCreateParams(fields)
+  else parseFileWriteParams(fields)
+  if (create && edit.keep.length) invalid('A new file has no existing literals to preserve.')
+  return edit
+}
+const mapping = ['hostId', 'workspaceId', 'workspacePath', 'zoneId', 'zonePath', 'logicalDirectory'] as const
+const sameZone = (a: FileReadResource, b: FileReadResource) => mapping.every(k => a[k] === b[k])
+export function parseKnowledgeCorrection(input: unknown): KnowledgeCorrection {
+  const p = rpcRecord(input, ['mode', 'sourceRef', 'scopeRef', 'spaceId', 'entry', 'index'])
+  if (p.mode !== 'apply' && p.mode !== 'check') invalid('Choose check or apply explicitly.')
+  const spaceId = p.spaceId === undefined ? undefined : rpcString(p.spaceId, 'Space')
+  const entry = parseEdit(p.entry, spaceId)
+  const index = p.index === undefined ? undefined : parseEdit(p.index, spaceId)
+  if (index && (!sameZone(entry.expectedResource, index.expectedResource) || entry.expectedResource.path === index.expectedResource.path))
+    invalid('Choose distinct originals within one exact Zone.')
+  return { mode: p.mode, sourceRef: rpcString(p.sourceRef, 'Source reference'), scopeRef: rpcString(p.scopeRef, 'Scope reference'),
+    ...(spaceId === undefined ? {} : { spaceId }), entry, ...(index ? { index } : {}) }
+}
+
+async function observe(client: FilesClient, edit: KnowledgeEdit, spaceId?: string) {
+  const { hostId, workspaceId, workspacePath, zoneId } = edit.expectedResource
+  const params = { zoneId, path: edit.path, expectedResource: { hostId, workspaceId, workspacePath },
+    maxBytes: limit, ...(spaceId === undefined ? {} : { spaceId }) }
+  const { resource, result } = parseFileReadResult(await client.call('file.read', params), params)
+  if (!resource || !sameZone(resource, edit.expectedResource) || resource.path !== edit.expectedResource.path)
+    throw new AgentMuxError('Missing or changed original.', result.status === 'unknown' ? result.code : 'RESOURCE_CHANGED')
+  if (result.status === 'deleted') return { revision: null, content: '' }
+  if (result.status !== 'read') throw new AgentMuxError('Original unavailable.', 'code' in result ? result.code : 'NOT_TEXT')
+  if (digest(result.document.content) !== result.document.revision) throw new AgentMuxError('Revision mismatch.', 'REVISION_MISMATCH')
+  return result.document
+}
+
+function unique(body: string, part: string) {
+  const at = body.indexOf(part)
+  return at !== -1 && body.indexOf(part, at + 1) === -1
+}
+function satisfies(body: string, edit: KnowledgeEdit, out: KnowledgeObservation): boolean {
+  const missing = (edit.keep ?? []).flatMap((s, i) => unique(body, s) ? [] : [i])
+  const leaked = (edit.exclude ?? []).flatMap((s, i) => body.includes(s) ? [i] : [])
+  if (missing.length) out.failedKeep = missing
+  if (leaked.length) out.failedExclude = leaked
+  if (missing.length || leaked.length) return false
+  if (edit.before === null) return body === edit.after
+  if (edit.after && !unique(body, edit.after)) return false
+  // An insertion may include its old anchor. No second, stale instance may remain elsewhere.
+  return !body.includes(edit.before) || (edit.after.includes(edit.before) && unique(body, edit.before))
+}
+const initial = (edit: KnowledgeEdit): KnowledgeObservation => ({
+  resource: edit.expectedResource, expectedRevision: edit.expectedRevision, write: 'none', status: 'skipped'
+})
+async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit: KnowledgeEdit): Promise<KnowledgeObservation> {
+  const out = initial(edit)
+  try {
+    const prior = await observe(client, edit, request.spaceId)
+    out.observedRevision = prior.revision
+    // A check can recognize an already corrected version. To publish anything, pin
+    // the freshly observed version even when only the navigation needs work.
+    const matches = prior.revision !== null && satisfies(prior.content, edit, { ...out })
+    if (request.mode === 'check' && matches) return { ...out, status: 'current' }
+    if (prior.revision !== edit.expectedRevision) return { ...out, status: 'conflict' }
+    if (matches) return { ...out, status: 'current' }
+    if (edit.before !== null && !unique(prior.content, edit.before)) return { ...out, status: 'ambiguous' }
+    const content = edit.before === null ? edit.after : prior.content.replace(edit.before, () => edit.after)
+    const missing = (edit.keep ?? []).flatMap((key, i) => unique(prior.content, key) ? [] : [i])
+    if (missing.length) return { ...out, status: 'guard-failed', failedKeep: missing }
+    if (!content.trim() || bytes(content).length > limit || !satisfies(content, edit, out)) return { ...out, status: 'guard-failed' }
+    out.proposedRevision = digest(content)
+    if (request.mode === 'check') return { ...out, status: 'different' }
+    const fields = { ...target(edit, request.spaceId), content }
+    out.write = 'unknown'
+    let saved: FileWriteReceipt
+    if (edit.expectedRevision === null) {
+      const params = parseFileCreateParams(fields)
+      saved = parseFileCreateResult(await client.call('file.create', params), params).result
+    } else {
+      const params = parseFileWriteParams(fields)
+      saved = parseFileWriteResult(await client.call('file.write', params), params).result
+    }
+    out.write = saved.status
+    if (saved.status === 'conflict') return { ...out, status: 'conflict', observedRevision: saved.observedRevision }
+    if (saved.status !== 'written') return { ...out, status: saved.status === 'unknown' ? 'unconfirmed' : 'unavailable', code: saved.code }
+    out.savedRevision = saved.revision
+    const readBack = await observe(client, edit, request.spaceId)
+    out.readBackRevision = readBack.revision
+    out.status = readBack.revision === saved.revision && saved.revision === out.proposedRevision &&
+      readBack.content === content ? 'verified' : 'diverged'
+  } catch (error) {
+    out.status = out.write === 'none' ? 'unavailable' : 'unconfirmed'
+    out.code = error instanceof AgentMuxError ? error.code : 'OBSERVATION_FAILED'
+  }
+  return out
+}
+
+const confirmed = (r: KnowledgeObservation) => r.status === 'current' || r.status === 'verified'
+/** Compose the original client's authorized Files operations. Never retry or infer an author from equal bytes. */
+export async function correctKnowledge(client: FilesClient, input: KnowledgeCorrection): Promise<KnowledgeCorrectionResult> {
+  const request = parseKnowledgeCorrection(input)
+  const { mode, sourceRef, scopeRef } = request
+  const entry = await reconcile(client, request, request.entry)
+  const index = request.index && (mode === 'check' || confirmed(entry)
+    ? await reconcile(client, request, request.index) : initial(request.index))
+  let status: KnowledgeCorrectionResult['status'] = 'current'
+  if (!confirmed(entry)) status = 'review'
+  else if (index && !confirmed(index)) status = entry.status === 'verified' ? 'partial' : 'review'
+  else if (entry.status === 'verified' || index?.status === 'verified') status = 'verified'
+  return { mode, sourceRef, scopeRef, status, entry, ...(index ? { index } : {}) }
+}

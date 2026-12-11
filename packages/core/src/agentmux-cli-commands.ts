@@ -1,3 +1,4 @@
+import { parseKnowledgeCorrection } from './knowledge-correction.js'
 import { parseRecoveryActivityQuery } from './agent-session-recovery/activity.js'
 import { parseAgentInformationInspect } from './agent-information.js'
 import { parseAgentSkillPreviewInput } from './agent-skills.js'
@@ -126,6 +127,8 @@ type Flags = { values: Map<string, string>; booleans: Set<string>; repeated?: Ma
 export interface AgentMuxCliCommand {
   method: string
   rpcMethod?: string
+  /** A Core composition over the same caller's existing RPCs, in first-use order. */
+  composes?: readonly (keyof import('./public-rpc-files.js').FileParameterMap)[]
   usage: string
   summary: string
   details?: string
@@ -2081,6 +2084,11 @@ All destinations: [--input preserve] [--operation-id ID]`, 'Select a main Surfac
 
 Only hosts and network-node Settings pages accept --host. Use --thread only with a Space ID. A Mote URI already names the full target. Survey selects an existing saved page or research. Choose a complete occurrence when several presentations exist.`,
     '--surface survey with --browser BROWSER --region REGION selects that exact saved page; --zone ZONE selects an existing saved research. Optional --display-workspace, --group, --tab, --region name one complete original occurrence. Selection does not collect an unsaved target or change Work selection; it preserves input and reports the actual Survey choice, presentation and save independently. Read space survey-list and space ls --presentation first. --mote SPACE_ID opens the exact persistent Mote logical Main; --thread EVENT_ID opens its original linked work event. This never selects a member by title or starts another Agent. Mote navigation preserves input; URI and CLI use the same typed focus owner. --close-settings closes only the original Settings overlay, retaining its mounted editors and drafts without synthetic input focus. --settings-section ID opens the exact registered Settings page without changing the retained main Surface or workface. Read overlays.settingsPage.sectionIds and its actual selected sectionId/visible from app inspect; unknown pages leave the original page and drafts intact. Navigation does not save preferences or submit input. --host HOST --session SID reveals that exact original Agent in Focus list, preserving existing filters with one explained temporary reveal. Both identities are required; map view and input transfer are invalid. app inspect reports focus.agent with its actual card presentation, never just the selected Surface. --view is valid only with --surface focus. list shows execution contexts; map opens the same collaboration map. Omitting --view preserves the current Focus view. Space always presents the original workbench. app inspect reports selection.focusView separately from actual presentation and input; a retained Region selection does not prove its content is visible. Navigation preserves eligible conversation input; it never creates Agents, moves Regions, reads message bodies or transfers input to the map.'),
+  { ...command('knowledge.correct', '--input FILE|-', 'Check or apply a scoped Markdown correction and verify the original before its optional index.',
+    { '--input': 'data' }, async f => parseKnowledgeCorrection(await readControlJsonInput(value(f, '--input', true)!, 'Knowledge correction')),
+    'JSON {mode:"check"|"apply",sourceRef,scopeRef,spaceId?,entry,index?}. References are caller labels, not authority. Each edit: {path,expectedResource,expectedRevision,before,after,keep?:string[],exclude?:string[]}. Use the Zone-relative path and full resource and revision from file read. One Zone, distinct ordinary Markdown files up to 1 MiB. Supply one unique literal before and its replacement after. For a confirmed missing file use null for both before and expectedRevision. To withdraw, use empty after with remaining content and a specific exclude marker. keep protects unique existing literals. exclude forbids stale or foreign literals. Up to 16 per list. Use opaque references, never private transcripts.',
+    'check is read-only. different previews the proposed revision for one unambiguous repair. current describes text only, never authorship. apply uses file.read and conditional file.write or file.create once per change, reads back the saved version, then handles the optional index. verified requires matching original, body and revision. current needs no write. For partial, review or unknown retain the request, check both originals and resolve conflicts before a newly authorized change. A matching body cannot establish a lost write. Never automatically retry. No Notebook, typed entry or permission override.'),
+    composes: ['file.read', 'file.write', 'file.create'] },
   ...AGENTMUX_CLI_PLAYBOOKS.map(({ method, guide, summary }) => ({
     ...empty(method, summary), local: true, playbook: guide
   })),

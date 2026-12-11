@@ -17,7 +17,7 @@ examples:
 ## recall
 
 ~~~text
-When prior work matters, use MEMORY.md as a map. Check the current original for this task, audience, exceptions and later corrections. If the index was omitted or stale, read it at the original home. Skip withdrawn methods. Respect read-only and proposal-only limits.
+When prior work matters, use MEMORY.md as a map. Check the current original for this task, audience, exceptions and later corrections. If the index was omitted or stale, read it at the original home. Skip withdrawn methods. If equally authoritative sources disagree, withhold the disputed decision until precedence is established. Respect read-only and proposal-only limits. For an authorized lasting correction, verify the saved change separately from the answer. If the draft is missing, compare the approved change to the original before finishing.
 ~~~
 
 ## lookup
@@ -25,7 +25,7 @@ When prior work matters, use MEMORY.md as a map. Check the current original for 
 ~~~text
 Start with the decision and who will see the answer. Check permission to read, disclose and save separately. Follow the relevant link to the current original, even after a handover. Match the project, person, time and exceptions. A similar name or recent mention cannot establish scope.
 
-If the index is empty, stale or broken, search the relevant topic narrowly. A superseded draft cannot fill the gap. For conflicting evidence, check who changed what, when and for which cases. Keep unresolved claims out of the decision. If the gap changes the answer, name it and ask only for the missing fact.
+If the index is empty, stale or broken, search the relevant topic narrowly. A superseded draft cannot fill the gap. For conflicting evidence, check who changed what, when and for which cases. Keep unresolved claims out of the decision. A file name, order of retrieval or location in the index cannot break a tie. If the gap changes the answer, name it and ask only for the missing fact.
 ~~~
 
 ## extract
@@ -50,6 +50,17 @@ Keep single-case evidence visibly limited. For a reusable method, give applicabl
 
 ~~~text
 With no new value or no permission, leave the files unchanged. Update the relevant existing note when a conclusion changes. Create one only after confirming that no existing entry fits. Keep one current rule with its scope and exceptions. Link dated evidence and mark superseded versions. For a request to forget, remove the recall text within scope, including stale summaries. Keep at most a source-only withdrawal marker. Preserve unrelated user edits.
+
+For a scoped ordinary Markdown correction, read amux knowledge correct --help.
+Use the original Files identity with the authorized source and scope references.
+Keep the adjacent exception and document identifier, exclude the obsolete scoped
+text and any temporary override. Never substitute a business ID for a document
+version. Use check to diagnose a stale entry or index. Compare the proposed change with the original decision and its nearest exception. Apply only a unique,
+authorized correction. If the entry is already current, repair only stale navigation.
+For a partial or uncertain result inspect the same originals before planning again.
+Re-evaluate the failed decision, a neighboring case and any later override. Report
+a remaining mismatch even when storage is verified. Use the existing dedicated
+workflow for typed knowledge or Notebook edits.
 
 Save and read back the original note before changing navigation. When a route changes, refresh its short index links. Correct stale summaries and scope even if the path stays the same. Link the decision to the original without copying its contents. Report a partial save if only one change succeeded.
 ~~~
