@@ -968,7 +968,8 @@
     "focus-history-project": "apps/desktop/test/focus-history-project-association.test.tsx",
     "project-search-continuity": "apps/desktop/test/topic-knowledge-ui.test.tsx",
     "project-empty-workface": "apps/desktop/test/topic-empty-workbench.test.tsx",
-    "mote-display-isolation": "apps/desktop/test/topic-mote-isolation.test.ts"
+    "mote-display-isolation": "apps/desktop/test/topic-mote-isolation.test.ts",
+    "zone-file-navigation": "apps/desktop/test/workspace-zones.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1477,7 +1478,8 @@
       "focus-history-project",
       "project-search-continuity",
       "project-empty-workface",
-      "mote-display-isolation"
+      "mote-display-isolation",
+      "zone-file-navigation"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1540,5 +1542,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "f8ffa9c48a8625969337f28bd81a5db21e25d2f91c51ef5e3467ef1be7279fad"
+  "revision": "2e0ffb1aa9396e62c11c20cfb6bd01fcf90b0b97021223463fc8d477a9e643be"
 }
