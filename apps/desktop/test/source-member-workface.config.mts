@@ -11,6 +11,7 @@ const variants: Record<string, {file?:string; from:string; to:string}> = {
   'wrong-run-resize': {file:'apps/desktop/src/main/space-member-surface.ts',from:'client.resizeAgent(input.target.agentSessionId, originalRun(), value.cols, value.rows)',to:"client.resizeAgent(input.target.agentSessionId, {runId:originalRun().runId + '-wrong'}, value.cols, value.rows)"},
   'drop-live-conversation': {from:'conversations.get(event.readerId)?.(event.observation)',to:'undefined'},
   'drop-status-refresh': {file:'apps/desktop/src/main/space-member-surface.ts',from:" || event.type === 'agent-status'",to:''},
+  'accept-stale-snapshot': {file:'apps/desktop/src/main/space-member-surface.ts',from:'delta < 0 || delta === 0 && order < latest.order',to:'delta < 0'},
   'drop-coalesced-update': {file:'apps/desktop/src/main/space-member-surface.ts',from:'if (reading) { readAgain = true; return }',to:'if (reading) return'},
   'require-provider-for-terminal': {file:'packages/core/src/client.ts',from:'const provider = this.providers.find(session.providerId)',to:'const provider = this.providers.get(session.providerId)'},
 }

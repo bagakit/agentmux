@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { AgentMuxError, type AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
+import * as memberSdk from '@agentmux/core/space-member-client'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { SpaceMemberWorkface } from '../src/renderer/src/components/MountedSpaceAgent'
@@ -135,6 +136,67 @@ it('keeps a mounted Agent on its original controls and defaults to Activity only
   expect(f.prompt).not.toHaveBeenCalled()
   expect(f.writes).not.toHaveBeenCalled()
 })
+
+it.each(['appears', 'clears', 'older read fails', 'older read rejected', 'older read sees a newer record'])(
+  'keeps the latest same-Run permission when a snapshot settles late (%s)', async scenario => {
+    const f = await fixture('read-order')
+    const open = vi.mocked(api.spaceMounts.member).getMockImplementation()!
+    let fixedRead: Promise<unknown> | undefined
+    vi.mocked(api.spaceMounts.member).mockImplementation(async (target, receive, signal) => {
+      const surface = await open(target, receive, signal)
+      return { ...surface, call(method, value, requestSignal) {
+        const reply = surface.call(method, value, requestSignal)
+        if (method === 'read') fixedRead = reply
+        return reply
+      } }
+    })
+    const pending = { ...f.subject, agentSession: { ...f.subject.agentSession,
+      pendingInteraction: { request: { id: 'permission', kind: 'permission' as const, agentSessionId: f.sid, title: 'Review this command?',
+        options: [], permissionHook: { receiptId: 'original-callback' }, evidence: { source: 'native-hook' as const, observedAt: 1 } } } } }
+    const advanced = scenario === 'older read sees a newer record'
+    const current = scenario === 'clears' || advanced ? f.subject : pending
+    const earlier = advanced ? { ...pending, agentSession: { ...pending.agentSession, updatedAt: pending.agentSession.updatedAt + 1 } }
+      : scenario === 'clears' ? pending : f.subject
+    vi.mocked(f.d.core.runtimeSubject).mockResolvedValue(earlier)
+    // Let the fixed read take its snapshot before connecting the independent event stream.
+    let connect!: () => void, release!: () => void
+    const captured = new Promise<void>(resolve => { connect = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    const original = memberSdk.connectSpaceMember
+    vi.spyOn(memberSdk, 'connectSpaceMember').mockImplementation(async (...args) => {
+      const client = await original(...args)
+      if (!('runtimeSubject' in client)) return client
+      const read = client.runtimeSubject.bind(client), start = client.connect.bind(client)
+      vi.spyOn(client, 'connect').mockImplementation(async () => { await captured; return start() })
+      vi.spyOn(client, 'runtimeSubject').mockImplementationOnce(async target => {
+        const snapshot = await read(target)
+        vi.mocked(f.d.core.runtimeSubject).mockResolvedValue(current)
+        connect()
+        await held
+        if (scenario === 'older read fails') throw new AgentMuxError('Earlier read lost', 'CONTROL_UNAVAILABLE')
+        if (scenario === 'older read rejected') throw new AgentMuxError('Original access denied', 'CONTROL_PERMISSION_DENIED')
+        return snapshot
+      })
+      return client
+    })
+    f.attach.mockRejectedValue(new AgentMuxError('This terminal requires access', 'CONTROL_PERMISSION_DENIED'))
+    await act(async () => root.render(f.view()))
+    await act(async () => { await vi.waitFor(() => expect(f.observeMember).toHaveBeenCalledWith(expect.objectContaining({ type: 'session' }))) })
+    await vi.waitFor(() => expect(container.textContent).toContain('This terminal requires access'))
+    expect(container.textContent?.includes('Review this command?')).toBe(current === pending)
+    expect(fixedRead).toBeDefined()
+    await act(async () => { release(); await Promise.allSettled([fixedRead]) })
+    const expected = scenario !== 'clears'
+    expect(Boolean(container.querySelector('[aria-label="Send after the Agent request ends"]'))).toBe(expected)
+    expect(container.textContent?.includes('Review this command?')).toBe(expected)
+    expect(container.textContent).not.toContain('Earlier read lost')
+    expect(container.textContent?.includes('Original access denied')).toBe(scenario === 'older read rejected')
+    expect(container.textContent).toContain('This terminal requires access')
+    expect(container.querySelector('[aria-label="Message Agent"]')?.textContent).toContain('Private draft remains unsent read-order')
+    expect(f.attach).toHaveBeenCalledOnce()
+    expect(f.writes).not.toHaveBeenCalled()
+    expect(f.prompt).not.toHaveBeenCalled()
+  })
 
 it('retries a disconnected first terminal lease without replacing a healthy member stream or sending input', async () => {
   const f = await fixture('lease-retry')
