@@ -11,7 +11,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
-import { TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay'
+import { TERMINAL_REPLAY_BATCH_BYTES, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 
@@ -83,9 +83,9 @@ function replay(data: string | Uint8Array, current: SessionSnapshot = session): 
   return { attachmentId: 'wheel-attachment', session: current, currentSize: { cols: 80, rows: 24 }, gap: null, terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
     replay: [{ type: 'data', runId: current.control.run.runId, startByte: 0, endByte: dataBytes.length, dataBytes }] }
 }
-async function render(current: SessionSnapshot = session) {
+async function render(current: SessionSnapshot = session, visible = true) {
   await act(async () => root.render(createElement(TerminalView, { session: current,
-    interactiveResize: false, visible: true, autoFocus: false, themeId: configuration.appearance.terminalTheme, linkOrigin: origin })))
+    interactiveResize: false, visible, autoFocus: false, themeId: configuration.appearance.terminalTheme, linkOrigin: origin })))
 }
 async function ready(result: SessionAttachResult) {
   state(result.session); attach.mockResolvedValue(result); await render(result.session)
@@ -600,6 +600,68 @@ it('renders split original UTF-8 from byte-only Desktop events', async () => {
   })
   expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([['ordinary input', 'user']])
 })
+
+const noNativeQueries = { profile: 'native_dsr_da', queryEndBytes: [] } as const
+
+it.each(['reveal', 'document', 'retire', 'absent', 'unknown', 'owned', 'bytes', 'items'] as const)(
+  'ends a hidden wait on %s without waiting for the cadence timer', async reason => {
+    const terminal = await ready(replay(''))
+    await render(session, false)
+    const costs = () => rendererPerformance.snapshot().terminals[0]!
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now())
+    await act(async () => {
+      receive(output(0, 'A', noNativeQueries))
+      await vi.waitFor(() => expect(costs().writes.live.completed).toBe(1))
+    })
+    const modes = '\x1b[?1h\x1b[?2004h'
+    // Use real task turns but never advance the timer to the batch deadline.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const turn = async () => {
+      await yieldTerminalWork(undefined, 'hidden-live')
+      await vi.advanceTimersByTimeAsync(1)
+    }
+    try {
+      await act(async () => {
+        receive(output(1, modes, noNativeQueries))
+        await turn()
+        expect(costs().queuedItems).toBe(1)
+        expect(terminal.modes.applicationCursorKeysMode).toBe(false)
+      })
+      const next = 1 + modes.length
+      if (reason === 'reveal') await render()
+      if (reason === 'retire') {
+        await act(async () => root.render(null))
+        await turn()
+        expect(rendererPerformance.snapshot().terminals).toHaveLength(0)
+        expect(terminal.modes.applicationCursorKeysMode).toBe(false)
+        return
+      }
+      await act(async () => {
+        if (reason === 'document') document.dispatchEvent(new Event('visibilitychange'))
+        if (reason === 'absent') receive(output(next, 'B'))
+        if (reason === 'unknown') receive(output(next, 'B', { ...noNativeQueries, queryEndBytes: null }))
+        if (reason === 'owned') receive(output(next, '\x1b[5n', { ...noNativeQueries, queryEndBytes: [next + 4] }))
+        if (reason === 'bytes') receive(output(next, new Uint8Array(64 * 1024), noNativeQueries))
+        if (reason === 'items') {
+          for (let i = 0; i < 4095; i++) receive(output(next + i, 'B', noNativeQueries))
+        }
+        await turn()
+      })
+      expect(terminal.modes.applicationCursorKeysMode).toBe(true)
+      expect(terminal.modes.bracketedPasteMode).toBe(true)
+      expect(costs().liveDelivery.evictedBytes).toBe(0)
+      expect(write).not.toHaveBeenCalled()
+      if (reason === 'reveal') {
+        await act(async () => terminal.input('x', true))
+        expect(write).toHaveBeenCalledExactlyOnceWith(session.control, 'x', 'user', expect.anything())
+      }
+      expect(fixture.terminals).toEqual([terminal])
+      expect(attach).toHaveBeenCalledOnce()
+    } finally {
+      clock.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 
 it.each([128,256])('admits %i real held-parser items with linear boundary work and preserves exact output and healthy input', async count => {
   const terminal = await ready(replay(repaint))

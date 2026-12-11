@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
@@ -7,20 +6,6 @@ import { MIN_SPLIT_RATIO } from '@agentmux/layout'
 import { terminalStartupPhase } from '../src/renderer/src/lib/terminal-startup'
 
 describe('Terminal interaction latency owners', () => {
-  it('lets the live output drain yield to the renderer between queued chunks', () => {
-    const source = readFileSync(new URL('../src/renderer/src/components/TerminalView.tsx', import.meta.url), 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//gu, '')
-      .split('\n')
-      .map((line) => line.replace(/\/\/.*$/u, ''))
-      .join('\n')
-    const outputDrain = source.slice(
-      source.indexOf('const drainLiveOutput = async ()'),
-      source.indexOf('const disposeEvents = api.sessions.onEvent')
-    )
-    expect(outputDrain).toContain('liveOutputQueue.take()')
-    expect(outputDrain).toContain('await yieldTerminalWork()')
-  })
-
   it('commits one final split ratio after a pointer drag', () => {
     const commit = vi.fn()
     const committer = new SplitRatioCommitter(0.5, commit)
