@@ -19,7 +19,7 @@ export const profileSettingsModule = {
     { id: 'display-name', title: 'Display name', keywords: 'name identity nickname 显示名称 昵称' },
     { id: 'profile-photo', title: 'Profile photo', keywords: 'avatar change photo image 个人头像' },
     { id: 'profile-about', title: 'About you and how you work', keywords: 'background collaboration context' },
-    { id: 'profile-sharing', title: 'Share with new agents', keywords: 'profile sharing name about introduction context 分享个人介绍 新智能体' },
+    { id: 'profile-sharing', title: 'Share with new agents and Motes', keywords: 'profile sharing name about introduction context Main subscriptions 分享个人介绍 新智能体 主对话 订阅' },
   ],
   savedSummary(config) {
     const profile = resolveUserProfile(config.profile)

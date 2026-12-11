@@ -13,7 +13,7 @@ import './profile-settings.css'
 const ThemeObjectUserIcon = semanticIconComponent('object.user')
 const ThemeActionCaptureIcon = semanticIconComponent('action.capture')
 const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
-
+const sharingLabel = 'Share with new agents and Motes'
 
 export function ProfileSettingsPane({ profile, onSave, onNavigate }: {
   onNavigate?: SettingsPaneProps['onNavigate']
@@ -81,7 +81,7 @@ export function ProfileSettingsPane({ profile, onSave, onNavigate }: {
         <label htmlFor="profile-display-name" data-settings-field="display-name">Display name</label>
         <TextInput id="profile-display-name" aria-label="Display name" aria-describedby="profile-display-name-hint" value={value.displayName} maxLength={USER_PROFILE_NAME_LIMIT}
           placeholder="Your name" autoComplete="nickname" onChange={event => draft.setField('displayName', event.currentTarget.value)} />
-        <p id="profile-display-name-hint" className="settings-profile__identity-hint">Your name and photo appear in your conversations.</p>
+        <p id="profile-display-name-hint" className="settings-profile__identity-hint">Your name and photo can be shown with your messages even when sharing is off.</p>
         <input ref={upload} hidden type="file" accept="image/png,image/jpeg" aria-label="Choose profile photo"
           onChange={event => { void chooseImage(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} />
       </div>
@@ -99,21 +99,26 @@ export function ProfileSettingsPane({ profile, onSave, onNavigate }: {
         <h3><label htmlFor="profile-about">Your introduction</label></h3>
         <small>{value.about.length} / {USER_PROFILE_ABOUT_LIMIT}</small>
       </header>
-      <p id="profile-about-hint">Describe your work and how you like to collaborate. Each Mote keeps its own instructions.</p>
+      <p id="profile-about-hint">Describe your work and communication preferences. Each Mote keeps its own instructions.</p>
       <ComposerTextarea variant="compact" id="profile-about" aria-label="About you and how you work" aria-describedby="profile-about-hint" value={value.about} maxLength={USER_PROFILE_ABOUT_LIMIT}
         placeholder="I build desktop apps. I prefer short answers with concrete examples."
         onValueChange={value => draft.setField('about', value)} />
     </section>
     <section className="settings-profile__distribution">
       <label className="settings-profile__sharing" data-settings-field="profile-sharing">
-        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">When enabled, new Agents on this Mac get your saved name and introduction. Motes with active subscriptions can also read it. Existing conversations keep their context.</small></span>
-        <Switch aria-label="Share with new agents" aria-describedby="profile-sharing-hint" checked={value.shareWithAgents} onChange={event => draft.setField('shareWithAgents', event.currentTarget.checked)} />
+        <span>
+          <strong>{sharingLabel}</strong>
+          <small id="profile-sharing-hint">New agents get a snapshot of your saved name and introduction at launch.</small>
+          <small id="profile-sharing-main">A Mote’s current private Main can look up the latest saved text through any enabled subscription, including metadata-only and history-only subscriptions.</small>
+        </span>
+        <Switch aria-label={sharingLabel} aria-describedby="profile-sharing-hint profile-sharing-main profile-sharing-off"
+          checked={value.shareWithAgents} onChange={event => draft.setField('shareWithAgents', event.currentTarget.checked)} />
       </label>
       {introduction ? <details className="settings-profile__preview">
-        <summary>{draft.dirty ? 'Preview after saving' : 'Preview introduction'}</summary>
+        <summary>{draft.dirty ? 'Preview launch snapshot after saving' : 'Preview launch snapshot'}</summary>
         <pre>{introduction}</pre>
       </details> : value.shareWithAgents && <p role="status">Add a name or introduction to include it at startup.</p>}
-      <p className="settings-profile__note">Agents with settings access can still read your saved profile through the CLI.</p>
+      <p id="profile-sharing-off" className="settings-profile__note">Saving with sharing off stops new snapshots and leaves Main lookups empty. Existing conversations keep their copies. Agents with settings access can still read your profile through the CLI.</p>
     </section>
     {onNavigate && <section className="settings-profile__conversations" aria-labelledby="profile-conversations-title">
       <h3 id="profile-conversations-title">Human Context</h3>
