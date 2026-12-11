@@ -15,7 +15,7 @@ import { LauncherSecondarySurfaces } from '../src/renderer/src/components/Launch
 import { GlobalSurveySurface } from '../src/renderer/src/components/GlobalSurveySurface'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
-import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { initializeLauncherState, useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { composerConfig } from './helpers/composer-dom-fixture'
@@ -27,7 +27,9 @@ const tab = { id: 'page', browserId: 'page', regionId: 'page', kind: 'browser' a
 const snapshot = { scope: { workspaceId: workspace.id, profileId: tab.profileId }, entries: [{ text: 'original search', submittedAt: 1 }] }
 const initial = useAppStore.getState(), launcherInitial = useLauncherState.getState()
 let container: HTMLDivElement, root: Root
-beforeEach(() => {
+beforeEach(async () => {
+  vi.spyOn(api.ui, 'readWorkbenchState').mockResolvedValue(JSON.stringify({ state: {}, version: 1, desktopFragments: { launcher: null } }))
+  await initializeLauncherState()
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   useAppStore.setState({ config: composerConfig, activeWorkspaceId: workspace.id, tabs: {}, layouts: { [workspace.id]: createWorkspaceLayout('group', []) },
     mainSurface: 'survey', surveyZoneSelection: null, surveyCollectedZones: {}, surveyToolsOpen: false, toolsOpen: false, workbenchNavigationInputPolicy: 'preserve',
@@ -67,7 +69,7 @@ async function inspectInputContextMenu() {
 
 it.each(['toolbar', 'survey blank'] as const)('the actual BrowserPane %s uses confirmed resource history and native right-click while navigating the human input', async mode => {
   const current = mode === 'toolbar' ? tab : { ...tab, url: 'about:blank' }
-  await act(async () => root.render(<BrowserPane tab={current} visible {...(mode === 'survey blank' ? { controlPanelOpen: false } : {})} />))
+  await act(async () => root.render(<BrowserPane tab={current} visible regionSplitSurface={mode === 'survey blank' ? 'survey' : 'space'} />))
   expect(container.querySelectorAll('input[role="combobox"]')).toHaveLength(1)
   await inspectInputContextMenu()
   expect(api.browser.listInputHistory).toHaveBeenCalledWith({ kind: 'browser', browserId: 'page', profileId: 'confirmed-profile' })

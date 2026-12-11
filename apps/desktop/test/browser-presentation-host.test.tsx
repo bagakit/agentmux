@@ -148,7 +148,37 @@ it('keeps a positive-size parked stage invisible until its exact destination exi
   }
 })
 
-// Append to browser-presentation-host.test.tsx; reuse its original withPane and native API fixture.
+it('uses Survey window coverage for its live page even when the main window has the opposite width', async () => {
+  const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1000)
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 80, 720, 360))
+  const select = vi.spyOn(api.browser, 'activatePresentation').mockResolvedValue({ outcome: 'selected' })
+  const preview = vi.spyOn(api.browser, 'armPresentationCapture').mockRejectedValue(new Error('Preview unavailable'))
+  try {
+    await withPane('page', true, async ({ host, render, presentations }) => {
+      const survey = presentations[1]!
+      const tools = (visible: boolean) => render([presentations[0]!, { ...survey, visible, active: visible,
+        target: { ...survey.target, visible, active: visible, controlsOpen: true } }])
+      const geometry = () => vi.mocked(api.browser.updatePresentation).mock.calls.filter(([id]) => id === 'survey-original-lease').at(-1)?.[1]
+      const stage = host.querySelector('[data-native-browser-stage]')
+      expect(stage).not.toBeNull()
+      expect(select).toHaveBeenCalledWith('survey-original-lease', { kind: 'select', focus: 'preserve' })
+      // Wide detached Survey docks its tools alongside the page, even with a narrow main window.
+      await tools(true)
+      expect(geometry()).toMatchObject({ visible: true, bounds: { width: 720 } })
+      width.mockReturnValue(1400)
+      // Narrow Survey reports its covering panel through its own presentation visibility.
+      await tools(false)
+      expect(geometry()).toEqual({ visible: false })
+      width.mockReturnValue(1000)
+      await tools(true)
+      expect(geometry()).toMatchObject({ visible: true, bounds: { width: 720 } })
+      expect(host.querySelector('[data-native-browser-stage]')).toBe(stage)
+      expect(api.browser.removePresentation).not.toHaveBeenCalled()
+      expect(preview).toHaveBeenCalledOnce()
+    })
+  } finally { width.mockRestore(); rect.mockRestore(); select.mockRestore(); preview.mockRestore() }
+})
+
 it.each(['initial-missing', 'retargeted-missing'] as const)(
   '[browser-secondary-placement] keeps positive-size %s content Native-invisible until its exact frame arrives',
   async mode => {
