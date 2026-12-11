@@ -93,7 +93,7 @@ import {
 } from '../shared/contracts.js'
 import type { BrowserControlHandoff } from '../shared/contracts.js'
 import type {
-  BrowserPresentationOccurrence, BrowserPresentationGeometry, BrowserPresentationLease,
+  BrowserPresentationOccurrence, BrowserPresentationGeometry, BrowserPresentationLease, BrowserPresentationRegistration,
   BrowserPresentationCapture, BrowserPresentationCaptureAck, BrowserPresentationEvent,
   BrowserPresentationRevocationReason, BrowserPresentationActivation, BrowserPresentationActivationReceipt,
   BrowserPresentationViewportPoint, BrowserPresentationMouseModifier, BrowserPageKeyEvent
@@ -277,6 +277,7 @@ type BrowserEntry = {
   demonstrationInterpreter?: BrowserDemonstrationInterpreter
   taskAssets?: BrowserTaskAssetState
   /** Transient resources for this entity; never a second durable binding catalogue. */
+  readonly presentationOwnerId: string
   presentationLeaseIds: Set<string>
   captureId: string | null
   inputLeaseId: string | null
@@ -1051,11 +1052,15 @@ export class BrowserViewManager {
     } catch { return false }
   }
 
-  registerPresentation(sender: WebContents, frame: WebFrameMain | null, input: {
-    browserId: string; occurrence: BrowserPresentationOccurrence; geometry: BrowserPresentationGeometry; window?: WorkbenchWindowDocument
-  }, originalDocument: PresentationFrameIdentity | null): BrowserPresentationLease {
+  registerPresentation(sender: WebContents, frame: WebFrameMain | null, input: BrowserPresentationRegistration,
+    originalDocument: PresentationFrameIdentity | null): BrowserPresentationLease {
     const document = this.requirePresentationDocument(sender, frame, originalDocument)
     const entry = this.require(input.browserId)
+    // Preparation may have restored the same Browser with a fresh lease owner.
+    // An earlier request must not occupy the new owner's occurrence.
+    if (input.presentationOwnerId !== undefined && input.presentationOwnerId !== entry.presentationOwnerId) {
+      throw new Error('The Browser presentation owner changed. Retry the preview on the restored page.')
+    }
     const occurrence = input.occurrence
     const location = occurrence?.location
     const inline = location && 'kind' in location && location.kind === 'inline' && Object.keys(location).length === 1
@@ -2230,7 +2235,7 @@ export class BrowserViewManager {
       inputIsolation: retiredInputShield ? 'unconfirmed' : 'inactive',
       inputShield: retiredInputShield,
       feedbackRevision: 0,
-      presentationLeaseIds: new Set(), captureId: null, inputLeaseId: null, firstPress: null,
+      presentationOwnerId: mintObjectId(), presentationLeaseIds: new Set(), captureId: null, inputLeaseId: null, firstPress: null,
       resourceRisk: new Set(native ? ['document-used'] : []), resourceDocumentConfirmed: false, resourceReads: 0, publishedRetention: null, releaseAttempt: null
     }
     this.entries.set(id, entry)
@@ -5937,6 +5942,7 @@ export class BrowserViewManager {
       ...(entry.source ? { source: entry.source } : {}),
       mode: entry.storage.mode,
       navigationId: entry.navigationId,
+      presentationOwnerId: entry.presentationOwnerId,
       dialogTypes: DESKTOP_BROWSER_DIALOG_TYPES,
       faviconDataUrl: entry.faviconDataUrl,
       ...(entry.zoomFactor === undefined ? {} : { zoomFactor: entry.zoomFactor }),

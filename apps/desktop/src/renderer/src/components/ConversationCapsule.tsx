@@ -151,7 +151,7 @@ function CardTool({ label, onClick, expanded, pressed, children }: { label: stri
 }
 
 function CapsuleNativePage({ browser, presentation, release, noticeHost }: { browser: BrowserSnapshot; presentation: BrowserStagePresentation; release(): void; noticeHost: HTMLElement | null }) {
-  const media = useBrowserPresentationCapture(browser.id)
+  const media = useBrowserPresentationCapture(browser.id, browser.presentationOwnerId)
   const [selected, setSelected] = useState(false)
   return <BrowserPresentationStage browserId={browser.id} navigationId={browser.navigationId} presentation={presentation}
     inputSelected={selected} blocked={false} media={media} noticeHost={noticeHost} onInputSelected={() => setSelected(true)} onPresentationRemoved={release} />

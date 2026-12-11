@@ -1531,6 +1531,8 @@ export type CapsuleRemoteSource = { hostId: string; runtimeId: string }
 
 export type BrowserSnapshot = {
   id: string
+  /** Live Main lease owner. Absent on cold descriptions, never persisted or used as an input grant. */
+  presentationOwnerId?: string
   source?: import('@agentmux/core').AgentMuxBrowserSource
   mode: import('@agentmux/core').AgentMuxBrowserMode
   /** Durable container provenance, independent of current document authority. */
@@ -1769,6 +1771,13 @@ export type BrowserPresentationActivationReceipt =
       inputDispatch?: 'not-started' | 'press-sent' | 'gesture-sent'
     }
 
+export type BrowserPresentationRegistration = {
+  window?: import('./workbench-windows').WorkbenchWindowDocument
+  browserId: string
+  presentationOwnerId?: string
+  occurrence: BrowserPresentationOccurrence
+  geometry: BrowserPresentationGeometry
+}
 export type BrowserPresentationLease = { leaseId: string }
 export type BrowserPresentationCapture = { captureId: string; browserId: string }
 export type BrowserPresentationCaptureAck =
@@ -2619,12 +2628,7 @@ export type AgentMuxDesktopApi = {
     retrySitePermissions(id: string): Promise<BrowserSnapshot>
     cancelElementSelection(id: string): Promise<void>
     setAnnotationMarkers(id: string, navigationId: string, markers: BrowserAnnotationMarker[]): Promise<void>
-    registerPresentation(input: {
-      window?: import('./workbench-windows').WorkbenchWindowDocument
-      browserId: string
-      occurrence: BrowserPresentationOccurrence
-      geometry: BrowserPresentationGeometry
-    }): Promise<BrowserPresentationLease>
+    registerPresentation(input: BrowserPresentationRegistration): Promise<BrowserPresentationLease>
     updatePresentation(leaseId: string, geometry: BrowserPresentationGeometry): Promise<void>
     removePresentation(leaseId: string): Promise<void>
     armPresentationCapture(leaseId: string): Promise<BrowserPresentationCapture>

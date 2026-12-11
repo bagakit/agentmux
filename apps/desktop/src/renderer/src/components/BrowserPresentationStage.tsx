@@ -44,7 +44,7 @@ function scheduleCapture(read: () => Promise<void>): Promise<void> {
 }
 
 /** One media owner per original BrowserPane; stage mounts only hold their own leases. */
-export function useBrowserPresentationCapture(browserId: string) {
+export function useBrowserPresentationCapture(browserId: string, presentationOwnerId?: string) {
   const [stream, setStream] = useState<MediaStream | null>(null)
   const [captureId, setCaptureId] = useState<string | null>(null)
   const [nativeCoverage, setNativeCoverage] = useState<Extract<BrowserPresentationEvent, { type: 'native-coverage-changed' }>['coverage']>(null)
@@ -216,7 +216,9 @@ export function useBrowserPresentationCapture(browserId: string) {
     }
     if (visible && current === generation.current && (!initialInputOwner || inputCurrent())) await ensureCapture(lease, visibleCurrent)
   }, [ensureCapture])
-  useEffect(() => {
+  // Reset the shared media and any pending selection before a retained Stage
+  // can register with a replacement owner, even if no capture was armed.
+  useLayoutEffect(() => {
     const stop = api.browser.onPresentationEvent(event => {
       if (event.browserId !== browserId) return
       if (event.type === 'native-coverage-changed') {
@@ -245,18 +247,15 @@ export function useBrowserPresentationCapture(browserId: string) {
       if (held && trackIds) void api.browser.ackPresentationCapture(held.capture.captureId, { outcome: 'stopped', trackIds }).catch(() => {})
     })
     return () => {
-      stop(); generation.current += 1; inputChosen.current = null; inputSelection.current = null; inputSelectionLease.current = null; captureFailed.current = false; captureRequest.current = null; pending.current = null
-        const held = media.current
-      media.current = null
-      if (held) {
-        const trackIds = captureTrackIds(held.stream)
-        held.detach()
-        held.stream.getTracks().forEach(track => track.stop())
-        void api.browser.ackPresentationCapture(held.capture.captureId, { outcome: 'stopped', trackIds }).catch(() => {})
-      }
+      stop()
+      inputChosen.current = null; inputSelection.current = null; inputSelectionLease.current = null
+      setNativeCoverage(null)
+      const held = media.current, trackIds = held && captureTrackIds(held.stream)
+      retireCapture(null)
+      if (held && trackIds) void api.browser.ackPresentationCapture(held.capture.captureId, { outcome: 'stopped', trackIds }).catch(() => {})
     }
-  }, [browserId, retireCapture])
-  return { stream, captureId, nativeCoverage, notice, capturePhase, registered, ensureCapture, retryCapture, receivedFrame, ownerClearedRevision, readInputIntentRevision }
+  }, [browserId, presentationOwnerId, retireCapture])
+  return { presentationOwnerId, stream, captureId, nativeCoverage, notice, capturePhase, registered, ensureCapture, retryCapture, receivedFrame, ownerClearedRevision, readInputIntentRevision }
 }
 
 type MediaOwner = ReturnType<typeof useBrowserPresentationCapture>
@@ -288,6 +287,8 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   const [frameSize, setFrameSize] = useState<{ stream: MediaStream; width: number; height: number } | null>(null)
   const retainedFrame = useRef<MediaStream | null>(null)
   const lease = useRef<BrowserPresentationLease | null>(null)
+  const press = useRef<Promise<BrowserPresentationActivationReceipt> | null>(null)
+  const [retrying, setRetrying] = useState(false)
   useEffect(() => pageKeys ? api.browser.onPageKey(key => {
     if (key.browserId === browserId && key.leaseId === lease.current?.leaseId) pageKey.current?.(key.action)
   }) : undefined, [browserId, pageKeys])
@@ -331,6 +332,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     update()
   }, [geometry])
   const returnContextKey = JSON.stringify(presentation.occurrence.returnContext ?? null)
+  const { presentationOwnerId } = media
   useLayoutEffect(() => {
     let cancelled = false
     let registering = false
@@ -353,6 +355,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       let registered: BrowserPresentationLease
       try {
         registered = await api.browser.registerPresentation({ ...(windowDocument ? { window: windowDocument } : {}), browserId,
+          ...(presentationOwnerId !== undefined ? { presentationOwnerId } : {}),
           occurrence: knowledgeSurface ? { ...presentation.occurrence, surface: knowledgeSurface } : presentation.occurrence, geometry: geometry() })
       } catch (error) {
         failedRegistration = { navigationId, stageHostId }
@@ -385,16 +388,18 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
         () => !cancelled && visibleCurrent(registered))
     }
     registrationRetry.current = retry
+    setRetrying(false)
     // Observe before registration: a retained or zero-size stage can become
     // consumable later without recreating its DOM or waking a cold page early.
     const mountTask = setTimeout(() => { if (!cancelled) observe() }, 0)
     return () => { cancelled = true; clearTimeout(mountTask); if (registrationRetry.current === retry) registrationRetry.current = null
       stopGeometry.current(); synchronizer.current?.dispose(); synchronizer.current = null
+      press.current = null
       const current = lease.current; lease.current = null
       if (current) void api.browser.removePresentation(current.leaseId).then(() => removed.current?.(), () => removed.current?.())
       else if (!registering) removed.current?.() }
-  }, [browserId, windowDocument?.windowId, windowDocument?.documentGeneration, presentation.occurrence.presentationId, occurrenceLocationKey, returnContextKey, knowledgeSurface, geometry, observe, inputCurrent, media.registered, media.ensureCapture])
-  useLayoutEffect(() => { registrationRetry.current?.() }, [navigationId])
+  }, [browserId, presentationOwnerId, windowDocument?.windowId, windowDocument?.documentGeneration, presentation.occurrence.presentationId, occurrenceLocationKey, returnContextKey, knowledgeSurface, geometry, observe, inputCurrent, media.registered, media.ensureCapture])
+  useLayoutEffect(() => { registrationRetry.current?.() }, [navigationId, presentationOwnerId])
   useLayoutEffect(() => {
     const stage = element.current
     const refresh = (mounted: boolean) => {
@@ -513,7 +518,6 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     return () => { cancelled = true; node.removeEventListener('loadeddata', frame); node.removeEventListener('playing', frame); node.removeEventListener('resize', sizeChanged)
       if (frameRequest !== null) node.cancelVideoFrameCallback(frameRequest) }
   }, [media.stream, playbackRevision, nativeCovered, hostVisible, presentation.visible, blocked])
-  const press = useRef<Promise<BrowserPresentationActivationReceipt> | null>(null)
   const point = (event: PointerEvent<HTMLDivElement>) => {
     const stage = element.current, frame = video.current
     if (!stage || !frame || !frame.videoWidth || !frame.videoHeight) return null
@@ -537,8 +541,8 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     const prepared = api.browser.activatePresentation(current.leaseId, { kind: 'prepare-first-press', navigationId, captureId,
       down: coordinates, button: event.button === 1 ? 'middle' : event.button === 2 ? 'right' : 'left', clickCount: 1, modifiers: modifiers(event) })
     press.current = prepared
-    void prepared.then(result => { if (result.outcome === 'input-unconfirmed') setNotice({ source: 'input', message: result.message }) })
-      .catch(error => setNotice({ source: 'input', message: String(error) }))
+    void prepared.then(result => { if (lease.current === current && result.outcome === 'input-unconfirmed') setNotice({ source: 'input', message: result.message }) })
+      .catch(error => { if (lease.current === current) setNotice({ source: 'input', message: String(error) }) })
   }
   const up = async (event: PointerEvent<HTMLDivElement>, cancelled = false) => {
     const prepared = press.current, current = lease.current, coordinates = point(event), keys = modifiers(event)
@@ -547,15 +551,15 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     event.preventDefault(); event.stopPropagation()
     try {
       const result = await prepared
-      if (result.outcome !== 'prepared') return
+      if (lease.current !== current || result.outcome !== 'prepared') return
       const committed = await api.browser.activatePresentation(current.leaseId, coordinates && !blocked && !cancelled
         ? { kind: 'commit-first-press', inputScopeId: result.inputScopeId, up: coordinates, modifiers: keys }
         : { kind: 'cancel-first-press', inputScopeId: result.inputScopeId })
+      if (lease.current !== current) return
       if (committed.outcome === 'input-unconfirmed') setNotice({ source: 'input', message: committed.message })
       else if (committed.outcome === 'input-dispatched') { setNotice(null); onInputSelected?.() }
-    } catch (error) { setNotice({ source: 'input', message: String(error) }) }
+    } catch (error) { if (lease.current === current) setNotice({ source: 'input', message: String(error) }) }
   }
-  const [retrying, setRetrying] = useState(false)
   const retry = async () => {
     if (retrying) return
     if (playback.stream === media.stream && (playback.phase === 'failed' || playback.phase === 'first-frame')) { setPlaybackRevision(value => value + 1); return }
@@ -567,11 +571,12 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       const writer = synchronizer.current
       if (!writer) return
       await writer.confirm(next.visible ? next.bounds : null, next.visible ? next.inputVisible : undefined)
+      if (lease.current !== current) return
       await media.registered(current, latest.current.inputSelected, next.visible, () => inputCurrent(current), null, () => visibleCurrent(current))
-      if (next.visible) await media.retryCapture(current, () => visibleCurrent(current))
-      setNotice(null)
-    } catch (error) { setNotice({ source: 'presentation', message: error instanceof Error ? error.message : String(error) }) }
-    finally { setRetrying(false) }
+      if (lease.current === current && next.visible) await media.retryCapture(current, () => visibleCurrent(current))
+      if (lease.current === current) setNotice(null)
+    } catch (error) { if (lease.current === current) setNotice({ source: 'presentation', message: error instanceof Error ? error.message : String(error) }) }
+    finally { if (lease.current === current) setRetrying(false) }
   }
   const playbackCurrent = playback.stream === media.stream ? playback : null
   const capturePending = media.capturePhase === 'arming' || media.capturePhase === 'acquiring' || media.capturePhase === 'confirming'

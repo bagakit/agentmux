@@ -385,7 +385,7 @@ function BrowserPaneContent({
   // Selection comes from the owning surface, never the first rendered occurrence.
   const selectedPresentationId = useAppStore(state => presentations.length === 0 && primaryStage?.visible && primaryStage.active
     ? primaryStage.occurrence.presentationId : windowPresentation?.occurrence.presentationId ?? selectedBrowserPresentationId(presentations, state))
-  const media = useBrowserPresentationCapture(tab.browserId)
+  const media = useBrowserPresentationCapture(tab.browserId, tab.presentationOwnerId)
   const stageRef = useRef<HTMLDivElement>(null)
   const [address, setAddress] = useState(addressDraft.current.value)
   const observedPageAddress = useRef(tab.objectLink ?? tab.url)

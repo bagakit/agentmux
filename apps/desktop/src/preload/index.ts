@@ -54,7 +54,7 @@ import type {
   AgentSessionControl,
   AppConfig,
   BrowserPresentationGeometry,
-  BrowserPresentationOccurrence,
+  BrowserPresentationRegistration,
   BrowserPresentationCaptureAck,
   BrowserPresentationActivation,
   BrowserPresentationEvent,
@@ -1094,7 +1094,7 @@ const api: AgentMuxPreloadApi = {
     cancelElementSelection: (id: string) => ipcRenderer.invoke('browser:cancelElementSelection', id),
     setAnnotationMarkers: (id, navigationId, markers) =>
       ipcRenderer.invoke('browser:setAnnotationMarkers', id, navigationId, markers),
-    registerPresentation: (input: { browserId: string; occurrence: BrowserPresentationOccurrence; geometry: BrowserPresentationGeometry }) =>
+    registerPresentation: (input: BrowserPresentationRegistration) =>
       ipcRenderer.invoke('browser:registerPresentation', input),
     updatePresentation: (leaseId: string, geometry: BrowserPresentationGeometry) =>
       ipcRenderer.invoke('browser:updatePresentation', leaseId, geometry),

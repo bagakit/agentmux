@@ -237,7 +237,7 @@ import type {
   AppConfig,
   BrowserAnnotationMarker,
   BrowserPresentationGeometry,
-  BrowserPresentationOccurrence,
+  BrowserPresentationRegistration,
   BrowserPresentationCaptureAck,
   BrowserPresentationActivation,
   BrowserProfileClearSiteApproval, BrowserProfileDeleteApproval, BrowserProfileEdit,
@@ -3022,9 +3022,7 @@ export async function registerIpc(args: {
   ) => {
     await browsers.setAnnotationMarkers(id, navigationId, markers)
   })
-  handleWithEvent('browser:registerPresentation', async (event, input: {
-    browserId: string; occurrence: BrowserPresentationOccurrence; geometry: BrowserPresentationGeometry; window?: import('../shared/workbench-windows.js').WorkbenchWindowDocument
-  }) => {
+  handleWithEvent('browser:registerPresentation', async (event, input: BrowserPresentationRegistration) => {
     const sender = event.sender, frame = event.senderFrame
     const originalDocument = frame ? { processId: frame.processId, frameToken: frame.frameToken } : null
     await browsers.prepareForConsumption(input.browserId)
