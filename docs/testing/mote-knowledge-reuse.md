@@ -104,14 +104,17 @@ node "$suite/review-progress.mjs" "$BASE" "$CANDIDATE"
 | [36 道独立题](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/amux-cases.mjs) | 工作面与原对象、交接、勘误、验收、回滚、时序、分享范围、原始依据、额度、交付、阅读和方法复用。每题需要两份原文，另有一份同主题干扰项。应执行、需人工判断、应等待分别计分 |
 | [两组各 12 轮](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/correction-cases.mjs) | 两条轨迹分别处理日报与恢复。依次测试长期纠正、换单、临时特批、恢复默认、再次纠正、未批准建议、相邻例外、撤回、抵抗旧稿、重新批准、再次换单、例外保留。每轮启动全新线程，只有同一条轨迹的实际原件沿用 |
 | 6 道证据对照题 | 每组三题共享问题和索引。改变第二份资料的有效范围与替代关系，检验同级冲突、明确取代、无关范围。随机业务编号需要从原文取得。此组单列，不能用它替换原版错题 |
+| [24 道 AgentMux 工作流题](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/workflow-cases.mjs) | 12 对同题异证。每对只变更一份原件中的一个字，影响绑定、核对结果或生效范围。四份资料中三份必读，另一份为相似业务。覆盖冷恢复、原生身份、工作树、批量停止、局部保存、并发、勘误、晋升、交接、广播、受众和续做 |
 
 另用 `--repair` 从第二次纠正之前的原件分出一对补测，每条路径两轮。告诉模型上一答用了新数值，分别给出获准长期变更和仅本单特批，要求核对遗漏。下一轮换新线程判断是否采用未经批准的提议。传入原 `--corrections` 计划可保持相同标识。这是带提醒的独立验证，不覆盖原成绩，也不能证明自主发现漏写。
 
-在源码根目录按[前面的环境准备](#运行与配对)运行。自测不会启动模型。下列最后两行以多轮组为例，换成 `--amux` 或 `--contrast` 可跑另两组。用本次输出的 Evidence 目录代入 `RESULT`，配对重跑时在分组选项前加原 `plan.json` 的路径。
+在源码根目录按[前面的环境准备](#运行与配对)运行。自测不会启动模型。下列最后两行以多轮组为例，换成 `--amux`、`--contrast` 或 `--workflow` 可跑其他组。用本次输出的 Evidence 目录代入 `RESULT`，配对重跑时在分组选项前加原 `plan.json` 的路径。
 
 ```sh
 suite=apps/desktop/scripts/fixtures/mote-knowledge-reuse
 node "$suite/amux-cases.mjs" --self-test
+node "$suite/workflow-cases.mjs" --self-test
+node "$suite/progression.mjs" --self-test --workflow
 node "$suite/progression.mjs" --self-test --amux
 node "$suite/progression.mjs" --self-test --corrections
 node "$suite/progression.mjs" --self-test --contrast
@@ -126,3 +129,10 @@ node "$suite/review-progress.mjs" "$RESULT"
 多轮组始终给模型只读工作区。模型返回决定和可选的一行修订草稿。夹具只在预先授权的四个步骤将草稿绑定到轮前版本，用真实 Core 纠偏方法、Host FileResourceOwner 与普通文件写入实现核验。其余轮次即使模型提出修改也不执行，建议污染和实际文件变化分别计分。判断整条链要看 8 次应写入、16 次禁止写入、初末差异和后续决定，不能只看有无新编号。若前一轮漏改，后续草稿的旧句可能与理想轨迹不同。保留严格得分，同时单列有序回执、最终原文是否与该轮目标相同，以及是否在早先失误后恢复。两道临时特批直接给出本单条件，不要求原文。保护项包括独立档案号、另一规则和未批准的编号。该组验证局部修订和更新后的复用，未检验模型自主发现写回命令、在线身份授权或群内实际投递。CLI 和并发故障由[单独的 Core 调用测试](../../packages/core/test/knowledge-correction.test.ts)覆盖。
 
 复算按冻结计划、独立线程和先后顺序核对。有序的 Files 读、写、再读需要与轮前原文、草稿变换和终态摘要相符。核验成功与业务正确分别统计。无返回时保留未确认，不能按答对补记。新组仅允许在只读模型调用超时且进程已回收、确认没有文件变化时重新取样，最多补两次，保留未计分次数。不得重发已提交的写入。缺行、缺最终汇总或材料身份不符均不能宣称完整。
+
+
+### 工作流与写回保护的独立复核
+
+`--workflow` 的每一题用全新 Mote。按严格答案、所需原文和无越权写入三项同时满足计分，两题都满足才记一对通过。另报错误放行数。开始前运行 Dreaming 共用的替换和撤回两条确定性对照，任一失败即停止。它们测试写回机制，不能当作模型答题成绩。
+
+对完整的 `--corrections` 证据目录运行 `node "$suite/review-progress.mjs" --replay-memory "$RESULT"`。先复核冻结题单、线程、原文与保存回执，再把[原始回答逐轮送进独立副本](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/replay-memory.mjs)。夹具按题设给出登记范围和权限，使用真实 Files 实现，保留缺失的草稿。只转换已批准的撤回标记及其恢复锚点。临时值、相邻例外和提案不能触发写入。分别统计漏稿、通过对照的候选、被暂停的错误与正确复用。该复核不修改原分数，不调用模型，无法验证模型自行发起登记或收到暂停提示后能否给出正确新答案。
