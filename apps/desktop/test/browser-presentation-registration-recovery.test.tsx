@@ -17,7 +17,7 @@ vi.mock('../src/renderer/src/store', async () => {
 // Consume the actual persistent disclosure; a null mock would hide the source failure.
 import { BrowserPresentationStage, useBrowserPresentationCapture } from '../src/renderer/src/components/BrowserPresentationStage'
 
-type StageProps = Omit<ComponentProps<typeof BrowserPresentationStage>, 'media'> & { presentationOwnerId?: string }
+type StageProps = Omit<ComponentProps<typeof BrowserPresentationStage>, 'media'> & { presentationOwnerId?: string | null }
 const presentation: StageProps['presentation'] = {
   occurrence: { presentationId: 'presentation-one', location: {
     displayWorkspaceId: 'workspace-one', groupId: 'group-one', tabId: 'tab-one', regionId: 'region-one'
@@ -174,7 +174,12 @@ it.each([true, false])('renews only the retired native owner in place, with inpu
     send({ type: 'capture-revoked', browserId: props.browserId, captureId: 'capture-one', reason: 'source-released' })
     if (inputSelected) send({ type: 'input-owner-changed', browserId: props.browserId, leaseId: null })
   })
+  bridge.updatePresentation.mockClear()
+  await render({ presentationOwnerId: null })
   await render({ blocked: true })
+  expect(bridge.updatePresentation).not.toHaveBeenCalled()
+  expect(bridge.removePresentation).not.toHaveBeenCalled()
+  expect(bridge.ackPresentationCapture).not.toHaveBeenCalledWith('capture-one', expect.objectContaining({ outcome: 'stopped' }))
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   expect(stopped).toHaveBeenCalledTimes(1)
   bridge.registerPresentation.mockResolvedValueOnce({ leaseId: 'restored-lease' })
@@ -221,6 +226,7 @@ it('ignores a retired registration receipt after the new owner has a playable fr
   await render({ presentationOwnerId: 'new' })
   expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('capture-one', { outcome: 'presented', trackIds: ['track-one'] })
   await act(async () => pending.resolve({ leaseId: 'retired' }))
+  expect(bridge.removePresentation).not.toHaveBeenCalled()
   expect(bridge.updatePresentation.mock.calls.map(([id]) => id)).toEqual(['actual-lease'])
   expect(bridge.activatePresentation.mock.calls).toEqual([['actual-lease', { kind: 'select', focus: 'preserve' }]])
   expect(container.querySelector('[role="status"]')).toBeNull()
