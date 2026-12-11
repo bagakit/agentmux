@@ -8,13 +8,15 @@
  * 与 `ps` 调用分开，就能在没有真实进程的情况下验证归并对不对。
  */
 
+import { readProcessTool, type ProcessTool, type RunToolSample } from './run-tools.js'
 
-/** `ps -Ao pid,ppid,rss,pcpu` 的一行。rss 单位是 KiB，cpu 是百分比。 */
+/** `ps -Ao pid,ppid,rss,pcpu,lstart,comm` 的一行。rss 单位是 KiB，cpu 是百分比。 */
 export type ProcessRow = {
   pid: number
   ppid: number
   rssKib: number
   cpuPercent: number
+  tool?: ProcessTool
 }
 
 export type SubtreeUsage = {
@@ -27,26 +29,28 @@ export type SubtreeUsage = {
   descendantsRssKib: number
   descendantProcessCount: number
   cpuPercent: number
+  tools?: NonNullable<RunUsage['tools']>
 }
 
 /**
- * 解析 `ps -Ao pid,ppid,rss,pcpu` 的输出。
+ * 解析资源列后立即提取工具标签。缺少启动时间或名称时仍保留原有四列。
  *
  * 跳过表头与任何解析不出四个数字的行——`ps` 在进程正好退出时可能吐出残行，为一行坏数据
  * 让整次采样失败，比少算一个进程糟得多。
  */
 export function parseProcessTable(stdout: string): ProcessRow[] {
   const rows: ProcessRow[] = []
+  const titles = new Map<string, number>()
   for (const line of stdout.split('\n')) {
-    const parts = line.trim().split(/\s+/)
-    if (parts.length < 4) continue
-    const [pid, ppid, rssKib, cpuPercent] = [
-      Number(parts[0]), Number(parts[1]), Number(parts[2]), Number(parts[3])
-    ]
-    if (!Number.isFinite(pid) || !Number.isFinite(ppid)) continue
-    if (!Number.isFinite(rssKib) || !Number.isFinite(cpuPercent)) continue
-    // 表头 "PID PPID RSS %CPU" 会在 Number() 处变成 NaN，因此不需要单独判断第一行。
-    rows.push({ pid, ppid, rssKib, cpuPercent })
+    const parts = /^(\d+)\s+(\d+)\s+(\d+)\s+(\d+(?:\.\d+)?|\.\d+)(?:\s+(.+))?$/u.exec(line.trim())
+    if (!parts) continue
+    const pid = Number(parts[1]), ppid = Number(parts[2]), rssKib = Number(parts[3]), cpuPercent = Number(parts[4])
+    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) continue
+    if (!Number.isSafeInteger(rssKib) || !Number.isFinite(cpuPercent)) continue
+    const row: ProcessRow = { pid, ppid, rssKib, cpuPercent }
+    const tool = parts[5] && readProcessTool(parts[5], titles)
+    if (tool) row.tool = tool
+    rows.push(row)
   }
   return rows
 }
@@ -62,11 +66,14 @@ export function parseProcessTable(stdout: string): ProcessRow[] {
  */
 export function rollUpSubtrees(
   rows: readonly ProcessRow[],
-  roots: readonly { key: string; pid: number }[]
+  roots: readonly { key: string; pid: number; hostId?: string }[],
+  tools?: RunToolSample
 ): Map<string, SubtreeUsage | null> {
   const childrenByParent = new Map<number, number[]>()
   const byPid = new Map<number, ProcessRow>()
+  let hasTools = false
   for (const row of rows) {
+    hasTools ||= !!row.tool
     byPid.set(row.pid, row)
     const siblings = childrenByParent.get(row.ppid)
     if (siblings) siblings.push(row.pid)
@@ -75,7 +82,7 @@ export function rollUpSubtrees(
 
   const claimed = new Set<number>()
   const result = new Map<string, SubtreeUsage | null>()
-  for (const { key, pid } of roots) {
+  for (const { key, pid, hostId } of roots) {
     if (!byPid.has(pid)) {
       result.set(key, null)
       continue
@@ -83,6 +90,7 @@ export function rollUpSubtrees(
     let processCount = 0
     let rssKib = 0
     let cpuPercent = 0
+    const descendants = hasTools && hostId ? tools?.run(key, hostId, byPid.get(pid)!) : undefined
     // 显式栈而不是递归：进程树深度由系统决定，不该让它决定我们的调用栈深度。
     const stack = [pid]
     while (stack.length > 0) {
@@ -92,6 +100,7 @@ export function rollUpSubtrees(
       const row = byPid.get(current)
       if (!row) continue
       claimed.add(current)
+      if (current !== pid) descendants?.add(row)
       processCount += 1
       rssKib += row.rssKib
       cpuPercent += row.cpuPercent
@@ -100,15 +109,18 @@ export function rollUpSubtrees(
     }
     // 根进程本身被前一个 root 认领掉时，这个 run 一个进程都没剩下——如实报"不可用"。
     const rootRssKib = byPid.get(pid)!.rssKib
+    const summary = descendants?.result()
     result.set(key, processCount === 0 ? null : {
       processCount,
       rssKib,
       rootRssKib,
       descendantsRssKib: rssKib - rootRssKib,
       descendantProcessCount: processCount - 1,
-      cpuPercent
+      cpuPercent,
+      ...(summary && { tools: summary })
     })
   }
+  if (tools && hasTools) tools.finish(byPid, claimed)
   return result
 }
 

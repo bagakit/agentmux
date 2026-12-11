@@ -4,6 +4,7 @@ import { app } from 'electron'
 import { cpus } from 'node:os'
 import type { AppUsageProcess } from '@agentmux/core/control'
 import type { MetricsRenderer, MetricsWindow, PerformanceDiagnostics } from '@agentmux/core/control'
+import { RunToolSample } from '../shared/run-tools.js'
 import {
   USAGE_SAMPLE_INTERVAL_MS,
   aggregateUsage,
@@ -55,8 +56,9 @@ export type ResourceSample = UsageSnapshot & {
 
 function readProcessTable(): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('ps', ['-Ao', 'pid,ppid,rss,pcpu'], {
+    execFile('ps', ['-Ao', 'pid,ppid,rss,pcpu,lstart,comm'], {
       encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
       maxBuffer: 4 * 1024 * 1024,
       timeout: PS_TIMEOUT_MS
     }, (error, stdout) => {
@@ -70,6 +72,7 @@ export class ProcessResourceSampler {
   private readonly runPids = new Map<string, { pid: number; hostId: string }>()
   private readonly samples = new Map<string, UsageSample[]>()
   private runTotalSamples: UsageSample[] = []
+  private toolMembers: RunToolSample['members']
   private readonly subscribers = new Set<(snapshot: ResourceSample) => void>()
   private timer: NodeJS.Timeout | null = null
   private inFlight: Promise<void> | null = null
@@ -171,6 +174,7 @@ export class ProcessResourceSampler {
     // 样本一并丢掉：面板再打开时，旧样本描述的是另一段时间。
     this.samples.clear()
     this.runTotalSamples = []
+    this.toolMembers = undefined
     this.latest = null
     this.runtime = null
     this.runtimeUnavailable = null
@@ -347,10 +351,14 @@ export class ProcessResourceSampler {
     const observedAt = this.now()
     const windowAt = this.cpuNow()
     const roots = [...this.runPids].map(([runId, { pid, hostId }]) => ({ key: runId, pid, hostId }))
-    const usage = rows ? rollUpSubtrees(rows, roots) : null
+    const tools = new RunToolSample(observedAt, this.toolMembers)
+    const usage = rows ? rollUpSubtrees(rows, roots, tools) : null
+    // Never infer a transition across a missing process sample.
+    this.toolMembers = tools.members
     let runTotals = this.latest?.runTotals ?? null
     if (rows && usage) {
       runTotals = summarizeRunSubtrees(rows, roots, usage)
+      if (tools.detachedTools) runTotals.detachedTools = tools.detachedTools
       if (runTotals.coverage.trackedRuns === 0) this.runTotalSamples = []
       if (runTotals.cpuPercent !== null && runTotals.rssKib !== null) {
         this.runTotalSamples = pruneSamples([...this.runTotalSamples, {
@@ -380,6 +388,7 @@ export class ProcessResourceSampler {
         rootRssKib: subtree?.rootRssKib ?? null,
         descendantsRssKib: subtree?.descendantsRssKib ?? null,
         descendantProcessCount: subtree?.descendantProcessCount ?? null,
+        ...(subtree?.tools && { tools: subtree.tools }),
         cpuPercent,
         rssKib
       })
