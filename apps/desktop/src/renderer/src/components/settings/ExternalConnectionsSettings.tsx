@@ -27,6 +27,7 @@ import { ConnectionManagementSetup } from './ConnectionManagementSetup'
 import { MoteConnectionPanel } from '../MoteConnectionIdentity'
 import { botTaskSelectionKey, managementTaskScope, readBotTaskLocator, restoredManagementTask } from '../../lib/bot-task-selection'
 import { MoteIdentityCards, useMoteIdentityReadings } from './MoteIdentityCards'
+import { isLegacyLarkConnection, originalLegacyRecord, verifyLegacyRename } from './legacy-lark-connection'
 import { ConnectionBotList } from './ConnectionBotList'
 import type { SettingsModule } from './settings-catalog'
 import '../../styles/connector-experience.css'
@@ -82,7 +83,9 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   }
   const [records, setRecords] = useState<ConnectionRecord[]>([]), [issue, setIssue] = useState(''), [busy, setBusy] = useState(false)
   const adapterId = manual?.adapterId ?? 'feishu'
-  const platformRecords = records.filter(record => record.config.adapterId === adapterId)
+  const acceptsRecord = ({ config }: ConnectionRecord) =>
+    config.adapterId === adapterId || channel === 'lark' && isLegacyLarkConnection(config)
+  const platformRecords = records.filter(acceptsRecord)
   const [listIssue, setListIssue] = useState('')
   const [restoration, setRestoration] = useState(() => !manualOnly && !navigationRequest?.moteConnectionOrigin && !applicationOrigin ? ownManagement : null)
   const [restoreReading, setRestoreReading] = useState({ pending: !!restoration, issue: '' }), [restoreAttempt, setRestoreAttempt] = useState(0)
@@ -103,11 +106,13 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const [continuation, setContinuation] = useState<{ connectionId: string; source: ConnectionSetupEnrollmentSource } | null>(null)
   const enrollment = useBotEnrollment(active && !manualOnly && view === 'enrollment', hostingTarget)
   const generation = useRef(0), reading = useRef(0), writing = useRef(false)
+  const legacyRename = pending?.connection.adapterId === 'lark' || initial.current?.selectedAdapterId === 'lark' || selected?.config.adapterId === 'lark'
   const draft = (input?: ConnectionConfigureInput) => {
     const issuer = selected?.config.application.issuer ?? initial.current?.issuer
-    return { channel, target: hostingTarget, draft: { view: (['new','edit','saved'].includes(view) ? view : 'library') as 'new' | 'edit' | 'saved' | 'library', ...(selected ? { selectedConnectionId: selected.config.connectionId } : initial.current?.selectedConnectionId ? { selectedConnectionId: initial.current.selectedConnectionId } : {}), label, appId, domain, ...(issuer === undefined ? {} : { issuer }), enabled, ...(queryReactions ? { queryReactions } : {}) }, ...(input ? { pending: input } : {}) }
+    const selectedAdapterId = selected?.config.adapterId ?? initial.current?.selectedAdapterId
+    return { channel, target: hostingTarget, draft: { view: (['new','edit','saved'].includes(view) ? view : 'library') as 'new' | 'edit' | 'saved' | 'library', ...(selected ? { selectedConnectionId: selected.config.connectionId } : initial.current?.selectedConnectionId ? { selectedConnectionId: initial.current.selectedConnectionId } : {}), ...(selectedAdapterId && { selectedAdapterId }), label, appId, domain, ...(issuer === undefined ? {} : { issuer }), enabled, ...(queryReactions ? { queryReactions } : {}) }, ...(input ? { pending: input } : {}) }
   }
-  useEffect(() => { if (hostingTarget && ['new','edit','saved','library'].includes(view)) void retainManualConnectionIntent(draft()).catch(error => setIssue(presentError(error))) }, [view, label, appId, domain, enabled, queryReactions, selected])
+  useEffect(() => { if (hostingTarget && !(pending && legacyRename) && ['new','edit','saved','library'].includes(view)) void retainManualConnectionIntent(draft()).catch(error => setIssue(presentError(error))) }, [view, label, appId, domain, enabled, queryReactions, selected])
   const read = async (epoch = generation.current) => {
     const request = ++reading.current
     try {
@@ -115,7 +120,9 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       if (epoch === generation.current && request === reading.current) {
         setRecords(result.connections); setListIssue(''); setView(current => current === 'loading' ? 'library' : current)
         const originalId = initial.current?.selectedConnectionId
-        if (originalId) setSelected(previous => previous ?? result.connections.find(record => record.config.adapterId === adapterId && record.config.connectionId === originalId && sameConnectionApplication(record.config.application, { domain: initial.current!.domain, appId: initial.current!.appId, ...(initial.current!.issuer === undefined ? {} : { issuer: initial.current!.issuer }) })) ?? null)
+        const originalAdapter = initial.current?.selectedAdapterId ?? pending?.connection.adapterId ?? adapterId
+        if (originalId) setSelected(previous => previous ?? result.connections.find(record => acceptsRecord(record) &&
+          record.config.adapterId === originalAdapter && record.config.connectionId === originalId && sameConnectionApplication(record.config.application, { domain: initial.current!.domain, appId: initial.current!.appId, ...(initial.current!.issuer === undefined ? {} : { issuer: initial.current!.issuer }) })) ?? null)
       }
     } catch (error) {
       if (epoch === generation.current && request === reading.current) {
@@ -159,7 +166,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       ? current.map(item => item.config.connectionId === record.config.connectionId && item.revision <= record.revision ? record : item)
       : [...current, record])
     initial.current = undefined
-    void retainManualConnectionIntent({ channel, target: hostingTarget, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } }, confirmedOperationId)
+    void retainManualConnectionIntent({ channel, target: hostingTarget, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, selectedAdapterId: record.config.adapterId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } }, confirmedOperationId)
       .catch(error => setIssue(`The application save is confirmed. This App could not retain the saved view. ${presentError(error)}`))
     setSaveAbsent(false); setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setQueryReactions(record.config.queryReactions); clearSecret(); setSaveNotice(notice); setIssue('')
     if (freshMoteSetup && moteOrigin?.connect && moteOrigin.target && JSON.stringify(moteOrigin.hostingTarget) === ownerKey) {
@@ -191,15 +198,27 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
           return
         }
         const operationId = mintObjectId(), connectionId = selected?.config.connectionId ?? mintObjectId()
-        input = { operationId, expectedRevision: selected?.revision ?? null, connection: { connectionId, adapterId: selected?.config.adapterId ?? manual?.adapterId ?? 'feishu', application: selected?.config.application ?? identity?.application ?? { domain, appId: appId.trim() }, label: label.trim() || identity?.name || `${platform(domain)} bot`, enabled, credentialRef: secret ? '' : selected?.config.credentialRef ?? '', ...(queryReactions ? { queryReactions } : {}) } }
+        input = selected && isLegacyLarkConnection(selected.config)
+          ? { operationId, expectedRevision: selected.revision, connection: { ...selected.config, label: label.trim() } }
+          : { operationId, expectedRevision: selected?.revision ?? null, connection: { connectionId, adapterId: selected?.config.adapterId ?? manual?.adapterId ?? 'feishu', application: selected?.config.application ?? identity?.application ?? { domain, appId: appId.trim() }, label: label.trim() || identity?.name || `${platform(domain)} bot`, enabled, credentialRef: secret ? '' : selected?.config.credentialRef ?? '', ...(queryReactions ? { queryReactions } : {}) } }
       }
-      const retained = await retainManualConnectionIntent(draft(input))
+      const originalIntent = useAppStore.getState().manualConnectionIntents[intentKey]
+      if (legacyRename && pending && !originalIntent?.pending) throw new Error('The original rename request is no longer available.')
+      const retained = await retainManualConnectionIntent(legacyRename && pending && originalIntent ? originalIntent : draft(input))
       if (!retained.clientStateWritten) throw new Error('The original application input could not be saved. No credential or application request was sent.')
       // Inspect the original intent before any explicit continuation. Never replace an unconfirmed save.
       const existing = await connections.call('connection.inspect', { operationId: input.operationId })
       let record: ConnectionRecord
       if (existing.operation) record = existing.connection ?? existing.operation.connection
-      else {
+      else if (legacyRename) {
+        const records = pending ? (await connections.call('connection.ls', {})).connections : selected ? [selected] : []
+        if (epoch !== generation.current) return
+        const intent = useAppStore.getState().manualConnectionIntents[intentKey]
+        if (!intent) throw new Error('The original rename request is no longer available.')
+        const original = originalLegacyRecord(intent, hostingTarget, input, records)
+        verifyLegacyRename(input, original, intent.draft.label)
+        record = (await connections.call('connection.configure', input)).connection
+      } else {
         const credentialOperation = input.operationId + ':credential'
         let credential = await connections.inspectCredential(credentialOperation)
         if (!credential && secret) {
@@ -235,7 +254,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     }
     finally { writing.current = false; setBusy(false) }
   }
-  const reviewSave = async () => {
+  const reviewSave = async (action: 'check' | 'review' | 'leave' = 'check') => {
     if (!pending || writing.current) return
     writing.current = true; setBusy(true); setIssue('')
     const epoch = generation.current
@@ -243,7 +262,28 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       const result = await connections.call('connection.inspect', { operationId: pending.operationId })
       if (epoch === generation.current) {
         if (result.operation) { saved(result.connection ?? result.operation.connection, 'The original application save is confirmed.', pending.operationId); await read() }
-        else { setSaveAbsent(true); setIssue('This save is not recorded yet. Continue the same save when you are ready.'); }
+        else if (legacyRename && action !== 'check') {
+          const records = action === 'review' ? (await connections.call('connection.ls', {})).connections : []
+          if (epoch !== generation.current) return
+          const intent = useAppStore.getState().manualConnectionIntents[intentKey]
+          const latest = action === 'review' ? originalLegacyRecord(intent, hostingTarget, pending, records) : null
+          const next = draft()
+          await retainManualConnectionIntent({ ...next, draft: { ...next.draft, view: latest ? 'edit' : 'library' } }, pending.operationId)
+          if (epoch !== generation.current) return
+          setSaveAbsent(false)
+          if (latest) {
+            setRecords(records)
+            initial.current = undefined
+            setSelected(latest)
+            setEnabled(latest.config.enabled)
+            setQueryReactions(latest.config.queryReactions)
+            setIssue('')
+          } else library()
+        } else {
+          setSaveAbsent(true)
+          setIssue(legacyRename ? 'No save recorded. Continue the same rename, review the latest record with your draft, or leave without saving.' :
+            'This save is not recorded yet. Continue the same save when you are ready.')
+        }
       }
     } catch (error) { if (epoch === generation.current) setIssue(`The original save is still not confirmed. ${presentError(error)}`) }
     finally { writing.current = false; setBusy(false) }
@@ -252,7 +292,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     try { await api.ui.openExternal(manual?.consoleUrl ?? `https://${applicationDomain}/app`) }
     catch (error) { setIssue(presentError(error)) }
   }
-  const existing = () => { clearManagementRoute(); setContinuation(null); appliedRoute.current = navigationRequest; if (selected && !pending) edit(null); else setView('new') }
+  const existing = () => { clearManagementRoute(); setContinuation(null); appliedRoute.current = navigationRequest; if ((selected || legacyRename) && !pending) edit(null); else setView('new') }
   const startEnrollment = () => { clearManagementRoute(); setContinuation(null); appliedRoute.current = navigationRequest; setMoteSelection(null); enrollment.startAnother(); setView('enrollment') }
   const openMote = (origin: MoteConnectionSettingsOrigin, create = false) => { clearManagementRoute(); setContinuation(null); appliedRoute.current = navigationRequest; setMoteSelection({ origin, create }); setView('mote'); setIssue('') }
   const library = () => { clearManagementRoute(); setContinuation(null); returnMote.current = moteSelection?.origin.topicId ?? null; appliedRoute.current = navigationRequest; setRouteIssue(''); setView(moteSelection ? 'motes' : 'library'); setMoteSelection(null); setIssue(''); setLibraryRevision(value => value + 1) }
@@ -277,9 +317,10 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     reading.current++
     setRecords(records => records.map(record => record.config.connectionId === observed.config.connectionId && sameConnectionApplication(record.config.application, observed.config.application) && record.revision <= observed.revision ? observed : record))
   }
-  const current = view === 'enrollment' ? JSON.stringify(enrollment.originalTarget) === ownerKey ? enrolled?.connection ?? null : null : selected && (platformRecords.find(record => record.config.connectionId === selected.config.connectionId &&
+  const current = view === 'enrollment' ? JSON.stringify(enrollment.originalTarget) === ownerKey ? enrolled?.connection ?? null : null : selected && (platformRecords.find(record => record.config.adapterId === selected.config.adapterId && record.config.connectionId === selected.config.connectionId &&
     sameConnectionApplication(record.config.application, selected.config.application)) ?? selected)
-  const management = useConnectionManagementSetup(current, !manualOnly && active && (view === 'saved' || view === 'management' || view === 'enrollment' && !!enrolled || view === 'mote' && !!continuation), view === 'management', hostingTarget)
+  const legacy = current && isLegacyLarkConnection(current.config) ? current : null
+  const management = useConnectionManagementSetup(current, !legacy && !manualOnly && active && (view === 'saved' || view === 'management' || view === 'enrollment' && !!enrolled || view === 'mote' && !!continuation), view === 'management', hostingTarget)
   const continuationSupport = management.catalog?.value?.support
   const canContinueEnrollment = !!current && continuationSupport?.connectionRevision === current.revision && continuationSupport.capabilities.includes('enrollment-continuation')
   useEffect(() => {
@@ -332,30 +373,37 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   }, [active, navigationRequest, records, pending])
   useEffect(() => {
     if (!active || appliedRoute.current === navigationRequest || !applicationOrigin?.connection) return
+    const connection = applicationOrigin.connection
+    if (view === 'edit' && navigationRequest?.botOrigin && sameTarget && selected &&
+        selected.config.adapterId === connection.adapterId && selected.config.connectionId === connection.connectionId &&
+        sameConnectionApplication(selected.config.application, connection.application)) {
+      appliedRoute.current = navigationRequest
+      setRouteIssue('')
+      return
+    }
     if (pending) { setRouteIssue('Check the current original save before opening another application. Your draft and original request are kept.'); return }
     if (view === 'new' || view === 'edit') {
       setRouteIssue('Your draft is kept. Finish it or return to the bot list before choosing a saved bot.')
       return
     }
-    const connection = applicationOrigin.connection
     if (moteOrigin && JSON.stringify(moteOrigin.hostingTarget) !== ownerKey) {
       setRouteIssue('Choose the original hosting Host to manage this Mote’s saved bot.')
       return
     }
     const record = platformRecords.find(record => record.config.connectionId === connection.connectionId && record.config.adapterId === connection.adapterId &&
       sameConnectionApplication(record.config.application, connection.application))
-    if (!record) {
+    if (!record || isLegacyLarkConnection(record.config) && !navigationRequest?.botOrigin) {
       if (view !== 'loading') setRouteIssue(`The requested application is not confirmed here: ${connection.application.domain} · ${connection.application.appId} · ${connection.connectionId}. Refresh the bot list to read this exact identity again. Your existing draft and results are kept.`)
       return
     }
     if (moteOrigin) setMoteSelection({ origin: moteOrigin, create: false })
     appliedRoute.current = navigationRequest; edit(record); setView('saved')
-  }, [active, navigationRequest, records, view])
+  }, [active, navigationRequest, records, view, selected])
   const manageOriginal = async (record: ConnectionRecord, original: ConnectionHostingTarget | null) => {
     if (!original) { setIssue('The original bot Host is not recorded. The original result is kept.'); return }
     if (JSON.stringify(original) === ownerKey) { saved(record, 'The original bot is saved.'); return }
     try {
-      await retainManualConnectionIntent({ channel, target: original, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } })
+      await retainManualConnectionIntent({ channel, target: original, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, selectedAdapterId: record.config.adapterId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } })
       if (onOpenOriginalHost) onOpenOriginalHost(original)
       else setIssue(`This bot belongs to ${original.hostId}. Choose its original hosting Host above to manage it.`)
     } catch (error) { setIssue(presentError(error)) }
@@ -364,6 +412,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const editing = view === 'new' || view === 'edit', dirty = !selected || label !== selected.config.label || enabled !== selected.config.enabled || !!botToken || !!appToken ||
     queryReactions?.waiting !== selected.config.queryReactions?.waiting || queryReactions?.delivered !== selected.config.queryReactions?.delivered ||
     (queryReactions?.clearAfterReply ?? true) !== (selected.config.queryReactions?.clearAfterReply ?? true)
+  const restoringLegacy = !selected && legacyRename
   const originalLocator = restoration ?? readBotTaskLocator(useAppStore.getState().botTaskSelections[botTaskSelectionKey({ kind: 'enrollment' })])
   if (!hostingTarget) return <section className="connector-setup" data-owner-unconfirmed>
     <h3>Original bot Host not recorded</h3><p className="settings-group-note">The original request and draft are kept. Checking another Host cannot confirm this result. Choose a Host above to manage its bots separately.</p>
@@ -428,9 +477,31 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       {restoreReading.pending ? <p role="status" data-management-activity aria-busy="true"><LoadingIcon size={14} animation="spin" /> Reading the original saved application…</p> : <><p role="status" className="connector-check-feedback">{restoreReading.issue}</p>{restoration.hostingTarget && JSON.stringify(restoration.hostingTarget) === ownerKey ? <button className="small-button" onClick={() => setRestoreAttempt(value => value + 1)}>Read original application again</button> : null}</>}
       <ConnectionRequestTrace hostingTarget={restoration.hostingTarget} source={{ kind: 'setup', operationId: restoration.operationId }} />
     </section> : null}
-    {view === 'management' && current ? <ConnectionManagementSetup record={current} model={management} platformLabel={platform(current.config.application.domain)} onBack={() => { setView('saved'); setIssue('') }} onLibrary={library} onConsole={() => openConsole(current.config.application.domain)} /> : editing || view === 'saved' && current ? <section className="connector-setup" data-connection-editor>
+    {restoringLegacy && !pending && (editing || view === 'saved') ? <section className="connector-setup">
+      <p role="status" className="settings-group-note">The original legacy Lark record is unconfirmed. Your saved draft is kept.</p>
+      <div className="connector-editor-actions">
+        <Button onClick={() => void read()}>Refresh bot list</Button>
+        <Button onClick={library}>Back to bots</Button>
+      </div>
+    </section> : view === 'management' && current && !legacy ? <ConnectionManagementSetup record={current} model={management} platformLabel={platform(current.config.application.domain)} onBack={() => { setView('saved'); setIssue('') }} onLibrary={library} onConsole={() => openConsole(current.config.application.domain)} /> : editing || view === 'saved' && current ? <section className="connector-setup" data-connection-editor>
       {!pending ? <Button type="button" className="connector-back" disabled={busy} onClick={() => { moteSelection ? setView('mote') : library(); setIssue('') }}><BackIcon size={14} />{moteSelection ? 'Back to Mote bot' : 'Back to bots'}</Button> : null}
+      {legacy ? <div className="connector-setup" data-legacy-connection>
+        <header className="connector-setup__heading"><div>
+          <h3 className="connector-editor-title">{legacy.config.label}</h3>
+          <p>Legacy Lark record · {legacy.config.application.domain}</p>
+        </div></header>
+        <dl className="connector-identity">
+          <div><dt>App ID</dt><dd><code>{legacy.config.application.appId}</code></dd></div>
+          <div><dt>Adapter</dt><dd><code>{legacy.config.adapterId}</code></dd></div>
+        </dl>
+        <p className="settings-group-note">Only the name in AgentMux can change here. The built-in connector cannot send or receive messages with this legacy identity.</p>
+        {saveNotice ? <p className="settings-group-note" role="status">{saveNotice}</p> : null}
+      </div> : null}
       {editing ? <>
+        {legacy || restoringLegacy ? <div className="connector-setup__fields"><label className="settings-field">
+          <span>Name in AgentMux</span>
+          <TextInput aria-label="Connection name" value={label} disabled={busy || !!pending} onChange={event => setLabel(event.target.value)} />
+        </label></div> : <>
         <header className="connector-setup__heading"><span className="connector-setup__mark"><PlatformIcon size={22} /></span><div><h3 className="connector-editor-title">{selected ? 'Edit bot connection' : manual ? `Connect a ${manual.title} bot` : 'Connect an existing bot'}</h3><p>{selected ? 'Update the local name, credential or connection preference.' : moteOrigin?.connect ? `Add a bot for ${moteOrigin.moteName}.` : pair ? 'Enter both tokens from the same app.' : manual ? 'Paste a bot token to look up the bot and save its connection.' : 'Save its credentials, then check the connection and choose an Agent’s group.'}</p></div></header>
         {!selected ? <div className="connector-credentials-source"><div>{manual ? <><p>{manual.credentialHint}</p><p className="settings-group-note">{manual.createHint}</p></> : <><p>Find App ID and App Secret in <strong>Credentials & Basic Info</strong>.</p><details className="connector-first-bot"><summary>Don’t have a bot yet?</summary><p>Create a custom app in the developer console and add the Bot capability. Then return here with its credentials.</p></details></>}</div><Button type="button" onClick={() => void openConsole()}>Open {platform(domain)} console <LinkIcon size={12} /></Button></div> : null}
         <fieldset className="connector-setup__fields" disabled={busy}>
@@ -476,10 +547,17 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
             <p className="settings-group-note">Applies to new messages for this bot.</p>
           </fieldset> : null}
         </fieldset>
+        </>}
         <div className="connector-editor-actions">
-          {pending ? <><button data-connection-save className="primary-button" disabled={busy} onClick={() => void (saveAbsent ? save() : reviewSave())}>{busy ? 'Checking save…' : saveAbsent ? 'Continue this save' : 'Check this save'}</button>{saveAbsent ? <button className="small-button" disabled={busy} onClick={() => void reviewSave()}>Check again</button> : null}</> : <><button data-connection-save className="primary-button" disabled={busy || !!selected && !dirty} onClick={() => void save()}>{busy ? 'Saving…' : selected ? 'Save changes' : manual ? 'Connect bot' : 'Save application'}</button>{selected ? <button className="small-button" disabled={busy} onClick={() => setView('saved')}>Cancel editing</button> : null}</>}
+          {pending ? <><button data-connection-save className="primary-button" disabled={busy} onClick={() => void (saveAbsent ? save() : reviewSave())}>{busy ? 'Checking save…' : saveAbsent ? 'Continue this save' : 'Check this save'}</button>{saveAbsent ? <button className="small-button" disabled={busy} onClick={() => void reviewSave()}>Check again</button> : null}</> : <><button data-connection-save className="primary-button" disabled={busy || !!selected && !dirty || !!legacy && !label.trim()} onClick={() => void save()}>{busy ? 'Saving…' : selected ? 'Save changes' : manual ? 'Connect bot' : 'Save application'}</button>{selected ? <button className="small-button" disabled={busy} onClick={() => setView('saved')}>Cancel editing</button> : null}</>}
+          {pending && legacyRename && saveAbsent ? <>
+            <Button disabled={busy} onClick={() => void reviewSave('review')}>Review latest record</Button>
+            <Button disabled={busy} onClick={() => void reviewSave('leave')}>Leave without saving</Button>
+          </> : null}
         </div>
-      </> : current ? <>
+      </> : legacy ? <div className="connector-editor-actions">
+        <button type="button" className="small-button" disabled={busy} onClick={() => edit(legacy)}><EditIcon size={14} />Edit name</button>
+      </div> : current ? <>
         <header className="connector-setup__heading"><span className="connector-setup__mark"><PlatformIcon size={22} /></span><div><h3 className="connector-editor-title">{current.config.label}</h3><p>{platform(current.config.application.domain)} bot application</p></div></header>
         {!localMoteCatalog ? <dl className="connector-identity"><div><dt>Application ID</dt><dd><code>{current.config.application.appId}</code></dd></div></dl> : <ConnectionIdentityFacts record={current} readings={identities} />}
         <ApplicationMemberAccess key={JSON.stringify([hostingTarget, current.config.connectionId, current.config.application, current.revision])} record={current} hostingTarget={hostingTarget} active={active} intent={draft()} />
@@ -494,7 +572,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
         }} />
       </> : null}
     </section> : null}
-    {current && navigation ? <div className="connector-editor-actions"><button className="small-button" data-connector-return-agent onClick={returnToAgent}>{originalAgent ? 'Return to Agent' : 'Choose an Agent'}</button><span className="settings-group-note">Connect a group from the Agent’s menu.</span></div> : null}
+    {current && !legacy && navigation ? <div className="connector-editor-actions"><button className="small-button" data-connector-return-agent onClick={returnToAgent}>{originalAgent ? 'Return to Agent' : 'Choose an Agent'}</button><span className="settings-group-note">Connect a group from the Agent’s menu.</span></div> : null}
     {view !== 'library' ? listFeedback : null}
     {issue ? <p role="status" className="connector-issue">{issue}</p> : null}
   </div>

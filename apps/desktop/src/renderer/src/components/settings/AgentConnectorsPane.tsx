@@ -8,6 +8,7 @@ import { sameHostConnectionConfiguration } from '@agentmux/host/host-configurati
 import type { ConnectionHostingTarget, HostConfig } from '../../../../shared/contracts'
 import { api } from '../../lib/api'
 import { connectionSettingsPort } from '../../lib/connection-settings-port'
+import { isLegacyLarkConnection } from './legacy-lark-connection'
 import { connectionSummary } from './ConnectionSetupResult'
 import { ConnectorInstanceList, ConnectorTypeGrid } from './ConnectorDirectory'
 import { settingsCatalog } from './settings-modules'
@@ -44,11 +45,13 @@ export function AgentConnectorsPane({ active, config, onNavigate }: SettingsPane
   const instances = library?.records.map(record => {
     const { application, adapterId, connectionId, label } = record.config
     const platform = settingsCatalog.channelPresentation(application, adapterId)
+    const legacy = isLegacyLarkConnection(record.config)
+    const section = legacy ? 'lark' : platform?.section
     return {
       id: connectionId, title: label, icon: platform?.icon ?? Bot,
       description: [platform?.title ?? application.domain, application.appId, application.issuer].filter(Boolean).join(' · '),
-      status: platform ? connectionSummary(record) : 'No settings page for this platform',
-      ...(platform && { onOpen: () => onNavigate({ section: platform.section,
+      status: legacy ? 'Legacy Lark · name only' : platform ? connectionSummary(record) : 'No settings page for this platform',
+      ...(section && { onOpen: () => onNavigate({ section,
         botOrigin: { hostingTarget: library.target, connection: { application, adapterId, connectionId } } }) })
     }
   }) ?? []

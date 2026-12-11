@@ -6,6 +6,7 @@ import { restoredApplicationAccess, type ApplicationAccessContinuation } from '.
 export type ManualConnectionDraft = {
   view: 'library' | 'new' | 'edit' | 'saved'
   selectedConnectionId?: string
+  selectedAdapterId?: string
   label: string
   appId: string
   domain: string
@@ -46,10 +47,12 @@ export function restoredManualConnectionIntents(value: unknown): Record<string, 
     if (t !== null && (!record(t) || !targetId(t.hostId) || !targetId(t.runtimeId))) continue
     const target = t === null ? null : { hostId: t.hostId as string, runtimeId: t.runtimeId as string }
     if (key !== manualConnectionScope(raw.channel, target) || !record(d) || !['library','new','edit','saved'].includes(String(d.view)) ||
-      !text(d.label) || !text(d.appId) || !text(d.domain) || d.issuer !== undefined && (!text(d.issuer) || !d.issuer) || typeof d.enabled !== 'boolean' || d.selectedConnectionId !== undefined && !id(d.selectedConnectionId)) continue
+      !text(d.label) || !text(d.appId) || !text(d.domain) || d.issuer !== undefined && (!text(d.issuer) || !d.issuer) || typeof d.enabled !== 'boolean' || d.selectedConnectionId !== undefined && !id(d.selectedConnectionId) ||
+      d.selectedAdapterId !== undefined && !id(d.selectedAdapterId)) continue
     let queryReactions: ConnectionQueryReactions | undefined
     try { if (d.queryReactions !== undefined) queryReactions = parseConnectionQueryReactions(d.queryReactions) } catch { continue }
     const draft: ManualConnectionDraft = { view: d.view as ManualConnectionDraft['view'], label: d.label, appId: d.appId, domain: d.domain, enabled: d.enabled, ...(d.issuer === undefined ? {} : { issuer: d.issuer as string }),
+      ...(d.selectedAdapterId === undefined ? {} : { selectedAdapterId: d.selectedAdapterId }),
       ...(d.selectedConnectionId === undefined ? {} : { selectedConnectionId: d.selectedConnectionId }), ...(queryReactions ? { queryReactions } : {}) }
     let pending: ConnectionConfigureInput | undefined
     if (raw.pending !== undefined) {

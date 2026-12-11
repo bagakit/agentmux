@@ -106,7 +106,7 @@ export function ProfileSettingsPane({ profile, onSave, onNavigate }: {
     </section>
     <section className="settings-profile__distribution">
       <label className="settings-profile__sharing" data-settings-field="profile-sharing">
-        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">New Agents on this Mac get your saved name and introduction. Motes with active subscriptions can also read it. Existing conversations keep their context.</small></span>
+        <span><strong>Share with new agents</strong><small id="profile-sharing-hint">When enabled, new Agents on this Mac get your saved name and introduction. Motes with active subscriptions can also read it. Existing conversations keep their context.</small></span>
         <Switch aria-label="Share with new agents" aria-describedby="profile-sharing-hint" checked={value.shareWithAgents} onChange={event => draft.setField('shareWithAgents', event.currentTarget.checked)} />
       </label>
       {introduction ? <details className="settings-profile__preview">
