@@ -1,10 +1,17 @@
 // @vitest-environment happy-dom
 import { bridge, owningBridge } from './helpers/first-execution-ipc-bridge'
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { UserContextChannel } from '@agentmux/core'
+import type { AutomationHookExecution, AutomationHookReceipt, ContextSignal, UserContextChannel } from '@agentmux/core'
+import type { ContextObservations, ContextPoll } from './helpers/settings-context-host'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
+import { liveIntervalMs } from '../../host/src/automation-rules'
 import { ContextMux } from '../../host/src/context/amux/index'
 import { createHostContext } from '../../host/src/context/index'
 
@@ -270,6 +277,157 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
     await desktop.dispose()
   }
 }, 30000)
+
+async function withSettingsHost<Result>(desktop: Awaited<ReturnType<typeof owningBridge>>, start: number,
+  exercise: (poll: (input: ContextPoll) => Promise<ContextObservations>) => Promise<Result>) {
+  const directory = bridge.directory
+  const hostTests = join(import.meta.dirname, '../../host/test')
+  const child = fork(join(import.meta.dirname, 'helpers/settings-context-host.ts'), [directory, String(start)], {
+    cwd: directory, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    execArgv: ['--experimental-transform-types', '--import', join(hostTests, 'mobile-web-node-loader.mjs')],
+    env: {
+      HOME: directory, TMPDIR: directory, AGENTMUX_RUNTIME_DIRECTORY: join(directory, 'runtime'),
+      AGENTMUX_STATE_DIRECTORY: join(directory, 'state'),
+      NODE_OPTIONS: '--import=' + pathToFileURL(join(hostTests, 'host-lifecycle-recovery-node-loader.mjs')).href,
+      HOST_LIFECYCLE_LISTENER_ENTRY: join(import.meta.dirname, '../../../packages/core/src/control-endpoint-listener-worker.ts')
+    }
+  })
+  let stderr = ''
+  child.stderr!.on('data', bytes => { stderr += String(bytes) })
+  const exited = once(child, 'exit')
+  async function receive(input?: ContextPoll): Promise<ContextObservations> {
+    const reply = once(child, 'message', { signal: AbortSignal.timeout(15_000) })
+    if (input) child.send(input)
+    const [facts] = await Promise.race([reply, exited.then(([code, signal]) => {
+      throw new Error(`Settings Host exited early (${code ?? signal}). ${stderr}`)
+    })])
+    expect(facts.pid).toBe(child.pid)
+    expect(facts.pid).not.toBe(process.pid)
+    expect(facts.sends).toBe(0)
+    return facts
+  }
+  try {
+    await receive()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(directory, 'rpc') } })
+    try {
+      Object.assign(desktop.client, { forwardRpc: rpc.call.bind(rpc) })
+      return await exercise(receive)
+    } finally { await rpc.dispose() }
+  } finally {
+    if (child.connected) child.disconnect()
+    const deadline = setTimeout(() => child.kill('SIGTERM'), 5000)
+    try { expect(await exited, stderr).toEqual([0, null]) }
+    finally { clearTimeout(deadline) }
+  }
+}
+
+it('recovers one submitted group hook across Settings Host restarts and cancels pending work on pause and revoke', async ({ onTestFinished }) => {
+  const home = await mkdtemp(join(tmpdir(), 'settings-home-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  vi.stubEnv('HOME', home)
+  const desktop = await owningBridge()
+  try {
+    vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+    const route = vi.spyOn(desktop.runtime, 'callOriginalCore')
+    const { api } = await import('../src/renderer/src/lib/api')
+    const { call } = api.userContext
+    const target = { spaceId: 'space', zoneId: 'home', expectedResource: {
+      hostId: 'local', workspaceId: '__scratch__', workspacePath: join(bridge.directory, 'scratch')
+    } }
+    const source = { adapterId: 'fixture', accountId: 'original-account', channelId: 'group-chat' }
+    const ref = { subscriptionId: 'original-grant' }, selection = { ...ref, target }
+    const grant = { ...selection, source, userId: 'local', receiving: false, expectedRetention: 'metadata', scope: { read: 'metadata' } } as const
+    const rule = { event: 'group', thread: 'reuse', prompt: 'Review the group count', debounceMs: 0, maxWaitMs: 1000, revision: 0 } as const
+    const delivery = (receiving: boolean, expectedRevision: number) => call('context.delivery', { ...selection, receiving, expectedRevision })
+    const sharing = async () => (await call('context.sharing', { source })).items
+    const hooks = async () => (await api.automation.call('automation.hooks', selection)).hooks
+    const historyQuery = { ...selection, from: 0, to: Number.MAX_SAFE_INTEGER }
+    const history = async () => (await api.automation.call('automation.history', historyQuery)).events
+    let now = Date.now()
+    const nextCheck = () => now += liveIntervalMs + 1
+    const message = (id: string): ContextSignal => ({ id, kind: 'text', at: now + 1, senderId: 'peer', text: 'private', automationEvent: 'group' })
+    const original = message('first')
+    const receipt = ({ id, submissionId, scheduleId, at }: AutomationHookReceipt, status: AutomationHookExecution['status']) => ({
+      ...ref, id, submissionId, scheduleId, at, execution: { event: 'group', count: 1, status }
+    })
+
+    const { submitted, unconfirmed } = await withSettingsHost(desktop, now, async poll => {
+      await call('context.source', { source, enabled: true, retention: 'metadata', createOnly: true })
+      expect(await call('context.subscribe', grant)).toMatchObject({ ...selection, source, active: true, receiving: false, deliveryRevision: 0 })
+      expect(await delivery(true, 0)).toMatchObject({ ...ref, receiving: true, deliveryRevision: 1 })
+      expect(await api.automation.call('automation.hook', { ...selection, enabled: true, rule })).toMatchObject({
+        ...ref, source, rules: [{ ...rule, enabled: true, revision: 1 }]
+      })
+      expect(await poll({ now: nextCheck(), message: original })).toMatchObject({ collections: [{ source, cursor: null }], dispatches: [] })
+      const { dispatches } = await poll({ now })
+      expect(dispatches).toHaveLength(1)
+      const submitted = dispatches[0]!
+      const events = await history()
+      expect(events).toMatchObject([{ ...ref, scheduleId: submitted.scheduleId, at: submitted.occurrenceAt, submissionId: submitted.operationId,
+        execution: { status: 'unknown', event: 'group', count: 1, threadId: submitted.threadId, agentSessionId: submitted.agentSessionId } }])
+      return { submitted, unconfirmed: events[0]! }
+    })
+
+    const unknown = receipt(unconfirmed, 'unknown'), accepted = receipt(unconfirmed, 'accepted')
+    await withSettingsHost(desktop, now, async poll => {
+      expect(await sharing()).toMatchObject([{ subscription: { ...selection, source, receiving: true, deliveryRevision: 1 },
+        hook: { rules: [{ ...rule, revision: 1, enabled: true }] }, latest: unknown }])
+      const { scheduleId, occurrenceAt, threadId, agentSessionId } = submitted
+      expect(await poll({ now: nextCheck(), message: original })).toMatchObject({
+        collections: [{ source, cursor: '1' }], inspections: [{ scheduleId, occurrenceAt, threadId, agentSessionId }], dispatches: []
+      })
+      expect((await poll({ now })).dispatches).toEqual([])
+      expect(await history()).toMatchObject([unknown])
+      expect((await poll({ now: nextCheck(), accepted: submitted })).dispatches).toEqual([])
+      expect(await history()).toMatchObject([accepted])
+      expect(await sharing()).toMatchObject([{ latest: accepted }])
+    })
+
+    const paused = await withSettingsHost(desktop, now, async poll => {
+      expect(await sharing()).toMatchObject([{ latest: accepted }])
+      expect((await api.automation.call('automation.history', { ...historyQuery, subscriptionId: 'another-grant' })).events).toEqual([])
+      expect(await poll({ now: nextCheck(), message: original })).toMatchObject({ collections: [{ source }], dispatches: [] })
+      expect(await poll({ now })).toMatchObject({ inspections: [], dispatches: [] })
+      expect(await history()).toMatchObject([accepted])
+      const pending = message('before-pause')
+      expect((await poll({ now: nextCheck(), message: pending })).dispatches).toEqual([])
+      const events = await history()
+      expect(events).toMatchObject([{ execution: { status: 'pending' } }, accepted])
+      expect(await delivery(false, 1)).toMatchObject({ ...ref, active: true, receiving: false, deliveryRevision: 2 })
+      return receipt(events[0]!, 'cancelled')
+    })
+
+    const revoked = await withSettingsHost(desktop, now, async poll => {
+      expect(await call('context.ls', selection)).toMatchObject({ subscriptions: [{ ...selection, source, active: true, receiving: false, deliveryRevision: 2 }] })
+      expect(await hooks()).toMatchObject([{ ...ref, source, context: { receiving: false }, rules: [{ event: 'group', enabled: true }] }])
+      await expect(call('context.sync', ref)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      const blocked = message('while-paused')
+      expect(await poll({ now: nextCheck(), message: blocked })).toMatchObject({ collections: [], dispatches: [] })
+      expect(await history()).toMatchObject([paused, accepted])
+      expect(await delivery(true, 2)).toMatchObject({ ...ref, receiving: true, deliveryRevision: 3 })
+      const pending = message('before-revoke')
+      expect(await poll({ now: nextCheck(), message: pending })).toMatchObject({ collections: [{ source }], dispatches: [] })
+      const events = await history()
+      expect(events).toMatchObject([{ execution: { status: 'pending' } }, paused, accepted])
+      expect(await call('context.revoke', ref)).toMatchObject({ ...ref, active: false })
+      return receipt(events[0]!, 'cancelled')
+    })
+
+    await withSettingsHost(desktop, now, async poll => {
+      expect(await sharing()).toEqual([])
+      expect(await hooks()).toEqual([])
+      expect((await call('context.ls', selection)).subscriptions).toEqual([])
+      await expect(delivery(true, 3)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      const blocked = message('after-revoke')
+      expect(await poll({ now: nextCheck(), message: blocked })).toMatchObject({ collections: [], dispatches: [] })
+      expect(await history()).toMatchObject([revoked, paused, accepted])
+    })
+    expect(bridge.invoke).toHaveBeenCalledWith('userContext:call', 'context.subscribe', grant)
+    expect(bridge.invoke).toHaveBeenCalledWith('automation:call', 'automation.hook', { ...selection, enabled: true, rule })
+    expect(route).toHaveBeenCalledWith('local', 'context.delivery', { ...selection, receiving: false, expectedRevision: 1 }, { transport: 'unix' })
+    expect(route).toHaveBeenCalledWith('local', 'automation.history', historyQuery, { transport: 'unix' })
+  } finally { await desktop.dispose() }
+}, 60000)
 
 it('rejects foreign frames, extra credentials and non-settings methods before routing to the original Host', async () => {
   const desktop = await owningBridge()
