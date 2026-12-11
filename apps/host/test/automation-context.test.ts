@@ -350,7 +350,7 @@ it('deduplicates an accepted receipt after a confirmed terminal result',async()=
   expect(threads.readHistory).toHaveBeenCalledOnce()
 })
 
-it('parent paths-nb check observes later receipts across slow periodic history checks',async()=>{
+it.each(['unknown','accepted'] as const)('rotates %s receipts across slow periodic history checks',async status=>{
   const {f,threads,receipt}=await reopenUnconfirmed()
   threads.reconcileOccurrence.mockResolvedValue(undefined)
   const events=Array.from({length:8},(_,index)=>({
@@ -358,7 +358,7 @@ it('parent paths-nb check observes later receipts across slow periodic history c
     id:receipt.id+index,
     scheduleId:`job-${index}`,
     submissionId:`run-${index}`,
-    execution:{...receipt.execution!,status:'unknown' as const}
+    execution:{...receipt.execution!,status}
   }))
   for (let round=0; round<5; round++) {
     await f.host.runner.observe(events,person)
@@ -368,7 +368,7 @@ it('parent paths-nb check observes later receipts across slow periodic history c
   expect(seen).toHaveLength(8)
 })
 
-it('parent paths-nb check isolates first history caller cancellation',async()=>{
+it('isolates cancellation of one history caller',async()=>{
   const {f,threads}=await reopenUnconfirmed()
   const abort=new AbortController()
   const started=Promise.withResolvers<void>()
@@ -392,7 +392,7 @@ it('parent paths-nb check isolates first history caller cancellation',async()=>{
   expect(results[1]?.status).toBe('fulfilled')
 })
 
-it('parent paths-nb race coalesces one receipt across simultaneous history readers',async()=>{
+it('coalesces one receipt across concurrent history readers',async()=>{
   const {f,threads}=await reopenUnconfirmed()
   const release=Promise.withResolvers<void>()
   threads.reconcileOccurrence.mockImplementation(async()=>{
@@ -407,7 +407,7 @@ it('parent paths-nb race coalesces one receipt across simultaneous history reade
   await both
 })
 
-it('parent paths-nb race coalesces every receipt on a simultaneous history page',async()=>{
+it('coalesces every receipt across a concurrent history page',async()=>{
   const {f,threads,receipt}=await reopenUnconfirmed()
   threads.reconcileOccurrence.mockResolvedValue(undefined)
   const events=()=>Array.from({length:4},(_,index)=>({
