@@ -47,6 +47,11 @@ it('preserves exact half-open windows and bounds per-page events without mixing 
   expect(request('automation.history', input)).toEqual(input)
   const page = { events: [event], next: 3, buckets: [] }
   expect(receipt('automation.history', page, input)).toEqual(page)
+  const filtered = request('automation.history', { ...input, subscriptionId: event.subscriptionId })
+  expect(receipt('automation.history', page, filtered)).toEqual(page)
+  expect(() => receipt('automation.history', page, { ...filtered, subscriptionId: 'other' })).toThrow()
+  expect(() => request('automation.history', { ...interval, subscriptionId: '' })).toThrow()
+  expect(() => request('automation.history', { ...interval, subscriptionId: 'alpha', bucketStarts: [10] })).toThrow()
   for (const extra of [{ to: 10 }, { limit: 51 }, { before: 0 }, { bucketStarts: [10], before: 5 },
     { bucketStarts: [10, 10] }, { bucketStarts: [10, 50] }, { bucketStarts: [20] }, { bucketStarts: [] }])
     expect(() => request('automation.history', { ...interval, ...extra })).toThrow()

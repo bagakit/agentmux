@@ -152,6 +152,42 @@ it('reads only the selected Home and visible window, with stable keyset pages an
   } finally { db.close() }
 })
 
+it('pages receipts for one grant within the original Home without reading other chats', async () => {
+  const host = fixture()
+  await host.grant()
+  await host.set(true)
+  const now = vi.spyOn(Date, 'now')
+  for (const at of [20, 30, 10]) {
+    now.mockReturnValue(at)
+    host.batch(String(at))
+    await host.tick('submission-' + at)
+  }
+  const database = new DatabaseSync(host.path)
+  try {
+    database.exec(`WITH RECURSIVE burst(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM burst WHERE n<10000)
+      INSERT INTO context_ready(scope,at,subscription,schedule,submission,through)
+      SELECT seed.scope,10,'another','many',n,n FROM burst CROSS JOIN (SELECT scope FROM context_ready LIMIT 1) seed`)
+    const query = { ...ref, from: 10, to: 30, limit: 1 }
+    const trace = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    const page = await host.history(query)
+    expect(page.events.map(item => item.submissionId)).toEqual(['submission-10'])
+    expect(page.next).toBe(page.events[0]!.id)
+    const reads = trace.mock.calls.map(([sql]) => sql).filter(sql => sql.includes('FROM context_ready'))
+    trace.mockRestore()
+    expect(reads).toHaveLength(1)
+    expect(database.prepare('EXPLAIN QUERY PLAN ' + reads[0]).all().map(step => step.detail))
+      .toEqual([expect.stringMatching(/SEARCH context_ready USING INDEX latest_subscription .*subscription=.*id</)])
+    host.reopen()
+    const older = await host.history({ ...query, before: page.next! })
+    expect(older.events.map(item => item.submissionId)).toEqual(['submission-20'])
+    expect(older.next).toBeNull()
+    expect((await host.history({ ...query, target: other })).events).toEqual([])
+    expect((await host.history({ ...query, subscriptionId: 'missing' })).events).toEqual([])
+    await host.host.owner.call('context.revoke', ref, person)
+    expect(await host.history(query)).toEqual(page)
+  } finally { database.close() }
+})
+
 it('seeks a dense receipt page by Home and ID without sorting the rest of the same period', async () => {
   const f = fixture()
   await f.grant()

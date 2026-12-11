@@ -148,7 +148,9 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   expect(collect).toHaveBeenCalledTimes(1)
   const history = { target, from:0, to:Date.now()+1 }
   await expect(asMain.call('automation.history',history)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
-  expect((await cli('history',history,false,'automation')).events).toEqual([
+  await expect(asMain.call('automation.history',{...history,...ref})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect((await cli('history',{...history,subscriptionId:'unknown'},false,'automation')).events).toEqual([])
+  expect((await cli('history',{...history,...ref},false,'automation')).events).toEqual([
     { ...ref, id:1, at:expect.any(Number), scheduleId:loop.loopId, submissionId:'tick-1', through:1 }
   ])
   const next = { ...loop,lastInputRef: { ...loop.lastInputRef!,inputKey:{ ...loop.lastInputRef!.inputKey,submissionId:'tick-2' } } }
