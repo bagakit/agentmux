@@ -60,6 +60,59 @@ it('multiline paste replaces only the real selection and preserves both surround
   expect(dom.draft()).toBe('alONE\nTWOega')
 })
 
+it.each([false, true])('applies the saved long paste preference only to future pastes in Agent/Launcher %s', async launcher => {
+  await mount(launcher, '')
+  const original = editor()
+  const setDefault = async (value: boolean) => {
+    await act(async () => { useAppStore.setState(state => ({ config: { ...state.config!, messageToolCollapseLongPastes: value } })) })
+    expect(editor()).toBe(original)
+  }
+  const expanded = () => dom.container.querySelector('.composer-long-paste-toggle')?.getAttribute('aria-expanded')
+  await setDefault(false)
+  const text = 'one\ntwo\n\nfour\nfive\nsix'
+  await paste(text)
+  expect(expanded()).toBe('true')
+  expect(original.view.dom.querySelector('.composer-long-paste-toggle')?.closest('p')).toBe(original.view.dom.lastElementChild)
+  expect(dom.container.querySelectorAll('.composer-long-paste-hidden')).toHaveLength(0)
+  const caret = original.state.selection.head
+  await setDefault(true)
+  expect(expanded()).toBe('true')
+  await dom.click('[aria-label="Collapse full text"]')
+  expect(expanded()).toBe('false')
+  await setDefault(false)
+  expect(expanded()).toBe('false')
+  await dom.click('[aria-label="View full text"]')
+  expect(original.state.selection.head).toBe(caret)
+  expect(dom.draft(launcher ? 'region' : 'agent-1')).toBe(text)
+  await act(async () => { original.commands.undo() })
+  expect(dom.draft(launcher ? 'region' : 'agent-1')).toBe('')
+  await setDefault(true)
+  await paste(text)
+  expect(expanded()).toBe('false')
+})
+
+it.each([false, true])('pastes rich paragraph boundaries once but preserves plain and explicit blank lines in Agent/Launcher %s', async launcher => {
+  await mount(launcher)
+  const lines = ['问题', '选项一', '选项二', '选项三', '选项四']
+  const doubled = lines.join('\r\n\r\n')
+  const html = lines.map(line => '<p>' + line + '</p>').join('')
+  for (const [plain, rich, expected] of [
+    [doubled, html, lines.join('\n')],
+    [doubled, '', lines.join('\n\n')],
+    ['甲\n\n乙', '<p>甲</p><p></p><p>乙</p>', '甲\n\n乙'],
+    ['A\n\nB', '<p>X</p><p>Y</p>', 'A\n\nB']
+  ] as const) {
+    await select(7)
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', { value: { items: [], types: rich ? ['text/plain','text/html'] : ['text/plain'],
+      getData: (kind: string) => kind === 'text/plain' ? plain : kind === 'text/html' ? rich : '' } })
+    await act(async () => { editor().view.dom.dispatchEvent(event) })
+    expect(dom.draft(launcher ? 'region' : 'agent-1')).toBe('alpha ' + expected + 'omega')
+    expect(editor().state.doc.childCount).toBe(expected.split('\n').length)
+    await act(async () => { editor().commands.undo() })
+  }
+})
+
 it.each([false, true])('long paste exposes the shared readable draft marker and restores the original draft after Undo in Agent/Launcher %s', async launcher => {
   await mount(launcher)
   await select(7)

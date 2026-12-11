@@ -48,7 +48,38 @@ it('discovers the effective default without writing it, persists the choice and 
   expect(() => f.store.validate({ ...before, messageToolInitialLayout: 'expanded' as never })).toThrow()
 })
 
-it('consumes the same Main preference through public RPC and the compiled CLI', async () => {
+it('starts with long paste previews and saves the choice independently from layout', async () => {
+  const f = await configOwnerFixture()
+  const key = 'messageToolCollapseLongPastes'
+  const before = await f.bytes()
+  await executeSettingsControl({ ...envelope, operation: 'settings.set', key, value: 'true' }, f.owner)
+  expect(await f.bytes()).toBe(before)
+  await expect(executeSettingsControl({ ...envelope, operation: 'settings.set', key, value: 'yes' }, f.owner))
+    .rejects.toMatchObject({ code: 'INVALID_SETTING_VALUE' })
+  expect(() => f.store.validate({ ...f.owner.current, [key]: 'false' as never })).toThrow()
+  useAppStore.setState({ config: f.owner.current })
+  const ipc = vi.spyOn(api.config, 'save').mockImplementation((next, expected) => f.owner.edit(expected!, next))
+  await dom.render(<SettingsPanel initialSection="message-tool" onClose={() => {}} />)
+  const field = () => pane().querySelector<HTMLElement>('[data-settings-field="collapse-long-pastes"]')!
+  const toggle = () => field().querySelector<HTMLInputElement>('input')!
+  expect(toggle().checked).toBe(true)
+  await choose('two-line')
+  await act(async () => toggle().click())
+  expect(ipc).not.toHaveBeenCalled()
+  await f.owner.update(current => ({ ...current, copyPathsAsAbsolute: true }))
+  await act(async () => field().querySelector<HTMLButtonElement>('[data-settings-save-bar] button')!.click())
+  await vi.waitFor(async () => expect((await f.disk())[key]).toBe(false))
+  expect((await new ConfigStore(f.store.filePath).get())[key]).toBe(false)
+  expect((await f.disk()).copyPathsAsAbsolute).toBe(true)
+  expect((await f.disk()).messageToolInitialLayout).toBeUndefined()
+  expect(toggle().checked).toBe(false)
+  expect(pane().querySelector<HTMLInputElement>('input[value="two-line"]')!.checked).toBe(true)
+})
+
+it.each([
+  [entry, 'two-line'],
+  [{ key: 'messageToolCollapseLongPastes', kind: 'boolean', value: true, default: true }, false]
+] as const)('consumes Main preference %j through public RPC and the compiled CLI', async (setting, value) => {
   const f = await configOwnerFixture(), path = join(dirname(f.store.filePath), 'settings.sock')
   const server = new AgentMuxControlServer({ socketPath: path, execute: async request => {
     if (request.operation !== 'settings.get' && request.operation !== 'settings.set') throw new Error('Unexpected non-settings operation')
@@ -57,17 +88,17 @@ it('consumes the same Main preference through public RPC and the compiled CLI', 
   await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path } })
   try {
-    await expect(rpc.call('settings.inspect', { target: entry.key })).resolves.toEqual({ partial: true, entries: [entry] })
+    await expect(rpc.call('settings.inspect', { target: setting.key })).resolves.toEqual({ partial: true, entries: [setting] })
     const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_')))
     const cli = spawn(process.execPath, [resolve('packages/core/bin/amux'), '--endpoint', `unix://${path}`,
-      'settings', 'set', entry.key, 'two-line'], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] })
+      'settings', 'set', setting.key, String(value)], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = '', errors = ''
     cli.stdout.on('data', bytes => { output += bytes }); cli.stderr.on('data', bytes => { errors += bytes })
     const [code] = await once(cli, 'close')
     expect(code, errors).toBe(0)
-    expect(JSON.parse(output).result).toEqual({ entry: { ...entry, value: 'two-line' } })
-    await expect(rpc.call('settings.inspect', { target: entry.key })).resolves.toEqual({ partial: true, entries: [{ ...entry, value: 'two-line' }] })
-    expect((await f.disk()).messageToolInitialLayout).toBe('two-line')
+    expect(JSON.parse(output).result).toEqual({ entry: { ...setting, value } })
+    await expect(rpc.call('settings.inspect', { target: setting.key })).resolves.toEqual({ partial: true, entries: [{ ...setting, value }] })
+    expect((await f.disk())[setting.key as keyof typeof f.owner.current]).toBe(value)
   } finally { rpc.dispose(); await server.stop() }
 })
 

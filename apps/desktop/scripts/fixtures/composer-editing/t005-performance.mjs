@@ -82,7 +82,7 @@ function sourcePlugin(mode, loadedSourceInputs, sourceMutations) {
         loadedSourceInputs[relative(root, sourceId)] = digest(code)
       }
       if (sourceId.endsWith('/InlineComposer.tsx') && mode === 'fold-off') {
-        const anchor = ', composerLongPastePlugin'
+        const anchor = ', composerLongPastePlugin.configure({ collapseLongPastes })'
         assert.equal(code.split(anchor).length, 2, 'Fold plugin source anchor must be unique')
         const before = digest(code)
         code = code.replace(anchor, '')
