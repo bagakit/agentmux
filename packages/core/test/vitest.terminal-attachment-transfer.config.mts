@@ -1,14 +1,9 @@
 import { defineConfig } from 'vitest/config'
-import base from '../../../apps/desktop/scripts/fixtures/conversation-latest-auto/vitest.owning.config.mts'
-import workspace from './hook-postcommit-observation.vitest.config.mts'
+import base from '../../../apps/desktop/test/session-continuity-core.config.mts'
 
 const inlineCheck = 'if (canInlineHostedAttachment(value))'
 
-export default defineConfig({ ...base, resolve: { ...base.resolve, conditions: ['node', 'import', 'default'], alias: [
-  ...(Array.isArray(base.resolve?.alias) ? base.resolve.alias : []),
-  ...(Array.isArray(workspace.resolve?.alias) ? workspace.resolve.alias : [])
-    .filter(({ find }) => typeof find === 'string' && find.startsWith('@agentmux/providers/'))
-] },
+export default defineConfig({ ...base, resolve: { ...base.resolve, conditions: ['node', 'import', 'default'] },
   ssr: { ...base.ssr, resolve: { conditions: ['node', 'import', 'default'] } }, plugins: [...base.plugins ?? [], {
   name: 'terminal-attachment-transfer-mutation', enforce: 'pre',
   transform(source, id) {
