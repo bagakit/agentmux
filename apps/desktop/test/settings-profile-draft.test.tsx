@@ -84,3 +84,25 @@ it('previews only the text a new Agent would receive after saving, without chang
   expect(preview()).toBeUndefined()
   expect(onSave).not.toHaveBeenCalled()
 })
+
+it('explains both sharing paths and keeps the saved introduction when sharing is turned off', async () => {
+  const profile = { ...DEFAULT_USER_PROFILE, displayName: 'Rui', about: 'Review decisions first.', shareWithAgents: true }
+  const onSave = vi.fn(async () => {})
+  await dom.render(<ProfileSettingsPane profile={profile} onSave={onSave} />)
+  const sharing = dom.container.querySelector<HTMLInputElement>('[data-settings-field="profile-sharing"] [role="switch"]')!
+  const description = () => sharing.getAttribute('aria-describedby')!.split(' ').map(id => document.getElementById(id)!.textContent).join(' ')
+  expect(sharing.getAttribute('aria-label')).toBe('Share with new agents and Motes')
+  expect(sharing.closest('label')?.querySelector('strong')?.textContent).toBe(sharing.getAttribute('aria-label'))
+  expect(description()).toContain('snapshot of your saved name and introduction at launch')
+  expect(description()).toContain('current private Main can look up the latest saved text')
+  expect(description()).toContain('any enabled subscription, including metadata-only and history-only subscriptions')
+  expect(dom.container.querySelector('summary')?.textContent).toBe('Preview launch snapshot')
+  await act(async () => sharing.click())
+  expect(description()).toContain('stops new snapshots and leaves Main lookups empty')
+  expect(description()).toContain('Existing conversations keep their copies')
+  expect(description()).toContain('settings access')
+  expect(dom.container.querySelector('details pre')).toBeNull()
+  expect(onSave).not.toHaveBeenCalled()
+  await dom.click('[data-settings-save-bar] button')
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({ ...profile, shareWithAgents: false }, profile)
+})

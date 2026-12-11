@@ -44,7 +44,7 @@ async function run({ win, read, q, button, until, settle, click, type, scene, ca
   await open('profile')
   const displayName = q('#profile-display-name')
   const about = control('About you and how you work')
-  const sharing = control('Share with new agents')
+  const sharing = control('Share with new agents and Motes')
   assert.match((await fieldState(displayName)).description, /shown with your messages/i)
   const beforeEdits = result.saves.length
   await type(displayName, 'Alex Chen')

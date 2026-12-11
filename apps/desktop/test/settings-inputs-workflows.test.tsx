@@ -46,7 +46,7 @@ it('edits the original Profile and sends its exact draft and expected profile th
   const f = await mount('profile')
   const name = field<HTMLInputElement>('Display name')
   const about = field<HTMLTextAreaElement>('About you and how you work')
-  const sharing = field<HTMLInputElement>('Share with new agents')
+  const sharing = field<HTMLInputElement>('Share with new agents and Motes')
   const save = dom.container.querySelector<HTMLButtonElement>('[data-settings-pane="profile"] [data-settings-save-bar] button')!
   expect(name.value).toBe('Alex')
   expect(description(about)).toContain('communication preferences')
