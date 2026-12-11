@@ -218,3 +218,35 @@ it.each([feishu, slack])('keeps the $adapterId override authoritative across exp
   expect(transport.mock.calls.map(([, init]) => new Headers(init?.headers).get('authorization'))).toEqual(
     ['-expired', '-changed', '-renewed', '-renewed', '-renewed', ''].map(suffix => 'Bearer ' + p.token + suffix))
 })
+
+it('uses one joined-group OpenAPI search page without listing or locally re-ranking matches', async () => {
+  const search = channel('feishu').searchGroups!
+  ack(feishu.auth)
+  ack({ code: 0, data: { items: [{ meta_data: feishu.row(4) }, { meta_data: feishu.row(2) }],
+    has_more: true, next_page_token: 'more' } })
+  const check = vi.fn(current)
+  expect(await search(feishu.accountId, 'zu-2', cursor, check)).toEqual({
+    conversations: [{ name: '组 4', channelId: 'oc_4' }, { name: '组 2', channelId: 'oc_2' }], next: 'more'
+  })
+  expect(check).toHaveBeenCalledOnce()
+  expect(transport).toHaveBeenCalledTimes(2)
+  const [url, options] = transport.mock.calls[1]!
+  const parsed = new URL(String(url))
+  expect(parsed.origin + parsed.pathname).toBe('https://open.feishu.cn/open-apis/im/v2/chats/search')
+  expect(Object.fromEntries(parsed.searchParams)).toEqual({ page_size: '50', page_token: cursor })
+  expect(options?.method).toBe('POST')
+  expect(JSON.parse(String(options?.body))).toEqual({ query: '"zu-2"', filter: { search_types: ['private', 'public_joined', 'external'] } })
+  expect(new Headers(options?.headers).get('authorization')).toBe('Bearer ' + feishu.token)
+})
+
+it('keeps group search a read on denial, never substitutes a directory or sends the keyword before rechecking', async () => {
+  const search = channel('feishu').searchGroups!
+  ack(feishu.auth)
+  await expect(search(feishu.accountId, 'room', undefined, async () => { throw Error('revoked') })).rejects.toThrow('revoked')
+  expect(transport).toHaveBeenCalledOnce()
+  ack(feishu.auth)
+  ack(feishu.denied, 403)
+  await expect(search(feishu.accountId, 'room', undefined, current)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PERMISSION_DENIED' })
+  expect(transport).toHaveBeenCalledTimes(3)
+  expect(channel('slack').searchGroups).toBeUndefined()
+})

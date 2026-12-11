@@ -71,7 +71,8 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
       ts:cursor ? `${historySecond}.100001` : `${historySecond}.200002`,text:cursor ? 'second' : content}],
       response_metadata: { next_cursor: cursor ? '' : 'private-cursor' } })
   }))
-  const cli = await startCli(f.root,f.open(true))
+  const owner = f.open(true)
+  const cli = await startCli(f.root,owner)
   const { connectors } = await cli('connectors',{})
   expect(connectors).toEqual(expect.arrayContaining([
     expect.objectContaining({ identity:'agent',adapterId:'slack',capabilities:expect.arrayContaining(['publish']) }),
@@ -82,6 +83,9 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   const account = await cli('account',{adapterId:'slack'})
   expect(account.accountId).toBe('T123:U123')
   expect(await cli('discover',account)).toEqual({...account,conversations:[{channelId:'C123',name:'Project'}],next:null})
+  const before = vi.mocked(fetch).mock.calls.length
+  await expect(owner.call('context.discover',{...account,groupQuery:'Project'},person)).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
+  expect(fetch).toHaveBeenCalledTimes(before)
   const source = { ...account,channelId:'C123' }
   expect(await cli('source',{ source, enabled:true,retention:'full' })).toMatchObject({ source,enabled:true })
   const range = { from:historySecond * 1000,to:historySecond * 1000 + 1_000 }
@@ -351,7 +355,11 @@ it('compiled local CLI selects a Lark profile, keeping OpenAPI permissions and r
 const [command,method,path] = process.argv.slice(2)
 if (command==='profile') console.log('[{"name":"work","appId":"cli_demo","brand":"feishu"}]')
 else if (command==='whoami') console.log('${JSON.stringify(profile)}')
-else if (command==='api' && method==='GET') {
+else if (command==='im' && method==='+chat-search') {
+  const args = process.argv.slice(2)
+  if (args[args.indexOf('--query')+1] !== 'sheji' || args.includes('--page-all')) process.exit(1)
+  console.log(JSON.stringify({ok:true, identity:'user', data:{chats:[{chat_id:'oc_design',name:'设计'}],has_more:false}}))
+} else if (command==='api' && method==='GET') {
   const data = path.endsWith('/user_info') ? {open_id:'ou_person'} :
     path.endsWith('/chats') ? {items:[{chat_id:'oc_team',name:'Team'}],has_more:false} :
     {items:[${JSON.stringify(item)}],has_more:false}
@@ -370,10 +378,15 @@ else if (command==='api' && method==='GET') {
   const cli = await startCli(f.root,owner)
   const catalog = (await cli('connectors',{})).connectors
   expect(catalog).toContainEqual({identity:'human',adapterId:account.adapterId,
-    capabilities:['account','discover','history','range','edits','deletions','on-demand']})
+    capabilities:['account','discover','search-groups','history','range','edits','deletions','on-demand']})
   expect(await cli('accounts',{adapterId:account.adapterId})).toMatchObject({accountIds:[account.accountId]})
   expect(await cli('account',account)).toEqual(account)
   expect(await cli('discover',account)).toMatchObject({conversations:[{channelId:'oc_team',name:'Team'}]})
+  const agent = { ...person, agent:{hostId:'local',agentSessionId:'main'} }
+  await expect(owner.call('context.discover',{...account,groupQuery:'sheji'},agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect(await cli('discover',{...account,groupQuery:'sheji'})).toEqual({
+    ...account, conversations:[{channelId:'oc_design',name:'设计'}],next:null
+  })
   const policy = {source,enabled:true,retention:'full' as const}
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('sources',{})).toEqual({sources:[],next:null})

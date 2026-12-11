@@ -39,10 +39,9 @@ else if (args[0] === 'whoami') {
   if (config.hang) setInterval(() => {}, 1000)
   else if (config.large) print('x'.repeat(600000))
   else print(config.identities[selected])
-} else if (args[0] === 'im' && args[1] === '+chat-list') print(config.listReply)
-else {
+} else {
   const path = args[2]
-  if (path.endsWith('/user_info')) print({ ok: true, identity: 'user', data: { open_id: config.openId } })
+  if (args[0] === 'api' && path.endsWith('/user_info')) print({ ok: true, identity: 'user', data: { open_id: config.openId } })
   else {
     if (config.change) {
       config.identities[selected].onBehalfOf.openId = 'ou_other'
@@ -76,9 +75,6 @@ function configure(options: Record<string, unknown> = {}) {
 }
 const page = (items: unknown[], next?: string) => configure({ reply: {
   ok: true, identity: 'user', data: { items, has_more: !!next, page_token: next }
-} })
-const listPage = (chats: unknown[], next?: string) => configure({ listReply: {
-  ok: true, identity: 'user', data: { chats, meta: { pagination: { complete: !next, next_token: next } } }
 } })
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'amux-lark-cli-'))
@@ -169,61 +165,45 @@ it('checks the active user once, pins the selected profile even after switching 
   }
 })
 
-it('uses the Lark chat list without sending the query and follows its native cursor', async () => {
-  listPage([{ chat_id: 'oc_vca', name: 'VCA' }], 'list-next')
+const groupPage = (chats: unknown, next?: string) => configure({ reply: {
+  ok: true, identity: 'user', data: { chats, total: chats === null ? 0 : 10, has_more: !!next, page_token: next }
+} })
+
+it('searches joined groups natively, preserving pinyin hits, same-name IDs, order and exact pagination', async () => {
+  groupPage([{ chat_id: 'oc_b', name: '设计组', owner_id: 'private' }, { chat_id: 'oc_a', name: '设计组' }], 'g-next')
   const recheck = vi.fn(current)
-  expect(await channel.discover!(accountId, undefined, recheck, undefined, 'VCA'))
-    .toEqual({ conversations: [{ channelId: 'oc_vca', name: 'VCA' }], next: 'list-next' })
+  const first = await channel.searchGroups!(accountId, 'sheji', undefined, recheck)
+  expect(first).toEqual({ conversations: [{ channelId: 'oc_b', name: '设计组' }, { channelId: 'oc_a', name: '设计组' }], next: 'g-next' })
   expect(recheck).toHaveBeenCalledOnce()
-  const firstList = calls().find(call => call.args[0] === 'im')!
-  expect(firstList.args).toEqual(['im', '+chat-list', '--as', 'user', '--profile', self.profile,
-    '--types', 'p2p,group', '--page-size', '50', '--format', 'json', '--jq', '.'])
-  expect(requests().some(call => call.args[2] === chats)).toBe(false)
-
-  listPage([{ chat_id: 'oc_vca-2', name: 'VCA archive' }])
-  expect(await channel.discover!(accountId, 'list-next', current, undefined, 'VCA'))
-    .toEqual({ conversations: [{ channelId: 'oc_vca-2', name: 'VCA archive' }], next: null })
-  expect(calls().filter(call => call.args[0] === 'im').at(-1)?.args).toEqual([
-    'im', '+chat-list', '--as', 'user', '--profile', self.profile, '--types', 'p2p,group',
-    '--page-size', '50', '--format', 'json', '--jq', '.', '--page-token', 'list-next'
-  ])
+  groupPage(null)
+  expect(await channel.searchGroups!(accountId, 'sheji', first.next!, current)).toEqual({ conversations: [], next: null })
+  const args = ['im', '+chat-search', '--as', 'user', '--profile', self.profile, '--json', '--jq', '.', '--query', 'sheji',
+    '--search-types', 'private,public_joined,external', '--page-size', '50']
+  expect(calls().filter(c => c.args[0] === 'im').map(c => c.args)).toEqual([args, [...args, '--page-token', 'g-next']])
+  expect(requests().map(c => c.args[2])).toEqual([info, info])
 })
 
-it('filters direct chat IDs from the same user chat list', async () => {
-  listPage([{ chat_id: 'oc_direct', name: 'VCA direct' }, { chat_id: 'oc_other', name: 'Other' }])
-  expect(await channel.discover!(accountId, undefined, current, undefined, 'oc_direct'))
-    .toEqual({ conversations: [{ channelId: 'oc_direct', name: 'VCA direct' }], next: null })
-  expect(calls().filter(call => call.args[0] === 'im').map(call => call.args.slice(0, 2))).toEqual([
-    ['im', '+chat-list']
-  ])
+it('never starts native search when authorization is revoked and rejects a changed profile after reading', async () => {
+  const search = (check = current) => channel.searchGroups!(accountId, 'team', undefined, check)
+  await expect(search(async () => { throw Error('revoked') })).rejects.toThrow('revoked')
+  await expect(search(async () => {
+    writeFileSync(join(dir, 'new-config'), 'replacement')
+    renameSync(join(dir, 'new-config'), join(dir, 'config.json'))
+  })).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(calls().some(c => c.args[0] === 'im')).toBe(false)
+  configure({ change: true, reply: { ok: true, identity: 'user', data: { chats: [], has_more: false } } })
+  await expect(search()).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(requests().some(c => c.args[2] === chats)).toBe(false)
 })
 
-it('matches multiple query terms across the conversation name and ID', async () => {
-  listPage([{ chat_id: 'oc_room123', name: 'Design 评审' }, { chat_id: 'oc_other', name: '评审' }])
-  expect(await channel.discover!(accountId, undefined, current, undefined, '  评审   123 '))
-    .toEqual({ conversations: [{ channelId: 'oc_room123', name: 'Design 评审' }], next: null })
-})
-
-it('keeps the native order and both same-name chats after 50 local misses', async () => {
-  const query = 'Peer'
-  listPage(Array.from({ length: 50 }, (_, index) => ({ chat_id: 'oc_' + index, name: 'Other' })), 'next-directory')
-  const first = await channel.discover!(accountId, undefined, current, undefined, query)
-  expect(first).toEqual({ conversations: [], next: 'next-directory' })
-  listPage([{ chat_id: 'oc_archive', name: 'Old Peer' }, { chat_id: 'oc_group', name: 'Peer', chat_mode: 'group' },
-    { chat_id: 'oc_direct', name: 'Peer', chat_mode: 'p2p' }])
-  expect(await channel.discover!(accountId, first.next!, current, undefined, query)).toEqual({
-    conversations: [{ channelId: 'oc_archive', name: 'Old Peer' }, { channelId: 'oc_group', name: 'Peer' },
-      { channelId: 'oc_direct', name: 'Peer' }], next: null
-  })
-  expect(calls().filter(call => call.args[0] === 'im')).toHaveLength(2)
-  expect(JSON.stringify(calls())).not.toContain(query)
-})
-
-it('rejects an oversized chat-list page before returning search results', async () => {
-  listPage(Array.from({ length: 51 }, (_, index) => ({ chat_id: 'oc_' + index, name: 'Room ' + index })))
-  await expect(channel.discover!(accountId, undefined, current, undefined, 'Room')).rejects.toMatchObject({
-    code: 'CONTEXT_DISCOVERY_INVALID'
-  })
+it('rejects ambiguous or oversized search pages without enumerating the directory', async () => {
+  for (const data of [{ chats: [], has_more: true }, { chats: null, has_more: false },
+    { chats: [], has_more: false, notice: 'keyword limited' }, { chats: [{ chat_id: 'ou_peer' }], has_more: false },
+    { chats: Array.from({ length: 51 }, (_, index) => ({ chat_id: 'oc_' + index })), has_more: false }]) {
+    configure({ reply: { ok: true, identity: 'user', data } })
+    await expect(channel.searchGroups!(accountId, 'Room', undefined, current)).rejects.toMatchObject({ code: 'CONTEXT_DISCOVERY_INVALID' })
+  }
+  expect(requests().every(c => c.args[2] === info)).toBe(true)
 })
 
 it('keeps raw message IDs, updates and references, a frozen cursor and the exact backfill cut', async () => {

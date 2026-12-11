@@ -98,7 +98,7 @@ beforeEach(() => {
     let result: unknown
     if (method === 'context.connectors') result = pendingCatalog ?? { connectors: [
       { adapterId: profile.adapterId, identity: 'human', capabilities: ['account', 'history', 'range', 'on-demand'] },
-      { adapterId: 'feishu', identity: 'human', capabilities: ['send', 'account', 'history', 'range', 'automation'] },
+      { adapterId: 'feishu', identity: 'human', capabilities: ['send', 'account', 'history', 'range', 'automation', 'search-groups'] },
       { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'automation'] },
       { adapterId: 'slack', identity: 'agent', capabilities: ['send'] }
     ] }
@@ -573,6 +573,21 @@ it('recovers the first unconfirmed operation after a second destination was appr
   expect(mock.mock.calls.at(-1)).toEqual(['context.inspect', { subscriptionId: 'other', operationId: second.operationId }])
   expect(dom.container.querySelector('.context-lookup .context-exact-message')?.textContent).toBe(second.text)
   expect(mock.mock.calls.filter(([method]) => method === 'context.approve')).toHaveLength(2)
+})
+
+it('selects a native group from Access without browsing or granting on selection', async () => {
+  await render(<Access {...props} />)
+  await chooseAccount()
+  const context = vi.mocked(api.userContext.call)
+  const before = context.mock.calls.length
+  await click('Search groups')
+  await type('sheji', dom.container.querySelector<HTMLInputElement>('[aria-label="Search joined groups"]')!)
+  expect(context.mock.calls).toHaveLength(before)
+  context.mockResolvedValueOnce({ ...account, conversations: [{ name: '设计', channelId: source.channelId }], next: null })
+  await click('Search')
+  await dom.click('[role=listbox] [role=option]')
+  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain(source.channelId)
+  expect(context.mock.calls.slice(before)).toEqual([['context.discover', { ...account, groupQuery: 'sheji' }]])
 })
 
 it('grants a saved source from its exact page, opting in separately, and restores the manual draft', async () => {

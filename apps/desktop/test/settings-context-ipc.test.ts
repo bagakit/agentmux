@@ -116,6 +116,12 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
     expect(accountId).toBe(source.accountId)
     return after ? { conversations: [{ channelId: source.channelId }], next: null } : { conversations: [], next: 'channel-page' }
   })
+  const searchGroups = vi.fn<NonNullable<UserContextChannel['searchGroups']>>(async (accountId, query, after, current) => {
+    await current()
+    expect(accountId).toBe(source.accountId)
+    expect(query).toBe('Project 123')
+    return after ? { conversations: [{ channelId: source.channelId }], next: null } : { conversations: [], next: 'group-page' }
+  })
   const collect = vi.fn<UserContextChannel['collect']>(async (_source, _cursor, current) => {
     await current()
     return { cursor: 'next', more: false, events: [{ id: 'signal', senderId: 'sender', kind: 'text', at: 1, text: 'private' }] }
@@ -124,7 +130,7 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
   const agentAudience = vi.fn(async () => undefined)
   const host = createHostContext({ path: join(bridge.directory, 'user-context.sqlite'),
     configurationPath: join(bridge.directory, 'configuration.json'), agentAudience,
-    channels: [{ adapterId: source.adapterId, capabilities: ['account', 'discover', 'history'], account, discover, collect, send }],
+    channels: [{ adapterId: source.adapterId, capabilities: ['account', 'discover', 'search-groups', 'history'], account, discover, searchGroups, collect, send }],
     main: {
       readCurrentMoteMain: async () => ({ target, status: 'ready', identity: { hostId: 'local', moteId: 'mote' },
         resource: null, documentRevision: null, roleRevision: 'original', current: null, issue: null }),
@@ -142,7 +148,7 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       const { api } = await import('../src/renderer/src/lib/api')
       const { call } = api.userContext
       expect((await call('context.connectors', {})).connectors).toContainEqual({
-        adapterId: source.adapterId, identity: 'human', capabilities: ['account', 'discover', 'history', 'send']
+        adapterId: source.adapterId, identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'history', 'send']
       })
       expect(account).not.toHaveBeenCalled()
       expect(await call('context.account', { adapterId: source.adapterId })).toEqual({
@@ -156,19 +162,20 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
         ...verified, conversations: [{ channelId: source.channelId }], next: null
       })
       expect(discover.mock.calls.map(([, after]) => after)).toEqual([undefined, 'channel-page'])
-      const search = { ...verified, query: 'Project 123' }
+      const search = { ...verified, groupQuery: 'Project 123' }
       const partial = await call('context.discover', search)
       expect(partial.conversations).toEqual([])
       expect(partial.next).toBeTruthy()
-      for (const wrong of [verified, { ...search, accountId: 'other' }, { ...search, query: 'other' }])
+      for (const wrong of [verified, { ...search, accountId: 'other' }, { ...search, groupQuery: 'other' }])
         await expect(call('context.discover', { ...wrong, after: partial.next! })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
       await expect(call('context.discover', { ...search, after: first.next! })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
-      expect(discover).toHaveBeenCalledTimes(3)
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(searchGroups).toHaveBeenCalledOnce()
       expect(await call('context.discover', { ...search, after: partial.next! })).toEqual({
         ...verified, conversations: [{ channelId: source.channelId }], next: null
       })
-      expect(discover.mock.calls.slice(-2).map(([, after, , , query]) => [after, query])).toEqual([
-        [undefined, search.query], ['channel-page', search.query]
+      expect(searchGroups.mock.calls.map(([, query, after]) => [after, query])).toEqual([
+        [undefined, search.groupQuery], ['group-page', search.groupQuery]
       ])
       const settings = { source, enabled: true, retention: 'full' as const }
       const stale = await call('context.source', { ...settings, retention: 'metadata' })
