@@ -41,7 +41,7 @@ Settings 的诊断入口沿原公共服务读取准确目标、支持范围、�
 
 ### Messages 设置分组
 
-Messages 依次提供 User Input、Conversation 和 Prompts。A2A 来信通知在 Agent 的 Communication 中管理。Conversation 管理应用内对话的阅读与发送记录，保留前往原输入、外观与快捷键的入口。amux Protocols 的只读参考归[独立文档阅读入口](#amux-协议参考目录)。导航、搜索、Overview 和窄窗分类沿同一设置目录，不因归组复制配置、输入队列、资源库或协议解析器。User Input 持有初始一行／两行、快捷输入符与关键词建议，并就近展示同源发送／编辑快捷键；保留原配置键、默认、生效范围和单字段保存。
+Messages 依次提供 User Input、Conversation 和 Prompts。A2A 来信通知在 Agent 的 Communication 中管理。Conversation 管理应用内对话的阅读与发送记录，保留前往原输入、外观与快捷键的入口。amux Protocols 的只读参考归[独立文档阅读入口](#amux-协议参考目录)。导航、搜索、Overview 和窄窗分类沿同一设置目录，不因归组复制配置、输入队列、资源库或协议解析器。User Input 持有初始一行／两行、[长文粘贴时是否默认收起](conversation-input.md#可收起的-agent-快捷输入区)、快捷输入符与关键词建议，并就近展示同源发送／编辑快捷键；保留原配置键、默认、生效范围和单字段保存。
 
 A2A 设置持有面向用户的后台来信提醒偏好：跟随全局遵从 Notifications 的关闭、停留时长和声音；静默不弹用户提醒；提示在全局关闭时仍用 Standard 时长，其余沿全局时长，声音始终沿全局。三种偏好都不对前台可见收件 Agent 重复弹窗，初始化、观察补读和重连不补弹旧信，同 MID 的后续回执不算新来信。它不改变接收 Agent 的入箱、确认空闲时引用通知与按原 MID 主动取信合同，不代表已读、任务接受或授权。消息与原投递事实仍在准确 Agent 的 Inbox／Outbox，不在 Settings 另建收发箱。全局通知呈现仍归 Notifications。
 
