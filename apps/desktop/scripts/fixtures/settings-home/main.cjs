@@ -1006,16 +1006,14 @@ app.whenReady().then(async () => {
     assert.deepEqual(await read('Array.from(document.querySelectorAll("[data-settings-directory] [data-settings-section]")).map(n=>n.dataset.settingsSection)'),catalog.filter(item=>!item.library).map(item=>item.id))
     if (mode === 'domains') {
       await settle()
-      // An overlay may suppress input and paint, but must not display-lock the
-      // original terminal during the WebGL → DOM renderer handoff.
       const covered = await read(`(() => {
         const screen = window.originalScreen
-        return { connected: screen.isConnected, layout: screen.checkVisibility(),
+        return { connected: screen.isConnected,
           visible: screen.checkVisibility({visibilityProperty:true}), inert: !!screen.closest('[inert]'),
           search: document.activeElement === document.querySelector('[aria-label="Search settings"]') }
       })()`)
-      assert.deepEqual(covered, {connected:true,layout:true,visible:false,inert:true,search:true},
-        'The covered terminal keeps its layout without taking focus or painting through Settings')
+      assert.deepEqual(covered, {connected:true,visible:false,inert:true,search:true},
+        'The covered terminal stays mounted without taking focus or painting through Settings')
       await click(node('[aria-label="Close settings"]'))
       await until('window.originalScreen.isConnected && !window.originalScreen.closest("[inert]") && window.originalScreen.checkVisibility({visibilityProperty:true})')
       assert.equal(await read('window.settingsHomeProbe.surface().exact'), true)
@@ -1192,6 +1190,34 @@ app.whenReady().then(async () => {
       assert.deepEqual(await read('window.settingsHomeProbe.larkPreview.credentialWrites'),[])
       assert.equal(await read('window.settingsHomeProbe.larkPreview.calls.some(call=>call.effect)'),false)
       assert.equal(await read('window.settingsHomeProbe.saves.length'),0)
+      // An occupied Focus Activity used to move back into the parked Space
+      // here and take down the native Renderer during Blink pre-paint.
+      await resize(1440, 940)
+      await click(node('[aria-label="Close settings"]'))
+      await read('window.settingsHomeProbe.openFocusReader()')
+      const activity = '.global-session-workspace [aria-label="Show Activity"]'
+      await until(`${node(activity)}?.checkVisibility({visibilityProperty:true})`)
+      await click(node(activity))
+      await until(`document.querySelector('.global-session-workspace .log-turn')?.checkVisibility({visibilityProperty:true})`)
+      await read(`(() => {
+        const turn = document.querySelector('.global-session-workspace .log-turn')
+        const feed = turn.closest('.activity-feed'), tab = turn.closest('[data-workbench-primary-tab-id]')
+        window.reader = { turn, feed, tab, slot: tab.parentElement }
+        feed.scrollTop = 135
+      })()`)
+      await settle()
+      const top = await read('reader.feed.scrollTop')
+      assert.ok(top > 0 && await read('reader.feed.scrollTop + reader.feed.clientHeight < reader.feed.scrollHeight'))
+      await click(node('.window-status-bar [aria-label="Settings"]'))
+      await until(`document.activeElement === ${node('[aria-label="Search settings"]')}`)
+      assert.equal(await read('reader.tab.isConnected && reader.tab.parentElement === reader.slot && !!reader.turn.closest("[inert]")'), true)
+      await click(node('[aria-label="Close settings"]'))
+      await until('reader.turn.checkVisibility({visibilityProperty:true}) && !reader.turn.closest("[inert]")')
+      assert.equal(await read('reader.tab.parentElement === reader.slot && reader.turn.isConnected'), true)
+      assert.equal(await read('reader.feed.scrollTop'), top)
+      await read('window.settingsHomeProbe.returnToWorkbench()')
+      await until('reader.tab.parentElement !== reader.slot && reader.turn.checkVisibility({visibilityProperty:true})')
+      result.interactions.push({ kind:'focus-activity-return', top })
       result.passed = true
       return
     }

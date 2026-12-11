@@ -1,3 +1,4 @@
+import { conversationRevision, parseConversationReadPage, projectConversationTimeline } from '@agentmux/core/conversation'
 import { settingsCatalog, settingsModules, visibleSettingsSections } from '../../../src/renderer/src/components/settings/settings-modules'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
@@ -62,7 +63,43 @@ const agent = initial.sessions.find(session => session.kind === 'agent' && initi
   workspace.hostId === session.hostId && workspace.path === session.workspacePath))
 if (!agent) throw new Error('The actual Preview must provide an Agent for exact-object navigation')
 if (!initial.selectSession(agent.id)) throw new Error('The original Preview Agent must open through the production Store')
+// Only the Preview reader port is synthetic. Exercise the production projection,
+// real Activity tree and native pointer path with enough history to scroll.
+function openFocusReader() {
+  const { id: agentSessionId, hostId } = agent
+  const rows = Array.from({ length: 40 }, (_, i) => ({
+    id: 'line-' + i, agentSessionId, kind: i % 2 ? 'user_message' : 'assistant_message',
+    source: 'native-hook', status: 'complete', title: 'Turn ' + i, content: 'Reading position ' + i,
+    createdAt: i + 1, updatedAt: i + 1
+  }))
+  const stream = { epoch: 'settings-focus', revision: 1, sequence: rows.length, origin: 'beginning', gaps: [],
+    positions: rows.map((item, i) => ({ id: item.id, firstSequence: i + 1, sequence: i + 1, revision: conversationRevision(item) })) }
+  const timeline = { agentSessionId, sourceHostId: hostId, revision: 1, items: rows, stream }
+  const projected = projectConversationTimeline({ agentSessionId, executionHostId: hostId, timeline })
+  const { scope, coverage } = projected
+  const source = { hostId, agentSessionId, sourceHostId: hostId, scope, coverage }
+  const checkpoint = { hostId, agentSessionId, sourceHostId: hostId, frontier: { hostId, agentSessionId, scope,
+    cuts: [{ kind: 'captured', epoch: stream.epoch, sequence: stream.sequence }] } }
+  const items = [...projected.events].reverse().map(event => ({ kind: 'item',
+    item: { event, records: projected.records.filter(record => event.recordIds.includes(record.id)) } }))
+  const page = input => ({ ...source, items, order: { ...projected.order, direction: 'newest-first' }, nextCursor: null,
+    budgetBytes: input.maxBytes ?? 65536, processDetails: input.processDetails,
+    window: { id: 'focus-reader', view: 'focus-view', replay: 'focus-replay', revision: 1, itemCount: items.length,
+      complete: true, checkpoint, outside: { older: null, newer: null }, navigation: { older: null, newer: null } } })
+  api.conversation.readAgentConversation = async input => parseConversationReadPage(page(input), input)
+  api.conversation.readConversationChanges = async input => ({ ...page(input), checkpoint, more: false })
+  api.conversation.observeConversation = async () => {
+    const stop = new AbortController()
+    return { ...source, closed: stop.signal, dispose: () => stop.abort() }
+  }
+  api.conversation.releaseConversationView = async () => ({ released: true })
+  useAppStore.getState().focusExecutionSession(agentSessionId)
+  useAppStore.getState().setMainSurface('agents')
+}
+
 window.settingsHomeProbe = {
+  openFocusReader,
+  returnToWorkbench: () => useAppStore.getState().setMainSurface('workbench'),
   ...window.structureProbe,
   catalog: [
     ...visibleSettingsSections('').map(({ id, title, group }) => ({ id, title, group })),

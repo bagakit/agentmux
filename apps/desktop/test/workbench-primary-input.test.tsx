@@ -51,6 +51,18 @@ it('retains only the exact active primary placement when no editable input is fo
   destination.removeChild(duplicate)
 })
 
+it('keeps the primary Focus slot under a cover without competing with a visible Space', () => {
+  const focus = { ...target, surface: 'focus' as const, visible: false, active: false }
+  const space = { ...target, hostId: 'space', surface: 'space' as const, visible: false, active: true }
+  const geometry = vi.spyOn(destination, 'getBoundingClientRect')
+  expect(committedPrimaryWorkbenchTarget(tab, [space, focus], 'focus')).toBe(focus)
+  expect(committedPrimaryWorkbenchTarget(tab, [{ ...space, visible: true }, focus], 'focus')).toBeUndefined()
+  expect(committedPrimaryWorkbenchTarget(tab, [space, focus, { ...focus }], 'focus')).toBeUndefined()
+  expect(committedPrimaryWorkbenchTarget(tab, [space, { ...focus, hostId: 'missing' }], 'focus')).toBeUndefined()
+  expect(focusedPrimaryWorkbenchTarget(tab, [space, focus])).toBeUndefined()
+  expect(geometry).not.toHaveBeenCalled()
+})
+
 it('keeps a primary Tab occurrence when its selected sibling caret changes', () => {
   const split = addWorkbenchRegion(tab, 'original-region', 'right', { kind: 'agent', phase: 'attached', workspaceId: 'resource', regionId: 'sibling-region', sessionId: 'sibling-session' })
   const siblingTarget = { ...target, active: true, reference: { ...reference, regionId: 'sibling-region' } }

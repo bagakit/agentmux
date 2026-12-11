@@ -24,6 +24,8 @@ it.each([['terminal', false], ['terminal', true], ['activity', false], ['activit
   const restorePopover = installNativePopover()
   const container = document.createElement('div'); document.body.append(container)
   const root = createClientUiRoot(container)
+  const { connectWorkbenchCloseApiOwner } = await import('./helpers/workbench-close-api-owner')
+  const closeOwner = await connectWorkbenchCloseApiOwner()
   try {
     const config = await api.config.get(), snapshot = await api.sessions.snapshot()
     const resource = { ...config.workspaces.find(item => item.id === 'workspace-demo')!, path: fixturePath('focus-close/resource') }
@@ -53,6 +55,8 @@ it.each([['terminal', false], ['terminal', true], ['activity', false], ['activit
     })
     await act(async () => useAppStore.getState().setViewMode(session.id, mode))
     const focus = () => container.querySelector<HTMLElement>('.focused-tab-workspace')!
+    const closeButton = () => focus()?.querySelector<HTMLButtonElement>('[data-workbench-region-id="browser-a"] .browser-toolbar__close')
+    await vi.waitFor(() => expect(closeButton()).toBeTruthy(), { timeout: 5000 })
     const primary = focus().querySelector<HTMLElement>('[data-workbench-primary-tab-id]')!
     expect(primary).not.toBeNull()
     const parent = primary.parentElement
@@ -64,16 +68,24 @@ it.each([['terminal', false], ['terminal', true], ['activity', false], ['activit
         useAppStore.getState().applyBrowserEvent({ type: 'closed', id })
       })
     }
-    const button = focus().querySelector<HTMLButtonElement>('[data-workbench-region-id="browser-a"] .browser-toolbar__close')!
+    const button = closeButton()!
     expect(button).not.toBeNull()
-    await act(async () => { button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); button.click() })
+    await act(async () => { button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); button.click(); await closeOwner.settle() })
+    // Preview has no confirmed Browser Agent binding. Exercise the real
+    // prepared choice instead of treating a toolbar click as a close receipt.
+    const confirm = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.confirmation-dialog button'))
+      .find(node => node.textContent?.trim() === 'Close')
+    await vi.waitFor(() => expect(confirm(), useAppStore.getState().error ?? undefined).toBeDefined())
+    await act(async () => { confirm()!.click(); await closeOwner.settle() })
     const after = useAppStore.getState()
     expect(Object.keys(after.tabs[tab.id]!.regions).sort()).toEqual(['agent', 'browser-b'])
     expect(after.tabs[tab.id]!.regions['browser-b']).toBe(originalBrowser)
     expect(after.workbenchSpaceSelection).toMatchObject({ workspaceId: display.id, groupId: exactGroup.id, tabId: tab.id })
     expect(focus().querySelector('[data-workbench-primary-tab-id]')).toBe(primary)
     expect(primary.parentElement).toBe(parent)
-    expect([...focus().querySelectorAll('[data-workbench-region-id]')].map(node => node.getAttribute('data-workbench-region-id')).sort()).toEqual(['agent', 'browser-b'])
+    const regions = Array.from(focus().querySelectorAll<HTMLElement>('[data-workbench-region-id]'))
+    expect(regions.some(node => node.dataset.workbenchRegionId === 'browser-a')).toBe(false)
+    expect(regions.filter(node => !node.closest('[inert]')).map(node => node.dataset.workbenchRegionId).sort()).toEqual(['agent', 'browser-b'])
     expect(after.sessions).toBe(before.sessions)
     expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
     // Repeated Launcher closure exercises the same stale-caret branch without
@@ -82,10 +94,17 @@ it.each([['terminal', false], ['terminal', true], ['activity', false], ['activit
     await act(async () => { launcher = useAppStore.getState().splitRegion(resource.id, tab.id, 'agent', 'down') })
     expect(launcher).toBeDefined()
     await act(async () => useAppStore.getState().focusRegion(display.id, tab.id, launcher!, 'pointer', exactGroup.id))
-    await act(async () => useAppStore.getState().closeRegion(resource.id, tab.id, launcher!))
+    await act(async () => {
+      const state = useAppStore.getState()
+      const approved = await state.prepareWorkbenchClose({ target: { kind: 'region', displayWorkspaceId: display.id,
+        groupId: exactGroup.id, tabId: tab.id, regionId: launcher! }, keepAgentSessions: false })
+      await state.closeRegion(resource.id, tab.id, launcher!, { approved })
+    })
+    expect(useAppStore.getState().tabs[tab.id]!.regions[launcher!]).toBeUndefined()
     expect(focus().querySelector('[data-workbench-primary-tab-id]')).toBe(primary)
     expect(primary.parentElement).toBe(parent)
   } finally {
+    await closeOwner.dispose()
     await act(async () => root.unmount()); container.remove(); restorePopover()
     useAppStore.setState(initial, true); useLauncherState.setState(launchers, true)
     vi.restoreAllMocks(); vi.unstubAllGlobals()
