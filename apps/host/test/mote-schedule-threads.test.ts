@@ -232,6 +232,66 @@ it('keeps the original occurrence when a sibling owner submitted it before the m
   }
 }, 30_000)
 
+it.each(['unclaimed', 'refused'] as const)('public cancellation preserves a later cancel during %s reconciliation', async mode => {
+  const f = await fixture()
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
+    async () => { throw Error('Unexpected generic input') }, () => 10_000, async () => { throw Error('Unexpected Agent inspection') })
+  const owner = f.open()
+  manager.setMoteScheduleThreads(owner)
+  const release = Promise.withResolvers<void>(), resumeReceipt = Promise.withResolvers<void>()
+  try {
+    await manager.start()
+    const context = { principal: { kind: 'user' as const, id: 'test-user' } }
+    const { schedule } = await manager.call('schedule.create', {
+      mote: { target: f.shared.mote, thread: 'shared' }, everyMs: 60_000, operationId: 'pause-then-stop-test', prompt: 'No submission'
+    }, context)
+    const id = schedule.loopId, at = schedule.nextCheckAt
+    const start = Promise.withResolvers<void>(), reading = Promise.withResolvers<void>()
+    const dispatch = owner.dispatch.bind(owner)
+    vi.spyOn(owner, 'dispatch').mockImplementation(async (...args) => {
+      start.resolve()
+      await release.promise
+      return dispatch(...args)
+    })
+    const reconcile = owner.reconcileOccurrence.bind(owner)
+    vi.spyOn(owner, 'reconcileOccurrence').mockImplementation(async (...args) => {
+      const value = await reconcile(...args)
+      reading.resolve()
+      await resumeReceipt.promise
+      return mode === 'refused' ? { ...value, refused: true } : value
+    })
+    const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+    const checking = manager.check(at, id)
+    await Promise.race([start.promise, checking.then(() => { throw Error('No dispatch') })])
+    const pause = await manager.call('schedule.pause', { scheduleId: id, expectedRevision: schedule.revision!, operationId: 'pause-prior' }, context)
+    release.resolve()
+    await Promise.race([reading.promise, checking.then(() => { throw Error('No reconciliation') })])
+    const cancel = await manager.call('schedule.cancel', {
+      scheduleId: id, expectedRevision: pause.schedule.revision!, operationId: 'later-cancel'
+    }, context)
+    const stopped = cancel.schedule
+    const before = (await manager.call('schedule.inspect', { scheduleId: id }, context)).schedule!
+    resumeReceipt.resolve()
+    await checking
+    const after = (await manager.call('schedule.inspect', { scheduleId: id }, context)).schedule!
+    const [saved] = await new ContinuousProgressLoopStore(join(f.root, 'loops.json')).load([id])
+    expect(cancel.diskDurability).toBe('confirmed')
+    expect(before.status).toBe('stopped')
+    expect(after).toMatchObject({ status: 'stopped', revision: stopped.revision,
+      lastMutation: { action: 'cancel', operationId: 'later-cancel', phase: 'settled' } })
+    expect(saved).toMatchObject({ status: 'stopped', revision: stopped.revision,
+      lastMutation: { action: 'cancel', operationId: 'later-cancel', phase: 'settled' } })
+    await expect(manager.call('schedule.resume', { scheduleId: id, expectedRevision: stopped.revision!, operationId: 'resume-ended' }, context))
+      .rejects.toMatchObject({ code: 'SCHEDULE_CANCELLED' })
+    expect(submit).not.toHaveBeenCalled()
+  } finally {
+    release.resolve()
+    resumeReceipt.resolve()
+    await manager.stop()
+    await f.close()
+  }
+}, 30_000)
+
 it('serializes one Home, revalidates a queued rule and permits independent targets before release', async () => {
   const f = await fixture()
   const owner = f.open()
