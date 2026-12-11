@@ -35,7 +35,12 @@ function isOriginalDocument(path: string): boolean {
   return DOCUMENT_FORMATS.has(path.split('.').at(-1)!.toLowerCase())
 }
 
+/** A legacy category ID is resolved from Host content. An explicit Space must already be a Project. */
+export type TopicDestination = string | { spaceId: string }
 export type TopicSpatialInspection = {
+  ownerSpaceId: string | null
+  projectSpaceIds: string[]
+  retainedTopic?: boolean
   zoneId: string; categorySpaceIds: string[]; chatIds: string[]; spatialRevision: number;
   moteSpaceId?: string
   contentIdentity?: string
@@ -47,12 +52,11 @@ export type TopicSpatialIdentity = Pick<ScratchTopicSnapshot, 'id' | 'directoryP
 export interface TopicSpatialPort {
   inspect(topic: TopicSpatialIdentity): Promise<TopicSpatialInspection>
   readInspection(topics: readonly TopicSpatialIdentity[], workspace?: WorkspaceRecord): Promise<(topic: TopicSpatialIdentity) => TopicSpatialInspection>
-  promotedTopicIds(): Promise<string[]>
   promoteTopic(topic: ScratchTopicSnapshot, source: { zoneId: string; contentIdentity: string }): Promise<TopicSpatialInspection>
-  assertNewTopicId(topicId: string): Promise<void>
+  assertNewTopicId(topicId: string, spaceId?: string): Promise<void>
   ensureCategory(category: TopicCategory): Promise<unknown>
-  ensureTopic(topic: ScratchTopicSnapshot, categoryId?: string): Promise<TopicSpatialInspection>
-  moveTopic(topicId: string, categoryId: string, expectedRevision: number): Promise<TopicSpatialInspection & { previousCategorySpaceIds: string[] }>
+  ensureTopic(topic: ScratchTopicSnapshot, destination?: TopicDestination): Promise<TopicSpatialInspection>
+  moveTopic(topicId: string, destination: TopicDestination, expectedRevision: number): Promise<TopicSpatialInspection & { previousCategorySpaceIds: string[] }>
   migratePreview(): Promise<TopicMigrationPreview>
   migrateApply(expectedRevision: number): Promise<TopicMigrationReceipt>
 }
@@ -216,9 +220,9 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     return topic
   }
   /** Missing personality metadata cannot override an original Core Mote identity. */
-  private async confirmKnowledgeTopic(topic: ScratchTopicSnapshot): Promise<TopicSpatialInspection> {
+  private async confirmKnowledgeTopic(topic: ScratchTopicSnapshot, observed?: TopicSpatialInspection): Promise<TopicSpatialInspection> {
     if (topic.readError) throw new AgentMuxError('This content scope is unconfirmed. Repair the original metadata before reading its knowledge; the original files and work remain available.', 'TOPIC_SCOPE_UNCONFIRMED')
-    const original = await this.spatialPort().inspect(topic)
+    const original = observed ?? await this.spatialPort().inspect(topic)
     if (original.contentKind !== 'topic' && original.contentKind !== 'mote') throw new AgentMuxError('The original Topic kind is not confirmed. Refresh its original spatial identity before this knowledge operation; content, workfaces and healthy Agents remain available.', 'TOPIC_IDENTITY_UNCONFIRMED')
     return original
   }
@@ -280,6 +284,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     return { topicId: topic.id, hostId: workspace.hostId, zoneId: spatial.zoneId, workspaceId: workspace.id,
       ...(spatial.contentIdentity === undefined ? {} : { contentIdentity: spatial.contentIdentity }),
       directoryPath: scratchTopicPhysicalPath(workspace, topic), title: topic.title, summary: topic.summary,
+      ownerSpaceId: spatial.ownerSpaceId, projectSpaceIds: spatial.projectSpaceIds,
       categorySpaceIds: spatial.categorySpaceIds, chatIds: spatial.chatIds, spatialRevision: spatial.spatialRevision, ...(spatial.contentKind ? { contentKind: spatial.contentKind } : {}),
       ...(topic.readError ? { readError: topic.readError } : {}) }
   }
@@ -455,21 +460,25 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     for (const message of discovery?.issues ?? []) unavailable.push(issue(new AgentMuxError(message, 'TOPIC_SCOPE_UNCONFIRMED')))
     const exact = topicId ? await this.scratch.read(this.scope(), topicId) : null
     if (topicId && !exact) throw new AgentMuxError('The exact Topic does not exist. Choose existing exact Topic or Mote content before searching its knowledge.', 'TOPIC_NOT_FOUND')
-    let promoted = new Set<string>()
-    if (discovery?.some(isMoteDirectoryEntry)) {
-      try { promoted = new Set(await this.spatialPort().promotedTopicIds()) }
-      catch (cause) { unavailable.push(issue(cause)) }
+    // Read one graph for the whole discovery, including any promoted Topics. A plain
+    // Mote displayed in a directory does not acquire Project knowledge membership.
+    const topics = discovery ?? [exact!]
+    let inspect: ((topic: TopicSpatialIdentity) => TopicSpatialInspection) | undefined
+    if (discovery?.length) {
+      try { inspect = await this.spatialPort().readInspection(topics) }
+      catch (cause) { unavailable.push(issue(cause)); return }
     }
-    const topics = topicId ? [exact!] : discovery!.filter(topic => !isMoteDirectoryEntry(topic) || promoted.has(topic.id))
     for (const topic of topics) {
       context?.signal?.throwIfAborted()
-      if (!this.canContinue(topic, budget, entries.length + documents.length, limit, unavailable)) break
-      budget.topicsVisited++
       let originalConfirmed = false
       try {
-        const original = await this.confirmKnowledgeTopic(topic)
+        const observed = inspect?.(topic)
+        if (observed && isMoteDirectoryEntry(topic) && !observed.retainedTopic) continue
+        if (!this.canContinue(topic, budget, entries.length + documents.length, limit, unavailable)) break
+        budget.topicsVisited++
+        const original = await this.confirmKnowledgeTopic(topic, observed)
         originalConfirmed = true
-        if (categorySpaceId && !original.categorySpaceIds.includes(categorySpaceId)) continue
+        if (categorySpaceId && (!original.projectSpaceIds.includes(categorySpaceId) || original.contentKind === 'mote' && !original.retainedTopic)) continue
         const resource = entryResources && this.knowledgeResource(topic, original)
         const directory = resource && await confirmDirectory(resource.zonePath)
         const startEntries = entries.length
@@ -585,7 +594,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
                   if (message) unavailable.push(issue(new Error(message), entry.id))
                 if (moteView === 'all' ? isMoteDirectoryEntry(entry) : isMoteNewTarget(entry))
                   topics.push({ ...this.topicFact(entry, spatial, workspace), contentKind: 'mote', archiveState: entry.moteArchive?.state ?? 'unknown' })
-              } else if (!isMoteDirectoryEntry(snapshot) || spatial.categorySpaceIds.length > 0 || p.topicId) {
+              } else if (!isMoteDirectoryEntry(snapshot) || spatial.retainedTopic || p.topicId) {
                 topics.push(this.topicFact(snapshot, spatial, workspace))
               }
             } catch (error) { unavailable.push(issue(error, snapshot.id)) }
@@ -614,21 +623,28 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
           if (topic.kind !== 'topic' || topic.readError)
             throw new AgentMuxError('The original Topic content is unconfirmed. Repair its original metadata and retry creation with the same ID; its files and work remain available.', 'TOPIC_SCOPE_UNCONFIRMED')
         }
-        await this.spatialPort().assertNewTopicId(p.topicId as string)
-        const category = p.categoryId ? await this.readCategory(p.categoryId as string) : await this.ensureDefaultCategoryContent()
-        await this.spatialPort().ensureCategory(category)
+        const spaceId = p.spaceId as string | undefined
+        await this.spatialPort().assertNewTopicId(p.topicId as string, spaceId)
+        let destination: TopicDestination
+        if (spaceId !== undefined) destination = { spaceId }
+        else {
+          const category = p.categoryId ? await this.readCategory(p.categoryId as string) : await this.ensureDefaultCategoryContent()
+          await this.spatialPort().ensureCategory(category)
+          destination = category.categoryId
+        }
         // A failed spatial CAS can leave durable content without its Core registration.
         // Ensure the same scaffold without replacing any already authored bytes.
         topic = await this.scratch.ensure(this.scope(), p.topicId as string, p.title as string)
         await this.confirmTopicScaffold(topic)
-        const position = await this.spatialPort().ensureTopic(topic, category.categoryId)
+        const position = await this.spatialPort().ensureTopic(topic, destination)
         result = { topic: this.topicFact(topic, position), diskDurability: 'confirmed' }; break
       }
       case 'topic.move': {
         const topic = await this.requireTopic(p.topicId as string)
         if (!topic) throw new AgentMuxError('The exact Topic does not exist.', 'TOPIC_NOT_FOUND')
-        await this.readCategory(p.categoryId as string)
-        const position = await this.spatialPort().moveTopic(topic.id, p.categoryId as string, p.expectedRevision as number)
+        const destination = p.targetSpaceId === undefined ? (await this.readCategory(p.categoryId as string)).categoryId
+          : { spaceId: p.targetSpaceId as string }
+        const position = await this.spatialPort().moveTopic(topic.id, destination, p.expectedRevision as number)
         result = { topic: this.topicFact(topic, position), previousCategorySpaceIds: position.previousCategorySpaceIds,
           spatialRevision: position.spatialRevision, diskDurability: 'confirmed' }; break
       }

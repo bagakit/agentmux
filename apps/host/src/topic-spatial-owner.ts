@@ -4,12 +4,12 @@ import { join, dirname } from 'node:path'
 import { mkdir, lstat } from 'node:fs/promises'
 import { AgentMuxError, durableWriteFile } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
-import { projectCatalog, projectZoneTopic, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
+import { mergeProjectSpace, projectCatalog, projectSpace, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
 import type { TopicCategory, TopicMigrationPreview, TopicMigrationReceipt, TopicUnavailable } from '@agentmux/core/control'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
 import { scratchTopicPhysicalPath, scratchTopicStorageRoots } from './mote-topic-model.js'
-import type { TopicSpatialPort, TopicSpatialInspection, TopicSpatialIdentity } from './topic-knowledge.js'
+import type { TopicDestination, TopicSpatialPort, TopicSpatialInspection, TopicSpatialIdentity } from './topic-knowledge.js'
 import { directoryIdentity } from './mote-model.js'
 import { categoryResource, categorySpaceFact, categoriesFromSpatial, isKnowledgeTopic, topicContentSpaceId, topicContentZoneId,
   UNCLASSIFIED_TOPIC_CATEGORY_ID } from './topic-categories.js'
@@ -29,13 +29,13 @@ function assertManagedTopicId(graph: AgentMuxSpatialGraph | undefined, topicId: 
 }
 
 /** Classifying content cannot replace its original Core identity, even if SOUL is missing. */
-function assertKnowledgeTopicIdentity(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord, topic: ScratchTopicSnapshot): void {
-  const contentId = topicContentSpaceId(workspace, topic)
-  const original = graph.resources['zone:' + topicContentZoneId(workspace, topic)]
-  if (graph.spaces.some(space => space.spaceId === contentId && space.kind === 'mote') ||
+function assertKnowledgeTopicIdentity(original: SpatialJson | undefined, content: AgentMuxSpatialGraph['spaces'][number] | undefined,
+  contentId: string, workspace: WorkspaceRecord, topic: ScratchTopicSnapshot): void {
+  if (content?.kind === 'mote' ||
     original && typeof original === 'object' && !Array.isArray(original) && original.contentKind === 'mote')
     error('The original Core identity belongs to a Mote. Its workface and content are retained; inspect its original identity before changing its classification.', 'TOPIC_TARGET_IS_MOTE')
-  if (original !== undefined && (!original || typeof original !== 'object' || Array.isArray(original) ||
+  if (content?.kind === 'topic' && content.topicId !== undefined && content.topicId !== topic.id ||
+    original !== undefined && (!original || typeof original !== 'object' || Array.isArray(original) ||
     original.contentKind !== undefined && original.contentKind !== 'topic' ||
     original.topicId !== undefined && original.topicId !== topic.id ||
     original.workspaceId !== undefined && original.workspaceId !== workspace.id ||
@@ -43,55 +43,77 @@ function assertKnowledgeTopicIdentity(graph: AgentMuxSpatialGraph, workspace: Wo
     error('The original content identity contradicts this Topic. Inspect its original identity; its workface and content are retained.', 'TOPIC_IDENTITY_UNCONFIRMED')
 }
 
-/** Reconcile Host category discovery with the same Core revision before replacing a binding. */
-function topicMembership(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord, topic: ScratchTopicSnapshot,
-  destination: TopicCategory, categories: TopicCategory[]) {
-  assertKnowledgeTopicIdentity(graph, workspace, topic)
-  if (destination.hostId !== workspace.hostId)
-    error('Choose a project on the original Topic Host. Existing bindings are kept.', 'TOPIC_CATEGORY_UNAVAILABLE')
-  const zoneId = topicContentZoneId(workspace, topic)
-  const hosts = new Map([...categoriesFromSpatial(graph), ...categories, destination].map(item => [item.spaceId, item.hostId]))
-  const previousCategorySpaceIds = graph.bindings.filter(binding => binding.zoneId === zoneId && hosts.has(binding.spaceId))
-    .map(binding => binding.spaceId)
-  const local = previousCategorySpaceIds.filter(id => hosts.get(id) === workspace.hostId)
-  // A first classification has no owner to replace. Foreign displays never transfer ownership.
-  if (!local.length) return { zoneId, previousCategorySpaceIds, ownerSpaceId: null }
-  const zone = graph.zones.find(item => item.zoneId === zoneId)
-  const current = zone && projectZoneTopic(graph, zone)
-  if (local.length !== 1 || current?.source !== 'managed' || current.topicId !== topic.id || current.ownerSpaceId !== local[0])
-    error('The original Topic owner is unconfirmed. Inspect its project bindings and retry with one confirmed owner. All bindings and workfaces are kept.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
-  return { zoneId, previousCategorySpaceIds, ownerSpaceId: current.ownerSpaceId }
+type TopicProject = TopicCategory | Pick<TopicCategory, 'spaceId' | 'hostId'>
+
+function confirmedProject(graph: AgentMuxSpatialGraph | undefined, workspace: WorkspaceRecord, spaceId: string) {
+  const project = graph && projectSpace(graph, graph.spaces.find(item => item.spaceId === spaceId))
+  if (!project || project.hostId !== workspace.hostId)
+    error('Choose a confirmed Project on the original Topic Host. Refresh the project list and retry with its exact Space.', 'PROJECT_TOPIC_TARGET_CHANGED')
+  return { spaceId: project.spaceId, hostId: project.hostId }
+}
+
+function hasExplicitOwner(graph: AgentMuxSpatialGraph, zoneId: string): boolean {
+  const origin = graph.resources['zone:' + zoneId]
+  return !!origin && typeof origin === 'object' && !Array.isArray(origin) && Object.hasOwn(origin, 'ownerSpaceId')
+}
+
+/** Legacy discoveries can make an old classification ambiguous, never confirm an owner. */
+function membershipReader(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord, categories: TopicCategory[]) {
+  const spaces = new Map(graph.spaces.map(space => [space.spaceId, space]))
+  const catalog = projectCatalog(graph)
+  const managed = new Map(catalog.topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic]))
+  const hosts = new Map([...categoriesFromSpatial(graph), ...categories].map(item => [item.spaceId, item.hostId]))
+  const bindings = groupByKey(graph.bindings, binding => hosts.has(binding.spaceId) ? binding.zoneId : null)
+  return (topic: ScratchTopicSnapshot) => {
+    const zoneId = topicContentZoneId(workspace, topic), contentId = topicContentSpaceId(workspace, topic)
+    assertKnowledgeTopicIdentity(graph.resources['zone:' + zoneId], spaces.get(contentId), contentId, workspace, topic)
+    const previousCategorySpaceIds = (bindings.get(zoneId) ?? []).map(binding => binding.spaceId)
+    const local = previousCategorySpaceIds.filter(id => hosts.get(id) === workspace.hostId)
+    const explicit = hasExplicitOwner(graph, zoneId)
+    if (!explicit && !local.length) return { zoneId, previousCategorySpaceIds, ownerSpaceId: null }
+    const current = managed.get(zoneId)
+    if (current?.topicId !== topic.id || !current.ownerSpaceId || current.hostId !== workspace.hostId ||
+        !explicit && (local.length !== 1 || current.ownerSpaceId !== local[0]))
+      error('The original Topic owner is unconfirmed. Inspect its project bindings and retry with one confirmed owner. All bindings and workfaces are kept.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
+    return { zoneId, previousCategorySpaceIds, ownerSpaceId: current.ownerSpaceId }
+  }
 }
 
 export function registerTopicCategory(graph: AgentMuxSpatialGraph, category: TopicCategory): void {
   const fact = categorySpaceFact(category)
   const index = graph.spaces.findIndex(space => space.spaceId === category.spaceId)
   if (index < 0) graph.spaces.push(fact)
-  else graph.spaces[index] = fact
+  else graph.spaces[index] = mergeProjectSpace(graph.spaces[index], fact)
   graph.resources['space:' + category.spaceId] = categoryResource(category)
 }
 
 /** One explicit topology conversion. No file, layout, Region, execution or content identity is moved. */
 export function registerKnowledgeTopic(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord,
-  topic: ScratchTopicSnapshot, category: TopicCategory): void {
+  topic: ScratchTopicSnapshot, project: TopicProject): void {
   const contentId = topicContentSpaceId(workspace, topic), zoneId = topicContentZoneId(workspace, topic)
   // Files and spatial registration are separate transactions. Recheck the graph used for CAS.
   assertManagedTopicId(graph, topic.id, zoneId)
-  registerTopicCategory(graph, category)
+  if (project.hostId !== workspace.hostId)
+    error('Choose a project on the original Topic Host. Existing bindings are kept.', 'TOPIC_CATEGORY_UNAVAILABLE')
+  if ('categoryId' in project) registerTopicCategory(graph, project)
+  else confirmedProject(graph, workspace, project.spaceId)
   const existing = graph.zones.find(zone => zone.zoneId === zoneId)
   if (existing && (existing.workspaceId !== workspace.id || existing.hostId !== null && existing.hostId !== workspace.hostId))
     error('The original Topic Zone contradicts its resource. Its workface is retained; inspect the exact Zone.', 'TOPIC_ZONE_CONTEXT_CONFLICT')
   if (!existing) graph.zones.push({ zoneId, workspaceId: workspace.id, kind: 'home', hostId: workspace.hostId,
     directoryPath: scratchTopicPhysicalPath(workspace, topic), branch: null })
-  // Every old Space relation is retained in the Category, including legal foreign Zones.
-  graph.bindings = graph.bindings.map(binding => binding.spaceId === contentId ? { ...binding, spaceId: category.spaceId } : binding)
-  if (!graph.bindings.some(binding => binding.zoneId === zoneId && binding.spaceId === category.spaceId))
-    graph.bindings.push({ zoneId, spaceId: category.spaceId })
-  graph.bindings = [...new Map(graph.bindings.map(binding => [JSON.stringify(binding), binding])).values()]
-  graph.spaces = graph.spaces.filter(space => space.spaceId !== contentId)
+  // Collapse only a legacy standalone Topic. A registered directory at the same address
+  // keeps its own Space and bindings, including any other worktrees.
+  if (graph.spaces.some(space => space.spaceId === contentId && space.kind === 'topic')) {
+    graph.bindings = graph.bindings.map(binding => binding.spaceId === contentId ? { ...binding, spaceId: project.spaceId } : binding)
+    graph.bindings = [...new Map(graph.bindings.map(binding => [JSON.stringify(binding), binding])).values()]
+    graph.spaces = graph.spaces.filter(space => space.spaceId !== contentId)
+  }
+  if (!graph.bindings.some(binding => binding.zoneId === zoneId && binding.spaceId === project.spaceId))
+    graph.bindings.push({ zoneId, spaceId: project.spaceId })
   const original = graph.resources['zone:' + zoneId]
   const origin = original && typeof original === 'object' && !Array.isArray(original) ? original : {}
-  graph.resources['zone:' + zoneId] = resource({ ...origin, spaceId: contentId, workspaceId: workspace.id, topicId: topic.id, contentKind: 'topic' })
+  graph.resources['zone:' + zoneId] = resource({ ...origin, spaceId: contentId, ownerSpaceId: project.spaceId, workspaceId: workspace.id, topicId: topic.id, contentKind: 'topic' })
   // tab.space is its original resource context, not a display parent. It remains unchanged.
 }
 
@@ -124,19 +146,23 @@ export class TopicSpatialOwner implements TopicSpatialPort {
   }
 
   async readInspection(topics: readonly TopicSpatialIdentity[], workspace = this.ports.workspace()) {
-    const state = await this.ports.state.read()
+    return this.inspection(await this.ports.state.read(), topics, workspace)
+  }
+
+  private inspection(state: AgentMuxSpatialState | null, topics: readonly TopicSpatialIdentity[], workspace: WorkspaceRecord) {
     const graph = state?.graph
+    const catalog = graph && projectCatalog(graph)
+    const managed = new Map(catalog?.topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic]))
+    const projects = new Map(catalog?.projects.map(project => [project.spaceId, project]))
     const requested = new Set(topics.map(topic => topic.id))
     const zoneIds = new Set(topics.map(topic => topicContentZoneId(workspace, topic)))
-    let legacyIds: Map<string, string> | undefined
     const zones = groupByKey(graph?.zones ?? [], zone => {
       const origin = graph?.resources['zone:' + zone.zoneId]
       if (!graph || zone.workspaceId !== workspace.id || !origin || typeof origin !== 'object' || Array.isArray(origin)) return null
       // An original Desktop Home may carry its ID only on the matching Topic Space.
       let topicId = origin.topicId
       if (topicId === undefined && origin.contentKind === 'topic' && zone.hostId === workspace.hostId) {
-        legacyIds ??= new Map(projectCatalog(graph).topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic.topicId]))
-        topicId = legacyIds.get(zone.zoneId)
+        topicId = managed.get(zone.zoneId)?.topicId
       }
       if (typeof topicId !== 'string' || !requested.has(topicId)) return null
       zoneIds.add(zone.zoneId)
@@ -144,7 +170,6 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     })
     const motes = new Map(graph?.spaces.filter(space => space.kind === 'mote' && space.hostId === workspace.hostId && space.topicId && requested.has(space.topicId))
       .map(space => [space.spaceId, space]))
-    const categories = new Set(graph ? categoriesFromSpatial(graph).map(category => category.spaceId) : [])
     const bindings = groupByKey(graph?.bindings ?? [], binding => zoneIds.has(binding.zoneId) ? binding.zoneId : null)
     const tabs = groupByKey(graph?.tabs ?? [], tab => tab.zoneId && zoneIds.has(tab.zoneId) ? tab.zoneId : null)
     return (topic: TopicSpatialIdentity): TopicSpatialInspection => {
@@ -161,25 +186,21 @@ export class TopicSpatialOwner implements TopicSpatialPort {
       const resourceConfirmed = Boolean(zone && zone.kind === 'home' && (zone.hostId === null || zone.hostId === workspace.hostId) &&
         (zone.directoryPath === physicalPath || (zone.directoryPath && topic.confirmedDirectoryPaths?.includes(zone.directoryPath))) &&
         origin && typeof origin === 'object' && !Array.isArray(origin) && origin.spaceId === contentId)
-      return { zoneId, resourceConfirmed, ...(moteBinding ? { moteSpaceId: contentId } : {}),
-        categorySpaceIds: members.filter(binding => categories.has(binding.spaceId)).map(binding => binding.spaceId),
+      const registration = managed.get(zoneId)
+      const projectSpaceIds = members.filter(binding => projects.has(binding.spaceId)).map(binding => binding.spaceId)
+      const categorySpaceIds = projectSpaceIds.filter(id => projects.get(id)?.categoryId)
+      const retainedTopic = categorySpaceIds.length > 0 || Boolean(origin && typeof origin === 'object' && !Array.isArray(origin) &&
+        origin.topicId === topic.id && typeof origin.ownerSpaceId === 'string' && projectSpaceIds.includes(origin.ownerSpaceId) &&
+        projects.get(origin.ownerSpaceId)?.hostId === workspace.hostId)
+      return { zoneId, resourceConfirmed, retainedTopic, ...(moteBinding ? { moteSpaceId: contentId } : {}),
+        ownerSpaceId: registration?.topicId === topic.id ? registration.ownerSpaceId : null,
+        projectSpaceIds, categorySpaceIds,
         chatIds: (tabs.get(zoneId) ?? []).map(tab => tab.tabId), spatialRevision: state?.revision ?? 0,
         ...(origin && typeof origin === 'object' && !Array.isArray(origin) && (origin.contentKind === 'topic' || origin.contentKind === 'mote') &&
-          (origin.topicId === topic.id || origin.topicId === undefined && resourceConfirmed && legacyIds?.get(zoneId) === topic.id) &&
+          (origin.topicId === topic.id || origin.topicId === undefined && resourceConfirmed && registration?.topicId === topic.id) &&
           origin.workspaceId === workspace.id && zone
           ? { contentKind: origin.contentKind, contentIdentity: contentId } : {}) }
     }
-  }
-  /** One graph observation selects promoted entries before knowledge search charges its content budget. */
-  async promotedTopicIds(): Promise<string[]> {
-    const state = await this.ports.state.read()
-    if (!state) error('The original Topic membership is unconfirmed. Existing exact knowledge remains available.', 'TOPIC_IDENTITY_UNCONFIRMED')
-    const categoryIds = new Set(categoriesFromSpatial(state.graph).map(category => category.spaceId))
-    const categoryZones = new Set(state.graph.bindings.filter(binding => categoryIds.has(binding.spaceId)).map(binding => binding.zoneId))
-    return state.graph.zones.filter(zone => zone.workspaceId === this.ports.workspace().id && categoryZones.has(zone.zoneId)).flatMap(zone => {
-      const origin = state.graph.resources['zone:' + zone.zoneId]
-      return origin && typeof origin === 'object' && !Array.isArray(origin) && (origin.contentKind === 'topic' || origin.contentKind === 'mote') && typeof origin.topicId === 'string' ? [origin.topicId] : []
-    })
   }
   /** Register a personality on the same content and Zone; every workface and execution stays intact. */
   async promoteTopic(topic: ScratchTopicSnapshot, source: { zoneId: string; contentIdentity: string }): Promise<TopicSpatialInspection> {
@@ -205,44 +226,58 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     if (JSON.stringify(graph) !== JSON.stringify(state?.graph)) await this.ports.state.commit({ expectedRevision: state?.revision ?? 0, graph })
     return this.inspect(topic)
   }
-  async assertNewTopicId(topicId: string): Promise<void> {
-    assertManagedTopicId((await this.ports.state.read())?.graph, topicId)
+  async assertNewTopicId(topicId: string, spaceId?: string): Promise<void> {
+    const graph = (await this.ports.state.read())?.graph
+    assertManagedTopicId(graph, topicId)
+    if (spaceId !== undefined) confirmedProject(graph, this.ports.workspace(), spaceId)
   }
   async ensureCategory(category: TopicCategory): Promise<void> {
     const current = await this.ports.state.read(), graph = structuredClone(current?.graph ?? emptyGraph())
     registerTopicCategory(graph, category)
     if (JSON.stringify(graph) !== JSON.stringify(current?.graph)) await this.ports.state.commit({ expectedRevision: current?.revision ?? 0, graph })
   }
-  async ensureTopic(topic: ScratchTopicSnapshot, categoryId?: string): Promise<TopicSpatialInspection> {
+  private async destination(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord,
+    topic: ScratchTopicSnapshot, requested: TopicDestination) {
+    if (typeof requested === 'object') {
+      const project = confirmedProject(graph, workspace, requested.spaceId)
+      // New records have a durable owner. Only older classifications may need Host discovery.
+      const zoneId = topicContentZoneId(workspace, topic)
+      const legacy = !hasExplicitOwner(graph, zoneId) && graph.bindings.some(binding => binding.zoneId === zoneId)
+      return { project, categories: legacy ? await this.ports.categories() : [] }
+    }
+    const categories = await this.ports.categories()
+    const project = categories.find(category => category.categoryId === requested)
+    if (!project || project.readError) error('The exact Topic Category is unavailable. Original content is retained.', 'TOPIC_CATEGORY_UNAVAILABLE')
+    return { project, categories }
+  }
+  async ensureTopic(topic: ScratchTopicSnapshot, requested?: TopicDestination): Promise<TopicSpatialInspection> {
     if (!isKnowledgeTopic(topic)) error('This exact content belongs to a Mote. Choose an ordinary Topic.', 'TOPIC_TARGET_IS_MOTE')
-    const categories = categoryId ? await this.ports.categories() : []
-    const category = categoryId ? categories.find(category => category.categoryId === categoryId) : await this.ports.ensureDefaultCategory()
-    if (!category || category.readError) error('The exact Topic Category is unavailable. Original content is retained.', 'TOPIC_CATEGORY_UNAVAILABLE')
     const current = await this.ports.state.read(), graph = structuredClone(current?.graph ?? emptyGraph())
     const workspace = this.ports.workspace()
-    const { ownerSpaceId } = topicMembership(graph, workspace, topic, category, categories)
+    const { project, categories } = requested === undefined
+      ? { project: await this.ports.ensureDefaultCategory(), categories: [] }
+      : await this.destination(graph, workspace, topic, requested)
+    const { ownerSpaceId } = membershipReader(graph, workspace, categories)(topic)
     // A concurrent creation may already have confirmed a different project.
-    if (ownerSpaceId && ownerSpaceId !== category.spaceId) return this.inspect(topic)
-    registerKnowledgeTopic(graph, workspace, topic, category)
+    if (ownerSpaceId && ownerSpaceId !== project.spaceId) return this.inspect(topic)
+    registerKnowledgeTopic(graph, workspace, topic, project)
     if (JSON.stringify(graph) !== JSON.stringify(current?.graph)) await this.ports.state.commit({ expectedRevision: current?.revision ?? 0, graph, allowEntityRemoval: true })
     return this.inspect(topic)
   }
-  async moveTopic(topicId: string, categoryId: string, expectedRevision: number) {
-    const [topics, categories, state] = await Promise.all([this.ports.topics(), this.ports.categories(), this.ports.state.read()])
+  async moveTopic(topicId: string, requested: TopicDestination, expectedRevision: number) {
+    const [topics, state] = await Promise.all([this.ports.topics(), this.ports.state.read()])
     if ((state?.revision ?? 0) !== expectedRevision) error('Topic membership changed. Inspect the exact Topic and retry with its current revision.', 'SPATIAL_STATE_CONFLICT')
-    const topic = topics.find(topic => topic.id === topicId), category = categories.find(category => category.categoryId === categoryId)
+    const topic = topics.find(topic => topic.id === topicId)
     if (!topic || !isKnowledgeTopic(topic)) error('An exact ordinary Topic is required; the existing object is retained.', 'TOPIC_TARGET_UNKNOWN')
-    if (topic.readError || !category || category.readError) error('Topic or Category content is unavailable. Its original membership is retained.', 'TOPIC_CONTENT_UNAVAILABLE')
+    if (topic.readError) error('Topic content is unavailable. Its original membership is retained.', 'TOPIC_CONTENT_UNAVAILABLE')
     const workspace = this.ports.workspace(), graph = structuredClone(state?.graph ?? emptyGraph())
-    const { zoneId, previousCategorySpaceIds, ownerSpaceId } = topicMembership(graph, workspace, topic, category, categories)
-    registerKnowledgeTopic(graph, workspace, topic, category)
-    if (ownerSpaceId && ownerSpaceId !== category.spaceId)
+    const { project, categories } = await this.destination(graph, workspace, topic, requested)
+    const { zoneId, previousCategorySpaceIds, ownerSpaceId } = membershipReader(graph, workspace, categories)(topic)
+    registerKnowledgeTopic(graph, workspace, topic, project)
+    if (ownerSpaceId && ownerSpaceId !== project.spaceId)
       graph.bindings = graph.bindings.filter(binding => binding.zoneId !== zoneId || binding.spaceId !== ownerSpaceId)
     const next = await this.ports.state.commit({ expectedRevision, graph, allowEntityRemoval: true })
-    const retained = new Set([...previousCategorySpaceIds, category.spaceId])
-    const categorySpaceIds = next.graph.bindings.filter(binding => binding.zoneId === zoneId && retained.has(binding.spaceId)).map(binding => binding.spaceId)
-    return { zoneId, categorySpaceIds, chatIds: next.graph.tabs.filter(tab => tab.zoneId === zoneId).map(tab => tab.tabId),
-      previousCategorySpaceIds, spatialRevision: next.revision }
+    return { ...this.inspection(next, [topic], workspace)(topic), previousCategorySpaceIds }
   }
   private defaultDescriptor(): TopicCategory {
     const workspace = this.ports.workspace(), directoryPath = join(scratchTopicStorageRoots(workspace.path).topics, 'category--' + UNCLASSIFIED_TOPIC_CATEGORY_ID)
@@ -252,30 +287,32 @@ export class TopicSpatialOwner implements TopicSpatialPort {
   async migratePreview(): Promise<TopicMigrationPreview> {
     const [state, topics, categories] = await Promise.all([this.ports.state.read(), this.ports.topics(), this.ports.categories()])
     const category = categories.find(category => category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID) ?? this.defaultDescriptor()
-    const savedCategories = state ? categoriesFromSpatial(state.graph) : []
-    const categoryIds = new Set([...savedCategories, ...categories].map(category => category.spaceId)), unavailable: TopicUnavailable[] = []
+    const graph = state?.graph ?? emptyGraph(), workspace = this.ports.workspace()
+    const membership = membershipReader(graph, workspace, categories)
+    const standalone = new Set(graph.spaces.filter(space => space.kind === 'topic').map(space => space.spaceId))
+    const available = new Set(categories.filter(item => !item.readError).map(item => item.spaceId))
+    const unavailable: TopicUnavailable[] = []
     const migrating = topics.filter(isKnowledgeTopic).flatMap(topic => {
       if (topic.readError) { unavailable.push({ code: 'TOPIC_CONTENT_UNAVAILABLE', message: topic.readError, recovery: 'Restore this original content before converting it. Its identity and workface are retained.', source: topic.id }); return [] }
-      const sourceSpaceId = topicContentSpaceId(this.ports.workspace(), topic), zoneId = topicContentZoneId(this.ports.workspace(), topic)
-      // An unreadable object is an observation gap, never permission to reclassify a Mote.
-      if (topic.readError || state?.graph.spaces.some(space => space.spaceId === sourceSpaceId && space.kind === 'mote')) {
-        unavailable.push({ code: 'TOPIC_CONTENT_UNAVAILABLE', message: topic.readError ?? 'The original object is a Mote.',
-          recovery: 'Restore this exact content before converting it; its workface and Runs are retained.', source: topic.id })
+      const sourceSpaceId = topicContentSpaceId(workspace, topic)
+      try {
+        const { ownerSpaceId, zoneId, previousCategorySpaceIds } = membership(topic)
+        if (ownerSpaceId && previousCategorySpaceIds.includes(ownerSpaceId) && !available.has(ownerSpaceId))
+          unavailable.push({ code: 'TOPIC_CATEGORY_UNAVAILABLE', source: ownerSpaceId, message: 'The original Category description is currently unavailable.',
+            recovery: 'Restore the original Category. Its confirmed membership and all Topic work remain available.' })
+        if (ownerSpaceId && (hasExplicitOwner(graph, zoneId) || !standalone.has(sourceSpaceId))) return []
+        return [{ topicId: topic.id, sourceSpaceId, zoneId, categorySpaceId: ownerSpaceId ?? category.spaceId }]
+      } catch (cause) {
+        if (!(cause instanceof AgentMuxError)) throw cause
+        unavailable.push({ code: cause.code, source: topic.id, message: cause.message,
+          recovery: 'Inspect the original Topic and its Project bindings. All existing work remains in place.' })
         return []
       }
-      const bound = state?.graph.bindings.find(binding => binding.zoneId === zoneId && categoryIds.has(binding.spaceId))
-      const original = state?.graph.resources['zone:' + zoneId]
-      const converted = original && typeof original === 'object' && !Array.isArray(original) && original.topicId === topic.id
-      if (bound && !categories.some(category => category.spaceId === bound.spaceId && !category.readError))
-        unavailable.push({ code: 'TOPIC_CATEGORY_UNAVAILABLE', message: 'The original Category description is currently unavailable.',
-          recovery: 'Restore the original Category. Its confirmed membership and all Topic work remain available.', source: bound.spaceId })
-      if (converted && bound && !state?.graph.spaces.some(space => space.spaceId === sourceSpaceId)) return []
-      return [{ topicId: topic.id, sourceSpaceId, zoneId, categorySpaceId: bound?.spaceId ?? category.spaceId }]
     })
     if (category.readError) unavailable.push({ code: 'TOPIC_CATEGORY_UNAVAILABLE', message: category.readError,
       recovery: 'Restore the Category description; all original Topic contents remain in place.', source: category.categoryId })
     return { spatialRevision: state?.revision ?? 0, topics: migrating, category,
-      required: migrating.length > 0 || !state?.graph.spaces.some(space => space.spaceId === category.spaceId), unavailable }
+      required: migrating.length > 0, unavailable }
   }
   async migrateApply(expectedRevision: number): Promise<TopicMigrationReceipt> {
     const preview = await this.migratePreview()

@@ -109,6 +109,7 @@ export class TopicPromotionOwner {
       const snapshot = await this.assertOriginal(record), position = await this.spatial.inspect(snapshot)
       topic = { topicId: snapshot.id, hostId: this.workspace().hostId, zoneId: position.zoneId,
         directoryPath: scratchTopicPhysicalPath(this.workspace(), snapshot), title: snapshot.title, summary: snapshot.summary,
+        ownerSpaceId: position.ownerSpaceId, projectSpaceIds: position.projectSpaceIds,
         categorySpaceIds: position.categorySpaceIds, chatIds: position.chatIds, spatialRevision: position.spatialRevision,
         ...(position.contentKind ? { contentKind: position.contentKind } : {}), ...(snapshot.readError ? { readError: snapshot.readError } : {}) }
       if (position.contentKind === 'mote' && position.moteSpaceId === record.contentIdentity) moteSpaceId = position.moteSpaceId
