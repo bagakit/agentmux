@@ -117,7 +117,9 @@ it('keeps the public Desktop reader on its unique original primary occurrence', 
 })
 
 it('keeps a positive-size parked stage invisible until its exact destination exists', async () => {
+  expect(__AGENTMUX_WEB_PREVIEW__).toBe(false)
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 320))
+  const restore = vi.spyOn(api.browser, 'restore')
   const activate = vi.spyOn(api.browser, 'activatePresentation').mockResolvedValue({ outcome: 'selected' })
   const arm = vi.spyOn(api.browser, 'armPresentationCapture').mockResolvedValue({ captureId: 'original-capture', browserId: 'original-browser' })
   const ack = vi.spyOn(api.browser, 'ackPresentationCapture').mockResolvedValue(undefined)
@@ -127,25 +129,31 @@ it('keeps a positive-size parked stage invisible until its exact destination exi
   const previousMedia = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia } })
   try {
-    await withPane('page', false, async ({ host }) => {
-      const registrations = vi.mocked(api.browser.registerPresentation).mock.calls.map(([request]) => request)
-      expect(registrations.length).toBeGreaterThan(0)
-      expect(registrations.find(request => request.occurrence.presentationId === 'survey-original')?.geometry).toEqual({ visible: false })
-      expect(vi.mocked(api.browser.updatePresentation).mock.calls.every(([, geometry]) => !geometry.visible)).toBe(true)
+    await withPane('page', false, async ({ host, publish, browser, presentations, create }) => {
+      // A live page can be confirmed while its Survey frame is still parked.
+      await publish({ presentationOwnerId: 'original-owner' })
+      expect(api.browser.registerPresentation).not.toHaveBeenCalled()
+      expect(api.browser.updatePresentation).not.toHaveBeenCalled()
       expect(activate).not.toHaveBeenCalled(); expect(arm).not.toHaveBeenCalled(); expect(getDisplayMedia).not.toHaveBeenCalled()
       await act(async () => document.body.append(host)); await settle()
       assertPane(host, 'page')
+      expect(api.browser.registerPresentation).toHaveBeenCalledExactlyOnceWith({
+        browserId: browser.browserId, presentationOwnerId: 'original-owner',
+        occurrence: { ...presentations[1]!.occurrence, surface: 'survey' },
+        geometry: { visible: true, bounds: { x: 0, y: 0, width: 640, height: 320 } }
+      })
+      expect(create).not.toHaveBeenCalled(); expect(restore).not.toHaveBeenCalled()
       expect(vi.mocked(api.browser.updatePresentation).mock.calls.some(([leaseId, geometry]) => leaseId === 'survey-original-lease' && geometry.visible)).toBe(true)
       expect(activate).toHaveBeenCalledWith('survey-original-lease', { kind: 'select', focus: 'preserve' })
       expect(activate.mock.calls.every(([leaseId]) => leaseId === 'survey-original-lease')).toBe(true)
-      expect(arm).toHaveBeenCalledTimes(1); expect(getDisplayMedia).toHaveBeenCalledTimes(1)
+      expect(arm).toHaveBeenCalledExactlyOnceWith('survey-original-lease'); expect(getDisplayMedia).toHaveBeenCalledTimes(1)
       expect(ack).toHaveBeenCalledWith('original-capture', { outcome: 'ready', trackIds: ['original-track'] })
     })
     expect(stop).toHaveBeenCalledOnce()
   } finally {
     if (previousMedia) Object.defineProperty(navigator, 'mediaDevices', previousMedia)
     else Reflect.deleteProperty(navigator, 'mediaDevices')
-    rect.mockRestore(); activate.mockRestore(); arm.mockRestore(); ack.mockRestore(); play.mockRestore()
+    rect.mockRestore(); restore.mockRestore(); activate.mockRestore(); arm.mockRestore(); ack.mockRestore(); play.mockRestore()
   }
 })
 
@@ -321,10 +329,10 @@ it.each(['initial-missing', 'retargeted-missing'] as const)(
       return updates.at(-1)?.[1] ?? vi.mocked(api.browser.registerPresentation).mock.calls
         .find(([request]) => request.occurrence.presentationId === 'survey-original')?.[0].geometry
     }
-    const record = (phase: string) => phases.push({ phase, currentSurveyGeometry: geometry(),
+    const record = (phase: string) => phases.push({ phase, currentSurveyGeometry: geometry() ?? null,
       registrations: vi.mocked(api.browser.registerPresentation).mock.calls.map(([request]) => request),
       updates: vi.mocked(api.browser.updatePresentation).mock.calls.map(([leaseId, value]) => ({ leaseId, geometry: value })),
-      activations: activate.mock.calls, captures: arm.mock.calls,
+      activations: [...activate.mock.calls], captures: [...arm.mock.calls],
       displayMediaRequests: getDisplayMedia.mock.calls.length })
     let late: HTMLElement | undefined
     try {
@@ -350,13 +358,14 @@ it.each(['initial-missing', 'retargeted-missing'] as const)(
           expect(stage!.closest('[inert]')).not.toBeNull()
         }
         record('missing-exact-host-positive-geometry')
-        expect(geometry()).toEqual({ visible: false })
         if (mode === 'initial-missing') {
-          expect(vi.mocked(api.browser.registerPresentation).mock.calls.length).toBeGreaterThan(0)
-          expect(vi.mocked(api.browser.registerPresentation).mock.calls.find(([request]) =>
-            request.occurrence.presentationId === 'survey-original')?.[0].geometry).toEqual({ visible: false })
-          expect(vi.mocked(api.browser.updatePresentation).mock.calls.every(([, value]) => !value.visible)).toBe(true)
+          expect(api.browser.registerPresentation).not.toHaveBeenCalled()
+          expect(api.browser.updatePresentation).not.toHaveBeenCalled()
           expect(activate).not.toHaveBeenCalled(); expect(arm).not.toHaveBeenCalled(); expect(getDisplayMedia).not.toHaveBeenCalled()
+        } else {
+          expect(api.browser.registerPresentation).toHaveBeenCalledTimes(1)
+          expect(geometry()).toEqual({ visible: false })
+          expect(api.browser.removePresentation).not.toHaveBeenCalled()
         }
         await act(async () => document.body.append(late!)); await settle()
         await vi.waitFor(() => expect(geometry()?.visible).toBe(true))
@@ -365,7 +374,15 @@ it.each(['initial-missing', 'retargeted-missing'] as const)(
         expect(late!.querySelector('[aria-label="Browser address"]')).toBe(input)
         expect(input.value).toBe(originalValue)
         expect(geometry()).toMatchObject({ visible: true, bounds: { x: 12, y: 34, width: 640, height: 320 } })
+        expect(api.browser.registerPresentation).toHaveBeenCalledExactlyOnceWith({
+          browserId: browser.browserId, occurrence: { ...presentations[1]!.occurrence, surface: 'survey' },
+          geometry: { visible: true, bounds: { x: 12, y: 34, width: 640, height: 320 } }
+        })
+        expect(api.browser.removePresentation).not.toHaveBeenCalled()
+        expect(activate).toHaveBeenCalledWith('survey-original-lease', { kind: 'select', focus: 'preserve' })
         expect(activate.mock.calls.every(([id]) => id === 'survey-original-lease')).toBe(true)
+        expect(arm).toHaveBeenCalledExactlyOnceWith('survey-original-lease')
+        expect(getDisplayMedia).toHaveBeenCalledTimes(1)
         expect(useAppStore.getState().tabs['original-tab']!.regions['original-region']).toBe(browser)
         expect(create).not.toHaveBeenCalled()
       })
