@@ -27,6 +27,17 @@ explicit; do not replace a user's SOUL/Wiki or invent a parallel registry.
 Use `project ls --space SPACE` to distinguish managed and directory Topics.
 Both keep their original Zone and workface. A link to another Project does not
 transfer management rights. Use the original content commands for managed Topics.
+
+To create managed content in a registered Project, use
+`topic create --topic ID --title TITLE --space SPACE`. Keep the original ID
+on retry. Read `topic inspect --topic ID` to check the current `ownerSpaceId`,
+`projectSpaceIds` and `spatialRevision`. With the user's approval, use
+`topic move --topic ID --to-space TARGET --revision N` on the original Host.
+A Project already displaying the Topic can become its owner. Other references,
+files and the original workface stay in place. Resolve an unknown owner before
+moving. Existing callers can specify `--category ID` alone. Omitting both
+destinations on creation uses the default project.
+
 For a directory Topic, inspect its bound directory with `space inspect --space SPACE`.
 Its files share the selected directory, including uncommitted edits. To create one,
 read the original revision with `space state`, then use
