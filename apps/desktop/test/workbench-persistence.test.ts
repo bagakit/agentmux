@@ -11,6 +11,7 @@ import {
 } from '../src/renderer/src/lib/workbench-tabs.js'
 import {
   projectPersistedWorkbench,
+  reducePersistedTab,
   persistedSessionSurfaceIds,
   restorePersistedWorkbench,
   type PersistedWorkbench
@@ -379,6 +380,7 @@ describe('durable Workbench file/browser projection', () => {
       browserId: 'ab-browser',
       id: 'ab-browser',
       navigationId: 'nav-secret',
+      presentationOwnerId: 'transient-presentation-owner',
       profileId: 'profile-1',
       url: 'https://secret.example.com/x',
       title: 'Secret',
@@ -418,6 +420,8 @@ describe('durable Workbench file/browser projection', () => {
     const serialized = JSON.stringify(projected)
     expect(serialized).toContain('secret.example.com')
     expect(serialized).not.toContain('nav-secret')
+    expect(serialized).not.toContain('transient-presentation-owner')
+    expect(reducePersistedTab(tab).regions['ab-browser']).toEqual(persistedBrowser)
     expect(serialized).not.toContain('navigationId')
     expect(persistedBrowser).toHaveProperty('profileId', 'profile-1')
   })

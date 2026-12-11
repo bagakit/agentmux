@@ -3,6 +3,8 @@ import { act, Profiler, useLayoutEffect, type ComponentProps } from 'react'
 import { appendFileSync } from 'node:fs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { previewFrame, previewMedia } from './helpers/browser-preview-media'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { BrowserPane } from '../src/renderer/src/components/BrowserPane'
 import { BrowserRecoverySurface } from '../src/renderer/src/components/BrowserRecoverySurface'
 import type { WorkbenchBrowserPresentation } from '../src/renderer/src/components/BrowserPresentationStage'
@@ -170,6 +172,60 @@ it('uses the visible alias in its first visible layout and retains the same Stag
   expect(api.browser.release).not.toHaveBeenCalled()
   record({ case: 'actual-alias-and-lease', firstAliasLayout: firstCommitFacts[0], nonemptyLeaseRegistration: true,
     originalOccurrence: true, sameStageDOM: true, noLeaseRestartOrRemoval: true, actualHiddenGeometryUpdate: true })
+})
+
+it('restores the retained Stage and address draft after the original native owner is lost', async () => {
+  const primaryStage: WorkbenchBrowserPresentation = {
+    occurrence: { presentationId: 'original-occurrence', location: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region' } },
+    stageHostId: 'original-stage', visible: true, active: true, yieldToFocusRing: false,
+    target: { hostId: 'original-stage', active: true, visible: true, surface: 'space' }
+  }
+  page = { ...page, error: null, presentationOwnerId: 'owner-A' }
+  const tab = createWorkbenchTab('tab', { ...page, kind: 'browser', workspaceId: 'workspace', browserId: page.id, regionId: 'region' })
+  useAppStore.setState({ tabs: { tab } })
+  function LivePane() {
+    const browser = useAppStore(state => state.tabs.tab!.regions.region!)
+    return browser.kind === 'browser' ? <BrowserPane tab={browser} primaryStage={primaryStage} visible /> : null
+  }
+  const register = vi.mocked(api.browser.registerPresentation).mockImplementation(async input => ({ leaseId: 'lease-' + input.presentationOwnerId }))
+  const activate = vi.spyOn(api.browser, 'activatePresentation').mockResolvedValue({ outcome: 'selected' })
+  vi.spyOn(api.browser, 'armPresentationCapture').mockImplementation(async leaseId => ({ captureId: 'capture-' + leaseId, browserId: page.id }))
+  const ack = vi.spyOn(api.browser, 'ackPresentationCapture').mockResolvedValue(undefined)
+  vi.mocked(api.browser.restore).mockResolvedValue({ ...page, navigationId: 'new-document', presentationOwnerId: 'owner-B' })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 60, 640, 320))
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function () { previewFrame(this); return Promise.resolve() })
+  const old = previewMedia('original-track'), fresh = previewMedia('restored-track')
+  const capture = vi.fn().mockResolvedValueOnce(old.stream).mockResolvedValueOnce(fresh.stream)
+  const previousMedia = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: capture } })
+  try {
+    await act(async () => root.render(<LivePane />))
+    const stage = container.querySelector('[data-browser-presentation-id="original-occurrence"]')
+    expect(stage?.querySelector('video')?.srcObject).toBe(old.stream)
+    const input = address()
+    await act(async () => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Original address draft')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.setSelectionRange(4, 8)
+    })
+    const { applyBrowserEvent } = useAppStore.getState()
+    await act(async () => applyBrowserEvent({ type: 'unavailable', id: page.id, error: 'Original native page was destroyed' }))
+    expect(api.browser.restore).toHaveBeenCalledTimes(1)
+    expect(register.mock.calls.map(([input]) => input.presentationOwnerId)).toEqual(['owner-A', 'owner-B'])
+    expect(activate.mock.calls).toEqual(['lease-owner-A', 'lease-owner-B'].map(id => [id, { kind: 'select', focus: 'preserve' }]))
+    expect(old.track.stop).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-browser-presentation-id="original-occurrence"]')).toBe(stage)
+    expect(stage?.querySelector('video')?.srcObject).toBe(fresh.stream)
+    expect(ack).toHaveBeenCalledWith('capture-lease-owner-B', { outcome: 'presented', trackIds: ['restored-track'] })
+    expect(address()).toBe(input)
+    expect(input.value).toBe('Original address draft')
+    expect([input.selectionStart, input.selectionEnd]).toEqual([4, 8])
+    expect(document.activeElement).toBe(input)
+  } finally {
+    if (previousMedia) Object.defineProperty(navigator, 'mediaDevices', previousMedia)
+    else Reflect.deleteProperty(navigator, 'mediaDevices')
+  }
 })
 
 it('keeps the default caller eager and preserves both local failed-image states with its visited DOM', async () => {
