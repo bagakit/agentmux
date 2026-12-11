@@ -95,6 +95,8 @@ or say what remains unsaved. Do not treat a reply or a completed turn as a save.
 
 For authorized changes read [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") once unless the task
 already specifies a knowledge playbook. Follow that stage and its narrower authority.
+For ordinary Markdown use amux knowledge correct --help. Keep document revisions
+separate from business identifiers. Check the previous failure and an adjacent exception.
 Read the exact file, save with that revision/CAS and read back before reporting a
 change. Retain the draft on conflict. After an unknown write check the same file
 and any available receipt before deciding what to do. Current bytes alone cannot prove a lost receipt.
