@@ -20,8 +20,9 @@ export function ScheduleResultPanel({ reference, open, agent, timezone }: {
   const current = reading?.key === key ? reading : undefined
   // Saved reports are immutable. Opening a different occurrence reads exactly its address.
   const saved = current?.record
+  const hasReport = !!saved
   useEffect(() => {
-    if (!open || saved) return
+    if (!open || hasReport) return
     let active = true
     const target = { scheduleId, occurrenceAt, inputOperationId }
     setReading(previous => previous?.key === key && previous.record === null ? { key, record: null } : { key })
@@ -31,7 +32,7 @@ export function ScheduleResultPanel({ reference, open, agent, timezone }: {
       if (active) setReading(previous => previous?.key === key ? { ...previous, issue: presentError(error) } : { key, issue: presentError(error) })
     })
     return () => { active = false }
-  }, [open, key, saved, scheduleId, occurrenceAt, inputOperationId, refresh])
+  }, [open, key, hasReport, scheduleId, occurrenceAt, inputOperationId, refresh])
 
   const result = saved?.result
   const format = (value: number) => new Date(value).toLocaleString(undefined, { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' })
