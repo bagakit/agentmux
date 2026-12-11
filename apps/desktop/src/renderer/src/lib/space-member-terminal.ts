@@ -7,7 +7,7 @@ import type { TerminalSessionSource } from './terminal-session-source'
 /** Adapts one fixed Main member handle to the existing Terminal reader; no global lookup. */
 export function spaceMemberTerminalSource(surface: SpaceMountMemberSurface, target: SpaceMemberTarget | import('../../../shared/project-terminal').ProjectTerminalMember['target'],
   subscribe: (listener: (event: RuntimeEvent) => void) => () => void,
-  initial?: { attachment: TerminalAttachResult; reading: TerminalSessionSource['initialReading'] }): TerminalSessionSource {
+  initial?: { attachment: TerminalAttachResult | undefined; reading: TerminalSessionSource['initialReading'] }): TerminalSessionSource {
   const expectedRun = 'runId' in target ? target.runId : target.expectedRun.runId
   const assertControl = (control: SessionControl | undefined) => {
     if (!control || control.hostId !== surface.initial.hostId || control.run.runId !== expectedRun ||

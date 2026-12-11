@@ -2386,7 +2386,7 @@ function TerminalViewOwner({
         const region = readingRegion()
         if (!refresh && region) {
           const initial = sessionSource?.initialReading
-          savedReading = initial?.regionId === region ? initial.saved : await loadTerminalRegionReading(
+          savedReading = initial?.regionId === region ? await initial.saved : await loadTerminalRegionReading(
             region, readingSource, () => !disposed, readTerminalRegionPreference(region, observationLifetime.signal, readingDeadline))
           if (disposed) return
         }

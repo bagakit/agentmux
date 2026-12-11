@@ -9,7 +9,8 @@ import type { TerminalRegionReadingRecord } from '../../../shared/workbench-user
 import { rememberTerminalViewport, type TerminalViewportMemory } from './terminal-viewport-memory'
 
 export type TerminalReadingPlacement = { tabId: string; regionId: string; workbenchSessionId: string; runtimeId: string }
-export type InitialTerminalReading = { regionId: string; saved: TerminalRegionReadingRecord | null | undefined }
+type SavedReading = TerminalRegionReadingRecord | null | undefined
+export type InitialTerminalReading = { regionId: string; saved: Promise<SavedReading> }
 type ReadingSource = { hostId: string; sessionId: string; runId: string; runtimeId?: string | undefined }
 type ReadingCursor = { throughByte: number; resizeRevision: number; seedId?: string }
 type Reading = { viewport: TerminalViewportMemory; selection: ISelectionSnapshot | undefined }
@@ -33,7 +34,7 @@ function sameSource(a: ReadingSource, b: ReadingSource): boolean {
 /** The first attachment owns this optional read. A member acquires it before
  * mounting xterm, so only that path needs to start the reveal budget here. */
 export async function readTerminalRegionPreference(regionId: string, signal?: AbortSignal,
-  revealDeadline?: Promise<undefined>): Promise<InitialTerminalReading['saved']> {
+  revealDeadline?: Promise<undefined>): Promise<SavedReading> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const deadline = revealDeadline ?? new Promise<undefined>(resolve => {
@@ -45,7 +46,7 @@ export async function readTerminalRegionPreference(regionId: string, signal?: Ab
 }
 
 export async function loadTerminalRegionReading(regionId: string, source: ReadingSource, current: () => boolean,
-  preference = readTerminalRegionPreference(regionId)): Promise<InitialTerminalReading['saved']> {
+  preference = readTerminalRegionPreference(regionId)): Promise<SavedReading> {
   const saved = await preference
   if (saved === undefined) return undefined
   if (!current() || !saved || !sameSource(saved.source, source)) return null

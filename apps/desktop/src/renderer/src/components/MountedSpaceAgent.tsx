@@ -226,51 +226,56 @@ export function SpaceMemberWorkface({
     }
     const observe = (surface: SpaceMountMemberSurface) => {
       // The original fixed read is independent of the optional general-event opening.
-      void surface.call('read', {}).then(session => {
+      return surface.call('read', {}).then(session => {
         if (!current() || surface !== acquired) return
         if (session.kind === 'agent' && session.id === surface.initial.id && session.hostId === surface.initial.hostId &&
             session.control.kind === 'agent' && session.control.hostId === surface.initial.hostId && session.control.agentSessionId === target.target.agentSessionId && session.control.run.runId === target.target.expectedRun.runId) {
           // A fixed snapshot confirms this read, not the independent event stream.
           setRead(prior => ({ ...(prior.key === key ? prior : {}), key, session, readIssue: undefined }))
+          return session
         }
-        else issue(new Error('The member observation belongs to another original Session or Run. Its reference is kept.'))
-      }).catch(cause => { if (surface === acquired) issue(cause) })
+        issue(new Error('The member observation belongs to another original Session or Run. Its reference is kept.'))
+      }).catch(cause => { if (surface === acquired) issue(cause); return undefined })
     }
+    // Retry the member handle without multiplying pending reads of this Region.
+    const regionId = terminalRequested ? readingPlacement?.regionId : undefined
+    let preference: ReturnType<typeof readTerminalRegionPreference> | undefined
     async function open() {
       if (!current() || opening) return
       opening = true
       const own = generation
       setRead(prior => prior.key === key && prior.terminalIssue ? { ...prior, terminalIssue: undefined } : prior)
       try {
-        // Overlap a cold Region read with opening its member. Only the confirmed
-        // original identity below can adopt the saved cut.
-        const regionId = terminalRequested ? readingPlacement?.regionId : undefined
-        const preference = regionId && !hasTerminalRegionReading(regionId)
-          ? readTerminalRegionPreference(regionId, controller.signal) : undefined
+        if (regionId && !hasTerminalRegionReading(regionId)) preference ??= readTerminalRegionPreference(regionId, controller.signal)
+        let observation: ReturnType<typeof observe> | undefined
         if (!acquired) {
           const surface = await api.spaceMounts.member(target, event => { if (generation === own) receive(event) }, controller.signal)
           if (!current() || generation !== own) { release(surface); return }
           acquired = surface
-          observe(surface)
+          observation = observe(surface)
         }
         const surface = acquired
-        // The terminal starts from its exact Core attachment receipt. Supplemental
-        // Session/event observation must not gate the already readable original Run.
         const identity = { hostId: surface.initial.hostId, sessionId: surface.initial.id,
           runtimeId: readingPlacement?.runtimeId, runId: target.target.expectedRun.runId }
         const active = () => current() && surface === acquired
         const initialReading = regionId && preference
-          ? { regionId, saved: await loadTerminalRegionReading(regionId, identity, active, preference) } : undefined
+          ? { regionId, saved: loadTerminalRegionReading(regionId, identity, active, preference) } : undefined
+        // A verified fixed read can mount the input surface while the preference
+        // is pending. Otherwise the original attachment never waits for that read.
+        const confirmed = initialReading && observation && await Promise.race([observation, initialReading.saved.then(() => undefined)])
+        if (initialReading && !confirmed) await initialReading.saved
         if (!active()) return
         const position = regionId ? terminalRegionReadPosition(regionId, identity) : undefined
         const reading = regionId ? { kind: 'terminal-read' as const, ...(position ? { position } : {}) } : undefined
-        const attached = terminalRequested ? await attachTerminalReading(reading, request =>
+        const attached = terminalRequested && !confirmed ? await attachTerminalReading(reading, request =>
           surface.call('attach', { afterByte: 0, ...(request ? { reading: request } : {}) }), () => controller.signal.aborted) : undefined
         if (!active()) return
         recovery.acquired()
         const conversation = sourceConversationPort(surface, target.target.agentSessionId, conversations, controller.signal)
-        const source = spaceMemberTerminalSource(surface, target.target, subscribe, attached && { attachment: attached, reading: initialReading })
-        setReader({ key, lifetime: controller.signal, surface, source, conversation, ...(attached ? { terminal: attached.session } : {}) })
+        const source = spaceMemberTerminalSource(surface, target.target, subscribe, { attachment: attached, reading: initialReading })
+        preference = undefined
+        const terminal = confirmed ?? attached?.session
+        setReader({ key, lifetime: controller.signal, surface, source, conversation, ...(terminal ? { terminal } : {}) })
       } catch (cause) { if (generation === own) failed(cause) }
       finally { opening = false; recovery.settled() }
     }
