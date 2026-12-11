@@ -8,6 +8,9 @@ const ts = createRequire(new URL('../../package.json', import.meta.url))('typesc
 const mutation = JSON.parse(process.env.AGENTMUX_SOURCE_MUTATION_JSON ?? '[]'), applied = new Set()
 const hash = value => createHash('sha256').update(value).digest('hex')
 const repo = fileURLToPath(new URL('../../../../', import.meta.url))
+const sourcePackages = ['core', 'demand']
+// An installed Core under comparison must still resolve its own Providers.
+if (process.env.AGENTMUX_TEST_HEADLESS_SOURCE === '1') sourcePackages.push('providers')
 function record(path, original, loaded = original, kind = 'module-load') {
   if (process.env.AGENTMUX_SOURCE_LOAD_LOG) appendFileSync(process.env.AGENTMUX_SOURCE_LOAD_LOG, JSON.stringify({ pid: process.pid, path,
     sourceSHA256: hash(original), loadedSHA256: hash(loaded), mutations: [...applied], kind }) + '\n', { mode: 0o600 })
@@ -22,7 +25,7 @@ registerHooks({
   resolve(specifier, context, next) {
     // Host consumers use the published package names. Resolve their actual export
     // metadata to this checkout's sources instead of another checkout's old dist.
-    const owner = ['core', 'demand'].find(name => specifier === `@agentmux/${name}` || specifier.startsWith(`@agentmux/${name}/`))
+    const owner = sourcePackages.find(name => specifier === `@agentmux/${name}` || specifier.startsWith(`@agentmux/${name}/`))
     if (owner) {
       const packagePath = join(repo, 'packages', owner, 'package.json'), bytes = readFileSync(packagePath)
       const subpath = specifier.slice(`@agentmux/${owner}`.length), entry = JSON.parse(bytes).exports[subpath ? '.' + subpath : '.']
