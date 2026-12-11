@@ -846,8 +846,8 @@ const api: AgentMuxPreloadApi = {
     },
     attach: (session: SessionControl, afterSequence = 0, reading?: import('../shared/contracts').TerminalReadingRequest) =>
       ipcRenderer.invoke('sessions:attach', session, afterSequence, reading),
-    refreshAttachment: (session: SessionControl, attachmentId: string | null, afterByte: number) =>
-      ipcRenderer.invoke('sessions:refreshAttachment', session, attachmentId, afterByte),
+    refreshAttachment: (session, attachmentId, afterByte, reading) =>
+      ipcRenderer.invoke('sessions:refreshAttachment', session, attachmentId, afterByte, reading),
     replay: (attachmentId: string, afterByte: number) => ipcRenderer.invoke('sessions:replay', attachmentId, afterByte),
     detach: (attachmentId: string) => ipcRenderer.invoke('sessions:detach', attachmentId),
     write: (session: SessionControl, data: AgentMuxRunInputData, source: AgentMuxAgentWriteInput['source'], observation?: import('@agentmux/core/control').InputObservationReference) => {

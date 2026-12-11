@@ -147,6 +147,7 @@ type SessionAttachmentOwner = {
   control: SessionControl
   controlIdentity: string
   attachmentIds: Set<string>
+  unavailable?: boolean
   refresh?: SessionAttachmentRefresh
 }
 
@@ -243,7 +244,7 @@ function requireSessionExecutor(
 }
 
 function sessionAttachmentKey(control: SessionControl): string {
-  return JSON.stringify([control.hostId, control.run.runId])
+  return terminalInputKey(control.hostId, control.run.runId)
 }
 
 function sessionControlIdentity(control: SessionControl): string {
@@ -1976,9 +1977,12 @@ export class RuntimeController {
       }
       let retainedRun: { runId: string } | null = null
       try {
-        const shared = refresh?.shared
+        // A new Region can join the live stream, never another Region's reading cut.
+        // Replacing a healthy stream here could skip output still in flight to its readers.
+        const joinLive = existing && !existing.unavailable && refresh?.attachmentId === null && !refresh.shared.attachment
+        const shared = joinLive ? undefined : refresh?.shared
         const refreshed = shared
-          ? await (shared.attachment ??= client.refreshRunAttachment(control.run, shared.afterByte, 'terminal'))
+          ? await (shared.attachment ??= client.refreshRunAttachment(control.run, shared.afterByte, view))
           : undefined
         if (refreshed && !existing) retainedRun = refreshed.run
         if (refreshed && refreshed.run.runId !== control.run.runId) {
@@ -2003,6 +2007,9 @@ export class RuntimeController {
         )
         if ((this.rendererGenerations.get(webContentsId) ?? 0) !== rendererGeneration) {
           throw new Error('The Desktop Renderer changed before its Session Attachment was delivered.')
+        }
+        if (existing?.unavailable && !refreshed) {
+          throw new AgentMuxError('Replay alone cannot restore live output.', 'RUNTIME_ATTACHMENT_UNAVAILABLE')
         }
         const attachmentId = refresh?.attachmentId ?? mintObjectId()
         if (refresh?.attachmentId) this.requireSessionAttachmentLease(webContentsId, refresh.attachmentId, key)
@@ -2037,7 +2044,13 @@ export class RuntimeController {
 
   /** Reopen the shared Core observation, retaining every Region's original lease. */
   async refreshSessionAttachment(webContentsId: number, control: SessionControl,
-    attachmentId: string | null, afterByte: number, config: AppConfig): Promise<SessionAttachResult> {
+    attachmentId: string | null, afterByte: number, config: AppConfig, reading?: unknown): Promise<SessionAttachResult> {
+    // A retry before acquiring a lease must repair the Core observation, but its
+    // reading cut (and any rejection of that cut) belongs only to this Region.
+    if (reading !== undefined) {
+      if (attachmentId !== null) throw new AgentMuxError('A reading request requires a new Region lease.', 'INVALID_CONTROL_REQUEST')
+      return await this.attachSession(webContentsId, control, afterByte, config, { attachmentId, shared: { afterByte } }, reading)
+    }
     const key = sessionAttachmentKey(control)
     if (attachmentId) this.requireSessionAttachmentLease(webContentsId, attachmentId, key)
     const owner = this.sessionAttachmentOwners.get(key)
@@ -3947,6 +3960,10 @@ export class RuntimeController {
     for (const observer of this.coreEventObservers.get(event.type) ?? []) observer(hostId, event)
     const ref = 'run' in event ? event.run : ('evidence' in event ? event.evidence?.run : undefined)
     const runKey = ref ? terminalInputKey(hostId, ref.runId) : undefined
+    if (runKey !== undefined && event.type === 'attachment-state') {
+      const owner = this.sessionAttachmentOwners.get(runKey)
+      if (owner) owner.unavailable = event.state === 'unavailable'
+    }
     if (runKey !== undefined && (event.type === 'process-state' || event.type === 'run-removed')) {
       for (const observer of this.toolkitRunObservers.get(runKey) ?? []) observer(event)
     } else if (event.type === 'connection-state') {

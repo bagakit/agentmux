@@ -2393,10 +2393,10 @@ function TerminalViewOwner({
           if (initial?.signal.aborted) { clearTimeout(revealDeadline); return }
         }
         const requestedPosition = region ? terminalRegionReadPosition(region, readingSource) : undefined
-        const readingRequest = !refresh && region ? { kind: 'terminal-read' as const, ...(requestedPosition ? { position: requestedPosition } : {}) } : undefined
+        const readingRequest = attachmentId === null && region ? { kind: 'terminal-read' as const, ...(requestedPosition ? { position: requestedPosition } : {}) } : undefined
         const observeAttachment = (request: typeof readingRequest) => observeTerminalAttachment(refresh
-          ? sessions.refreshAttachment(session.control, attachmentId, requestedByte)
-          : request ? sessions.attach(session.control, 0, request) : sessions.attach(session.control, 0),
+          ? sessions.refreshAttachment(session.control, attachmentId, request ? 0 : requestedByte, ...(request ? [request] : []))
+          : sessions.attach(session.control, 0, ...(request ? [request] : [])),
         observationLifetime.signal, attachmentId, sessions.detach.bind(sessions))
         let readingUnavailable = false
         phase = 'attach'

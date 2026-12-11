@@ -28,7 +28,11 @@ export function spaceMemberTerminalSource(surface: SpaceMountMemberSurface, targ
         if (attachment) await surface.call('detach', { attachmentId: attachment.attachmentId })
         return await surface.call('attach', { afterByte: afterByte ?? 0, ...(reading ? { reading } : {}) })
       },
-      refreshAttachment: async (control, attachmentId, afterByte) => { assertControl(control); return await surface.call('refreshAttachment', { attachmentId, afterByte }) },
+      refreshAttachment: async (control, attachmentId, afterByte, reading) => {
+        assertControl(control)
+        if (attachmentId === null && reading) return await surface.call('attach', { afterByte, reading })
+        return await surface.call('refreshAttachment', { attachmentId, afterByte })
+      },
       replay: (attachmentId, afterByte) => surface.call('replay', { attachmentId, afterByte }),
       detach: attachmentId => surface.call('detach', { attachmentId }),
       resize: (attachmentId, cols, rows) => surface.call('resize', { attachmentId, cols, rows }),
