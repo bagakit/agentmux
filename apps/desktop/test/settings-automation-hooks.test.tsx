@@ -200,6 +200,21 @@ it('creates, pauses and edits a shared group hook without silently resuming or a
   expect(pane().textContent).toContain('Paused · Dedicated Thread · v3')
 })
 
+it('keeps the Mote and source identity beside an open rule editor', async () => {
+  vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [saved], next: null })
+  await open()
+  await action('Edit Group messages')
+  const context = pane().querySelector('[data-hook-edit-context]')!
+  expect(context.textContent).toContain('Editing for Mote')
+  expect(context.textContent).toContain('room-a')
+  expect(context.textContent).toContain('user-a')
+  expect(context.textContent).toContain('first')
+  const saveContext = pane().querySelector('[data-hook-edit-context-save]')!
+  expect(saveContext.textContent).toContain('Saving for Mote')
+  expect(saveContext.textContent).toContain('room-a')
+  expect(saveContext.textContent).toContain('first')
+})
+
 it.each([['Group @mentions of me', 'mention'], ['Direct messages', 'direct']])('retains the %s draft across uncertain writes and rejects stale edits on refresh', async (title, event) => {
   const changed = { ...source, rules: [{ ...group, event: event as 'mention' | 'direct', revision: 1, enabled: true, issue: 'Source unavailable' }] }
   const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [source], next: null })
