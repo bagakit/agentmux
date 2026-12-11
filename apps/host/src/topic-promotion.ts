@@ -7,7 +7,7 @@ import type { ScratchTopicSnapshot } from './mote-topic-model.js'
 import { scratchTopicPhysicalPath } from './mote-topic-model.js'
 import { resolveScratchTopicDirectory } from './mote-directories.js'
 import { topicContentSpaceId, topicContentZoneId } from './topic-categories.js'
-import type { TopicSpatialPort } from './topic-knowledge.js'
+import type { TopicSpatialInspection, TopicSpatialPort } from './topic-knowledge.js'
 
 const RECORD = '.agentmux/topic-promotion.json'
 type Stage = TopicPromotionReceipt['stage']
@@ -41,12 +41,15 @@ export class TopicPromotionOwner {
     if (!info.isDirectory() || info.isSymbolicLink()) throw failure('The original Topic metadata directory is unconfirmed. Existing work is retained.', 'TOPIC_PROMOTION_RECORD_UNCONFIRMED')
     return path
   }
-  private async read(topicId: string): Promise<PromotionRecord | null> {
+  private async read(topicId: string, discovery?: ScratchTopicSnapshot): Promise<PromotionRecord | null> {
     const directory = await this.directory(topicId)
-    if (!directory) return null
+    if (!directory) {
+      if (discovery) throw failure('The original Topic directory is unavailable. Refresh this object before checking its promotion.', 'TOPIC_NOT_FOUND')
+      return null
+    }
     try { await this.metadata(directory) } catch (cause) { if (missing(cause)) return null; throw cause }
     let handle
-    try { handle = await open(join(directory, RECORD), constants.O_RDONLY | constants.O_NOFOLLOW) }
+    try { handle = await open(join(directory, RECORD), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK) }
     catch (cause) { if (missing(cause)) return null; throw cause }
     try {
       const stat = await handle.stat()
@@ -56,16 +59,28 @@ export class TopicPromotionOwner {
         typeof record.contentIdentity !== 'string' || typeof record.zoneId !== 'string' || !stages.includes(record.stage) ||
         typeof record.device !== 'string' || typeof record.inode !== 'string')
         throw failure('The original promotion record is unconfirmed. Preserve it and its original Topic.', 'TOPIC_PROMOTION_RECORD_UNCONFIRMED')
-      // Readback confirms the original record's durability, including an earlier lost directory ACK.
-      await handle.sync(); await syncDirectory(join(directory, '.agentmux'))
+      if (discovery) await this.assertOriginal(record, { directory, topic: discovery })
+      else {
+        // Only an operation readback confirms durability, including an earlier lost directory ACK.
+        await handle.sync(); await syncDirectory(join(directory, '.agentmux'))
+      }
       return record
     } finally { await handle.close() }
   }
-  private async assertOriginal(record: PromotionRecord): Promise<ScratchTopicSnapshot> {
-    const directory = await this.directory(record.topicId)
+  /** A legacy Home retained the category binding but no explicit owner. An interrupted
+   * promotion still proves the original Topic once its operation and directory agree. */
+  async confirmsTopicOrigin(topic: ScratchTopicSnapshot, position: TopicSpatialInspection): Promise<boolean> {
+    const record = await this.read(topic.id, topic)
+    if (!record) return false
+    if (record.zoneId !== position.zoneId || record.contentIdentity !== position.contentIdentity)
+      throw failure('The original promotion no longer matches the saved Home. Inspect the same Topic and operation.', 'TOPIC_PROMOTION_IDENTITY_CONFLICT')
+    return true
+  }
+  private async assertOriginal(record: PromotionRecord, observed?: { directory: string; topic: ScratchTopicSnapshot }): Promise<ScratchTopicSnapshot> {
+    const directory = observed?.directory ?? await this.directory(record.topicId)
     if (!directory) throw failure('The original Topic directory is unavailable; its promotion is retained.', 'TOPIC_NOT_FOUND')
     const info = await lstat(directory, { bigint: true })
-    const topic = await this.resources.read(this.workspace(), record.topicId)
+    const topic = observed?.topic ?? await this.resources.read(this.workspace(), record.topicId)
     if (!info.isDirectory() || info.isSymbolicLink() || info.dev.toString() !== record.device || info.ino.toString() !== record.inode || !topic ||
       topicContentSpaceId(this.workspace(), topic) !== record.contentIdentity || topicContentZoneId(this.workspace(), topic) !== record.zoneId)
       throw failure('The original Topic identity changed. Keep both the content and this operation for inspection.', 'TOPIC_PROMOTION_IDENTITY_CONFLICT')

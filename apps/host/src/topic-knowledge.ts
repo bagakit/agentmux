@@ -451,6 +451,11 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     return { chargedBytes: 0, readBytes: 0, unconfirmedReads: 0, candidates: 0, topicsVisited: 0, stopped: false, stopReason: null,
       signal: context?.signal ? AbortSignal.any([context.signal, deadline]) : deadline }
   }
+  private async inTopicDirectory(topic: ScratchTopicSnapshot, observed: TopicSpatialInspection): Promise<boolean> {
+    if (observed.retainedTopic || !isMoteDirectoryEntry(topic) && observed.contentKind !== 'mote' && !observed.moteSpaceId) return true
+    if (observed.contentKind !== 'mote' || !observed.categorySpaceIds.length) return false
+    return this.promotion!.confirmsTopicOrigin(topic, observed)
+  }
   private async collectKnowledge(topicId: string | undefined, query: string | null, limit: number,
     entries: TopicKnowledgeItem[], documents: TopicKnowledgeDocument[], unavailable: TopicUnavailable[], budget: KnowledgeReadBudget,
     spaceId?: string,
@@ -473,12 +478,14 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
       let originalConfirmed = false
       try {
         const observed = inspect?.(topic) ?? (spaceId ? await this.spatialPort().inspect(topic) : undefined)
-        if (discovery && observed && isMoteDirectoryEntry(topic) && !observed.retainedTopic) continue
         // Membership is a spatial fact. Neither an entry match nor a file read is
         // needed to select a Project, and other Projects cannot exhaust its limit.
-        if (spaceId && observed?.contentKind && (!observed.projectSpaceIds.includes(spaceId) ||
-          observed.contentKind === 'mote' && !observed.retainedTopic)) continue
+        if (spaceId && observed?.contentKind && !observed.projectSpaceIds.includes(spaceId)) continue
+        // A legacy promotion may require a receipt read. Stop before that I/O, but
+        // charge a visit only after confirming that this is a Topic in the directory.
         if (!this.canContinue(topic, budget, entries.length + documents.length, limit, unavailable)) break
+        if (observed && !await this.inTopicDirectory(topic, observed)) continue
+        if (budget.signal.aborted) break
         budget.topicsVisited++
         const original = await this.confirmKnowledgeTopic(topic, observed)
         originalConfirmed = true
@@ -598,7 +605,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
                   if (message) unavailable.push(issue(new Error(message), entry.id))
                 if (moteView === 'all' ? isMoteDirectoryEntry(entry) : isMoteNewTarget(entry))
                   topics.push({ ...this.topicFact(entry, spatial, workspace), contentKind: 'mote', archiveState: entry.moteArchive?.state ?? 'unknown' })
-              } else if (!isMoteDirectoryEntry(snapshot) || spatial.retainedTopic || p.topicId) {
+              } else if (p.topicId && !category || await this.inTopicDirectory(snapshot, spatial)) {
                 topics.push(this.topicFact(snapshot, spatial, workspace))
               }
             } catch (error) { unavailable.push(issue(error, snapshot.id)) }

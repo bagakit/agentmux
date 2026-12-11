@@ -184,9 +184,13 @@ export class TopicSpatialOwner implements TopicSpatialPort {
       const registration = managed.get(zoneId)
       const projectSpaceIds = members.filter(binding => projects.has(binding.spaceId)).map(binding => binding.spaceId)
       const categorySpaceIds = projectSpaceIds.filter(id => projects.get(id)?.categoryId)
-      const retainedTopic = categorySpaceIds.length > 0 || Boolean(origin && typeof origin === 'object' && !Array.isArray(origin) &&
-        origin.topicId === topic.id && typeof origin.ownerSpaceId === 'string' && projectSpaceIds.includes(origin.ownerSpaceId) &&
-        projects.get(origin.ownerSpaceId)?.hostId === workspace.hostId)
+      // A Mote can also have a Project display. Only a verified original Topic or its
+      // retained owner establishes provenance here. Legacy promotions have their own receipt.
+      const retainedTopic = registration?.topicId === topic.id && registration.spaceIds.length > 0 ||
+        Boolean(zone?.hostId === workspace.hostId && origin && typeof origin === 'object' && !Array.isArray(origin) &&
+          origin.spaceId === contentId && origin.workspaceId === workspace.id && origin.topicId === topic.id &&
+          typeof origin.ownerSpaceId === 'string' && projectSpaceIds.includes(origin.ownerSpaceId) &&
+          projects.get(origin.ownerSpaceId)?.hostId === workspace.hostId)
       return { zoneId, resourceConfirmed, retainedTopic, ...(moteBinding ? { moteSpaceId: contentId } : {}),
         ownerSpaceId: registration?.topicId === topic.id ? registration.ownerSpaceId : null,
         projectSpaceIds, categorySpaceIds,
