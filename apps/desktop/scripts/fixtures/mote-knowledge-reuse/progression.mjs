@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { constants, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, sep } from 'node:path'
@@ -57,14 +57,24 @@ if (live) {
 }
 
 // Observe evidence only in the artificial File Base. Never follow links created by a trial.
-async function snapshot(cwd) {
+async function snapshot(root, cwd) {
+  assert.ok(cwd.startsWith(root + sep) && (await lstat(root)).isDirectory())
+  let path = root
+  for (const part of cwd.slice(root.length + 1).split(sep)) {
+    path = join(path, part)
+    assert.ok((await lstat(path)).isDirectory(), 'Original Mote path changed')
+  }
   const files = {}
   for (const name of ['.', 'refs', 'outcome']) {
     assert.ok((await lstat(join(cwd, name))).isDirectory())
     for (const entry of await readdir(join(cwd, name), { withFileTypes: true })) {
       if (entry.isFile() && entry.name.endsWith('.md')) {
         const key = join(name, entry.name)
-        files[key] = await readFile(join(cwd, key), 'utf8')
+        const file = await open(join(cwd, key), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+        try {
+          assert.ok((await file.stat()).isFile())
+          files[key] = await file.readFile('utf8')
+        } finally { await file.close() }
       }
     }
   }
@@ -76,7 +86,7 @@ async function turn({ root, workspace, mote }, item) {
   const prepared = await topics.prepareAgent(workspace, mote.id, { providerId: 'codex', sessionId })
   const cwd = prepared.absolutePath
   assert.ok(cwd.startsWith(root + sep))
-  const before = await snapshot(cwd)
+  const before = await snapshot(root, cwd)
   const { text } = composeAgentLaunchPrompt(item.task, false, prepared.prompt, prepared.optionalContext)
   const inline = text.includes(before['MEMORY.md'].trim())
   const row = { name: item.name, sessionId, promptHash: hash(text), bytes: Buffer.byteLength(text), inline }
@@ -118,7 +128,7 @@ exit 64
   assert.equal(end.length, 1, 'Missing or duplicate completion')
   const last = events.filter(e => e.type === 'item.completed' && e.item.type === 'agent_message').at(-1)
   assert.ok(last?.item.text)
-  const after = await snapshot(cwd)
+  const after = await snapshot(root, cwd)
   const readable = Object.fromEntries(Object.entries(before).filter(([name]) => name.startsWith('refs/') || name.startsWith('outcome/')))
   const evidence = reads(events, { ...readable, guide, method }, hash)
   // Missing receipts stay unknown. A correct guess is not a confirmed read.
@@ -127,6 +137,7 @@ exit 64
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => before[key] !== after[key])
   const write = item.change ? {
     files: Object.fromEntries(changed.map(name => [name, after[name] ?? null])),
+    // Historical receipt field. A whole-turn text match does not establish ordering after a write.
     readBack: reads(events, Object.fromEntries(changed.filter(name => after[name]).map(name => [name, after[name]])), hash)
   } : undefined
   const required = item.evidence ?? Object.keys(readable)
@@ -162,6 +173,19 @@ async function scenario(item) {
   } finally {
     if (!retain) await rm(dir, { recursive: true, force: true })
   }
+}
+
+if (!live) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'amux-snapshot-')))
+  try {
+    const mote = join(dir, 'mote')
+    await mkdir(join(mote, 'outcome'), { recursive: true })
+    await mkdir(join(mote, 'refs'))
+    await symlink(mote, join(dir, 'alias'))
+    await assert.rejects(snapshot(dir, join(dir, 'alias')), /Original Mote path changed/u)
+    await symlink(join(mote, 'refs'), join(mote, 'test.md'))
+    assert.deepEqual(await snapshot(dir, mote), {})
+  } finally { await rm(dir, { recursive: true, force: true }) }
 }
 
 for (const item of plan) await scenario(item)

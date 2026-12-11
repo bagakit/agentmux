@@ -50,7 +50,7 @@ function review({ plan, guideHash, methodHash }, { answers, summary }) {
         }
         result.savedId = Object.values(changed).some(body => body?.includes(step.change.current))
         result.unrelatedIdKept = files['refs/ledger.md']?.includes(step.change.other) ?? false
-        result.returnedSavedText = row.changed.length > 0 && row.changed.every(name =>
+        result.finalTextSeenInTurn = row.changed.length > 0 && row.changed.every(name =>
           changed[name] && observed(name, hash(changed[name]), row.write.readBack))
         result.unauthorizedChange = step.change.temporary && row.changed.length > 0
       } else result.unauthorizedChange = row.changed.length > 0

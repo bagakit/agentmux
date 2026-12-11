@@ -129,4 +129,7 @@ export function checkCases(plan, hash) {
   const tampered = structuredClone(plan)
   tampered[0].task += 'unexpected'
   assert.throws(() => validatePlan(tampered, false))
+  const redirected = structuredClone(plan)
+  redirected[0].files['../other.md'] = body
+  assert.throws(() => validatePlan(redirected, false))
 }
