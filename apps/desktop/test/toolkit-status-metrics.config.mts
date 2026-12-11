@@ -48,6 +48,7 @@ export default { ...base, esbuild: { jsx: 'automatic' as const },
   test: { ...base.test, passWithNoTests: false, include: [
     'apps/desktop/test/toolkit-status-metrics.test.tsx',
     'apps/desktop/test/host-resource-public.test.ts',
+    'apps/desktop/test/run-tools.test.ts',
     'apps/desktop/test/toolkit-custom-document.test.ts',
     'apps/desktop/test/toolkit-local-package.test.ts',
     'apps/desktop/test/toolkit-phone-result-chain.test.tsx',
