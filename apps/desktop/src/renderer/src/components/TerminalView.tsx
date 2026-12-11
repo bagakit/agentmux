@@ -19,7 +19,7 @@ import type { AgentMuxRunAttachment, AgentMuxTerminalReplyProfile, AgentMuxTermi
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
-import { attachTerminalReading, captureTerminalReading, followTerminalReadingCut, loadTerminalRegionReading, rememberTerminalRegionReading, takeTerminalRegionReading, terminalRegionReadPosition, trackTerminalReadingSelection, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
+import { attachTerminalReading, captureTerminalReading, followTerminalReadingCut, loadTerminalRegionReading, readTerminalRegionPreference, rememberTerminalRegionReading, takeTerminalRegionReading, terminalRegionReadPosition, trackTerminalReadingSelection, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { WebglAddon } from '@xterm/addon-webgl'
@@ -2386,15 +2386,9 @@ function TerminalViewOwner({
         const requestedRevision = resizeRevision
         const region = readingRegion()
         if (!refresh && region) {
-          // A reading preference is optional. The existing reveal deadline also
-          // releases its observation, so it cannot hold the original attachment.
-          let reading = true
-          try {
-            savedReading = await observeRead(Promise.race([
-              loadTerminalRegionReading(region, readingSource, () => reading && !disposed), readingDeadline
-            ]), observationLifetime.signal)
-          } catch { savedReading = undefined }
-          finally { reading = false }
+          const initial = sessionSource?.initialReading
+          savedReading = initial?.regionId === region ? initial.saved : await loadTerminalRegionReading(
+            region, readingSource, () => !disposed, readTerminalRegionPreference(region, observationLifetime.signal, readingDeadline))
           if (disposed) return
         }
         const requestedPosition = region ? terminalRegionReadPosition(region, readingSource) : undefined

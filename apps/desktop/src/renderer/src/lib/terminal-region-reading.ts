@@ -1,12 +1,15 @@
 import type { ISelectionSnapshot, Terminal } from '@xterm/xterm'
 import type { AgentMuxTerminalReadPosition } from '@agentmux/core'
+import { observeRead } from '@agentmux/core/observation-read'
 import type { TerminalReadingRequest } from '../../../shared/contracts'
 import { api } from './api'
 import { terminalObservationErrorCode } from './terminal-attach-recovery'
+import { TERMINAL_REVEAL_DEADLINE_MS } from './terminal-reveal'
 import type { TerminalRegionReadingRecord } from '../../../shared/workbench-user-state'
 import { rememberTerminalViewport, type TerminalViewportMemory } from './terminal-viewport-memory'
 
 export type TerminalReadingPlacement = { tabId: string; regionId: string; workbenchSessionId: string; runtimeId: string }
+export type InitialTerminalReading = { regionId: string; saved: TerminalRegionReadingRecord | null | undefined }
 type ReadingSource = { hostId: string; sessionId: string; runId: string; runtimeId?: string | undefined }
 type ReadingCursor = { throughByte: number; resizeRevision: number; seedId?: string }
 type Reading = { viewport: TerminalViewportMemory; selection: ISelectionSnapshot | undefined }
@@ -27,8 +30,24 @@ function sameSource(a: ReadingSource, b: ReadingSource): boolean {
   return a.hostId === b.hostId && a.sessionId === b.sessionId && a.runtimeId === b.runtimeId && a.runId === b.runId
 }
 
-export async function loadTerminalRegionReading(regionId: string, source: ReadingSource, current: () => boolean): Promise<TerminalRegionReadingRecord | null> {
-  const saved = await api.ui.readTerminalRegionReading(regionId)
+/** The first attachment owns this optional read. A member acquires it before
+ * mounting xterm, so only that path needs to start the reveal budget here. */
+export async function readTerminalRegionPreference(regionId: string, signal?: AbortSignal,
+  revealDeadline?: Promise<undefined>): Promise<InitialTerminalReading['saved']> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const deadline = revealDeadline ?? new Promise<undefined>(resolve => {
+      timer = setTimeout(() => resolve(undefined), TERMINAL_REVEAL_DEADLINE_MS)
+    })
+    return await observeRead(Promise.race([api.ui.readTerminalRegionReading(regionId), deadline]), signal)
+  } catch { return undefined }
+  finally { if (timer !== undefined) clearTimeout(timer) }
+}
+
+export async function loadTerminalRegionReading(regionId: string, source: ReadingSource, current: () => boolean,
+  preference = readTerminalRegionPreference(regionId)): Promise<InitialTerminalReading['saved']> {
+  const saved = await preference
+  if (saved === undefined) return undefined
   if (!current() || !saved || !sameSource(saved.source, source)) return null
   if (!checkpoints.has(regionId)) {
     const { source, seedId, throughByte, resizeRevision, cols, rows, historyRows, line } = saved

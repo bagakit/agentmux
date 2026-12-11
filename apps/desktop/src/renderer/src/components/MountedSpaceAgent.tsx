@@ -25,7 +25,7 @@ import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { ConversationReadingFeedback } from './ConversationReadingFeedback'
 import { sourceMemberProgress, sourceMemberImageRetention, sourceMemberMail } from '../lib/source-member-tools'
-import { attachTerminalReading, terminalRegionReadPosition, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
+import { attachTerminalReading, hasTerminalRegionReading, loadTerminalRegionReading, readTerminalRegionPreference, terminalRegionReadPosition, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 
 function useMemberRecordReveal(intent: ConversationRevealIntent | undefined, ownerKey: string,
   ready: boolean, issue: string | undefined, identity: string) {
@@ -242,6 +242,11 @@ export function SpaceMemberWorkface({
       const own = generation
       setRead(prior => prior.key === key && prior.terminalIssue ? { ...prior, terminalIssue: undefined } : prior)
       try {
+        // Overlap a cold Region read with opening its member. Only the confirmed
+        // original identity below can adopt the saved cut.
+        const regionId = terminalRequested ? readingPlacement?.regionId : undefined
+        const preference = regionId && !hasTerminalRegionReading(regionId)
+          ? readTerminalRegionPreference(regionId, controller.signal) : undefined
         if (!acquired) {
           const surface = await api.spaceMounts.member(target, event => { if (generation === own) receive(event) }, controller.signal)
           if (!current() || generation !== own) { release(surface); return }
@@ -251,18 +256,20 @@ export function SpaceMemberWorkface({
         const surface = acquired
         // The terminal starts from its exact Core attachment receipt. Supplemental
         // Session/event observation must not gate the already readable original Run.
-        const regionId = readingPlacement?.regionId
-        const position = regionId ? terminalRegionReadPosition(regionId, {
-          hostId: surface.initial.hostId, sessionId: surface.initial.id, runtimeId: readingPlacement?.runtimeId,
-          runId: target.target.expectedRun.runId
-        }) : undefined
+        const identity = { hostId: surface.initial.hostId, sessionId: surface.initial.id,
+          runtimeId: readingPlacement?.runtimeId, runId: target.target.expectedRun.runId }
+        const active = () => current() && surface === acquired
+        const initialReading = regionId && preference
+          ? { regionId, saved: await loadTerminalRegionReading(regionId, identity, active, preference) } : undefined
+        if (!active()) return
+        const position = regionId ? terminalRegionReadPosition(regionId, identity) : undefined
         const reading = regionId ? { kind: 'terminal-read' as const, ...(position ? { position } : {}) } : undefined
         const attached = terminalRequested ? await attachTerminalReading(reading, request =>
           surface.call('attach', { afterByte: 0, ...(request ? { reading: request } : {}) }), () => controller.signal.aborted) : undefined
-        if (!current() || surface !== acquired) return
+        if (!active()) return
         recovery.acquired()
         const conversation = sourceConversationPort(surface, target.target.agentSessionId, conversations, controller.signal)
-        const source = spaceMemberTerminalSource(surface, target.target, subscribe, attached)
+        const source = spaceMemberTerminalSource(surface, target.target, subscribe, attached && { attachment: attached, reading: initialReading })
         setReader({ key, lifetime: controller.signal, surface, source, conversation, ...(attached ? { terminal: attached.session } : {}) })
       } catch (cause) { if (generation === own) failed(cause) }
       finally { opening = false; recovery.settled() }
