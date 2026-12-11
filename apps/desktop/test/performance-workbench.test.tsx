@@ -220,8 +220,7 @@ it('resolves visible Run identities without result cards and navigates through t
 
 it('retains the reading on a refused navigation and revalidates a stale Run at click time', async () => {
   const { value, session } = prepareRuns(), close = vi.fn()
-  useAppStore.setState({ closingWorkbenchViews: { held: { workspaceId: 'workspace', tabGroupId: 'held-group', tabId: 'held', closesView: true,
-    surfaces: [], resources: [], reservedSessionIds: [session.id] } } })
+  useAppStore.setState({ closingWorkbenchViews: { held: { tabId: 'held', reservedSessionIds: [session.id] } } })
   const select = vi.spyOn(useAppStore.getState(), 'selectSession')
   await dom.render(<PerformanceOverview snapshot={value} close={close} onConfigure={() => {}} onViewScript={() => {}} />)
   await click(tab('resources')); await click('[data-settings-target="runs"]')
@@ -238,4 +237,178 @@ it('retains the reading on a refused navigation and revalidates a stale Run at c
   expect(node('[data-run-id="observed-reader"] [role="status"]').textContent).toContain('identity unavailable')
   expect(node('[data-run-id="observed-reader"]').textContent).toContain('12.3%')
   expect(useAppStore.getState().tabs).toEqual({})
+})
+
+function toolSample() {
+  const value = snapshot(), observation = value.observation!
+  const runs = observation.process.data!.slice(0, 7)
+  observation.process.data = runs
+  const last = runs[5]!
+  last.tools = { groups: [{ name: 'project-index', instances: 2, processCount: 2, rssKib: 122880, cpuPercent: 0,
+    oldestAgeSeconds: 3723, repeatParentPid: last.rootPid, growth: { rssKib: 16384, samples: 4 } }], omittedGroups: 0 }
+  observation.runTotals = {
+    coverage: { trackedRuns: runs.length, observedRoots: runs.length, missingRoots: 0 },
+    processCount: runs.length * 3, cpuPercent: 42.8, rssKib: runs.reduce((sum, run) => sum + run.rssKib!, 0),
+    detachedTools: { items: [{ name: 'file-monitor', hostId: 'local', runId: 'former-run', pid: 7865, rssKib: 262144 }], omitted: 2 }
+  }
+  delete value.document!.agentCards
+  parseMetricsObservation(observation)
+  return value
+}
+
+async function openRuns(value: ReturnType<typeof snapshot>) {
+  await render(value)
+  await click(tab('resources'))
+  await click('[data-settings-target="runs"]')
+}
+
+it('finds tool signals below the top five and separates detached processes from Run totals', async () => {
+  const value = toolSample()
+  await openRuns(value)
+  expect(document.querySelectorAll('[data-run-id]')).toHaveLength(5)
+  expect(document.querySelector('[data-run-id="preparation-run-6"]')).toBeNull()
+  const review = node('.performance-tool-review')
+  expect(review.textContent).toContain('Review tools')
+  expect(review.textContent).toContain('Title matches 1 · RSS growth 1 · Detached 3')
+  expect(review.textContent).not.toContain('project-index')
+  expect(node('[data-run-total-values]').textContent).toContain('3.0 GiB')
+  await click('.performance-tool-review summary')
+  expect(review.textContent).toContain('local / preparation-run-6')
+  expect(review.textContent).toContain('Matching launch titles under PID 3106')
+  expect(review.textContent).toContain('RSS +16 MiB over 4 samples')
+  expect(review.textContent).toContain('cannot confirm who uses a tool')
+  expect(review.textContent).toContain('excluded from Run totals')
+  expect(review.textContent).toContain('file-monitor · local / former-run')
+  expect(review.textContent).toContain('PID 7865 · 256 MiB RSS')
+  expect(review.textContent).toContain('Detached processes omitted · 2')
+  expect(document.querySelectorAll('[data-run-id]')).toHaveLength(5)
+  await click('.performance-tool-review summary')
+  await click('.performance-show-all')
+  await click('[data-run-id="preparation-run-6"] summary')
+  const row = node('[data-run-id="preparation-run-6"]')
+  expect(row.textContent).toContain('2 instances · 2 processes · Oldest 1h02m03s')
+  expect(row.textContent).toContain('Included in descendants')
+  expect(row.textContent).not.toContain('file-monitor')
+  expect(row.querySelector('.performance-tool-item')?.textContent).toContain('project-index0.0%120 MiB')
+  await click('[data-run-id="preparation-run-6"] summary')
+  expect(row.textContent).not.toContain('project-index')
+})
+
+it('keeps independent signals and the detached identity when its original Run is gone', async () => {
+  const value = toolSample(), observation = value.observation!
+  const group = observation.process.data![5]!.tools!.groups[0]!
+  group.growth = null
+  parseMetricsObservation(observation)
+  await openRuns(value)
+  const summary = () => node('.performance-tool-review summary span').textContent
+  expect(summary()).toBe('Title matches 1 · Detached 3')
+  const growing = toolSample()
+  growing.observation!.process.data![5]!.tools!.groups[0]!.repeatParentPid = null
+  parseMetricsObservation(growing.observation)
+  await render(growing)
+  expect(summary()).toBe('RSS growth 1 · Detached 3')
+  const detached = toolSample(), source = detached.observation!
+  source.process.data = []
+  source.runTotals = { ...source.runTotals!, coverage: { trackedRuns: 0, observedRoots: 0, missingRoots: 0 }, processCount: 0, cpuPercent: 0, rssKib: 0 }
+  parseMetricsObservation(source)
+  await render(detached)
+  expect(summary()).toBe('Detached 3')
+  await click('.performance-tool-review summary')
+  expect(node('.performance-tool-review').textContent).toContain('file-monitor · local / former-run')
+  expect(node('[data-run-total-values]').textContent).toContain('0 KiB')
+  const missing = structuredClone(detached)
+  missing.observation!.process = { state: 'unavailable', observedAt: null, lastSuccessAt: null, data: null, reason: 'No process sample' }
+  missing.observation!.runTotals = null
+  parseMetricsObservation(missing.observation)
+  await render(missing)
+  expect(document.querySelector('.performance-tool-review')).toBeNull()
+  expect(node('[data-performance-section="resources"]').textContent).toContain('No process sample')
+})
+
+it('keeps previous tool facts clearly historical during interruptions and suppresses unsupported signals', async () => {
+  const value = toolSample()
+  await openRuns(value)
+  await click('.performance-tool-review summary')
+  for (const state of [{ paused: true }, { pending: true }, { error: 'Observation ended' }]) {
+    await dom.render(<PerformanceOverview {...state} snapshot={value} close={() => {}} onConfigure={() => {}} onViewScript={() => {}} />)
+    expect(node('.performance-tool-review summary').textContent).toContain('Past tool readings')
+    expect(node('.performance-tool-review').textContent).toContain('project-index')
+  }
+  const old = structuredClone(value)
+  old.observation!.process.state = 'stale'
+  old.observation!.process.reason = 'Process scan failed'
+  parseMetricsObservation(old.observation)
+  await render(old)
+  expect(node('.performance-tool-review summary').textContent).toContain('Past tool readings')
+  expect(node('[data-performance-section="resources"]').textContent).toContain('Process scan failed')
+  await render({ ...value, state: 'paused' })
+  expect(node('.performance-tool-review summary').textContent).toContain('Past tool readings')
+  const next = structuredClone(value)
+  const runs = next.observation!.process.data!
+  runs[0]!.processCount = 5
+  runs[0]!.descendantProcessCount = 4
+  next.observation!.runTotals!.processCount! += 2
+  runs[0]!.tools = { groups: [{ ...runs[5]!.tools!.groups[0]!, oldestAgeSeconds: null, growth: null, repeatParentPid: null }], omittedGroups: 2 }
+  delete runs[5]!.tools
+  delete next.observation!.runTotals!.detachedTools
+  parseMetricsObservation(next.observation)
+  await render(next)
+  expect(document.querySelector('.performance-tool-review')).toBeNull()
+  expect(node('[data-performance-section="resources"]').textContent).toContain('2 tool groups omitted across Runs')
+  await click('[data-run-id="preparation-run-1"] summary')
+  expect(node('[data-run-id="preparation-run-1"]').textContent).toContain('2 instances · 2 processes · Oldest unknown')
+  expect(node('[data-run-id="preparation-run-1"]').textContent).toContain('2 more groups omitted. Other signals may be missing.')
+  await click('[data-run-id="preparation-run-2"] summary')
+  expect(node('[data-run-id="preparation-run-2"]').textContent).toContain('Tool breakdown unavailable')
+  await render(value)
+  expect(node('.performance-tool-review summary').textContent).toContain('Review tools')
+})
+
+it('does no hidden tool scan and reads details for five groups until the user requests more', async () => {
+  const value = toolSample(), observation = value.observation!, template = observation.process.data![5]!
+  const group = template.tools!.groups[0]!
+  let signalReads = 0, detailReads = 0
+  const sample = (size: number) => {
+    const next = structuredClone(value), metrics = next.observation!
+    metrics.process.data = Array.from({ length: size }, (_, i) => ({ ...template, runId: 'worker-' + i, rootPid: 4000 + i,
+      tools: { omittedGroups: 0, groups: [{ ...group, repeatParentPid: 4000 + i }] } }))
+    metrics.runTotals = { coverage: { trackedRuns: size, observedRoots: size, missingRoots: 0 }, cpuPercent: 0,
+      rssKib: size * template.rssKib!, processCount: size * template.processCount! }
+    parseMetricsObservation(metrics)
+    for (const run of metrics.process.data) {
+      const groups = run.tools!.groups
+      groups[0] = new Proxy(groups[0]!, { get(target, key) {
+        if (key === 'repeatParentPid') signalReads++
+        if (key === 'rssKib') detailReads++
+        return Reflect.get(target, key)
+      } })
+    }
+    signalReads = detailReads = 0
+    return next
+  }
+  await render(sample(128))
+  await click(tab('resources'))
+  expect(signalReads).toBe(0)
+  await click('[data-settings-target="runs"]')
+  expect(signalReads).toBeGreaterThanOrEqual(128)
+  expect(detailReads).toBe(0)
+  await click('.performance-tool-review summary')
+  expect(node('.performance-tool-review summary').textContent).toContain('Title matches 128')
+  expect(document.querySelectorAll('.performance-tool-item')).toHaveLength(5)
+  expect(detailReads).toBe(5)
+  await render(sample(256))
+  expect(node('.performance-tool-review summary').textContent).toContain('RSS growth 256')
+  expect(detailReads).toBe(5)
+  await click('.performance-tool-review button')
+  expect(document.querySelectorAll('.performance-tool-item')).toHaveLength(256)
+  await click('.performance-tool-review button')
+  expect(document.querySelectorAll('.performance-tool-item')).toHaveLength(5)
+  signalReads = detailReads = 0
+  await click(tab('overview'))
+  expect([signalReads, detailReads]).toEqual([0, 0])
+  await render(sample(512))
+  expect([signalReads, detailReads]).toEqual([0, 0])
+  await click(tab('resources'))
+  expect(node('.performance-tool-review summary').textContent).toContain('RSS growth 512')
+  expect(document.querySelectorAll('.performance-tool-item')).toHaveLength(5)
 })
