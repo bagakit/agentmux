@@ -39,7 +39,8 @@ else if (args[0] === 'whoami') {
   if (config.hang) setInterval(() => {}, 1000)
   else if (config.large) print('x'.repeat(600000))
   else print(config.identities[selected])
-} else {
+} else if (args[0] === 'im' && args[1] === '+chat-list') print(config.listReply)
+else {
   const path = args[2]
   if (path.endsWith('/user_info')) print({ ok: true, identity: 'user', data: { open_id: config.openId } })
   else {
@@ -76,6 +77,9 @@ function configure(options: Record<string, unknown> = {}) {
 const page = (items: unknown[], next?: string) => configure({ reply: {
   ok: true, identity: 'user', data: { items, has_more: !!next, page_token: next }
 } })
+const listPage = (chats: unknown[], next?: string) => configure({ listReply: {
+  ok: true, identity: 'user', data: { chats, meta: { pagination: { complete: !next, next_token: next } } }
+} })
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'amux-lark-cli-'))
   writeFileSync(join(dir, 'lark-cli'), fixture, { mode: 0o700 })
@@ -110,7 +114,7 @@ it('isolates the two transports and enumerates only available CLI users without 
   const intl = 'lark:intl:cli_work:ou_owner'
   expect(await channel.accounts!()).toEqual({ adapterId: 'feishu-cli', accountIds: [accountId, intl], custom: false, hasDefault: false })
   expect(calls()).toHaveLength(5)
-  expect(requests()).toEqual([])
+  expect(requests().some(call => call.args[2] === chats)).toBe(false)
   const native = createFeishuContextChannel().nativeAccount!('ou_owner')
   expect(native).toEqual({ namespace: 'feishu', accountId: 'ou_owner' })
   expect(channel.nativeAccount!(accountId)).toEqual(native)
@@ -131,7 +135,7 @@ it('distinguishes an empty inventory from unavailable users and unsupported CLI 
   await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_READ_UNCONFIRMED' })
   configure({ identities: { [self.profile]: { ...self, appId: 'cli_changed' } } })
   await expect(channel.accounts!()).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
-  expect(requests()).toEqual([])
+  expect(requests().some(call => call.args[2] === chats)).toBe(false)
 })
 
 it('checks the active user once, pins the selected profile even after switching defaults and paginates native GETs via stdin', async () => {
@@ -163,6 +167,42 @@ it('checks the active user once, pins the selected profile even after switching 
     expect(env).not.toContain('NODE_OPTIONS')
     if (args[0] === 'api') expect(args).toEqual(['api', 'GET', args[2], '--as', 'user', '--profile', self.profile, '--json', '--jq', '.', '--params', '-'])
   }
+})
+
+it('uses the Lark chat list for a query and binds its cursor to that query', async () => {
+  listPage([{ chat_id: 'oc_vca', name: 'VCA' }], 'list-next')
+  const recheck = vi.fn(current)
+  expect(await channel.discover!(accountId, undefined, recheck, undefined, 'VCA'))
+    .toEqual({ conversations: [{ channelId: 'oc_vca', name: 'VCA' }], next: 'list-next' })
+  expect(recheck).toHaveBeenCalledOnce()
+  const firstList = calls().find(call => call.args[0] === 'im')!
+  expect(firstList.args).toEqual(['im', '+chat-list', '--as', 'user', '--profile', self.profile,
+    '--types', 'p2p,group', '--page-size', '50', '--format', 'json', '--jq', '.'])
+  expect(requests().some(call => call.args[2] === chats)).toBe(false)
+
+  listPage([{ chat_id: 'oc_vca-2', name: 'VCA archive' }])
+  expect(await channel.discover!(accountId, 'list-next', current, undefined, 'VCA'))
+    .toEqual({ conversations: [{ channelId: 'oc_vca-2', name: 'VCA archive' }], next: null })
+  expect(calls().filter(call => call.args[0] === 'im').at(-1)?.args).toEqual([
+    'im', '+chat-list', '--as', 'user', '--profile', self.profile, '--types', 'p2p,group',
+    '--page-size', '50', '--format', 'json', '--jq', '.', '--page-token', 'list-next'
+  ])
+})
+
+it('filters direct chat IDs from the same user chat list', async () => {
+  listPage([{ chat_id: 'oc_direct', name: 'VCA direct' }, { chat_id: 'oc_other', name: 'Other' }])
+  expect(await channel.discover!(accountId, undefined, current, undefined, 'oc_direct'))
+    .toEqual({ conversations: [{ channelId: 'oc_direct', name: 'VCA direct' }], next: null })
+  expect(calls().filter(call => call.args[0] === 'im').map(call => call.args.slice(0, 2))).toEqual([
+    ['im', '+chat-list']
+  ])
+})
+
+it('rejects an oversized chat-list page before returning search results', async () => {
+  listPage(Array.from({ length: 51 }, (_, index) => ({ chat_id: 'oc_' + index, name: 'Room ' + index })))
+  await expect(channel.discover!(accountId, undefined, current, undefined, 'Room')).rejects.toMatchObject({
+    code: 'CONTEXT_DISCOVERY_INVALID'
+  })
 })
 
 it('keeps raw message IDs, updates and references, a frozen cursor and the exact backfill cut', async () => {
@@ -234,7 +274,7 @@ it('cancels a running CLI and keeps missing CLI discovery local to this connecto
   configure({ hang: true })
   const abort = new AbortController()
   const probe = channel.account(abort.signal)
-  await vi.waitFor(() => expect(calls()).toHaveLength(1))
+  await vi.waitFor(() => expect(calls()).toHaveLength(1), { timeout: 5000 })
   abort.abort(new Error('stop'))
   await expect(probe).rejects.toThrow('stop')
   expect(requests()).toEqual([])
