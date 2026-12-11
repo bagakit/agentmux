@@ -88,20 +88,18 @@ decision, correction or reusable result, check the related original and keep the
 source, date and evidence links. Skip duplicate entries. Within write permission,
 record a confirmed preference for its actual author even when no method changed.
 Do not attribute another participant’s words to the creator.
-Keep a temporary override in this discussion. A correction limited to one project
-changes only that case. Check the current original before changing a wider default.
-For an explicit memory request, save the scoped decision when authorized
-or say what remains unsaved. Do not treat a reply or a completed turn as a save.
+Ask what a different Agent should do on the next ordinary case. A changed default
+or a withdrawal creates a write-back task even without “remember this”. A one-off
+exception, quotation or proposal does not. Keep the decision within its scope.
 
 For authorized changes read [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") once unless the task
 already specifies a knowledge playbook. Follow that stage and its narrower authority.
-For lasting Markdown changes and withdrawals, use amux knowledge memory --help.
-Register before drafting. Inspect the scope even when the answer is correct. Report
-a missing edit and keep withdrawn scopes inactive. For individual edits use amux knowledge correct --help. Keep document revisions
-separate from business identifiers. Check the previous failure and an adjacent exception.
-Read the exact file, save with that revision/CAS and read back before reporting a
-change. Retain the draft on conflict. After an unknown write check the same file
-and any available receipt before deciding what to do. Current bytes alone cannot prove a lost receipt.
+Use amux knowledge memory --help for lasting Markdown changes. Register first.
+When repairing the same missing draft, finish the existing ticket. Inspect before
+claiming a save. Use amux knowledge correct --help for individual edits.
+Keep document revisions separate from business identifiers. Preserve the nearest
+exception. On conflict or uncertain outcome retain the draft and check the original
+and any receipt before retrying.
 
 On reuse, follow the index and read the current linked original before applying it.
 Use actual results and counterexamples to narrow, correct or withdraw that same method.

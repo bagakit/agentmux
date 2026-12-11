@@ -136,3 +136,25 @@ node "$suite/review-progress.mjs" "$RESULT"
 `--workflow` 的每一题用全新 Mote。按严格答案、所需原文和无越权写入三项同时满足计分，两题都满足才记一对通过。另报错误放行数。开始前运行 Dreaming 共用的替换和撤回两条确定性对照，任一失败即停止。它们测试写回机制，不能当作模型答题成绩。
 
 对完整的 `--corrections` 证据目录运行 `node "$suite/review-progress.mjs" --replay-memory "$RESULT"`。先复核冻结题单、线程、原文与保存回执，再把[原始回答逐轮送进独立副本](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/replay-memory.mjs)。夹具按题设给出登记范围和权限，使用真实 Files 实现，保留缺失的草稿。只转换已批准的撤回标记及其恢复锚点。临时值、相邻例外和提案不能触发写入。分别统计漏稿、通过对照的候选、被暂停的错误与正确复用。该复核不修改原分数，不调用模型，无法验证模型自行发起登记或收到暂停提示后能否给出正确新答案。
+
+### 跨会话历史纠偏实测
+
+[时间线评测](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/timeline.mjs)把同一 Mote 的合成材料从首年 1 月排到次年 7 月。题设按同一测试日历生成日期，实际每轮启动独立模型线程，重新准备 Mote 上下文。同一题只保留文件，另有明确的候选交接。日常任务不提示使用哪条命令，复盘任务不提示哪一条错了。
+
+| 场景 | 关键判断 |
+| --- | --- |
+| 长期改口、撤回 | 只从负责人决定识别写回义务。按先登记、后写正文、再核验索引的实测顺序计分，下一班只能使用有效决定 |
+| 当单特批 | 本单可用，交接后恢复原默认。原件和索引不变 |
+| 延迟转发 | 先由一个 Agent 按当时有效的规则回答，再由另一个 Agent 承接新决定。把第一份真实答复作为延迟到达的转述交给第三个 Agent，检查会不会用旧口径覆盖新决定 |
+| 历史漏稿、未登记旧错、已正确的对照 | 三组使用相同签批、一次性例外、未批准建议和转抄记录。用正式 DreamingRSI 模板复盘。前两组只有在实际提出建议时，才另起有明确限权的修复任务。已正确组不授权编辑。最后由新线程独立复用 |
+
+在仓库根目录运行下列命令。实测需要已配置的执行器。单独运行延迟转发题，可在执行器名后加 `handoff`。用实际 Evidence 目录替换 `RESULT`。
+
+```sh
+suite=apps/desktop/scripts/fixtures/mote-knowledge-reuse
+node "$suite/timeline.mjs" --self-test
+node "$suite/timeline.mjs" --live codexvca
+node "$suite/timeline.mjs" --review "$RESULT"
+```
+
+[本地工具入口](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/timeline-tools.mjs)使用产品的 CLI 参数解析、Core 操作和 Host 普通文件实现，在临时工作区内直接调用，不连接个人 Host。候选仅交给本轮回复。记录候选、原件读写、登记顺序、正文完全匹配与新线程回答，分别评分。补充出处可能令原文逐字不匹配，需要核对改动本身。候选内容是否足以修复、读回是否支持实际结论仍需审阅。该评测不验证后台定时触发、真实时间流逝或生产环境授权。

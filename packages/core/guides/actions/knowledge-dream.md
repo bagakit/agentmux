@@ -9,13 +9,21 @@ Compare only authorized episodes. Preserve the current method. If warranted, ver
 
 [Method](../../protocols/knowledge-consolidation.amux.prompt.md#method "amux:include")
 
-For an authorized managed scope use amux knowledge dream --input - as documented
-in amux knowledge dream --help. It runs the isolated AMUX Mem Bench comparison.
-Pending may mean work is underway. Only a reported omission starts a trial.
-Confirm the original task ended without the change. Require recurring or independently verified evidence.
-Keep the scope, ticket, control outcomes and limits with a candidate. Skip adoption,
-do not modify live memory and never treat a synthetic win as a user outcome.
-If the controls fail or evidence is unavailable, withhold this candidate and report why.
+Start with a decision that affected a later task. Follow its approved changes in
+effective order across the authorized episodes. Compare that result with the
+actual saved rule. A repeated handover can repeat one error. Ignore expired
+exceptions and unapproved suggestions. If the original is already correct,
+leave it alone.
+
+For a managed scope run amux knowledge dream --input - (see --help). Pending may
+still be in progress. Only an explicit omission starts the isolated AMUX Mem Bench
+trial. Require a candidate verdict and independent evidence for that repair.
+For an older unregistered rule compare the original approval and saved text
+directly. Never invent a ticket or infer a failure from missing registration.
+
+Give the next reviewer the exact scope, conflicting source and saved version,
+smallest proposed correction, adjacent exception and a reuse check. Include the
+ticket and trial result when present. This review leaves live notes unchanged.
 
 Trace the failure to missing evidence, a missed save, an incorrect overwrite, a stale link, a missed read
 or a wrong decision. Leave the cause open without evidence. Which decision would
