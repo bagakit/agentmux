@@ -100,9 +100,12 @@ export function parseFolderDirectoryInspection(value: unknown, input: FolderDire
   return value as FolderDirectoryInspection
 }
 /** A Topic or another Project may use the same Files without registering the Workspace again. */
-export function isFolderWorkspaceZone(space: AgentMuxSpaceFact, zone: AgentMuxZoneFact): boolean {
-  return space.hostId === zone.hostId && (zone.kind === 'directory' || zone.kind === 'worktree') &&
-    !zone.projectTopic && zone.zoneId === workspaceZoneId(space.spaceId, zone.workspaceId)
+export function isFolderWorkspaceZone(space: AgentMuxSpaceFact, zone: AgentMuxZoneFact,
+  original?: { spaceId: string; zoneId: string }): boolean {
+  if (space.hostId !== zone.hostId || zone.kind !== 'directory' && zone.kind !== 'worktree' || zone.projectTopic) return false
+  // A confirmed admission may retain an older address. Only its exact Space and Zone qualify.
+  return original ? original.spaceId === space.spaceId && original.zoneId === zone.zoneId
+    : zone.zoneId === workspaceZoneId(space.spaceId, zone.workspaceId)
 }
 
 /** Same identity and resource facts as Desktop bootstrap, without client layout or configuration writes. */

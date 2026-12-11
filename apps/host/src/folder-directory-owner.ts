@@ -33,12 +33,13 @@ export async function withDirectory<T>(path: string, context: Context, use: (wit
 
 /** Directory IO remains at the original Files owner; these observations grant no execution or sharing rights. */
 export function createHostFolderDirectoryOwner(resources: HostWorkspaceResources, spatial: AgentMuxSpatialStateStore) {
-  function projectRoot(path: string, workspaces: Awaited<ReturnType<HostWorkspaceResources['read']>>['workspaces'], graph: AgentMuxSpatialGraph | undefined) {
+  function projectRoot(path: string, workspaces: Awaited<ReturnType<HostWorkspaceResources['read']>>['workspaces'], graph: AgentMuxSpatialGraph | undefined,
+    byWorkspace = new Map(graph && folderDirectoryFacts(graph).folders.map(f => [f.resource.id, f]))) {
     const roots = new Set(workspaces.filter(r => !r.closeout && r.hostId === 'local' && r.path === path).map(r => r.repoPath ?? r.path))
     const zones = new Map(graph?.zones.map(z => [z.zoneId,z])), spaces = new Map(graph?.spaces.map(s => [s.spaceId,s]))
     if (graph) for (const binding of graph.bindings) {
       const zone = zones.get(binding.zoneId), space = spaces.get(binding.spaceId)
-      if (zone?.hostId === 'local' && zone.directoryPath === path && space?.kind === 'folder' && isFolderWorkspaceZone(space, zone)) roots.add(space.directoryPath)
+      if (zone?.hostId === 'local' && zone.directoryPath === path && space?.kind === 'folder' && isFolderWorkspaceZone(space, zone, byWorkspace.get(zone.workspaceId))) roots.add(space.directoryPath)
     }
     if (roots.size > 1) throw new AgentMuxError('This directory has several original Project roots. Choose its exact configured Workspace.', 'SPACE_REGISTRATION_AMBIGUOUS')
     return roots.size ? [...roots][0]! : path
@@ -48,17 +49,18 @@ export function createHostFolderDirectoryOwner(resources: HostWorkspaceResources
       try {
         return await withDirectory(input.path,context,async (witness,current) => {
           const catalogue = await resources.read(), state = await spatial.read(), graph = state?.graph
-          const resource: FolderDirectoryResource = { hostId: 'local', workspacePath: input.path, projectRootPath: projectRoot(input.path,catalogue.workspaces,graph), witness }
-          if (input.expectedResource && !same(resource,input.expectedResource)) changed()
           const owned = graph ? folderDirectoryFacts(graph) : { folders: [], issues: [] }
+          const byWorkspace = new Map(owned.folders.map(f => [f.resource.id,f]))
+          const resource: FolderDirectoryResource = { hostId: 'local', workspacePath: input.path, projectRootPath: projectRoot(input.path,catalogue.workspaces,graph,byWorkspace), witness }
+          if (input.expectedResource && !same(resource,input.expectedResource)) changed()
           const registrations: FolderDirectoryInspection['registrations'] = []
-          const spaces = new Map(graph?.spaces.map(s => [s.spaceId,s])), zones = new Map(graph?.zones.map(z => [z.zoneId,z])), byWorkspace = new Map(owned.folders.map(f => [f.resource.id,f]))
+          const spaces = new Map(graph?.spaces.map(s => [s.spaceId,s])), zones = new Map(graph?.zones.map(z => [z.zoneId,z]))
           if (graph && state) for (const binding of graph.bindings) {
             const space = spaces.get(binding.spaceId), zone = zones.get(binding.zoneId)
             if (space?.kind !== 'folder' || space.hostId !== resource.hostId || space.directoryPath !== resource.projectRootPath ||
-              zone?.hostId !== resource.hostId || zone.directoryPath !== resource.workspacePath || !isFolderWorkspaceZone(space, zone)) continue
+              zone?.hostId !== resource.hostId || zone.directoryPath !== resource.workspacePath) continue
             const fact = byWorkspace.get(zone.workspaceId)
-            if (fact && (fact.runtimeId !== source.runtimeId || !same(fact.directory,resource))) continue
+            if (!isFolderWorkspaceZone(space, zone, fact) || fact && (fact.runtimeId !== source.runtimeId || !same(fact.directory,resource))) continue
             registrations.push({ reference: { runtimeId: source.runtimeId, spaceId: space.spaceId }, source, zoneId: zone.zoneId, workspaceId: zone.workspaceId,
               revision: state.revision, resource: folderResourceIdentity({ id: zone.workspaceId, name: space.name, hostId: resource.hostId, path: resource.workspacePath, repoPath: resource.projectRootPath }),
               ...(fact ? { directory: fact.directory } : {}) })

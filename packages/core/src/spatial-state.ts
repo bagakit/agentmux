@@ -581,10 +581,11 @@ export class AgentMuxSpatialStateStore {
       const registered = configuredResources.filter(r => matches(r) && (input.workspaceId === undefined || input.workspaceId === r.id));
       const spacesById = new Map(graph.spaces.map(space => [space.spaceId,space])), zonesById = new Map(graph.zones.map(zone => [zone.zoneId,zone]));
       const directorySpaceId = directoryIdentity(expected.hostId, expected.projectRootPath);
+      const admitted = new Map(folderDirectoryFacts(graph).folders.map(f => [f.resource.id, f]));
       const originals = graph.bindings.flatMap(binding => {
         const space = spacesById.get(binding.spaceId), zone = zonesById.get(binding.zoneId);
         if (!space || !zone || space.hostId !== expected.hostId || space.directoryPath !== expected.projectRootPath ||
-            !isFolderWorkspaceZone(space, zone) || zone.directoryPath !== expected.workspacePath ||
+            !isFolderWorkspaceZone(space, zone, admitted.get(zone.workspaceId)) || zone.directoryPath !== expected.workspacePath ||
             (input.workspaceId !== undefined && zone.workspaceId !== input.workspaceId)) return [];
         // A saved workspace binding can outlive Folder discovery. Only the canonical
         // directory pair qualifies, never a topic, a Home or a display-only link.
@@ -613,7 +614,7 @@ export class AgentMuxSpatialStateStore {
         delete existingSpace.issue;
       }
       if (existingSpace && (existingSpace.kind !== 'folder' || existingSpace.hostId !== expected.hostId || existingSpace.directoryPath !== expected.projectRootPath) ||
-          existingZone && (!isFolderWorkspaceZone(space, existingZone) || existingZone.workspaceId !== id || existingZone.directoryPath !== expected.workspacePath)) throw new AgentMuxError('The original Folder identity names another resource. Existing work is retained.', 'SPACE_RESOURCE_CHANGED');
+          existingZone && (!isFolderWorkspaceZone(space, existingZone, admitted.get(id)) || existingZone.workspaceId !== id || existingZone.directoryPath !== expected.workspacePath)) throw new AgentMuxError('The original Folder identity names another resource. Existing work is retained.', 'SPACE_RESOURCE_CHANGED');
       const bound = graph.bindings.some(b => b.spaceId === space.spaceId && b.zoneId === zone.zoneId);
       let changed = !!restored || !existingSpace || !existingZone || !bound;
       if (!existingSpace) graph.spaces.push(space);
