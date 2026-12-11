@@ -8,7 +8,7 @@ import { awaitUntilCancelled } from './await-until-cancelled.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { isDeepStrictEqual } from 'node:util'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
-import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, heldGoalInput, hasHeldLoopInput, agentPromptCondition, decideFutureProgress, matchesAutomationTarget, mintObjectId, isOriginalProgressCreation, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
+import { AGENTMUX_AGENT_MESSAGING_ENTRY, AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, heldGoalInput, hasHeldLoopInput, agentPromptCondition, decideFutureProgress, matchesAutomationTarget, mintObjectId, isOriginalProgressCreation, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
 import type { createAutomationAgentOwner } from './automation-owner.js'
 import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { pinSchedulePromptTarget, schedulePromptSelection, type SchedulePromptTarget, nextCalendarOccurrence, latestScheduleOccurrence, nextScheduleOccurrence, nextIntervalOccurrence, scheduleIntervalChange, editedScheduleOccurrence, isRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
@@ -2321,15 +2321,28 @@ export class ContinuousProgressLoopManager {
             let prompt = claim.loop.taskSource?.kind === 'goal'
               ? goalLoopPrompt(claim.loop.taskSource, goalContinuation ?? claim.loop.prompt, claim.loop.goalInstruction)
               : scheduleDefinitionPrompt(claim.loop)
-            if (goalContinuation && this.goals?.workflowGuidance) {
-              const guidance = await this.goals.workflowGuidance(claim.loop.loopId).catch(() =>
-                getAmuxProtocolTemplate('goal-task', 'workflow-budget-unknown'))
-              if (!isCurrent()) break delivery
-              if (guidance) prompt += '\n\n' + guidance
-            }
             let agentMuxNote: string | undefined
-            if (!futureIntent) agentMuxNote = formatAmuxTriggerNote('automation', renderAmuxProtocol('schedule-input', 'automation', { automation: claim.loop.loopId }) + (claim.loop.checkIn ? '\n\n' + AGENT_SCHEDULE_CHECK_IN_GUIDANCE : '') + (claim.loop.taskSource?.kind === 'goal' ? '\n\n' + goalRoleGuidance({ role: 'manager', goalId: claim.loop.taskSource.goalId, agentSessionId: claim.loop.agentSessionId, runId: observation.session.run.runId, source: { kind: 'goal-native-continuation', operationId: claim.tickId } }) : ''))
-            else {
+            if (!futureIntent) {
+              const { loop, tickId } = claim
+              const notes = [
+                renderAmuxProtocol('schedule-input', 'automation', { automation: loop.loopId }),
+                AGENTMUX_AGENT_MESSAGING_ENTRY
+              ]
+              if (loop.checkIn) notes.push(AGENT_SCHEDULE_CHECK_IN_GUIDANCE)
+              if (loop.taskSource?.kind === 'goal') {
+                notes.push(goalRoleGuidance({
+                  role: 'manager', goalId: loop.taskSource.goalId, agentSessionId: loop.agentSessionId,
+                  runId: observation.session.run.runId, source: { kind: 'goal-native-continuation', operationId: tickId }
+                }))
+                if (goalContinuation && this.goals?.workflowGuidance) {
+                  const guidance = await this.goals.workflowGuidance(loop.loopId).catch(() =>
+                    getAmuxProtocolTemplate('goal-task', 'workflow-budget-unknown'))
+                  if (!isCurrent()) break delivery
+                  if (guidance) notes.push(guidance)
+                }
+              }
+              agentMuxNote = formatAmuxTriggerNote('automation', notes.join('\n\n'))
+            } else {
               const original = observation.session.futurePromptIntents?.[futureIntent.intentId]
               if (!original || original.operationId !== (due.currentDefinition?.operationId ?? due.creationOperationId) || original.message?.userContent !== prompt) {
                 throw new AgentMuxError('The original future-message operation or content is unconfirmed. Inspect the saved arrangement before retrying; manual input remains available.', 'AGENT_FUTURE_INTENT_CHANGED')
