@@ -1,7 +1,7 @@
 import type { AgentMuxSpaceCatalog, AgentSessionHistoryDescriptor } from '@agentmux/core'
 import type { SessionSnapshot, WorkspaceRecord, ScratchTopicSnapshot } from '../../../shared/contracts'
 import { SCRATCH_WORKSPACE_ID, scratchTopicIdFromWorkspacePath, scratchTopicPhysicalPath, workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
-import { originalTopicAddress, topicSpatialAddress, type SpaceZoneBinding } from '../../../shared/space-addresses'
+import { originalTopicAddress, type SpaceZoneBinding } from '../../../shared/space-addresses'
 import { workspaceProjectId } from './workspace-projects'
 import type { NavigationState } from './desktop-focus-navigation'
 import { workbenchNavigationCatalog } from './workbench-navigation-catalog'
@@ -166,10 +166,11 @@ function objectScope(state: WorkspaceAgentScopeState, workspace: WorkspaceRecord
   const resource = state.config?.workspaces.find(value => value.id === SCRATCH_WORKSPACE_ID)
   if (!resource) return null
   const space = catalog.spaces.find(space => space.spaceId === choice.spaceId)
-  const topicId = choice.topicId ?? (space?.kind === 'mote' ? space.topicId : undefined) ??
-    (space?.kind !== 'folder' && choice.zoneId ? state.spaceZoneBindings[choice.zoneId]?.topicId : undefined)
+  const selectedZone = choice.zoneId ? state.spaceZoneBindings[choice.zoneId] : undefined
+  const topicId = choice.topicId ?? (selectedZone?.workspaceId === resource.id ? selectedZone.topicId : undefined)
+    ?? (space?.kind === 'mote' ? space.topicId : undefined)
   const topics = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)
-  if (!topicId) return collectionAgentScope(state, resource, topics, choice.spaceId, held)
+  if (!topicId) return choice.zoneId ? null : collectionAgentScope(state, resource, topics, choice.spaceId, held)
   const topic = topics?.find(value => value.id === topicId)
   const originals = Object.entries(state.spaceZoneBindings).filter(([, value]) => value.topicId === topicId && value.workspaceId === resource.id)
   const record = originals.length === 1 ? originals[0] : undefined
@@ -178,8 +179,9 @@ function objectScope(state: WorkspaceAgentScopeState, workspace: WorkspaceRecord
   const kind = origin?.contentKind ?? scratchTopicKind(topicId, topics)
   const paths = topicPaths(resource, topicId, topic, origin, topics)
   const hasZone = address && catalog.zones.some(zone => zone.zoneId === address.zoneId)
-  const display = topic ? topicSpatialAddress(state.config, topic, state.spaceZoneBindings, state.topicCategories) : address
-  const selectionMatches = kind === 'mote' ? choice.spaceId === address?.spaceId && (!choice.zoneId || catalog.bindings.some(binding => binding.spaceId === choice.spaceId && binding.zoneId === choice.zoneId)) : choice.zoneId === address?.zoneId && choice.spaceId === display?.spaceId
+  const member = catalog.bindings.some(binding => binding.spaceId === choice.spaceId && binding.zoneId === choice.zoneId)
+  const selectionMatches = kind === 'mote' ? choice.spaceId === address?.spaceId && (!choice.zoneId || member)
+    : choice.zoneId === address?.zoneId && (member || choice.spaceId === null && !catalog.bindings.some(binding => binding.zoneId === choice.zoneId))
   const issue = topic?.readError ?? (!address || !hasZone || !selectionMatches || kind === 'unknown'
     ? 'The selected object membership is unconfirmed. Its exact reference and existing Agents are kept; refresh the original directory or spatial facts.'
     : !topic ? 'Original directory discovery is unavailable. Confirmed spatial membership remains available; retry the same directory.' : null)

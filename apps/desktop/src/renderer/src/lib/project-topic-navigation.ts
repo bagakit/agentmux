@@ -47,10 +47,7 @@ function projectNavigation(state: NavigationState, sources: Sources, snapshots: 
     const address = originalTopicAddress(scratch, topic, bindings)
     if (address) metadata.set(address.zoneId, { topicId: topic.id, title: topic.title })
   }
-  // Navigation can suggest a default category for a legacy home. Only explicit
-  // links confirm which projects may present it as one of their Topics.
-  const catalog = projectCatalog({ ...sources, resources, bindings: sources.bindings.filter(({ zoneId, spaceId }) =>
-    bindings[zoneId]?.contentKind !== 'topic' || bindings[zoneId]?.relations?.[spaceId] === true) }, metadata)
+  const catalog = projectCatalog({ ...sources, resources }, metadata)
   const byZone = new Map<string, ProjectTopicFact>()
   const bySpace = new Map<string, ProjectTopicFact[]>()
   const directories: ProjectTopicFact[] = []
@@ -110,7 +107,7 @@ export async function focusProjectZone(spaceId: string, zoneId: string): Promise
 }
 
 export function directoryTopicLabel(catalog: ReturnType<typeof desktopProjectCatalog>, topic: ProjectTopicFact) {
-  const id = topic.ownerSpaceId ?? (topic.spaceIds.length === 1 ? topic.spaceIds[0] : null)
+  const id = topic.ownerSpaceId
   return id ? catalog.projectsById.get(id)?.name ?? 'Project unavailable' : 'Project unconfirmed'
 }
 

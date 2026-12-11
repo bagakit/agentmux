@@ -3,7 +3,7 @@ import type { AgentMuxSpaceAddress, AgentMuxSpaceCatalog, AgentMuxSpaceDestinati
 import type { ScratchTopicSnapshot } from '../../../shared/contracts'
 import { fileWorkbenchIdentity } from './file-workbench-state'
 import type { FileOpenPlacement, FileOpenResult, FileWorkbenchState } from './file-workbench-state'
-import { spatialCatalog, zoneContext, type SpatialWorkbench, type SpatialControlOptions } from './space-agent-control'
+import { isDirectoryZone, spatialCatalog, zoneContext, type SpatialWorkbench, type SpatialControlOptions } from './space-agent-control'
 import { zoneFileResource } from '@agentmux/host/file-resource-model'
 import { awaitDesktopPresentation, captureDesktopInput, desktopInputPreserved } from './desktop-presentation'
 import { workspaceFilePreviewFormat } from '@agentmux/editor-extensions/catalog'
@@ -78,7 +78,7 @@ export async function executeWorkfaceFileOpen(ports: WorkfaceFileOpenPorts,
       message: error instanceof Error ? error.message : String(error),
       recovery: 'Inspect the original Zone and File placement; an unknown request result must not be replayed automatically.' }
   let topics: readonly ScratchTopicSnapshot[] = []
-  try { topics = await ports.topics() } catch (error) { report.issues.push(issue('discovery', 'SPACE_DISCOVERY_UNCONFIRMED', error)) }
+  if (!isDirectoryZone(ports.get(), request.zoneId)) try { topics = await ports.topics() } catch (error) { report.issues.push(issue('discovery', 'SPACE_DISCOVERY_UNCONFIRMED', error)) }
   try {
     // Discovery may await. Resolve from the current original Store snapshot afterwards.
     const state = ports.get(), catalog = spatialCatalog(state, topics)

@@ -2,7 +2,7 @@ import type { AgentMuxSpatialGraph, AgentMuxSpatialState, AgentMuxSpatialCommit,
 import { projectCatalog, retainAdmittedAgentIdentity } from '@agentmux/core/spatial-graph';
 import { retainFolderDirectoryIdentity } from '@agentmux/core/space-folder-resources';
 import { reconcileSpatialGraphs, sameSpatialValue, type SpatialConflict, type SpatialMerge } from './spatial-merge';
-import { homeZoneId, observedSpatialSpaces, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
+import { homeZoneId, observedSpatialSpaces, observedProjectTopic, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
 import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model';
 import { spatialCatalog, type SpatialWorkbench } from './space-agent-control';
 import { categoriesFromSpatial, categoryResource } from '@agentmux/host/topic-categories';
@@ -263,12 +263,14 @@ export function desktopBindingsFromSpatial(graph: AgentMuxSpatialGraph, config?:
   const result: SpaceZoneBindings = {};
   const index = zoneContentIndex(graph);
   const observed = new Set(index.spaces.keys());
+  const topics = new Map(projectCatalog(graph).topics.map(topic => [topic.zoneId, topic]));
   for (const zone of graph.zones) {
     const content = zoneContent(graph, index, zone.zoneId);
     if (!content)
       continue;
     const { spaceId, origin, originalSpace, topicId, relationships } = content;
     const originalKind = origin?.contentKind ?? originalSpace?.kind;
+    const topic = topics.get(zone.zoneId);
     const workspace = config?.workspaces.find(workspace => workspace.id === zone.workspaceId);
     // Absence of an explicit descriptor is not evidence that an updated Core path is a default.
     // The saved anchor also recognizes an older default ACK after a Workspace path rebind.
@@ -285,6 +287,7 @@ export function desktopBindingsFromSpatial(graph: AgentMuxSpatialGraph, config?:
     result[zone.zoneId] = { spaceId, workspaceId: zone.workspaceId,
       ...(originalKind === 'topic' || originalKind === 'mote' ? { contentKind: originalKind } : {}),
       ...(topicId ? { topicId } : {}),
+      ...(topic || originalKind === 'topic' ? { [observedProjectTopic]: topic ?? null } : {}),
       ...(originalKind === 'topic' && origin && Object.hasOwn(origin, 'ownerSpaceId')
         ? { ownerSpaceId: typeof origin.ownerSpaceId === 'string' ? origin.ownerSpaceId : null } : {}),
       ...(!followsWorkspace && zone.directoryPath !== null ? { directoryPath: zone.directoryPath }

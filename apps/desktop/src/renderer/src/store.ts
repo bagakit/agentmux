@@ -209,7 +209,7 @@ import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, 
 import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { confirmsDirectoryTopic } from './lib/directory-topic-location'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
-import { directoryIdentity, originalTopicAddress, spaceZoneMembership, topicSpatialAddress, workspaceZoneId, homeZoneId } from '../../shared/space-addresses'
+import { directoryIdentity, observedProjectTopic, originalTopicAddress, spaceZoneMembership, topicSpatialAddress, workspaceZoneId, homeZoneId } from '../../shared/space-addresses'
 import type { DemandAlignmentProposal, DemandGroundingProposal } from '@agentmux/demand/goals'
 import { observeAgentInputOccupation } from './lib/continuous-progress-input'
 import type { DesktopWorkbenchObservation } from '../../shared/client-observation'
@@ -13234,13 +13234,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async openScratchTopic(topicId, requestedWorkspaceId, options) {
     const state = get()
-    // A Topic is a Scratch identity, so navigation must not depend on whichever Project happens
-    // to be active when the click arrives. Pinned Topic rows remain visible while another Project
-    // is selected; using activeWorkspaceId here made those clicks reject before the right workbench
-    // could be revealed, leaving the user looking at an unchanged or empty surface.
-    const workspaceId = requestedWorkspaceId ?? (
-      isScratchTopicId(topicId) ? SCRATCH_WORKSPACE_ID : state.activeWorkspaceId
-    )
+    // Pinned Host-managed content can be opened while another Project is active.
+    const workspaceId = requestedWorkspaceId ?? (isScratchTopicId(topicId) ? SCRATCH_WORKSPACE_ID : state.activeWorkspaceId)
     const reveal = options?.reveal ?? true
     const backgroundTab = !reveal && options?.tabId ? state.tabs[options.tabId] : undefined
     const pendingOwners = Object.values(state.tabs).filter(tab => tab.workspaceId === workspaceId && tab.topicId === topicId && tab.topicPreparation && !tab.space)
@@ -13284,15 +13279,26 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         topics: topics.some(topic => topic.id === retainedIdentity.id)
             ? topics.map(topic => topic.id === retainedIdentity.id ? retainedIdentity : topic) : [...topics, retainedIdentity] } } }
     })
+    const addressFor = (current: AppState, snapshot: ScratchTopicSnapshot) => {
+      const address = topicSpatialAddress(current.config, snapshot, current.spaceZoneBindings, current.topicCategories, options?.displaySpaceId, current.workbenchSpaceSelection)
+      if (address || options?.displaySpaceId !== undefined) return address
+      // All Topics can reopen an unbound Home without registering a parent.
+      const home = originalTopicAddress(workspace, snapshot, current.spaceZoneBindings)
+      const binding = home && current.spaceZoneBindings[home.zoneId]
+      return home && binding && binding[observedProjectTopic]?.source === 'managed' && binding.workspaceId === workspace.id && binding.topicId === topicId &&
+        binding.spaceId === home.spaceId && !Object.values(binding.relations ?? {}).includes(true)
+        ? { spaceId: null, zoneId: home.zoneId } : null
+    }
     const selectObject = (current: AppState, snapshot: ScratchTopicSnapshot, targetTabId?: string): AgentMuxDesktopSpaceSelection => {
-      const address = topicSpatialAddress(current.config, snapshot, current.spaceZoneBindings, current.topicCategories, options?.displaySpaceId)
+      const address = addressFor(current, snapshot)
       if (!address) throw new Error('Could not confirm where this Topic belongs. Check its original Project or All Topics. Your open work is preserved.')
       const catalog = workbenchSelectionCatalog(current)
       const parent = { ...address, workspaceId: workspace.id, topicId, tabId: null, groupId: null, regionId: null }
+      const selector = address.spaceId ? { spaceId: address.spaceId, zoneId: address.zoneId } : { zoneId: address.zoneId }
       if (!targetTabId) {
         const preferred = moteDefaultConversation(current, snapshot, workspace.id)
         if (preferred.conversation) return { ...resolveDesktopSpaceSelection(current, catalog, {
-          ...address, ...preferred.conversation }), topicId }
+          ...selector, ...preferred.conversation }), topicId }
         if (preferred.issue) return parent
       }
       const held = current.workbenchSpaceSelection
@@ -13310,13 +13316,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // exact child occurrence before showing all of the Zone's original Tabs.
       if ((!group || !tabId) && !targetTabId) return parent
       if (!group || !tabId) throw new Error('This object has no unique confirmed Tab occurrence. Its original workface is kept; choose an exact Tab and Group.')
-      return { ...resolveDesktopSpaceSelection(current, catalog, { ...address, tabId, groupId: group.id,
+      return { ...resolveDesktopSpaceSelection(current, catalog, { ...selector, tabId, groupId: group.id,
         displayWorkspaceId: workspace.id }), topicId }
     }
     if (options?.newTab) {
       const request = options.initialRequest
       const known = scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.find(topic => topic.id === topicId)
-      const address = known ? topicSpatialAddress(state.config, known, state.spaceZoneBindings, state.topicCategories, options?.displaySpaceId)
+      const address = known ? addressFor(state, known)
         : { spaceId: null, zoneId: null }
       if (!address) throw new Error('Could not confirm where this Topic belongs. Check its original Project or All Topics. Your open work is preserved.')
       const content = known ? originalTopicAddress(workspace, known, state.spaceZoneBindings) : null
@@ -13354,7 +13360,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const snapshot = request ? await api.scratch.ensureMote(workspace.id, topicId) : await api.scratch.readTopic(workspace.id, topicId)
         if (!snapshot) throw new Error('Scratch Topic no longer exists')
         remember(snapshot)
-        const address = topicSpatialAddress(get().config, snapshot, get().spaceZoneBindings, get().topicCategories, options?.displaySpaceId)
+        const address = addressFor(get(), snapshot)
         if (!address) throw new Error('The born Topic relationship is unconfirmed. Its Tab, Region and draft are retained.')
         if (snapshot.id !== topicId || snapshot.readError || tab.space && address.zoneId !== tab.space.zoneId) throw new Error('The confirmed Topic identity differs from its born owner. Its original Tab, Region and draft are retained.')
         set(current => current.tabs[tab.id]?.topicId === topicId && current.tabs[tab.id]?.regions[regionId] === initialSurface
@@ -13462,13 +13468,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         throw new Error('The original discussion owner is no longer confirmed. Its content and references are kept.')
       if (snapshot.id !== topicId || snapshot.readError)
         throw new Error(snapshot.readError ?? 'The prepared Topic differs from its original owner. Its workface and references are kept.')
-      const address = topicSpatialAddress(current.config, snapshot, current.spaceZoneBindings, current.topicCategories, options?.displaySpaceId)
+      const address = addressFor(current, snapshot)
       if (!address || live.space && live.space.zoneId !== address.zoneId)
         throw new Error('The prepared Topic binding differs from its original owner. Its workface and references are kept.')
     }
     remember(snapshot)
     if (pendingBorn && snapshot.id === topicId && !snapshot.readError) {
-      const address = topicSpatialAddress(get().config, snapshot, get().spaceZoneBindings, get().topicCategories, options?.displaySpaceId)
+      const address = addressFor(get(), snapshot)
       if (address) set(current => {
         const live = current.tabs[pendingBorn.id]
         if (!live?.topicPreparation || live.space || live.topicId !== topicId || live.regions[pendingBorn.layout.activeRegionId] !== pendingRegion) return current
@@ -13478,7 +13484,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (!reveal && options?.tabId) {
       const current = get(), live = current.tabs[options.tabId]
-      const address = topicSpatialAddress(current.config, snapshot, current.spaceZoneBindings, current.topicCategories, options?.displaySpaceId)
+      const address = addressFor(current, snapshot)
       const member = workbenchSelectionCatalog(current).tabs.find(tab => tab.tabId === options.tabId)
       if (!address || live?.workspaceId !== workspace.id || live.topicId !== topicId ||
         member?.workspaceId !== workspace.id || member.zoneId !== address.zoneId || pendingBorn && !live.space)
@@ -13510,7 +13516,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let placementFailed = false
     set((current) => {
       const layout = current.layouts[workspace.id] ?? createWorkspaceLayout(newTabGroupId())
-      const address = topicSpatialAddress(current.config, snapshot!, current.spaceZoneBindings, current.topicCategories, options?.displaySpaceId)
+      const address = addressFor(current, snapshot!)
       if (!address) { placementFailed = true; return current }
       const catalog = workbenchSelectionCatalog(current)
       const requestedTab = options?.tabId ? current.tabs[options.tabId] : undefined

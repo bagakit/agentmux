@@ -13,7 +13,7 @@ import { projectWorkbenchProjection, resolveWorkbenchZone, sameWorkbenchProjecti
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { workbenchNavigationCatalog } from './workbench-navigation-catalog'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
-import { homeZoneId } from '../../../shared/space-addresses'
+import { boundTopicOwner, homeZoneId, observedProjectTopic } from '../../../shared/space-addresses'
 import { categoriesFromSpatial } from '@agentmux/host/topic-categories'
 import { surveySelectionPresentation, type SurveySelection } from './survey-page-references'
 import { isOriginalSourceWorkspaceProjection, originalSourceEntryForSelection, originalSourceProjectionAt } from './original-space-navigation'
@@ -58,9 +58,12 @@ export function reconcileWorkbenchSpaceSelection(choice: AgentMuxDesktopSpaceSel
       before.layouts[choice.workspaceId]?.groups.some(group => group.id === choice.groupId && group.tabOrder.includes(choice.tabId!)) &&
       placed && tab && (tab.tabId !== choice.tabId || tab.zoneId !== choice.zoneId)) {
       const bindings = after.bindings.filter(binding => binding.zoneId === tab.zoneId)
-      const spaceId = bindings.some(binding => binding.spaceId === choice.spaceId) ? choice.spaceId : bindings.length === 1 ? bindings[0]!.spaceId : null
+      const zone = after.zones.find(zone => zone.zoneId === tab.zoneId)
+      const topic = zone && projectZoneTopic(after, zone)
+      const spaceId = bindings.some(binding => binding.spaceId === choice.spaceId) ? choice.spaceId
+        : topic?.ownerSpaceId ?? (bindings.length === 1 ? bindings[0]!.spaceId : null)
       return { ...choice, spaceId, zoneId: tab.zoneId, tabId: tab.tabId,
-        topicId: after.spaces.find(space => space.spaceId === spaceId)?.topicId ?? null }
+        topicId: topic?.source === 'managed' ? topic.topicId : after.spaces.find(space => space.spaceId === spaceId)?.topicId ?? null }
     }
   }
   if (!choice?.spaceId || !choice.zoneId || !before || after.bindings.some(binding =>
@@ -190,7 +193,7 @@ export function resolveWorkbenchOccurrenceSelection(state: DesktopPlacementFacts
     tabId: reference.tabId, ...(reference.regionId ? { regionId: reference.regionId } : {})
   })
   const sameSpace = choice?.spaceId && catalog.bindings.some(binding => binding.spaceId === choice.spaceId && binding.zoneId === tab?.zoneId)
-  const originalSpace = state.tabs[reference.tabId]?.space?.spaceId
+  const originalSpace = (tab?.zoneId && boundTopicOwner(state.spaceZoneBindings?.[tab.zoneId])) || state.tabs[reference.tabId]?.space?.spaceId
   const sourceSpace = originalSpace && catalog.bindings.some(binding => binding.spaceId === originalSpace && binding.zoneId === tab?.zoneId) ? originalSpace : undefined
   const within = choice?.workspaceId === reference.workspaceId && choice.zoneId === tab?.zoneId &&
     (choice.spaceId === null || catalog.bindings.some(binding => binding.spaceId === choice.spaceId && binding.zoneId === choice.zoneId))
@@ -224,14 +227,22 @@ export function resolveWorkbenchOccurrenceSelection(state: DesktopPlacementFacts
 export function workbenchObjectLayout(state: WorkbenchObjectLayoutFacts, workspaceId: string, layout = state.layouts[workspaceId]) {
   const catalog = workbenchSelectionCatalog(state)
   let choice = state.workbenchSpaceSelection?.workspaceId === workspaceId ? state.workbenchSpaceSelection : null
-  if (choice?.spaceId === null && choice.zoneId === null && choice.tabId && choice.groupId && choice.regionId &&
-    catalog.tabs.some(tab => tab.tabId === choice!.tabId && tab.zoneId !== null)) {
-    // Discovery can confirm the original membership after this exact occurrence was selected.
-    // Re-resolve that address through the existing catalog owner; ambiguity stays unknown.
-    const originalAddress = { workspaceId, groupId: choice.groupId, tabId: choice.tabId, regionId: choice.regionId }
+  const group = !choice && layout?.groups.find(group => group.id === layout.activeGroupId)
+  const regionId = group && group.activeTabId && state.tabs[group.activeTabId]?.layout.activeRegionId
+  const originalAddress = group && group.activeTabId
+    ? { workspaceId, groupId: group.id, tabId: group.activeTabId, ...(regionId ? { regionId } : {}) }
+    : choice?.spaceId === null && choice.zoneId === null && choice.tabId && choice.groupId && choice.regionId &&
+      catalog.tabs.some(tab => tab.tabId === choice!.tabId && tab.zoneId !== null)
+      ? { workspaceId, groupId: choice.groupId, tabId: choice.tabId, regionId: choice.regionId } : null
+  if (originalAddress) {
     try { choice = resolveWorkbenchOccurrenceSelection({ ...state, workbenchSpaceSelection: null }, catalog,
       originalAddress, 'navigation') }
     catch (error) {
+      // Unknown Project membership cannot revoke an exact original Tab after restart.
+      const zoneId = catalog.tabs.find(tab => tab.tabId === originalAddress.tabId)?.zoneId
+      const managed = zoneId && state.spaceZoneBindings[zoneId]?.[observedProjectTopic]?.source === 'managed'
+      if (!originalAddress.regionId || !choice && !managed)
+        return { layout: null, choice, confirmed: false, issues: [(error as Error).message] }
       const original = projectWorkbenchProjection(layout, state.tabs, {
         entity: { kind: 'tab', tabId: originalAddress.tabId }, presentationId: 'space-workbench',
         displayWorkspaceId: workspaceId, catalog, selectionMode: 'occurrence',
@@ -240,14 +251,6 @@ export function workbenchObjectLayout(state: WorkbenchObjectLayoutFacts, workspa
       })
       return { layout: original.layout, choice, confirmed: false,
         issues: [(error as Error).message, ...original.issues] }
-    }
-  }
-  if (!choice && layout) {
-    const group = layout.groups.find(group => group.id === layout.activeGroupId)
-    if (group?.activeTabId) {
-      try { choice = resolveWorkbenchOccurrenceSelection({ ...state, workbenchSpaceSelection: null }, catalog,
-        { workspaceId, groupId: group.id, tabId: group.activeTabId }, 'navigation') }
-      catch (error) { return { layout: null, choice: null, confirmed: false, issues: [(error as Error).message] } }
     }
   }
   return choice ? { ...projectWorkbenchSpaceSelection(layout, state.tabs, catalog, choice), choice }
@@ -391,8 +394,8 @@ export function resolveDesktopSpaceSelection(state: DesktopPlacementFacts, catal
   if (!workspaceId) reject('SPACE_RESOURCE_UNKNOWN', 'The original entity context is not currently confirmed.')
   const layout = state.layouts[workspaceId]
   const origin = zoneId ? state.spaceZoneBindings?.[zoneId] : undefined
-  const base = { spaceId, zoneId, workspaceId, topicId: selected.spaces.find(space => space.spaceId === spaceId)?.topicId
-    ?? (origin?.workspaceId === zone?.workspaceId ? origin?.topicId : undefined) ?? null }
+  const base = { spaceId, zoneId, workspaceId, topicId: (origin?.workspaceId === zone?.workspaceId ? origin?.topicId : undefined)
+    ?? selected.spaces.find(space => space.spaceId === spaceId)?.topicId ?? null }
   let selectedTab = tab
   if (!selectedTab) {
     const group = layout?.groups.find(group => group.id === (target.groupId ?? layout.activeGroupId))
@@ -415,7 +418,7 @@ export function resolveDesktopSpaceSelection(state: DesktopPlacementFacts, catal
   return projectedOccurrence(state, address) ?? { ...base, ...address }
 }
 
-export function desktopSelection(state: DesktopSelectionState & { focusView: 'list' | 'map' }, catalog: AgentMuxSpaceCatalog, includeSurvey = false): AgentMuxDesktopSelection {
+export function desktopSelection(state: DesktopSelectionState & Partial<Pick<SpatialWorkbench, 'spaceZoneBindings'>> & { focusView: 'list' | 'map' }, catalog: AgentMuxSpaceCatalog, includeSurvey = false): AgentMuxDesktopSelection {
   let space = state.workbenchSpaceSelection?.workspaceId === state.activeWorkspaceId ? state.workbenchSpaceSelection : null
   if (!space && state.activeWorkspaceId) {
     const layout = state.layouts[state.activeWorkspaceId]
@@ -423,10 +426,11 @@ export function desktopSelection(state: DesktopSelectionState & { focusView: 'li
     const tab = group?.activeTabId ? catalog.tabs.find(tab => tab.tabId === group.activeTabId) : undefined
     if (tab && group) {
       const members = catalog.bindings.filter(binding => binding.zoneId === tab.zoneId)
-      const original = state.tabs[tab.tabId]?.space?.spaceId
+      const binding = tab.zoneId ? state.spaceZoneBindings?.[tab.zoneId] : undefined
+      const original = boundTopicOwner(binding) ?? state.tabs[tab.tabId]?.space?.spaceId
       const spaceId = members.some(binding => binding.spaceId === original) ? original! : members.length === 1 ? members[0]!.spaceId : null
       space = { spaceId, zoneId: tab.zoneId, workspaceId: state.activeWorkspaceId, tabId: tab.tabId, groupId: group.id,
-        regionId: state.tabs[tab.tabId]?.layout.activeRegionId ?? null, topicId: catalog.spaces.find(space => space.spaceId === spaceId)?.topicId ?? null }
+        regionId: state.tabs[tab.tabId]?.layout.activeRegionId ?? null, topicId: binding?.topicId ?? catalog.spaces.find(space => space.spaceId === spaceId)?.topicId ?? null }
     }
   }
   if (space?.sourceRuntimeId) {

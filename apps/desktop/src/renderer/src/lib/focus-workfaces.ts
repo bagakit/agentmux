@@ -1,6 +1,6 @@
 import type { AgentMuxSpaceCatalog } from '@agentmux/core'
 import type { WorkspaceRecord } from '../../../shared/contracts'
-import type { SpaceZoneBindings } from '../../../shared/space-addresses'
+import { boundTopicOwner, type SpaceZoneBindings } from '../../../shared/space-addresses'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { projectRailNavigation } from './workspace-projects'
 
@@ -31,6 +31,7 @@ export function focusWorkfaceKey(reference: Omit<WorkbenchProjectionSelection, '
 /** One item per physical display occurrence. Zone and Space bindings qualify the group, not the tab identity. */
 export function focusWorkfaceDirectory(catalog: AgentMuxSpaceCatalog, workspaces: readonly WorkspaceRecord[], bindings: SpaceZoneBindings) {
   const projects = projectRailNavigation(workspaces).projects
+  const projectBySpace = new Map(projects.map(project => [project.id, project]))
   const projectByWorkspace = new Map(projects.flatMap(project => project.workspaces.map(workspace => [workspace.id, project] as const)))
   const workspaceById = new Map(workspaces.map(workspace => [workspace.id, workspace]))
   const groups = new Map<string, FocusWorkfaceProject>()
@@ -62,11 +63,13 @@ export function focusWorkfaceDirectory(catalog: AgentMuxSpaceCatalog, workspaces
       const space = spaceId ? spaces.get(spaceId) : undefined
       return space ? [[space.spaceId, space] as const] : []
     })).values()]
+    const owner = boundTopicOwner(original)
     const project = projectByWorkspace.get(displayWorkspaceId) ?? (tab ? projectByWorkspace.get(tab.workspaceId) : undefined)
+      ?? (owner ? projectBySpace.get(owner) : undefined)
     const topicSpaces = boundSpaces.filter(space => space.kind === 'topic' ||
-      space.kind === 'container' && zone && original?.contentKind === 'topic' && original.relations?.[space.spaceId] === true)
+      (space.kind === 'container' || space.kind === 'folder') && zone && original?.contentKind === 'topic' && original.relations?.[space.spaceId] === true)
       .sort((left, right) => left.spaceId.localeCompare(right.spaceId))
-    if (original?.contentKind === 'mote' || boundSpaces.some(space => space.kind === 'mote')) continue
+    if (original?.contentKind === 'mote' || original?.contentKind !== 'topic' && boundSpaces.some(space => space.kind === 'mote')) continue
     if (!project && !topicSpaces.length) {
       if (original?.contentKind === 'topic' || tab?.issue) unconfirmed++
       continue

@@ -1,10 +1,10 @@
-import { mergeProjectSpace } from '@agentmux/core/spatial-graph'
+import { projectDescriptionSpace, type ProjectTopicFact } from '@agentmux/core/spatial-graph'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import type { AgentMuxSpaceFact, AgentMuxZoneFact, AgentMuxSpaceDestination, AgentMuxSpaceMutationReport, AgentMuxSpaceBindingFact, AgentMuxSpaceAddress, AgentMuxSpatialIssue, TopicCategory } from '@agentmux/core/control'
 import type { AgentMuxAgentForkSource, AgentMuxRunRef } from '@agentmux/core'
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from './contracts'
 import { SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID, scratchTopicPhysicalPath, directoryIdentity, homeZoneId } from '@agentmux/host/mote-model'
-import { categorySpaceFact, isKnowledgeTopic, knownTopicContentSpaceId, UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
+import { isKnowledgeTopic, knownTopicContentSpaceId } from '@agentmux/host/topic-categories'
 
 /** Durable directory identity shared by the Space tree, CLI and Project grouping. */
 export { directoryIdentity, homeZoneId } from '@agentmux/host/mote-model'
@@ -30,18 +30,42 @@ export function boundTopicZone(workspace: WorkspaceRecord, topic: ScratchTopicSn
   return { zoneId: address.zoneId, relations: binding.relations }
 }
 
-/** Content identity fixes the Topic Zone; an explicit Project owner selects the default display Space. */
-export function topicSpatialAddress(config: AppConfig | null, topic: ScratchTopicSnapshot,
-  bindings: SpaceZoneBindings = {}, categories: readonly TopicCategory[] = [], displaySpaceId?: string): { spaceId: string; zoneId: string } | null {
+/** A Core owner is a default display, never the source of the Home identity. */
+export function topicSpatialAddress(config: AppConfig | null, topic: ScratchTopicSnapshot, bindings: SpaceZoneBindings = {},
+  categories: readonly TopicCategory[] = [], displaySpaceId?: string, selected?: { spaceId: string | null; zoneId: string | null } | null): { spaceId: string; zoneId: string } | null {
   const workspace = config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
   if (!workspace) return null
   const source = originalTopicAddress(workspace, topic, bindings)
   if (!source) return null
-  const binding = bindings[source.zoneId]
-  if (displaySpaceId !== undefined) return binding?.relations?.[displaySpaceId] === true &&
-    binding.workspaceId === workspace.id && binding.topicId === topic.id
-    ? { spaceId: displaySpaceId, zoneId: source.zoneId } : null
-  return topicDisplayAddress(source, topic, binding, categoryOrder(categories))
+  const { zoneId } = source, binding = bindings[zoneId]
+  if (binding && (binding.workspaceId !== workspace.id || binding.topicId && binding.topicId !== topic.id)) return null
+  if (displaySpaceId !== undefined) return binding?.relations?.[displaySpaceId] === true && binding.topicId === topic.id
+    ? { spaceId: displaySpaceId, zoneId } : null
+  if (!binding || binding.contentKind === 'mote' || binding.contentKind !== 'topic' && !isKnowledgeTopic(topic)) return source
+  if (selected?.zoneId === zoneId && selected.spaceId && binding.relations?.[selected.spaceId] === true)
+    return { spaceId: selected.spaceId, zoneId }
+  const owner = boundTopicOwner(binding)
+  if (owner) return { spaceId: owner, zoneId }
+  if (binding.relations?.[source.spaceId] === true) return source
+  // Standalone content predates Project registration. A single original display
+  // remains usable without gaining ownership or overwriting an unconfirmed owner.
+  if (binding.ownerSpaceId !== undefined) return null
+  const linked = Object.keys(binding.relations ?? {}).filter(id => binding.relations![id] === true)
+  if (linked.length === 1 && binding.topicId === topic.id) {
+    const spaceId = linked[0]!
+    const project = observedProjectTopic in binding ? binding[observedProjectTopic]?.spaceIds.includes(spaceId)
+      : categories.some(item => item.spaceId === spaceId && item.hostId === workspace.hostId)
+    if (project) return { spaceId, zoneId }
+  }
+  return linked.length || binding.relations ? null : source
+}
+
+export function boundTopicOwner(binding: SpaceZoneBinding | undefined): string | undefined {
+  if (!binding) return
+  const topic = binding[observedProjectTopic]
+  if (topic && (topic.workspaceId !== binding.workspaceId || topic.source === 'managed' && topic.topicId !== binding.topicId)) return
+  const owner = observedProjectTopic in binding ? topic?.ownerSpaceId : binding.ownerSpaceId
+  return owner && binding.relations?.[owner] === true ? owner : undefined
 }
 
 /** Resolve execution resources independently of every display Space and current focus. */
@@ -79,8 +103,11 @@ export type SpaceZoneBinding = {
   relations?: Record<string, boolean>
   /** Runtime-only scope of the Core observation, shared by all projected Zones. */
   [observedSpatialSpaces]?: ReadonlySet<string>
+  /** Derived from the original Core catalog. Never write a legacy inference to the descriptor. */
+  [observedProjectTopic]?: ProjectTopicFact | null
 }
 // The scope belongs to the live Core projection and never enters the preference file.
+export const observedProjectTopic = Symbol('observedProjectTopic')
 export const observedSpatialSpaces = Symbol('observedSpatialSpaces')
 export type SpaceZoneBindings = Record<string, SpaceZoneBinding>
 /** Original spatial admissions and bounded follow-up input; layout, Session and delivery facts keep their existing owners. */
@@ -143,67 +170,31 @@ export function spaceZoneMembership(binding: SpaceZoneBinding | undefined, space
   return binding?.relations?.[spaceId] ?? (binding?.[observedSpatialSpaces]?.has(spaceId) ? false : undefined)
 }
 
-function categoryOrder(categories: readonly TopicCategory[]) {
+/** Keep all original displays in presentation order, including the empty set.
+ * A Tab's retained content Space cannot restore a removed Project binding. */
+export function spatialCategorySeeds(bindings: SpaceZoneBindings, categories: readonly TopicCategory[]): Map<string, readonly string[]> {
   const rank = new Map<string, number>()
-  const unclassified: string[] = []
-  for (const category of categories) {
-    if (!rank.has(category.spaceId)) rank.set(category.spaceId, rank.size)
-    if (category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID) unclassified.push(category.spaceId)
-  }
-  return { rank, unclassified }
-}
-
-function firstLinkedCategory(rank: ReadonlyMap<string, number>, relations: SpaceZoneBinding['relations']): string | undefined {
-  let bestRank = Infinity
-  let bestSpace: string | undefined
-  for (const [spaceId, linked] of Object.entries(relations ?? {})) {
-    if (linked !== true) continue
-    const index = rank.get(spaceId)
-    if (index === undefined || index >= bestRank) continue
-    bestRank = index
-    bestSpace = spaceId
-  }
-  return bestSpace
-}
-
-function topicDisplayAddress(source: NonNullable<ReturnType<typeof originalTopicAddress>>, topic: ScratchTopicSnapshot,
-  binding: SpaceZoneBinding | undefined, order: ReturnType<typeof categoryOrder>): typeof source | null {
-  if (binding?.contentKind === 'mote' || binding?.contentKind !== 'topic' && !isKnowledgeTopic(topic)) return source
-  if (binding?.ownerSpaceId !== undefined) {
-    const spaceId = binding.ownerSpaceId
-    return spaceId && binding.relations?.[spaceId] === true && binding.topicId === topic.id
-      ? { spaceId, zoneId: source.zoneId } : null
-  }
-  if (!order.rank.size) return source
-  const linked = firstLinkedCategory(order.rank, binding?.relations)
-  if (binding?.topicId !== topic.id && linked === undefined) return source
-  const spaceId = linked ?? order.unclassified.find(id => spaceZoneMembership(binding, id) !== false)
-  return spaceId === undefined ? null : { spaceId, zoneId: source.zoneId }
-}
-
-/** Initial display memberships are derived only from these two inputs. */
-export function spatialCategorySeeds(bindings: SpaceZoneBindings, categories: readonly TopicCategory[]): Map<string, string | null> {
-  const result = new Map<string, string | null>()
-  const { rank } = categoryOrder(categories)
-  for (const binding of Object.values(bindings)) {
-    if (!binding.topicId || binding.contentKind === 'mote' || binding.relations?.[binding.spaceId] === true) continue
-    const owner = binding.ownerSpaceId
-    if (owner !== undefined) result.set(binding.spaceId, owner && binding.relations?.[owner] === true ? owner : null)
-    else if (rank.size) result.set(binding.spaceId, firstLinkedCategory(rank, binding.relations) ?? null)
+  for (const category of categories) if (!rank.has(category.spaceId)) rank.set(category.spaceId, rank.size)
+  const result = new Map<string, readonly string[]>()
+  for (const [zoneId, binding] of Object.entries(bindings)) {
+    if (binding.workspaceId !== SCRATCH_WORKSPACE_ID || binding.contentKind === 'mote' || !binding.relations && binding.ownerSpaceId === undefined) continue
+    const linked = Object.keys(binding.relations ?? {}).filter(id => binding.relations![id] === true)
+    if (!binding.topicId && !(homeZoneId(binding.spaceId) === zoneId && linked.some(id => rank.has(id)))) continue
+    result.set(zoneId, linked.sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size)))
   }
   return result
 }
 
 export function spatialSources(config: AppConfig | null, topics: readonly ScratchTopicSnapshot[], bindings: SpaceZoneBindings = {},
   retained: readonly { workspaceId: string; space: { zoneId: string; spaceId: string } }[] = [], categories: readonly TopicCategory[] = [],
-  categorySeeds?: ReadonlyMap<string, string | null>): {
+  categorySeeds?: ReadonlyMap<string, readonly string[]>): {
   spaces: AgentMuxSpaceFact[]; zones: AgentMuxZoneFact[]; bindings: AgentMuxSpaceBindingFact[]
 } {
   const spaces = new Map<string, AgentMuxSpaceFact>()
   const zones = new Map<string, AgentMuxZoneFact>()
   const seeds = new Map<string, Set<string>>()
   const conflictingResources = new Set<string>()
-  const categoryByContent = new Map(categorySeeds ?? spatialCategorySeeds(bindings, categories))
+  const topicDisplays = categorySeeds ?? spatialCategorySeeds(bindings, categories)
   const workspaces = new Map(config?.workspaces.map(workspace => [workspace.id, workspace]))
   const scratchWorkspace = workspaces.get(SCRATCH_WORKSPACE_ID)
   const topicHomes = new Map<string, string>(scratchWorkspace ? topics.flatMap(topic => {
@@ -247,8 +238,7 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
       issue: 'Original Zone resource contexts conflict; its identity and every saved binding are retained.' })
     else if (!previous || previous.kind === 'unknown' && fact.kind !== 'unknown' || fact.kind === 'home') zones.set(zoneId, fact)
     const members = seeds.get(zoneId) ?? new Set<string>()
-    const displayId = categoryByContent.has(spaceId) ? categoryByContent.get(spaceId) : spaceId
-    if (displayId) members.add(displayId)
+    if (!topicDisplays.has(zoneId)) members.add(spaceId)
     seeds.set(zoneId, members)
   }
   for (const workspace of workspaces.values()) {
@@ -269,11 +259,9 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
     for (const category of categories) {
       const current = spaces.get(category.spaceId)
       if (category.spaceId === container) continue
-      if (current && ((current.kind !== 'folder' && current.kind !== 'container') || current.topicId !== undefined ||
-          current.hostId !== category.hostId || current.directoryPath !== category.directoryPath)) continue
-      spaces.set(category.spaceId, mergeProjectSpace(current, categorySpaceFact(category)))
+      const next = projectDescriptionSpace(current, category)
+      if (next) spaces.set(category.spaceId, next)
     }
-    const order = categoryOrder(categories)
     for (const topic of topics) {
       const source = originalTopicAddress(scratch, topic, bindings)
       if (!source) continue
@@ -281,12 +269,10 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
       const path = bindings[zoneId]?.directoryPath ?? scratchTopicPhysicalPath(scratch, topic)
       const knownKind = bindings[zoneId]?.contentKind
       const kind = knownKind ?? (!isKnowledgeTopic(topic) ? 'mote' : topic.readError ? 'container' : 'topic')
-      const address = topicDisplayAddress(source, topic, bindings[zoneId], order)
+      const displays = topicDisplays.get(zoneId)
       // The Host has confirmed the original Mote directory even if a document within it could not be read.
       const originalMoteDirectory = kind === 'mote' && topic.identityDirectoryPath && topic.physicalDirectoryPath
-      if (kind === 'topic' && address?.spaceId !== spaceId) {
-        categoryByContent.set(spaceId, address?.spaceId ?? null)
-      } else spaces.set(spaceId, { spaceId, kind,
+      if (kind === 'mote' || !spaces.has(spaceId) && (kind !== 'topic' || !displays || displays.includes(spaceId))) spaces.set(spaceId, { spaceId, kind,
         name: topic.id === PMO_TEAMS_TOPIC_ID ? 'Mote' : topic.title, hostId: scratch.hostId,
         directoryPath: path, projectId: null, topicId: topic.id, ...(topic.readError && !originalMoteDirectory ? { issue: topic.readError } : {}) })
       addZone(zoneId, scratch.id, spaceId, path)
@@ -297,19 +283,25 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
   }
   for (const tab of retained) addZone(tab.space.zoneId, tab.workspaceId, tab.space.spaceId, bindings[tab.space.zoneId]?.directoryPath)
   const relations: AgentMuxSpaceBindingFact[] = []
+  let motes: Map<string, SpaceZoneBinding> | undefined
   for (const [zoneId, members] of seeds) {
     const binding = bindings[zoneId]
-    for (const [spaceId, linked] of Object.entries(binding?.relations ?? {})) {
-      if (linked === true && !categoryByContent.has(spaceId)) members.add(spaceId)
+    const displays = topicDisplays.get(zoneId)
+    if (!displays) for (const [spaceId, linked] of Object.entries(binding?.relations ?? {})) {
+      if (linked === true) members.add(spaceId)
     }
-    for (const spaceId of members) {
-      if (!categoryByContent.has(spaceId) && spaceZoneMembership(binding, spaceId) === false) continue
+    for (const spaceId of displays ?? members) {
+      if (spaceZoneMembership(binding, spaceId) === false) continue
       // This is the original durable Space identity, not a resource-location inference.
       if (!spaces.has(spaceId)) {
         let identity: unknown
         try { identity = JSON.parse(spaceId) } catch { identity = null }
         if (Array.isArray(identity) && identity.length === 2 && typeof identity[0] === 'string' && typeof identity[1] === 'string') {
-          const origin = Object.values(bindings).find(binding => binding.spaceId === spaceId && binding.contentKind === 'mote')
+          if (!motes) {
+            motes = new Map()
+            for (const item of Object.values(bindings)) if (item.contentKind === 'mote' && !motes.has(item.spaceId)) motes.set(item.spaceId, item)
+          }
+          const origin = motes.get(spaceId)
           spaces.set(spaceId, { spaceId, kind: origin ? 'mote' : 'container', ...(origin?.topicId ? { topicId: origin.topicId } : {}), name: origin ? 'Mote' : identity[1].split('/').filter(Boolean).at(-1) ?? identity[1],
             hostId: identity[0], directoryPath: identity[1], projectId: null,
             issue: 'Filesystem Space discovery is unavailable; its durable Zone binding is retained.' })

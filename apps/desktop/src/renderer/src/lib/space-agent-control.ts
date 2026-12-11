@@ -12,7 +12,8 @@ import { addTabOrThrow, addTabOccurrence, createWorkspaceLayout, findGroupForTab
   removeTab, replaceLeaf, type WorkspaceLayout } from '@agentmux/layout'
 import type { AgentLaunchInput, AgentLaunchResult, DesktopCreationInspection, AppConfig, ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import { projectResourceWorkspace, spatialSources, topicSpatialAddress, workspaceZoneId, homeZoneId, directoryIdentity, type SpaceZoneBindings, type SpatialRequestBinding,
+import { folderSpaceFacts } from '@agentmux/core/space-folder'
+import { projectResourceWorkspace, spatialSources, originalTopicAddress, workspaceZoneId, homeZoneId, directoryIdentity, type SpaceZoneBindings, type SpatialRequestBinding,
   type SpaceZoneResourceInput, type SpaceZoneResourceResult } from '../../../shared/space-addresses'
 import { addWorkbenchRegion, assertRegionInvariant, createWorkbenchTab, removeWorkbenchRegion, spatialSourceTabs,
   type AgentWorkbenchSurface, type WorkbenchNavigationTabs, type WorkbenchTab } from './workbench-tabs'
@@ -84,8 +85,22 @@ function issue(step: string, code: string, error: unknown): AgentMuxSpatialIssue
 const unsaved = (layoutApplied = false): AgentMuxSpatialSave => ({ layoutApplied, clientStateWritten: false,
   storageFlushRequested: false, diskDurability: 'unconfirmed', reason: 'No save has been observed by this read.' })
 
+// Exact directory operations can resolve the original resource even while Host discovery is stalled.
+export function isDirectoryZone(state: SpatialWorkbench, zoneId: string): boolean {
+  const binding = state.spaceZoneBindings[zoneId]
+  if (binding) return binding.workspaceId !== SCRATCH_WORKSPACE_ID && !binding.contentKind
+  return !!state.config?.workspaces.some(workspace =>
+    !workspace.closeout && workspace.id !== SCRATCH_WORKSPACE_ID && folderSpaceFacts(workspace).zone.zoneId === zoneId)
+}
+
+function directorySpaces(state: SpatialWorkbench, ids: readonly string[]): boolean {
+  const folders = new Set(state.config?.workspaces.filter(workspace => !workspace.closeout && workspace.id !== SCRATCH_WORKSPACE_ID)
+    .map(workspace => folderSpaceFacts(workspace).space.spaceId))
+  return ids.every(id => folders.has(id))
+}
+
 export function readSpatialSources(state: Pick<SpatialReadFacts, 'config' | 'tabs' | 'spaceZoneBindings' | 'topicCategories'>,
-  topics: readonly ScratchTopicSnapshot[], categorySeeds?: ReadonlyMap<string, string | null>, retained = spatialSourceTabs(state.tabs)) {
+  topics: readonly ScratchTopicSnapshot[], categorySeeds?: ReadonlyMap<string, readonly string[]>, retained = spatialSourceTabs(state.tabs)) {
   return spatialSources(state.config, topics, state.spaceZoneBindings, retained, state.topicCategories, categorySeeds)
 }
 
@@ -162,15 +177,15 @@ export function spatialAgentLocations(catalog: AgentMuxSpaceCatalog, sessionId: 
 }
 
 /** Subscribe to the original Zone even while conflicting resources prevent its resolution. */
-export function referencedTabZoneId(state: Pick<SpatialReadFacts, 'config' | 'spaceZoneBindings' | 'topicCategories'>,
+export function referencedTabZoneId(state: Pick<SpatialReadFacts, 'config' | 'spaceZoneBindings'>,
   tab: WorkbenchNavigationTabs[string], topics: readonly ScratchTopicSnapshot[]) {
   if (tab.space) return tab.space.zoneId
   const workspace = state.config?.workspaces.find(workspace => workspace.id === tab.workspaceId)
   if (!workspace) return null
   if (tab.topicId) {
     const topic = topics.find(topic => topic.id === tab.topicId)
-    return topic && !(tab.topicPreparation && topic.readError)
-      ? topicSpatialAddress(state.config, topic, state.spaceZoneBindings, state.topicCategories)?.zoneId ?? null : null
+    return workspace.id === SCRATCH_WORKSPACE_ID && topic && !(tab.topicPreparation && topic.readError)
+      ? originalTopicAddress(workspace, topic, state.spaceZoneBindings)?.zoneId ?? null : null
   }
   return tab.workspaceId === SCRATCH_WORKSPACE_ID ? homeZoneId(directoryIdentity(workspace.hostId, workspace.path))
     : workspaceZoneId(directoryIdentity(workspace.hostId, workspace.repoPath ?? workspace.path), workspace.id)
@@ -328,7 +343,14 @@ export async function createSpatialZone(ports: Pick<SpatialControlPorts, 'get' |
   input: { workspaceId: string; spaceIds: readonly string[] }): Promise<{ zone: AgentMuxZoneFact; save: AgentMuxSpatialSave; issues: AgentMuxSpatialIssue[] }> {
   const notices: AgentMuxSpatialIssue[] = []
   let topics: readonly ScratchTopicSnapshot[] = []
-  if (input.spaceIds.length) try { topics = await ports.topics() } catch (error) { const notice = issue('discovery', 'SPACE_DISCOVERY_UNCONFIRMED', error); notices.push(notice); ports.notice(notice) }
+  if (input.spaceIds.length && !directorySpaces(ports.get(), input.spaceIds)) {
+    try { topics = await ports.topics() }
+    catch (error) {
+      const notice = issue('discovery', 'SPACE_DISCOVERY_UNCONFIRMED', error)
+      notices.push(notice)
+      ports.notice(notice)
+    }
+  }
   const plan = planSpatialZone(ports.get(), topics, { ...input, zoneId: mintObjectId() })
   ports.patch({ spaceZoneBindings: plan.spaceZoneBindings })
   const zone = plan.zone
@@ -593,7 +615,11 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
   if (request.operation === 'agent.open' && request.content.kind === 'derived-action') failure('INVALID_CONTROL_REQUEST', 'A derived action must be expanded by the Core service before admission. Nothing was opened.')
   if (request.operation === 'agent.open' && request.content.kind === 'takeover-agent') failure('INVALID_CONTROL_REQUEST', 'A new Takeover must be admitted through the original public Core agent.open owner. Nothing was opened.')
   let topics: readonly ScratchTopicSnapshot[] = []
-  try { topics = await ports.topics() } catch { /* durable bindings remain discoverable with an explicit issue */ }
+  const target = request.operation === 'agent.open' ? request.destination
+    : request.operation === 'space.inspect' && !request.presentation && !('requestId' in request.target) ? request.target : undefined
+  const directory = target?.zoneId ? isDirectoryZone(ports.get(), target.zoneId)
+    : request.operation === 'agent.open' && request.destination.newZone && target?.spaceId && directorySpaces(ports.get(), [target.spaceId])
+  if (!directory) try { topics = await ports.topics() } catch { /* durable bindings remain discoverable with an explicit issue */ }
   let catalog = spatialCatalog(ports.get(), topics)
   if (request.operation === 'space.bind' || request.operation === 'space.unbind') return await executeBinding(ports, topics, request)
   if ((request.operation === 'space.ls' || request.operation === 'space.inspect') && request.presentation) {

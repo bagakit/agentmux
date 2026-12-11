@@ -48,10 +48,9 @@ export function createFocusCollectionIndex(catalog: AgentMuxSpaceCatalog,
   }
   const categoryBindings = new Map<string, string[]>()
   for (const binding of catalog.bindings) {
-    // The catalog can offer a default display Category for an unclassified
-    // legacy Topic. Only the original graph relation confirms membership.
     if (content.bindings[binding.zoneId]?.relations?.[binding.spaceId] !== true) continue
-    if (spaces.get(binding.spaceId)?.kind !== 'container') continue
+    const space = spaces.get(binding.spaceId)
+    if (space?.kind !== 'container' && !(space?.kind === 'folder' && categories.has(JSON.stringify([space.hostId, space.spaceId])))) continue
     const values = categoryBindings.get(binding.zoneId) ?? []; values.push(binding.spaceId); categoryBindings.set(binding.zoneId, values)
   }
   return { spaces, categories, originalZones, categoryBindings }
