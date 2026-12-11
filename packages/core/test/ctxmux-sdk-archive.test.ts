@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { ctxmuxSdkArchive } from '../scripts/lib/ctxmux-sdk-archive.js'
@@ -13,9 +14,14 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-function renamedArtifact() {
+function scratchDirectory() {
   const root = mkdtempSync(join(tmpdir(), 'sdk-selection-'))
   roots.push(root)
+  return root
+}
+
+function renamedArtifact() {
+  const root = scratchDirectory()
   const manifest = structuredClone(source)
   manifest.sdk.archive.path = 'candidate-private-sdk.tgz'
   const file = join(root, manifest.sdk.archive.path)
@@ -50,6 +56,20 @@ it('rejects a descriptor that selects the same bytes outside its own artifact', 
   manifest.sdk.archive.path = '../' + manifest.sdk.archive.path
   writeFileSync(join(nested, 'manifest.json'), JSON.stringify(manifest))
   expect(() => ctxmuxSdkArchive(nested)).toThrow('must belong')
+})
+
+it('matches the installed private SDK files to the archive used by the Core build', () => {
+  // A reused installation can contain different bytes under the same SDK version and tarball name.
+  const root = scratchDirectory()
+  execFileSync('tar', ['-xzf', ctxmuxSdkArchive(original), '-C', root])
+  const unpacked = join(root, 'package')
+  const installed = join(import.meta.dirname, '../node_modules', source.sdk.name)
+  for (const file of readdirSync(unpacked, { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue
+    const expected = join(file.parentPath, file.name)
+    const path = relative(unpacked, expected)
+    expect(readFileSync(join(installed, path)).equals(readFileSync(expected)), path).toBe(true)
+  }
 })
 
 it('binds the installed SDK, workspace override and frozen lock to the declared tarball', () => {
