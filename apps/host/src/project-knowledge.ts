@@ -58,13 +58,19 @@ export async function changeProjectSource(input: ProjectKnowledgeChange, files: 
   if (!current) mismatch()
   const old = sources(current.graph,spaceId)
   if (old.revision !== expectedRevision) mismatch()
+  // Explicit reselection can repair a single lost binding. Do not switch a live source,
+  // infer a replacement from a failed read or expand the scope of the original selection.
+  const coverage = coverageKey(source)
+  const matches = action === 'add' ? old.sources.filter(item => coverageKey(item) === coverage) : []
+  const previous = matches[0]
+  const stillBound = (graph: Readonly<AgentMuxSpatialGraph>) => previous &&
+    graph.bindings.some(binding => binding.spaceId === spaceId && binding.zoneId === previous.resource.zoneId)
   if (action === 'add') {
-    if (old.sources.length >= PROJECT_KNOWLEDGE_MAX_SOURCES) {
+    if (!previous && old.sources.length >= PROJECT_KNOWLEDGE_MAX_SOURCES) {
       throw new AgentMuxError('Project knowledge has reached its bounded source limit. Remove an existing source before adding another.', 'PROJECT_KNOWLEDGE_SOURCE_LIMIT')
     }
     const original = mapped(current.graph, spaceId, source)
-    const key = coverageKey(source)
-    if (old.sources.some(item => coverageKey(item) === key))
+    if (matches.length > 1 || stillBound(current.graph))
       throw new AgentMuxError('This source is already included in project knowledge. Its original Zone is kept.', 'PROJECT_KNOWLEDGE_SOURCE_INCLUDED')
     const target = request(spaceId, source)
     const result = await files.stat(target)
@@ -74,13 +80,13 @@ export async function changeProjectSource(input: ProjectKnowledgeChange, files: 
       throw new AgentMuxError('message' in observation ? observation.message : 'Select an existing directory or Markdown file.', 'PROJECT_KNOWLEDGE_SOURCE_UNCONFIRMED')
     if (!confirmsProjectFile(result.resource, original)) mismatch()
   }
-  const remaining = old.sources.filter(item => projectSourceKey(item) !== projectSourceKey(source))
-  const next = { spaceId, revision: expectedRevision + 1, sources: action === 'remove' ? remaining :
-    remaining.length === old.sources.length ? [...remaining, source] : old.sources }
+  const updated = action === 'remove' ? old.sources.filter(item => projectSourceKey(item) !== projectSourceKey(source))
+    : previous ? old.sources.map(item => item === previous ? source : item) : [...old.sources, source]
+  const next = { spaceId, revision: expectedRevision + 1, sources: updated }
   const { diskDurability } = await spatial.commitOwnedResource({ key: key(spaceId), value: next, assertCurrent: async graph => {
     context?.signal?.throwIfAborted()
     await context?.assertCurrent?.()
-    if (sources(graph,spaceId).revision !== expectedRevision) mismatch()
+    if (sources(graph, spaceId).revision !== expectedRevision || stillBound(graph)) mismatch()
     if (action === 'add') mapped(graph, spaceId, source)
   } })
   return { ...next, diskDurability }
