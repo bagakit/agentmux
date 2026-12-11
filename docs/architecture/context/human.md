@@ -18,7 +18,7 @@ Human Context 的主体是人。原 [My Profile](../../../apps/host/src/context/
 
 `user-context.sqlite` 是 Human Context 的唯一持久 owner。它带有独立的数据库身份和 schema 版本，已使用的库缺失、替换或身份不一致时保留原请求并报告未确认，不初始化空库。Host 的 Recovery Source 只覆盖该库、身份文件和 `mote-schedule-threads.sqlite`，跨库捕获可以报告部分缺口，恢复只填补缺失目标，不覆盖现存冲突文件。
 
-默认配额是 256 MiB，`ContextStore.inspectStorage()` 返回页数、逻辑字节数、碎片页和 `overQuota`。超配额会以 `CONTEXT_STORAGE_QUOTA_EXCEEDED` 阻止新的采集页提交，并保留未决游标和已保存事实。`compactStorage()` 只执行 SQLite 压缩，不删除消息、撤回标记、已撤授权、审批或投递回执。撤订继续使用逻辑失效和历史保全，任何事实删除都需要独立的已审留存策略。
+Human Context 默认不设人工固定配额。部署可以显式提供 `quotaBytes`，`ContextStore.inspectStorage()` 返回页数、逻辑字节数、碎片页、实际 quota 和 `overQuota`。显式 quota 按 SQLite 主库已分配页计算。采集页在同一事务内核对写入后的大小，跨过上限时回滚普通新事实和游标，保留未决游标与 quota issue；页面中的撤回事实仍可保全，空页可以追赶游标。配额只约束新增采集事实，不得阻断暂停、恢复、撤权、审批、认领、投递回执和已阅位置等控制写。`compactStorage()` 只执行 SQLite 压缩，不删除消息、撤回标记、已撤授权、审批或投递回执。撤订继续使用逻辑失效和历史保全，任何事实删除都需要独立的已审留存策略。
 
 **保留方式决定新写入的内容。** 同一来源选择仅保留元数据后，即使停用个人采集，也限制个人、共享和事件检测三条路径的新写入。连接器可在内存中核对原生提及，但入库前去掉正文、附件引用与提及。授权读原件也无法还原未保存的正文。切换保留方式不追删先前获准保存的内容。共享采集再次确认同一份已存原件时可沿用该版本。
 
