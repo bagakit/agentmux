@@ -30,7 +30,7 @@ let root: Root
 let container: HTMLDivElement
 let original: ReturnType<typeof preserved>
 const selectWorkspace = vi.fn(async () => {})
-const openTopic = vi.fn(async () => {})
+const openTopic = vi.fn(async () => true)
 function preserved() {
   const state = useAppStore.getState()
   return { sessions: state.sessions, tabs: state.tabs, layouts: state.layouts, pinnedItems: state.pinnedItems, activeWorkspaceId: state.activeWorkspaceId, collapsed: state.collapsedProjectGroups }
