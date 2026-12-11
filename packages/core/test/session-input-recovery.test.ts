@@ -975,6 +975,54 @@ it.each(['connection', 'backoff'] as const)('retains the original wait after a f
   } finally { vi.useRealTimers() }
 })
 
+it.each(['metadata', 'resumed', 'status', 'preclaim', 'stop'] as const)('rechecks the original wait after one failed first target read (%s)', async fault => {
+  const h = await fixture(), id = 'first-read', saved = await h.save(id)
+  const current = fault === 'resumed' ? (await h.resumeFacts()).run : saved.intent.key.expectedRun
+  const owner = h.client as unknown as { currentStoredAgentSession(id: string): Promise<AgentMuxStoredAgentSession> }
+  const reader = vi.spyOn(owner, 'currentStoredAgentSession')
+  const status = vi.mocked(h.inner.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>)
+  if (fault === 'metadata' || fault === 'resumed') reader.mockRejectedValueOnce(new Error('Current target observation unavailable'))
+  else {
+    if (fault === 'preclaim') status.mockResolvedValueOnce(h.run(current.runId))
+    status.mockRejectedValueOnce(new AgentMuxError('Runtime status unavailable', 'CTXMUX_UNAVAILABLE'))
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake()
+    expect(reader.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(await h.read(id)).toMatchObject({ ref: saved.control.ref, status: 'waiting', observation: 'owned', admission: null,
+      control: { state: 'enabled', waiting: { phase: 'service', reason: 'observation-failed', wake: 'session-restored' } } })
+    expect(h.writes).not.toHaveBeenCalled()
+    if (fault === 'stop') await h.rpc.call('agent.input.stop', { ref: saved.control.ref, cancelOperationId: 'stop-first-read' })
+    await vi.advanceTimersByTimeAsync(500)
+    await h.settled()
+    expect(await h.read(id)).toMatchObject({ ref: saved.control.ref, status: fault === 'stop' ? 'stopped' : 'terminal-confirmed' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await h.settled()
+    expect(h.writes.mock.calls.map(([id]) => id)).toEqual(fault === 'stop' ? [] : [current.runId, current.runId])
+    if (fault === 'resumed') expect(await h.read(id)).toMatchObject({ key: saved.intent.key,
+      control: { deliveryKey: { ...saved.intent.key, expectedRun: current } }, admission: { run: current } })
+  } finally { vi.useRealTimers() }
+})
+
+it('does not grant an unverified successor after the first target read fails', async () => {
+  const h = await fixture(), id = 'unverified-first-read', saved = await h.save(id)
+  await h.resumeFacts(({ nativeBinding: _, ...next }) => next)
+  const owner = h.client as unknown as { currentStoredAgentSession(id: string): Promise<AgentMuxStoredAgentSession> }
+  const reader = vi.spyOn(owner, 'currentStoredAgentSession').mockRejectedValueOnce(new Error('Current target observation unavailable'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake()
+    const reads = reader.mock.calls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    await h.settled()
+    expect(reader).toHaveBeenCalledTimes(reads)
+    expect(await h.read(id)).toMatchObject({ ref: saved.control.ref, status: 'waiting', admission: null,
+      control: { state: 'enabled', waiting: { reason: 'session-resume-needed' } } })
+    expect(h.writes).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
 it.each(['continue', 'stop'] as const)('backs off a stale target without blocking newer input on the same Run (%s)', async action => {
   const h = await fixture(), id = 'transient-target', saved = await h.save(id)
   const status = vi.mocked(h.inner.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>)
