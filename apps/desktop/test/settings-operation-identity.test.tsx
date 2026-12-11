@@ -183,7 +183,7 @@ it('distinguishes external pages in a partial result, an unsuccessful observatio
   const header = () => dom.container.querySelector('.external-browser-connections header small')?.textContent
   expect(header()).toBe('1 ready in latest query')
   await act(async () => refresh())
-  expect(header()).toBe('At least 1 ready in latest query')
+  expect(header()).toBe('Partial results · 1 confirmed ready')
   await act(async () => refresh())
   expect(header()).toBe('Ready count unconfirmed')
   expect(dom.container.querySelector('.external-browser-connections')?.textContent).toContain('Original tab')
