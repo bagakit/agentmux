@@ -570,7 +570,8 @@ type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'au
   retainedAuthority?: Awaited<ReturnType<NonNullable<AgentInputCallContext['retainAcceptedInputAuthority']>>>
 }
 
-type WaitingPromptControls = Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'recoveryInput' | 'futureReminderNoticeId' | 'handoff' | 'assertTerminalStartup'> & {
+type WaitingPromptControls = Pick<AgentPromptProtocolInputBoundary, 'targetReadFailed'> &
+  Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'recoveryInput' | 'futureReminderNoticeId' | 'handoff' | 'assertTerminalStartup'> & {
   identity?: AgentInputIdentity
   scheduledThreadContinuation?: true
   frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent']
@@ -9783,7 +9784,12 @@ export class AgentMuxClient {
       await waiting({ phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored' })
     } else {
       let targetChanged = false
-      let attemptRun = key.expectedRun
+      let selectedRun: AgentMuxRunRef | undefined
+      const matchesTarget = (value: AgentMuxAgentSession) => {
+        const expected = saved.intent.environment
+        return expected.providerId === value.providerId && expected.executorId === value.executorId &&
+          (sameRun(value.run, key.expectedRun) || this.canResumeInput(saved.intent, value, context.messageContinuation, context.scheduledThreadContinuation))
+      }
       let dispatchDeclined = false
       let authorizationFailed = false
       let dispatchAuthorized = false
@@ -9798,20 +9804,25 @@ export class AgentMuxClient {
         } catch (error) { authorizationFailed = true; throw error }
       } }
       let preparationPhase: 'current-run' | 'input-coordination' = 'current-run'
+      // Retain the failure of the actual read. The later ownership check
+      // cannot turn it into a refusal, or a Provider failure into a read gap.
+      let firstTargetFailure: ReturnType<typeof deliveryFailure> | undefined
+      const targetReadFailed = (error: unknown): never => {
+        if (!(error instanceof AgentMuxError) || error.code === 'CTXMUX_UNAVAILABLE') firstTargetFailure = deliveryFailure(error)
+        throw error
+      }
       try {
-        const selected = await this.currentStoredAgentSession(key.agentSessionId)
-        attemptRun = { ...selected.run }
+        const selected = await this.currentStoredAgentSession(key.agentSessionId).catch(targetReadFailed)
+        selectedRun = { ...selected.run }
         const deliveryKey = context.continueGate ? agentInputDeliveryKey(saved.control) : { ...agentInputDeliveryKey(saved.control), expectedRun: { ...selected.run } } as AgentPromptInputKey
         const assertTarget = (value: AgentMuxAgentSession) => {
-          const expected = saved.intent.environment
-          targetChanged = !sameRun(value.run, deliveryKey.expectedRun) || expected.providerId !== value.providerId || expected.executorId !== value.executorId ||
-            !sameRun(value.run, key.expectedRun) && !this.canResumeInput(saved.intent, value, context.messageContinuation, context.scheduledThreadContinuation)
+          targetChanged = !sameRun(value.run, deliveryKey.expectedRun) || !matchesTarget(value)
           if (targetChanged) throw new AgentMuxError('The saved input is not authorized for this Session recovery target. Its original intent is retained.', 'AGENT_PROMPT_SOURCE_CHANGED')
         }
         assertTarget(selected)
-        const current = await this.registry.refresh(key.agentSessionId, selected.run)
+        const current = await this.registry.refresh(key.agentSessionId, selected.run).catch(targetReadFailed)
         assertTarget(current)
-        const assertCurrentTarget = async () => { assertTarget(await this.currentStoredAgentSession(key.agentSessionId)) }
+        const assertCurrentTarget = async () => { assertTarget(await this.currentStoredAgentSession(key.agentSessionId).catch(targetReadFailed)) }
         try { await authority?.assertCurrent() } catch (error) {
           if (context.controller.signal.aborted) throw error
           await waiting({ phase: 'authorization', reason: 'author-authorization-needed', wake: 'explicit-rejoin', failure: deliveryFailure(error) })
@@ -9829,7 +9840,7 @@ export class AgentMuxClient {
         const frozen = saved.control.retry ? (await this.inspectAgentPromptSubmission(saved.control.retry.previousKey))?.admission?.intent : undefined
         if (saved.control.retry && !frozen) throw new AgentMuxError('The exact previous input recipe is unavailable. Its successor remains waiting.', 'AGENT_INPUT_READ_UNCONFIRMED')
         await this.submitPromptInternal({ ...context.input, operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun, signal: context.controller.signal }, context.authorAgentSessionId, assertTarget, undefined, authority, key.kind,
-          { identity: agentInputIdentity(deliveryKey, context), ...(context.scheduledThreadContinuation ? { scheduledThreadContinuation: true as const } : {}),
+          { identity: agentInputIdentity(deliveryKey, context), targetReadFailed, ...(context.scheduledThreadContinuation ? { scheduledThreadContinuation: true as const } : {}),
             ...(frozen ? { frozen } : {}), ...(context.continueGate ? { handoff: saved.control.handoff! } : {}),
             assertTerminalStartup: session => {
               if (this.nativeSessionStarting(session, saved.intent.admissionIntent)) throw new TerminalStartupPending()
@@ -9855,6 +9866,7 @@ export class AgentMuxClient {
         if (key.kind === 'message') await this.messageQueue.recordDelivery(key.messageId, 'delivered')
         release()
       } catch (error) {
+        const attemptRun = selectedRun ?? key.expectedRun
         const controlled = await this.messageQueue.inspectInput({ key })
         const admission = await this.inspectAgentPromptSubmission(controlled ? agentInputDeliveryKey(controlled.control) : key)
         const terminalStartup = error instanceof TerminalStartupPending
@@ -9923,7 +9935,10 @@ export class AgentMuxClient {
             // owner, rather than interpreting a Provider/Runtime error label.
             try {
               const current = await this.currentStoredAgentSession(key.agentSessionId)
-              targetChanged ||= !sameRun(current.run, attemptRun)
+              // Before the first successful read there is no selected Run to
+              // invalidate. A verified semantic resume may already be current.
+              if (selectedRun) targetChanged ||= !sameRun(current.run, attemptRun)
+              else targetChanged ||= !matchesTarget(current)
             } catch (observationError) {
               targetReadFailure = deliveryFailure(observationError)
               // Preserve the original preparation failure separately from the
@@ -9933,6 +9948,8 @@ export class AgentMuxClient {
                 failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now(), run: attemptRun } })
             }
           }
+          if (continuation && !targetChanged && !dispatchAuthorized && !context.continueGate &&
+              !authorizationFailed && !context.controller.signal.aborted) targetReadFailure ??= firstTargetFailure
           // Only a typed gap before dispatch can retain this human wait. A
           // listener can recover silently, or later with the original Session.
           const nativeGap = this.isRetainedHumanInput(saved.intent) && !context.controller.signal.aborted &&
@@ -10287,7 +10304,8 @@ export class AgentMuxClient {
       ordinaryPlan.kind === 'render-then-submit' && ordinaryPlan.prepare !== undefined &&
       provider.catalog.capabilities.promptExecution?.immediate === 'interrupt-before-input'
     const protocolInput: AgentPromptProtocolInputBoundary = {
-      requiresFrozenCursor: qualifyTransport, invalid: false
+      requiresFrozenCursor: qualifyTransport, invalid: false,
+      ...(inputControl?.targetReadFailed ? { targetReadFailed: inputControl.targetReadFailed } : {})
     }
     let releasePreparationObservation: ((next?: AbortController) => void) | undefined
     let preparationStarted = false
@@ -10298,7 +10316,7 @@ export class AgentMuxClient {
       const deadline = Date.now() + preparationMs
       transportQualification = qualifyTransport
         ? await this.observeAgentInputPreparation(session, preparationMs, async signal => {
-        const run = await this.requireCurrentAgentRun(session)
+        const run = await this.requireCurrentAgentRun(session).catch(protocolInput.targetReadFailed)
         return await this.promptSubmission.qualifyInputTransport(session, run, operationId, outbound, signal,
           () => { preparationStarted = true }, deadline, retainedQualification ? { inputByte: retainedQualification.inputByte, nativeSourceId: retainedQualification.nativeSourceId } : input.preparationRetry)
       }, input.signal, protocolInput, release => { releasePreparationObservation = release }) : undefined
@@ -14183,7 +14201,7 @@ export class AgentMuxClient {
         observePromptInput(rawInput!.signal, () => this.kernel.openInput(session.run.runId))) : undefined
       const run = channel ? channel.run : await diagnostic.measure('current-run', () => rawInput
         ? observePromptInput(rawInput.signal, () => this.requireCurrentAgentRun(session))
-        : observePromptInput(preparationSignal, () => this.requireCurrentAgentRun(session)))
+        : observePromptInput(preparationSignal, () => this.requireCurrentAgentRun(session).catch(protocolInput?.targetReadFailed)))
       if (channel) this.assertAgentRun(session, run)
       if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted && protocolInput.requiresFrozenCursor) {
         protocolInput.origin ??= { inputByte: run.acceptedInputBytes, processId: run.pid }

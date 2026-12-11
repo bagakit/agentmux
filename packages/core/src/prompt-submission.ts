@@ -81,6 +81,8 @@ export function promptPreparationFailure(error: unknown): AgentMuxError {
 
 /** One original pre-input observation, not durable authorization or another submission owner. */
 export type AgentPromptProtocolInputBoundary = {
+  /** Propagate a failed preclaim Session/Run read to the waiting input owner. */
+  targetReadFailed?: (error: unknown) => never
   requiresFrozenCursor: boolean
   acknowledged?: { startByte: number; endByte: number; processId: number | null }
   nativeReplyGaps?: { startByte: number; endByte: number }[]
@@ -430,11 +432,11 @@ export class AgentPromptSubmissionCoordinator {
           // No claim/rejoin has started in this callback. End only this initial
           // observation for human input; preserve its raw cancellation reason,
           // since the exact historical receipt below has not yet been read.
-          let current = await observeInput(diagnostic, 'session-state', () => this.deps.registry.refresh(session.agentSessionId, session.run, undefined, renderSignal))
+          let current = await observeInput(diagnostic, 'session-state', () => this.deps.registry.refresh(session.agentSessionId, session.run, undefined, renderSignal).catch(boundary?.targetReadFailed))
           assertAgentInputEpoch(current, binding)
           completePromptPreparationPhase(boundary)
           beginPromptPreparationPhase(boundary, 'current-run')
-          let currentRun = await observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(run.runId))
+          let currentRun = await observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(run.runId).catch(boundary?.targetReadFailed))
           completePromptPreparationPhase(boundary)
           this.deps.assertAgentRun(current, currentRun)
           if (currentRun.state.type !== 'running') {
@@ -1349,7 +1351,7 @@ export class AgentPromptSubmissionCoordinator {
       if (!confirmed) throw new AgentMuxError('The native input transport is unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_TRANSPORT_UNCONFIRMED')
       if (qualified) {
         beginPromptPreparationPhase(protocolInput, 'final-run-status')
-        const fresh = await observePromptInput(context.signal, () => this.deps.kernel.status(run.runId))
+        const fresh = await observePromptInput(context.signal, () => this.deps.kernel.status(run.runId).catch(protocolInput?.targetReadFailed))
         completePromptPreparationPhase(protocolInput)
         this.deps.assertAgentRun(session, fresh)
         context.signal.throwIfAborted()
