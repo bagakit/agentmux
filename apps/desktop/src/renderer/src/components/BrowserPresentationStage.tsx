@@ -1,7 +1,7 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useWorkbenchDocument, useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { observeWorkbenchHostPlacement } from '../lib/workbench-host-placement'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type PointerEvent } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { BrowserPresentationOccurrence, BrowserPresentationLease, BrowserPresentationCapture, BrowserPresentationGeometry, BrowserPresentationActivationReceipt, BrowserPresentationMouseModifier, BrowserPresentationEvent, BrowserBounds } from '../../../shared/contracts'
 import { api } from '../lib/api'
@@ -43,8 +43,14 @@ function scheduleCapture(read: () => Promise<void>): Promise<void> {
   return operation
 }
 
+// Only an explicit release or a confirmed replacement retires Main's resources.
+// A missing owner on a cold description says nothing about an existing lease.
+function ownerRetired(previous: string | null | undefined, next: string | null | undefined) {
+  return next === null || previous !== undefined && next !== undefined && previous !== next
+}
+
 /** One media owner per original BrowserPane; stage mounts only hold their own leases. */
-export function useBrowserPresentationCapture(browserId: string, presentationOwnerId?: string) {
+export function useBrowserPresentationCapture(browserId: string, presentationOwnerId?: string | null) {
   const [stream, setStream] = useState<MediaStream | null>(null)
   const [captureId, setCaptureId] = useState<string | null>(null)
   const [nativeCoverage, setNativeCoverage] = useState<Extract<BrowserPresentationEvent, { type: 'native-coverage-changed' }>['coverage']>(null)
@@ -216,6 +222,8 @@ export function useBrowserPresentationCapture(browserId: string, presentationOwn
     }
     if (visible && current === generation.current && (!initialInputOwner || inputCurrent())) await ensureCapture(lease, visibleCurrent)
   }, [ensureCapture])
+  const captureRetired = useEffectEvent((id: string, owner: typeof presentationOwnerId) =>
+    id === browserId && ownerRetired(owner, presentationOwnerId))
   // Reset the shared media and any pending selection before a retained Stage
   // can register with a replacement owner, even if no capture was armed.
   useLayoutEffect(() => {
@@ -240,7 +248,9 @@ export function useBrowserPresentationCapture(browserId: string, presentationOwn
       armingRevocations.current?.set(event.captureId, event.reason)
       const held = media.current
       if (held?.capture.captureId !== event.captureId && captureRequest.current?.captureId !== event.captureId) return
-      const trackIds = held ? captureTrackIds(held.stream) : null
+      // Main drops captures outright on release. Other revocations still await
+      // the exact stopped tracks before the resources can be forgotten.
+      const trackIds = held && event.reason !== 'source-released' ? captureTrackIds(held.stream) : null
       retireCapture(event.reason === 'no-visible-presentations' ? null : event.reason === 'source-replaced'
         ? 'The live preview source changed.'
         : `Live preview stopped (${event.reason}).`)
@@ -250,7 +260,8 @@ export function useBrowserPresentationCapture(browserId: string, presentationOwn
       stop()
       inputChosen.current = null; inputSelection.current = null; inputSelectionLease.current = null
       setNativeCoverage(null)
-      const held = media.current, trackIds = held && captureTrackIds(held.stream)
+      const held = media.current
+      const trackIds = held && !captureRetired(browserId, presentationOwnerId) && captureTrackIds(held.stream)
       retireCapture(null)
       if (held && trackIds) void api.browser.ackPresentationCapture(held.capture.captureId, { outcome: 'stopped', trackIds }).catch(() => {})
     }
@@ -294,8 +305,9 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   }) : undefined, [browserId, pageKeys])
   const [notice, setNotice] = useState<{ source: 'registration' | 'presentation' | 'input'; message: string } | null>(null)
   const [registrationPending, setRegistrationPending] = useState(true)
-  const latest = useRef({ presentation, blocked, navigationId, inputSelected })
-  latest.current = { presentation, blocked, navigationId, inputSelected }
+  const { presentationOwnerId } = media
+  const latest = useRef({ browserId, presentationOwnerId, presentation, blocked, navigationId, inputSelected })
+  latest.current = { browserId, presentationOwnerId, presentation, blocked, navigationId, inputSelected }
   const lastInputSelected = useRef(inputSelected)
   const selectionIntent = useRef<number | null>(inputSelected ? media.readInputIntentRevision() : null)
   if (lastInputSelected.current !== inputSelected) {
@@ -332,10 +344,10 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     update()
   }, [geometry])
   const returnContextKey = JSON.stringify(presentation.occurrence.returnContext ?? null)
-  const { presentationOwnerId } = media
   useLayoutEffect(() => {
     let cancelled = false
     let registering = false
+    const retired = () => latest.current.browserId === browserId && ownerRetired(presentationOwnerId, latest.current.presentationOwnerId)
     let failedRegistration: { navigationId: string; stageHostId: string } | null = null
     const failure = (error: unknown, source: 'registration' | 'presentation' = 'presentation') => {
       if (!cancelled) setNotice({ source, message: error instanceof Error ? error.message : String(error) })
@@ -347,7 +359,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       void mount().catch(failure)
     }
     const mount = async () => {
-      if (cancelled || registering || lease.current || !geometry().visible) return
+      if (presentationOwnerId === null || cancelled || registering || lease.current || !geometry().visible) return
       registering = true
       failedRegistration = null
       setRegistrationPending(true)
@@ -369,7 +381,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
         // request already owns this occurrence, even before we publish its lease.
         if (failedRegistration && !cancelled) retry()
       }
-      if (cancelled) { try { await api.browser.removePresentation(registered.leaseId) } finally { removed.current?.() }; return }
+      if (cancelled) { try { if (!retired()) await api.browser.removePresentation(registered.leaseId) } finally { removed.current?.() }; return }
       lease.current = registered
       setNotice(null) // A real lease confirms this registration.
       const writeGeometry = async (bounds: BrowserBounds | null, inputVisible?: boolean) => {
@@ -396,7 +408,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       stopGeometry.current(); synchronizer.current?.dispose(); synchronizer.current = null
       press.current = null
       const current = lease.current; lease.current = null
-      if (current) void api.browser.removePresentation(current.leaseId).then(() => removed.current?.(), () => removed.current?.())
+      if (current && !retired()) void api.browser.removePresentation(current.leaseId).then(() => removed.current?.(), () => removed.current?.())
       else if (!registering) removed.current?.() }
   }, [browserId, presentationOwnerId, windowDocument?.windowId, windowDocument?.documentGeneration, presentation.occurrence.presentationId, occurrenceLocationKey, returnContextKey, knowledgeSurface, geometry, observe, inputCurrent, media.registered, media.ensureCapture])
   useLayoutEffect(() => { registrationRetry.current?.() }, [navigationId, presentationOwnerId])
