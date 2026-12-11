@@ -2304,7 +2304,7 @@ export function WorkspaceWorkbench({
         const proposedProjection = confirmedReferenceGroup(secondaryInputTarget) ? undefined : (confirmedReferenceGroup(inputTarget) ? inputTarget : undefined) ??
           (navigationInputPolicy !== 'target' ? [...targets].reverse().find(target => target.visible !== false && target.surface !== 'space' && !target.reference) : undefined) ??
           mainTarget ??
-          (repeatableContent ? committedPrimaryWorkbenchTarget(tab, targets.filter(target => target.surface === 'focus')) : undefined) ??
+          (repeatableContent ? committedPrimaryWorkbenchTarget(tab, targets, 'focus') : undefined) ??
           (visibleExternal.length === 1 ? visibleExternal[0] : undefined) ??
           (repeatableContent ? targets.find(target => target.surface === 'space') : undefined) ??
           [...targets].reverse().find(target => target.visible !== false && target.surface !== 'space') ?? targets.find(target => target.visible !== false) ??

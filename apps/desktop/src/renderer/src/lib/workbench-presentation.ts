@@ -55,11 +55,16 @@ function focusedTargetInput(targets: readonly WorkbenchViewTarget[]): Element | 
   return document.activeElement
 }
 
-/** A mode change retains this exact live Tab placement; it does not claim input. */
-export function committedPrimaryWorkbenchTarget(tab: WorkbenchTab, targets: readonly WorkbenchViewTarget[]): WorkbenchViewTarget | undefined {
+/** Covering every presentation is not a request to move the primary Tab.
+ * Keep the connected occurrence without changing its active or visible flags. */
+export function committedPrimaryWorkbenchTarget(tab: WorkbenchTab, targets: readonly WorkbenchViewTarget[],
+  surface?: WorkbenchViewTarget['surface']): WorkbenchViewTarget | undefined {
+  const covered = targets.every(target => target.visible === false)
   const matches = targets.filter(target => {
+    if (surface && target.surface !== surface) return false
+    if (covered ? target.active : !target.active || target.visible !== true) return false
     const reference = target.reference
-    if (!target.active || target.visible !== true || reference?.tabId !== tab.id ||
+    if (reference?.tabId !== tab.id ||
       !Object.hasOwn(tab.regions, reference.regionId) || target.projection?.entity.kind === 'region') return false
     const slot = workbenchSurfaceDocument(target.surface).getElementById(target.hostId)
     const primary = slot && [...slot.children].filter(child => htmlElement(child) && child.dataset.workbenchPrimaryTabId === tab.id)

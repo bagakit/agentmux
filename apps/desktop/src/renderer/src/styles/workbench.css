@@ -147,15 +147,10 @@
 .workbench-reference-body[data-workbench-layout-state="parked"],
 .retained-workbench-parking {
   clip-path: inset(50%);
+  /* Keep the original DOM, reading and measurable boxes. Chromium can skip
+     unused descendant layout/paint until a reader explicitly requests geometry
+     or this same workface leaves its parked owner. */
   content-visibility: hidden;
-}
-
-/* Settings covers the active workbench while xterm replaces its WebGL layer.
-   Keep both ancestors in layout through that handoff. Clipping, inertness and
-   motion suppression still apply. Other workspaces and inactive tabs stay locked. */
-.workspace-workbench-registry--parked[data-settings-covered],
-.workspace-workbench-slot--parked[data-settings-covered] {
-  content-visibility: visible;
 }
 
 /* Parking preserves measurable geometry and mounted readers, but has no visible
