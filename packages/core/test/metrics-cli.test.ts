@@ -2,9 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtemp, rm, appendFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Server } from 'node:net'
+import { createServer } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgentMuxControlServer } from '../src/control-host.js'
+import { AgentMuxControlServer, connectAgentMuxRpc } from '../src/control-host.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { parseRpcResponse, rpcResponseError } from '../src/public-rpc-frame.js'
 
@@ -29,10 +29,12 @@ async function cli(directory: string, args: string[], help = false) {
 describe('actual product metrics CLI', () => {
   it.each(['get','watch'])('supports actual system metrics %s help without an endpoint connection', async verb => {
     const dir = await mkdtemp(join(tmpdir(), 'agentmux-metrics-help-')); dirs.push(dir)
-    const execute = vi.fn(), subscribe = vi.fn(), connected = vi.fn()
-    const owner = new AgentMuxControlServer({ execute, metrics: { subscribe } }, join(dir, 'control.sock'))
-    await owner.start()
-    ;(owner as unknown as { server: Server }).server.on('connection', connected)
+    const connected = vi.fn()
+    const listener = createServer(socket => { connected(); socket.destroy() })
+    await new Promise<void>((resolve, reject) => {
+      listener.once('error', reject)
+      listener.listen(join(dir, 'control.sock'), resolve)
+    })
     try {
       for (const flag of ['--help','-h']) {
         const result = await cli(dir, ['system', 'metrics', verb, flag], true)
@@ -42,8 +44,7 @@ describe('actual product metrics CLI', () => {
         expect(result.stdout).toContain(`Usage: amux system metrics ${verb}`)
       }
       expect(connected).not.toHaveBeenCalled()
-      expect(execute).not.toHaveBeenCalled(); expect(subscribe).not.toHaveBeenCalled()
-    } finally { await owner.stop() }
+    } finally { await new Promise<void>(resolve => listener.close(() => resolve())) }
   })
   it('get/watch use the existing Unix endpoint and preserve typed unsupported without Runtime startup', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'agentmux-metrics-cli-')); dirs.push(dir)
@@ -57,14 +58,21 @@ describe('actual product metrics CLI', () => {
         const failures = result.stderr.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
         expect(failures).toHaveLength(1)
         expect(failures[0]).toMatchObject({ ok: false, operation: `system.metrics.${verb}`, error: { code: 'METRICS_UNSUPPORTED' } })
-        if (verb === 'get') expect(result.stdout).toBe('')
-        else {
-          expect(result.frames).toHaveLength(2)
-          const opening = parseRpcResponse(result.frames[0])
-          expect(typeof opening.id).toBe('string')
-          expect(rpcResponseError(opening)).toMatchObject({ code: 'METRICS_UNSUPPORTED' })
-        }
+        expect(result.stdout).toBe('')
       }
+      // The failed opening belongs to the RPC reader. The CLI emits a single typed error on stderr.
+      const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: owner.path } })
+      try {
+        const frames: unknown[] = [], onInitial = vi.fn(), onEvent = vi.fn()
+        await expect(client.subscribe('system.metrics.watch', {}, { onInitial, onEvent, onFrame: frame => frames.push(frame) }))
+          .rejects.toMatchObject({ code: 'METRICS_UNSUPPORTED' })
+        expect(frames).toHaveLength(1)
+        const opening = parseRpcResponse(frames[0])
+        expect(typeof opening.id).toBe('string')
+        expect(rpcResponseError(opening)).toMatchObject({ code: 'METRICS_UNSUPPORTED' })
+        expect(onInitial).not.toHaveBeenCalled()
+        expect(onEvent).not.toHaveBeenCalled()
+      } finally { await client.dispose() }
       expect(execute).not.toHaveBeenCalled()
     } finally { await owner.stop() }
   })
