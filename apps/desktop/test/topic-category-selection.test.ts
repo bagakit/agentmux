@@ -123,7 +123,7 @@ it('uses the same spatial observation path for the GUI helper when its push obse
   const f = await fixture('refresh')
   vi.spyOn(api.topics, 'call').mockImplementation((method, params) => f.client.call(method, params) as any)
   const topic = (await f.client.call('topic.inspect', { topicId: f.created.topicId })).topic!
-  await moveKnowledgeTopic(topic, targetId)
+  await moveKnowledgeTopic(topic, f.target.spaceId)
   expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(f.target.spaceId)
   expect(assertRetained(f).confirmed).toBe(true)
 })

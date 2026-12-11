@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
+import { desktopBindingsFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { ScratchTopics } from '@agentmux/host/mote-resources'
 import { OrdinaryWorkspaceFiles } from '@agentmux/host/ordinary-files'
@@ -44,7 +45,11 @@ async function topicOwnerFixture() {
   const create = vi.spyOn(api.topics, 'call').mockImplementation((method, params) => content.call(method, params))
   // This factory test supplies the Host transport and confirms its durable graph;
   // Renderer graph subscriptions have their own original consumer tests.
-  useAppStore.setState({ refreshSpatialState: async () => { expect(await spatialState.read()).not.toBeNull() } })
+  useAppStore.setState({ refreshSpatialState: async () => {
+    const saved = await spatialState.read()
+    expect(saved).not.toBeNull()
+    useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(saved!.graph) })
+  } })
   return { root, workspace, owner, content, create }
 }
 it('creates a durable Topic from a different Project before its independent Tab projection exists', async () => {
@@ -71,13 +76,13 @@ it('registers a retryable categorized Topic without creating a workface, Termina
   const promoteWarmTerminal = vi.fn(), launchAgent = vi.fn()
   useAppStore.setState({ promoteWarmTerminal, launchAgent })
   const register = (categorySpaceId: string) => useAppStore.getState().createScratchTopic(undefined, undefined,
-    { categoryId: category.categoryId }, { resourceOnly: { topicId, categorySpaceId } })
+    { spaceId: category.spaceId }, { resourceOnly: { topicId, spaceId: categorySpaceId } })
   await expect(useAppStore.getState().createScratchTopic(undefined, undefined, undefined,
-    { resourceOnly: { topicId, categorySpaceId: category.spaceId } })).rejects.toThrow('Choose the original Project')
+    { resourceOnly: { topicId, spaceId: category.spaceId } })).rejects.toThrow('Choose the original Project')
   expect(await owner.list(workspace)).toHaveLength(0)
   const created = await register(category.spaceId)
   expect((await register(category.spaceId)).id).toBe(topicId)
-  await expect(register('another-space')).rejects.toThrow('belongs to the original Project')
+  await expect(register('another-space')).rejects.toThrow('Choose the original Project')
   expect((await owner.list(workspace)).map(topic => topic.id)).toEqual([topicId])
   const saved = await new AgentMuxSpatialStateStore(join(root, 'spatial.json')).read()
   expect(saved?.graph.bindings.some(binding => binding.spaceId === category.spaceId)).toBe(true)

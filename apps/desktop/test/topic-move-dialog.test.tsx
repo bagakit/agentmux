@@ -14,6 +14,9 @@ import { ScratchTopics } from '../src/main/scratch-topics'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
+import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
+import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
+import { desktopProjectCatalog } from '../src/renderer/src/lib/project-topic-navigation'
 import { TopicMoveDialog, type TopicMoveTarget } from '../src/renderer/src/components/TopicMoveDialog'
 import { TopicActionsMenu, TopicContextMenu } from '../src/renderer/src/components/TopicContextMenu'
 import { TopicKnowledgePanel } from '../src/renderer/src/components/TopicKnowledgePanel'
@@ -47,7 +50,7 @@ function button(label: string): HTMLButtonElement {
   expect(node, label).toBeDefined(); return node!
 }
 async function ready() { await settle(() => !document.querySelector('.topic-move-dialog [role="status"]')) }
-async function fixture(withDestination = true) {
+async function fixture(withDestination = true, folders = false) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'topic-move-owner-'))); directories.push(directory)
   const path = join(directory, 'scratch'); await mkdir(path)
   const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', kind: 'folder', path }
@@ -61,6 +64,15 @@ async function fixture(withDestination = true) {
   const layout = createWorkspaceLayout('original-group', tabs.map(tab => tab.id))
   const topics = await scratch.list(workspace)
   const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {}, workspaces: [workspace], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
+  const folder = { id: 'research-folder', hostId: 'local', path: join(directory, 'research'), kind: 'folder' as const, name: 'Research' }
+  if (folders) {
+    await mkdir(folder.path)
+    config.workspaces.push(folder, { ...folder, id: 'registered', path: destination!.directoryPath })
+    vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => scratch.list(workspace))
+    vi.spyOn(api.scratch, 'readTopic').mockImplementation((_workspace, id) => scratch.read(workspace, id))
+    vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+    vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('Not a Git repository'))
+  }
   const sessions = [first, second].map(topic => ({ ...moteAgent('healthy:' + topic.topicId, topic.topicId), workspacePath: topic.directoryPath }))
   useAppStore.setState({ config, sessions, loading: false, activeWorkspaceId: workspace.id, mainSurface: 'workbench', tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])), layouts: { [workspace.id]: layout }, topicCategories: categoriesFromSpatial(original.graph), spaceZoneBindings: desktopBindingsFromSpatial(original.graph), scratchTopicSnapshots: { [workspace.id]: { scope: scratchTopicsScope(workspace), revision: 0, reading: false, error: null, topics } }, workbenchSpaceSelection: { workspaceId: workspace.id, spaceId: first.categorySpaceIds[0]!, zoneId: first.zoneId, topicId: first.topicId, tabId: tabs[0]!.id, groupId: layout.activeGroupId, regionId: tabs[0]!.layout.activeRegionId }, pinnedItems: { [workspace.id]: [first.topicId] }, agentComposerDrafts: { ['healthy:' + first.topicId]: 'Original unsent draft' } })
   await state.commit({ expectedRevision: original.revision, graph: desktopSpatialGraph(useAppStore.getState(), topics, original.graph) })
@@ -69,7 +81,7 @@ async function fixture(withDestination = true) {
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => state.subscribe(listener))
   vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => state.retainDisplayLabels(values))
   disposeClient = await initializeTopicSpatialClient(() => scratch.list(workspace))
-  return { workspace, owner, state, first, second, destination, topics }
+  return { workspace, owner, state, first, second, destination, topics, folder }
 }
 function target(topic: { topicId: string; title: string }): TopicMoveTarget { return { topicId: topic.topicId, title: topic.title } }
 function Moving({ moveTarget, onMoved }: { moveTarget: TopicMoveTarget; onMoved?(): void }) {
@@ -78,15 +90,81 @@ function Moving({ moveTarget, onMoved }: { moveTarget: TopicMoveTarget; onMoved?
 }
 
 describe('whole Topic transfer through the original Host and Core owners', () => {
+  it('can transfer ownership to an existing directory reference without duplicating its membership', async () => {
+    const f = await fixture(true, true), spaceId = directoryIdentity(f.folder.hostId, f.folder.path)
+    useAppStore.setState({ mainSurface: 'agents', focusView: 'list' })
+    const original = useAppStore.getState()
+    const { graph, revision } = (await f.state.read())!
+    graph.bindings.push({ spaceId, zoneId: f.first.zoneId })
+    await f.state.commit({ expectedRevision: revision, graph })
+    await mount(createElement(Moving, { moveTarget: target(f.first) }))
+    await ready()
+    const select = document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!
+    expect(Array.from(select.options, option => option.value)).not.toContain(f.first.ownerSpaceId)
+    await input(select, spaceId)
+    expect(button('Move Topic').disabled).toBe(false)
+    await click(button('Move Topic'))
+    await settle(() => !document.querySelector('.topic-move-dialog'))
+    expect((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic).toMatchObject({
+      ownerSpaceId: spaceId, projectSpaceIds: [spaceId], zoneId: f.first.zoneId
+    })
+    const after = useAppStore.getState()
+    expect(after.mainSurface).toBe('agents')
+    expect(after.workbenchSpaceSelection).toEqual({ ...original.workbenchSpaceSelection, spaceId })
+    const { tabId, regionId } = original.workbenchSpaceSelection!
+    expect(after.tabs[tabId!]!.regions[regionId!]).toBe(original.tabs[tabId!]!.regions[regionId!])
+    expect(after.agentComposerDrafts).toBe(original.agentComposerDrafts)
+  })
+  it('moves to the chosen same-name folder, reopens its original workface and creates a sibling from the same Home', async () => {
+    const f = await fixture(true, true)
+    const before = useAppStore.getState(), spaceId = directoryIdentity(f.folder.hostId, f.folder.path)
+    const original = before.workbenchSpaceSelection!
+    const catalog = () => desktopProjectCatalog(useAppStore.getState())
+    expect(catalog().projectsById.get(f.destination!.spaceId)).toMatchObject({ categoryId: DESTINATION, projectId: f.destination!.spaceId })
+    await mount(createElement(Moving, { moveTarget: target(f.first) }))
+    await ready()
+    const select = document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!
+    const choices = Array.from(select.options).filter(option => option.textContent?.includes('Research'))
+    expect(choices).toHaveLength(2)
+    expect(choices.find(option => option.value === spaceId)?.textContent).toContain(f.folder.path)
+    await input(select, spaceId)
+    await click(button('Move Topic'))
+    await settle(() => !document.querySelector('.topic-move-dialog'))
+    expect(useAppStore.getState().workbenchSpaceSelection).toEqual({ ...original, spaceId })
+    expect(catalog().byZone.get(f.first.zoneId)).toMatchObject({ ownerSpaceId: spaceId, spaceIds: [spaceId] })
+    expect((await f.state.read())!.graph.resources['zone:' + f.first.zoneId]).toMatchObject({ ownerSpaceId: spaceId })
+    await act(async () => root!.render(createElement(WorkspaceSidebar)))
+    const overview = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]'))
+      .find(button => button.dataset.projectEntrySpace === spaceId)!
+    expect(overview.getAttribute('aria-label')).toContain('1 Topic')
+    await click(overview)
+    expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: null })
+    await act(async () => root!.render(createElement(ProjectHomeSurface, { category: catalog().overviewById.get(spaceId)!, scratchWorkspace: f.workspace })))
+    await click(button('Open ' + f.first.title))
+    await settle(() => useAppStore.getState().workbenchSpaceSelection?.tabId === original.tabId)
+    expect(useAppStore.getState().workbenchSpaceSelection).toEqual({ ...original, spaceId })
+    expect(useAppStore.getState().tabs[original.tabId!]!.space).toEqual(before.tabs[original.tabId!]!.space)
+    const terminal = vi.spyOn(useAppStore.getState(), 'promoteWarmTerminal').mockResolvedValue(undefined)
+    await click(button('New Topic'))
+    await settle(() => terminal.mock.calls.length === 1)
+    const selected = useAppStore.getState().workbenchSpaceSelection!
+    expect(selected.spaceId).toBe(spaceId)
+    expect(selected.zoneId).not.toBe(f.first.zoneId)
+    const born = (await f.owner.call('topic.inspect', { topicId: selected.topicId! })).topic!
+    expect(born).toMatchObject({ ownerSpaceId: spaceId, projectSpaceIds: [spaceId], categorySpaceIds: [], zoneId: selected.zoneId })
+    expect(await readFile(join(born.directoryPath, 'topic.md'), 'utf8')).toContain('# New Topic')
+    expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
   it('confirms an exact Topic/revision, moves once and keeps original content, IDs, cwd, workfaces, pin and draft', async () => {
     const f = await fixture(), moved = vi.fn(), before = useAppStore.getState(), graph = (await f.state.read())!.graph
     const bytes = await readFile(join(f.first.directoryPath, 'topic.md'), 'utf8')
     await mount(createElement(Moving, { moveTarget: target(f.first), onMoved: moved })); await ready()
     expect(document.querySelector('.topic-move-dialog')!.textContent).toContain('Original Topic')
     const inspected = (await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!
-    await input(document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!, DESTINATION)
+    await input(document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!, f.destination!.spaceId)
     await click(button('Move Topic')); await settle(() => moved.mock.calls.length === 1)
-    expect(api.topics.call).toHaveBeenCalledWith('topic.move', { topicId: f.first.topicId, categoryId: DESTINATION, expectedRevision: inspected.spatialRevision })
+    expect(api.topics.call).toHaveBeenCalledWith('topic.move', { topicId: f.first.topicId, targetSpaceId: f.destination!.spaceId, expectedRevision: inspected.spatialRevision })
     expect(document.querySelector('.topic-move-dialog')).toBeNull()
     const result = (await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!
     expect(result).toMatchObject({ topicId: f.first.topicId, directoryPath: f.first.directoryPath, zoneId: f.first.zoneId, categorySpaceIds: [f.destination!.spaceId] })
@@ -111,7 +189,7 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     expect(await readFile(join(category.directoryPath, 'category.md'), 'utf8')).toBe('# New destination\n')
     expect(vi.mocked(api.topics.call).mock.calls.some(([method]) => method === 'topic.move')).toBe(false)
     expect((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!.categorySpaceIds).toEqual(f.first.categorySpaceIds)
-    await input(document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!, category.categoryId)
+    await input(document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!, category.spaceId)
     await click(button('Move Topic')); await settle(() => !document.querySelector('.topic-move-dialog'))
     expect((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!.categorySpaceIds).toEqual([category.spaceId])
   })
@@ -136,18 +214,35 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
   it('a real stale revision keeps its destination, blocks blind retry, and refresh permits an explicit confirmed move', async () => {
     const f = await fixture(), original = (await f.state.read())!.graph
     await mount(createElement(Moving, { moveTarget: target(f.first) })); await ready()
-    await input(document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!, DESTINATION)
+    await input(document.querySelector<HTMLSelectElement>('.topic-move-dialog select')!, f.destination!.spaceId)
     await act(async () => { await f.owner.call('topic.category.create', { categoryId: '22222222-2222-4222-8222-222222222222', title: 'Concurrent Category' }) })
     await click(button('Move Topic')); await settle(() => !!document.querySelector('.topic-move-dialog [role="alert"]'))
-    expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe(DESTINATION)
+    expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe(f.destination!.spaceId)
     expect(button('Move Topic').disabled).toBe(true)
     expect((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!.categorySpaceIds).toEqual(f.first.categorySpaceIds)
     expect((await f.state.read())!.graph.regions).toEqual(original.regions)
     await click(button('Refresh Topic and projects')); await ready()
-    expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe(DESTINATION)
+    expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe(f.destination!.spaceId)
     expect(button('Move Topic').disabled).toBe(false)
     await click(button('Move Topic')); await settle(() => !document.querySelector('.topic-move-dialog'))
     expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.move')).toHaveLength(2)
+  })
+  it('keeps a selected destination when ownership cannot be confirmed and does not issue a move', async () => {
+    const f = await fixture()
+    await mount(createElement(Moving, { moveTarget: target(f.first) }))
+    await ready()
+    const select = document.querySelector<HTMLSelectElement>('select')!
+    await input(select, f.destination!.spaceId)
+    vi.mocked(api.topics.call).mockResolvedValueOnce({ topic: { ...f.first, ownerSpaceId: null }, unavailable: [] })
+    await click(button('Refresh Topic and projects'))
+    await ready()
+    expect(select.value).toBe(f.destination!.spaceId)
+    expect(button('Move Topic').disabled).toBe(true)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('could not be confirmed')
+    expect(vi.mocked(api.topics.call).mock.calls.some(([method]) => method === 'topic.move')).toBe(false)
+    await click(button('Refresh Topic and projects'))
+    await ready()
+    expect(button('Move Topic').disabled).toBe(false)
   })
   it('unknown reads preserve the workface and become usable after an explicit refresh', async () => {
     const f = await fixture(), before = useAppStore.getState()
@@ -157,7 +252,7 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     expect(button('Move Topic').disabled).toBe(true)
     expect(useAppStore.getState().tabs).toBe(before.tabs); expect(useAppStore.getState().workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
     await click(button('Refresh Topic and projects')); await ready()
-    await input(document.querySelector<HTMLSelectElement>('select')!, DESTINATION)
+    await input(document.querySelector<HTMLSelectElement>('select')!, f.destination!.spaceId)
     expect(button('Move Topic').disabled).toBe(false)
     await click(button('Cancel'))
     expect(vi.mocked(api.topics.call).mock.calls.some(([method]) => method === 'topic.move')).toBe(false)
@@ -170,9 +265,9 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
       return result
     })
     await mount(createElement(Moving, { moveTarget: target(f.first) })); await ready()
-    await input(document.querySelector<HTMLSelectElement>('select')!, DESTINATION); await click(button('Move Topic'))
+    await input(document.querySelector<HTMLSelectElement>('select')!, f.destination!.spaceId); await click(button('Move Topic'))
     await settle(() => !!document.querySelector('[role="alert"]'))
-    expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe(DESTINATION)
+    expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe(f.destination!.spaceId)
     expect(button('Move Topic').disabled).toBe(true)
     expect((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!.categorySpaceIds).toEqual([f.destination!.spaceId])
     await click(button('Refresh Topic and projects')); await ready()
@@ -186,7 +281,7 @@ describe('whole Topic transfer through the original Host and Core owners', () =>
     const held = new Promise<void>(resolve => { release = resolve })
     vi.mocked(api.topics.call).mockImplementation(async <M extends TopicMethod>(method: M, params: TopicParams<M>): Promise<TopicResult<M>> => { if (method === 'topic.move') await held; return call(method, params) })
     await mount(createElement(TopicMoveDialog, { target: target(f.first), onClose: close })); await ready()
-    await input(document.querySelector<HTMLSelectElement>('select')!, DESTINATION); await click(button('Move Topic'))
+    await input(document.querySelector<HTMLSelectElement>('select')!, f.destination!.spaceId); await click(button('Move Topic'))
     const newer = { ...useAppStore.getState().workbenchSpaceSelection!, topicId: f.second.topicId, zoneId: f.second.zoneId }
     await act(async () => { useAppStore.setState({ workbenchSpaceSelection: newer }); root!.render(createElement(TopicMoveDialog, { target: target(f.second), onClose: close })) }); await ready()
     await act(async () => { release(); await held }); await settle(() => vi.mocked(api.spatial.read).mock.calls.length >= 3)

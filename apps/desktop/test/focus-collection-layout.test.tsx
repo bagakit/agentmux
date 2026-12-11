@@ -726,7 +726,7 @@ it('prepares one original Collection Topic across sources, repeating the same cr
       const { topicId } = params as { topicId: string }
       created = { ...moteTopic(topicId, 'New Topic', false), kind: 'topic' }
       return { topic: { topicId, hostId: scratchWorkspace.hostId, zoneId: source(created).zoneId,
-        categorySpaceIds: [category.spaceId], chatIds: [], spatialRevision: 2, title: created.title, summary: '', directoryPath: created.directoryPath },
+        ownerSpaceId: category.spaceId, projectSpaceIds: [category.spaceId], categorySpaceIds: [category.spaceId], chatIds: [], spatialRevision: 2, title: created.title, summary: '', directoryPath: created.directoryPath },
         diskDurability: 'confirmed' }
     })
   vi.spyOn(api.scratch, 'readTopic').mockImplementation(async () => created)
@@ -743,7 +743,7 @@ it('prepares one original Collection Topic across sources, repeating the same cr
   expect(create).not.toHaveBeenCalled()
   expect(useAppStore.getState().tabs).toBe(original.tabs)
   await clickDerive('[data-task-confirm]')
-  expect(create).toHaveBeenCalledWith('topic.create', { topicId: expect.any(String), title: 'New Topic', categoryId: category.categoryId })
+  expect(create).toHaveBeenCalledWith('topic.create', { topicId: expect.any(String), title: 'New Topic', spaceId: category.spaceId })
   expect(document.querySelector('[data-derived-page]')?.textContent).toContain('Creation receipt unavailable')
   expect(useAppStore.getState().tabs).toBe(original.tabs)
   const open = vi.spyOn(useAppStore.getState(), 'openLauncher').mockReturnValueOnce(undefined)
