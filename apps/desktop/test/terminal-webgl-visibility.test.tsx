@@ -820,8 +820,90 @@ async function contendForLive(count: number) {
   return { ...group, send }
 }
 
-it.each([[2, false], [12, false], [29, false], [12, true]] as const)(
-  'live contention bounds initial and subsequent batches ahead of a visible echo with %i hidden Runs (hide pending %s)', async (count, hidePending) => {
+function liveContentionSample() {
+  const terminals = rendererPerformance.snapshot().terminals
+  expect(terminals.every(term => !term.inFlightWrites && !term.queuedItems && !term.queuedBytes)).toBe(true)
+  const hidden = terminals.filter(term => !term.visible)
+  const delivery = hidden.map(term => term.liveDelivery)
+  return {
+    hiddenRuns: hidden.length,
+    events: delivery.reduce((n, cost) => n + cost.events, 0),
+    bytes: delivery.reduce((n, cost) => n + cost.bytes, 0),
+    writes: hidden.reduce((n, term) => n + term.writes.live.completed, 0),
+    peakQueuedItems: Math.max(...delivery.map(cost => cost.peakQueuedItems)),
+    peakQueuedBytes: Math.max(...delivery.map(cost => cost.peakQueuedBytes)),
+    evictedBytes: delivery.reduce((n, cost) => n + cost.evictedBytes, 0),
+    queueWaitMaxMs: Math.max(...delivery.map(cost => cost.queueWait.maxMs)),
+    compositions: delivery.reduce((n, cost) => n + cost.compose.count, 0),
+    composeMaxMs: Math.max(...delivery.map(cost => cost.compose.maxMs)),
+    callbackWallMaxMs: Math.max(...hidden.map(term => term.writes.live.callbackWall.maxMs)),
+    visibleEchoes: terminals.find(term => term.visible)!.writes.live.completed,
+    replies: fixture.write.mock.calls.filter(([, , source]) => source === 'terminal-protocol').length
+  }
+}
+
+it.for([4, 24])('sustained hidden small packets on %i Runs preserve visible echoes and split private replies', async (count, { task }) => {
+  const { peers, hidden, foreground, echo } = await contendForLive(count)
+  const frames = 'ABCDEFGHIJKLMNOPQRST'
+  // Keep MessageChannel turns real. Advance the cadence clock and xterm's
+  // headless callback timers together, without charging test-runner delays.
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const origin = Date.now(), start = performance.now()
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + (Date.now() - origin))
+  const turn = async () => {
+    await yieldTerminalWork(undefined, 'hidden-live')
+    await yieldTerminalWork()
+    await vi.advanceTimersByTimeAsync(10)
+  }
+  try {
+    await act(async () => {
+      let cursor = 4
+      for (const [frame, text] of [...frames].entries()) {
+        // Private CPR stays with the parser, even on a Run whose ordinary
+        // DSR queries have a Native owner.
+        const query = frame === 2 ? '\x1b[?' : frame === 3 ? '6n' : undefined
+        for (const [index, peer] of peers.entries()) {
+          const event = liveOutput(query ?? index.toString(36) + text, cursor, peer)
+          if (event.event.type === 'terminal-output') event.event.terminalReplies = { profile: 'native_dsr_da', queryEndBytes: [] }
+          fixture.subscribe.mock.calls[index + 1]![0](event)
+        }
+        cursor += query?.length ?? 2
+        foreground.userInput(text)
+        expect(fixture.write).toHaveBeenLastCalledWith(session.control, text, 'user', expect.anything())
+        echo(liveOutput(text, 7 + frame))
+        await turn()
+        expect(foreground.completed.at(-1)).toBe(text)
+        if (frame === 0) expect(hidden.every(term => term.completed.length === 2)).toBe(true)
+        if (frame === 10) expect(fixture.write.mock.calls.filter(([, , source]) => source === 'terminal-protocol')).toHaveLength(count)
+      }
+      await vi.advanceTimersByTimeAsync(90)
+      await turn()
+    })
+    expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before ' + frames)
+    expect(fixture.write.mock.calls.filter(([, , source]) => source === 'user').map(([, data]) => data).join('')).toBe(frames)
+    for (const [index, term] of hidden.entries()) {
+      const text = [...frames.replace('CD', '')].map(frame => index.toString(36) + frame).join('')
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('tail' + text)
+      // Allow one replay write and one extra parser call at the first live CSI.
+      expect(term.completed.length).toBeLessThanOrEqual(7)
+      expect(fixture.write).toHaveBeenCalledWith(peers[index]!.control, '\x1b[?1;9R', 'terminal-protocol', expect.anything())
+    }
+    const sample = liveContentionSample()
+    expect(sample).toMatchObject({ hiddenRuns: count, events: count * frames.length, bytes: count * (frames.length * 2 + 1),
+      evictedBytes: 0, visibleEchoes: frames.length, replies: count, compositions: sample.writes })
+    expect(sample.writes).toBeLessThanOrEqual(5 * count)
+    expect(sample.peakQueuedItems).toBeGreaterThan(1)
+    expect(sample.queueWaitMaxMs).toBeGreaterThan(0)
+    expect(sample.queueWaitMaxMs).toBeLessThanOrEqual(100)
+    Object.assign(task.meta, { benchmark: { [`hidden-small-${count}`]: sample } })
+  } finally {
+    clock.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
+it.for([[2, false], [12, false], [29, false], [12, true]] as const)(
+  'live contention bounds initial and subsequent batches ahead of a visible echo with %i hidden Runs (hide pending %s)', async ([count, hidePending], { task }) => {
     const { peers, mount, hidden, foreground, echo, send } = await contendForLive(count)
     const first = '\0'.repeat(TERMINAL_LIVE_OUTPUT_BATCH_BYTES - 3) + '\x1b[5'
     const held: Array<() => void> = []
@@ -864,7 +946,10 @@ it.each([[2, false], [12, false], [29, false], [12, true]] as const)(
       await nextTask
       key('x', 8)
       await vi.waitFor(() => expect(foreground.completed).toContain('x'))
-      await vi.waitFor(() => expect(fixture.write).toHaveBeenCalledTimes(count + 2))
+      await vi.waitFor(() => {
+        expect(fixture.write).toHaveBeenCalledTimes(count + 2)
+        expect(hidden.every(term => term.completed.at(-1)?.endsWith('nend'))).toBe(true)
+      })
     })
     expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before wx')
     expect(fixture.write).toHaveBeenNthCalledWith(1, session.control, 'w', 'user', expect.anything())
@@ -883,6 +968,13 @@ it.each([[2, false], [12, false], [29, false], [12, true]] as const)(
       expect(sample.issuedAtEcho - sample.issuedAtKey).toBeLessThanOrEqual(1)
     }
     expect(samples[1]!.issuedAtWrite - count, 'background work progresses between visible turns').toBe(1)
+    const sample = liveContentionSample()
+    expect(sample).toMatchObject({ hiddenRuns: count, events: count, bytes: count * (first.length + 4), writes: 2 * count,
+      compositions: 2 * count, evictedBytes: 0, visibleEchoes: 2, replies: count })
+    Object.assign(task.meta, { benchmark: { [`pressure-${count}${hidePending ? '-hide' : ''}`]: {
+      ...sample, maxAhead: Math.max(...samples.map(item => item.issuedAtEcho - item.issuedAtKey)),
+      echoMaxMs: Math.max(...samples.map(item => item.parserMs))
+    } } })
   })
 
 it.each(['history', 'empty', 'failed'])('limits simultaneous hidden backfills ahead of input and preserves the live suffix (%s)', async result => {
