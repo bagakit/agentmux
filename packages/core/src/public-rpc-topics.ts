@@ -30,6 +30,8 @@ export type KnowledgeTopic = {
   topicId: string; hostId: string; zoneId: string; directoryPath: string;
   workspaceId?: string; contentIdentity?: string;
   title: string; summary: string; categorySpaceIds: string[]; chatIds: string[];
+  /** Membership can include references. Only the owner may manage a Topic. */
+  ownerSpaceId?: string | null; projectSpaceIds?: string[];
   spatialRevision: number; contentKind?: 'topic' | 'mote'; readError?: string
   archiveState?: 'active' | 'archived' | 'unknown'
 }
@@ -110,10 +112,14 @@ export type TopicParameterMap = {
   'topic.category.rename': { categoryId: string; title: string; expectedRevision: string }
   'topic.ls': { categoryId?: string; topicId?: string; motes?: 'all' | 'new-targets' }
   'topic.inspect': { topicId: string }
-  'topic.create': { topicId: string; title: string; categoryId?: string }
+  'topic.create': { topicId: string; title: string } & (
+    { spaceId: string; categoryId?: never } | { categoryId?: string; spaceId?: never }
+  )
   'topic.promote.apply': { topicId: string; operationId: string }
   'topic.promote.inspect': { topicId: string; operationId?: string }
-  'topic.move': { topicId: string; categoryId: string; expectedRevision: number }
+  'topic.move': { topicId: string; expectedRevision: number } & (
+    { targetSpaceId: string; categoryId?: never } | { categoryId: string; targetSpaceId?: never }
+  )
   'topic.migrate.preview': Record<string, never>
   'topic.migrate.apply': { expectedRevision: number }
   'topic.knowledge.ls': { topicId: string; limit?: number; includeEntryResources?: true }
@@ -207,9 +213,18 @@ export function parseTopicCategory(value: unknown): TopicCategory {
   return p as TopicCategory
 }
 function parseTopic(value: unknown): KnowledgeTopic {
-  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['topicId','hostId','zoneId','directoryPath','title','summary','categorySpaceIds','chatIds','spatialRevision','contentKind','workspaceId','contentIdentity','readError','archiveState'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['topicId','hostId','zoneId','directoryPath','title','summary','categorySpaceIds','ownerSpaceId','projectSpaceIds','chatIds','spatialRevision','contentKind','workspaceId','contentIdentity','readError','archiveState'], code)
   topicId(p.topicId, code); string(p.hostId, code); string(p.zoneId, code); string(p.directoryPath, code); string(p.title, code)
   if (typeof p.summary !== 'string') invalid('Topic summary is invalid.', code)
+  if (p.projectSpaceIds !== undefined) {
+    if (!Array.isArray(p.projectSpaceIds) || p.projectSpaceIds.length > 10000)
+      invalid('Topic project membership must be a bounded array.', code)
+    for (const spaceId of p.projectSpaceIds) spaceIdentityString(spaceId, 'Topic Project', code)
+  }
+  if (p.ownerSpaceId !== undefined && p.ownerSpaceId !== null) {
+    const owner = spaceIdentityString(p.ownerSpaceId, 'Topic owner', code)
+    if (p.projectSpaceIds !== undefined && !p.projectSpaceIds.includes(owner)) invalid('Topic owner is outside its projects.', code)
+  }
   stringArray(p.categorySpaceIds, code); stringArray(p.chatIds, code); count(p.spatialRevision, code)
   if (p.readError !== undefined) string(p.readError, code)
   if (p.workspaceId !== undefined) string(p.workspaceId, code)
@@ -327,9 +342,9 @@ const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.knowledge.template': [],
   'topic.category.ls': [], 'topic.category.create': ['categoryId','title'],
   'topic.category.rename': ['categoryId','title','expectedRevision'], 'topic.ls': ['categoryId','topicId','motes'],
-  'topic.inspect': ['topicId'], 'topic.create': ['topicId','title','categoryId'],
+  'topic.inspect': ['topicId'], 'topic.create': ['topicId','title','categoryId','spaceId'],
   'topic.promote.apply': ['topicId','operationId'], 'topic.promote.inspect': ['topicId','operationId'],
-  'topic.move': ['topicId','categoryId','expectedRevision'], 'topic.migrate.preview': [], 'topic.migrate.apply': ['expectedRevision'],
+  'topic.move': ['topicId','categoryId','targetSpaceId','expectedRevision'], 'topic.migrate.preview': [], 'topic.migrate.apply': ['expectedRevision'],
   'topic.knowledge.ls': ['topicId','limit','includeEntryResources'], 'topic.knowledge.search': ['topicId','query','limit','includeEntryResources','categorySpaceId'],
   'topic.knowledge.history': ['topicId','query','searchId','limit'],
   'topic.knowledge.read': ['topicId','entryId','expectedResource'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource']
@@ -362,7 +377,14 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
   if (method === 'topic.knowledge.search' && p.categorySpaceId !== undefined)
     spaceIdentityString(p.categorySpaceId, 'Original Topic Category Space', code)
   if (method === 'topic.ls' && p.motes !== undefined && p.motes !== 'all' && p.motes !== 'new-targets') invalid('Choose all or new-targets for the Mote directory.', code)
-  if (p.categoryId !== undefined || method === 'topic.category.create' || method === 'topic.category.rename' || method === 'topic.move') categoryId(p.categoryId, code)
+  if (p.categoryId !== undefined || method === 'topic.category.create' || method === 'topic.category.rename') categoryId(p.categoryId, code)
+  if (method === 'topic.create' || method === 'topic.move') {
+    const target = method === 'topic.create' ? p.spaceId : p.targetSpaceId
+    if (target !== undefined) {
+      spaceIdentityString(target, 'Topic Project', code)
+      if (p.categoryId !== undefined) invalid('Specify one Project or one legacy category.', code)
+    } else if (method === 'topic.move' && p.categoryId === undefined) invalid('Moving a Topic requires a destination Project.', code)
+  }
   if (PARAM_FIELDS[method].includes('title')) title(p.title, code)
   if (method === 'topic.category.rename') revision(p.expectedRevision, code)
   if (method === 'topic.move' || method === 'topic.migrate.apply') count(p.expectedRevision, code)
@@ -442,7 +464,10 @@ export function parseTopicResult<M extends TopicMethod>(method: M, value: unknow
     })
   } else if (method === 'topic.inspect' || method === 'topic.create' || method === 'topic.move') {
     if (p.topic !== null || method !== 'topic.inspect') {
-      if (parseTopic(p.topic).topicId !== input.topicId) invalid('Another Topic was returned.', code)
+      const topic = parseTopic(p.topic)
+      if (topic.topicId !== input.topicId) invalid('Another Topic was returned.', code)
+      if (method === 'topic.move' && input.targetSpaceId !== undefined && topic.ownerSpaceId !== input.targetSpaceId)
+        invalid('The Topic did not move to the requested Project.', code)
     }
     if (method === 'topic.move') { stringArray(p.previousCategorySpaceIds, code); count(p.spatialRevision, code) }
   } else if (method === 'topic.migrate.preview') {
