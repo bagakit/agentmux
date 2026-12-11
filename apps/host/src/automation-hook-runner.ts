@@ -28,6 +28,20 @@ const versionIssue = 'Original message versions unconfirmed. Retained for anothe
 function versionUnavailable():never {throw new AgentMuxError(versionIssue,'CONTEXT_VERSION_UNCONFIRMED')}
 const retryIssue = 'Live event check unavailable. Check the original account, conversation access and Mote Home.'
 const deliveryIssue = 'Input unconfirmed. Keep the original conversation and check this receipt again.'
+const historyObservationPageBudget = 4
+const historyObservationInitialBackoffMs = 1000
+const historyObservationMaxBackoffMs = 30000
+const historyObservationCacheLimit = 256
+type HistoryObservation = {
+  attempts: number
+  nextAt: number
+  inFlight: Promise<AutomationHookReceipt['execution'] | undefined> | undefined
+}
+type HistoryObservationCandidate = {
+  event: AutomationHookReceipt
+  execution: NonNullable<AutomationHookReceipt['execution']>
+  state: HistoryObservation | undefined
+}
 
 /** Independent of Main heartbeats. No network, launch or store creation while idle. */
 export class HookRunner {
@@ -39,6 +53,8 @@ export class HookRunner {
   private inspectAfter = 0
   private inspectAt = 0
   private readonly delivering = new Set<number>()
+  private readonly historyObservations = new Map<number,HistoryObservation>()
+  private historyObservationCursor = 0
 
   constructor(private readonly store:ContextStore,private readonly owner:ContextMux,
     private readonly authorize:(target:MotePreferencesTarget,caller:UserContextCaller)=>Promise<string>,
@@ -96,7 +112,12 @@ export class HookRunner {
     this.timer.unref()
   }
 
-  close() { this.stop.abort(); clearTimeout(this.timer) }
+  close() {
+    this.stop.abort()
+    clearTimeout(this.timer)
+    this.historyObservations.clear()
+    this.historyObservationCursor = 0
+  }
 
   async poll() {
     if (!this.destination || this.stop.signal.aborted || !this.store.exists) return
@@ -337,51 +358,144 @@ export class HookRunner {
     }
   }
 
+  private rememberHistoryObservation(id:number,state:HistoryObservation) {
+    this.historyObservations.set(id,state)
+    while (this.historyObservations.size>historyObservationCacheLimit) {
+      const evict = [...this.historyObservations].find(([candidateId,candidate]) =>
+        candidateId!==id && !candidate.inFlight)
+      if (!evict) return
+      this.historyObservations.delete(evict[0])
+    }
+  }
+
+  private deferHistoryObservation(id:number,state:HistoryObservation) {
+    state.inFlight = undefined
+    state.attempts++
+    const exponent = Math.min(state.attempts-1,5)
+    state.nextAt = Date.now() + Math.min(historyObservationInitialBackoffMs * 2 ** exponent,historyObservationMaxBackoffMs)
+    this.rememberHistoryObservation(id,state)
+  }
+
+  private async observeReceipt(event:AutomationHookReceipt,threads:HookDestination['threads']) {
+    const {execution,scheduleId,at,id} = event
+    if (!execution) return
+    try {
+      this.stop.signal.throwIfAborted()
+      const ref = await threads.reconcileOccurrence(scheduleId,at)
+      if (ref?.refused) {
+        const rules = this.store.hooks.rules!
+        rules.finish(id,'cancelled',ref,'Core confirmed no input was delivered.')
+        event.execution = rules.execution(id)!
+        return event.execution
+      }
+      if (!ref?.accepted) {
+        if (execution.status==='accepted') execution.issue = 'Original receipt unavailable. Refresh to check again.'
+        return event.execution
+      }
+      // Do not make a confirmed acceptance depend on the separate result read.
+      if (execution.status==='unknown') {
+        this.stop.signal.throwIfAborted()
+        const rules = this.store.hooks.rules!
+        rules.finish(id,'accepted',ref)
+        event.execution = rules.execution(id)!
+      }
+      const page = await threads.readHistory({scheduleId,from:at,to:at+1,limit:1},this.stop.signal)
+      const entry = page.entries.find(row => row.operationId === event.submissionId && row.agentSessionId === ref.agentSessionId)
+      if (!entry || page.coverage==='unconfirmed') {
+        event.execution!.issue = 'Original result unconfirmed. Refresh to check again.'
+        return event.execution
+      }
+      const state = entry.nativeResult.state
+      const status = state === 'completed' ? 'completed' : state === 'failed' || state === 'interrupted' ? 'failed' : 'accepted'
+      this.stop.signal.throwIfAborted()
+      const rules = this.store.hooks.rules!
+      rules.finish(id,status,ref,state === 'interrupted' ? 'Interrupted' : undefined)
+      event.execution = rules.execution(id)!
+    } catch (error) {
+      if (this.stop.signal.aborted) throw error
+      event.execution!.issue = 'Original receipt unavailable. Refresh to check again.'
+    }
+    return event.execution
+  }
+
+  private rotateHistoryObservationCandidates(candidates:HistoryObservationCandidate[]) {
+    const ordered = [...candidates].sort((left,right)=>left.event.id-right.event.id)
+    if (!ordered.length) return ordered
+    const pivot = ordered.findIndex(candidate=>candidate.event.id>=this.historyObservationCursor)
+    const start = pivot<0 ? 0 : pivot
+    return ordered.slice(start).concat(ordered.slice(0,start))
+  }
+
   /** Read-only with respect to Core. A lost acknowledgement never creates another input. */
   async observe(events:AutomationHookReceipt[],caller:UserContextCaller) {
     const threads = this.destination?.threads
     if (!threads) return
+    const waiting: { event:AutomationHookReceipt; execution:NonNullable<AutomationHookReceipt['execution']>; state:HistoryObservation }[] = []
+    const candidates: HistoryObservationCandidate[] = []
     for (const event of events) {
-      const {execution,scheduleId,at,id} = event
-      if (!execution || this.delivering.has(id) || !['unknown','accepted'].includes(execution.status)) continue
-      await caller.assertCurrent()
-      try {
-        const ref = await threads.reconcileOccurrence(scheduleId,at)
-        if (ref?.refused) {
-          const rules = this.store.hooks.rules!
-          rules.finish(id,'cancelled',ref,'Core confirmed no input was delivered.')
-          event.execution = rules.execution(id)!
-          continue
-        }
-        if (!ref?.accepted) {
-          if (execution.status==='accepted') execution.issue = 'Original receipt unavailable. Refresh to check again.'
-          continue
-        }
-        // Do not make a confirmed acceptance depend on the separate result read.
-        if (execution.status==='unknown') {
-          await caller.assertCurrent()
-          if (this.stop.signal.aborted) return
-          const rules = this.store.hooks.rules!
-          rules.finish(id,'accepted',ref)
-          event.execution = rules.execution(id)!
-        }
-        const page = await threads.readHistory({scheduleId,from:at,to:at+1,limit:1},caller.signal)
-        const entry = page.entries.find(row => row.operationId === event.submissionId && row.agentSessionId === ref.agentSessionId)
-        if (!entry || page.coverage==='unconfirmed') {
-          event.execution!.issue = 'Original result unconfirmed. Refresh to check again.'
-          continue
-        }
-        const state = entry.nativeResult.state
-        const status = state === 'completed' ? 'completed' : state === 'failed' || state === 'interrupted' ? 'failed' : 'accepted'
-        await caller.assertCurrent()
-        if (this.stop.signal.aborted) return
-        const rules = this.store.hooks.rules!
-        rules.finish(id,status,ref,state === 'interrupted' ? 'Interrupted' : undefined)
-        event.execution = rules.execution(id)!
-      } catch {
-        caller.signal?.throwIfAborted()
-        event.execution!.issue = 'Original receipt unavailable. Refresh to check again.'
+      const {execution,id} = event
+      if (!execution || this.delivering.has(id) || !['unknown','accepted'].includes(execution.status)) {
+        if (execution && (execution.status==='cancelled' || execution.status==='completed' || execution.status==='failed'))
+          this.historyObservations.delete(id)
+        continue
       }
+      await caller.assertCurrent()
+      const saved = this.historyObservations.get(id)
+      if (saved?.inFlight) {
+        waiting.push({event,execution,state:saved})
+        continue
+      }
+      if (saved && saved.nextAt>Date.now()) {
+        event.execution = this.store.hooks.rules?.execution(id) ?? execution
+        continue
+      }
+      candidates.push({event,execution,state:saved})
+    }
+    for (const {event,state} of waiting) {
+      const observed = await state.inFlight
+      await caller.assertCurrent()
+      if (observed) event.execution = observed
+    }
+    const unobserved = candidates.filter(candidate=>!candidate.state)
+    const due = candidates.filter(candidate=>!!candidate.state)
+    const ordered = [...this.rotateHistoryObservationCandidates(unobserved),
+      ...this.rotateHistoryObservationCandidates(due)]
+    let budget = historyObservationPageBudget
+    for (const {event,execution} of ordered) {
+      const {id} = event
+      const current = this.historyObservations.get(id)
+      if (current?.inFlight) {
+        const observed = await current.inFlight
+        await caller.assertCurrent()
+        event.execution = observed ?? this.store.hooks.rules?.execution(id) ?? execution
+        continue
+      }
+      if (current && current.nextAt>Date.now()) {
+        event.execution = this.store.hooks.rules?.execution(id) ?? execution
+        continue
+      }
+      if (!budget) continue
+      budget--
+      this.historyObservationCursor = id + 1
+      const state = current ?? { attempts:0, nextAt:0, inFlight:undefined }
+      const attempt = this.observeReceipt(event,threads)
+      state.inFlight = attempt
+      this.rememberHistoryObservation(id,state)
+      let observed: AutomationHookReceipt['execution'] | undefined
+      try {
+        observed = await attempt
+      } catch (error) {
+        if (state.inFlight===attempt) state.inFlight = undefined
+        if (this.historyObservations.get(id)===state) this.historyObservations.delete(id)
+        throw error
+      }
+      state.inFlight = undefined
+      const latest = observed ?? this.store.hooks.rules?.execution(id) ?? execution
+      event.execution = latest
+      if (latest.status==='cancelled' || latest.status==='completed' || latest.status==='failed') {
+        if (this.historyObservations.get(id)===state) this.historyObservations.delete(id)
+      } else this.deferHistoryObservation(id,state)
+      await caller.assertCurrent()
     }
   }
 }
