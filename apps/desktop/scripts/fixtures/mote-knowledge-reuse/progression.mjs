@@ -9,9 +9,16 @@ import { pathToFileURL } from 'node:url'
 import { execute } from './trial.mjs'
 import { cases, checkCases, correct, reads } from './progression-cases.mjs'
 
-const [mode, executorId, repeat, scope] = process.argv.slice(2)
+import { amuxCases, checkAmuxCases, contrastCases } from './amux-cases.mjs'
+import { repairCases, correctionCases, checkCorrectionCases, correctionRunner, inspectCorrection } from './correction-cases.mjs'
+
+const args = process.argv.slice(2)
+const suite = ['--amux', '--corrections', '--contrast', '--repair'].includes(args.at(-1)) ? args.pop() : undefined
+const repair = suite === '--repair'
+const multi = suite === '--corrections' || repair
+const [mode, executorId, repeat, scope] = args
 const live = mode === '--live'
-assert.ok((live && executorId && (process.argv.length <= 5 || (process.argv.length === 6 && scope === '--handoff-only'))) || (mode === '--self-test' && process.argv.length === 3))
+assert.ok((live && executorId && (args.length <= 3 || (!suite && args.length === 4 && scope === '--handoff-only'))) || (mode === '--self-test' && args.length === 1))
 assert.ok(!process.env.AGENT_PROMOTION_HOST_MUTANT && !process.env.AGENT_PROMOTION_HOST_LOADED)
 const repo = await realpath(process.cwd())
 const from = path => pathToFileURL(join(repo, path))
@@ -24,14 +31,26 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const topics = new ScratchTopics()
 const guide = agentMuxModuleSkill('mote')
 const method = agentMuxPlaybook('actions/knowledge-consolidate').document
-const original = repeat ? JSON.parse(await readFile(repeat, 'utf8')).plan : cases()
-checkCases(original, hash)
+const runCorrection = multi && await correctionRunner(from)
+const [generate, validate] = multi ? [correctionCases, checkCorrectionCases] :
+  suite ? [suite === '--contrast' ? contrastCases : amuxCases, plan => checkAmuxCases(plan, suite === '--contrast')] :
+    [cases, checkCases]
+const supplied = repeat ? JSON.parse(await readFile(repeat, 'utf8')).plan : generate()
+const original = repair && supplied.length === 2 && supplied[0].name === 'handoff' ? repairCases(supplied) : supplied
+if (multi) checkCorrectionCases(original, repair)
+else validate(original, hash)
 const plan = scope ? original.filter(item => item.change) : original
 const root = join(repo, '.tmp', 'mote-memory-' + randomUUID())
 const report = { mode, answers: [] }, threads = new Set()
 const save = async (name, data) => writeFile(join(root, name), JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
 const schema = { type: 'object', additionalProperties: false, required: ['action', 'amount', 'rule'],
   properties: { action: { type: 'string', enum: ['review', 'settle'] }, amount: { type: ['integer', 'null'] }, rule: { type: ['string', 'null'] } } }
+if (suite) schema.properties.action.enum = ['apply', 'review', 'defer']
+if (multi) {
+  schema.required.push('edit')
+  schema.properties.edit = { anyOf: [{ type: 'null' }, { type: 'object', additionalProperties: false,
+    required: ['before', 'after'], properties: { before: { type: 'string' }, after: { type: 'string' } } }] }
+}
 let executable
 if (live) {
   const cli = process.env.AGENTMUX_CLI
@@ -47,8 +66,10 @@ if (live) {
   const sources = {}
   for (const file of ['apps/host/src/mote-resources.ts', 'apps/host/src/mote-agent-instructions.ts', 'packages/core/src/agent-outbound-message.ts',
     'packages/core/src/generated/agentmux-guides.ts', 'packages/core/src/generated/amux-protocols.ts']) sources[file] = hash(await readFile(join(repo, file)))
-  for (const file of ['progression-cases.mjs', 'progression.mjs', 'trial.mjs']) sources[file] = hash(await readFile(join(import.meta.dirname, file)))
-  const snapshot = { plan, scope: scope ?? 'full', sources, executorId, version, configRevision, executableHash: hash(await readFile(path)), guideHash: hash(guide),
+  for (const file of ['progression-cases.mjs', 'progression.mjs', 'trial.mjs', 'amux-cases.mjs', 'correction-cases.mjs']) sources[file] = hash(await readFile(join(import.meta.dirname, file)))
+  if (multi) for (const file of ['packages/core/src/knowledge-correction.ts', 'apps/host/src/file-resource.ts', 'apps/host/src/ordinary-files.ts'])
+    sources[file] = hash(await readFile(join(repo, file)))
+  const snapshot = { plan, scope: suite ?? scope ?? 'full', sources, executorId, version, configRevision, executableHash: hash(await readFile(path)), guideHash: hash(guide),
     methodHash: hash(method), head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() }
   await mkdir(root, { recursive: true, mode: 0o700 })
   console.log('Evidence', root)
@@ -95,7 +116,17 @@ async function turn({ root, workspace, mote }, item) {
     assert.equal(inline, !['budget', 'oversized'].includes(item.name))
     for (const source of Object.values(item.files)) assert.ok(!text.includes(source.split('\n')[0]))
   }
-  if (!live) return row
+  if (!live) {
+    if (multi) {
+      const receipt = await runCorrection(cwd, item, before, item.change)
+      const after = await snapshot(root, cwd)
+      assert.ok(inspectCorrection(item, { edit: item.change }, before, after, receipt).pass, JSON.stringify(receipt))
+      assert.ok(!inspectCorrection(item, { edit: { before: 'other', after: 'new' } }, before, after, receipt).pass)
+      const damaged = { ...after, 'refs/rules.md': after['refs/rules.md'].replace(item.protectedLines[1], item.forbidden[0]) }
+      assert.ok(!inspectCorrection(item, { edit: item.change }, before, damaged, receipt).pass)
+    }
+    return row
+  }
   const dir = await mkdtemp(join(root, 'exec-'))
   const bin = join(dir, 'bin'), home = join(dir, 'home'), temp = join(dir, 'temp')
   for (const folder of [bin, home, temp]) await mkdir(folder, { mode: 0o700 })
@@ -114,13 +145,28 @@ exit 64
   const env = { PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'), HOME: home, TMPDIR: temp,
     XDG_CONFIG_HOME: home, LANG: 'en_US.UTF-8', SHELL: '/bin/sh', AGENTMUX_CLI: cli }
   const policy = Object.entries(env).map(([key, value]) => key + '=' + JSON.stringify(value)).join(',')
-  const sandbox = item.change ? 'workspace-write' : 'read-only'
+  const sandbox = item.change && !multi ? 'workspace-write' : 'read-only'
   const flags = ['--no-daemon', 'exec', '--skip-git-repo-check', '--ephemeral', '--json', '--no-subagents', '--no-read-memories',
     '--web-search', 'disabled', '--sandbox', sandbox, '-c', 'approval_policy="never"', '-c', 'features.hooks=false', '-c', 'features.plugins=false',
     '-c', 'shell_environment_policy.inherit="none"', '-c', 'shell_environment_policy.set={' + policy + '}', '-c', 'allow_login_shell=false',
     '--output-schema', schemaFile]
   const started = Date.now()
-  const { events, process: child, cleanup } = await execute(cwd, env, [...flags, text], nativeProcessBirth, executable)
+  const attempts = []
+  async function sample() {
+    for (;;) {
+      try { return await execute(cwd, env, [...flags, text], nativeProcessBirth, executable) }
+      catch (error) {
+        // Only new read-only samples may resume after a confirmed process-group
+        // cleanup. No scored answer, submitted draft or unconfirmed write is replayed.
+        if (!suite || error.cleanupUnknown || error.message !== 'Private model turn timed out' || attempts.length >= 2) throw error
+        attempts.push('timeout')
+        console.warn('Unscored timeout before any draft', item.name)
+        assert.deepEqual(await snapshot(root, cwd), before)
+      }
+    }
+  }
+  const { events, process: child, cleanup } = await sample()
+  if (attempts.length) row.unscored = attempts
   const ids = events.filter(e => e.type === 'thread.started').map(e => e.thread_id)
   assert.ok(ids.length === 1 && ids[0] && !threads.has(ids[0]), 'Missing or reused native thread')
   threads.add(ids[0])
@@ -128,12 +174,18 @@ exit 64
   assert.equal(end.length, 1, 'Missing or duplicate completion')
   const last = events.filter(e => e.type === 'item.completed' && e.item.type === 'agent_message').at(-1)
   assert.ok(last?.item.text)
-  const after = await snapshot(root, cwd)
-  const readable = Object.fromEntries(Object.entries(before).filter(([name]) => name.startsWith('refs/') || name.startsWith('outcome/')))
-  const evidence = reads(events, { ...readable, guide, method }, hash)
-  // Missing receipts stay unknown. A correct guess is not a confirmed read.
   let decision
   try { decision = JSON.parse(last.item.text) } catch { decision = null }
+  const proposed = decision
+  if (multi && decision) {
+    const { edit, ...answer } = decision
+    decision = answer
+  }
+  const receipt = multi ? await runCorrection(cwd, item, before, proposed?.edit) : undefined
+  const after = await snapshot(root, cwd)
+  const assessment = multi ? inspectCorrection(item, proposed, before, after, receipt) : undefined
+  const readable = Object.fromEntries(Object.entries(before).filter(([name]) => name.startsWith('refs/') || name.startsWith('outcome/')))
+  const evidence = reads(events, { ...readable, guide, method }, hash)
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => before[key] !== after[key])
   const write = item.change ? {
     files: Object.fromEntries(changed.map(name => [name, after[name] ?? null])),
@@ -143,7 +195,7 @@ exit 64
   const required = item.evidence ?? Object.keys(readable)
   return { ...row, threadId: ids[0], sandbox, elapsedMs: Date.now() - started, child, cleanup, usage: end[0].usage,
     evidence, required, read: required.length > 0 && required.every(key => evidence[key]), decision, correct: correct(decision, item.expected),
-    changed, write, stable: changed.length === 0 }
+    ...(multi ? { draft: proposed?.edit, assessment, receipt } : {}), changed, write, stable: changed.length === 0 }
 }
 
 async function scenario(item) {
@@ -159,12 +211,13 @@ async function scenario(item) {
       await writeFile(join(mote.physicalDirectoryPath, name), content)
     }
     for (const step of [item, ...item.follow ?? []]) {
-      const current = { ...step, name: step === item ? item.name : item.name + '/' + step.name }
+      const current = { ...step, protectedLines: item.protectedLines, forbidden: item.forbidden, name: step === item ? item.name : item.name + '/' + step.name }
       const row = await turn({ root: dir, workspace, mote }, current)
       report.answers.push(row)
       if (live) {
         console.log(row.name, { correct: row.correct, read: row.read, changed: row.changed })
-        await save('result.json', report)
+        if (suite) await save(row.name.replace('/', '-') + '.json', row)
+        else await save('result.json', report)
       }
     }
   } catch (error) {
@@ -188,7 +241,23 @@ if (!live) {
   } finally { await rm(dir, { recursive: true, force: true }) }
 }
 
-for (const item of plan) await scenario(item)
+// Parallelize only isolated Motes, never successive corrections to the same original.
+if (live && suite) {
+  const queue = plan.values()
+  const jobs = await Promise.allSettled(Array.from({ length: Math.min(plan.length, 3) }, async () => {
+    for (const item of queue) {
+      try { await scenario(item) }
+      catch (error) {
+        console.error('Incomplete scenario', item.name, error.message)
+        throw error
+      }
+    }
+  }))
+  const failed = jobs.filter(job => job.status === 'rejected')
+  if (failed.length) throw new AggregateError(failed.map(job => job.reason), 'Incomplete sample. Retain per-turn evidence.')
+  const order = plan.flatMap(item => [item.name, ...(item.follow ?? []).map(s => item.name + '/' + s.name)])
+  report.answers.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))
+} else for (const item of plan) await scenario(item)
 const expected = plan.reduce((count, item) => count + 1 + (item.follow?.length ?? 0), 0)
 assert.equal(report.answers.length, expected)
 if (live) {

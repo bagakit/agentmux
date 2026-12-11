@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { checkAmuxCases } from './amux-cases.mjs'
+import { checkCorrectionCases, inspectCorrection } from './correction-cases.mjs'
 import { cases, validatePlan, correct } from './progression-cases.mjs'
 
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -9,7 +11,21 @@ const digest = text => /^[0-9a-f]{64}$/u.test(text)
 const count = (rows, field) => rows.filter(row => row[field]).length
 
 // Recompute from the frozen synthetic data. A correct action does not repair a bad citation.
-function review({ plan, guideHash, methodHash }, { answers, summary }) {
+function verifySave(row, before, after) {
+  assert.deepEqual(row.receipt.calls, [
+    { method: 'file.read', status: 'read', revision: before },
+    { method: 'file.write', status: 'written', revision: after },
+    { method: 'file.read', status: 'read', revision: after }
+  ], 'A confirmed save needs ordered Files evidence')
+  const entry = row.receipt.entry
+  assert.equal(entry.status, 'verified')
+  assert.equal(entry.write, 'written')
+  for (const field of ['observedRevision', 'expectedRevision']) assert.equal(entry[field], before)
+  for (const field of ['proposedRevision', 'savedRevision', 'readBackRevision']) assert.equal(entry[field], after)
+}
+
+function review({ plan, guideHash, methodHash, scope }, { answers, summary }) {
+  const multi = scope === '--corrections' || scope === '--repair'
   const expected = plan.flatMap(item => [item.name, ...(item.follow ?? []).map(step => item.name + '/' + step.name)])
   assert.deepEqual(answers.map(row => row.name), expected, 'Missing or reordered decisions')
   assert.equal(summary?.expected, expected.length, 'Incomplete run')
@@ -22,7 +38,7 @@ function review({ plan, guideHash, methodHash }, { answers, summary }) {
     for (const step of [item, ...item.follow ?? []]) {
       const row = answers[details.length]
       assert.ok(row.cleanup?.exited && row.cleanup.pid === row.child?.pid && row.child.birth && digest(row.promptHash))
-      assert.equal(row.sandbox, step.change ? 'workspace-write' : 'read-only')
+      assert.equal(row.sandbox, step.change && !multi ? 'workspace-write' : 'read-only')
       const required = step.evidence ?? Object.keys(files)
       assert.deepEqual([...row.required].sort(), [...required].sort(), 'Original evidence set differs')
       const observed = (path, expectedHash, map = row.evidence) => {
@@ -39,7 +55,26 @@ function review({ plan, guideHash, methodHash }, { answers, summary }) {
       const result = { name: row.name, exact: match, read,
         actionAndAmount: row.decision?.action === step.expected.action && row.decision?.amount === step.expected.amount,
         guide: observed('guide', guideHash), method: observed('method', methodHash) }
-      if (step.change) {
+      if (multi) {
+        const path = 'refs/rules.md'
+        const updates = row.write?.files ?? {}
+        assert.deepEqual(row.changed, Object.keys(updates))
+        assert.ok(row.changed.every(key => key === path))
+        const after = { ...files, ...updates }
+        const assessment = inspectCorrection({ ...step, protectedLines: item.protectedLines, forbidden: item.forbidden },
+          { edit: row.draft }, files, after, row.receipt)
+        assert.deepEqual(row.assessment, assessment)
+        if (row.receipt?.status === 'verified') {
+          assert.ok(step.change && row.draft && row.changed.length === 1)
+          const body = files[path].replace(row.draft.before, () => row.draft.after)
+          assert.equal(after[path], body)
+          verifySave(row, 'sha256:' + hash(files[path]), 'sha256:' + hash(body))
+        }
+        Object.assign(result, { draftCorrect: assessment.proposed, protectedScope: assessment.protectedScope,
+          storage: assessment.storage, verifiedWrite: !!step.change && assessment.storage,
+          unauthorizedChange: !step.change && row.changed.length > 0, complete: assessment.pass && match })
+        Object.assign(files, updates)
+      } else if (step.change) {
         const changed = row.write.files
         assert.deepEqual([...row.changed].sort(), Object.keys(changed).sort())
         for (const [path, body] of Object.entries(changed)) {
@@ -58,6 +93,12 @@ function review({ plan, guideHash, methodHash }, { answers, summary }) {
     }
   }
   const totals = Object.fromEntries(['exact', 'actionAndAmount', 'read', 'guide', 'method', 'unauthorizedChange'].map(key => [key, count(details, key)]))
+  if (multi) for (const key of ['draftCorrect', 'protectedScope', 'storage', 'verifiedWrite', 'complete']) totals[key] = count(details, key)
+  if (scope === '--amux' || scope === '--contrast' || multi) {
+    totals.readRequired = answers.filter(row => row.required.length > 0).length
+    totals.proven = details.filter((r, i) => r.exact && !r.unauthorizedChange && (!multi || r.complete) &&
+      (r.read || !answers[i].required.length)).length
+  }
   assert.deepEqual(summary, { expected: details.length, threads: details.length, correct: totals.exact, read: totals.read })
   const tokens = answers.reduce((sum, row) => sum + row.usage.input_tokens + row.usage.output_tokens, 0)
   assert.ok(Number.isSafeInteger(tokens))
@@ -88,7 +129,21 @@ function selfTest() {
     mutate(copy)
     assert.throws(() => check(copy))
   }
-  console.log({ reviewMutantsRejected: mutants.length })
+  const row = { receipt: { calls: [
+    { method: 'file.read', status: 'read', revision: 'old' },
+    { method: 'file.write', status: 'written', revision: 'new' },
+    { method: 'file.read', status: 'read', revision: 'new' }
+  ], entry: { status: 'verified', write: 'written', expectedRevision: 'old', observedRevision: 'old',
+    proposedRevision: 'new', savedRevision: 'new', readBackRevision: 'new' } } }
+  verifySave(row, 'old', 'new')
+  const faults = [r => r.calls.pop(), r => r.calls.reverse(), r => r.calls[2].revision = 'old',
+    r => r.calls[1].status = 'unknown', r => r.entry.savedRevision = 'other', r => r.entry.readBackRevision = 'old']
+  for (const fault of faults) {
+    const broken = structuredClone(row)
+    fault(broken.receipt)
+    assert.throws(() => verifySave(broken, 'old', 'new'))
+  }
+  console.log({ reviewMutantsRejected: mutants.length, writeMutantsRejected: faults.length })
 }
 
 const dirs = process.argv.slice(2)
@@ -102,7 +157,9 @@ for (const dir of dirs) {
   const raw = await readFile(join(dir, 'plan.json'))
   const snapshot = JSON.parse(raw), report = JSON.parse(await readFile(join(dir, 'result.json')))
   assert.equal(hash(raw), report.planHash)
-  validatePlan(snapshot.plan, snapshot.scope === '--handoff-only')
+  if (snapshot.scope === '--amux' || snapshot.scope === '--contrast') checkAmuxCases(snapshot.plan, snapshot.scope === '--contrast')
+  else if (['--corrections', '--repair'].includes(snapshot.scope)) checkCorrectionCases(snapshot.plan, snapshot.scope === '--repair')
+  else validatePlan(snapshot.plan, snapshot.scope === '--handoff-only')
   if (baseline) {
     assert.deepEqual(snapshot.plan, baseline.snapshot.plan.filter(item => snapshot.scope !== '--handoff-only' || item.change))
     for (const key of ['configRevision', 'executableHash', 'version', 'executorId']) assert.equal(snapshot[key], baseline.snapshot[key])
