@@ -34,7 +34,7 @@ export function ExternalBrowserConnections({ targets: catalog, observedIds, cove
     finally { setBusy(false) }
   }
   return <section className="settings-group external-browser-connections">
-    <header><span>Share an external tab</span><small>{coverage === null ? 'Ready count unconfirmed' : (coverage === 'partial' ? 'At least ' : '') + ready + ' ready in latest query'}</small></header>
+    <header><span>Share an external tab</span><small>{coverage === null ? 'Ready count unconfirmed' : coverage === 'partial' ? `Partial results · ${ready} confirmed ready` : `${ready} ready in latest query`}</small></header>
     <p className="settings-group-note">Keep your page in its own browser. Load the AgentMux extension, connect it here, then choose <strong>Share this tab</strong> in the extension. Other tabs stay outside the connection.</p>
     <div className="external-browser-connections__actions">
       <button className="small-button" disabled={busy} onClick={() => void perform(() => api.browser.revealExternalExtension())}><ThemeObjectFolderOpenIcon size={13} /> Extension folder</button>

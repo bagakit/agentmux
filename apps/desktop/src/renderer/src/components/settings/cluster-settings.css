@@ -116,16 +116,22 @@
   border: 1px solid rgb(129 171 151 / .36);
   border-radius: 14px;
 }
-.cluster-landing img {
+/* Fade the artwork itself. A contain box can extend beyond the bitmap,
+   which leaves a hard seam when the banner and image ratios differ. */
+.cluster-landing > img, .cluster-machines-hero > img {
   position: absolute;
-  inset: 0 0 0 auto;
-  width: min(44%, 330px);
-  height: 100%;
-  object-fit: contain;
-  object-position: right center;
-  mask-image: linear-gradient(to right, transparent, black 12%);
   z-index: -1;
+  inset: 0 0 0 auto;
+  margin-block: auto;
+  width: auto;
+  height: auto;
+  max-width: 44%;
+  max-height: 100%;
+  mask-image: linear-gradient(to right, transparent, black 16%),
+    linear-gradient(to bottom, transparent, black 15%, black 82%, transparent);
+  mask-composite: intersect;
 }
+.cluster-machines-hero > img { max-width: 40%; }
 .cluster-landing > div { display: grid; justify-items: start; gap: 8px; max-width: 56%; padding: 18px clamp(14px, 3cqi, 28px); }
 .cluster-workspace .cluster-landing p { color: #cfdbd4; text-wrap: pretty; }
 .cluster-landing button { margin-top: 4px; }
@@ -201,7 +207,7 @@
 @container cluster (max-width: 690px) {
   .cluster-local-diagnostics { justify-items: start; margin-inline-start: 0; }
   .cluster-landing > div { max-width: 59%; }
-  .cluster-landing img { width: 41%; }
+  .cluster-landing > img { max-width: 41%; }
   .cluster-task-grid { grid-template-columns: 1fr; }
 }
 @container cluster (max-width: 440px) {
@@ -209,7 +215,7 @@
   .cluster-node-tabs { min-width: 0; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cluster-node-tabs button { white-space: normal; padding-inline: 6px; }
   .cluster-landing { min-height: 0; }
-  .cluster-landing img { width: 36%; height: 62%; }
+  .cluster-landing > img { max-width: 36%; max-height: 62%; margin-block: 0; }
   .cluster-landing > div { max-width: 100%; padding: 14px; }
   .cluster-landing :is(strong, p) { max-width: 64%; }
   .cluster-checklist li { grid-template-columns: 24px minmax(0, 1fr); }

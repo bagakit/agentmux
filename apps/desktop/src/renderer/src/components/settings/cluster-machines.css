@@ -18,16 +18,6 @@
   background: linear-gradient(115deg, #182d28, #12231e 38%, #1c1612 72%);
   color: #f2f7f1;
 }
-.cluster-machines-hero img {
-  position: absolute;
-  z-index: -2;
-  inset: 0 0 0 auto;
-  width: min(40%, 290px);
-  height: 100%;
-  object-fit: contain;
-  object-position: right center;
-  mask-image: linear-gradient(to right, transparent, black 12%);
-}
 .cluster-machines-hero__content { display: grid; justify-items: start; max-width: 60%; gap: 4px; padding: 16px clamp(14px, 3cqi, 28px); }
 .cluster-machines-hero__content > strong { font-size: 28px; font-weight: 635; letter-spacing: -.032em; line-height: 1.12; }
 .cluster-machines-coverage { font-size: var(--fs-meta); color: #bed3c5; font-variant-numeric: tabular-nums; }
@@ -291,7 +281,7 @@
 @container (max-width: 460px) {
   .cluster-machines-hero__content { max-width: 100%; }
   .cluster-machines-hero__content > :is(strong, .cluster-machines-coverage) { max-width: 64%; }
-  .cluster-machines-hero img { width: 36%; height: 62%; }
+  .cluster-machines-hero > img { max-width: 36%; max-height: 62%; margin-block: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cluster-machine-details:not([hidden]) { animation: none; }
