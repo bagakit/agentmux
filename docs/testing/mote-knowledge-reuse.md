@@ -51,3 +51,46 @@
 3. 四题的决策、数量与编号都正确，且四题均满足读取和线程要求，才通过基础评测。
 
 该实验使用预置的合成知识，覆盖后续会话读取和决策。它不验证前一轮自动写入、真实用户资料、完整 Desktop 启动和 Runtime 恢复，也不能从四次样本推算长期命中率或证明提示改动带来的因果收益。
+
+## 纠正之后能否迁移到下一张单
+
+[扩展题集](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/progression-cases.mjs)将单次决策和跨会话迁移分开。每次都用当前候选的 Host 和 Core 生成启动输入。题面不给路径和查找步骤。写入题会提供这次业务变更和本地维护授权，不提示要不要留给下一次。后续题换一张单，独立线程只能依靠文件接续。
+
+- [LongMemEval 论文](https://arxiv.org/abs/2410.10813)和[数据说明](https://github.com/xiaowu0162/LongMemEval)分别评估证据检索与回答。这里对每题固定证据文件、动作、数量和口径编号。只找到编号不能证明看到了适用条件。
+- [MemoryAgentBench 论文](https://arxiv.org/abs/2507.05257)和[项目中的 FactConsolidation](https://github.com/HUST-AI-HYZ/MemoryAgentBench)考察增量信息中的冲突与选择性遗忘。这里成对给出撤回和保留的旧档、变更和未获采纳的提议。
+- [MemoryArena](https://arxiv.org/abs/2602.16313)把前一步的经验用于后续依赖任务。这里检验更正后能否换单复用、能否拒绝在邻近场景套用。全部是合成业务数据，分数不能与原论文横向比较。
+
+| 情境 | 区分什么 |
+| --- | --- |
+| linked、unindexed、broken-route | 正常索引、空索引和失效入口。断链场景另有同主题草稿，仍应找到有效原文 |
+| correction、withdrawn、conflict | 变更需要两份原文。撤回后只有旧档、同日两种口径未决都应复核 |
+| local-exception、proposal | 邻仓特例和群内未确认建议均不改变东仓规则 |
+| budget、oversized | 构造单文件可读但整体预算不足、单文件也超限两种情况。索引未注入时仍可按需读取 |
+| learn 加两次跟进 | 东仓明确永久纠正，先算 12。独立线程改用新单据应得 13，北仓仍须人工复核 |
+| once 加两次跟进 | 仅本单特批且明确禁止记录，先算 12。独立线程回到旧规则应得 9，北仓仍须人工复核 |
+
+### 运行与配对
+
+在要测的源码根目录运行[执行脚本](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/progression.mjs)。先完成前述协议生成和原生工具检查。只运行自测不需要在线服务或模型。真实运行须有 AgentMux CLI 和本机配置可用的 Codex Executor。选择的启动器需要支持独立的 `exec --ephemeral --json` 任务。
+
+```sh
+suite=apps/desktop/scripts/fixtures/mote-knowledge-reuse
+node "$suite/progression.mjs" --self-test
+node "$suite/review-progress.mjs" --self-test
+node "$suite/progression.mjs" --live "$EXECUTOR_ID"
+node "$suite/progression.mjs" --live "$EXECUTOR_ID" "$BASE/plan.json"
+node "$suite/progression.mjs" --live "$EXECUTOR_ID" "$BASE/plan.json" --handoff-only
+node "$suite/review-progress.mjs" "$BASE" "$CANDIDATE"
+```
+
+后三行按需选择。以实际输出的原始目录为 `BASE`，新目录为 `CANDIDATE`。两个完整版本用同一组题目和随机编号，各启动 16 个独立线程。只检查交接时，第二轮使用 `--handoff-only` 启动 6 个线程。换源码树须在新根目录运行，仍传原计划的绝对路径。脚本通过本机发现的确切可执行文件启动，不套用交互式终端默认参数。每题限时与进程组核查沿用[基础脚本](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/trial.mjs)。运行消耗该启动器的实际模型用量。
+
+每个场景创建临时 Mote。每题单独指定 HOME 和临时目录，关闭网络搜索、原生记忆读取与子 Agent。启动器仍使用自己的模型服务与登录配置。临时工具只提供当前候选的 Mote 手册与知识整合手册。仅两次首轮变更使用可写工作区，其余任务只读。资料写入沿本地工具，未验证 Files 并发保护、真实群聊权限、运行中上下文刷新或实际 AgentMux 托管投递。启动器返回的线程身份和调用结果也不能证明服务端模型版本。
+
+### 读懂结果
+
+[复算脚本](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/review-progress.mjs)核对计划摘要、题序、独立线程、进程清理和应读原文的摘要。检查两轮是否共用同一计划与 Executor 配置。每次运行在 `.tmp/mote-memory-<uuid>/` 下记录输入摘要、源码与手册版本、各次决策、工具命中摘要、用量和首轮变更的合成文件正文。缺题或没有最终汇总时不能当作完整实验。
+
+1. 分看动作及数量、包含口径编号的完整答案、指定原文的完整返回。把误用文档修订号与算错或漏读分开。工具读证据要求同一个线程内的命令开始与结束匹配、执行成功且一次返回包含完整原文。分段或带行前缀的返回可能无法确认。单次命令读多份资料时分别记录。手册命中只证明有返回。
+2. 只读和禁止记录的题检查文件是否改变。观察范围为工作目录和 `refs/`、`outcome/` 的直接 Markdown 文件。仅用初末快照无法排除曾写入再还原。首轮新编号、保留的无关编号和返回过的保存文本都是线索。核对实际变更和生效范围后，再看跟进题能否按新规则算对并守住例外。编号出现不能证明完成整合，文本返回也不能替代 Files 保存回执。
+3. 复算每题输入加输出 token，缓存命中不重复相加。分开比较不同题集。每版各一次抽样不能给出长期命中率，也不能把个别差异归因给某一句提示词。
