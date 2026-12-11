@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { parseTopicParams, parseTopicResult, type TopicKnowledge, type TopicKnowledgeWrite, type TopicResult } from '../src/public-rpc-topics.js'
+import { parseTopicParams, parseTopicResult, type TopicKnowledge, type TopicKnowledgeWrite, type TopicParams, type TopicResult } from '../src/public-rpc-topics.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
-import { AgentMuxRpcService as SourceRpcService, type AgentMuxRpcCallContext } from '../src/public-rpc-service.js'
+import { AgentMuxRpcService as SourceRpcService, type AgentMuxRpcCallContext, type AgentMuxRpcServiceOptions } from '../src/public-rpc-service.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 const RpcService: typeof SourceRpcService = process.env.AGENTMUX_TEST_TOPIC_FORWARD_ENTRY
   ? (await import(/* @vite-ignore */ pathToFileURL(process.env.AGENTMUX_TEST_TOPIC_FORWARD_ENTRY).href)).AgentMuxRpcService : SourceRpcService
@@ -139,10 +139,10 @@ describe('Topic typed public contract', () => {
         }
         if (method === 'topic.knowledge.read') return { entry: entries.get(input.entryId) ?? null, ...(input.expectedResource ? { resource: input.expectedResource } : {}) } as TopicResult<typeof method>
         if (method === 'topic.knowledge.ls') {
-          const { topicId, includeEntryResources } = params as { topicId?: string; includeEntryResources?: true }
+          const { topicId, includeEntryResources } = params as TopicParams<'topic.knowledge.ls'>
           const matches = [...entries.values()].filter(entry => entry.topicId === topicId)
-          return { entries: matches, documents: [], unavailable: [],
-            ...(includeEntryResources ? { entryResources: [{ topicId, resource: expectedResource }] } : {}) } as TopicResult<typeof method>
+          return parseTopicResult(method, { entries: matches, documents: [], unavailable: [],
+            ...(includeEntryResources ? { entryResources: [{ topicId, resource: expectedResource }] } : {}) }, params)
         }
         throw new Error('Unexpected content owner operation: ' + method)
       }
@@ -213,7 +213,7 @@ describe('Topic Host routing retains the original content owner and authority', 
     form: 'derived', certainty: 'fact', sources: [{ kind: 'note', noteId: 'original-note' }], revision: category.revision!, updatedAt: 1 }
   it('prefers the local content owner and reports unknown when neither original owner port exists', async () => {
     const local = vi.fn(async () => ({ entry })), forward = vi.fn(async () => { throw new Error('Local Topic must not be forwarded.') })
-    const service = new RpcService({ coreClients: () => [], topics: { call: local as never }, forwardControl: forward })
+    const service = new RpcService({ coreClients: () => [], topics: { call: local as never }, forwardControl: forward as NonNullable<AgentMuxRpcServiceOptions['forwardControl']> })
     const unavailable = new RpcService({ coreClients: () => [] })
     try {
       expect(await service.call('topic.knowledge.read', input)).toEqual({ entry })
@@ -226,7 +226,7 @@ describe('Topic Host routing retains the original content owner and authority', 
     const controller = new AbortController(), afterResponse: Array<() => void> = []
     const context: AgentMuxRpcCallContext = { signal: controller.signal, principal: { kind: 'user', id: 'original-user' }, afterResponse, transport: 'unix' }
     let result: unknown = { entry }
-    const forward = vi.fn(async (..._args: unknown[]) => result as never), service = new RpcService({ coreClients: () => [], forwardControl: forward })
+    const forward = vi.fn(async (..._args: unknown[]) => result as never), service = new RpcService({ coreClients: () => [], forwardControl: forward as NonNullable<AgentMuxRpcServiceOptions['forwardControl']> })
     try {
       expect(await service.call('topic.knowledge.read', input, context)).toEqual({ entry })
       expect(forward).toHaveBeenCalledExactlyOnceWith('topic.knowledge.read', input, context)
@@ -246,7 +246,7 @@ describe('Topic Host routing retains the original content owner and authority', 
   it('authenticates the exact managed caller before forwarding and retains original authority errors', async () => {
     const fixture = await rpcOwnerFixture(['original-source-agent'])
     const context: AgentMuxRpcCallContext = { caller: fixture.credentials, signal: new AbortController().signal }
-    const forward = vi.fn(async (..._args: unknown[]) => ({ entry } as never)), service = new RpcService({ coreClients: fixture.coreClients, forwardControl: forward })
+    const forward = vi.fn(async (..._args: unknown[]) => ({ entry } as never)), service = new RpcService({ coreClients: fixture.coreClients, forwardControl: forward as NonNullable<AgentMuxRpcServiceOptions['forwardControl']> })
     const before = fixture.client.agentSession('original-source-agent')
     try {
       expect(await service.call('topic.knowledge.read', input, context)).toEqual({ entry })
