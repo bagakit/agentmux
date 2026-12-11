@@ -42,7 +42,7 @@ export type AutomationHookParamsMap = {
   'automation.hit': HitAddress & { sequence:number; before?:number; after?:number }
   'automation.hooks': Home & { after?: string; subscriptionId?: string }
   'automation.hook': Home & { subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean; delegatedObservation?: DelegatedHookObservation }
-  'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number }
+  'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number; subscriptionId?: string }
 }
 export type AutomationHookResultMap = {
   'automation.hits': { receiptId:number; source:ContextSource; items:AutomationHit[]; next:number|null }
@@ -80,7 +80,7 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
     'automation.hit':['target','receiptId','sequence','before','after'],
     'automation.hooks': ['target', 'after', 'subscriptionId'],
     'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated', 'delegatedObservation'],
-    'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit']
+    'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit', 'subscriptionId']
   }
   if (!isAutomationHookMethod(method)) invalid(request)
   const p = rpcRecord(value, keys[method])
@@ -111,13 +111,14 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
     if ('bucketStarts' in p) {
       const starts = p.bucketStarts
       // The largest visible calendar grid (42 days with hourly cells) fits one request.
-      if ('before' in p || 'limit' in p || !Array.isArray(starts) || starts[0] !== from || starts.length > 1024) invalid(request)
+      if ('before' in p || 'limit' in p || 'subscriptionId' in p || !Array.isArray(starts) || starts[0] !== from || starts.length > 1024) invalid(request)
       let previous = from - 1
       for (const start of starts) {
         if (integer(start, request) <= previous || start >= to) invalid(request)
         previous = start
       }
     } else {
+      if ('subscriptionId' in p) id(p.subscriptionId, request)
       if ('before' in p) integer(p.before, request, 1)
       if ('limit' in p && integer(p.limit, request, 1) > 50) invalid(request)
     }
@@ -202,6 +203,7 @@ function history(value: unknown, input: AutomationHookParamsMap['automation.hist
       const event = rpcRecord(value, ['id', 'at', 'subscriptionId', 'scheduleId', 'submissionId', 'through', 'execution'], response)
       if ('execution' in event) execution(event.execution)
       id(event.subscriptionId); id(event.scheduleId); id(event.submissionId)
+      if (input.subscriptionId !== undefined && event.subscriptionId !== input.subscriptionId) invalid(response)
       integer(event.through, response, 1)
       const key = integer(event.id, response, 1), at = integer(event.at)
       if (at < from || at >= to || (previous !== undefined && key >= previous)) invalid(response)

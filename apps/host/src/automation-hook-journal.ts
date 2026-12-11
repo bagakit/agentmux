@@ -146,7 +146,7 @@ export class AutomationJournal {
     })
   }
 
-  history({ target, from, to, bucketStarts, before, limit = 20 }: History, mote: string): AutomationHookResultMap['automation.history'] {
+  history({ target, from, to, bucketStarts, before, subscriptionId, limit = 20 }: History, mote: string): AutomationHookResultMap['automation.history'] {
     const buckets: AutomationHookBucket[] = []
     if (!this.installed()) return { events: [], next: null, buckets }
     const db = this.db, scope = scopeKey(target, mote)
@@ -166,14 +166,21 @@ export class AutomationJournal {
     const select = `SELECT id, at, subscription AS subscriptionId, schedule AS scheduleId,
       submission AS submissionId, through FROM context_ready`
     const cursor = before ?? Number.MAX_SAFE_INTEGER
-    const recent = db.prepare(`${select} INDEXED BY context_ready_page
-      WHERE scope=? AND id<? ORDER BY id DESC LIMIT ?`).all(scope,cursor,limit+1) as unknown as AutomationHookReceipt[]
-    let rows = recent.filter(event=>event.at>=from && event.at<to)
-    if (recent.length>limit && rows.length<=limit) {
-      const remaining = db.prepare(`${select} INDEXED BY context_ready_window
-        WHERE scope=? AND at>=? AND at<? AND id<? ORDER BY id DESC LIMIT ?`)
-        .all(scope,from,to,recent.at(-1)!.id,limit+1-rows.length) as unknown as AutomationHookReceipt[]
-      rows = rows.concat(remaining)
+    let rows: AutomationHookReceipt[]
+    if (subscriptionId !== undefined) {
+      rows = db.prepare(`${select} INDEXED BY latest_subscription
+        WHERE subscription=? AND scope=? AND id<? AND at>=? AND at<? ORDER BY id DESC LIMIT ?`)
+        .all(subscriptionId,scope,cursor,from,to,limit+1) as unknown as AutomationHookReceipt[]
+    } else {
+      const recent = db.prepare(`${select} INDEXED BY context_ready_page
+        WHERE scope=? AND id<? ORDER BY id DESC LIMIT ?`).all(scope,cursor,limit+1) as unknown as AutomationHookReceipt[]
+      rows = recent.filter(event=>event.at>=from && event.at<to)
+      if (recent.length>limit && rows.length<=limit) {
+        const remaining = db.prepare(`${select} INDEXED BY context_ready_window
+          WHERE scope=? AND at>=? AND at<? AND id<? ORDER BY id DESC LIMIT ?`)
+          .all(scope,from,to,recent.at(-1)!.id,limit+1-rows.length) as unknown as AutomationHookReceipt[]
+        rows = rows.concat(remaining)
+      }
     }
     const events = rows.slice(0, limit)
     const rules = this.rules
