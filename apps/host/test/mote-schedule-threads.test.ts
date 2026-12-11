@@ -131,6 +131,107 @@ it('creates shared work through the public CLI and keeps rule receipts separate 
   }
 }, 30_000)
 
+it.each(['before-dispatch', 'after-submission-start'] as const)('settles Mote cancellation at the %s boundary', async mode => {
+  const f = await fixture()
+  let now = 10_000
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
+    async () => { throw Error('Unexpected generic input') }, () => now, async () => { throw Error('Unexpected Agent inspection') })
+  const owner = f.open()
+  manager.setMoteScheduleThreads(owner)
+  const release = Promise.withResolvers<void>()
+  try {
+    await manager.start()
+    const { schedule } = await manager.call('schedule.create', {
+      mote: { target: f.shared.mote, thread: 'shared' }, everyMs: 60_000, operationId: `cancel-${mode}`, prompt: 'Cancel this occurrence'
+    }, { principal: { kind: 'user', id: 'test-user' } })
+    const entered = Promise.withResolvers<void>()
+    const originalDispatch = owner.dispatch.bind(owner)
+    if (mode === 'before-dispatch') {
+      vi.spyOn(owner, 'dispatch').mockImplementation(async (...args) => {
+        entered.resolve()
+        await release.promise
+        return originalDispatch(...args)
+      })
+    } else {
+      const originalSubmit = f.client.submitAgentPrompt.bind(f.client)
+      vi.spyOn(f.client, 'submitAgentPrompt').mockImplementation(async (input, context) => {
+        const receipt = await originalSubmit(input, context)
+        entered.resolve()
+        await release.promise
+        throw Error('Core submission receipt is unknown.')
+      })
+    }
+    const checking = manager.check(schedule.nextCheckAt, schedule.loopId)
+    await entered.promise
+    await manager.stopLoop(schedule.loopId)
+    release.resolve()
+    await checking
+    const settled = manager.inspectLoop(schedule.loopId)!
+    if (mode === 'before-dispatch') {
+      expect(settled).toMatchObject({ status: 'stopped', lastOutcome: 'skipped',
+        lastDecision: 'The original Mote occurrence was cancelled before Core submission.' })
+      expect(settled.pendingCompletion).toBeUndefined()
+    } else {
+      expect(settled).toMatchObject({ status: 'stopped', lastOutcome: 'unknown',
+        lastDecision: 'Core submission receipt is unknown.',
+        pendingCompletion: { operationId: `scheduled/${schedule.loopId}/${schedule.nextCheckAt}` } })
+    }
+    if (mode === 'before-dispatch') expect(owner.dispatch).toHaveBeenCalledOnce()
+    else expect(f.client.submitAgentPrompt).toHaveBeenCalledOnce()
+  } finally {
+    release.resolve()
+    await manager.stop()
+    await f.close()
+  }
+}, 30_000)
+
+it('keeps the original occurrence when a sibling owner submitted it before the manager cancellation', async () => {
+  const f = await fixture()
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
+    async () => { throw Error('Unexpected generic input') }, () => 10_000, async () => { throw Error('Unexpected Agent inspection') })
+  const owner = f.open()
+  manager.setMoteScheduleThreads(owner)
+  const release = Promise.withResolvers<void>()
+  try {
+    await manager.start()
+    const { schedule } = await manager.call('schedule.create', {
+      mote: { target: f.shared.mote, thread: 'shared' }, everyMs: 60_000, operationId: 'cancel-submitted-sibling', prompt: 'Check original'
+    }, { principal: { kind: 'user', id: 'test-user' } })
+    const id = schedule.loopId, at = schedule.nextCheckAt, tick = occurrence(id, at), sibling = f.open()
+    const originalSubmit = f.client.submitAgentPrompt.bind(f.client)
+    const writes = vi.spyOn(f.client, 'submitAgentPrompt').mockImplementationOnce(async (input, context) => {
+      await originalSubmit(input, context)
+      throw Error('Lost sibling ACK')
+    })
+    await expect(sibling.dispatch(f.shared, 'Check original', tick, current, false, f.root)).rejects.toThrow('Lost sibling ACK')
+    await vi.waitFor(async () => expect(await sibling.reportingInput(id, at, tick.operationId)).toBeTruthy(), { timeout: 5000 })
+    expect(owner.inspectOccurrence(id, at)).toMatchObject({ accepted: false })
+    const inspect = f.client.inspectAgentInput.bind(f.client)
+    const entered = Promise.withResolvers<void>()
+    vi.spyOn(f.client, 'inspectAgentInput').mockImplementationOnce(async params => {
+      const receipt = await inspect(params)
+      entered.resolve()
+      await release.promise
+      return receipt
+    })
+    const checking = manager.check(at, id)
+    await Promise.race([entered.promise, checking.then(() => { throw Error('Expected an inspection of the original receipt') })])
+    await manager.stopLoop(id)
+    release.resolve()
+    await checking
+    const after = manager.inspectLoop(id)!, recovered = await owner.reconcileOccurrence(id, at)
+    expect(recovered?.accepted).toBe(true)
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(after).toMatchObject({ status: 'stopped', lastOutcome: 'unknown',
+      pendingCompletion: { operationId: `scheduled/${id}/${at}` },
+      lastDecision: expect.stringContaining('original Mote occurrence') })
+  } finally {
+    release.resolve()
+    await manager.stop()
+    await f.close()
+  }
+}, 30_000)
+
 it('serializes one Home, revalidates a queued rule and permits independent targets before release', async () => {
   const f = await fixture()
   const owner = f.open()
