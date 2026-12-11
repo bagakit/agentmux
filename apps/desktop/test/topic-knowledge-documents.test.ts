@@ -25,7 +25,7 @@ vi.mock('node:child_process', async importOriginal => {
   const original = await importOriginal<typeof import('node:child_process')>()
   return { ...original, spawn: (command: string, args: string[] = [], options?: SpawnOptions) => {
     const child = original.spawn(command, args, options ?? {})
-    if (args.some(value => value.startsWith('{"action":"read-bytes"'))) queueMicrotask(() => workerProbe.onSpawn?.())
+    if (args[0] === '--workspace-file' && args[1] === 'read-bytes') child.once('spawn', () => workerProbe.onSpawn?.())
     return child
   } }
 })
@@ -140,7 +140,10 @@ describe('Topic search consumes bounded original Files instead of a second knowl
     expect(all.documents).toHaveLength(2)
     expect(new Set(all.documents.map(item => item.target.zoneId + ':' + item.target.path)).size).toBe(2)
     expect(all.documents.map(item => item.topicId).sort()).toEqual([f.topic.topicId, second.topicId].sort())
-    await expect(f.owner.call('topic.knowledge.search', { topicId: mote.id, query: '共同词' })).resolves.toMatchObject({ documents: [], entries: [], unavailable: [{ code: 'TOPIC_IDENTITY_UNCONFIRMED' }] })
+    const reads = vi.spyOn(f.files, 'read'), listings = vi.spyOn(f.files, 'listFiles')
+    await expect(f.owner.call('topic.knowledge.search', { topicId: mote.id, query: '共同词' })).rejects.toMatchObject({ code: 'TOPIC_IDENTITY_UNCONFIRMED' })
+    expect(listings).not.toHaveBeenCalled()
+    expect(reads).not.toHaveBeenCalled()
     expect(await readFile(privatePath, 'utf8')).toBe('共同词私有')
   })
   it('keeps original topic.md and Wiki searchable, skips runtime/build and duplicate UUID backing files, and shares the result limit', async () => {
@@ -219,18 +222,23 @@ describe('Topic search consumes bounded original Files instead of a second knowl
     await expect(f.owner.call('topic.knowledge.search', { topicId: f.topic.topicId, query: '正文' }, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
     expect(spy).toHaveBeenCalledTimes(1)
     expect(started).toBe(1)
+    await expect(spy.mock.results[0]!.value).rejects.toMatchObject({ name: 'AbortError' })
     await expect(read(f.workspace, scratchTopicDirectoryName(f.topic.topicId) + '/outcome/first.md', { maxFileBytes: 131072, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(started).toBe(1)
   })
   it('reports an expired shared deadline as partial without turning it into a complete empty result or starting a later worker', async () => {
     const f = await fixture(), deadline = new AbortController(), before = await f.state.read()
     for (const name of ['first.md', 'later.md']) await writeFile(join(f.topic.directoryPath, 'outcome', name), '正文')
     vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const reads = vi.spyOn(f.files, 'read')
     let started = 0
     workerProbe.onSpawn = () => { started++; deadline.abort(new DOMException('Time budget expired', 'TimeoutError')) }
     const result = await f.owner.call('topic.knowledge.search', { topicId: f.topic.topicId, query: '正文' })
     expect(result.documents).toEqual([])
     expect(result.unavailable).toContainEqual(expect.objectContaining({ code: 'TOPIC_KNOWLEDGE_PARTIAL' }))
     expect(started).toBe(1)
+    expect(reads).toHaveBeenCalledTimes(1)
+    await expect(reads.mock.results[0]!.value).rejects.toMatchObject({ name: 'TimeoutError' })
     expect(result.observation.record).toMatchObject({ outcome: 'partial', stopReason: 'deadline' })
     expect(await f.state.read()).toEqual(before)
   })

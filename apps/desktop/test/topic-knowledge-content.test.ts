@@ -14,7 +14,7 @@ import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { FileReadOwner } from '@agentmux/host/file-read-owner'
 import { MOTE_SOUL_PATH, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
-import { directoryIdentity, homeZoneId } from '../src/shared/space-addresses'
+import { topicContentSpaceId, topicContentZoneId } from '@agentmux/host/topic-categories'
 import type { WorkspaceRecord } from '../src/shared/contracts'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { AgentMuxControlServer as SourceControlServer } from '../../../packages/core/src/public-rpc-server'
@@ -118,19 +118,21 @@ describe('Knowledge entries retain exact source identity through original file C
     await writeFile(join(directory, BAD + '.json'), JSON.stringify({ ...first.entry, entryId: SECOND }))
     await expect(f.owner.call('topic.knowledge.read', { topicId: f.topic.topicId, entryId: BAD })).rejects.toMatchObject({ code: 'TOPIC_KNOWLEDGE_IDENTITY_CONFLICT' })
   })
-  it('rejects Mote targets for knowledge operations and never discovers their private entries', async () => {
+  it('rejects unregistered Mote targets for knowledge operations and never discovers their private entries', async () => {
     const f = await fixture()
     const mote = await f.scratch.ensureMote(f.workspace, 'view:private-mote')
     const directory = join(scratchTopicPhysicalPath(f.workspace, mote), 'knowledge'); await mkdir(directory)
-    const bytes = JSON.stringify({ ...f.authored, topicId: mote.id, updatedAt: 1 })
-    await writeFile(join(directory, ENTRY + '.json'), bytes)
     const saved = await f.owner.call('topic.knowledge.write', f.authored)
+    const { revision: _revision, ...stored } = saved.entry
+    const bytes = JSON.stringify({ ...stored, topicId: mote.id }) + '\n'
+    await writeFile(join(directory, ENTRY + '.json'), bytes)
     expect((await f.owner.call('topic.knowledge.search', { query: '结构化' })).entries).toEqual([saved.entry])
     await Promise.all([
       f.owner.call('topic.knowledge.ls', { topicId: mote.id }),
+      f.owner.call('topic.knowledge.search', { topicId: mote.id, query: '结构化' }),
       f.owner.call('topic.knowledge.read', { topicId: mote.id, entryId: ENTRY }),
       f.owner.call('topic.knowledge.write', { ...f.authored, topicId: mote.id })
-    ].map(operation => expect(operation).rejects.toMatchObject({ code: 'TOPIC_TARGET_IS_MOTE' })))
+    ].map(operation => expect(operation).rejects.toMatchObject({ code: 'TOPIC_IDENTITY_UNCONFIRMED' })))
     expect(await readFile(join(directory, ENTRY + '.json'), 'utf8')).toBe(bytes)
     const legacyHome = join(f.workspace.path, scratchTopicDirectoryName(mote.id))
     await rename(scratchTopicPhysicalPath(f.workspace, mote), legacyHome)
@@ -138,7 +140,8 @@ describe('Knowledge entries retain exact source identity through original file C
     await symlink(join(f.root, 'missing-soul'), join(legacyHome, MOTE_SOUL_PATH))
     const unknown = await f.owner.call('topic.knowledge.search', { query: '结构化' })
     expect(unknown.entries).toEqual([saved.entry])
-    expect(unknown.unavailable).toContainEqual(expect.objectContaining({ code: 'TOPIC_SCOPE_UNCONFIRMED', source: mote.id }))
+    expect(unknown.unavailable).toEqual([expect.objectContaining({ code: 'TOPIC_IDENTITY_UNCONFIRMED', source: mote.id })])
+    await expect(f.owner.call('topic.knowledge.search', { topicId: mote.id, query: '结构化' })).rejects.toMatchObject({ code: 'TOPIC_SCOPE_UNCONFIRMED' })
     expect(await readFile(join(legacyHome, 'knowledge', ENTRY + '.json'), 'utf8')).toBe(bytes)
   })
   it('writes, reads, searches and revises through the actual compiled CLI and refuses stale RPC writes', async () => {
@@ -174,7 +177,7 @@ describe('Knowledge entries retain exact source identity through original file C
   })
   it('retains original Core Mote identity with missing SOUL through the real knowledge owner, RPC and compiled CLI', async () => {
     const f = await fixture(), mote = await f.scratch.ensureMote(f.workspace, 'view:retained-mote')
-    const directory = scratchTopicPhysicalPath(f.workspace, mote), spaceId = directoryIdentity('local', directory), zoneId = homeZoneId(spaceId)
+    const directory = scratchTopicPhysicalPath(f.workspace, mote), spaceId = topicContentSpaceId(f.workspace, mote), zoneId = topicContentZoneId(f.workspace, mote)
     const current = (await f.state.read())!, graph = structuredClone(current.graph)
     graph.spaces.push({ spaceId, kind: 'mote', name: 'Retained Mote', hostId: 'local', directoryPath: directory, projectId: null, topicId: mote.id })
     graph.zones.push({ zoneId, workspaceId: f.workspace.id, kind: 'home', hostId: 'local', directoryPath: directory, branch: null })
@@ -184,15 +187,19 @@ describe('Knowledge entries retain exact source identity through original file C
     graph.regions.push({ regionId: 'retained-mote-thread', tabId: 'retained-mote-chat', kind: 'agent', agentSessionId: 'healthy-session', runId: 'healthy-run', execution: { hostId: 'local', cwd: directory } })
     graph.resources['tab:retained-mote-chat'] = { draft: 'Unsent original draft', pin: true }
     await f.state.commit({ expectedRevision: current.revision, graph })
-    const privateDirectory = join(directory, 'knowledge'); await mkdir(privateDirectory)
-    const privateBytes = JSON.stringify({ ...f.authored, topicId: mote.id, content: 'Private retained Mote source-block', updatedAt: 1 }) + '\n'
-    await writeFile(join(privateDirectory, ENTRY + '.json'), privateBytes)
+    const privateDirectory = join(directory, 'knowledge')
+    const { entry: privateEntry } = await f.owner.call('topic.knowledge.write', { ...f.authored, topicId: mote.id, content: 'Private retained Mote source-block' })
+    const privateBytes = await readFile(join(privateDirectory, ENTRY + '.json'), 'utf8')
     const originalTopic = await readFile(join(directory, 'topic.md'), 'utf8')
     await rm(join(directory, MOTE_SOUL_PATH))
     const snapshot = await f.scratch.read(f.workspace, mote.id)
     expect(snapshot).toMatchObject({ id: mote.id, physicalDirectoryPath: directory })
     expect(snapshot!.soul).toBeUndefined()
-    expect(snapshot!.moteArchive).toBeUndefined()
+    // The file-only observation loses the personality. Core still owns the exact Mote.
+    expect(snapshot).toMatchObject({ kind: 'topic', moteArchive: { state: 'active' } })
+    expect(await f.owner.readDirectoryTopic(f.workspace, mote.id)).toMatchObject({
+      kind: 'mote', moteArchive: { state: 'active' }, motePersonalityIssue: expect.stringContaining(MOTE_SOUL_PATH)
+    })
     expect(snapshot!.readError).toBeUndefined()
     const saved = await f.owner.call('topic.knowledge.write', f.authored), originalState = await f.state.read()
     const socketPath = join(f.root, 'rpc.sock'), server = new AgentMuxControlServer({ socketPath, spatialState: f.state, coreClients: () => [], topics: f.owner })
@@ -200,13 +207,19 @@ describe('Knowledge entries retain exact source identity through original file C
     const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
     const env = objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + socketPath })
     try {
-      await expect(client.call('topic.inspect', { topicId: mote.id })).rejects.toMatchObject({ code: 'TOPIC_TARGET_IS_MOTE' })
-      await Promise.all([
-        client.call('topic.knowledge.read', { topicId: mote.id, entryId: ENTRY }),
-        client.call('topic.knowledge.write', { ...f.authored, topicId: mote.id, expectedRevision: null }),
-        client.call('topic.knowledge.ls', { topicId: mote.id }),
-        client.call('topic.knowledge.search', { topicId: mote.id, query: 'source-block' })
-      ].map(operation => expect(operation).rejects.toMatchObject({ code: 'TOPIC_TARGET_IS_MOTE' })))
+      const exact = { topicId: mote.id }
+      const moteIdentity = { ...exact, zoneId, contentKind: 'mote', contentIdentity: spaceId }
+      expect(await client.call('topic.inspect', exact)).toMatchObject({ topic: moteIdentity })
+      expect(await client.call('topic.ls', { ...exact, motes: 'all' })).toMatchObject({
+        topics: [{ ...moteIdentity, archiveState: 'active' }],
+        unavailable: [{ source: mote.id, message: expect.stringContaining(MOTE_SOUL_PATH) }]
+      })
+      await expect(client.call('topic.move', { ...exact, targetSpaceId: f.topic.categorySpaceIds[0]!, expectedRevision: originalState!.revision }))
+        .rejects.toMatchObject({ code: 'TOPIC_TARGET_IS_MOTE' })
+      expect(await client.call('topic.knowledge.read', { ...exact, entryId: ENTRY })).toEqual({ entry: privateEntry })
+      await expect(client.call('topic.knowledge.write', { ...f.authored, ...exact })).rejects.toMatchObject({ code: 'TOPIC_CONTENT_CONFLICT' })
+      expect((await client.call('topic.knowledge.ls', exact)).entries).toEqual([privateEntry])
+      expect((await client.call('topic.knowledge.search', { ...exact, query: 'source-block' })).entries).toEqual([privateEntry])
       const cliResults = []
       for (const args of [
         ['topic', 'knowledge', 'read', '--topic', mote.id, '--entry', ENTRY],
@@ -215,22 +228,31 @@ describe('Knowledge entries retain exact source identity through original file C
         ['topic', 'knowledge', 'search', '--topic', mote.id, '--query', 'source-block']
       ]) {
         const result = await runCompiledObjectCli(args, env, JSON.stringify({ ...f.authored, topicId: mote.id }))
-        expect(result.code).toBe(1)
-        expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'TOPIC_TARGET_IS_MOTE' } })
+        if (args[2] === 'write') {
+          expect(result.code).toBe(1)
+          expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'TOPIC_CONTENT_CONFLICT' } })
+        } else {
+          expect(result.code, result.stderr).toBe(0)
+          const payload = JSON.parse(result.stdout).result
+          if (args[2] === 'read') expect(payload.entry).toEqual(privateEntry)
+          else expect(payload.entries).toEqual([privateEntry])
+        }
         cliResults.push({ args, ...result })
       }
       expect(cliResults).toHaveLength(4)
       const read = await runCompiledObjectCli(['topic', 'knowledge', 'read', '--topic', f.topic.topicId, '--entry', ENTRY], env)
       expect(read.code, read.stderr).toBe(0)
       expect(JSON.parse(read.stdout).result.entry).toEqual(saved.entry)
-      const global = await client.call('topic.knowledge.search', { query: 'source-block' })
+      const global = await client.call('topic.knowledge.search', { query: 'source-block', includeEntryResources: true })
       expect(global.entries).toEqual([saved.entry])
-      expect(global.unavailable).toContainEqual(expect.objectContaining({ code: 'TOPIC_SCOPE_UNCONFIRMED' }))
+      expect(global.entryResources?.map(item => item.topicId)).toEqual([f.topic.topicId])
+      expect(global.documents).toEqual([])
+      expect(global.unavailable).toEqual([])
       const globalCli = await runCompiledObjectCli(['topic', 'knowledge', 'search', '--query', 'source-block'], env)
       expect(globalCli.code, globalCli.stderr).toBe(0)
       expect(JSON.parse(globalCli.stdout)).toMatchObject({ ok: true, operation: 'topic.knowledge.search', result: {
         entries: global.entries, documents: global.documents, unavailable: global.unavailable,
-        observation: { record: { query: 'source-block', topicId: null, outcome: 'partial', counters: { entryMatches: 1 } } }
+        observation: { record: { query: 'source-block', topicId: null, outcome: 'complete', counters: { entryMatches: 1 } } }
       } })
       expect(await f.state.read()).toEqual(originalState)
       expect(await readFile(join(privateDirectory, ENTRY + '.json'), 'utf8')).toBe(privateBytes)
