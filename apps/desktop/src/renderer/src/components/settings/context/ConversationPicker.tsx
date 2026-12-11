@@ -75,9 +75,13 @@ function ConversationList({ account, selected, choose, close }: {
   const term = query.trim()
   const [remoteTerm, setRemoteTerm] = useState('')
   useEffect(() => {
-    const timer = setTimeout(() => setRemoteTerm(term), 300)
+    if (!term || term === remoteTerm) return
+    const timer = setTimeout(() => {
+      setCursor({ query: term, previous: [], visited: new Set(), pages: 0 })
+      setRemoteTerm(term)
+    }, 300)
     return () => clearTimeout(timer)
-  }, [term])
+  }, [term, remoteTerm])
   const activeCursor = cursor.query === remoteTerm ? cursor : { query: remoteTerm, previous: [], visited: new Set<string>(), pages: 0 }
   const { page, error, reload } = useContextRead(true, 'context.discover', {
     ...account, ...(remoteTerm && { query: remoteTerm }), ...(activeCursor.after && { after: activeCursor.after })
