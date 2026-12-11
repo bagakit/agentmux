@@ -235,7 +235,8 @@ it('rejects a concurrent source mutation after its original observation and keep
 it('returns the exact original file through RPC and preserves later bytes on a stale write',async()=>{
   const f=await fixture(), source=f.source('first')
   await f.change(source,0)
-  const server=new AgentMuxControlServer({socketPath:join(f.root,'file-write.sock'),coreClients:[],topics:f.open(),files:f.files})
+  if (!f.files) throw new Error('The Project fixture must expose the original Files owner.')
+  const server=new AgentMuxControlServer({socketPath:join(f.root,'file-write.sock'),coreClients: () => [],topics:f.open(),files:f.files})
   await server.start()
   const client=await connectAgentMuxRpc({endpoint:{transport:'unix',path:join(f.root,'file-write.sock')}})
   try {
