@@ -60,7 +60,6 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const reportError = useAppStore((state) => state.reportError)
   const setWorkspaceTool = useAppStore((state) => state.setWorkspaceTool)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
-  const categories = useAppStore(state => state.topicCategories)
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const current = selection?.workspaceId === workspace.id ? selection.topicId : layout ? activeTopicIdFromLayout(layout, tabs) : undefined
   const filtering = Boolean(query.trim())
@@ -120,12 +119,12 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
 
   const catalog = useDesktopProjectCatalog()
   const uncategorized = useMemo(() => {
-    const known = new Set(categories.map(category => category.spaceId))
+    const known = catalog.overviewById
     return new Set(entries.filter(topic => {
       const original = originalTopicAddress(workspace, topic, bindings)
       return !original || !Object.entries(bindings[original.zoneId]?.relations ?? {}).some(([id, bound]) => bound === true && known.has(id))
     }))
-  }, [categories, entries, workspace, bindings])
+  }, [catalog, entries, workspace, bindings])
 
   function moteSection(objects: typeof motes) {
     const label = 'Motes', key = 'space:motes', heading = label

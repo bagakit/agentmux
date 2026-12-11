@@ -86,6 +86,7 @@ import { tabRenameTargets, useWorkbenchTabRename, WorkbenchTabRenameFeedback } f
 import { WorkbenchTabMarks } from './WorkbenchTabMarks'
 import { WorkbenchTabStrip } from './WorkbenchTabStrip'
 import { WorkbenchEmptyState } from './WorkbenchEmptyState'
+import { desktopProjectCatalog } from '../lib/project-topic-navigation'
 import { AllTopicsHome, ProjectHomeSurface } from './ProjectHomeSurface'
 import { directoryIdentity } from '../../../shared/space-addresses'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -1884,7 +1885,7 @@ export function WorkspaceWorkbench({
   const objectLayout = sourceWorkspace ? { layout: ordinaryLayout ?? null, choice: null, confirmed: true, issues: [] } : ordinaryObjectLayout
   const categoryWorkspace = useAppStore(state => viewOwnership === 'owner' && workspaceId === SCRATCH_WORKSPACE_ID && state.workbenchSpaceSelection?.workspaceId === workspaceId && state.workbenchSpaceSelection.zoneId === null && state.workbenchSpaceSelection.topicId === null ? state.config?.workspaces.find(workspace => workspace.id === workspaceId) : undefined)
   const selectedCategory = useAppStore(state => categoryWorkspace
-    ? state.topicCategories.find(item => item.spaceId === state.workbenchSpaceSelection?.spaceId)
+    ? desktopProjectCatalog(state).overviewById.get(state.workbenchSpaceSelection?.spaceId ?? '')
     : undefined)
   const projectedMemberIds = useMemo(() => projection ? workbenchProjectionTabIds(projection) : null, [projection?.entity, projection?.catalog])
   const tabs = useAppStore(useShallow((state) => projection && viewOwnership !== 'owner'

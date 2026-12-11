@@ -8,8 +8,8 @@ import type { WorkspaceRecord } from '../../../shared/contracts'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { useAppStore } from '../store'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
-import { categorySpaceIconTarget, topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
-import { matchesDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
+import { projectOverviewIconTarget, topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
+import { matchesDirectoryTopic, useDesktopProjectCatalog, type ProjectOverview } from '../lib/project-topic-navigation'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { ProjectPathButton } from './ProjectRailRow'
@@ -18,7 +18,7 @@ import { SpaceObjectContextMenu } from './SpaceObjectContextMenu'
 import { TopicCategoryContextMenu, TopicCategoryActionsMenu } from './TopicCategoryMenu'
 
 type PinnedTopic = { topic: ScratchTopicSnapshot; target: SpaceIconTarget | null }
-export type TopicProject = { category: TopicCategory; count: number | null; matches: boolean; pinnedTopics: PinnedTopic[] }
+export type TopicProject = { category: ProjectOverview; count: number | null; matches: boolean; pinnedTopics: PinnedTopic[] }
 const ThemeObjectTopicIcon = semanticIconComponent('object.topic')
 const ThemeActionPinIcon = semanticIconComponent('action.pin')
 const NO_PINNED_TOPIC_IDS: readonly string[] = []
@@ -30,7 +30,6 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
   // The aggregate error also includes individual Topic and Mote detail failures.
   const discoveryFailed = useAppStore(state => Boolean(workspace && state.scratchTopicSnapshots[workspace.id]?.discoveryError))
   const countKnown = topics !== null && !discoveryFailed
-  const categories = useAppStore(state => state.topicCategories)
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const pinnedIds = useAppStore(state => state.pinnedItems[SCRATCH_WORKSPACE_ID] ?? NO_PINNED_TOPIC_IDS)
   const topicsBySpace = useMemo(() => {
@@ -54,7 +53,7 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
     const bySpace = new Map<string, TopicProject>()
     if (!workspace) return { byHost, bySpace }
     const pinned = new Set(pinnedIds)
-    for (const category of categories) {
+    for (const category of catalog.overviewById.values()) {
       if (bySpace.has(category.spaceId)) continue
       const matches = matchesSpaceQuery(query, 'Projects', 'Topics', category.title, category.hostId, category.directoryPath)
       const categoryTopics = topicsBySpace.get(category.spaceId) ?? []
@@ -76,22 +75,22 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
       }
     }
     return { byHost, bySpace }
-  }, [workspace, categories, topicsBySpace, countKnown, bindings, pinnedIds, query, catalog])
+  }, [workspace, topicsBySpace, countKnown, bindings, pinnedIds, query, catalog])
 }
 
-export function openTopicProject(workspace: WorkspaceRecord, category: TopicCategory) {
+export function openTopicProject(workspace: WorkspaceRecord, category: ProjectOverview) {
   useAppStore.setState({ activeWorkspaceId: workspace.id, mainSurface: 'workbench', workspaceTool: 'files-branches', toolsOpen: true,
     workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: workspace.id, topicId: null, tabId: null, groupId: null, regionId: null },
     retainedSpatialFocus: null, workbenchNavigationInputPolicy: null })
 }
 
 export function TopicProjectEntry({ entry, workspace, parentId, active, icons, onChangeIcon, onRename, folder }: {
-  folder?: { depth: number; render(overview: ReactNode, target: SpaceIconTarget): ReactNode }
+  folder?: { depth: number; render(overview: ReactNode, target?: SpaceIconTarget): ReactNode }
   entry: TopicProject; workspace: WorkspaceRecord; parentId: string; active: boolean; icons: SpaceIconOverrides
   onChangeIcon(target: SpaceIconTarget): void; onRename(category: TopicCategory): void
 }) {
   const { category, count } = entry
-  const target = categorySpaceIconTarget(category)
+  const target = projectOverviewIconTarget(category)
   const local = useAppStore(state => category.hostId === 'local' && state.config?.hosts.some(host => host.id === category.hostId && host.kind === 'local'))
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
@@ -99,7 +98,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
   const togglePinned = useAppStore(state => state.togglePinnedItem)
   const reportError = useAppStore(state => state.reportError)
   const categoryNavigationId = folder ? category.spaceId : local ? `topic-category:${category.categoryId}` : `topic-project:${category.spaceId}`
-  const actions = { target, ...(local ? { onChangeIcon, onRename: () => onRename(category) } : {}),
+  const actions = { target, ...(local && category.categoryId !== undefined ? { onChangeIcon, onRename: () => onRename(category) } : {}),
     onCopyLink: () => void copyTextToClipboard(formatSpaceAddress({ spaceId: category.spaceId }), useAppStore.getState().reportError) }
   const overviewLabel = `${category.title} overview · ${count === null ? 'Topic count unavailable' : `${count} ${count === 1 ? 'Topic' : 'Topics'}`}`
   return <div className="project-rail-entry" data-space-entry>
@@ -109,7 +108,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
           title={overviewLabel} aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
           onClick={() => openTopicProject(workspace, category)}>
           <ThemeObjectTopicIcon size={13} aria-hidden="true" />{count ?? '—'}
-        </button>, target
+        </button>, category.categoryId === undefined ? undefined : target
       ) : <TopicCategoryContextMenu {...actions}>
         <div className="project-rail-row-shell space-category-heading" style={{ '--rail-depth': 1 } as CSSProperties }>
           <ProjectPathButton name={category.title} detail={category.hostId + ' · ' + category.directoryPath} type="button"
@@ -126,7 +125,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
         </div>
       </TopicCategoryContextMenu>}
       {entry.pinnedTopics.map(({ topic, target: topicTarget }) => {
-        const selected = activeWorkspaceId === workspace.id && selection?.topicId === topic.id
+        const selected = activeWorkspaceId === workspace.id && selection?.topicId === topic.id && selection.spaceId === category.spaceId
         return <SpaceObjectContextMenu key={topic.id} target={topicTarget} onChangeIcon={onChangeIcon}
           returnFocus={() => {
             const sibling = [...document.querySelectorAll<HTMLButtonElement>('[data-space-pin-owner="__scratch__"]')]
@@ -140,7 +139,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
               {...(topicTarget ? { 'data-space-icon-target': topicTarget.key } : {})}
               aria-label={`Open pinned Topic · ${topic.title}`} aria-current={selected ? 'page' : undefined}
               title={`${topic.title}\nPinned Topic`}
-              onClick={() => void openTopic(topic.id, workspace.id).catch(reportError)}>
+              onClick={() => void openTopic(topic.id, workspace.id, { displaySpaceId: category.spaceId }).catch(reportError)}>
               <span className="project-rail-row__icon" aria-hidden="true"><ThemeActionPinIcon size={11} /></span>
               <span className="project-rail-row__identity"><strong>{topic.title}</strong></span>
             </button>
@@ -149,6 +148,6 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
       })}
       {category.readError ? <div className="surface-inline-error" role="status">{category.readError}</div> : null}
     </div>
-    <TopicCategoryActionsMenu {...actions} />
+    {category.categoryId !== undefined ? <TopicCategoryActionsMenu {...actions} /> : null}
   </div>
 }

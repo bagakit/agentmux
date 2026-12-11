@@ -3,11 +3,11 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { projectWorkspaces } from '../lib/workspace-projects'
 import { focusProjectZone, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
-import type { TopicCategory } from '@agentmux/core/control'
+import type { ProjectOverview } from '../lib/project-topic-navigation'
 import { isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
-import { categorySpaceIconTarget } from '../lib/space-object-appearance'
+import { projectOverviewIconTarget } from '../lib/space-object-appearance'
 import { originalTopicAddress, workspaceZoneId } from '../../../shared/space-addresses'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { useTopicSessionPaths } from '../lib/topic-session-subscriptions'
@@ -48,7 +48,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
         const workspaceId = folders.get(spaceId)?.preferredWorkspaceId
         const zoneId = workspaceId && workspaceZoneId(spaceId, workspaceId)
         const open = () => {
-          if (project.categoryId) void openTopicDirectory(scratchWorkspace, 'topics', spaceId).catch(reportError)
+          if (catalog.overviewById.has(spaceId)) void openTopicDirectory(scratchWorkspace, 'topics', spaceId).catch(reportError)
           else if (zoneId && project.zoneIds.includes(zoneId)) void focusProjectZone(spaceId, zoneId)
           else reportError(new Error('The original project directory is unavailable. Choose a confirmed Topic from the directory.'))
         }
@@ -68,14 +68,14 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
 }
 
 type ProjectHomeSurfaceProps = {
-  category: TopicCategory
+  category: ProjectOverview
   scratchWorkspace: WorkspaceRecord
   visible?: boolean
 }
 
 function categoryTopics(
   topics: readonly ScratchTopicSnapshot[] | null | undefined,
-  category: TopicCategory,
+  category: ProjectOverview,
   bindings: ReturnType<typeof useAppStore.getState>['spaceZoneBindings'],
   workspace: WorkspaceRecord
 ): ScratchTopicSnapshot[] {
@@ -111,7 +111,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         !topicsKnown ? 'Topics are not confirmed yet. Refresh Topics before creating a Topic.' : null)
   const topicPaths = useTopicSessionPaths(scratchWorkspace, topicList)
   const projectWorkspace = config?.workspaces.find(item => item.hostId === category.hostId && item.path === category.directoryPath)
-  const target = categorySpaceIconTarget(category)
+  const target = projectOverviewIconTarget(category)
   const manualIcon = useAppStore(state => state.spaceObjectIcons[target.key] ?? null)
   // Multiple directory Topics may share a cwd. Only confirmed managed aliases identify work here.
   const activity = useMemo(() => {
@@ -172,7 +172,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       return
     }
     try {
-      await createScratchTopic(undefined, undefined, { categoryId: category.categoryId })
+      await createScratchTopic(undefined, undefined, { spaceId: category.spaceId })
     } catch (cause) {
       reportError(cause)
     }
@@ -245,7 +245,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <span className="project-home__paper project-home__paper--back" />
         <span className="project-home__paper project-home__paper--middle" />
         <span className="project-home__paper project-home__paper--front">
-          <SpaceObjectIcon kind="category" name={category.title} manualIcon={manualIcon} imageTarget={target.imageTarget} visible={visible} />
+          <SpaceObjectIcon workspaceId={projectWorkspace?.id ?? null} folderIdentityKey={target.key} kind={target.kind} name={category.title} manualIcon={manualIcon} imageTarget={target.imageTarget} visible={visible} />
         </span>
       </div>
       <div className="project-home__hero-copy">
@@ -287,7 +287,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
           : recoveryCandidate
           ? <Button type="button" variant="primary" aria-label={`Resume ${recoveryCandidate.label || 'your previous work'}`} disabled={currentResumeState === 'resuming'} onClick={() => void resumeCandidate()}><ResumeIcon size={15} />{currentResumeState === 'resuming' ? 'Restoring…' : 'Resume'}</Button>
           : leadTopic
-            ? <Button type="button" variant="primary" aria-label={`${leadAction === 'Open Topic' ? 'Open' : leadAction} ${leadTopic.title}`} onClick={() => void openScratchTopic(leadTopic.id, SCRATCH_WORKSPACE_ID).catch(reportError)}><ArrowIcon size={15} />{leadButtonLabel}</Button>
+            ? <Button type="button" variant="primary" aria-label={`${leadAction === 'Open Topic' ? 'Open' : leadAction} ${leadTopic.title}`} onClick={() => void openScratchTopic(leadTopic.id, SCRATCH_WORKSPACE_ID, { displaySpaceId: category.spaceId }).catch(reportError)}><ArrowIcon size={15} />{leadButtonLabel}</Button>
             : firstDirectory
             ? <Button type="button" variant="primary" aria-label={`Open ${firstDirectory.title}`}
                 onClick={() => void openDirectoryTopic(firstDirectory, category.spaceId)}><ArrowIcon size={15} />Open Topic</Button>
@@ -300,7 +300,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <div className="project-home__card-heading"><span><TopicIcon size={14} />Recent work</span><small>{activeSessions ? `${activeSessions} active` : 'Start anywhere'}</small></div>
         <div className="project-home__recent-list">
           {recent.map(({ topic }) => <button type="button" className="project-home__recent-item" key={topic.id}
-            aria-label={`Open ${topic.title}`} onClick={() => void openScratchTopic(topic.id, SCRATCH_WORKSPACE_ID).catch(reportError)}>
+            aria-label={`Open ${topic.title}`} onClick={() => void openScratchTopic(topic.id, SCRATCH_WORKSPACE_ID, { displaySpaceId: category.spaceId }).catch(reportError)}>
             <span className="project-home__recent-icon"><TopicIcon size={13} /></span>
             <span><strong>{topic.title}</strong><small>{topic.summary || 'Open its discussion and files'}</small></span>
             <ArrowIcon size={13} aria-hidden="true" />

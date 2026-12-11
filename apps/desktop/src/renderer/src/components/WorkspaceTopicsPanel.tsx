@@ -84,7 +84,7 @@ export function WorkspaceTopicsPanel({
 }) {
   const displayPath = usePathDisplay()
   const bindings = useAppStore(state => state.spaceZoneBindings)
-  const category = useAppStore(state => state.topicCategories.find(category => category.spaceId === categorySpaceId))
+
   const layout = useAppStore((state) => state.layouts[workspace.id])
   const tabs = useAppStore(useShallow(state => workbenchDisplayTabs(state.tabs, workspace.id, layout)))
   const selection = useAppStore(state => state.workbenchSpaceSelection)
@@ -138,6 +138,7 @@ export function WorkspaceTopicsPanel({
     return partitionPinned(orderTopics([...byId.keys()], topicOrder), pinnedTopics).flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
   }, [byId, topicOrder, pinnedTopics])
   const catalog = useDesktopProjectCatalog()
+  const category = categorySpaceId ? catalog.overviewById.get(categorySpaceId) : undefined
   const lifecycle = useProjectTopicLifecycle()
   const directories = useMemo(() => categorySpaceId === undefined ? catalog.directories
     : catalog.bySpace.get(categorySpaceId)?.filter(topic => topic.source === 'directory') ?? [], [catalog, categorySpaceId])
@@ -202,7 +203,7 @@ export function WorkspaceTopicsPanel({
     }
     setOperationPending('create', true)
     try {
-      await createScratchTopic(undefined, undefined, category ? { categoryId: category.categoryId } : undefined)
+      await createScratchTopic(undefined, undefined, category ? { spaceId: category.spaceId } : undefined)
     } catch (cause) {
       setOperationError('create', presentError(cause))
     } finally {
@@ -219,7 +220,8 @@ export function WorkspaceTopicsPanel({
       // The panel is rendered only for Scratch, so pass the workspace identity explicitly. This
       // keeps the click independent from the currently selected Project while the workbench is
       // being revealed.
-      await openScratchTopic(nextTopicId, SCRATCH_WORKSPACE_ID)
+      if (categorySpaceId) await openScratchTopic(nextTopicId, SCRATCH_WORKSPACE_ID, { displaySpaceId: categorySpaceId })
+      else await openScratchTopic(nextTopicId, SCRATCH_WORKSPACE_ID)
     } catch (cause) {
       setOperationError(operation, presentError(cause))
     } finally {
@@ -233,13 +235,13 @@ export function WorkspaceTopicsPanel({
     setOperationPending(operation, true)
     setOperationError(operation, null)
     try {
-      await openScratchTopic(nextTopicId, workspace.id, { tabId, ...(groupId === undefined ? {} : { groupId }) })
+      await openScratchTopic(nextTopicId, workspace.id, { tabId, ...(categorySpaceId ? { displaySpaceId: categorySpaceId } : {}), ...(groupId === undefined ? {} : { groupId }) })
     } catch (cause) {
       setOperationError(operation, presentError(cause))
     } finally {
       setOperationPending(operation, false)
     }
-  }, [openScratchTopic, workspace.id])
+  }, [openScratchTopic, workspace.id, categorySpaceId])
 
   function beginRename(topic: ScratchTopicSnapshot): void {
     const operation = `rename:${topic.id}` as const

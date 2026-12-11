@@ -38,8 +38,8 @@ export async function prepareFocusTopicLauncher(target: FocusTaskTopics, categor
     if (!category || !state.config?.hosts.some(host => host.id === category.hostId && host.kind === 'local'))
       throw new FocusGroupLauncherRefused('The original Collection is unavailable for Topic creation. Check its Host and retry.')
     try {
-      const topic = await state.createScratchTopic(undefined, undefined, { categoryId: category.categoryId },
-        { resourceOnly: { topicId, categorySpaceId: category.spaceId } })
+      const topic = await state.createScratchTopic(undefined, undefined, { spaceId: category.spaceId },
+        { resourceOnly: { topicId, spaceId: category.spaceId } })
       if (!current()) return
       check()
       const bound = boundTopicZone(workspace, topic, useAppStore.getState().spaceZoneBindings)

@@ -1,8 +1,8 @@
-import type { TopicCategory } from '@agentmux/core/control'
+import type { ProjectOverview } from './project-topic-navigation'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 
 export function topicCreationIssue(
-  category: TopicCategory | undefined,
+  category: ProjectOverview | undefined,
   workspace: WorkspaceRecord,
   config: AppConfig | null | undefined,
   categorySelected: boolean,

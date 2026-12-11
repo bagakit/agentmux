@@ -22,6 +22,12 @@ export function folderSpaceIconTarget(project: Pick<WorkspaceProject, 'hostId' |
   return { key: spaceObjectIdentityKey(project.hostId, project.repoPath), name: project.name, kind: 'folder' }
 }
 
+export function projectOverviewIconTarget(project: import('./project-topic-navigation').ProjectOverview): SpaceIconTarget {
+  return project.categoryId === undefined
+    ? { key: project.spaceId, name: project.title, kind: 'folder' }
+    : categorySpaceIconTarget(project)
+}
+
 /** The classification owns its appearance; its members' content keys stay independent. */
 export function categorySpaceIconTarget(category: Pick<TopicCategory, 'categoryId' | 'spaceId' | 'title'>): SpaceIconTarget {
   return { key: category.spaceId, name: category.title, kind: 'category', imageTarget: { kind: 'category', categoryId: category.categoryId, objectKey: category.spaceId } }
