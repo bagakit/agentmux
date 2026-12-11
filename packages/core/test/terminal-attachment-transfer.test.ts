@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { setImmediate as nextJob } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RuntimeController } from '../../../apps/desktop/src/main/runtime-controller.js'
 import { DEFAULT_CONFIG } from '../../../apps/desktop/src/main/config-store.js'
@@ -13,7 +14,7 @@ import { AgentMuxHostedTransferReader, AGENTMUX_HOSTED_TRANSFER_CHUNK_BYTES, AGE
 import { hostedCarrierPerformance } from '../src/performance-diagnostics.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import type { AgentMuxRunDataEvent, AgentMuxTerminalContinuation } from '../src/types.js'
-import { hostedTestOwner, hostedTestFence } from './helpers/hosted-runtime-port.js'
+import { hostedTestClient, hostedTestOwner, hostedTestFence } from './helpers/hosted-runtime-port.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 
 vi.mock('../../../apps/desktop/node_modules/electron/index.js', async () => {
@@ -145,6 +146,17 @@ it.each(['small', 'paged', 'cancel'] as const)('bounds work before the first wri
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
+async function collectDrainedOpenings() {
+  const { setFlagsFromString } = await import('node:v8')
+  const { runInNewContext } = await import('node:vm')
+  const exposed = runInNewContext('typeof gc === "function"')
+  if (!exposed) setFlagsFromString('--expose-gc')
+  try {
+    const collect: () => void = runInNewContext('gc')
+    for (let i = 0; i < 4; i++) { await nextJob(); collect(); await nextJob() }
+  } finally { if (!exposed) setFlagsFromString('--no-expose-gc') }
+}
+
 it('releases both drained replays while same-Run readers still share live output', async () => {
   const f = await rpcOwnerFixture(['original-agent']); cleanup.push(f.close)
   const runId = 'run-original-agent', end = 310_001
@@ -182,15 +194,7 @@ it('releases both drained replays while same-Run readers still share live output
   const first = await watch('reader-first', 0), second = await watch('reader-second', 1)
   expect(openings.map(item => item.source)).toEqual(['refresh', 'replay'])
 
-  const { setFlagsFromString } = await import('node:v8')
-  const { runInNewContext } = await import('node:vm')
-  const { setImmediate: nextJob } = await import('node:timers/promises')
-  const exposed = runInNewContext('typeof gc === "function"')
-  if (!exposed) setFlagsFromString('--expose-gc')
-  try {
-    const collect: () => void = runInNewContext('gc')
-    for (let i = 0; i < 4; i++) { await nextJob(); collect(); await nextJob() }
-  } finally { if (!exposed) setFlagsFromString('--no-expose-gc') }
+  await collectDrainedOpenings()
   expect(openings.filter(item => item.bytes.deref()).map(item => item.source)).toEqual([])
 
   const core = f.client as unknown as { acceptKernelEvent(event: AgentMuxRunDataEvent): void }
@@ -207,6 +211,47 @@ it('releases both drained replays while same-Run readers still share live output
   await second.handle.dispose()
   expect(f.inner.kernel.detach).toHaveBeenCalledExactlyOnceWith(runId)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('releases decoded inline and paged openings while both Hosted client streams remain live', async () => {
+  const f = await rpcOwnerFixture(['inline', 'paged']); cleanup.push(f.close)
+  const size = { cols: 80, rows: 24 }
+  const length = (runId: string) => runId === 'run-inline' ? 17 : 310_001
+  f.inner.kernel.list = async () => [f.run('run-inline'), f.run('run-paged')]
+  f.inner.kernel.attach = async (runId: string) => {
+    const endByte = length(runId)
+    return { run: { ...f.run(runId), latestOutputBytes: endByte }, resizeRevision: 0, gap: null,
+      terminal: { type: 'basic-vt', restoreBytes: new Uint8Array(endByte).fill(98), resizes: [], checkpoint: {
+        runId, throughByte: 0, resizeRevision: 0, size, restoreSize: size, restoreScrollbackRows: null,
+        resizeAfterRestoreBytes: 0, historyPolicy: { status: 'observed', scrollbackRows: 10000 }
+      } },
+      replay: [{ type: 'data', runId, startByte: 0, endByte, data: 'a'.repeat(endByte), dataBytes: new Uint8Array(endByte).fill(97) }] }
+  }
+  const { sdk, dispose } = await hostedTestClient(f.client); cleanup.push(dispose)
+  const live: string[] = []
+  sdk.onEvent(event => { if (event.type === 'terminal-output') live.push(event.run.runId + ':' + event.data) })
+  // Drop the SDK caller's copy before collecting. Only the live subscriptions remain.
+  const read = async (runId: string) => {
+    const result = runId === 'run-inline' ? (await sdk.reattachAgent('inline', 0, 'terminal')).attachment
+      : await sdk.refreshRunAttachment({ runId }, 0, { kind: 'terminal-read' })
+    if (result.terminal.type !== 'basic-vt') throw Error('Missing terminal restore')
+    const replay = result.replay[0]!.dataBytes, restore = result.terminal.restoreBytes
+    expect([result.run.runId, replay.length, restore.length, replay.at(-1), restore.at(-1)])
+      .toEqual([runId, length(runId), length(runId), 97, 98])
+    return [new WeakRef(replay.buffer), new WeakRef(restore.buffer)]
+  }
+  const runs = ['run-inline', 'run-paged']
+  const decoded = await Promise.all(runs.map(read))
+  await collectDrainedOpenings()
+  expect(decoded.map(pair => pair.map(ref => Boolean(ref.deref())))).toEqual([[false, false], [false, false]])
+  expect(f.inner.kernel.detach).not.toHaveBeenCalled()
+  const core = f.client as unknown as { acceptKernelEvent(event: AgentMuxRunDataEvent): void }
+  for (const runId of runs) {
+    const startByte = length(runId)
+    core.acceptKernelEvent({ type: 'data', runId, startByte, endByte: startByte + 1, data: 'x', dataBytes: Buffer.from('x') })
+    await nextJob()
+  }
+  expect(live).toEqual(['run-inline:x', 'run-paged:x'])
 })
 
 it('requires the complete original restore and rejects reordered or mismatched pages', () => {
