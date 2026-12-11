@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Editor } from '@tiptap/core'
@@ -18,6 +18,9 @@ import { createSessionProjectFileContextSelector } from '../src/renderer/src/lib
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { sessionResourceContext } from '../src/renderer/src/lib/session-resource-context'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
+import { scratchTopicDirectoryName, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { registerLauncherSkillsIpc } from '../src/main/launcher-skills'
 import { AgentMuxRpcService, type AgentMuxRpcCoreClient } from '../../../packages/core/src/public-rpc-service'
 
@@ -123,6 +126,86 @@ it('image selection still uploads to the original local Session when its project
   expect(dom.draft()).toContain('Keep my draft')
 })
 
+function connectLauncherSkills(preview: Parameters<typeof registerLauncherSkillsIpc>[0]['preview'], topics = new ScratchTopics()) {
+  registerLauncherSkillsIpc({ workspaces: () => useAppStore.getState().config!.workspaces, preview,
+    topicForDirectory: (workspace, path) => topics.readForDirectory(workspace, path),
+    handle: (channel, run) => {
+      expect(channel).toBe('ui:listWorkspaceSkills')
+      vi.mocked(api.ui.listWorkspaceSkills).mockImplementation((id, selection) => run({} as never, id, selection))
+    } })
+}
+
+it('Launcher previews only the confirmed Scratch Topic Skills and matches the prepared Agent directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'am-topic-skills-'))
+  const workspace = { ...composerConfig.workspaces[0]!, id: SCRATCH_WORKSPACE_ID, path: join(root, 'scratch') }
+  const topicId = 'launcher:preview', directory = join(root, 'topics', scratchTopicDirectoryName(topicId))
+  const topics = new ScratchTopics()
+  const inventory = vi.fn(async () => ({ runtimeId: 'local-runtime', executors: [{ executorId: 'codex', providerId: 'codex', configRevision: 'local-revision' }] }))
+  let sessionPath: string | undefined
+  const core = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: {
+    listHostExecutors: inventory, catalog: () => [{ id: 'codex', composer: { skillRoots: ['.fixture-skills'] } }],
+    readAgentSession: async (agentSessionId: string) => ({ agentSessionId, hostId: 'local', providerId: 'codex', workspacePath: sessionPath })
+  } as unknown as AgentMuxRpcCoreClient['client'] }] })
+  const context = { principal: { kind: 'user' as const, id: 'launcher-test' } }
+  connectLauncherSkills(input => core.call('skill.preview', input, context), topics)
+  try {
+    for (const [path, name] of [[workspace.path, 'review-root'], [directory, 'review-topic']] as const) {
+      const skill = join(path, '.fixture-skills', name)
+      await mkdir(skill, { recursive: true })
+      await writeFile(join(skill, 'SKILL.md'), '---\nname: ' + name + '\ndescription: ' + name + '\n---\n')
+    }
+    const topic = await topics.ensure(workspace, topicId)
+    const before = await readdir(join(directory, '.agents'))
+    useLauncherState.setState({ sections: { [workspace.id]: { agents: 'expanded', terminal: 'hidden' } } })
+    useAppStore.setState({ activeWorkspaceId: workspace.id, config: { ...composerConfig, workspaces: [workspace] },
+      tabs: { launcher: { ...createWorkbenchTab('launcher', { kind: 'launcher', regionId: 'region', workspaceId: workspace.id }), topicId } },
+      scratchTopicSnapshots: { [workspace.id]: { scope: scratchTopicsScope(workspace), revision: 1, reading: false, error: null, topics: [topic] } } })
+    await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
+    await text('$rev')
+    await wait(() => expect(document.querySelector('.composer__suggestions')?.textContent).toContain('review-topic'))
+    expect(document.querySelector('.composer__suggestions')?.textContent).not.toContain('review-root')
+    expect(await readdir(join(directory, '.agents'))).toEqual(before)
+    const read = vi.mocked(api.ui.listWorkspaceSkills)
+    const preview = await read.mock.results[0]!.value
+    const prepared = await topics.prepareAgent(workspace, topicId, { providerId: 'codex', sessionId: 'preview-session', expectedDirectoryPath: directory })
+    sessionPath = prepared.absolutePath
+    const listed = await core.call('skill.ls', { hostId: 'local', agentSessionId: 'preview-session' }, context)
+    expect(preview).toEqual(listed.skills)
+    const [, selection] = read.mock.calls[0]!
+    await expect(read(workspace.id, { ...selection, topic: { id: topicId, expectedDirectoryPath: workspace.path } }))
+      .rejects.toMatchObject({ code: 'EXECUTION_BINDING_MISMATCH' })
+    await expect(read(workspace.id, { ...selection, topic: { id: 'launcher:other', expectedDirectoryPath: directory } }))
+      .rejects.toMatchObject({ code: 'EXECUTION_BINDING_MISMATCH' })
+    expect(inventory).toHaveBeenCalledOnce()
+  } finally { await core.dispose(); await rm(root, { recursive: true, force: true }) }
+})
+
+it('drops a late Skill preview when switching to an unconfirmed Topic and never reads the parent instead', async () => {
+  const workspace = { ...composerConfig.workspaces[0]!, id: SCRATCH_WORKSPACE_ID }
+  const topicId = 'launcher:confirmed', directoryPath = scratchTopicDirectoryName(topicId)
+  const topic = { id: topicId, title: 'Original', directoryPath, topicPath: directoryPath + '/topic.md',
+    physicalDirectoryPath: join(workspace.path, directoryPath), summary: '', collaborators: [] }
+  const launcher = createWorkbenchTab('launcher', { kind: 'launcher', regionId: 'region', workspaceId: workspace.id })
+  useLauncherState.setState({ sections: { [workspace.id]: { agents: 'expanded', terminal: 'hidden' } } })
+  useAppStore.setState({ activeWorkspaceId: workspace.id, config: { ...composerConfig, workspaces: [workspace] },
+    tabs: { launcher: { ...launcher, topicId } },
+    scratchTopicSnapshots: { [workspace.id]: { scope: scratchTopicsScope(workspace), revision: 1, reading: false, error: null, topics: [topic] } } })
+  let finish!: () => void
+  const read = vi.mocked(api.ui.listWorkspaceSkills).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve([{ name: 'review', path: topic.physicalDirectoryPath, source: 'project', description: 'Late original Skill' }])
+  }))
+  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
+  await text('$rev')
+  await wait(() => expect(read).toHaveBeenCalledOnce())
+  await act(async () => useAppStore.setState({ tabs: { launcher: { ...launcher, topicId: 'launcher:unconfirmed' } } }))
+  await text('Keep the draft $rev')
+  await act(async () => finish())
+  await wait(() => expect(document.body.textContent).toContain('The original Topic directory is unconfirmed'))
+  expect(document.body.textContent).not.toContain('Late original Skill')
+  expect(read).toHaveBeenCalledOnce()
+  expect(editor().getText()).toBe('Keep the draft $rev')
+})
+
 it('Launcher files use project A while prestart Skills use independently selected runtime B', async () => {
   const { runtime, resource } = seed('local', 'remote')
   const workspacePath = await mkdtemp(join(tmpdir(), 'am-launch-skills-'))
@@ -141,11 +224,7 @@ it('Launcher files use project A while prestart Skills use independently selecte
     forwardRpc: coreB.call.bind(coreB)
   } as unknown as AgentMuxRpcCoreClient['client'] }] })
   const preview: Parameters<typeof registerLauncherSkillsIpc>[0]['preview'] = input => clientA.call('skill.preview', input, { principal: { kind: 'user', id: 'launcher-test' } })
-  registerLauncherSkillsIpc({ workspaces: () => useAppStore.getState().config!.workspaces, preview,
-    handle: (channel, run) => {
-      expect(channel).toBe('ui:listWorkspaceSkills')
-      vi.mocked(api.ui.listWorkspaceSkills).mockImplementation((id, selection) => run({} as never, id, selection))
-    } })
+  connectLauncherSkills(preview)
   const launch = vi.spyOn(useAppStore.getState(), 'launchAgent').mockResolvedValue()
   useLauncherState.setState({ sections: { resource: { agents: 'expanded', terminal: 'hidden' } } })
   useAppStore.setState({ activeWorkspaceId: resource.id, config: { ...useAppStore.getState().config!, workspaces: [resource, { ...runtime, path: workspacePath }] },
@@ -297,10 +376,14 @@ it('Session file-link selector refreshes the same binding on projected Host chan
 
 it('Host route edits refresh original bound placement while label and local listener edits do not query Sessions', async()=>{
   const {session}=seed('local','remote'),state=useAppStore.getState(),config=state.config!
-  const snapshot=vi.spyOn(api.sessions,'snapshot').mockResolvedValue({sessions:[session]} as Awaited<ReturnType<typeof api.sessions.snapshot>>)
+  const updated = { ...session, workPlacement: { ...session.workPlacement, resourceHostId: null } }
+  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockImplementation(async hostId => ({
+    sessions: hostId === session.hostId ? [updated] : [], recoveryCandidates: []
+  }))
   state.setConfig({...config,hosts:config.hosts.map(host=>({...host,label:host.label+' renamed'}))})
   expect(snapshot).not.toHaveBeenCalled()
   state.setConfig({...config,hosts:config.hosts.map(host=>host.id==='remote'?{...host,hostname:'changed.invalid'}:host)})
-  await wait(()=>expect(snapshot).toHaveBeenCalledOnce())
+  await wait(() => expect(useAppStore.getState().sessions).toMatchObject([{ id: session.id, workPlacement: updated.workPlacement }]))
+  expect(snapshot.mock.calls.map(([hostId]) => hostId).sort()).toEqual(['local', 'remote'])
   expect(useAppStore.getState().agentComposerDrafts['agent-1']).toBe('Keep my draft')
 })
