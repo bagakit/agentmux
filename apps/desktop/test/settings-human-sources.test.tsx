@@ -547,7 +547,7 @@ it('stops advancing after clearing the query even if the last page arrives later
   } finally { vi.useRealTimers() }
 })
 
-it('resets the same query after A to B to A and discards its late old page', async () => {
+it('resets the same query after direct A to B to A and discards its late old page', async () => {
   await openPicker()
   const late = pendingContext<'context.discover'>()
   const directory = vi.mocked(api.userContext.call)
@@ -564,24 +564,48 @@ it('resets the same query after A to B to A and discards its late old page', asy
     await change(searchBox(), 'A')
     await advance()
     await advance()
-    await dom.click('[aria-label="Clear search"]')
     await change(searchBox(), 'B')
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
+      directoryAccount,
+      { ...directoryAccount, query: 'A' },
+      { ...directoryAccount, query: 'A', after: 'old-cursor' }
+    ])
     await advance()
     await act(async () => late.resolve({ ...directoryAccount, conversations: [{ name: 'Cold result', channelId: 'COLD123' }], next: null }))
-    await advance()
-    await dom.click('[aria-label="Clear search"]')
     await change(searchBox(), 'A')
     await advance()
     expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
       directoryAccount,
       { ...directoryAccount, query: 'A' },
       { ...directoryAccount, query: 'A', after: 'old-cursor' },
-      directoryAccount,
       { ...directoryAccount, query: 'B' },
-      directoryAccount,
       { ...directoryAccount, query: 'A' }
     ])
     expect(options()).not.toContain('Cold result · COLD123')
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps a quickly loaded second page after the empty-query debounce settles', async () => {
+  await openPicker()
+  const directory = vi.mocked(api.userContext.call)
+  const first = { name: 'First page', channelId: 'CFIRST' }
+  const second = { name: 'Second page', channelId: 'CSECOND' }
+  directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [first], next: 'page-2' })
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [second], next: null })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await click('Browse conversations')
+    expect(options()).toEqual(['First page · CFIRST'])
+    await act(async () => { await vi.advanceTimersByTimeAsync(330) })
+    expect(options()).toEqual(['First page · CFIRST'])
+    await change(searchBox(), 'Needle')
+    await dom.click('[aria-label="Clear search"]')
+    await click('Load more')
+    expect(options()).toEqual(['First page · CFIRST', 'Second page · CSECOND'])
+    const requests = directory.mock.calls.filter(([method]) => method === 'context.discover').length
+    await act(async () => { await vi.advanceTimersByTimeAsync(330) })
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(requests)
+    expect(options()).toEqual(['First page · CFIRST', 'Second page · CSECOND'])
   } finally { vi.useRealTimers() }
 })
 
@@ -615,11 +639,48 @@ it('stops a repeated cursor without losing results or making another automatic r
   const directory = vi.mocked(api.userContext.call)
   const result = { ...directoryAccount, conversations: [{ channelId: 'C1' }], next: 'same' }
   directory.mockResolvedValueOnce(result).mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [{ channelId: 'C1' }], next: null })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    await click('Browse conversations')
+    await click('Load more')
+    await change(searchBox(), 'C1')
+    expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('previous page')
+    expect(options()).toEqual(['C1'])
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(2)
+    await advance()
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
+      directoryAccount,
+      { ...directoryAccount, after: 'same' },
+      { ...directoryAccount, query: 'C1' }
+    ])
+    expect(dom.container.querySelector('[role=alert]')).toBeNull()
+    expect(options()).toEqual(['C1'])
+  } finally { vi.useRealTimers() }
+})
+
+it('stops automatic search after a repeated cursor without issuing another page request', async () => {
+  await openPicker()
+  const directory = vi.mocked(api.userContext.call)
+  const result = { ...directoryAccount, conversations: [{ channelId: 'C1' }], next: 'same' }
+  directory.mockResolvedValueOnce(result).mockResolvedValueOnce(result).mockResolvedValueOnce(result)
   await click('Browse conversations')
-  await click('Load more')
-  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('previous page')
-  expect(options()).toEqual(['C1'])
-  expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(2)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    await change(searchBox(), 'C1')
+    await advance()
+    await advance()
+    expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('previous page')
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
+      directoryAccount,
+      { ...directoryAccount, query: 'C1' },
+      { ...directoryAccount, query: 'C1', after: 'same' }
+    ])
+    await advance()
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(3)
+  } finally { vi.useRealTimers() }
 })
 
 it('searches names and IDs across pages, retries the same cursor and preserves the exact selected conversation', async () => {
