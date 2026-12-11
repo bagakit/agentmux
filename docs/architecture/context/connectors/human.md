@@ -24,7 +24,7 @@
 1. 确保运行 Host 的用户能从 PATH 调用 `lark-cli`。配置目录默认是 `~/.lark-cli`，也可由 Host 的 `LARKSUITE_CLI_CONFIG_DIR` 指定绝对路径。使用 CLI 的应用配置和用户登录，不接收环境变量中的临时令牌。
 2. 在 Human Context → Sources → Add source 选择 Lark CLI。也可在 Human Connectors 中选择本机配置。`context.accounts` 对应本机 `profile list` 和 `whoami --as user`，核验时才访问平台。未登录时使用原配置登录后刷新。
 3. 先按需检查[会话](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_list.go)和[消息](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_messages_list.go)的用户权限。示例 `lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"` 依次检查列会话、读群聊、读单聊。只保留需要的范围。需要补授权时由本人用同样的配置和选定范围执行 `auth login`，应用和租户也须允许。AgentMux 不替人申请权限。
-4. 点击 Check account 核对账号。用 Browse conversations 按名称或 ID 查找会话。输入后自动继续读取后续目录页，关键词只在本机匹配。也可用 Enter ID 输入准确的 `oc_…`。
+4. 点击 Check account 核对账号。用 Browse conversations 按名称或 ID 查找会话。输入后会自动读取首屏和最多 20 次后续目录页，达到上限会明确暂停并可用 Load more 继续。关键词只在本机按空白分词匹配。也可用 Enter ID 输入准确的 `oc_…`。
 5. 选择保留内容后点 Save source。默认只保留发件人、时间、标识和类型。要读取正文，先选 Full message。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
 
 [执行器](../../../../packages/connectors/src/human/lark-cli.ts)逐次固定配置和用户身份，核对 `whoami` 和平台 `user_info.open_id`。读取前复查授权，核对配置文件版本，读取后复核配置与账号。如果有人同时改动配置，整页拒收，已发出的 GET 无法收回。CLI 缺少将单次请求原子限定到指定用户 ID 的参数，只开放本人按需读取。后台采集、实时订阅、Hook 和代发均不可用。本人仍可授权 Mote 查阅指定日期的本地归档。
@@ -52,9 +52,9 @@ Lark OpenAPI 只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取
 
 ## 账号与会话发现
 
-`discover` 每次由原连接器核对用户账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号用 `next` 续查，直到它为 `null`。发现不查询对方资料，也不创建订阅。
+`discover` 每次由原连接器核对用户账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号用 `next` 续查。Desktop 自动续查首屏后的最多 20 页，暂停后由用户显式继续。发现不查询对方资料，也不创建订阅。
 
-- Lark CLI 没有查询词时仍按原用户请求群和单聊列表，使用 `types=p2p,group` 的原始 API。输入查询词时使用 `im +chat-list --types p2p,group` 逐页读取，并按同一词筛选群名、单聊名和会话 ID，分页游标绑定原查询词。只保留会话 ID 与可用名称。
+- Lark CLI 没有查询词时仍按原用户请求群和单聊列表，使用 `types=p2p,group` 的原始 API。输入查询词时使用 `im +chat-list --types p2p,group` 逐页读取，并按空白分词筛选。每个词都必须命中群名、单聊名或会话 ID 的至少一处，分页游标绑定原查询词。只保留会话 ID 与可用名称。
 - Lark OpenAPI 沿用飞书的[群列表](https://open.feishu.cn/document/server-docs/group/chat/list)只含用户加入的群，不含单聊。应用需启用机器人能力并具备群信息读取权限，如 `im:chat:read`。调用仍使用用户令牌。按 `has_more` 和 `page_token` 续查。
 - Slack 的 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/) 按当前用户的成员关系列举公开频道、私有频道、单聊与多人私聊。可见范围受 `channels:read`、`groups:read`、`im:read`、`mpim:read` 限制。按 [next_cursor](https://docs.slack.dev/apis/web-api/pagination/) 续查。
 
