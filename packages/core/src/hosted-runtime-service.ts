@@ -29,7 +29,7 @@ import { matchesHostedRun, AGENTMUX_HOSTED_METHODS, AGENTMUX_HOSTED_PREPARATION,
   type AgentMuxHostedStreamEvent, type AgentMuxHostedTransferChunk,
   type AgentMuxRuntimeOwnerIdentity, type AgentMuxRuntimeFence, type AgentMuxHostedAttachmentTarget } from './hosted-client-contract.js'
 import { decodeHostedValue, encodeHostedValue, hostedTransfer, parseHostedMessageQueuePath, parseHostedAgentSessionRead, AGENTMUX_HOSTED_TRANSFER_MAX_BYTES } from './hosted-value.js'
-import { splitHostedAttachment, type HostedAttachment, type HostedAttachmentFrame } from './hosted-attachment-transfer.js'
+import { canInlineHostedAttachment, splitHostedAttachment, type HostedAttachment, type HostedAttachmentFrame } from './hosted-attachment-transfer.js'
 import { parseHostEnvironmentSelector } from './host-environment.js'
 
 type Emit = (event: AgentMuxHostedStreamEvent) => void | Promise<void>
@@ -61,9 +61,9 @@ function reader(emit: Emit, initial: unknown, onFailure: () => void, opening = f
           for (const data of chunks) { if (closed) break; await emit({ type: 'snapshot', data }) }
           // Pull one bounded value at a time under the same physical write
           // backpressure. Queued live output cannot pass the opening cut.
-          if (parts) for (const part of parts) {
-            if (closed) break
+          if (parts && !closed) for (const part of parts) {
             for (const data of hostedTransfer(part, mintObjectId())) { if (closed) break; await emit({ type: 'snapshot', data }) }
+            if (closed) break
           }
         }
         finally { done?.() }
@@ -131,9 +131,8 @@ function reader(emit: Emit, initial: unknown, onFailure: () => void, opening = f
 export { reader as createHostedTransferQueue }
 function attachmentReader(emit: Emit, value: HostedAttachment, onFailure: () => void): Reader {
   const output = reader(emit, undefined, onFailure, true)
-  try { output.begin(value) }
-  catch (error) {
-    if (!(error instanceof AgentMuxError) || error.code !== 'RUNTIME_READER_BUDGET_EXCEEDED') throw error
+  if (canInlineHostedAttachment(value)) output.begin(value)
+  else {
     const { opening, parts } = splitHostedAttachment(value)
     output.begin(opening, parts)
   }

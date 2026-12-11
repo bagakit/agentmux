@@ -12,6 +12,24 @@ export type HostedAttachmentFrame = Opening | Part
 
 const RESTORE_PAGE_BYTES = 256 * 1024
 
+/**
+ * Keep small cuts inline. Spend at most one restore page on variable payload
+ * (raw bytes, UTF-16 strings and numeric reply offsets) before choosing pages.
+ * This bounds the work before the first write, without serializing the replay.
+ * The transfer codec still checks the exact wire size of each logical value.
+ */
+export function canInlineHostedAttachment(value: HostedAttachment): boolean {
+  const { terminal, replay } = 'attachment' in value ? value.attachment : value
+  let bytes = terminal.type === 'basic-vt' ? terminal.restoreBytes.byteLength : 0
+  if (bytes > RESTORE_PAGE_BYTES) return false
+  for (const item of replay) {
+    bytes += item.dataBytes.byteLength + 2 * (item.runId.length + item.data.length) +
+      8 * (item.terminalReplies?.queryEndBytes?.length ?? 0)
+    if (bytes > RESTORE_PAGE_BYTES) return false
+  }
+  return true
+}
+
 export function splitHostedAttachment(value: HostedAttachment): { opening: Opening; parts: Iterable<Part> } {
   const attachment = 'attachment' in value ? value.attachment : value
   const { terminal, replay } = attachment
