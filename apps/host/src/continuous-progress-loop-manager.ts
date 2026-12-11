@@ -2531,6 +2531,13 @@ export class ContinuousProgressLoopManager {
       this.patch(loop.loopId, { lastOutcome: 'unknown', lastDecision })
       return true
     }
+    const settleSkipped = (lastDecision: string): boolean => {
+      const current = this.require(loop.loopId)
+      if (current.pendingCompletion?.operationId !== operationId) return false
+      const { pendingCompletion: _, ...settled } = current
+      this.scheduler.replace(loop.loopId, { ...settled, lastOutcome: 'skipped', lastDecision })
+      return true
+    }
     const threads = this.moteThreads
     if (!threads || (work.kind !== 'internal' && work.kind !== 'workspace') ||
         !loop.pendingCompletion || loop.pendingCompletion.operationId !== operationId)
@@ -2545,10 +2552,7 @@ export class ContinuousProgressLoopManager {
     }
     const occurrence = reconciled ?? saved
     if (occurrence?.refused) {
-      const { pendingCompletion: _, ...settled } = loop
-      this.scheduler.replace(loop.loopId, { ...settled, lastOutcome: 'skipped',
-        lastDecision: 'Core confirmed that the original Mote occurrence was not applied.' })
-      return true
+      return settleSkipped('Core confirmed that the original Mote occurrence was not applied.')
     }
     if (occurrence?.accepted)
       return retainUnknown(`Core accepted the original Mote occurrence ${operationId}; its original operation is retained for inspection.`)
@@ -2556,10 +2560,7 @@ export class ContinuousProgressLoopManager {
       return retainUnknown(`The original Mote occurrence ${operationId} has a durable Thread claim, but Core delivery is unconfirmed. Its original operation is retained.`)
     if (threads.isDispatching(work, loop.loopId, occurrenceAt))
       return retainUnknown(`Another Thread owner is still reconciling the original Mote occurrence ${operationId}. Its original operation is retained.`)
-    const { pendingCompletion: _, ...settled } = loop
-    this.scheduler.replace(loop.loopId, { ...settled, lastOutcome: 'skipped',
-      lastDecision: 'The original Mote occurrence was cancelled before Core submission.' })
-    return true
+    return settleSkipped('The original Mote occurrence was cancelled before Core submission.')
   }
 
   private completeScheduledOccurrence(loop: ContinuousProgressLoop, occurrenceAt: number, now: number): void {
