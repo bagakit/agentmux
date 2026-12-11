@@ -47,7 +47,7 @@ export function ProviderCatalogPane({ entries, read, executorCounts, selectedId,
   }}>
     <header className="settings-provider-catalog__header">
       <strong>Provider</strong>
-      <SearchInput ref={search} aria-label="Filter providers" placeholder="Provider name or command" clearLabel="Clear provider filter"
+      <SearchInput ref={search} aria-label="Filter providers" placeholder="Name or command" clearLabel="Clear provider filter"
         value={query} onValueChange={setQuery} onKeyDown={event => {
           if (!needle || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return
           event.preventDefault()
