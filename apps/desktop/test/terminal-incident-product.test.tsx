@@ -264,7 +264,7 @@ it('archives the real Terminal failure and frozen refresh before default-Host CL
     await archive.flush()
     expect(fixture.terminals).toEqual([terminal])
     expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toContain('RECOVERED ORIGINAL OUTPUT')
-    expect(refresh).toHaveBeenCalledExactlyOnceWith(session.control, null, 0)
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(session.control, null, 0, { kind: 'terminal-read' })
     expect(attach).toHaveBeenCalledTimes(1)
     expect(write).not.toHaveBeenCalled(); expect(recover).not.toHaveBeenCalled(); expect(capture).not.toHaveBeenCalled()
     const reports = delivery.mock.calls.map(([, report]) => report)
@@ -339,7 +339,7 @@ it('keeps the original Terminal error, reveal and refresh usable when diagnostic
     expect(completion).toBe('completed')
   })
   expect(metadata).toHaveBeenCalledExactlyOnceWith(current.control)
-  expect(refresh).toHaveBeenCalledExactlyOnceWith(current.control, null, 0)
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(current.control, null, 0, { kind: 'terminal-read' })
   expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id, runId: session.control.run.runId })?.liveReady).toBe(true)
   expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toContain('ORIGINAL RECOVERED OUTPUT')
   expect(container.textContent).not.toContain('original output observation unavailable')
@@ -391,7 +391,7 @@ it.each(['success', 'failure'] as const)('retains a pending reveal deadline and 
     relatedOccurrenceId: deadlineReport.occurrenceId, attemptId: deadlineReport.attemptId,
     metadata: { liveReady: outcome === 'success', revealed: true } })
   if (outcome === 'failure') {
-    expect(reread).toHaveBeenCalledExactlyOnceWith(session.control, null, 0)
+    expect(reread).toHaveBeenCalledExactlyOnceWith(session.control, null, 0, { kind: 'terminal-read' })
     const failure = sent.mock.calls[1]![1], requested = sent.mock.calls[2]![1]
     expect(requested).toMatchObject({ stage: 'refresh-requested', relatedOccurrenceId: failure.occurrenceId })
     expect(requested.attemptId).not.toBe(deadlineReport.attemptId)

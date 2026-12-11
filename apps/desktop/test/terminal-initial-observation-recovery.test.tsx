@@ -1080,7 +1080,7 @@ it.each([
     resizes, raw, sizes, restored, rebuildMs, attaches: watch.mock.calls.length, acceptedInputBytes: after.acceptedInputBytes })
 }, 30000)
 
-it.each(['preserves the retained reading', 'preserves reading after promotion', 'leaves replaced history unselected'] as const)(
+it.each(['preserves the retained reading', 'preserves reading after a failed transfer', 'preserves reading after promotion', 'leaves replaced history unselected'] as const)(
   'cold rebuild %s in the original Region', async scenario => {
     const promoted = scenario === 'preserves reading after promotion'
     const preserves = scenario !== 'leaves replaced history unselected'
@@ -1139,12 +1139,15 @@ it.each(['preserves the retained reading', 'preserves reading after promotion', 
       value => value.replay.map(chunk => chunk.data).join('').includes(whileCold), 'original Run advances with no view')
     expect(fixture.terminals).toEqual([original])
 
+    const retry = scenario === 'preserves reading after a failed transfer'
+    if (retry) carrier.remaining = 1
     const began = performance.now()
     await renderTerminal(session, placement)
     await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'rebuilt reader ready'))
     const replacement = fixture.terminals[1]!
     expect(replacement).not.toBe(original)
     const rebuildMs = performance.now() - began
+    if (retry) expect(carrier.corrupted).toBe(1)
     expect(text(replacement)).toContain(whileCold)
     if (preserves) expect(reading(replacement)).toEqual({ row: 300, line: 'ORIGINAL299', selection: 'ORIGINAL299' })
     else {
