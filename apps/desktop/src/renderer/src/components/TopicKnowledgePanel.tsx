@@ -73,7 +73,7 @@ function sameOrigin(left?: TopicKnowledgeResource | null, right?: TopicKnowledge
   return left && right ? sameTopicKnowledgeResource(left, right) : !left && !right
 }
 
-/** Existing exact-Topic or global search; results retain their actual source Topic. */
+/** Project, exact Topic and global searches share the original Topic and file results. */
 export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpaceId, active = true, restoring = false, onEdit, savedEntry }: {
   onEdit?(target: KnowledgeEditTarget): void; savedEntry?: { entry: TopicKnowledge; resource: TopicKnowledgeResource } | undefined
   active?: boolean | undefined; restoring?: boolean; workspace: WorkspaceRecord; topic?: ScratchTopicSnapshot | undefined
@@ -134,7 +134,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
     if (!topic && !search) { setEntries([]); setDocuments([]); setSelected(null); setSelectedDocument(null); setError(null); setIssues([]); setLoading(false); return }
     setLoading(true)
     const listing = search
-      ? api.topics.call('topic.knowledge.search', { ...(topic ? { topicId: topic.id } : {}), ...(categorySpaceId ? { categorySpaceId } : {}),
+      ? api.topics.call('topic.knowledge.search', { ...(topic ? { topicId: topic.id } : {}), ...(categorySpaceId ? { spaceId: categorySpaceId } : {}),
         query: search, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: knowledge.observation.unavailable }))
       : api.topics.call('topic.knowledge.ls', { topicId: topic!.id, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: null }))
     void listing.then(({ knowledge, historyUnavailable }) => {
@@ -150,7 +150,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
       })
       setEntries(observed); setDocuments(knowledge.documents); setError(null)
       setIssues(knowledge.unavailable)
-      setConfirmedScope({ topicId: topic?.id ?? null, title: topic?.title ?? categoryTitle ?? 'All Topics', query: search })
+      setConfirmedScope({ topicId: topic?.id ?? null, title, query: search })
       if (historyUnavailable !== null) setHistoryIssues(historyUnavailable)
       setSelected(previous => previous ? observed.find((entry): entry is ReadableEntry => !('readError' in entry) &&
         entry.topicId === previous.topicId && entry.entryId === previous.entryId && sameOrigin(entry.originalResource, previous.originalResource))
@@ -174,7 +174,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
   useEffect(() => { if (savedEntry) showSaved(savedEntry.entry, savedEntry.resource) }, [savedEntry])
   const openEditor = onEdit ?? setEdit
   const categoryTitle = categorySpaceId ? overviewById.get(categorySpaceId)?.title : undefined
-  const title = topic?.title ?? categoryTitle ?? 'All Topics'
+  const title = topic?.title ?? categoryTitle ?? (categorySpaceId ? 'Selected project' : 'All Topics')
   const searchLabel = topic ? 'Search this Topic' : categorySpaceId ? 'Search project knowledge' : 'Search all Topics'
   const readableCount = entries.filter(entry => !('readError' in entry)).length + documents.length
   const hasResults = entries.length > 0 || documents.length > 0

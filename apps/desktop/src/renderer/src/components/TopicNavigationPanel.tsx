@@ -31,7 +31,7 @@ export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics
   }, [requestNonce, requestedView])
   const restoringTopic = Boolean(selectedTopicId && !topic)
   const active = visible && view === 'knowledge'
-  const scope = topicKnowledgeScope(workspace, selectedTopicId ?? topic?.id, topic)
+  const scope = topicKnowledgeScope(workspace, selectedTopicId ?? topic?.id, topic, categorySpaceId)
   const localDrafts = useTopicKnowledgeDrafts(!drafts && active ? scope : null)
   const owner = drafts ?? localDrafts
   return <section className="topic-navigation-panel" aria-label="Topic directory and knowledge">
@@ -45,7 +45,7 @@ export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics
     {localDrafts.editors}
     {knowledgeOpened ? <div className="topic-navigation-panel__knowledge" hidden={view !== 'knowledge'}>
       {restoringTopic ? <div className="surface-inline-error" role="status">The selected Topic is still restoring. Its workface and Topic directory remain available.</div> : null}
-      <TopicKnowledgePanel key={selectedTopicId ?? topic?.id ?? 'all-topics'} workspace={workspace} topic={topic} topics={topics}
+      <TopicKnowledgePanel key={JSON.stringify([selectedTopicId ?? topic?.id, categorySpaceId])} workspace={workspace} topic={topic} topics={topics}
         categorySpaceId={categorySpaceId} active={active && !restoringTopic} restoring={restoringTopic}
         onEdit={target => owner.open(scope, target)} savedEntry={owner.saved} />
     </div> : null}

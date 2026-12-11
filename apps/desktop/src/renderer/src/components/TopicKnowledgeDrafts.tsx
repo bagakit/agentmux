@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { TopicKnowledge, TopicKnowledgeResource } from '@agentmux/core/control'
+import { directoryIdentity } from '../../../shared/space-addresses'
 import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { topicContentZoneId } from '@agentmux/host/topic-categories'
 import { TopicKnowledgeEditor, type KnowledgeEditTarget } from './TopicKnowledgeEditor'
@@ -13,7 +14,13 @@ export function topicSnapshotResource(workspace: WorkspaceRecord, topic?: Scratc
     zoneId: topicContentZoneId(workspace, topic), zonePath: topic.physicalDirectoryPath
   } : null
 }
-export function topicKnowledgeScope(workspace: WorkspaceRecord, topicId?: string | null, topic?: ScratchTopicSnapshot) {
+export function topicKnowledgeProject(workspace: WorkspaceRecord, spaceId?: string | null) {
+  return spaceId && spaceId !== directoryIdentity(workspace.hostId, workspace.path) ? spaceId : undefined
+}
+export function topicKnowledgeScope(workspace: WorkspaceRecord, topicId?: string | null, topic?: ScratchTopicSnapshot, spaceId?: string) {
+  // An exact Topic keeps its draft across display links. Search editors belong
+  // to the Project that opened them, including a distinct all-Topics search.
+  if (!topicId) return JSON.stringify([workspace.hostId, workspace.id, workspace.path, null, spaceId ?? null])
   const resource = topicSnapshotResource(workspace, topic)
   return JSON.stringify([workspace.hostId, workspace.id, workspace.path, topicId ?? null, resource?.zoneId ?? null, resource?.zonePath ?? null])
 }

@@ -2,14 +2,13 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
-import { directoryIdentity } from '../../../shared/space-addresses'
 import { isKnowledgeTopicInBindings } from '@agentmux/host/topic-categories'
 import { useScratchTopics } from '../hooks/useScratchTopics'
 import { contentSlotPresentation } from '../lib/surface-tool-dock'
 import { useAppStore } from '../store'
 import { confirmedScratchTopicPhysicalPath } from '../lib/scratch-topic-snapshots'
 import type { FileExplorerRevealRequest } from './FileExplorer'
-import type { TopicKnowledgeDrafts } from './TopicKnowledgeDrafts'
+import { topicKnowledgeProject, type TopicKnowledgeDrafts } from './TopicKnowledgeDrafts'
 import { TopicNavigationPanel } from './TopicNavigationPanel'
 import { useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { useWorkspaceZoneContext } from '../lib/workspace-zone-context'
@@ -34,7 +33,7 @@ export function TopicFilesTool({ workspace, visible, isScratch, topicId, onOpenP
   const viewRequest = useAppStore(state => state.topicDirectoryViewRequest?.workspaceId === workspace.id ? state.topicDirectoryViewRequest : null)
   const selectedTopicId = topicId ?? choice?.topicId
   const topic = selectedTopicId ? topics?.find(item => item.id === selectedTopicId && (isKnowledgeTopicInBindings(item, bindings) || Object.values(bindings).some(binding => binding.topicId === item.id && (binding.contentKind === 'topic' || binding.contentKind === 'mote')))) : undefined
-  const categorySpaceId = choice?.spaceId && choice.spaceId !== directoryIdentity(workspace.hostId, workspace.path) ? choice.spaceId : undefined
+  const categorySpaceId = topicKnowledgeProject(workspace, choice?.spaceId)
   const [reveal, setReveal] = useState<{ selection: string | null; categorySpaceId: string | undefined; request: FileExplorerRevealRequest }>()
   useEffect(() => setReveal(undefined), [selectedTopicId, workspace.id, categorySpaceId])
   const revealRequest = reveal?.request.workspaceId === workspace.id && reveal.selection === (selectedTopicId ?? null) && reveal.categorySpaceId === categorySpaceId ? reveal.request : undefined
