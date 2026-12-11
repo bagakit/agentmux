@@ -15,8 +15,12 @@ function observation(): MetricsObservation {
   const window = { windowId: 1, webContentsId: 2, generation: 3 }
   const visible = terminalCostFixture(1), hidden = terminalCostFixture(2)
   visible.writes.live = { started: 3, completed: 2, bytes: 37, stringCodeUnits: 0, callbackWall: { count: 2, totalMs: 11, maxMs: 7 } }
+  visible.liveDelivery = { events: 5, bytes: 37, peakQueuedBytes: 23, peakQueuedItems: 2, evictedBytes: 0,
+    queueWait: { count: 2, totalMs: 4.5, maxMs: 4 }, compose: { count: 3, totalMs: 1.5, maxMs: 1 } }
   visible.renderCallbacks = 4
   hidden.visible = false
+  const mib = 1024 * 1024
+  hidden.liveDelivery = { ...hidden.liveDelivery, events: 3, bytes: 3 * mib, peakQueuedBytes: 2 * mib, peakQueuedItems: 2, evictedBytes: mib }
   hidden.writes.checkpoint = { started: 1, completed: 1, bytes: 0, stringCodeUnits: 9, callbackWall: { count: 1, totalMs: 5, maxMs: 5 } }
   return { schema: 'agentmux.metrics.v1', observedAt: 1000,
     scope: { kind: 'unix-host', hostId: 'local', hostname: 'private-host', mainPid: 100 }, window,
@@ -42,7 +46,18 @@ it('requires exact nonempty terminal cost fields and rejects missing, unknown, a
     change(value.terminals[0])
     expect(() => parseRendererPerformanceSnapshot(value)).toThrow()
   }
-  for (const field of ['hostId', 'instanceId', 'writes', 'renderCallbacks']) mutate(row => { delete row[field] })
+  for (const field of ['hostId', 'instanceId', 'writes', 'liveDelivery', 'renderCallbacks']) mutate(row => { delete row[field] })
+  for (const field of ['events', 'bytes', 'peakQueuedBytes', 'peakQueuedItems', 'evictedBytes']) {
+    mutate(row => { delete row.liveDelivery[field] })
+    mutate(row => { row.liveDelivery[field] = 0.5 })
+  }
+  for (const field of ['queueWait', 'compose']) {
+    mutate(row => { delete row.liveDelivery[field] })
+    mutate(row => { row.liveDelivery[field].count = -1 })
+    mutate(row => { row.liveDelivery[field].totalMs = Infinity })
+    mutate(row => { row.liveDelivery[field].maxMs = NaN })
+  }
+  mutate(row => { row.liveDelivery.payload = 'not permitted' })
   for (const cause of ['live', 'history', 'checkpoint']) mutate(row => { delete row.writes[cause] })
   for (const field of ['started', 'completed', 'bytes', 'stringCodeUnits', 'callbackWall']) mutate(row => { delete row.writes.live[field] })
   for (const value of [-1, NaN, Infinity, 1.5]) mutate(row => { row.writes.live.started = value })
@@ -50,6 +65,7 @@ it('requires exact nonempty terminal cost fields and rejects missing, unknown, a
   mutate(row => { row.writes.live.payload = 'not permitted' })
   const getter = vi.fn(() => 1)
   mutate(row => { Object.defineProperty(row, 'renderCallbacks', { enumerable: true, get: getter }) })
+  mutate(row => { Object.defineProperty(row.liveDelivery, 'bytes', { enumerable: true, get: getter }) })
   expect(getter).not.toHaveBeenCalled()
 })
 
@@ -75,6 +91,7 @@ it('preserves two exact instances and subsequent completion through real public 
   const subscription = await client.subscribe('system.metrics.watch', {}, { onFrame: frame => frames.push(frame), onInitial: () => {}, onEvent: () => {} })
   expectTerminals(frames[0].result.initial.observation)
   const next = observation(); next.renderer.data!.performance.terminals[0]!.writes.live.completed++
+  next.renderer.data!.performance.terminals[1]!.liveDelivery.queueWait = { count: 1, totalMs: 8.25, maxMs: 8.25 }
   source.publish(next)
   await vi.waitFor(() => expect(frames).toHaveLength(2))
   expectTerminals(frames[1].params.event.data, next)

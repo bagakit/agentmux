@@ -38,6 +38,7 @@ export function terminalCostFixture(instanceId: number): RendererTerminalCost {
   const write = () => ({ started: 0, completed: 0, bytes: 0, stringCodeUnits: 0, callbackWall: timing() })
   return { hostId: `host-${instanceId}`, sessionId: `session-${instanceId}`, runId: `run-${instanceId}`, regionId: `region-${instanceId}`, instanceId,
     writes: { live: write(), history: write(), checkpoint: write() }, renderCallbacks: 0,
+    liveDelivery: { events: 0, bytes: 0, peakQueuedBytes: 0, peakQueuedItems: 0, evictedBytes: 0, queueWait: timing(), compose: timing() },
     visible: true, visibleSinceAt: 1, readySinceAt: null, revealed: false, liveReady: false, acceptsInput: false, replaying: true,
     inFlightWrites: 0, queuedItems: 0, queuedBytes: 0, pendingItems: 0, pendingBytes: 0, cols: 80, rows: 24, normalLines: 24, alternateLines: 24,
     interaction: { observedSinceAt: 1, keydown: { count: 0, unknownDelayCount: 0, delay: timing() },
