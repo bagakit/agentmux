@@ -91,11 +91,8 @@ import {
   restoreTerminalViewport,
   type TerminalViewportMemory
 } from '../lib/terminal-viewport-memory'
-import {
-  TerminalLiveOutputQueue,
-  composeTerminalLiveOutputWrite,
-  type TerminalLiveOutputChunk
-} from '@agentmux/client-ui/terminal/live-output'
+import { composeTerminalLiveOutputWrite } from '@agentmux/client-ui/terminal/live-output'
+import { TerminalLiveDelivery, type TerminalLiveChange } from '../lib/terminal-live-delivery'
 import { planTerminalRepair, terminalRepairCut } from '../lib/terminal-repair'
 import { terminalStartupPhase } from '../lib/terminal-startup'
 import { isVanishedAgentRunError } from '../lib/terminal-attach-recovery'
@@ -210,8 +207,6 @@ export function dismissTerminalLinkRequest<T extends OpenDestinationRequest>(
 ): T | null {
   return dismissOpenDestinationRequest(current, requestId)
 }
-
-type TerminalLiveChange = TerminalLiveOutputChunk | AgentMuxTerminalResize
 
 const UNCONFIRMED_SOURCE_FILES: SessionProjectFileContext = { kind: 'unconfirmed', workspaceRoot: '', homeDir: '', issue: 'File navigation for this original source is not confirmed.' }
 
@@ -1308,7 +1303,8 @@ function TerminalViewOwner({
     let continuationObservation: { type: AgentMuxRunAttachment['terminal']['type']; reason?: TerminalContinuationAbsence['reason'] } | null = null
     let recordedContinuationAbsence: TerminalContinuationAbsence | null = null
     let historyPolicyPending = false
-    const liveOutputQueue = new TerminalLiveOutputQueue()
+    const delivery = new TerminalLiveDelivery()
+    const liveOutputQueue = delivery.queue
     let repairEffects: Array<() => void> | undefined
     let liveDrain: Promise<void> | null = null
     let liveDrainBoundary: { throughByte: number; resizeRevision: number } | 'refresh-merge' | null = null
@@ -1349,6 +1345,7 @@ function TerminalViewOwner({
         checkpoint: { ...writes.checkpoint, callbackWall: { ...writes.checkpoint.callbackWall } } }, renderCallbacks,
       visible: visibleRef.current, visibleSinceAt: visibleSinceRef.current, readySinceAt,
       revealed, liveReady: readyForLiveOutput, acceptsInput: acceptsCurrentInput(), replaying: replayingContinuation,
+      liveDelivery: delivery.snapshot(),
       inFlightWrites: linkPreviewWrites, queuedItems: liveOutputQueue.length, queuedBytes: liveOutputQueue.byteLength, pendingItems: pending.length, pendingBytes,
       cols: terminal.cols, rows: terminal.rows, normalLines: terminal.buffer.normal.length, alternateLines: terminal.buffer.alternate.length,
       interaction: interaction.snapshot()
@@ -1950,7 +1947,7 @@ function TerminalViewOwner({
       await yieldTerminalWork()
       let geometrySteps = 0
       while (!disposed && !liveDrainAtBoundary() && liveOutputQueue.length > 0 && liveOutputCanDrain()) {
-        const taken = liveOutputQueue.take()
+        const taken = delivery.take()
         if (taken.snapshot) {
           const { snapshot } = taken.snapshot
           // A delayed snapshot may have become obsolete while an earlier merge ran.
@@ -2026,7 +2023,7 @@ function TerminalViewOwner({
           await backfillRetainedOutput(throughByte)
           if (disposed) return
         }
-        const composed = composeTerminalLiveOutputWrite(taken.batch, cursor)
+        const composed = delivery.compose(taken.batch, cursor)
         if (composed.gap) {
           readingCutKnown = false
           if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
@@ -2091,7 +2088,7 @@ function TerminalViewOwner({
       // Runtime 回补仍保留的字节；只有真实 Gap 或读取失败才产生历史缺失提示。
       if (output) {
         if ('size' in output && output.resizeRevision <= resizeRevision) return
-        liveOutputQueue.admit(output)
+        delivery.admit(output)
       }
       if (liveDrain || liveDrainAtBoundary() || !liveOutputCanDrain()) return
       const drain = drainLiveOutput().catch((error) => {
