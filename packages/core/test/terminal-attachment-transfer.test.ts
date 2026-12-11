@@ -8,10 +8,11 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { HostedAttachmentOpening, splitHostedAttachment } from '../src/hosted-attachment-transfer.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
-import { hostedTransfer } from '../src/hosted-value.js'
+import { AgentMuxHostedTransferReader, AGENTMUX_HOSTED_TRANSFER_CHUNK_BYTES, AGENTMUX_HOSTED_TRANSFER_MAX_BYTES } from '../src/hosted-value.js'
+import { hostedCarrierPerformance } from '../src/performance-diagnostics.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import type { AgentMuxRunDataEvent, AgentMuxTerminalContinuation } from '../src/types.js'
-import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
+import { hostedTestOwner, hostedTestFence } from './helpers/hosted-runtime-port.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 
 vi.mock('../../../apps/desktop/node_modules/electron/index.js', async () => {
@@ -46,7 +47,10 @@ it('attaches and refreshes the original Desktop Run when ordered replay exceeds 
   } }
   const run = { ...f.run(runId), pid: 321, latestOutputBytes: chunkBytes * count }
   const original = { run, terminal, resizeRevision: 7, gap: null, replay }
-  expect(() => hostedTransfer(original, 'legacy-limit')).toThrowError(expect.objectContaining({ code: 'RUNTIME_READER_BUDGET_EXCEEDED' }))
+  // The escaped controls and base64 alone exceed a single logical value. Avoid
+  // allocating that value even in the test that guards the opening cost.
+  expect(count * ((chunkBytes - 1) * 6 + 4 * Math.ceil(chunkBytes / 3))).toBeGreaterThan(AGENTMUX_HOSTED_TRANSFER_MAX_BYTES)
+  const before = hostedCarrierPerformance.snapshot()
   f.inner.kernel.status = vi.fn(async () => run)
   f.inner.kernel.attach = vi.fn(async () => original)
   f.inner.kernel.replay = vi.fn(async () => original)
@@ -70,6 +74,7 @@ it('attaches and refreshes the original Desktop Run when ordered replay exceeds 
   expect(first.session.latestOutputBytes).toBe(run.latestOutputBytes)
   const refresh = await controller.refreshSessionAttachment(17, control, first.attachmentId, 0, config)
   const retained = await client.readRunReplay({ runId }, 0, 'terminal')
+  expect(hostedCarrierPerformance.snapshot().rejected).toBe(before.rejected)
   expect(refresh.attachmentId).toBe(first.attachmentId)
   expect(retained.run).toMatchObject({ runId, pid: 321, state: 'running' })
   const digest = (items: readonly Pick<AgentMuxRunDataEvent, 'dataBytes'>[]) => {
@@ -91,6 +96,53 @@ it('attaches and refreshes the original Desktop Run when ordered replay exceeds 
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
   await controller.detachSession(17, first.attachmentId)
 }, 30_000)
+
+it.each(['small', 'paged', 'cancel'] as const)('bounds work before the first write and keeps live output behind the cut (%s)', async mode => {
+  const f = await rpcOwnerFixture(['original-agent']); cleanup.push(f.close)
+  const runId = 'run-original-agent', size = mode === 'small' ? 2 : 32 * 1024
+  const replay = Array.from({ length: 12 }, (_, index) => ({
+    type: 'data' as const, runId, startByte: index * size, endByte: (index + 1) * size,
+    dataBytes: new Uint8Array(size).fill(0x1b), data: '\u001b'.repeat(size)
+  }))
+  const end = size * replay.length
+  f.inner.kernel.attach = vi.fn(async () => ({ run: { ...f.run(runId), latestOutputBytes: end },
+    terminal: { type: 'not-requested' }, gap: null, resizeRevision: 0, replay }))
+  const events = vi.spyOn(f.client, 'onEvent')
+  const hosted = new AgentMuxHostedRuntimeService(f.client, null, () => hostedTestOwner(f.client)); cleanup.push(() => hosted.dispose())
+  let resume!: () => void
+  const blocked = new Promise<void>(resolve => { resume = resolve })
+  const reader = new AgentMuxHostedTransferReader(), kinds: string[] = []
+  const before = hostedCarrierPerformance.snapshot()
+  const handle = await hosted.subscribe('runtime.attachment-watch', { consumerId: 'reader-original', fence: hostedTestFence,
+    target: { kind: 'run', runId }, view: 'raw', afterByte: 0 }, async event => {
+    if (event.type !== 'snapshot') throw Error('Unexpected attachment failure')
+    const frame = reader.accept(event.data) as { kind: string; event?: { type: string } } | undefined
+    if (frame && (!frame.event || frame.event.type === 'terminal-output')) kinds.push(frame.event?.type ?? frame.kind)
+    if (kinds.length === 1) await blocked
+  })
+  cleanup.push(() => handle.dispose())
+  const writing = handle.start!()
+  let cancelledAt: number | undefined
+  try {
+    const first = hostedCarrierPerformance.snapshot()
+    expect(first.rejected).toBe(before.rejected)
+    expect(first.encodedBytes - before.encodedBytes).toBeLessThanOrEqual(AGENTMUX_HOSTED_TRANSFER_CHUNK_BYTES)
+    expect(kinds).toEqual([mode === 'small' ? 'initial' : 'attachment-opening'])
+    events.mock.calls[0]![0]({ type: 'terminal-output', run: { runId }, data: 'x', dataBytes: Uint8Array.of(120),
+      evidence: { source: 'agentmux', observedAt: 1, outputByteRange: { startByte: end, endByte: end + 1 } } })
+    if (mode === 'cancel') {
+      await handle.dispose()
+      cancelledAt = hostedCarrierPerformance.snapshot().encodedBytes
+    }
+  } finally {
+    resume()
+    await writing
+  }
+  if (mode === 'cancel') expect(hostedCarrierPerformance.snapshot().encodedBytes).toBe(cancelledAt)
+  expect(kinds).toEqual(mode === 'cancel' ? ['attachment-opening'] : mode === 'small' ? ['initial', 'terminal-output']
+    : ['attachment-opening', ...replay.map(() => 'attachment-replay'), 'attachment-complete', 'terminal-output'])
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
 
 it('requires the complete original restore and rejects reordered or mismatched pages', () => {
   const runId = 'original-run'
