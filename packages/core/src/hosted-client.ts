@@ -26,7 +26,7 @@ import { randomClientRequestId } from './client-request-id.js'
 import { AgentMuxError } from './errors.js'
 import { observeRead } from './observation-read.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
-import type { AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxAgentSession, AgentMuxRunAttachment, AgentMuxRunRef,
+import type { AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxAgentSession, AgentMuxRunRef,
   AgentSessionHistoryObservation, AgentSessionHistoryObservationHandle, AgentSessionHistoryObservationOptions } from './types.js'
 import { matchesHostedRun, AGENTMUX_HOSTED_METHODS, type AgentMuxRuntimeOwnerIdentity, type AgentMuxHostedClient, type AgentMuxHostedRpcPort,
   type AgentMuxHostedBootstrap, type AgentMuxHostedMethod, type AgentMuxHostedInvocation, type AgentMuxHostedRpcTraffic,
@@ -762,7 +762,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   }
   const openingReaders = new Map<string, object>()
   const watchAttachment = async (target: AgentMuxHostedAttachmentTarget, afterByte: number, view: AgentMuxRunAttachmentRequest,
-    refresh = false, operationId?: string, readerKey?: string, mode?: 'replay' | 'relay-renewal'): Promise<AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }> => {
+    refresh = false, operationId?: string, readerKey?: string, mode?: 'replay' | 'relay-renewal'): Promise<HostedAttachment> => {
     // Relay renewal has just checked its admitted control epoch. Register this
     // opening before a queued release can overtake it and revive the old reader.
     if (mode !== 'relay-renewal') await connectControl()
@@ -774,17 +774,19 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     const nativeAtAdmission = controlOwner?.ctxmux?.instanceId
     if (!replayOnly) openingReaders.set(key, admission)
     const transfer = new AgentMuxHostedTransferReader()
-    let transferId = '', initialSeen = false, cursor = afterByte, failure: unknown, subscription: AgentMuxHostedSubscription | undefined
-    let opening: HostedAttachmentOpening | undefined
+    let transferId = '', cursor = afterByte, failure: unknown, subscription: AgentMuxHostedSubscription | undefined
     let observedOwner: AgentMuxRuntimeOwnerIdentity | undefined
-    let resolve!: (value: AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }) => void, reject!: (error: unknown) => void
-    const ready = new Promise<AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }>((yes, no) => { resolve = yes; reject = no })
+    // Live callbacks must not retain the settled Promise and its entire replay.
+    type PendingAttachment = { resolve(value: HostedAttachment): void; reject(error: unknown): void; opening?: HostedAttachmentOpening }
+    let initial: PendingAttachment | 'failed' | undefined
+    const ready = new Promise<HostedAttachment>((resolve, reject) => { initial = { resolve, reject } })
     void ready.catch(() => {})
     const failed = (error: unknown) => {
-      if (failure !== undefined) return
-      failure = error; reject(error)
+      if (failure !== undefined || initial === 'failed') return
+      failure = error
+      if (initial) { initial.reject(error); initial = 'failed'; return }
       const reading = attached.get(key)
-      if (!initialSeen || replayOnly || !reading || reading.stream !== subscription || disposed || epoch !== controlEpoch) return
+      if (replayOnly || !reading || reading.stream !== subscription || disposed || epoch !== controlEpoch) return
       attachmentUnavailable(reading, error, 'Attachment observation failed')
       if (reading.automaticRecoveryAttempted) return
       reading.automaticRecoveryAttempted = true
@@ -799,7 +801,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         attachmentUnavailable(reading, error, 'The independent reread did not complete') }).finally(() => { delete reading.recovering })
     }
     let transferProgressAt = performance.now()
-    const acceptAttachment = (result: HostedAttachment) => {
+    const acceptAttachment = (pending: PendingAttachment, result: HostedAttachment) => {
       const attachment = 'attachment' in result ? result.attachment : result
       const matchingSession = target.kind === 'agent-session'
         ? 'session' in result && result.session.agentSessionId === target.agentSessionId && result.session.run.runId === attachment.run.runId
@@ -809,7 +811,8 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       }
       if ('session' in result) emit({ type: 'agent-session', session: result.session })
       runId = attachment.run.runId
-      cursor = attachment.run.latestOutputBytes; initialSeen = true; opening = undefined; resolve(result)
+      cursor = attachment.run.latestOutputBytes
+      if (initial === pending) { initial = undefined; pending.resolve(result) }
     }
     const checkProgress = () => {
       const remaining = 60_000 - (performance.now() - transferProgressAt)
@@ -828,32 +831,32 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
             transferId = value.transferId
           },
           onEvent: value => {
-            if (disposed || epoch !== controlEpoch) return
+            if (disposed || epoch !== controlEpoch || initial === 'failed') return
             try {
               if (value.type === 'error') throw new AgentMuxError(value.error.message, value.error.code)
               if (value.type !== 'snapshot') return
-              if (!initialSeen && !opening && value.data.transferId !== transferId) throw new AgentMuxError('Attachment initial transfer changed identity.', 'CONTROL_PROTOCOL_ERROR')
+              if (initial && !initial.opening && value.data.transferId !== transferId) throw new AgentMuxError('Attachment initial transfer changed identity.', 'CONTROL_PROTOCOL_ERROR')
               const received = transfer.accept(value.data) as AgentMuxHostedStreamValue | undefined
               if (!received) {
                 // Only validated, ordered bytes of this initial transfer count as
                 // progress. Unrelated events and empty frames cannot extend its wait.
-                if (!initialSeen && value.data.dataBase64.length > 0) transferProgressAt = performance.now()
+                if (initial && value.data.dataBase64.length > 0) transferProgressAt = performance.now()
                 return
               }
               if (received.kind === 'initial') {
-                if (initialSeen || opening) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
-                acceptAttachment(received.value as HostedAttachment)
+                if (!initial || initial.opening) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
+                acceptAttachment(initial, received.value as HostedAttachment)
               } else if (received.kind === 'attachment-opening') {
-                if (initialSeen || opening) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
-                opening = new HostedAttachmentOpening(received)
+                if (!initial || initial.opening) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
+                initial.opening = new HostedAttachmentOpening(received)
                 transferProgressAt = performance.now()
               } else if (received.kind === 'attachment-restore' || received.kind === 'attachment-replay' || received.kind === 'attachment-complete') {
-                if (!opening || initialSeen) throw new AgentMuxError('Attachment part has no original opening.', 'CONTROL_PROTOCOL_ERROR')
-                const result = opening.accept(received)
+                if (!initial?.opening) throw new AgentMuxError('Attachment part has no original opening.', 'CONTROL_PROTOCOL_ERROR')
+                const result = initial.opening.accept(received)
                 transferProgressAt = performance.now()
-                if (result) acceptAttachment(result)
+                if (result) acceptAttachment(initial, result)
               } else if (received.kind === 'event') {
-                if (!initialSeen) throw new AgentMuxError('Attachment mutation preceded its initial observation.', 'CONTROL_PROTOCOL_ERROR')
+                if (initial) throw new AgentMuxError('Attachment mutation preceded its initial observation.', 'CONTROL_PROTOCOL_ERROR')
                 let event = received.event
                 if (event.type === 'terminal-output') {
                   const range = event.evidence.outputByteRange
@@ -874,7 +877,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
                 emit(event)
               }
             } catch (error) { failed(error) }
-          }, onEnd: error => { if (!replayOnly || !initialSeen) failed(error ?? new AgentMuxError('Attachment observation ended.', 'RUNTIME_ATTACHMENT_UNAVAILABLE')) }
+          }, onEnd: error => { if (!replayOnly || initial) failed(error ?? new AgentMuxError('Attachment observation ended.', 'RUNTIME_ATTACHMENT_UNAVAILABLE')) }
         })
       const result = await ready
       if (failure !== undefined) throw failure
@@ -906,7 +909,10 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
           ...('session' in result ? { agentSessionId: result.session.agentSessionId } : {}) })
       }
       return result
-    } catch (error) { await subscription?.dispose(); throw error }
+    } catch (error) {
+      if (initial) initial = 'failed'
+      await subscription?.dispose(); throw error
+    }
     finally { clearTimeout(timer); if (openingReaders.get(key) === admission) openingReaders.delete(key) }
   }
   const renewRelayAttachments = async (readings: ReadonlyMap<string, Reading>, current: () => boolean): Promise<void> => {
