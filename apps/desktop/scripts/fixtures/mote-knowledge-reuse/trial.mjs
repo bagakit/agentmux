@@ -35,7 +35,7 @@ export function observe(items, ledger) {
   return null
 }
 
-export async function execute(cwd, env, args, nativeProcessBirth, executable = execFileSync('which', ['codex'], { encoding: 'utf8' }).trim()) {
+export async function execute(cwd, env, args, nativeProcessBirth, executable = execFileSync('which', ['codex'], { encoding: 'utf8' }).trim(), timeout = 150_000) {
   const child = spawn(executable, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const closed = once(child, 'close')
   const identity = registerChild(child, nativeProcessBirth)
@@ -47,7 +47,7 @@ export async function execute(cwd, env, args, nativeProcessBirth, executable = e
   process.on('SIGTERM', interrupt)
   let cleanup
   try {
-    await bounded(Promise.race([closed, interrupted]), 150_000, 'Private model turn')
+    await bounded(Promise.race([closed, interrupted]), timeout, 'Private model turn')
   } finally {
     process.off('SIGINT', interrupt)
     process.off('SIGTERM', interrupt)

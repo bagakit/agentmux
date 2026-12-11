@@ -24,6 +24,8 @@ it('delivers one short recall rule in daily Mote input and defers consolidation 
   expect(daily).toContain('If the index was omitted or stale, read it at the original home')
   expect(daily).toContain('Skip withdrawn methods')
   expect(daily).toContain('Respect read-only and proposal-only limits')
+  expect(daily).toContain('even without a request to remember')
+  expect(daily).toContain('One-off exceptions and proposals leave defaults alone')
   expect(Buffer.byteLength(getAmuxProtocolTemplate('topic-context', 'mote-role'))).toBeLessThan(1800)
   const guide = agentMuxModuleSkill('mote')!
   const lookup = getAmuxProtocolTemplate('knowledge-consolidation', 'lookup')
@@ -76,14 +78,17 @@ it('resolves the official weekly Dreaming definition as candidate-only and leave
   const registry = new AgentMuxPluginRegistry([createBuiltInAgentMuxPlugin()])
   const catalog = registry.scheduleCatalog()
   const entry = catalog.find(item => item.reference.scheduleId === 'dreaming-rsi')!
-  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.3.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
-  for (const version of ['1.0.0', '1.1.0', '1.2.0']) expect(registry.scheduleDefinition({ ...entry.reference, version })).toBeUndefined()
+  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.4.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
+  for (const version of ['1.0.0', '1.1.0', '1.2.0', '1.3.0']) expect(registry.scheduleDefinition({ ...entry.reference, version })).toBeUndefined()
   expect(registry.scheduleDefinition({ ...entry.reference, digest: '0'.repeat(64) })).toBeUndefined()
   const prompt = registry.scheduleDefinition(entry.reference)!.prompt
   expect(prompt).toBe(getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi'))
   expect(prompt).toContain('amux knowledge playbook dream')
   expect(prompt).toContain('amux knowledge dream --help')
   expect(prompt).toContain('AMUX Mem Bench')
+  expect(prompt).toContain('For a managed omission')
+  expect(prompt).toContain('For an unregistered original')
+  expect(prompt).toContain('a verified mismatch with an effective decision')
   for (const name of steps) expect(prompt).not.toContain(step(name))
   expect(prompt).toContain('permits a candidate only')
   expect(prompt).toContain('why there is no candidate')

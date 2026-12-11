@@ -62,10 +62,14 @@ it('discovers only the requested knowledge procedure and returns its exact order
     if (name === 'dream') {
       expect(document).toContain('a nearby exception and a later correction under both methods')
       expect(document).toContain('finish without a draft')
+      expect(document).toContain('Never invent a ticket')
+      expect(document).toContain('If the original is already correct')
     }
     if (name === 'consolidate') {
       expect(document).toContain('Update the relevant existing note when a conclusion changes')
       expect(document).toContain('refresh its short index links')
+      expect(document).toContain('reuse the ticket after checking the source')
+      expect(document).toContain('Finish with the exact edit, or null if missing')
       expect(document).toContain('Do not mirror project files')
     }
   }
