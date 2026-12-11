@@ -7,7 +7,7 @@ import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { directoryIdentity, homeZoneId } from '../src/space-identity.js'
 import { legacyProjectLinksResourceKey } from '../src/public-rpc-project-links.js'
-import { addProjectTopic, mergeProjectSpace, planProjectTopicMutation, projectCatalog, projectTopicZoneId, projectZoneTopic,
+import { addProjectTopic, mergeProjectSpace, planProjectTopicMutation, planProjectTopicOwnership, projectCatalog, projectTopicZoneId, projectZoneTopic,
   type AgentMuxSpatialGraph, type SpatialJson } from '../src/spatial-graph.js'
 import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { fixturePath } from './helpers/fixture-values.js'
@@ -135,6 +135,33 @@ it('keeps the original Topic address through a missing observation without claim
   graph.resources['space:' + spaceId] = { ...category, hostId: 'elsewhere' }
   graph.spaces[1]!.projectId = null
   expect(projectCatalog(graph)).toMatchObject({ projects: [], topics: [{ spaceIds: [], ownerSpaceId: null }] })
+})
+
+it('distinguishes a first Home assignment from a disputed owner at the exact Topic Zone', () => {
+  const { graph, home, homeId, spaceId, folderId, category } = mixedGraph()
+  const request = { source: 'managed' as const, topicId: home.topicId, zoneId: homeId, ownerSpaceId: spaceId, targetSpaceId: folderId }
+  const first = { ...request, ownerSpaceId: null }
+  const unknown = expect.objectContaining({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' })
+  for (const change of [{ topicId: mintObjectId() }, { source: 'directory' as const }, { ownerSpaceId: folderId }])
+    expect(() => planProjectTopicOwnership(graph, { ...request, ...change })).toThrowError(unknown)
+  expect(() => planProjectTopicOwnership(graph, first)).toThrowError(unknown)
+  const key = 'zone:' + homeId
+  const second = 'space:' + folderId
+  graph.resources[second] = { ...category, spaceId: folderId, categoryId: 'second', directoryPath: graph.spaces[1]!.directoryPath }
+  expect(projectCatalog(graph).topics[0]!.ownerSpaceId).toBeNull()
+  expect(() => planProjectTopicOwnership(graph, first)).toThrowError(unknown)
+  delete graph.resources[second]
+  graph.bindings = graph.bindings.filter(b => b.zoneId !== homeId || b.spaceId !== spaceId)
+  graph.resources[key] = { ...home, ownerSpaceId: spaceId }
+  expect(projectCatalog(graph).topics[0]!.ownerSpaceId).toBeNull()
+  expect(() => planProjectTopicOwnership(graph, first)).toThrowError(unknown)
+  graph.resources[key] = home
+  const assigned = planProjectTopicOwnership(graph, first).graph
+  expect(assigned).toEqual({ ...graph, resources: { ...graph.resources, [key]: { ...home, ownerSpaceId: folderId } } })
+  expect(projectCatalog(assigned).topics[0]).toMatchObject({ ownerSpaceId: folderId, spaceIds: [folderId] })
+  expect(planProjectTopicOwnership(assigned, { ...request, ownerSpaceId: folderId }).graph).toEqual(assigned)
+  expect(() => planProjectTopicOwnership(assigned, request)).toThrowError(unknown)
+  expect(graph.resources[key]).toEqual(home)
 })
 
 it('rechecks every owner candidate at one Zone without returning unrelated drafts or granting a display binding control', async () => {
@@ -275,4 +302,25 @@ it('projects a large binding set linearly without inspecting unrelated layout or
   const catalog = projectCatalog(graph)
   expect(catalog.projects[1]!.zoneIds).toHaveLength(count + 2)
   expect(reads).toBeLessThanOrEqual(2 * count)
+})
+
+it.each(['managed', 'directory'] as const)('plans a %s transfer without traversing unrelated workfaces or multiplying binding reads', source => {
+  const { graph, create, home, homeId, spaceId, folderId } = mixedGraph()
+  const current = addProjectTopic(graph, create)
+  const topicId = source === 'managed' ? home.topicId : create.topicId
+  const zoneId = source === 'managed' ? homeId : projectTopicZoneId(topicId)
+  const count = 512
+  let reads = 0
+  for (let i = 0; i < count; i++) {
+    const unrelated = 'other-' + i
+    current.bindings.push({ spaceId, get zoneId() { reads++; return unrelated } })
+    current.tabs.push({ tabId: unrelated, workspaceId: 'repo', get zoneId(): string { throw new Error('Unexpected Tab scan') },
+      name: null, regionIds: [] })
+  }
+  const moved = planProjectTopicOwnership(current, { source, topicId, zoneId, ownerSpaceId: spaceId, targetSpaceId: folderId }).graph
+  expect(reads).toBeLessThanOrEqual(count * 3)
+  expect(moved.bindings.filter(b => b.zoneId === zoneId)).toEqual([{ zoneId, spaceId: folderId }])
+  expect(moved.bindings.filter(b => b.zoneId !== zoneId)).toEqual(current.bindings.filter(b => b.zoneId !== zoneId))
+  expect(moved.tabs).toBe(current.tabs)
+  expect(projectCatalog(moved).topics.find(topic => topic.zoneId === zoneId)?.ownerSpaceId).toBe(folderId)
 })
