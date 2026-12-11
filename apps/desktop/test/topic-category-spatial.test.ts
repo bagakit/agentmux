@@ -312,6 +312,39 @@ describe('Topic Category uses original Core identities through local migration',
     expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: second.spaceId, projectSpaceIds: [second.spaceId] })
   })
 
+  it.each(['category', 'folder'])('keeps other Zones in a legacy Space when moving to a %s Project before explicit migration', async kind => {
+    const f = await fixture(), spaceId = topicContentSpaceId(f.workspace, f.topic)
+    const reference = { zoneId: topicContentZoneId(f.workspace, f.mote), spaceId }
+    const directoryPath = join(f.root, kind), target = directoryIdentity('local', directoryPath)
+    if (kind === 'folder') {
+      const { revision, graph } = (await f.state.read())!
+      graph.spaces.push({ kind: 'folder', spaceId: target, name: 'Folder', projectId: 'repo', hostId: 'local', directoryPath })
+      await f.state.commit({ expectedRevision: revision, graph })
+    } else {
+      const category = { ...f.category, categoryId: mintObjectId(), title: 'Research', spaceId: target, directoryPath }
+      f.categories.push(category)
+      await f.owner.ensureCategory(category)
+    }
+    const before = await f.state.bind({ kind: 'zone-space', ...reference }, false)
+    const moved = await f.owner.moveTopic(f.topic.id, { spaceId: target }, before.revision)
+    expect(moved.ownerSpaceId).toBe(target)
+    const after = await restartRead(f.state.path)
+    expect(after.graph.bindings).toContainEqual(reference)
+    expect(after.graph.bindings).not.toContainEqual({ ...reference, spaceId: target })
+    expect(after.graph.regions).toEqual(before.graph.regions)
+    f.categories.push({ ...f.category, readError: 'Unrelated default description unavailable' })
+    expect(await f.owner.migratePreview()).toMatchObject({ topics: [{ topicId: f.topic.id, categorySpaceId: target }], unavailable: [] })
+    const receipt = await f.owner.migrateApply(after.revision)
+    expect(JSON.parse(await readFile(receipt.backupPath!, 'utf8'))).toEqual(after)
+    const migrated = await restartRead(f.state.path)
+    expect(migrated.graph.spaces).not.toContainEqual(expect.objectContaining({ spaceId }))
+    expect(migrated.graph.spaces).not.toContainEqual(expect.objectContaining({ spaceId: f.category.spaceId }))
+    await expect(stat(f.category.directoryPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(migrated.graph.bindings).toContainEqual({ ...reference, spaceId: target })
+    expect((await f.owner.inspect(f.topic)).ownerSpaceId).toBe(target)
+    expect((await f.owner.migratePreview()).required).toBe(false)
+  })
+
   it('transfers only the exact Topic classification while retaining legal Mote references and sibling Zones', async () => {
     const f = await fixture(); await f.owner.migrateApply(1)
     const directoryPath = join(scratchTopicStorageRoots(f.workspace.path).topics, 'category--11111111-1111-4111-8111-111111111111')
