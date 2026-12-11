@@ -6,8 +6,10 @@ export function transientDeviceRead(code: string | undefined) {
 
 export function observeDeviceRead<T>(signal: AbortSignal, read: () => Promise<T>, accept: (value: T) => void,
   failed: (cause: unknown, code: string | undefined, retrying: boolean) => void) {
+  let exhausted = false
   const run = (first: boolean) => {
     if (signal.aborted) return
+    exhausted = false
     void read().then(value => {
       if (!signal.aborted) accept(value)
     }, (cause: unknown) => {
@@ -18,8 +20,12 @@ export function observeDeviceRead<T>(signal: AbortSignal, read: () => Promise<T>
         const timer = setTimeout(() => run(false), 900)
         signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
       }
+      exhausted = !retrying
       failed(cause, code, retrying)
     })
   }
   run(true)
+  // An explicit directory refresh can retry an exhausted reader once. It
+  // cannot duplicate in-flight work or start a fresh automatic retry cycle.
+  return () => { if (exhausted) run(false) }
 }

@@ -1,6 +1,6 @@
 import { currentFolder, folderGroups, folderKey, readFolderDirectory } from '../lib/use-original-folder-labels'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { originalPathHost, usePathDisplay } from '../hooks/usePathDisplay'
 import { useSpaceDevicePaths } from '../hooks/useSpaceDevicePaths'
 import { observeDeviceRead, transientDeviceRead } from '../lib/space-device-read'
@@ -150,6 +150,8 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   // Filtering away an incomplete lookup cancels its retry. Searching an
   // already loaded directory must not start a fresh remote read on return.
   const suspended = !shown && (!current?.folders || !!current.error)
+  const retryExhausted = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => { retryExhausted.current?.() }, [observation.revision])
   useEffect(() => {
     if (!hostId || suspended) return
     const controller = new AbortController()
@@ -165,12 +167,12 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
         return { hostId, folders, directoryIssue: describeError(cause) }
       }
     }
-    observeDeviceRead(signal, load, setRead, (cause, code, retrying) => {
+    retryExhausted.current = observeDeviceRead(signal, load, setRead, (cause, code, retrying) => {
       const error = { message: describeError(cause), ...(code ? { code } : {}) }
       setRead(previous => ({ ...(previous?.hostId === hostId ? previous : {}), hostId, error }))
       if (retrying) recheck()
     })
-    return () => controller.abort()
+    return () => { retryExhausted.current = undefined; controller.abort() }
   }, [attempt, hostId, suspended])
 
   useEffect(() => {
