@@ -840,7 +840,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     await click(button('Search'))
     await settle(() => vi.mocked(api.topics.call).mock.calls.some(call => call[0] === 'topic.knowledge.search') && !host.textContent!.includes('Reading knowledge…'))
     expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', {
-      topicId: f.first.topicId, categorySpaceId: f.first.categorySpaceIds[0], query: 'Original', limit: 100, includeEntryResources: true
+      topicId: f.first.topicId, spaceId: f.first.categorySpaceIds[0], query: 'Original', limit: 100, includeEntryResources: true
     })
     const searchIndex = vi.mocked(api.topics.call).mock.calls.map(([method, params]) =>
       method === 'topic.knowledge.search' && 'query' in params && params.query === 'Original').lastIndexOf(true)
@@ -912,7 +912,9 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
         zoneId: null, topicId: null, tabId: null, groupId: null, regionId: null },
       explorerCollapsed: { [f.workspace.id]: true }
     })
-    await mount(createElement(TopicKnowledgePanel, { workspace: f.workspace, topics: f.topics, categorySpaceId: firstCategorySpaceId }))
+    const view = (categorySpaceId: string) => createElement(TopicNavigationPanel, { workspace: f.workspace,
+      topics: f.topics, categorySpaceId, initialView: 'knowledge', visible: true, onRevealDirectory: vi.fn() })
+    await mount(view(firstCategorySpaceId))
     const field = host.querySelector<HTMLInputElement>('[aria-label="Search project knowledge"]')!
     await input(field, 'Project scoped')
     await click(button('Search'))
@@ -920,8 +922,27 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(host.textContent).toContain('Project scoped Markdown')
     expect(host.textContent).not.toContain('Project scoped other')
     expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', {
-      categorySpaceId: firstCategorySpaceId, query: 'Project scoped', limit: 100, includeEntryResources: true
+      spaceId: firstCategorySpaceId, query: 'Project scoped', limit: 100, includeEntryResources: true
     })
+    const nextSpaceId = f.second.categorySpaceIds[0]!
+    expect(nextSpaceId).not.toBe(firstCategorySpaceId)
+    await act(async () => root!.render(view(nextSpaceId)))
+    expect(host.querySelector('[data-document-path="outcome/project-scope.md"]')).toBeNull()
+    const nextField = host.querySelector<HTMLInputElement>('[aria-label="Search project knowledge"]')!
+    expect(nextField.value).toBe('')
+    await input(nextField, 'Project scoped')
+    await click(button('Search'))
+    await settle(() => host.textContent!.includes('Project scoped other'))
+    expect(host.textContent).not.toContain('Project scoped Markdown')
+    await click(host.querySelector(`[data-knowledge-topic-id="${f.second.topicId}"]`)!)
+    await click(button('Edit knowledge'))
+    const editor = () => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')
+    await settle(() => !!editor())
+    await input(editor()!, 'Retain my project draft')
+    await act(async () => root!.render(view(firstCategorySpaceId)))
+    expect(editor()).toBeNull()
+    await act(async () => root!.render(view(nextSpaceId)))
+    await settle(() => editor()?.value === 'Retain my project draft')
   })
 
   it('project scope isolates Markdown matches before the result limit', async () => {
