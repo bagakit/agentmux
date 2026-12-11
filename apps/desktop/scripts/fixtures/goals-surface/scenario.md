@@ -53,4 +53,4 @@ The separate `plan-request-restart.cjs` proof uses two real private Electron pro
 
 The Goal participation capture also reads a one-time task through its existing timeline point at 1260px and 620px. The fixture uses a qualified original request and a separate Core input receipt. It verifies the request author and timestamp, then opens the exact operation and reads its retained prompt and execution details.
 
-在本机私有快照中提供 `dependencyGoal`、`inventory`、`observations` 和 `loops`，通过 `verify-goal-board-reading.mjs --snapshot FILE` 复查大型计划。样例需有多层依赖、当前报告的缺口与未核实项。采图从原看板打开详情，检查标题与核查按钮是否同屏，定位原未核实项，经目录跳到计划，从第二层用键盘打开原工单并核对两个方向的直接关系，最后展开时间轴。使用当前记录与同一版本的委托观察，保存截图与摘要，清理含个人记录的输入。该路径不向原 Goal 提交操作。
+在本机私有快照中提供 `dependencyGoal`、`inventory`、`observations` 和 `loops`，通过 `verify-goal-board-reading.mjs --snapshot FILE` 复查大型计划。样例需有多层依赖、当前报告的缺口与未核实项。采图从原看板打开详情，检查标题与核查按钮是否同屏，定位原未核实项，经目录跳到计划，核对默认显示的全部依赖路径与原计划逐条相符，在原图、放大后的实际画布上检查端点与遮挡，随后恢复全图，从第二层用键盘追踪并打开原工单。核对两个方向的直接关系，切到列表读同一工单，再回图中验证焦点、节点与连线。用实际点击产生的路径、视图切换过渡在中点采图，另在系统减少动态效果时核验无过渡的列表与追踪终态。最后展开时间轴。使用当前记录与同一版本的委托观察，保存截图与摘要，清理含个人记录的输入。该路径不向原 Goal 提交操作。
