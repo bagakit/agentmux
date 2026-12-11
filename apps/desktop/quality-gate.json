@@ -959,7 +959,9 @@
     "focus-card-previews": "apps/desktop/test/focus-cards-viewport.test.tsx",
     "terminal-live-pressure": "apps/desktop/test/terminal-webgl-visibility.test.tsx",
     "run-tool-usage": "apps/desktop/test/run-tools.test.ts",
-    "run-tool-disclosure": "apps/desktop/test/performance-workbench.test.tsx"
+    "run-tool-disclosure": "apps/desktop/test/performance-workbench.test.tsx",
+    "progress-input-ingress": "apps/desktop/test/continuous-progress-unified-ingress.test.ts",
+    "progress-input-product": "apps/desktop/test/continuous-progress-product.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1461,7 +1463,8 @@
       "reviewed-toolkit-package",
       "focus-placement-update",
       "focus-card-previews",
-      "run-tool-disclosure"
+      "run-tool-disclosure",
+      "progress-input-product"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1524,5 +1527,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "888dfc03e7bb6678ef1fef18c278fe1d8ee8ce9a7ce4ceebf40dffd6c587845e"
+  "revision": "23ed54179f36feea20a67307a7839fc33ae6895d253e1a4ed4dda25615c7a04f"
 }

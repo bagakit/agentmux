@@ -7,11 +7,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as loadedCore from '@agentmux/core'
 import {
-  AGENTMUX_AGENT_MESSAGING_ENTRY, AgentMuxClient, AgentMuxFileAgentSessionStore, ContinuousProgressScheduler, agentPromptCondition,
+  AgentMuxClient, AgentMuxFileAgentSessionStore, ContinuousProgressScheduler, agentPromptCondition,
   decideContinuousProgress, type AgentMuxStoredAgentSession,
   type ContinuousProgressLoop, type ContinuousProgressObservation
 } from '@agentmux/core'
-import { composeAgentPrompt } from '@agentmux/core/agent-outbound-message'
+import { expectedProgressNote } from './helpers/progress-guidance.js'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
+import { composeAgentPrompt, formatAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'
 import type { CtxmuxRunAdapter } from '../../../packages/core/src/ctxmux-run-adapter.js'
 import { createGoalRuntime } from '@agentmux/host/goal-runtime'
 import { RuntimeController } from '../src/main/runtime-controller.js'
@@ -124,14 +126,16 @@ async function fixture(extra: Partial<AgentMuxStoredAgentSession> = {}) {
 }
 
 const continuationPrompt = 'continue the assigned task'
-const continuationWire = () => composeAgentPrompt(continuationPrompt, AGENTMUX_AGENT_MESSAGING_ENTRY).text
+const continuationNote = expectedProgressNote('private-loop')
+const continuationWire = () => composeAgentPrompt(continuationPrompt, continuationNote).text
 const payload = (wire: string) => `\u001b[200~${wire}\u001b[201~`
 async function loopOwner(f: Awaited<ReturnType<typeof fixture>>, observe?: (loop: ContinuousProgressLoop, tickId: string, now: number) => Promise<ContinuousProgressObservation>, prompt = continuationPrompt) {
   const path = await mkdtemp(join(tmpdir(), 'agentmux-unified-loop-')); directories.push(path)
   const store = new ContinuousProgressLoopStore(join(path, 'loops.json'))
   let now = _tailFixtureEpoch(0, 0, 0)
   const make = (Manager = ContinuousProgressLoopManager) => {
-    const manager = new Manager(store,
+    // A stopped owner retires its writer. Each restart opens the same saved database afresh.
+    const manager = new Manager(new ContinuousProgressLoopStore(join(path, 'loops.json')),
       (loop, operationId, isCurrent, signal) => deliverContinuousProgress(f.runtime, loop, operationId, isCurrent, signal),
       () => now, observe ?? ((loop, tickId, time) => f.runtime.observeContinuousProgress(loop, tickId, time)))
     managers.push(manager); return manager
@@ -213,15 +217,16 @@ describe('calendar occurrences preserve the original Core future message', () =>
     expect(owner.manager.list()[0]!.pendingCompletion).toBeUndefined()
   })
 
-  it('uses current entry guidance only for a newly saved arrangement', async () => {
+  it('freezes the original schedule reference on a new calendar arrangement', async () => {
     const f = await fixture(), owner = await calendarOwner(f)
     const created = await owner.manager.call('schedule.create', { target: owner.target, calendar, prompt: body, operationId: 'new-arrangement' })
+    const note = formatAmuxTriggerNote('calendar', renderAmuxProtocol('schedule-input', 'note', { schedule: created.schedule.loopId }))
     expect(await f.client.readAgentFuturePromptIntent(f.session.agentSessionId, created.schedule.futureIntentId!))
-      .toMatchObject({ operationId: 'new-arrangement', prompt: composeAgentPrompt(body, AGENTMUX_AGENT_MESSAGING_ENTRY).text,
-        message: { userContent: body, systemContext: AGENTMUX_AGENT_MESSAGING_ENTRY } })
+      .toMatchObject({ operationId: 'new-arrangement', prompt: composeAgentPrompt(body, note).text,
+        message: { userContent: body, systemContext: note } })
     owner.at(created.schedule.nextCheckAt); await owner.manager.check()
     expect(owner.manager.list()[0]).toMatchObject({ lastOutcome: 'sent' })
-    expect(f.writes).toEqual([payload(composeAgentPrompt(body, AGENTMUX_AGENT_MESSAGING_ENTRY).text), '\r'])
+    expect(f.writes).toEqual([payload(composeAgentPrompt(body, note).text), '\r'])
   })
 
   it.each(['body', 'operation'] as const)('does not adopt a changed %s from the loop projection or block healthy manual input', async changed => {
@@ -231,8 +236,10 @@ describe('calendar occurrences preserve the original Core future message', () =>
     await expect(f.runtime.saveFutureIntent(mismatched, false)).rejects.toMatchObject({ code: 'AGENT_FUTURE_INTENT_CHANGED' })
     expect(await f.client.readAgentFuturePromptIntent(f.session.agentSessionId, loop.futureIntentId!)).toEqual(original)
     await owner.store.save([mismatched]); await owner.manager.start(); owner.at(loop.nextCheckAt); await owner.manager.check()
-    expect(owner.manager.list()[0]).toMatchObject({ status: 'paused', lastOutcome: 'unknown' })
+    // The mismatch is detected before input handoff, so the occurrence was never dispatched.
+    expect(owner.manager.list()[0]).toMatchObject({ status: 'active', lastOutcome: 'skipped' })
     expect(owner.manager.list()[0]!.lastDecision).toContain('Inspect the saved arrangement')
+    expect(await f.client.readAgentFuturePromptIntent(f.session.agentSessionId, loop.futureIntentId!)).toEqual(original)
     expect(owner.manager.list()[0]!.pendingCompletion).toBeUndefined()
     expect(f.requests).toEqual([])
     await f.runtime.write({ kind: 'agent', hostId: f.session.hostId, agentSessionId: f.session.agentSessionId, run: f.session.run }, 'healthy manual', 'user')
@@ -300,9 +307,9 @@ describe('continuous progress uses the public ingress and shared observation', (
     expect(f.writes).toEqual([payload(continuationWire()), '\r'])
     const admitted = f.client.agentSession(f.session.agentSessionId).promptCompletionAdmission!
     expect(admitted).toMatchObject({ acknowledged: true, intent: { run: f.session.run, prompt: continuationWire(),
-      message: { userContent: continuationPrompt, systemContext: AGENTMUX_AGENT_MESSAGING_ENTRY } } })
+      message: { userContent: continuationPrompt, systemContext: continuationNote } } })
     expect((await f.store.loadTimeline(f.session.agentSessionId)).items.map(item => [item.kind, item.source, item.content]))
-      .toEqual([['system_message', 'agentmux', AGENTMUX_AGENT_MESSAGING_ENTRY], ['user_message', 'user', continuationPrompt]])
+      .toEqual([['system_message', 'agentmux', continuationNote], ['user_message', 'user', continuationPrompt]])
     expect(manager.list()[0]).toMatchObject({ status: 'active', lastOutcome: 'sent', lastCompletionId: admitted.completionId })
     owner.at(1000); await manager.check()
     expect(f.writes).toHaveLength(2)
@@ -347,7 +354,7 @@ describe('continuous progress uses the public ingress and shared observation', (
     const pending = first.list()[0]?.pendingCompletion
     expect(pending?.condition).toEqual({ expectedRun: f.session.run, afterSubmissionId: null })
     expect(first.list()[0]).toMatchObject({ status: 'paused', lastOutcome: 'unknown' })
-    expect(pending).toMatchObject({ prompt: continuationPrompt, agentMuxNote: AGENTMUX_AGENT_MESSAGING_ENTRY })
+    expect(pending).toMatchObject({ prompt: continuationPrompt, agentMuxNote: continuationNote })
     expect(f.writes).toEqual([payload(continuationWire())])
     await first.stop()
     const restarted = owner.make(); await restarted.start(); owner.at(1000); await restarted.check()
@@ -365,8 +372,8 @@ describe('continuous progress uses the public ingress and shared observation', (
     const f = await fixture(), owner = await loopOwner(f, undefined, body), first = owner.make()
     f.loseNextAck(); await first.start(); await first.check()
     const original = first.list()[0]!.pendingCompletion!
-    const wire = composeAgentPrompt(body, AGENTMUX_AGENT_MESSAGING_ENTRY).text
-    expect(original).toMatchObject({ prompt: body, agentMuxNote: AGENTMUX_AGENT_MESSAGING_ENTRY })
+    const wire = composeAgentPrompt(body, continuationNote).text
+    expect(original).toMatchObject({ prompt: body, agentMuxNote: continuationNote })
     expect(f.writes).toEqual([payload(wire)]); expect(f.requests).toHaveLength(1)
     await first.stop(); await f.client.dispose()
     Object.assign(f, await f.make())
@@ -385,9 +392,9 @@ describe('continuous progress uses the public ingress and shared observation', (
     expect(f.requests[1]).toEqual(f.requests[0]); expect(f.writes).toEqual([payload(wire), '\r'])
     expect(cold.list()[0]).toMatchObject({ status: 'active', lastOutcome: 'sent', lastCompletionId: original.id })
     expect((await f.store.load())[0]!.promptCompletionAdmission!.intent!.message)
-      .toEqual({ userContent: body, systemContext: AGENTMUX_AGENT_MESSAGING_ENTRY, sourceChannel: 'message-tool' })
+      .toEqual({ userContent: body, systemContext: continuationNote, sourceChannel: 'message-tool' })
     expect((await f.store.loadTimeline(f.session.agentSessionId)).items.map(item => [item.kind, item.source, item.content]))
-      .toEqual([['system_message', 'agentmux', AGENTMUX_AGENT_MESSAGING_ENTRY], ['user_message', 'user', body]])
+      .toEqual([['system_message', 'agentmux', continuationNote], ['user_message', 'user', body]])
   })
 
   it('keeps incomplete content facts unknown without replacing the operation or blocking healthy manual input', async () => {
@@ -464,8 +471,9 @@ describe('the Main loop consumes one explicit public task source', () => {
     const stored = (await bound.store.load()).map(loop => ({ ...loop, status: 'active' as const, taskSource: { ...bound.source, ownerId: 'f-missing' } }))
     await bound.store.save(stored)
     const restarted = bound.make(); await restarted.start(); await restarted.checkNow('private-loop')
-    expect(restarted.list()[0]).toMatchObject({ status: 'paused', lastOutcome: 'unknown' })
+    expect(restarted.list()[0]).toMatchObject({ status: 'active', lastOutcome: 'skipped' })
     expect(restarted.list()[0]!.lastDecision).not.toContain('business complete')
+    expect(restarted.list()[0]!.pendingCompletion).toBeUndefined()
     expect(f.requests).toEqual([])
     await f.runtime.write({ kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run }, 'manual still works', 'user')
     expect(f.writes).toEqual(['manual still works'])
@@ -493,7 +501,7 @@ describe('the Main loop consumes one explicit public task source', () => {
     const unplanned = await bound.tracker.create('unplanned', false)
     await bound.store.save((await bound.store.load()).map(loop => ({ ...loop, taskSource: unplanned })))
     await bound.manager.start(); await bound.manager.check()
-    expect(bound.manager.list()[0]).toMatchObject({ status: 'paused', lastOutcome: 'unknown', taskSource: unplanned })
+    expect(bound.manager.list()[0]).toMatchObject({ status: 'active', lastOutcome: 'skipped', taskSource: unplanned })
     expect(bound.manager.list()[0]!.lastDecision).toContain('missing persisted owner receipt')
     await bound.manager.stop()
     // A broken selected reader returns a genuine public receipt for a different Feature.
@@ -503,7 +511,8 @@ describe('the Main loop consumes one explicit public task source', () => {
     const wrong = { ...unplanned, readerPath: proxy }
     await bound.store.save((await bound.store.load()).map(loop => ({ ...loop, status: 'active' as const, taskSource: wrong })))
     const restarted = bound.make(); await restarted.start(); await restarted.checkNow('private-loop')
-    expect(restarted.list()[0]).toMatchObject({ status: 'paused', lastOutcome: 'unknown', taskSource: wrong })
+    expect(restarted.list()[0]).toMatchObject({ status: 'active', lastOutcome: 'skipped', taskSource: wrong })
+    expect(restarted.list()[0]!.pendingCompletion).toBeUndefined()
     expect(restarted.list()[0]!.lastDecision).toContain('identity, version or lifecycle is unconfirmed')
     expect(f.requests).toEqual([])
   }, 30_000)

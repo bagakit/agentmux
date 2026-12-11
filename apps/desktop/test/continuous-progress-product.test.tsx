@@ -13,8 +13,9 @@ import { act } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterAll, beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AGENTMUX_AGENT_MESSAGING_ENTRY, AgentMuxClient, AgentMuxMemoryAgentSessionStore, AgentMuxRpcService, type AgentMuxStoredAgentSession } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxMemoryAgentSessionStore, AgentMuxRpcService, type AgentMuxStoredAgentSession } from '@agentmux/core'
 import { createHostGoals } from '../../host/src/goals.js'
+import { expectedProgressNote } from './helpers/progress-guidance.js'
 import { composeAgentPrompt } from '@agentmux/core/agent-outbound-message'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import type { AgentMuxPreloadApi, AppConfig, SessionSnapshot } from '../src/shared/contracts'
@@ -533,10 +534,10 @@ it('mounts the existing Composer leaf and real create/pause/resume/check/stop ro
   await act(async () => {
     enable.click()
     await vi.waitFor(() => expect(created).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: target(), intervalMs: 1_800_000, prompt: 'continue the assigned work', operationId: expect.any(String) })))
-    await expect(created.mock.results[0]!.value).resolves.toMatchObject({ status: 'active', agentSessionId: session.agentSessionId })
+    await expect(created.mock.results[0]!.value).resolves.toMatchObject({ loop: { status: 'active', agentSessionId: session.agentSessionId } })
   })
   expect(manager.list()).toHaveLength(1)
-  expect(page.textContent).toContain('active')
+  await vi.waitFor(() => expect(page.querySelector('[data-progress-state="active"]')).not.toBeNull())
   expect(manager.list()[0]).toMatchObject(target())
   await click('Pause continuous progress'); expect(manager.list()[0]!.status).toBe('paused')
   await vi.waitFor(() => expect(container.querySelector('[aria-label="Resume and check continuous progress"]')).not.toBeNull())
@@ -544,7 +545,7 @@ it('mounts the existing Composer leaf and real create/pause/resume/check/stop ro
   expect(resume.textContent).toContain('Resume and check')
   expect(container.querySelector('[aria-label="Check continuous progress now"]')).toBeNull()
   await click('Resume and check continuous progress'); expect(manager.list()[0]!.status).toBe('active')
-  const firstInput = [`\u001b[200~${composeAgentPrompt('continue the assigned work', AGENTMUX_AGENT_MESSAGING_ENTRY).text}\u001b[201~`, '\r']
+  const firstInput = [`\u001b[200~${composeAgentPrompt('continue the assigned work', expectedProgressNote(manager.list()[0]!.loopId)).text}\u001b[201~`, '\r']
   expect(writes).toEqual(firstInput)
   expect(manager.list()[0]).toMatchObject({ lastOutcome: 'sent', agentSessionId: session.agentSessionId })
   expect(client.agentSession(session.agentSessionId).run).toEqual(session.run)
@@ -711,12 +712,17 @@ it('keeps an unconfirmed continuation composition through an independent loop no
   expect(useAppStore.getState().agentSteerQueues).toEqual(queues)
   expect(writes).toEqual([])
 })
-it('the actual explicit-input signal pauses automatic work without moving its draft into Host eligibility or blocking explicit resume', async () => {
+it('reports the explicit-input signal without pausing the loop or moving the draft into a resumed prompt', async () => {
   const loop = await create()
+  const notify = vi.spyOn(api.sessions, 'notifyInputOccupation')
   await act(async () => useAppStore.getState().setAgentComposerDraft(session.agentSessionId, 'my draft'))
-  await vi.waitFor(() => expect(manager.list()[0]!.status).toBe('paused'))
+  expect(notify).toHaveBeenCalledExactlyOnceWith(snapshot.control)
+  await notify.mock.results[0]!.value
+  expect(manager.list()[0]!.status).toBe('active')
+  expect(writes).toEqual([])
+  await api.continuousProgress.action(target(), loop.loopId, 'pause', manager.list()[0]!, 'explicit-pause-original-loop')
   await api.continuousProgress.action(target(), loop.loopId, 'resume', manager.list()[0]!, 'explicit-resume-original-loop')
-  const accepted = [`\u001b[200~${composeAgentPrompt(loop.prompt, AGENTMUX_AGENT_MESSAGING_ENTRY).text}\u001b[201~`, '\r']
+  const accepted = [`\u001b[200~${composeAgentPrompt(loop.prompt, expectedProgressNote(loop.loopId)).text}\u001b[201~`, '\r']
   expect(writes).toEqual(accepted)
   expect(useAppStore.getState().agentComposerDrafts[session.agentSessionId]).toBe('my draft')
   expect(manager.list()[0]!.status).toBe('active')
@@ -738,7 +744,7 @@ it('rejects a new automatic claim when real public raw input follows its observa
   expect(manager.list()[0]).toMatchObject({ lastOutcome: 'skipped' })
   expect(client.agentSession(session.agentSessionId).promptCompletionAdmission).toBeUndefined()
 })
-it('cancels a pending Composer resume check without delaying healthy manual input or erasing its action error on refresh', async () => {
+it('yields a pending Composer check to manual input and keeps its skipped result on refresh', async () => {
   const loop = await create()
   await api.continuousProgress.action(target(), loop.loopId, 'pause', loop, 'pause-before-cancelled-resume')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
@@ -758,19 +764,20 @@ it('cancels a pending Composer resume check without delaying healthy manual inpu
     expect(request.slice(0, 3)).toEqual([target(), loop.loopId, 'resume'])
     await api.sessions.write(snapshot.control, 'still healthy', 'user')
     expect(writes).toEqual(['still healthy'])
-    await vi.waitFor(() => expect(manager.list()[0]!.status).toBe('paused'))
-  } finally {
-    release()
-    await act(async () => { await expect(action.mock.results[0]!.value).rejects.toBeDefined() })
-  }
+    await act(async () => {
+      await expect(action.mock.results[0]!.value).resolves.toMatchObject({
+        loop: { loopId: loop.loopId, status: 'active', lastOutcome: 'skipped' }
+      })
+    })
+  } finally { release() }
   expect(writes).toEqual(['still healthy'])
   expect(client.agentSession(session.agentSessionId).run).toEqual(session.run)
   const notices = () => [...container.querySelectorAll<HTMLElement>('[aria-label="Automation settings"] .continuous-progress-panel [role="status"]')].filter(node => !node.closest('[hidden]'))
   await vi.waitFor(() => expect(notices().length).toBeGreaterThan(0))
-  const originalError = notices().map(node => node.textContent).join(' ')
-  expect(originalError).toMatch(/cancel|changed|input/i)
+  const skipped = 'No continuation prompt was sent.'
+  await vi.waitFor(() => expect(notices().map(node => node.textContent).join(' ')).toContain(skipped))
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
-  expect(notices().map(node => node.textContent).join(' ')).toContain(originalError)
+  expect(notices().map(node => node.textContent).join(' ')).toContain(skipped)
   expect(action).toHaveBeenCalledTimes(1)
 })
 it('an unknown original Native cursor admits no automatic input or false zero and recovers on the same Session', async () => {
@@ -801,7 +808,8 @@ it('keeps a late create result on its original workspace while the same Session 
   })
   await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
   await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
-  expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true)
+  expect(form.querySelector('button[type="submit"]:enabled')).toBeNull()
+  expect(container.querySelector('[aria-label="Original progress request"]')).not.toBeNull()
   const other = { ...snapshot, workspacePath: join(directory, 'second-workspace') }
   await act(async () => {
     useAppStore.setState({ sessions: [other] })

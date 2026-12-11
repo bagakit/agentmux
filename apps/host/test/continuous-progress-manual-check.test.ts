@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { agentPromptCondition, observeAgent, type AgentMuxRpcCallContext, type ContinuousProgressLoop, type ContinuousProgressObservation } from '@agentmux/core'
+import { readAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'
+import { AGENTMUX_AGENT_MESSAGING_ENTRY, agentPromptCondition, observeAgent, type AgentMuxRpcCallContext, type ContinuousProgressLoop, type ContinuousProgressObservation } from '@agentmux/core'
 import { ContinuousProgressLoopManager, type GoalProgressOwner } from '../src/continuous-progress-loop-manager.js'
 
 const person: AgentMuxRpcCallContext = { principal: { kind: 'user', id: 'original-person' } }
@@ -164,6 +165,10 @@ it('public resume checks the exact original loop immediately and reuses its oper
   expect(result.loop).toMatchObject({ status: 'active', lastOutcome: 'sent', lastTickAt: 100, prompt: input.expectedLoop.prompt })
   expect(f.submitted).toHaveLength(1)
   expect(f.submitted[0]!.loop.pendingCompletion).toMatchObject({ condition: { expectedRun: { runId: 'original-run-original' } }, prompt: input.expectedLoop.prompt })
+  const trigger = readAmuxTriggerNote(f.submitted[0]!.loop.pendingCompletion!.agentMuxNote!)
+  expect(trigger?.kind).toBe('automation')
+  expect(trigger?.note).toContain(input.expectedLoop.loopId)
+  expect(trigger?.note.split(AGENTMUX_AGENT_MESSAGING_ENTRY)).toHaveLength(2)
   expect(await f.manager.callProgress('agent.progress.action', input, person)).toEqual(result)
   const next = await f.action('original', 'check', 'explicit-check')
   expect(next.loop).toMatchObject({ lastOutcome: 'skipped', lastDecision: 'completion-consumed' })
@@ -248,6 +253,29 @@ it('paused check stays explicit and shared resume does not change Goal or schedu
   expect(await f.manager.resume('original')).toMatchObject({ status: 'active', nextCheckAt: 60_100 })
   expect(await f.manager.resume('schedule')).toMatchObject({ status: 'active', nextCheckAt: 500 })
   expect(f.observed).toEqual([]); expect(f.submitted).toEqual([])
+})
+
+it('keeps workflow guidance on the automation note when the Goal has a continuation', async () => {
+  const loop = record('goal', { revision: 1, taskSource: { kind: 'goal', goalId: 'goal', alignmentRevision: 1 } })
+  loop.initialDelivery = { operationId: 'original-start', prompt: loop.prompt,
+    condition: agentPromptCondition(observation(loop, 'initial').session), state: 'confirmed', startedAt: 0 }
+  const guidance = 'Use the saved workflow budget for this occurrence.'
+  const goals: GoalProgressOwner = {
+    inspectInitial: async () => 'confirmed', workflowGuidance: async () => guidance,
+    read: async () => ({ id: 'goal', title: 'Original goal', description: 'Original scope', status: 'in_progress',
+      sessionIds: ['goal'], assigneeSessionIds: ['goal'], supervisorSessionId: 'goal',
+      alignment: { revision: 1, confirmedAt: 1, criteria: [], boundaries: [{ id: 'proof', is: 'Keep the original', isNot: 'Replace it' }] } })
+  }
+  const f = await fixture([loop], { goals })
+  await f.manager.goalAction('goal', 'goal', 'check', 1, 'goal-check', person)
+  expect(f.submitted).toHaveLength(1)
+  const pending = f.submitted[0]!.loop.pendingCompletion!
+  expect(pending.prompt).toContain('Keep the original')
+  expect(pending.prompt).not.toContain(guidance)
+  const trigger = readAmuxTriggerNote(pending.agentMuxNote!)
+  expect(trigger?.kind).toBe('automation')
+  expect(trigger?.note).toContain(guidance)
+  expect(trigger?.note).toContain(AGENTMUX_AGENT_MESSAGING_ENTRY)
 })
 
 it('a preparing Goal check retains its original activation fence and Goal resume keeps its interval', async () => {
