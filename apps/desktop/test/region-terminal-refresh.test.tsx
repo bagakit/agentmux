@@ -5,6 +5,7 @@ import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
+import { AgentMuxClient, AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION, type AgentMuxTerminalViewObservation } from '@agentmux/core/control'
 import type { RuntimeEvent, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -69,6 +70,17 @@ async function inspect(regionId = origin.regionId) {
   expect(result.operation).toBe('inspect.region')
   if (result.operation !== 'inspect.region') throw new Error('Unexpected real Control operation')
   return result.region
+}
+function reportResumeFailure(message: string) {
+  useAppStore.getState().reportError(message, { kind: 'indeterminate',
+    lifecycle: { step: 'resume', subject: session.control, lastProcessState: 'running' } })
+}
+function terminalState() {
+  const size = { cols: 80, rows: 24 }
+  return { type: 'basic-vt' as const, checkpoint: { runId: session.control.run.runId, throughByte: 0, resizeRevision: 0,
+    size, restoreSize: size, restoreScrollbackRows: null, resizeAfterRestoreBytes: 0,
+    historyPolicy: { status: 'observed' as const, scrollbackRows: 10_000 } },
+    restoreBytes: new TextEncoder().encode('\x1bc'), resizes: [] }
 }
 function replay(data: string): SessionAttachResult {
   return { attachmentId: 'observed-attachment', session: { ...session, latestOutputBytes: data.length }, currentSize: { cols: 80, rows: 24 }, gap: null,
@@ -138,19 +150,20 @@ function deferred<T>() {
 
 it('actual attach failure remains in its Region with the readable cause and unknown delivery; clicking refresh consumes a live attachment result', async () => {
   attach.mockRejectedValueOnce(new Error('Native observation registration failed'))
-  await render()
-  await act(async () => await vi.waitFor(() => expect(container.textContent).toContain('Native observation registration failed')))
-  expect(container.textContent).toContain('input delivery are unconfirmed')
+  // Give the manual action the first turn before the visible reader's independent reread.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try { await render() } finally { vi.useRealTimers() }
+  expect(container.textContent).toContain('Native observation registration failed')
+  expect(container.textContent).toContain('This read does not determine current Run availability or input delivery.')
   const terminal = fixture.terminals[0]!
   expect(terminal.buffer.active.getLine(0)?.translateToString(true)).not.toContain('Attach failed')
   const metadata = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
   const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue({ ...replay('ACTUAL REFRESH OUTPUT'),
-    terminal: { type: 'basic-vt', checkpoint: { runId: session.control.run.runId, throughByte: 0, resizeRevision: 0,
-      size: { cols: 80, rows: 24 } }, restoreBytes: new Uint8Array(), resizes: [] } })
+    terminal: terminalState() })
   await act(async () => { refreshButton().click(); await fixture.refresh!() })
   expect(container.textContent).not.toContain('Native observation registration failed')
   expect(metadata).toHaveBeenCalledExactlyOnceWith(session.control)
-  expect(refresh).toHaveBeenCalledExactlyOnceWith(session.control, null, 0)
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(session.control, null, 0, { kind: 'terminal-read' })
   expect(fixture.terminals).toEqual([terminal])
   expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toContain('ACTUAL REFRESH OUTPUT')
   expect(write).not.toHaveBeenCalled(); expect(recover).not.toHaveBeenCalled()
@@ -187,13 +200,15 @@ it('refresh failure keeps the original nonempty history, viewport, draft, messag
 
 it('same-subject lifecycle failure stays visible after a different global notice or inbox dismissal and is wired to the Region refresh action', async () => {
   const retry = vi.fn(), refresh = vi.fn()
-  useAppStore.setState({ error: 'actual resume registration failure', errorDismissed: false,
-    errorNoticeContext: { lifecycle: { step: 'resume', subject: session.control, lastProcessState: 'running' } } as never })
+  reportResumeFailure('actual resume registration failure')
   const show = async (current = session) => act(async () => root.render(createElement(AgentLifecycleFeedback,
     { owner: { subject: current.control as typeof session.control }, retry, refreshObservation: refresh })))
   await show()
   expect(container.textContent).toContain('actual resume registration failure')
-  await act(async () => useAppStore.setState({ error: 'unrelated notification', errorDismissed: true, errorNoticeContext: null }))
+  await act(async () => {
+    useAppStore.getState().reportError('unrelated notification')
+    useAppStore.getState().dismissError()
+  })
   expect(container.textContent).toContain('actual resume registration failure')
   expect(container.textContent).not.toContain('unrelated notification')
   await act(async () => refreshButton().click())
@@ -222,9 +237,7 @@ it.each([{ type: 'unknown', reason: 'origin_unknown' }, { type: 'unavailable', r
 })
 
 it('a refresh revealing a previously unobserved historical resize keeps the existing canvas and discloses unknown continuity', async () => {
-  const terminalState = { type: 'basic-vt' as const, checkpoint: { runId: session.control.run.runId,
-    throughByte: 0, resizeRevision: 0, size: { cols: 80, rows: 24 } }, restoreBytes: new Uint8Array(), resizes: [] }
-  attach.mockResolvedValue({ ...replay(lines), terminal: terminalState })
+  attach.mockResolvedValue({ ...replay(lines), terminal: terminalState() })
   await render()
   await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({ regionId: origin.regionId,
     sessionId: session.id, runId: session.control.run.runId })?.liveReady).toBe(true)))
@@ -233,8 +246,8 @@ it('a refresh revealing a previously unobserved historical resize keeps the exis
   const length = terminal.buffer.active.length
   vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
   vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue({ ...replay(lines + 'late'), resizeRevision: 1,
-    terminal: { ...terminalState, resizes: [{ run: session.control.run, throughByte: 1, resizeRevision: 1,
-      size: { cols: 40, rows: 10 } }] } })
+    currentSize: { cols: 40, rows: 10 },
+    terminal: { ...terminalState(), resizes: [{ throughByte: 1, resizeRevision: 1, size: { cols: 40, rows: 10 } }] } })
   await act(async () => await fixture.refresh!())
   expect(fixture.terminals).toEqual([terminal])
   expect(terminal.buffer.active.length).toBe(length)
@@ -245,8 +258,6 @@ it('a refresh revealing a previously unobserved historical resize keeps the exis
 })
 
 it('observation-origin fresh metadata is projected after the actual Core publisher without draining old input, while independent completion keeps automatic intent', async () => {
-  const { AgentMuxClient } = await import('../../../packages/core/src/client.js')
-  const { AgentMuxMemoryAgentSessionStore } = await import('../../../packages/core/src/agent-session-store.js')
   const store = new AgentMuxMemoryAgentSessionStore()
   const stored = { kind: 'agent' as const, agentSessionId: session.id, providerId: 'codex', executorId: 'codex',
     hostId: 'local', workspacePath: session.workspacePath, run: session.control.run, retiredRuns: [],
@@ -261,7 +272,7 @@ it('observation-origin fresh metadata is projected after the actual Core publish
   const originalKernel = inner.kernel
   const attached = { run: { runId: session.control.run.runId, lifecycleOperationId: null, program: 'codex', args: [],
     workspacePath: session.workspacePath, pid: 1234, state: { type: 'running' as const }, cols: 80, rows: 24,
-    firstAvailableByte: 0, latestOutputBytes: 0, acceptedInputBytes: 0 }, replay: [], gap: null,
+    firstAvailableByte: 0, latestOutputBytes: 0, acceptedInputBytes: 0, nativeService: null }, replay: [], gap: null,
     terminal: { type: 'unknown' as const, reason: 'origin_unknown' as const }, resizeRevision: 0 }
   inner.kernel = { isConnected: () => true, attach: async (_id: string, _byte: number, beforeLive: (value: typeof attached) => void) => {
     beforeLive(attached); return attached }, detach: async () => {} }
@@ -294,8 +305,8 @@ it('actual SessionPane lifecycle action reaches its existing TerminalView callba
   useAppStore.setState({ config: { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private' }],
     executors: { codex: { providerId: 'codex', label: 'Private Agent', args: [], env: {}, injectAgentMuxGuide: false } },
     workspaces: [], appearance: { terminalTheme: 'graphite' } } as never,
-    agentComposerDrafts: { [session.id]: 'preserved Region draft' }, error: 'actual prior resume failure', errorDismissed: true,
-    errorNoticeContext: { lifecycle: { step: 'resume', subject: session.control, lastProcessState: 'running' } } as never })
+    agentComposerDrafts: { [session.id]: 'preserved Region draft' } })
+  reportResumeFailure('actual prior resume failure')
   vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
   const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockRejectedValueOnce(new Error('actual output observation unavailable'))
   await act(async () => root.render(createElement(SessionPane, { sessionId: session.id, surfaceKind: 'agent',
@@ -303,9 +314,8 @@ it('actual SessionPane lifecycle action reaches its existing TerminalView callba
   await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id,
     runId: session.control.run.runId })?.liveReady).toBe(true)))
   const before = frozenState(), terminal = fixture.terminals[0]!
-  const action = container.querySelector<HTMLButtonElement>('.agent-launch-notice button')
-  expect(action?.textContent).toBe('Refresh observation')
-  await act(async () => { action!.click(); await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce()) })
+  expect(container.querySelector('.terminal-service-window')?.textContent).toContain('actual prior resume failure')
+  await act(async () => { refreshButton().click(); await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce()) })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(container.textContent).toContain('actual output observation unavailable')
   expect(container.textContent).toContain('actual prior resume failure')
@@ -318,8 +328,8 @@ it('an Activity Region keeps its lifecycle cause but offers no output-refresh ac
   useAppStore.setState({ config: { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private' }],
     executors: { codex: { providerId: 'codex', label: 'Private Agent', args: [], env: {}, injectAgentMuxGuide: false } },
     workspaces: [], appearance: { terminalTheme: 'graphite' } } as never,
-    viewModes: { [session.id]: 'activity' }, error: 'actual resume failure without an output observer', errorDismissed: false,
-    errorNoticeContext: { lifecycle: { step: 'resume', subject: session.control, lastProcessState: 'running' } } as never })
+    viewModes: { [session.id]: 'activity' } })
+  reportResumeFailure('actual resume failure without an output observer')
   const metadata = vi.spyOn(api.sessions, 'refresh'), refresh = vi.spyOn(api.sessions, 'refreshAttachment')
   await act(async () => root.render(createElement(SessionPane, { sessionId: session.id, surfaceKind: 'agent',
     interactiveResize: false, visible: true, linkOrigin: origin })))
@@ -371,7 +381,7 @@ it.each(['agent', 'terminal'] as const)('original canonical attachment reaches t
   await render(subject)
   await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({ regionId: origin.regionId,
     sessionId: subject.id, runId: subject.control.run.runId })?.liveReady).toBe(true)))
-  expect(attach).toHaveBeenCalledExactlyOnceWith(subject.control, 0)
+  expect(attach).toHaveBeenCalledExactlyOnceWith(subject.control, 0, { kind: 'terminal-read' })
   expect(fixture.terminals[0]!.buffer.active.getLine(0)?.translateToString(true)).toBe('ORIGINAL CANONICAL OUTPUT')
   expect(receipt.session).toEqual(originalReceipt)
   expect(useAppStore.getState().sessions).toEqual([subject])
