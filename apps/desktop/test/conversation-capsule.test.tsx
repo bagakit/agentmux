@@ -11,6 +11,7 @@ import { WorkbenchPresentationContext, type WorkbenchPresentation } from '../src
 import { WorkbenchDocumentContext } from '../src/renderer/src/lib/workbench-document'
 import { previewFrame, previewMedia } from './helpers/browser-preview-media'
 import type { CapsulePort } from '@agentmux/core/capsule'
+import type { BrowserSnapshot } from '../src/shared/contracts'
 
 let root: Root, container: HTMLDivElement
 const first = 'amux://capsule/123456789ABC', second = 'amux://capsule/ABCDEFGHJKLM'
@@ -67,6 +68,45 @@ it('keeps the card header to the page title and quiet named icon tools, with the
   expect(tools.map(tool => tool.getAttribute('aria-label'))).toEqual(['Hide page', 'Expand page', 'Open in Browser'])
   for (const tool of tools) { expect(tool.title).toBe(tool.getAttribute('aria-label')); expect(tool.textContent?.trim()).toBe('') }
   expect(container.querySelector('.conversation-capsule__source')?.textContent).toContain('Injected')
+})
+
+it('[browser-app-link] keeps the original Capsule card live and answers only a question from its own Browser', async () => {
+  const events = vi.spyOn(api.browser, 'onEvent').mockImplementation(() => () => {})
+  const answer = vi.spyOn(api.browser, 'answerAppLink')
+  await render(`![Open in another app?](${first})`)
+  const original: BrowserSnapshot = await create.mock.results[0]!.value
+  const card = container.querySelector('.conversation-capsule')!
+  const video = card.querySelector('video')
+  expect(video).not.toBeNull()
+  expect(events).toHaveBeenCalledOnce()
+  const update = (change: Partial<BrowserSnapshot>) => act(async () => {
+    events.mock.calls[0]![0]({ type: 'updated', browser: { ...original, appLinkPrompt: null, appLinkNotice: null, ...change } })
+  })
+  const prompt = { requestId: 'card-link', scheme: 'example-app', url: 'example-app://open' }
+  // Neither page content nor a snapshot for a different Browser can supply an approval.
+  expect(card.querySelector('.browser-app-link')).toBeNull()
+  await update({ id: 'another-browser', appLinkPrompt: prompt })
+  expect(card.querySelector('.browser-app-link')).toBeNull()
+  await update({ capsuleId: 'ABCDEFGHJKLM', appLinkPrompt: prompt })
+  expect(card.querySelector('.browser-app-link')).toBeNull()
+  await update({ appLinkPrompt: prompt })
+  expect(card.querySelector('.browser-app-link code')?.textContent).toBe(prompt.url)
+  expect(answer).not.toHaveBeenCalled()
+  answer.mockResolvedValue(original)
+  await click('Not now')
+  expect(answer).toHaveBeenCalledExactlyOnceWith(original.id, prompt.requestId, false, false)
+  const message = 'You chose not to open this example-app: link. Select the link again to reconsider.'
+  await update({ appLinkNotice: { requestId: prompt.requestId, message } })
+  expect(card.querySelector('.browser-app-link [role="status"]')?.textContent).toBe(message)
+  expect(card.querySelector('.browser-app-link-prompt')).toBeNull()
+  expect(card.querySelector('video')).toBe(video)
+  expect(create).toHaveBeenCalledOnce()
+  expect(release).not.toHaveBeenCalled()
+  expect(api.browser.activatePresentation).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  await click('Hide page')
+  expect(card.querySelector('.browser-app-link')).toBeNull()
+  expect(answer).toHaveBeenCalledOnce()
 })
 
 it('ordinary Markdown acquires the exact Capsule through the actual conversation and Desktop adapter while code stays literal', async () => {
@@ -227,14 +267,35 @@ it('retains the native release receipt when pending registration rejects after h
   expect(release).toHaveBeenCalledTimes(1); expect(close).not.toHaveBeenCalled()
 })
 
-it('requests safe release on actual unmount before the native registration timer runs', async () => {
+it.each([0, 640])('releases a %ipx Capsule stage on actual unmount before any timer runs', async width => {
   vi.useFakeTimers()
   try {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 20, this.hasAttribute('data-native-browser-stage') ? width : 640, 300)
+    })
+    // A visible stage registers during layout. Main can hold its lease before the receipt arrives.
+    let registered!: (lease: { leaseId: string }) => void
+    if (width) {
+      register.mockImplementationOnce(() => new Promise(resolve => { registered = resolve }))
+      release.mockImplementationOnce(async (browserId, navigationId) =>
+        ({ browserId, navigationId, status: 'retained', reasons: ['presentation'] }))
+    }
     await act(async () => root.render(<WorkbenchDocumentContext.Provider value={{ document, window: { windowId: 'original-window', documentGeneration: 'original-document' } }}><DesktopClientUiProvider><ConversationMessage messageId="original-message" conversationSessionId="original-session"
       executionHostId="local" speaker={{ role: 'agent', id: 'original-agent' }} content={`![Original page](${first})`} active /></DesktopClientUiProvider></WorkbenchDocumentContext.Provider>))
-    expect(create).toHaveBeenCalledTimes(1); expect(register).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-native-browser-stage]')?.getBoundingClientRect().width).toBe(width)
+    expect(register).toHaveBeenCalledTimes(width ? 1 : 0)
+    expect(release).not.toHaveBeenCalled()
     await act(async () => root.render(null))
-    expect(release).toHaveBeenCalledWith(create.mock.calls[0]![0], 'original-navigation')
+    expect(api.browser.removePresentation).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledExactlyOnceWith(create.mock.calls[0]![0], 'original-navigation')
+    if (width) {
+      await act(async () => registered({ leaseId: 'late-lease' }))
+      expect(api.browser.removePresentation).toHaveBeenCalledExactlyOnceWith('late-lease')
+      expect(release).toHaveBeenCalledTimes(2)
+      expect(release).toHaveBeenLastCalledWith(create.mock.calls[0]![0], 'original-navigation')
+      expect(release.mock.invocationCallOrder[1]).toBeGreaterThan(vi.mocked(api.browser.removePresentation).mock.invocationCallOrder[0]!)
+    }
     expect(close).not.toHaveBeenCalled()
   } finally { vi.useRealTimers() }
 })
