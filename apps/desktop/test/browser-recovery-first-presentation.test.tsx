@@ -232,6 +232,35 @@ it('restores the retained Stage and address draft after the original native owne
   }
 })
 
+it.each(['same', 'new'])('accepts a live Main update before its restore receipt with the %s navigation and restores only once', async navigation => {
+  const confirmation = vi.fn()
+  const tab = createWorkbenchTab('tab', { ...page, kind: 'browser', workspaceId: 'workspace', browserId: page.id,
+    regionId: 'region', error: null, presentationOwnerId: 'original-owner' })
+  useAppStore.setState({ tabs: { tab } })
+  function LivePane() {
+    const browser = useAppStore(state => state.tabs.tab!.regions.region!)
+    return browser.kind === 'browser' ? <BrowserPane tab={browser} visible onControlConfirmation={confirmation} /> : null
+  }
+  const { applyBrowserEvent } = useAppStore.getState()
+  let finish!: (value: BrowserSnapshot) => void
+  vi.mocked(api.browser.restore).mockReturnValue(new Promise<BrowserSnapshot>(resolve => { finish = resolve }))
+  await act(async () => root.render(<LivePane />))
+  expect(api.browser.restore).not.toHaveBeenCalled()
+  await act(async () => applyBrowserEvent({ type: 'released', id: page.id, navigationId: page.navigationId }))
+  expect(api.browser.restore).toHaveBeenCalledTimes(1)
+  expect(confirmation.mock.calls).toEqual([['region', true]])
+  const live = { ...page, presentationOwnerId: 'new-owner', navigationId: navigation === 'same' ? page.navigationId : 'live-navigation', error: null }
+  await act(async () => applyBrowserEvent({ type: 'updated', browser: live }))
+  expect(api.browser.restore).toHaveBeenCalledTimes(1)
+  expect(confirmation.mock.calls).toEqual([['region', true], ['region', false]])
+  expect(container.querySelector('.browser-recovery')).toBeNull()
+  await act(async () => finish(page))
+  expect(useAppStore.getState().tabs.tab!.regions.region).toMatchObject(live)
+  expect(container.querySelector('.browser-recovery')).toBeNull()
+  expect(api.browser.restore).toHaveBeenCalledTimes(1)
+  expect(confirmation.mock.calls).toEqual([['region', true], ['region', false]])
+})
+
 it('keeps the default caller eager and preserves both local failed-image states with its visited DOM', async () => {
   const props: ComponentProps<typeof BrowserRecoverySurface> = {
     url: page.url, title: page.title, heading: 'Browser parked', description: 'Original page is retained', error: page.error,
