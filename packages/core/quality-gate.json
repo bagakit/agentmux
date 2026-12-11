@@ -156,6 +156,7 @@
     "native-startup-handshake": "packages/core/test/native-startup-handshake.test.ts",
     "local-guide-isolation": "packages/core/test/agentmux-guide-isolation.test.ts",
     "knowledge-playbook": "packages/core/test/knowledge-playbook.test.ts",
+    "knowledge-correction": "packages/core/test/knowledge-correction.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
     "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts",
     "native-input-listener-cost": "packages/core/test/native-listener-cost.test.ts",
