@@ -1,7 +1,8 @@
 import { TAKEOVER_CANCELLATION_RESOURCE, takeoverCancellationRecord, type TakeoverCancellationAdmission } from './agent-takeover-cancellation-record.js';
 import { SPACE_LINK_RESOURCE, spaceLinkDocument, type SpaceLinkTarget, type SpaceLinkAddress } from './space-link.js';
-import { directoryIdentity, workspaceZoneId } from './space-identity.js';
-import { folderSpaceFacts, folderResourceIdentity, type FolderSpaceResource, type FolderDirectoryResource } from './space-folder.js';
+import { directoryIdentity } from './space-identity.js';
+import { mergeProjectSpace, projectSpace } from './project-model.js';
+import { folderSpaceFacts, folderResourceIdentity, isFolderWorkspaceZone, type FolderSpaceResource, type FolderDirectoryResource } from './space-folder.js';
 import { folderDirectoryFacts, folderDirectoryResourceKey, retainFolderDirectoryIdentity } from './space-folder-resources.js';
 import { mintObjectId } from './object-id.js';
 import { watch, type FSWatcher } from 'node:fs';
@@ -550,15 +551,18 @@ export class AgentMuxSpatialStateStore {
       const graph: AgentMuxSpatialGraph = current ? structuredClone(current.graph) : { spaces: [], zones: [], tabs: [], regions: [], bindings: [], layouts: {}, tabLayouts: {}, resources: {} };
       const originalSpace = graph.spaces.find(value => value.spaceId === space.spaceId);
       const originalZone = graph.zones.find(value => value.zoneId === zone.zoneId);
-      if (originalSpace && (originalSpace.kind !== space.kind || originalSpace.hostId !== space.hostId ||
+      const category = originalSpace?.kind === 'container' && projectSpace(graph, originalSpace)?.categoryId;
+      if (originalSpace && !category && (originalSpace.kind !== space.kind || originalSpace.hostId !== space.hostId ||
           originalSpace.directoryPath !== space.directoryPath || originalSpace.projectId !== space.projectId) ||
-          originalZone && (originalZone.kind !== zone.kind || originalZone.workspaceId !== zone.workspaceId || originalZone.hostId !== zone.hostId || originalZone.directoryPath !== zone.directoryPath)) {
+          originalZone && (!isFolderWorkspaceZone(space, originalZone) || originalZone.kind !== zone.kind ||
+            originalZone.workspaceId !== zone.workspaceId || originalZone.directoryPath !== zone.directoryPath)) {
         throw new AgentMuxError('The registered Folder identity contradicts its original Space or Zone. Existing members, names and Runs are retained.', 'SPACE_RESOURCE_CHANGED');
       }
       const binding = graph.bindings.some(value => value.spaceId === space.spaceId && value.zoneId === zone.zoneId);
-      const created = !originalSpace || !originalZone || !binding;
+      const created = !!category || !originalSpace || !originalZone || !binding;
       if (!created) return { state: projectSpatialState(current!), spaceId: space.spaceId, zoneId: zone.zoneId, created: false };
       if (!originalSpace) graph.spaces.push(space);
+      else if (category) Object.assign(originalSpace, mergeProjectSpace(originalSpace, space));
       if (!originalZone) graph.zones.push(zone);
       if (!binding) graph.bindings.push({ spaceId: space.spaceId, zoneId: zone.zoneId });
       const state = await this.writeLocked(current, parseAgentMuxSpatialGraph(graph));
@@ -580,14 +584,14 @@ export class AgentMuxSpatialStateStore {
       const originals = graph.bindings.flatMap(binding => {
         const space = spacesById.get(binding.spaceId), zone = zonesById.get(binding.zoneId);
         if (!space || !zone || space.hostId !== expected.hostId || space.directoryPath !== expected.projectRootPath ||
-            zone.hostId !== expected.hostId || zone.directoryPath !== expected.workspacePath ||
+            !isFolderWorkspaceZone(space, zone) || zone.directoryPath !== expected.workspacePath ||
             (input.workspaceId !== undefined && zone.workspaceId !== input.workspaceId)) return [];
         // A saved workspace binding can outlive Folder discovery. Only the canonical
         // directory pair qualifies, never a topic, a Home or a display-only link.
         const retained = space.kind === 'container' && space.projectId === null && space.topicId === undefined &&
-          space.spaceId === directorySpaceId && expected.projectRootPath === expected.workspacePath &&
-          zone.kind === 'directory' && zone.zoneId === workspaceZoneId(directorySpaceId, zone.workspaceId);
-        return retained || space.kind === 'folder' && (zone.kind === 'directory' || zone.kind === 'worktree') ? [{ space, zone }] : [];
+          space.spaceId === directorySpaceId && (expected.projectRootPath === expected.workspacePath && zone.kind === 'directory' ||
+            projectSpace(graph, space)?.categoryId);
+        return retained || space.kind === 'folder' ? [{ space, zone }] : [];
       });
       const ids = new Set([...registered.map(r => r.id), ...originals.map(r => r.zone.workspaceId)]);
       if (ids.size > 1 || originals.length > 1 || registered.length > 1) throw new AgentMuxError('Several original Folder resources match this directory. Inspect them and choose an exact original Workspace or Space; no identity was selected.', 'SPACE_REGISTRATION_AMBIGUOUS');
@@ -600,26 +604,32 @@ export class AgentMuxSpatialStateStore {
         ...(original?.zone.branch ? { branch: original.zone.branch } : {}) };
       // Reuse the bound objects in the locked graph copy. A failed witness recheck
       // discards the copy; no second Space, Zone or Workspace is created.
-      const restored = original?.space.kind === 'container';
-      if (restored && !graph.bindings.some(b => b.spaceId === directorySpaceId && zonesById.get(b.zoneId)?.kind === 'home')) {
-        original.space.kind = 'folder';
-        original.space.projectId = directorySpaceId;
-        delete original.space.issue;
-      }
       const facts = folderSpaceFacts(resource), space = original?.space ?? facts.space, zone = original?.zone ?? facts.zone;
-      const existingSpace = graph.spaces.find(s => s.spaceId === space.spaceId), existingZone = graph.zones.find(z => z.zoneId === zone.zoneId);
+      const existingSpace = spacesById.get(space.spaceId), existingZone = zonesById.get(zone.zoneId);
+      const restored = existingSpace?.kind === 'container' && (projectSpace(graph, existingSpace)?.categoryId ||
+        original && !graph.bindings.some(b => b.spaceId === directorySpaceId && zonesById.get(b.zoneId)?.kind === 'home'));
+      if (existingSpace && restored) {
+        Object.assign(existingSpace, mergeProjectSpace(existingSpace, facts.space));
+        delete existingSpace.issue;
+      }
       if (existingSpace && (existingSpace.kind !== 'folder' || existingSpace.hostId !== expected.hostId || existingSpace.directoryPath !== expected.projectRootPath) ||
-          existingZone && (existingZone.workspaceId !== id || existingZone.hostId !== expected.hostId || existingZone.directoryPath !== expected.workspacePath)) throw new AgentMuxError('The original Folder identity names another resource. Existing work is retained.', 'SPACE_RESOURCE_CHANGED');
+          existingZone && (!isFolderWorkspaceZone(space, existingZone) || existingZone.workspaceId !== id || existingZone.directoryPath !== expected.workspacePath)) throw new AgentMuxError('The original Folder identity names another resource. Existing work is retained.', 'SPACE_RESOURCE_CHANGED');
       const bound = graph.bindings.some(b => b.spaceId === space.spaceId && b.zoneId === zone.zoneId);
-      let changed = restored || !existingSpace || !existingZone || !bound;
+      let changed = !!restored || !existingSpace || !existingZone || !bound;
       if (!existingSpace) graph.spaces.push(space);
       if (!existingZone) graph.zones.push(zone);
       if (!bound) graph.bindings.push({ spaceId: space.spaceId, zoneId: zone.zoneId });
       // Configured resources keep their original owner. Only a Core-owned directory adds this fact.
       const key = folderDirectoryResourceKey(id);
       if (!registered.length || Object.hasOwn(graph.resources,key)) {
-        const fact = { runtimeId: input.runtimeId, resource, directory: input.directory, spaceId: space.spaceId, zoneId: zone.zoneId };
-        if (!isDeepStrictEqual(graph.resources[key],fact)) { graph.resources[key] = fact; changed = true; }
+        // Workspace discovery projects the current Space label. A new category title does not
+        // change the original directory's admission record or require a second write.
+        const previous = graph.resources[key];
+        const saved = previous && typeof previous === 'object' && !Array.isArray(previous) && previous.resource;
+        const name = saved && typeof saved === 'object' && !Array.isArray(saved) && saved.name;
+        const admission = typeof name === 'string' && name ? { ...resource, name } : resource;
+        const fact = { runtimeId: input.runtimeId, resource: admission, directory: input.directory, spaceId: space.spaceId, zoneId: zone.zoneId };
+        if (!isDeepStrictEqual(previous,fact)) { graph.resources[key] = fact; changed = true; }
       }
       await assertCurrent();
       if (!changed) return { state: projectSpatialState(current!), spaceId: space.spaceId, zoneId: zone.zoneId, workspaceId: id, created: false };

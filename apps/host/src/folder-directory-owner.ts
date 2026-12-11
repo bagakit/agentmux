@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { AgentMuxError, type AgentMuxSpatialStateStore } from '@agentmux/core'
-import { folderResourceIdentity, type FolderDirectoryInspectInput, type FolderDirectoryInspection, type FolderDirectoryRegistration, type FolderDirectoryResource,
+import { folderResourceIdentity, isFolderWorkspaceZone, type FolderDirectoryInspectInput, type FolderDirectoryInspection, type FolderDirectoryRegistration, type FolderDirectoryResource,
   type FolderSpaceReceipt } from '@agentmux/core/space-folder'
 import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
@@ -38,7 +38,7 @@ export function createHostFolderDirectoryOwner(resources: HostWorkspaceResources
     const zones = new Map(graph?.zones.map(z => [z.zoneId,z])), spaces = new Map(graph?.spaces.map(s => [s.spaceId,s]))
     if (graph) for (const binding of graph.bindings) {
       const zone = zones.get(binding.zoneId), space = spaces.get(binding.spaceId)
-      if (zone?.hostId === 'local' && zone.directoryPath === path && space?.kind === 'folder' && space.hostId === 'local') roots.add(space.directoryPath)
+      if (zone?.hostId === 'local' && zone.directoryPath === path && space?.kind === 'folder' && isFolderWorkspaceZone(space, zone)) roots.add(space.directoryPath)
     }
     if (roots.size > 1) throw new AgentMuxError('This directory has several original Project roots. Choose its exact configured Workspace.', 'SPACE_REGISTRATION_AMBIGUOUS')
     return roots.size ? [...roots][0]! : path
@@ -56,7 +56,7 @@ export function createHostFolderDirectoryOwner(resources: HostWorkspaceResources
           if (graph && state) for (const binding of graph.bindings) {
             const space = spaces.get(binding.spaceId), zone = zones.get(binding.zoneId)
             if (space?.kind !== 'folder' || space.hostId !== resource.hostId || space.directoryPath !== resource.projectRootPath ||
-              zone?.hostId !== resource.hostId || zone.directoryPath !== resource.workspacePath) continue
+              zone?.hostId !== resource.hostId || zone.directoryPath !== resource.workspacePath || !isFolderWorkspaceZone(space, zone)) continue
             const fact = byWorkspace.get(zone.workspaceId)
             if (fact && (fact.runtimeId !== source.runtimeId || !same(fact.directory,resource))) continue
             registrations.push({ reference: { runtimeId: source.runtimeId, spaceId: space.spaceId }, source, zoneId: zone.zoneId, workspaceId: zone.workspaceId,

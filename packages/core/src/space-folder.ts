@@ -99,6 +99,12 @@ export function parseFolderDirectoryInspection(value: unknown, input: FolderDire
   if (p.issue !== undefined) { const issue = rpcRecord(p.issue, ['code', 'message'], code); identity(issue.code, 'directory issue code', code); identity(issue.message, 'directory issue', code) }
   return value as FolderDirectoryInspection
 }
+/** A Topic or another Project may use the same Files without registering the Workspace again. */
+export function isFolderWorkspaceZone(space: AgentMuxSpaceFact, zone: AgentMuxZoneFact): boolean {
+  return space.hostId === zone.hostId && (zone.kind === 'directory' || zone.kind === 'worktree') &&
+    !zone.projectTopic && zone.zoneId === workspaceZoneId(space.spaceId, zone.workspaceId)
+}
+
 /** Same identity and resource facts as Desktop bootstrap, without client layout or configuration writes. */
 export function folderSpaceFacts(resource: FolderSpaceResource): { space: AgentMuxSpaceFact; zone: AgentMuxZoneFact } {
   const root = resource.repoPath ?? resource.path, spaceId = directoryIdentity(resource.hostId, root)
