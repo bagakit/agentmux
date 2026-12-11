@@ -60,6 +60,31 @@ it('reads both Project origins from the same revision through RPC and the compil
     projects: result.projects.filter(p => p.spaceId === 'notes'), topics: result.topics.filter(t => t.zoneId === zoneId) })
   await expect(client.call('project.ls', { spaceId: 'absent' })).resolves.toEqual({ revision: result.revision, projects: [], topics: [] })
   expect(await store.read()).toEqual(before)
+
+  const legacy = { ...result, projects: result.projects.map(({ projectId, directoryZoneIds, ownedTopicZoneIds, ...old }) => old) }
+  expect(parseRpcNativeResult('project.ls', legacy, {})).toMatchObject({ projects: [
+    { ownedTopicZoneIds: [zoneId], directoryZoneIds: [] }, { ownedTopicZoneIds: [directory.zoneId], directoryZoneIds: [] }
+  ] })
+  const graph = before!.graph
+  graph.resources['zone:' + zoneId] = { workspaceId, spaceId, topicId, contentKind: 'topic', ownerSpaceId: folder.spaceId }
+  const adopted = await store.commit({ expectedRevision: before!.revision, graph })
+  const full = await client.call('project.ls', {})
+  expect(full.projects).toMatchObject([
+    { spaceId: 'notes', categoryId: 'library', ownedTopicZoneIds: [], topicZoneIds: [zoneId] },
+    { spaceId: 'repo', projectId: 'repo', ownedTopicZoneIds: [zoneId, directory.zoneId], directoryZoneIds: ['repo-zone', directory.zoneId] }
+  ])
+  for (const change of [{ ownedTopicZoneIds: [zoneId] }, { directoryZoneIds: [zoneId] }, { directoryZoneIds: ['repo-zone'] },
+    { ownedTopicZoneIds: [directory.zoneId] }, { categoryId: undefined }, { topicZoneIds: [zoneId, zoneId] }]) {
+    const malformed = { ...full, projects: full.projects.map(p => p.spaceId === 'notes' ? { ...p, ...change } : p) }
+    expect(() => parseRpcNativeResult('project.ls', malformed, {})).toThrowError(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  }
+  const display = await client.call('project.ls', { spaceId: 'notes' })
+  expect(display).toEqual({ revision: adopted.revision, projects: [full.projects[0]], topics: [full.topics[0]] })
+  expect(display.topics[0]).toMatchObject({ topicId, zoneId, ownerSpaceId: 'repo', spaceIds: ['notes', 'repo'] })
+  const scoped = await runCompiledObjectCli(['project', 'ls', '--space', 'notes'], objectCliEnvironment(root))
+  expect(scoped.code, scoped.stderr).toBe(0)
+  expect(JSON.parse(scoped.stdout).result).toEqual(display)
+  expect(await store.read()).toEqual(adopted)
 })
 
 it('scopes snapshot to original Topic Zones, retaining independent Space identities and explicit Project filters', async () => {

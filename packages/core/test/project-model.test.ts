@@ -6,7 +6,8 @@ import { mintObjectId } from '../src/object-id.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { directoryIdentity, homeZoneId } from '../src/space-identity.js'
-import { addProjectTopic, planProjectTopicMutation, projectCatalog, projectTopicZoneId, projectZoneTopic,
+import { legacyProjectLinksResourceKey } from '../src/public-rpc-project-links.js'
+import { addProjectTopic, mergeProjectSpace, planProjectTopicMutation, projectCatalog, projectTopicZoneId, projectZoneTopic,
   type AgentMuxSpatialGraph, type SpatialJson } from '../src/spatial-graph.js'
 import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { fixturePath } from './helpers/fixture-values.js'
@@ -61,8 +62,10 @@ it('projects both kinds of Topic once with original resource identities and veri
   const zoneId = projectTopicZoneId(create.topicId)
   const { projects, topics } = projectCatalog(saved, new Map([[homeId, { topicId: home.topicId, title: 'Article', archived: true }]]))
   expect(projects).toMatchObject([
-    { spaceId, categoryId: 'original-category', zoneIds: [homeId, sourceZoneId, zoneId], topicZoneIds: [homeId, zoneId] },
-    { spaceId: folderId, zoneIds: [homeId, sourceZoneId], topicZoneIds: [homeId] }
+    { spaceId, categoryId: 'original-category', zoneIds: [homeId, sourceZoneId, zoneId], topicZoneIds: [homeId, zoneId],
+      directoryZoneIds: [sourceZoneId, zoneId], ownedTopicZoneIds: [homeId, zoneId] },
+    { spaceId: folderId, projectId: 'repo', zoneIds: [homeId, sourceZoneId], topicZoneIds: [homeId],
+      directoryZoneIds: [sourceZoneId], ownedTopicZoneIds: [] }
   ])
   expect(topics).toMatchObject([
     { topicId: home.topicId, zoneId: homeId, ownerSpaceId: spaceId, spaceIds: [spaceId, folderId],
@@ -73,6 +76,37 @@ it('projects both kinds of Topic once with original resource identities and veri
   const changed = new Map([[homeId, { topicId: mintObjectId(), title: 'Another' }]])
   expect(projectCatalog(saved, changed).topics[0]).toMatchObject({ title: null, archived: null })
   expect(saved).toEqual(before)
+})
+
+it('combines only the same Project and checks an explicit Home owner before any legacy inference', () => {
+  const { graph, spaceId, folderId, homeId, home, category, sourceZoneId } = mixedGraph()
+  const container = graph.spaces[0]!
+  const folder = { ...container, kind: 'folder' as const, name: 'Filesystem label', projectId: 'project' }
+  const merged = mergeProjectSpace(container, folder)
+  expect(merged).toEqual({ ...folder, name: container.name })
+  expect(mergeProjectSpace(folder, container)).toEqual(merged)
+  expect(mergeProjectSpace(merged, { ...merged, projectId: null })).toEqual(merged)
+  for (const change of [{ spaceId: folderId }, { hostId: 'other' }, { directoryPath: fixturePath('other') }, { topicId: home.topicId }, { kind: 'mote' as const }])
+    expect(() => mergeProjectSpace(folder, { ...container, ...change })).toThrowError(expect.objectContaining({ code: 'SPACE_RESOURCE_CHANGED' }))
+  graph.spaces[0] = merged
+  expect(projectCatalog(graph).projects[0]).toMatchObject({ spaceId, categoryId: category.categoryId, projectId: folder.projectId,
+    ownedTopicZoneIds: [homeId], directoryZoneIds: [sourceZoneId] })
+  const current = () => projectZoneTopic(graph, graph.zones[0]!)!
+  const key = 'zone:' + homeId
+  for (const ownerSpaceId of [null, '', 'missing']) {
+    graph.resources[key] = { ...home, ownerSpaceId }
+    expect(current()).toMatchObject({ ownerSpaceId: null, spaceIds: [spaceId, folderId] })
+  }
+  graph.resources[key] = { ...home, ownerSpaceId: folderId }
+  expect(current().ownerSpaceId).toBe(folderId)
+  graph.spaces[1]!.hostId = 'remote'
+  expect(current().ownerSpaceId).toBeNull()
+  expect(projectCatalog(graph).projects[1]).toMatchObject({ directoryZoneIds: [], ownedTopicZoneIds: [] })
+  graph.spaces[1]!.hostId = category.hostId
+  graph.bindings = graph.bindings.filter(b => b.zoneId !== homeId || b.spaceId !== folderId)
+  expect(current()).toMatchObject({ ownerSpaceId: null, spaceIds: [spaceId] })
+  graph.resources[key] = home
+  expect(current().ownerSpaceId).toBe(spaceId)
 })
 
 it('keeps the original Topic address through a missing observation without claiming an owner', () => {
@@ -159,6 +193,40 @@ it('commits an existing-directory Topic across both Projects without changing ma
   expect(projectCatalog(saved).topics).toEqual(projectCatalog(graph).topics)
   expect(saved.resources['zone:' + homeId]).toEqual(home)
   expect(saved.zones).toEqual([...graph.zones, { ...graph.zones[1], zoneId }])
+})
+
+it('transfers to an existing display only on confirmation, retaining other references and the original workface', async () => {
+  const { graph, create, spaceId, folderId } = mixedGraph()
+  const saved = addProjectTopic(graph, create)
+  const zoneId = projectTopicZoneId(create.topicId), third = 'also-displayed'
+  saved.spaces.push({ ...saved.spaces[1]!, spaceId: third, projectId: third })
+  saved.bindings.push({ spaceId: folderId, zoneId }, { spaceId: third, zoneId })
+  saved.tabs.push({ tabId: 'tab', zoneId, workspaceId: 'repo', name: 'Original', regionIds: ['pane'] })
+  saved.regions.push({ regionId: 'pane', tabId: 'tab', kind: 'agent', agentSessionId: 'original-session', runId: 'original-run',
+    execution: { hostId: 'local', cwd: fixturePath('original') } })
+  const move = { topicId: create.topicId, spaceId, targetSpaceId: folderId, expectedRevision: create.expectedRevision }
+  expect(() => planProjectTopicMutation(saved, { ...move, confirmation: undefined } as never))
+    .toThrowError(expect.objectContaining({ code: 'PROJECT_TOPIC_CONFIRMATION_REQUIRED' }))
+  const disputed = structuredClone(saved)
+  for (const [i, id] of [spaceId, folderId].entries()) {
+    const query = { spaceId: id, topicZoneId: zoneId }
+    disputed.resources[legacyProjectLinksResourceKey(query)] = { ...query, revision: i + 1, links: [] }
+  }
+  expect(() => planProjectTopicMutation(disputed, { ...move, confirmation: 'transfer' }))
+    .toThrowError(expect.objectContaining({ code: 'PROJECT_TOPIC_TARGET_CHANGED' }))
+  const { store, path, root } = await openGraph(saved)
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'transfer.sock'), coreClients: () => [], spatialState: store })
+  await server.start()
+  cleanup.push(() => server.stop())
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanup.push(() => client.dispose())
+  const receipt = await client.call('space.project-topic.transfer', { ...move, confirmation: 'transfer' })
+  expect(receipt).toMatchObject({ previousSpaceId: spaceId, spaceId: folderId, zoneId })
+  const after = (await new AgentMuxSpatialStateStore(path).read())!.graph
+  expect(after.bindings).toEqual(saved.bindings.filter(b => b.zoneId !== zoneId || b.spaceId !== spaceId))
+  expect(after.tabs).toEqual(saved.tabs)
+  expect(after.regions).toEqual(saved.regions)
+  expect(projectCatalog(after).topics.find(t => t.zoneId === zoneId)).toMatchObject({ ownerSpaceId: folderId, spaceIds: [folderId, third] })
 })
 
 it('distinguishes resource ownership from a display binding and refuses contradictory identity updates', () => {
