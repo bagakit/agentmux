@@ -81,6 +81,7 @@ export const TERMINAL_LIVE_OUTPUT_BATCH_BYTES = 64 * 1024
  * a discontinuous tail. Only Runtime Gap or failed recovery permits an honest omission notice.
  */
 export const TERMINAL_LIVE_OUTPUT_BACKLOG_BYTES = 2 * 1024 * 1024
+const MAX_LIVE_ITEMS = 4096
 
 function chunkBytes(chunk: TerminalLiveItem): number {
   if ('size' in chunk || 'snapshot' in chunk) return 0
@@ -114,6 +115,10 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
   get length(): number { return this.count }
   /** Raw queued live bytes; snapshots retain their separate Runtime bound. O(1). */
   get byteLength(): number { return this.bytes }
+  /** No headroom for another ordinary item, or a complete parser batch is ready. */
+  get batchReady(): boolean {
+    return this.bytes >= Math.min(this.limit, TERMINAL_LIVE_OUTPUT_BATCH_BYTES) || this.ordinaryCount >= MAX_LIVE_ITEMS
+  }
 
   *[Symbol.iterator](): Iterator<TerminalLiveItem> {
     for (let node = this.head; node; node = node.next) yield node.item
@@ -167,7 +172,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
     let droppedBytes = 0
     let droppedGeometry: LiveNode | null = null
     // Synthetic seeds have their own Runtime bound and are never raw-backlog victims.
-    while (this.ordinaryCount > 1 && (this.bytes > this.limit || this.ordinaryCount > 4096)) {
+    while (this.ordinaryCount > 1 && (this.bytes > this.limit || this.ordinaryCount > MAX_LIVE_ITEMS)) {
       const dropped = this.firstOrdinary!
       this.remove(dropped)
       droppedBytes += dropped.bytes
@@ -175,7 +180,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
     }
     let first = this.firstOrdinary
     if (droppedGeometry && first && !('size' in first.item) &&
-      this.sameSnapshotSegment(droppedGeometry, first) && this.ordinaryCount === 4096) {
+      this.sameSnapshotSegment(droppedGeometry, first) && this.ordinaryCount === MAX_LIVE_ITEMS) {
       // Reserving the required geometry must not grow the ordinary-item ceiling by one.
       this.remove(first)
       droppedBytes += first.bytes
