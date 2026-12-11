@@ -1306,7 +1306,7 @@ it('the mounted Agent workface consumes the real member handle for original Term
   }finally{for(const close of cleanup.reverse())await close()}
 })
 
-it.each(['retained', 'expired', 'timed out', 'cancelled'] as const)('opens persisted member reading with newer output (%s)', async scenario => {
+it.each(['retained', 'expired', 'timed out', 'cancelled', 'hidden'] as const)('opens persisted member reading with newer output (%s)', async scenario => {
   const { createSpaceSessionsFixture } = await import('../../../packages/core/test/helpers/space-session-fixture')
   const { spaceMountTransport } = await import('./helpers/space-mount-fixture')
   const { WorkbenchUserStateStore } = await import('../src/main/workbench-user-state')
@@ -1346,8 +1346,8 @@ it.each(['retained', 'expired', 'timed out', 'cancelled'] as const)('opens persi
     const release = vi.spyOn(f.d.core, 'releaseRunAttachment').mockResolvedValue()
     const input = vi.spyOn(f.d.core, 'writeAgent').mockResolvedValue({ runId: original.run.runId, appliedByteRange: null, acceptedThroughByte: 1 })
     const { run } = await memberAttachment(f.d.core, sid, history)
-    const view = <DesktopClientUiProvider><OrdinarySpaceMemberViewport tabId={tabId!} regionId={regionId}
-      sessionId={sid} visible active>{null}</OrdinarySpaceMemberViewport></DesktopClientUiProvider>
+    const view = (visible: boolean) => <DesktopClientUiProvider><OrdinarySpaceMemberViewport tabId={tabId!} regionId={regionId}
+      sessionId={sid} visible={visible} active={visible}>{null}</OrdinarySpaceMemberViewport></DesktopClientUiProvider>
     const open = async (tail: string) => {
       // The Native leaf marks an earlier cut only when the original request supplied it.
       native.mockImplementation(async (_run, _after, request) => {
@@ -1362,7 +1362,7 @@ it.each(['retained', 'expired', 'timed out', 'cancelled'] as const)('opens persi
         return { run: { ...run, latestOutputBytes: result.session.latestOutputBytes }, gap: null, resizeRevision: 3,
           terminal: result.terminal, replay: result.replay.map(chunk => ({ ...chunk, runId: run.runId, data: tail })) }
       })
-      await act(async () => root.render(view))
+      await act(async () => root.render(view(true)))
       if (tail && scenario === 'timed out') {
         // The optional preference has not returned. A confirmed member can
         // already accept input while the original output cut is unknown.
@@ -1422,36 +1422,55 @@ it.each(['retained', 'expired', 'timed out', 'cancelled'] as const)('opens persi
       return { ...surface, call: (method, input, signal) => method === 'read'
         ? fixedRead() : surface.call(method, input, signal) }
     })
-    if (scenario === 'timed out' || scenario === 'cancelled') {
+    const invoke = vi.spyOn(main.ipc, 'invoke')
+    const attachments = () => invoke.mock.calls.filter(([channel, , , method]) =>
+      channel === 'spaceMounts:memberCall' && (method === 'attach' || method === 'refreshAttachment'))
+    let retired: MockInstance<BrowserTerminal['dispose']> | undefined
+    if (scenario === 'timed out' || scenario === 'cancelled' || scenario === 'hidden') {
       let finish!: () => void
       read.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(saved) }))
-      if (scenario === 'cancelled') {
-        await act(async () => root.render(view))
+      if (scenario === 'cancelled' || scenario === 'hidden') {
+        await act(async () => root.render(view(true)))
         await vi.waitFor(async () => {
           await act(async () => {})
           expect(fixture.terminals).toHaveLength(1)
         })
-        await act(async () => root.render(null))
+        const workface = container.querySelector('.mounted-space-agent')
+        expect(workface).not.toBeNull()
+        retired = vi.spyOn(fixture.terminals[0]!, 'dispose')
+        await act(async () => root.render(scenario === 'hidden' ? view(false) : null))
         await act(async () => finish())
+        expect.soft(attachments()).toHaveLength(0)
+        expect(read).toHaveBeenCalledExactlyOnceWith(regionId)
         expect(native).not.toHaveBeenCalled()
         expect(release).toHaveBeenCalledOnce()
         expect(hasTerminalRegionReading(regionId)).toBe(false)
         expect(save).toHaveBeenCalledOnce()
-        return
+        if (scenario === 'cancelled') {
+          expect(retired).toHaveBeenCalledOnce()
+          return
+        }
+        expect(container.querySelector('.mounted-space-agent')).toBe(workface)
+        fixture.terminals.length = 0
+        read.mockClear()
+      } else {
+        member.mockRejectedValueOnce(new AgentMuxError('Opening interrupted', 'CONTROL_TIMEOUT'))
+        cleanup.push(finish)
       }
-      member.mockRejectedValueOnce(new AgentMuxError('Opening interrupted', 'CONTROL_TIMEOUT'))
-      cleanup.push(finish)
     }
     const restored = await open('\r\nNEW')
+    if (retired) expect(retired).toHaveBeenCalledOnce()
     expect(read).toHaveBeenCalledExactlyOnceWith(regionId)
     if (scenario === 'retained') expect(fixedRead).toHaveBeenCalledOnce()
-    if (scenario === 'timed out') expect(member).toHaveBeenCalledTimes(3)
+    if (scenario === 'timed out' || scenario === 'hidden') expect(member).toHaveBeenCalledTimes(3)
+    const retained = scenario === 'retained' || scenario === 'hidden'
     const atCut = { kind: 'terminal-read', position }, current = { kind: 'terminal-read' }
-    expect.soft(native.mock.calls.map(call => call[2])).toEqual(scenario === 'retained' ? [atCut]
+    expect(attachments()).toHaveLength(scenario === 'expired' ? 2 : 1)
+    expect.soft(native.mock.calls.map(call => call[2])).toEqual(retained ? [atCut]
       : scenario === 'timed out' ? [current] : [atCut, current])
-    expect.soft(restored.buffer.normal.viewportY).toBe(scenario === 'retained' ? 30 : restored.buffer.normal.baseY)
+    expect.soft(restored.buffer.normal.viewportY).toBe(retained ? 30 : restored.buffer.normal.baseY)
     expect(restored.buffer.normal.getLine(30)?.translateToString(true)).toBe('ROW30')
-    expect.soft(container.textContent?.includes('Original terminal reading position unavailable')).toBe(scenario !== 'retained')
+    expect.soft(container.textContent?.includes('Original terminal reading position unavailable')).toBe(!retained)
     if (scenario !== 'timed out') {
       expect(input).not.toHaveBeenCalled()
       await act(() => restored.input('x'))
@@ -1462,7 +1481,7 @@ it.each(['retained', 'expired', 'timed out', 'cancelled'] as const)('opens persi
     await act(async () => root.render(null))
     await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(released + 1))
     expect(input).toHaveBeenCalledOnce()
-    if (scenario !== 'retained') expect(save).toHaveBeenCalledOnce()
+    if (!retained) expect(save).toHaveBeenCalledOnce()
   } finally {
     await act(async () => root.render(null))
     pruneTerminalRegionReading(new Set())
