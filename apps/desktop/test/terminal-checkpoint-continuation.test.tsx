@@ -2,6 +2,7 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
@@ -1294,6 +1295,124 @@ it('the mounted Agent workface consumes the real member handle for original Term
     expect(await f.d.core.readAgentSession(sid)).toMatchObject({run:original.run})
     await act(async()=>root.render(null))
   }finally{for(const close of cleanup.reverse())await close()}
+})
+
+it.each(['retained', 'expired', 'timed out', 'cancelled'] as const)('opens persisted member reading with newer output (%s)', async scenario => {
+  const { createSpaceSessionsFixture } = await import('../../../packages/core/test/helpers/space-session-fixture')
+  const { spaceMountTransport } = await import('./helpers/space-mount-fixture')
+  const { WorkbenchUserStateStore } = await import('../src/main/workbench-user-state')
+  const { TERMINAL_REVEAL_DEADLINE_MS } = await import('../src/renderer/src/lib/terminal-reveal')
+  const { AgentMuxError } = await import('@agentmux/core')
+  const { OrdinarySpaceMemberViewport } = await import('../src/renderer/src/components/OrdinarySpaceMemberViewport')
+  const { DesktopClientUiProvider } = await import('../src/renderer/src/components/DesktopClientUiProvider')
+  const { pruneTerminalRegionReading, hasTerminalRegionReading } = await import('../src/renderer/src/lib/terminal-region-reading')
+  const cleanup: Array<() => unknown | Promise<unknown>> = []
+  try {
+    const f = await createSpaceSessionsFixture(cleanup), sid = 'reading-member'
+    const original = await f.d.put(sid), admission = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'reading-creation')
+    await f.b.spatial.settleAgentOpen(admission.requestId, original, { workspaceId: 'original-b-project', phase: 'attached',
+      agentPresentation: { sessionId: sid, agentSessionId: sid, hostId: 'D-in-B', runtimeId: f.d.owner.runtimeId } })
+    const { tabId, regionId } = admission.address
+    const config: AppConfig = { ...configuration, hosts: [{ id: 'local', kind: 'local', label: 'Original B device' }],
+      workspaces: [{ id: 'original-b-project', hostId: 'local', path: '/b/project', name: 'Existing B project', kind: 'folder' }] }
+    const main = spaceMountTransport(cleanup, [{ id: 'local', carrier: {
+      forwardRpc: f.b.rpc.call.bind(f.b.rpc), subscribeRpc: f.b.rpc.subscribe.bind(f.b.rpc) } }], config)
+    const member = vi.spyOn(api.spaceMounts, 'member').mockImplementation(main.api.member)
+    vi.spyOn(api.spaceMounts, 'sessions').mockImplementation(main.api.sessions)
+    vi.spyOn(api.spaceMounts, 'watch').mockImplementation(main.api.watch)
+    vi.spyOn(api.config, 'get').mockResolvedValue(config)
+    vi.spyOn(api.spatial, 'read').mockImplementation(() => f.b.spatial.readForLayout())
+    vi.spyOn(api.spatial, 'commit').mockImplementation(input => f.b.spatial.commit(input))
+    cleanup.push(await useAppStore.getState().initialize())
+    let store = new WorkbenchUserStateStore(join(f.b.root, 'workbench-user-state.json'))
+    await store.write(JSON.stringify({ version: 1, state: {} }))
+    const read = vi.spyOn(api.ui, 'readTerminalRegionReading').mockImplementation(id => store.readTerminalRegionReading(id))
+    const save = vi.spyOn(api.ui, 'writeTerminalRegionReading').mockImplementation((id, record) => store.writeTerminalRegionReading(id, record))
+    cleanup.push(async () => { await Promise.all(save.mock.results.map(result => result.value)) })
+
+    const history = Array.from({ length: 100 }, (_, i) => 'ROW' + i).join('\r\n')
+    const position = { seedId: '00000000-0000-4000-8000-000000000002', throughByte: fence, resizeRevision: 3 }
+    const native = await memberTerminal(f.d.core, sid, history)
+    const release = vi.spyOn(f.d.core, 'releaseRunAttachment').mockResolvedValue()
+    const input = vi.spyOn(f.d.core, 'writeAgent').mockResolvedValue({ runId: original.run.runId, appliedByteRange: null, acceptedThroughByte: 1 })
+    const { run } = await memberAttachment(f.d.core, sid, history)
+    const view = <DesktopClientUiProvider><OrdinarySpaceMemberViewport tabId={tabId!} regionId={regionId}
+      sessionId={sid} visible active>{null}</OrdinarySpaceMemberViewport></DesktopClientUiProvider>
+    const open = async (tail: string) => {
+      // The Native leaf marks an earlier cut only when the original request supplied it.
+      native.mockImplementation(async (_run, _after, request) => {
+        if (scenario === 'expired' && typeof request === 'object' && request.position) {
+          throw new AgentMuxError('The saved cut has expired', 'TERMINAL_READ_POSITION_UNAVAILABLE')
+        }
+        const result = continuation(history, tail)
+        if (result.terminal.type !== 'basic-vt') throw Error('Missing checkpoint')
+        result.terminal.checkpoint.runId = run.runId
+        result.terminal.checkpoint.readPosition = typeof request === 'object' && request.position
+          ? request.position : { ...position, throughByte: result.session.latestOutputBytes }
+        return { run: { ...run, latestOutputBytes: result.session.latestOutputBytes }, gap: null, resizeRevision: 3,
+          terminal: result.terminal, replay: result.replay.map(chunk => ({ ...chunk, runId: run.runId, data: tail })) }
+      })
+      await act(async () => root.render(view))
+      await vi.waitFor(async () => {
+        await act(async () => {})
+        expect(fixture.terminals, container.textContent ?? '').toHaveLength(1)
+        expect(rendererPerformance.snapshot().terminals.find(row => row.runId === run.runId)).toMatchObject({ liveReady: true })
+        expect(contents(fixture.terminals[0]!)).toContain('ROW99' + tail.replace('\r\n', '\n'))
+      }, { timeout: TERMINAL_REVEAL_DEADLINE_MS + 3000 })
+      return fixture.terminals[0]!
+    }
+    const first = await open('')
+    await act(() => first.scrollToLine(30))
+    await act(async () => root.render(null))
+    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce())
+    expect(save).toHaveBeenCalledOnce()
+    await save.mock.results[0]!.value
+    store = new WorkbenchUserStateStore(store.path)
+    const saved = await store.readTerminalRegionReading(regionId)
+    expect(saved).toMatchObject({ ...position, line: 30,
+      source: { runtimeId: f.d.owner.runtimeId, runId: run.runId } })
+    pruneTerminalRegionReading(new Set())
+    expect(hasTerminalRegionReading(regionId)).toBe(false)
+    fixture.terminals.length = 0
+    native.mockClear()
+    read.mockClear()
+    if (scenario === 'timed out' || scenario === 'cancelled') {
+      let finish!: () => void
+      read.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(saved) }))
+      if (scenario === 'cancelled') {
+        await act(async () => root.render(view))
+        await vi.waitFor(() => expect(member).toHaveBeenCalledTimes(2))
+        await act(async () => { await member.mock.results[1]!.value })
+        await act(async () => root.render(null))
+        await act(async () => finish())
+        expect(native).not.toHaveBeenCalled()
+        expect(hasTerminalRegionReading(regionId)).toBe(false)
+        expect(save).toHaveBeenCalledOnce()
+        return
+      }
+      cleanup.push(finish)
+    }
+    const restored = await open('\r\nNEW')
+    expect(read).toHaveBeenCalledExactlyOnceWith(regionId)
+    const atCut = { kind: 'terminal-read', position }, current = { kind: 'terminal-read' }
+    expect.soft(native.mock.calls.map(call => call[2])).toEqual(scenario === 'retained' ? [atCut]
+      : scenario === 'timed out' ? [current] : [atCut, current])
+    expect.soft(restored.buffer.normal.viewportY).toBe(scenario === 'retained' ? 30 : restored.buffer.normal.baseY)
+    expect(restored.buffer.normal.getLine(30)?.translateToString(true)).toBe('ROW30')
+    expect.soft(container.textContent?.includes('Original terminal reading position unavailable')).toBe(scenario !== 'retained')
+    expect(input).not.toHaveBeenCalled()
+    await act(() => restored.input('x'))
+    await vi.waitFor(() => expect(input).toHaveBeenCalledOnce())
+    expect(input.mock.calls[0]![0]).toMatchObject({ agentSessionId: sid, expectedRun: original.run, data: 'x' })
+    const released = release.mock.calls.length
+    await act(async () => root.render(null))
+    await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(released + 1))
+    if (scenario !== 'retained') expect(save).toHaveBeenCalledOnce()
+  } finally {
+    await act(async () => root.render(null))
+    pruneTerminalRegionReading(new Set())
+    for (const dispose of cleanup.reverse()) await dispose()
+  }
 })
 
 it('the ordinary Workbench consumes its original foreign Region through real Core and Main without mounted navigation or same-SID local IO', async () => {
