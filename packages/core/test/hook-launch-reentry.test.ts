@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'smol-toml'
+import { withUnrestrictedLaunchArgs } from '../src/providers/launch-options.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { claudeManagedPlugin } from '../src/providers/claude.js'
 import { codexManagedHookConfigs, codexManagedHooks, withCodexLaunchHooks } from '../src/providers/codex-hook-services.js'
@@ -18,6 +19,36 @@ function launches(providerId: 'claude' | 'codex', args: string[], prompt = '') {
 }
 
 describe('Hook carriers on repeated launch preparation', () => {
+  it('keeps required values opaque when composing launch choices before Hook injection', () => {
+    const claude = registry.get('claude')
+    const args = ['--system-prompt', '--permission-mode=manual', '--append-system-prompt', '--',
+      '--permission-mode', 'bypassPermissions', '--model', 'opus', '--', '--model', 'literal']
+    const expected = [...args.slice(0, 4), '--model', 'sonnet', '--permission-mode', 'plan', ...args.slice(-3)]
+    const combined = claude.resolveLaunchArgv({ model: 'sonnet', 'permission-mode': 'plan' }, args)
+    expect(combined).toEqual(expected)
+    for (const { args: launch } of launches('claude', combined, 'original')) {
+      expect(launch.slice(launch.indexOf('--system-prompt'))).toEqual([
+        ...expected.slice(0, -3), '--plugin-dir', claudeManagedPlugin().directory, ...expected.slice(-3), 'original'
+      ])
+    }
+    expect(claude.resolveLaunchArgv({ model: 'sonnet' }, ['--model', '--dangerously-skip-permissions']))
+      .toEqual(['--model', 'sonnet'])
+    expect(claude.resolveLaunchArgv({ model: 'sonnet' }, ['--model', '--', '--model', 'old', '--', 'literal']))
+      .toEqual(['--model', 'sonnet', '--', 'literal'])
+    expect(withUnrestrictedLaunchArgs('claude', ['--permission-mode', '--settings=literal']))
+      .toEqual(['--permission-mode', 'bypassPermissions'])
+    const named = ['--name', '--model=note', '--permission-mode', 'plan']
+    expect(claude.resolveLaunchArgv({ model: 'sonnet' }, named)).toEqual([...named, '--model', 'sonnet'])
+    expect(withUnrestrictedLaunchArgs('claude', args)).toEqual([
+      ...args.slice(0, 4), '--model', 'opus', '--permission-mode', 'bypassPermissions', ...args.slice(-3)
+    ])
+    expect(registry.get('codex').resolveLaunchArgv({ sandbox: 'read-only' }, ['-s', '--dangerously-bypass-hook-trust']))
+      .toEqual(['--sandbox', 'read-only'])
+    const literal = ['--model', '-sread-only', '-c', '--ask-for-approval=never']
+    expect(registry.get('codex').resolveLaunchArgv({ sandbox: 'read-only', approval: 'on-request' },
+      [...literal, '-sworkspace-write', '-a', 'never'])).toEqual([...literal, '--sandbox', 'read-only', '--ask-for-approval', 'on-request'])
+  })
+
   it('fills just the missing Codex event and bounds repeated complete flags on every action', () => {
     expect(configs.length).toBeGreaterThan(1)
     for (const args of [flags.slice(0, -2), Array.from({ length: 32 }, () => flags).flat()]) {

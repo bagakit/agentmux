@@ -115,16 +115,16 @@ it('reuses one composed native invocation for the resume Start and the managed l
     await h.core.registry.update(original.agentSessionId, original.run, (value: AgentMuxStoredAgentSession) => ({
       ...value, launchOptions, updatedAt: Math.max(value.updatedAt + 1, Date.now())
     }))
-    const args = ['--permission-mode=bypassPermissions', '--dangerously-skip-permissions', '--model', 'retained-model']
+    const args = ['--system-prompt', '--permission-mode=manual', '--permission-mode=bypassPermissions', '--dangerously-skip-permissions', '--model', 'retained-model']
     const prompt = '--literal original resumed input'
     const resumed = await h.client.resumeAgent({ agentSessionId: original.agentSessionId, operationId: 'policy-resume', args, prompt })
     expect(resumed).toMatchObject({ agentSessionId: original.agentSessionId, nativeHandle: original.nativeHandle, launchOptions, run: h.newRun })
-    const effective = ['--model', 'retained-model', '--permission-mode', 'plan']
+    const effective = ['--system-prompt', '--permission-mode=manual', '--model', 'retained-model', '--permission-mode', 'plan']
     expect(managed.mock.calls[0]?.[2]).toMatchObject({ kind: 'resume', invocationArgs: effective })
     const spawned = h.started[0].args as string[]
     const start = spawned.indexOf('--resume')
     expect(start).toBeGreaterThanOrEqual(0)
-    expect(spawned.slice(start, start + 7)).toEqual(['--resume', 'native-original', ...effective, composeAgentResumePrompt(prompt).text])
+    expect(spawned.slice(start, start + effective.length + 3)).toEqual(['--resume', 'native-original', ...effective, composeAgentResumePrompt(prompt).text])
   } finally { await h.close() }
 })
 
