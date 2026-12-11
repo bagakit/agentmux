@@ -111,7 +111,7 @@ it('keeps a pending Main connection through a child render fault and local view 
   await render(true); await render(false); await fill('draft survives both failures')
   let fault = true
   const tab = { ...page, kind: 'browser' as const, browserId: page.id, regionId: 'original-region', workspaceId: 'original-workspace' }
-  Object.defineProperty(tab, 'appLinkPrompt', { get() { if (fault) throw new Error('Actual Browser child render failed'); return null } })
+  Object.defineProperty(tab, 'faviconDataUrl', { get() { if (fault) throw new Error('Actual Browser child render failed'); return page.faviconDataUrl } })
   await act(async () => root.render(<BrowserPane tab={tab} visible released={false} />))
   expect(container.textContent).toContain('Browser view could not display')
   fault = false
