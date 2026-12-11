@@ -47,6 +47,23 @@ async function fixture() {
 }
 
 describe('knowledge search history through the compiled object CLI', () => {
+  it('keeps a Project filter across CLI search, original Markdown matches and retained history', async () => {
+    const f = await fixture()
+    const spaceId = f.topic.categorySpaceIds[0]!
+    expect(spaceId).toBeTruthy()
+    const query = '索引观察'
+    const search = await f.run(['search', '--space', spaceId, '--query', query, '--entry-resources'])
+    expect(search.code, search.stderr).toBe(0)
+    const result = JSON.parse(search.stdout).result
+    expect(result).toMatchObject({ entries: [], entryResources: [], documents: [{ topicId: f.topic.topicId }],
+      observation: { record: { spaceId, query }, history: 'saved' } })
+    await f.owner.call('topic.knowledge.search', { query })
+    await f.owner.call('topic.knowledge.search', { query, spaceId: 'unrelated' })
+    const history = await f.run(['history', '--space', spaceId, '--query', query, '--limit', '1'])
+    expect(history.code, history.stderr).toBe(0)
+    expect(JSON.parse(history.stdout).result).toMatchObject({ records: [result.observation.record], hasMore: false })
+  })
+
   it('reads the exact original saved search and its filters without searching or copying document bodies', async () => {
     const f = await fixture()
     const searched = await f.run(['search', '--topic', f.topic.topicId, '--query', '索引观察'])

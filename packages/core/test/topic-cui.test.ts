@@ -45,6 +45,8 @@ describe('Topic typed public contract', () => {
     expect(agentMuxCommandHelp('topic.knowledge.read')).toContain('--expected-resource FILE|-')
     expect(agentMuxCommandHelp('topic.knowledge.ls')).toContain('--entry-resources')
     expect(agentMuxCommandHelp('topic.knowledge.search')).toContain('--entry-resources')
+    expect(agentMuxCommandHelp('topic.knowledge.search')).toContain('--space ID')
+    expect(agentMuxCommandHelp('topic.knowledge.history')).toContain('--space ID')
   })
   it('requires typed original sources, exact revisions and bounded scopes for knowledge writes and results', () => {
     const input: TopicKnowledgeWrite = { topicId: 'view:topic', entryId: category.categoryId, title: 'Decision', content: 'A reviewed derivation.\nOriginal discussion retained.',
@@ -84,6 +86,21 @@ describe('Topic typed public contract', () => {
     const query = { ...input, query: 'body' }
     const searched = { ...listed, documents: [full], observation: { history: 'saved', unavailable: [], record: { searchId: category.categoryId, query: query.query, topicId: input.topicId, limit: input.limit, startedAt: 1, finishedAt: 2, durationMs: 1, outcome: 'complete', counters: { topicsVisited: 1, candidates: 1, readBytes: 20, chargedBytes: 20, unconfirmedReads: 0, entryMatches: 0, documentMatches: 1 }, stopReason: null, issues: [], omittedIssueCount: 0 } } }
     expect(parseTopicResult('topic.knowledge.search', searched, query)).toEqual(searched)
+    const spaceId = 'project:docs'
+    const scoped = { ...query, spaceId }
+    const legacy = { ...query, categorySpaceId: spaceId }
+    expect(parseTopicParams('topic.knowledge.search', legacy)).toEqual(scoped)
+    for (const params of [{ ...legacy, spaceId }, { ...query, spaceId: '' }, { ...query, spaceId: null }])
+      expect(() => parseTopicParams('topic.knowledge.search', params)).toThrow()
+    const record = { ...searched.observation.record, spaceId }
+    const result = { ...searched, observation: { ...searched.observation, record } }
+    for (const input of [scoped, legacy]) expect(parseTopicResult('topic.knowledge.search', result, input)).toEqual(result)
+    for (const input of [query, { ...scoped, spaceId: 'project:other' }])
+      expect(() => parseTopicResult('topic.knowledge.search', result, input)).toThrow()
+    expect(() => parseTopicResult('topic.knowledge.search', searched, scoped)).toThrow()
+    const history = { records: [record], hasMore: false, retention: { maxRecords: 10, maxBytes: 4096, prunedRecords: 0 }, unavailable: [] }
+    expect(parseTopicResult('topic.knowledge.history', history, { spaceId })).toEqual(history)
+    expect(() => parseTopicResult('topic.knowledge.history', history, { spaceId: 'project:other' })).toThrow()
     for (const document of [{ ...full, topicId: 'view:other' }, { ...full, target: { ...target, maxBytes: undefined } },
       { ...full, target: { ...target, path: '../foreign.md' } }, { ...full, target: { ...target, path: 'outcome//file.md' } },
       { ...full, entryId: category.categoryId }, { ...full, certainty: 'fact' }, { ...full, revision: 'latest' }, { ...full, snippet: null }])

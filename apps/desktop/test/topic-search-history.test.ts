@@ -189,7 +189,7 @@ describe('durable bounded Topic query observations', () => {
       spy.mockRestore()
     }
   })
-  it('keeps final cancelled, missing exact scope and Mote rejection facts while history remains readable without source rescans', async () => {
+  it('keeps final cancelled, missing exact scope and unregistered Mote identity failures while history remains readable without source rescans', async () => {
     const f = await fixture(), cancelled = new AbortController(); cancelled.abort()
     await expect(f.owner.call('topic.knowledge.search', { topicId: f.topic.topicId, query: '取消查询' }, { signal: cancelled.signal })).rejects.toMatchObject({ name: 'AbortError' })
     const active = new AbortController(), originalRead = f.publicFiles.read.bind(f.publicFiles)
@@ -197,8 +197,11 @@ describe('durable bounded Topic query observations', () => {
     await expect(f.owner.call('topic.knowledge.search', { topicId: f.topic.topicId, query: '读取后取消' }, { signal: active.signal })).rejects.toMatchObject({ name: 'AbortError' })
     expect(readSpy).toHaveBeenCalledTimes(1); readSpy.mockRestore()
     await expect(f.owner.call('topic.knowledge.search', { topicId: 'view:missing', query: '不存在' })).rejects.toMatchObject({ code: 'TOPIC_NOT_FOUND' })
+    // The directory alone cannot establish a Core Mote or Topic identity.
     const mote = await f.scratch.ensureMote(f.workspace, 'view:private-mote')
-    await expect(f.owner.call('topic.knowledge.search', { topicId: mote.id, query: '私有请求' })).rejects.toMatchObject({ code: 'TOPIC_TARGET_IS_MOTE' })
+    const noRead = vi.spyOn(f.publicFiles, 'read')
+    await expect(f.owner.call('topic.knowledge.search', { topicId: mote.id, query: '私有请求' })).rejects.toMatchObject({ code: 'TOPIC_IDENTITY_UNCONFIRMED' })
+    expect(noRead).not.toHaveBeenCalled()
     vi.spyOn(f.scratch, 'read').mockRejectedValue(new Error('Do not rescan sources to read history'))
     const history = await f.owner.call('topic.knowledge.history', {})
     expect(history.records).toHaveLength(4)
@@ -206,7 +209,7 @@ describe('durable bounded Topic query observations', () => {
     expect(history.records.find(row => row.query === '读取后取消')).toMatchObject({ outcome: 'cancelled', stopReason: 'cancelled', counters: { topicsVisited: 1, candidates: 3, unconfirmedReads: 0 } })
     expect(history.records.find(row => row.query === '读取后取消')!.counters.readBytes).toBeGreaterThan(0)
     expect(history.records.find(row => row.query === '不存在')).toMatchObject({ topicId: 'view:missing', outcome: 'error', issues: [{ code: 'TOPIC_NOT_FOUND', source: 'view:missing' }] })
-    expect(history.records.find(row => row.query === '私有请求')).toMatchObject({ topicId: mote.id, outcome: 'error', issues: [{ code: 'TOPIC_TARGET_IS_MOTE', source: mote.id }] })
+    expect(history.records.find(row => row.query === '私有请求')).toMatchObject({ topicId: mote.id, outcome: 'error', issues: [{ code: 'TOPIC_IDENTITY_UNCONFIRMED', source: mote.id }] })
   })
   it('preserves the original cancellation reason when a microtask cancels after real scan completion', async () => {
     const f = await fixture(), controller = new AbortController(), reason = new DOMException('Cancelled after scan', 'AbortError')

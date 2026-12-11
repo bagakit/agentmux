@@ -93,7 +93,16 @@ describe('Topic knowledge content owner uses original files and Core membership'
       const { entry } = await f.client.call('topic.knowledge.write', { topicId, entryId, title: 'Research', content: 'Evidence',
         form: 'derived', certainty: 'proposal', scope: 'Ranking', sources: [{ kind: 'topic', topicId }], expectedRevision: null })
       const search = (categorySpaceId: string) => f.client.call('topic.knowledge.search', { query: 'Evidence', categorySpaceId })
-      expect((await search('local')).entries).toEqual([entry])
+      const legacy = await search('local')
+      expect(legacy.entries).toEqual([entry])
+      expect(legacy.observation.record.spaceId).toBe('local')
+      const direct = await f.client.call('topic.knowledge.search', { query: 'Evidence', spaceId: 'local', includeEntryResources: true })
+      expect(direct.entries).toEqual([entry])
+      expect(direct.entryResources).toEqual([{ topicId, resource: expect.objectContaining({ zoneId, zonePath: directoryPath }) }])
+      expect(direct.observation.record).toMatchObject({ spaceId: 'local', counters: { topicsVisited: 1 } })
+      const outside = await f.client.call('topic.knowledge.search', { query: 'Evidence', spaceId: 'other' })
+      expect(outside).toMatchObject({ entries: [], documents: [], unavailable: [],
+        observation: { record: { spaceId: 'other', counters: { topicsVisited: 0, candidates: 0, readBytes: 0 } } } })
       const { category } = await f.client.call('topic.category.create', { categoryId: CATEGORY, title: 'Reading' })
       for (const spaceId of ['other', category.spaceId]) await f.state.bind({ kind: 'zone-space', spaceId, zoneId }, false)
       const current = (await f.state.read())!, graph = current.graph
