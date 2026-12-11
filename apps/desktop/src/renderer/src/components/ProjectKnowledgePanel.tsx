@@ -8,6 +8,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { PROJECT_SECTION_MAX_BYTES, projectMarkdownSections, sameTopicKnowledgeResource, type ProjectKnowledgeListing, type ProjectKnowledgeSource, type TopicKnowledgeResource } from '@agentmux/core/control'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { api } from '../lib/api'
+import { spaceZoneMembership } from '../../../shared/space-addresses'
 import { useAppStore } from '../store'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { workspaceZoneContext } from '../lib/workspace-zone-context'
@@ -201,7 +202,14 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
     }
   }
   const add = candidate ?? { resource, path:'.', kind:'directory' as const }
-  const included = listing?.sources.some(s => sameDirectory(s.resource,add.resource) && s.path === add.path && s.kind === add.kind)
+  const matches = listing?.sources.filter(s => sameDirectory(s.resource, add.resource) && s.path === add.path && s.kind === add.kind) ?? []
+  const staleZone = matches.length === 1 ? matches[0]!.resource.zoneId : undefined
+  // Re-selecting identical files can repair one transferred source. Unknown
+  // membership cannot authorize replacing an existing source.
+  const canRebind = useAppStore(state => staleZone !== undefined && staleZone !== add.resource.zoneId &&
+    spaceZoneMembership(state.spaceZoneBindings[staleZone], spaceId) === false &&
+    spaceZoneMembership(state.spaceZoneBindings[add.resource.zoneId], spaceId) === true)
+  const included = matches.length > 0 && !canRebind
   return <section className="topic-knowledge-panel project-knowledge" aria-label="Project knowledge">
     <header className="topic-knowledge-panel__header">
       <span className="topic-knowledge-scope"><Book size={14}/><strong>Project knowledge</strong></span>
