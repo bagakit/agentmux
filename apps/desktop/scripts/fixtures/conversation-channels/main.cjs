@@ -13,7 +13,7 @@ app.whenReady().then(async () => {
   try {
     win = new BrowserWindow({ width: 1380, height: 940, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
     await win.loadFile(html)
-    const { read, until, settle, click } = nativeRendererInput(win, result.interactions, '')
+    const { read, until, settle, click, type } = nativeRendererInput(win, result.interactions, '')
     await until('window.conversationChannelsProof?.ready && document.querySelector("[data-settings-overview]")')
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     async function capture(name) {
@@ -280,6 +280,17 @@ app.whenReady().then(async () => {
           await click('.context-lookup summary')
           await read('document.querySelector(".context-lookup").scrollIntoView({block:"center"})')
           await capture('context-lookup-' + suffix)
+          await type('.context-lookup .context-policy label:nth-child(1) input', 'preview-subscription')
+          for (const [state, title] of [['unknown', 'Delivery unknown'], ['revoked', 'Permission revoked']]) {
+            const operationId = state + '-op'
+            await type('.context-lookup .context-policy label:nth-child(2) input', operationId)
+            await click(button(page, 'Look up receipt'))
+            const receipt = 'document.querySelector(".context-lookup .context-receipt")'
+            await until(receipt + '?.querySelector("h3")?.textContent.includes("' + title + '")')
+            assert.ok(await read(receipt + '.textContent.includes("' + operationId + '")'))
+            await read(receipt + '.scrollIntoView({block:"center"})')
+            await capture('context-lookup-' + state + '-' + suffix)
+          }
           await click('.context-lookup summary')
           await click(button(page, 'Revoke…'))
           await read('document.querySelector("[data-subscription]").scrollIntoView({block:"center"})')
@@ -328,7 +339,9 @@ app.whenReady().then(async () => {
     assert.equal(JSON.stringify(facts).includes('illustration-only'), false)
     assert.equal(facts.calls.filter(call => call.method === 'context.source').length, 2)
     assert.deepEqual([...new Set(facts.calls.map(call => call.method).filter(name => name.startsWith('context.')))].sort(),
-      ['context.account', 'context.accounts', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.item', 'context.ls', 'context.read', 'context.sharing', 'context.source', 'context.sources'])
+      ['context.account', 'context.accounts', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.inspect', 'context.item', 'context.ls', 'context.read', 'context.sharing', 'context.source', 'context.sources'])
+    assert.deepEqual(facts.calls.filter(call => call.method === 'context.inspect').map(call => call.input),
+      ['unknown-op', 'revoked-op', 'unknown-op', 'revoked-op'].map(operationId => ({ subscriptionId: 'preview-subscription', operationId })))
     assert.deepEqual(facts.calls.filter(call => call.method === 'automation.hook').map(call => call.input.delegated),
       [undefined, false, true, false, true])
     assert.equal(facts.calls.filter(call => call.method === 'device.link').length, 1)

@@ -31,9 +31,9 @@ const config = { ...await api.config.get(), workspaces: [workspace] }
 useAppStore.setState({ config, sessions: [], refreshScratchTopics: async () => {},
   scratchTopicSnapshots: { [workspace.id]: { scope: scratchTopicsScope(workspace), revision: 1, topics: [], reading: false, error: null } } })
 api.connections.hostingTarget = async () => ({ hostId: 'local', runtimeId: 'preview-runtime' })
-const cli = { adapterId: 'feishu-cli', accountId: 'feishu:work:cli_demo:ou_45e89c24be510a233482bf380c020c79' }
-const account = { adapterId: 'feishu', accountId: 'ou_45e89c24be510a233482bf380c020c79' }
-const conversation = { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' }
+const cli = { adapterId: 'feishu-cli', accountId: 'feishu:work:cli_demo:ou_11111111111111111111111111111111' }
+const account = { adapterId: 'feishu', accountId: 'ou_11111111111111111111111111111111' }
+const conversation = { ...account, channelId: 'oc_22222222222222222222222222222222' }
 const slack = { adapterId: 'slack', accountId: 'T2G6K170S:U8R752A01', channelId: 'C0821RTL6W' }
 const note = { id: 'memo-516', senderId: 'U95384', kind: 'text' as const, text: 'Please keep the release notes in the project folder. I’ll review the screenshots this afternoon.', at: Date.now() - 5400000 }
 const range = { from: note.at - 86400000, to: note.at + 3600000 }
@@ -140,6 +140,10 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   if (method === 'context.disclose' && 'origin' in input && input.origin?.subscriptionId === archive.subscriptionId &&
     input.origin.sequence === 8 && input.subscriptionId === 'preview-subscription' && input.source.channelId === conversation.channelId)
     return { ...(input as UserContextParamsMap['context.disclose']), status: 'disclosed', messageId: null } as UserContextResultMap[M]
+  if (method === 'context.inspect' && 'operationId' in input) {
+    const status = input.operationId === 'unknown-op' ? 'unknown' as const : 'revoked' as const
+    return { ...input, source: conversation, text: 'Controlled receipt lookup for the original operation.', status, messageId: null } as UserContextResultMap[M]
+  }
   throw new Error('This preview never grants access or sends messages.')
 }
 let enabled = false, delegated = true
