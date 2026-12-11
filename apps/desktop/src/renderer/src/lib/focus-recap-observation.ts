@@ -2,6 +2,8 @@ import { conversationSourceKey, CONVERSATION_NATIVE_OBSERVATION_RESUMED } from '
 import { focusRecordFacts, type FocusRecordFacts } from './focus-context'
 import { readSourceConversationRecap, type SourceConversationPort } from './focus-source-conversation'
 
+const MAX_RECONNECT_DELAY_MS = 30_000
+
 export type SourceRecap = {
   reading?: FocusRecordFacts
   readingIssue?: string | undefined
@@ -50,7 +52,13 @@ export function createFocusRecapObservation({ agentSessionId, port, lifetime, re
         if (visible()) publish({ readingIssue: String(cause instanceof Error ? cause.message : cause) })
       }).finally(() => { pending = false; if (dirty) read() })
     }
+    // A successful handshake can close immediately. Recover the first loss
+    // without delay, then back off until the same reader has stayed open.
+    let delay = 0, timer: ReturnType<typeof setTimeout> | undefined
+    const cancelRetry = () => { clearTimeout(timer); timer = undefined }
+    signal.addEventListener('abort', cancelRetry, { once: true })
     function observe() {
+      cancelRetry()
       if (!visible() || !checkOwner()) return
       // A recovery during the handshake matters only if that opening fails.
       resumed = false
@@ -74,9 +82,19 @@ export function createFocusRecapObservation({ agentSessionId, port, lifetime, re
         }
       }, { signal }).then(handle => {
         if (!visible()) return
-        if (handle.closed.aborted) observe()
+        const opened = performance.now()
+        const disconnected = () => {
+          if (!visible()) return
+          const wait = performance.now() - opened >= MAX_RECONNECT_DELAY_MS ? 0 : delay
+          delay = Math.min(MAX_RECONNECT_DELAY_MS, wait ? wait * 2 : 1000)
+          if (!wait) { observe(); return }
+          if (!failure) publish({ watchIssue: 'Conversation updates disconnected. Keeping the last recap and retrying automatically.' })
+          retry = observe
+          timer = setTimeout(observe, wait)
+        }
+        if (handle.closed.aborted) disconnected()
         else {
-          handle.closed.addEventListener('abort', observe, { once: true })
+          handle.closed.addEventListener('abort', disconnected, { once: true })
           if (!failure) publish({ watchIssue: undefined })
           read()
         }
