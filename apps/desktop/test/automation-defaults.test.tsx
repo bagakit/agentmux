@@ -111,3 +111,15 @@ it('opens each original Automation search field in its own visible editor withou
   }
   expect(save).not.toHaveBeenCalled()
 })
+
+it('distinguishes a saved one-minute interval from a pending draft', async () => {
+  useAppStore.setState({ config: { ...composerConfig, automation: { progressIntervalMs: 60_000 } }, loading: false })
+  await dom.render(<SettingsPanel initialSection="automation-progress" onClose={() => {}} />)
+  const pane = dom.container.querySelector('[data-settings-pane="automation-progress"]')!
+  expect(pane.querySelector('.settings-group > header small')?.textContent).toBe('Saved: 1 minute')
+  expect(pane.querySelector('.continuity-number span')?.textContent).toBe('minute')
+  await edit('Default progress interval', '3')
+  expect(pane.querySelector('[aria-label="New progress task preview"]')?.textContent).toContain('3 minutes')
+  expect(pane.querySelector('.settings-group > header small')?.textContent).toBe('Saved: 1 minute')
+  expect(pane.querySelector('.continuity-number span')?.textContent).toBe('minutes')
+})

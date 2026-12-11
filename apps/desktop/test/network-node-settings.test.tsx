@@ -253,6 +253,7 @@ it('the actual chart wrapper replaces only its inline samples on the same engine
 it('actual Settings catalog and visited Node pane retain the authored publication draft across original navigation',async()=>{
  vi.spyOn(nodeCall,'call').mockImplementation(async method => (method === 'node.inspect' ? { node: identity, policyRevision: settings.policyRevision, resourcesShared: false, roots: [], landing: null } : structuredClone(settings)) as never)
  expect(settingsCatalog.visibleSections('Node alias').map(item=>item.id)).toContain('network-node')
+ expect(settingsCatalog.searchResults('Node alias').find(item=>item.module.id==='network-node')?.targets.map(target=>target.id)).toContain('publishing')
  const before=useAppStore.getState().agentComposerDrafts
  await dom.render(<SettingsPanel initialSection="network-node" onClose={vi.fn()}/>);await readyNode()
  const alias = dom.container.querySelector<HTMLInputElement>('[name="alias"]')!
@@ -307,11 +308,9 @@ it('real persisted Core owner → Unix public client → Main bridge → Rendere
   expect(privateRead.status).toBe('available');expect(publicRead.status).toBe('withheld')
   vi.spyOn(api.mesh,'call').mockRejectedValue(new Error('The optional network view is unavailable.'))
   await dom.render(<MeshPathsPane active hosts={[local]} onGateway={vi.fn()} onDevice={vi.fn()}/>)
-  const marker=()=>dom.container.querySelector('[data-geographic-point="saved:client"] circle')
-  await vi.waitFor(()=>expect(marker()).not.toBeNull())
-  const atlas=dom.container.querySelector('.mesh-geography__marks')!
-  expect(Number(marker()!.getAttribute('cx'))).toBe(Number(atlas.getAttribute('width'))/2)
-  expect(Number(marker()!.getAttribute('cy'))).toBe(Number(atlas.getAttribute('height'))/2)
+  const marker = () => dom.container.querySelector('[data-geographic-point="saved:client"]')
+  await vi.waitFor(() => expect(marker()?.getAttribute('data-world-x')).toBe('500'))
+  expect(marker()?.getAttribute('data-world-y')).toBe('250')
 
  }finally{await dom.render(<div/>);ipc.dispose();await rpc.dispose();await server.stop();await rm(directory,{recursive:true,force:true})}
 },20000)
@@ -351,6 +350,9 @@ it('borrows only a connected device workface and cancels its own map read on dis
   const result = { node: identity, location: { source: 'node', label: 'Field office', latitude: -10, longitude: 20 } }
   const rpc = vi.fn(async (_method: string, _input: object, _context: { signal: AbortSignal }) => result)
   bindDesktopNodeLocation({ forwardRpc: rpc } as never)
+  expect(await reader.readOriginalNodeLocation('missing-relay')).toBeNull()
+  expect(rpc).not.toHaveBeenCalled()
+  bindDesktopNodeLocation({ forwardRpc: rpc } as never, { endpoint: 'gateway.example', useTls: true })
   try {
     expect(await reader.readOriginalNodeLocation('one')).toEqual(result)
     expect(rpc).toHaveBeenCalledExactlyOnceWith('node.location', { hostId: 'local' }, expect.objectContaining({ signal: expect.anything() }))

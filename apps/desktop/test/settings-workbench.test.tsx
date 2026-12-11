@@ -120,10 +120,16 @@ it('keeps one Copy Paths introduction and the actual path examples and scope', a
   expect(copiedPaths.querySelector('.settings-lead')).toBeNull()
   const toggle = copiedPaths.querySelector<HTMLInputElement>('input[type="checkbox"]')!
   expect(toggle.isConnected).toBe(true)
-  expect(pane.querySelector('[aria-label="Project path draft preview"] code')!.textContent).toBe('~ / project')
+  const preview = pane.querySelector('[aria-label="Project path draft preview"]')!
+  expect(preview.querySelector('code')!.textContent).toBe('~/project')
+  expect(preview.querySelector('figcaption')!.textContent).toBe('Path preview')
+  await act(async () => toggle.click())
+  expect(preview.querySelector('figcaption')!.textContent).toBe('Unsaved preview')
+  expect(preview.querySelector('code')!.textContent).toBe(_hygiene_fixturePath('Users/example/project'))
+  expect(copiedPaths.querySelector('header small')!.textContent).toBe('Saved: Abbreviated')
   expect(pane.textContent).toContain('your complete home folder')
   expect(pane.textContent).toContain('Remote paths and paths belonging to another user stay complete')
-  expect(pane.textContent).toContain('Shown in paths, tooltips and Copy Path')
+  expect(pane.textContent).toContain('Applies to tooltips and Copy Path')
 })
 
 async function openLocalProjects(onClose = () => {}) {

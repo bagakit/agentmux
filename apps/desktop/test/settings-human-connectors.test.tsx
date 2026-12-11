@@ -137,6 +137,24 @@ it('groups identical directory failures without hiding adapter identity or healt
   expect(verify).not.toHaveBeenCalled()
 })
 
+it('pairs identical account and capability errors with independent retries', async () => {
+  const { call, verify } = setup()
+  const unavailable = new Error('Service unavailable')
+  call.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable)
+  await dom.render(<SettingsPanel initialSection="human-slack" onClose={() => {}} />)
+  const notices = () => [...dom.container.querySelectorAll('[data-human-connector] [role=alert]')]
+  expect(notices().map(node => node.querySelector('button')?.textContent)).toEqual(['Refresh accounts', 'Retry capabilities'])
+  expect(notices().every(node => node.textContent?.includes('Service unavailable'))).toBe(true)
+  await click('Retry capabilities')
+  expect(call.mock.calls.slice(2)).toEqual([['context.connectors', {}]])
+  expect(notices()).toHaveLength(1)
+  expect(notices()[0]?.textContent).toContain('Refresh accounts')
+  await click('Refresh accounts')
+  expect(call.mock.calls.slice(3)).toEqual([['context.accounts', { adapterId: 'slack' }]])
+  expect(notices()).toHaveLength(0)
+  expect(verify).not.toHaveBeenCalled()
+})
+
 it('keeps verification available after discovery fails and retries only the local capability lookup', async () => {
   const { verify, connectors } = setup()
   connectors.mockRejectedValueOnce(new Error('Local discovery unavailable'))
@@ -144,7 +162,7 @@ it('keeps verification available after discovery fails and retries only the loca
   await dom.render(<SettingsPanel initialSection="human-slack" onClose={() => {}} />)
   expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Local discovery unavailable')
   await click('Check token file')
-  await click('Retry')
+  await click('Retry capabilities')
   expect(dom.container.textContent).toContain(slack.accountId)
   expect(dom.container.textContent).toContain('No capabilities reported')
   expect(dom.container.textContent).not.toContain('Send with approval')

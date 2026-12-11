@@ -687,6 +687,7 @@ it('keeps sharing observable without a local Home, filters exactly and retries u
   context.mockClear().mockRejectedValueOnce(new Error('Private account failure'))
   await render(<Sharing {...props} />)
   expect(dom.container.textContent).toContain('Sharing status unknown')
+  expect(dom.container.querySelector('[role=alert] button')?.textContent).toBe('Refresh')
   expect(dom.container.textContent).not.toContain('This snapshot shows')
   expect(dom.container.querySelector('[aria-label="Sharing rules"]')?.textContent).toContain('Retention')
   expect(dom.container.textContent).not.toContain('Private account')

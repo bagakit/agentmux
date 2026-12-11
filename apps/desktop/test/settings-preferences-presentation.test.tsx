@@ -58,6 +58,11 @@ it('keeps A2A exceptions and global sound visible when status banners are disabl
   const save = vi.spyOn(api.config, 'save').mockResolvedValue(composerConfig)
   useAppStore.setState({ config: { ...composerConfig, notifications: { mode: 'standard', sound: true }, a2a: { notifications: 'notify' } } })
   await dom.render(<SettingsPanel initialSection="notifications" onClose={vi.fn()} />)
+  const banner = dom.container.querySelector('.notification-preview__chrome')!
+  expect(banner.textContent).toContain('~12s · Sound on')
+  await dom.click('.notification-dwell__ticks li:last-child button')
+  expect(banner.textContent).toContain('Until I dismiss it · Sound on')
+  expect(dom.container.querySelector('.notification-dwell__description')!.textContent).toContain('where the platform allows')
   await dom.click('.notification-dwell__ticks li:first-child button')
   const sample = dom.container.querySelector('.notification-preview__sample')!
   expect(sample.textContent).toContain('A2A: Standard')

@@ -959,11 +959,14 @@ it('keeps Mesh scope, direct neighbors and reachable endpoints separate', async 
     peers: [{ peerId: gateway, state: 'connected', connectionId: 'fixture-connection', rttMs: 20 }],
     routes: [{ originPeerId: gateway, serverId: 'observed-endpoint', publisherGeneration: 'generation', hops: 1, path: [self, gateway], rttMs: 20, advertisedIngress: [] }],
   } }
-  vi.mocked(api.mesh.call).mockImplementation(async method => (method === 'mesh.inspect' ? snapshot : saved) as never)
+  vi.mocked(api.mesh.call).mockImplementation(async method => (method === 'mesh.networks'
+    ? { owner: saved.owner, networks: [] } : method === 'mesh.inspect' ? snapshot : saved) as never)
   await dom.render(pane()); await meshReady()
   const topology = () => dom.container.querySelector('.mesh-explorer__heading')?.textContent
   const facts = () => [...dom.container.querySelectorAll('.cluster-network-facts > div')].find(item => item.querySelector('dt')?.textContent === 'Direct neighbors')?.querySelector('dd')?.textContent
   await vi.waitFor(() => expect(dom.container.textContent).toContain('Manual peer network.'))
+  expect(dom.container.querySelector('.mesh-paths-issue')).toBeNull()
+  expect(dom.container.querySelector('.cluster-network-facts')?.textContent).toContain('Last check')
   expect(facts()).toBe('1')
   expect(topology()).toContain('2 known peers · 0 confirmed links · 1 reachable endpoint')
 
@@ -990,6 +993,8 @@ it('Mesh overview keeps the default network reachable during a pending directory
   expect(paths).not.toBeNull()
   await act(async () => rejectDirectory(Error('Directory unavailable')))
   expect(dom.container.textContent).toContain('Directory unavailable')
+  expect(paths?.querySelector('.mesh-paths-issue')?.textContent).toContain('Showing the last confirmed network.')
+  expect(paths?.querySelector('.cluster-network-facts')?.textContent).toContain('Last confirmed')
   expect(dom.container.querySelector('.mesh-paths-pane')).toBe(paths)
   await dom.click('.mesh-paths-pane [data-settings-observation-refresh]')
   expect(vi.mocked(api.mesh.call).mock.calls.filter(([method]) => method === 'mesh.inspect')).toHaveLength(2)

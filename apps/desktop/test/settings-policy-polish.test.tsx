@@ -125,15 +125,20 @@ it('shortcut contexts and chord queries compose from every original registry bin
   const groups = buildCheatSheet(isMacPlatform())
   const rows = () => [...page().querySelectorAll<HTMLElement>('[data-binding-id]')].map(row => row.dataset.bindingId)
   await clickText('Workbench')
-  expect(rows()).toEqual(groups.find(group => group.id === 'workbench')!.rows.map(row => row.id))
+  const originalOrder = rows()
+  for (const id of ['workbench.previous-tab', 'workbench.next-tab']) {
+    const row = page().querySelector(`[data-binding-id="${id}"]`)!.closest('li')!
+    expect(row.querySelector(`[data-binding-id="${id}.arrow"]`)).not.toBeNull()
+  }
+  expect(rows().sort()).toEqual(groups.find(group => group.id === 'workbench')!.rows.map(row => row.id).sort())
   await fill(field('Find a command or shortcut'), 'tab')
   expect(rows().length).toBeGreaterThan(0)
   expect(rows().every(id => groups.find(group => group.id === 'workbench')!.rows.some(row => row.id === id))).toBe(true)
   await dom.click('[aria-label="Clear shortcut search"]')
   expect(document.activeElement).toBe(field('Find a command or shortcut'))
-  expect(rows()).toEqual(groups.find(group => group.id === 'workbench')!.rows.map(row => row.id))
+  expect(rows()).toEqual(originalOrder)
   await clickText('All contexts')
-  expect(rows()).toEqual(groups.flatMap(group => group.rows.map(row => row.id)))
+  expect(rows().sort()).toEqual(groups.flatMap(group => group.rows.map(row => row.id)).sort())
   expect(save).not.toHaveBeenCalled()
 })
 
