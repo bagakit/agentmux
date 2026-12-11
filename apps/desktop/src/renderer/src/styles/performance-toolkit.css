@@ -324,6 +324,24 @@
 .performance-run-card > .toolkit-agent-card { width:100%; min-width:0; }
 .performance-run-open { padding:0; border:0; background:none; color:var(--text-2); font:inherit; font-size:var(--fs-meta); cursor:pointer; }
 .performance-run-open:hover { color:var(--text); }
+div.performance-run-summary { display:flex; cursor:default; }
+.performance-tool-review { border-bottom:1px solid var(--line-soft); }
+.performance-tool-review > summary { padding-block:var(--sp-3); }
+.performance-tool-review > summary > strong { flex:none; }
+.performance-tool-review > summary > span { font-size:inherit; text-align:right; text-wrap:balance; }
+.performance-tool-review > summary > svg { margin-left:0; }
+.performance-tool-review > summary:focus-visible { outline:1px solid var(--focus-line); }
+.performance-tool-review[data-current=true] > summary strong,.performance-run-tools[data-current=true] .performance-tool-signal { color:var(--amber-text); }
+.performance-tool-review .performance-note { margin:var(--sp-2) 0; }
+.performance-tool-item { padding:var(--sp-3) 0; font-size:var(--fs-meta); line-height:1.5; color:var(--text-2); overflow-wrap:anywhere; text-wrap:pretty; font-variant-numeric:tabular-nums; }
+.performance-tool-item + .performance-tool-item { border-top:1px solid var(--line-soft); }
+.performance-tool-item strong { font-weight:550; color:var(--text); }
+.performance-tool-item .performance-contributor__row { padding:0 0 var(--sp-1); color:var(--text); font-size:var(--fs-body); }
+@container (max-width:410px) {
+  .performance-tool-review > summary { display:grid; grid-template-columns:minmax(0,1fr) auto; row-gap:var(--sp-1); }
+  .performance-tool-review > summary > span { grid-row:2; margin-left:0; text-align:left; }
+  .performance-tool-review > summary > svg { grid-area:1 / 2 / 3; }
+}
 
 .performance-reclaim h4 { margin:0; color:var(--text); font-size:var(--fs-body); font-weight:550; }
 .performance-reclaim p { font-size:var(--fs-meta); line-height:1.5; color:var(--text-3); margin:var(--sp-2) 0 var(--sp-3); }

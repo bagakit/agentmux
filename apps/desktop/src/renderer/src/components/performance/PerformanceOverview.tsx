@@ -85,7 +85,7 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
           onDiagnose={() => setSection('diagnostics')} onArtifacts={() => setSection('artifacts')} />
       </section>
       <section role="tabpanel" id={navigationId + '-panel-resources'} aria-labelledby={navigationId + '-resources'} hidden={section !== 'resources'} data-performance-section="resources">
-        <PerformanceResourceDetails snapshot={snapshot} paused={paused} active={section === 'resources'} onNavigate={close} />
+        <PerformanceResourceDetails snapshot={snapshot} paused={paused} waiting={pending || Boolean(error)} active={section === 'resources'} onNavigate={close} />
       </section>
       <section role="tabpanel" id={navigationId + '-panel-reclaim'} aria-labelledby={navigationId + '-reclaim'} hidden={section !== 'reclaim'} data-performance-section="reclaim">
         <PerformanceReclaim snapshot={snapshot} active={section === 'reclaim'} onInspectResources={() => setSection('resources')} />

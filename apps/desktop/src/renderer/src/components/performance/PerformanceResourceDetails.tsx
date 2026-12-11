@@ -1,6 +1,7 @@
 import { PerformanceSourceNote } from './PerformanceSourceNote'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { RunTools, ToolReview } from './PerformanceRunTools'
 import type { RunUsage, ToolkitAgentCard as AgentCard, ToolkitAgentCardField } from '@agentmux/core/control'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
 import { PerformanceAttribution, cpuCoreLabel } from './PerformanceAttribution'
@@ -19,9 +20,17 @@ const runKey = (run: Pick<RunUsage, 'hostId' | 'runId'>) => JSON.stringify([run.
 
 
 function Facts({ children }: { children: React.ReactNode }) { return <dl className="performance-facts">{children}</dl> }
-function RunRow({ run, facts, onToggle, onNavigate, navigationError, basis }: { run: RunUsage; facts: ToolkitAgentCardFacts | undefined; onToggle(key: string, open: boolean): void; onNavigate(run: RunUsage, facts: ToolkitAgentCardFacts): void; navigationError?: string | undefined; basis: string | undefined }) {
+function RunRow({ run, facts, onToggle, onNavigate, navigationError, basis, active, current }: {
+  run: RunUsage; facts: ToolkitAgentCardFacts | undefined; active: boolean; current: boolean
+  onToggle(key: string, open: boolean): void; onNavigate(run: RunUsage, facts: ToolkitAgentCardFacts): void
+  navigationError?: string | undefined; basis: string | undefined
+}) {
+  const [open, setOpen] = useState(false)
   const card: AgentCard = { reference: { kind: 'run', hostId: run.hostId, runId: run.runId }, metrics: [] }
-  return <details className="performance-contributor" data-run-id={run.runId} data-run-host={run.hostId} onToggle={event => onToggle(runKey(run), event.currentTarget.open)}>
+  return <details className="performance-contributor" data-run-id={run.runId} data-run-host={run.hostId} onToggle={event => {
+    setOpen(event.currentTarget.open)
+    onToggle(runKey(run), event.currentTarget.open)
+  }}>
     <summary className="performance-contributor__row"><span className="performance-run-identity"><ThemeNavigationDownIcon size={11} className="performance-run-chevron" aria-hidden="true" />
       <span className="performance-run-card"><ToolkitAgentCard card={card} fields={RUN_FIELDS} resolvedFacts={facts} />
         {facts?.state === 'resolved' && facts.clientSessionId ? <button type="button" className="performance-run-open" aria-label={`Open Agent ${facts.name ?? ''}`} data-performance-open-run onClick={event => { event.preventDefault(); event.stopPropagation(); onNavigate(run, facts) }}>Open Agent ↗</button> : null}
@@ -29,12 +38,13 @@ function RunRow({ run, facts, onToggle, onNavigate, navigationError, basis }: { 
       </span></span><span>{cpu(run.cpuPercent)}<small className="performance-core-equivalent">{cpuCoreLabel(run.cpuPercent, basis)}</small></span><span>{memory(run.rssKib)}</span></summary>
     <Facts><dt>Run</dt><dd>{run.runId}</dd><dt>Host</dt><dd>{run.hostId}</dd><dt>Processes</dt><dd>{run.processCount ?? '—'}</dd>
       <dt>Root · PID {run.rootPid}</dt><dd>{memory(run.rootRssKib)}</dd><dt>Descendants · {run.descendantProcessCount ?? '—'} processes</dt><dd>{memory(run.descendantsRssKib)}</dd></Facts>
+    {active && open ? <RunTools tools={run.tools} current={current} /> : null}
   </details>
 }
 
 /** Keep the resource reader mounted, but do not process new hidden observations. */
-export const PerformanceResourceDetails = memo(function PerformanceResourceDetails({ snapshot, paused, active, onNavigate }: {
-  snapshot: ToolkitMetricsSnapshot | null; paused: boolean; active: boolean; onNavigate?(): void
+export const PerformanceResourceDetails = memo(function PerformanceResourceDetails({ snapshot, paused, waiting, active, onNavigate }: {
+  snapshot: ToolkitMetricsSnapshot | null; paused: boolean; waiting: boolean; active: boolean; onNavigate?(): void
 }) {
   const displayPath = usePathDisplay()
   const [navigationError, setNavigationError] = useState<{ key: string; message: string } | null>(null)
@@ -78,6 +88,7 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
     setNavigationError(null); onNavigate?.()
   }
   const totals = observation?.runTotals
+  const current = !paused && !waiting && snapshot?.state === 'observing' && observation?.process.state === 'available'
   const source = scope === 'app' ? observation?.app : scope === 'runs' ? observation?.process : observation?.runtime
   const trend = usePerformanceAppTrend(snapshot, paused, observationKey)
   const selectScope = (next: typeof scope) => { setScope(next); setAll(false) }
@@ -141,19 +152,21 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
             <small>{totals ? `${totals.coverage.observedRoots} / ${totals.coverage.trackedRuns} roots observed` : 'Coverage unavailable'}</small></div>
             <div className="performance-metrics" data-run-total-values><Metric label="Total CPU" value={cpu(totals?.cpuPercent)} hint={`${cpuCoreLabel(totals?.cpuPercent, observation?.units.cpuBasis)} · 10s peak of batch sums`} color="var(--green)" />
               <Metric label="Total resident memory" value={memory(totals?.rssKib)} hint="Latest · unique sampled PIDs" color="var(--blue)" /></div>
+            <PerformanceSourceNote source={source} />
+            {observation?.process.data ? <ToolReview active={active} runs={runs} detached={totals?.detachedTools} current={current} /> : null}
             <p className="performance-note">Observed local Run processes · RSS includes shared pages. Each CPU batch is summed before its 10s peak; row peaks can occur at different times.</p>
             {totals && totals.coverage.missingRoots > 0 ? <p className="performance-state" data-tone="warning">{totals.coverage.missingRoots} tracked roots missing · complete totals unavailable</p> : null}
             {activeRun ? <><div className="performance-run-summary"><span title={activeRun.runId}>Selected Run · {activeRun.runId}</span></div>
               <div className="performance-metrics performance-metrics--run"><Metric label="Selected CPU" value={cpu(activeRun.cpuPercent)} hint={`${cpuCoreLabel(activeRun.cpuPercent, observation?.units.cpuBasis)} · 10s reading peak`} points={selectedTrend.map(point => ({ id: JSON.stringify(point), at: point.at, value: point.cpu }))} sourceKey={runSourceKey} color="var(--green)" />
               <Metric label="Selected resident memory" value={memory(activeRun.rssKib)} hint="Latest · root + descendants" points={selectedTrend.map(point => ({ id: JSON.stringify(point), at: point.at, value: point.rss }))} sourceKey={runSourceKey} unit="KiB" color="var(--blue)" /></div></> : null}</>}
-        <PerformanceSourceNote source={source} />
+        {scope === 'app' ? <PerformanceSourceNote source={source} /> : null}
         {scope === 'app' && app && app.cpuPercent === null ? <p className="performance-state">CPU unavailable · waiting for a valid interval</p> : null}
         {scope === 'app' ? <><PerformanceAttribution observation={observation} paused={paused} /></> : <>
           <div className="performance-section-heading"><strong>Run processes</strong><div className="performance-sort" role="group" aria-label="Sort contributors">
             <button type="button" aria-pressed={sort === 'cpu'} onClick={() => setSort('cpu')}>CPU</button><button type="button" aria-pressed={sort === 'rss'} onClick={() => setSort('rss')}>RSS</button></div></div>
           <div className="performance-table-head"><span>Run</span><span>CPU</span><span>RSS</span></div>
           <div ref={list} className="performance-run-list" onFocusCapture={lock} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node) && !openRuns.current.size) setLockedOrder(null) }}>
-            {rows.map(run => <RunRow key={runKey(run)} run={run}
+            {rows.map(run => <RunRow key={runKey(run)} run={run} active={active} current={current}
               facts={cardFacts.get(toolkitAgentCardKey({ kind: 'run', hostId: run.hostId, runId: run.runId }))} onToggle={toggleRun} onNavigate={navigate}
               navigationError={navigationError?.key === runKey(run) ? navigationError.message : undefined} basis={observation?.units.cpuBasis} />)}</div>
           {cardDocument?.omittedItems ? <p className="performance-note">{cardDocument.omittedItems} public result cards omitted. Local identities and Run readings are resolved independently.</p> : null}
