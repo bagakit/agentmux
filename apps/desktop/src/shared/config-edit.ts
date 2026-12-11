@@ -104,7 +104,7 @@ function effective(path: string, value: unknown): unknown {
   if (path === 'appearance.conversationShowSendReceipts') return value === undefined ? resolveConversationShowSendReceipts(undefined) : value
   if (path === 'appearance.conversationConfirmedSendReceipt') return value === undefined ? resolveConversationConfirmedSendReceipt(undefined) : value
   if (path === 'projectRailDensity') return value ?? PROJECT_RAIL_DENSITY_DEFAULT
-  if (path === 'gitHistoryShowTime') return value ?? true
+  if (path === 'gitHistoryShowTime' || path === 'messageToolCollapseLongPastes') return value ?? true
   if (path === 'messageToolInitialLayout') return value ?? MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT
   if (path === 'moteDirectoryView') return value ?? MOTE_DIRECTORY_VIEW_DEFAULT
   if (path === 'topicDirectoryInitialView') return value ?? TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT

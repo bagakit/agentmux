@@ -1,4 +1,5 @@
 import { closeHistory } from '@tiptap/pm/history'
+import type { Slice } from '@tiptap/pm/model'
 import { Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { selectionToInsertionEnd, type Editor, type JSONContent } from '@tiptap/core'
 
@@ -54,8 +55,18 @@ export function appendComposerSuffix(editor: Editor, suffix: string): void {
   view.dispatch(tr.setMeta('addToHistory', false))
 }
 
-export function pasteComposerText(editor: Editor, text: string): void {
-  const content = draftDocument(text.replace(/\r\n?/g, '\n'))
+function pastedText(text: string, rich?: Slice): string {
+  const plain = text.replace(/\r\n?/g, '\n')
+  const blocks = rich?.content
+  // A browser may serialize the gap between paragraphs as an extra line break.
+  // Only remove that gap when the entire rich selection explains the plain text.
+  if (!blocks || blocks.childCount < 2 || !plain.includes('\n\n')) return plain
+  if (blocks.textBetween(0, blocks.size, '\n\n', '\n') !== plain) return plain
+  return blocks.textBetween(0, blocks.size, '\n', '\n')
+}
+
+export function pasteComposerText(editor: Editor, text: string, rich?: Slice): void {
+  const content = draftDocument(pastedText(text, rich))
   const tr = replaceRange(editor.state, content, editor.state.selection, true)
   dispatchReplacement(editor, tr.setMeta('uiEvent', 'paste'))
 }

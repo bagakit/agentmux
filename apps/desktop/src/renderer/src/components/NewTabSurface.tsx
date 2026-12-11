@@ -745,6 +745,7 @@ export function NewTabSurface({
         {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
           checking={sourceLauncher.checking} alternatives={sourceLauncher.hasAlternative} onCheck={sourceLauncher.checkAgain} /> : null}
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
+          collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
           references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
           onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles} preparingImage={attachments.preparingImage}

@@ -30,14 +30,15 @@ export function composerExtensions(
   onActivate?: (reference: ComposerSemanticReference) => void,
   keywords: () => readonly string[] = () => [],
   readPastedImage: ReadPastedImage = async () => null,
-  config: () => ComposerInputConfig = () => resolveComposerInputConfig()
+  config: () => ComposerInputConfig = () => resolveComposerInputConfig(),
+  collapseLongPastes: () => boolean = () => true
 ) {
   return [StarterKit.configure({
     blockquote: false, bold: false, bulletList: false, code: false, codeBlock: false,
     dropcursor: false, gapcursor: false, heading: false, horizontalRule: false,
     italic: false, link: false, listItem: false, listKeymap: false, orderedList: false,
     strike: false, underline: false, trailingNode: false
-  }), ...composerReferenceNodes(onActivate, readPastedImage), keywordUnderlineExtension(keywords, config), composerMarkdownExtension, composerPendingInsertion, composerLongPastePlugin]
+  }), ...composerReferenceNodes(onActivate, readPastedImage), keywordUnderlineExtension(keywords, config), composerMarkdownExtension, composerPendingInsertion, composerLongPastePlugin.configure({ collapseLongPastes })]
 }
 
 export type InlineComposerProps = {
@@ -66,6 +67,7 @@ export type InlineComposerProps = {
   // `latest.current`，绝不把它捕进闭包（否则改了设置编辑器不跟着变）。
   keywords?: readonly string[]
   completionConfig?: ComposerInputConfig
+  collapseLongPastes?: boolean
   /** Actual maintained editor coordinates, including a codec-independent text prefix. */
   onSelectionChange?: (caret: ComposerCaret) => void
   onCompositionActivity?: (active: boolean, interrupted?: { base: string; draft: string }) => void
@@ -125,7 +127,8 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     (reference) => latest.current.onActivateReference?.(reference),
     () => latest.current.keywords ?? [],
     (path) => latest.current.readPastedImage?.(path) ?? Promise.resolve(null),
-    () => resolveComposerInputConfig(latest.current.completionConfig)
+    () => resolveComposerInputConfig(latest.current.completionConfig),
+    () => latest.current.collapseLongPastes !== false
   ), [])
   function updateImages(editor: Editor) {
     const images = projectComposerDocument(editor.state.doc).images
@@ -248,13 +251,13 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       drop: (view) => { delete view.dom.dataset.fileDropTarget; return false },
       dragend: (view) => { delete view.dom.dataset.fileDropTarget; return false }
     },
-    handlePaste: (_view, event: ClipboardEvent) => {
+    handlePaste: (_view, event: ClipboardEvent, slice) => {
       const editor = editorRef.current
       if (!editor || latest.current.disabled) return false
       const text = event.clipboardData?.getData('text/plain')
       if (text) {
         event.preventDefault()
-        pasteComposerText(editor, text)
+        pasteComposerText(editor, text, event.clipboardData?.types?.includes('text/html') ? slice : undefined)
         return true
       }
       return false

@@ -10,6 +10,7 @@ import type { ReadPastedImage } from './ConversationImage.js'
 import type { ComposerSemanticReference } from '../lib/composer-semantic-reference.js'
 
 export type AgentComposerProps = ComposerCompletionProps & {
+  collapseLongPastes?: boolean
   surfaceRef?: Ref<HTMLDivElement>
   onFocusCapture?: FocusEventHandler<HTMLDivElement>
   onBlurCapture?: FocusEventHandler<HTMLDivElement>
@@ -78,6 +79,7 @@ export function AgentComposer({
   onSuggestionApplied,
   suggestionListLabel,
   completionConfig,
+  collapseLongPastes = true,
   onCompletionQuery,
   completionFeedback,
   submitLabel,
@@ -138,6 +140,7 @@ export function AgentComposer({
     <div ref={surfaceRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture} className="composer" data-agent-composer="true" data-has-content={hasContent || undefined} title={submitHint}>
       {/* The maintained editor owns composition, selection and undo; the host owns the draft. */}
       <ComposerCompletionEditor
+        collapseLongPastes={collapseLongPastes}
         active={active}
         aria-label={editorLabel}
         {...(submitHint ? { 'aria-description': submitHint } : {})}

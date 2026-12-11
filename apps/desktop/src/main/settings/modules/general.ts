@@ -28,6 +28,8 @@ export const generalSettings = [
   enumSetting('messageToolInitialLayout', MESSAGE_TOOL_INITIAL_LAYOUT_IDS, MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT,
     config => config.messageToolInitialLayout ?? MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT,
     (config, messageToolInitialLayout) => ({ ...config, messageToolInitialLayout })),
+  booleanSetting('messageToolCollapseLongPastes', true, config => config.messageToolCollapseLongPastes !== false,
+    (config, messageToolCollapseLongPastes) => ({ ...config, messageToolCollapseLongPastes })),
   enumSetting('moteDirectoryView', MOTE_DIRECTORY_VIEW_IDS, MOTE_DIRECTORY_VIEW_DEFAULT,
     config => config.moteDirectoryView ?? MOTE_DIRECTORY_VIEW_DEFAULT,
     (config, moteDirectoryView) => ({ ...config, moteDirectoryView })),

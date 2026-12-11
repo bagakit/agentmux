@@ -450,6 +450,7 @@ const configSchema = z
     // 一律 `=== true` 判绝对档，落盘只在用户勾了绝对路径时发生。
     copyPathsAsAbsolute: z.boolean().optional(),
     messageToolInitialLayout: z.enum(MESSAGE_TOOL_INITIAL_LAYOUT_IDS).optional(),
+    messageToolCollapseLongPastes: z.boolean().optional(),
     messageToolCompletion: z.object({ command: z.string().nullable(), skill: z.string().nullable(), reference: z.string().nullable(), keywords: z.boolean() }).strict().superRefine((value, context) => {
       const error = validateComposerInputConfig(value)
       if (error) context.addIssue({ code: 'custom', message: error })

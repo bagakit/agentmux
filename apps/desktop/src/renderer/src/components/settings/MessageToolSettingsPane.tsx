@@ -13,8 +13,10 @@ const completionFields = [
   { key: 'reference', label: 'Agents & files', detail: 'Agent cards, files and folders' }
 ] as const
 
-export function MessageToolSettingsPane({ initialLayout, completion, onSave, onSaveCompletion }: {
+export function MessageToolSettingsPane({ initialLayout, collapseLongPastes, completion, onSave, onSaveCollapseLongPastes, onSaveCompletion }: {
   initialLayout?: MessageToolInitialLayout
+  collapseLongPastes: boolean
+  onSaveCollapseLongPastes(value: boolean, expected: boolean): Promise<void>
   completion?: ComposerInputConfig
   onSaveCompletion(value: ComposerInputConfig, expected: ComposerInputConfig): Promise<void>
   onSave(value: MessageToolInitialLayout, expected: MessageToolInitialLayout): Promise<void>
@@ -23,6 +25,8 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
   const draft = useSettingDraft(saved)
   const layoutGroup = useId()
   const saveState = useSettingsSave()
+  const pasteDraft = useSettingDraft(collapseLongPastes)
+  const pasteSave = useSettingsSave()
   const inputConfig = resolveComposerInputConfig(completion)
   const inputDraft = useSettingDraftRecord({ command: inputConfig.command ?? '', skill: inputConfig.skill ?? '', reference: inputConfig.reference ?? '', keywords: inputConfig.keywords })
   const completionSave = useSettingsSave()
@@ -40,6 +44,11 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
   async function save(): Promise<void> {
     const submitted = draft.beginSave()
     submitted.finish(await saveState.run(() => onSave(submitted.value, submitted.expected)))
+  }
+
+  async function savePaste(): Promise<void> {
+    const submitted = pasteDraft.beginSave()
+    submitted.finish(await pasteSave.run(() => onSaveCollapseLongPastes(submitted.value, submitted.expected)))
   }
 
   return <div className="settings-pane-stack" data-message-tool-settings>
@@ -70,6 +79,13 @@ export function MessageToolSettingsPane({ initialLayout, completion, onSave, onS
       <p>Preview combines layout and shortcut drafts. Save each section separately.</p>
     </figure>
     </div>
+    <section className="settings-group" aria-label="Pasted text" data-settings-field="collapse-long-pastes">
+      <header><span>Pasted text</span></header>
+      <label className="message-tool-keywords"><Switch checked={pasteDraft.value}
+        onChange={event => pasteDraft.setValue(event.target.checked)} />Collapse long pastes</label>
+      <p className="settings-workflows__note">Show a preview when you paste long text. Turn this off to show the full text. You can still expand or collapse each paste.</p>
+      <SettingsSaveBar save={pasteSave} dirty={pasteDraft.dirty} resolution={pasteDraft} label="Save paste settings" scopeLabel="Pasted text" onSave={() => void savePaste()} />
+    </section>
     <section className="settings-group" aria-label="Shortcut input" data-message-tool-completion>
       <header><span>Shortcut input</span></header>
       <p className="settings-workflows__note">Choose the symbols that open each menu. Leave a field empty to disable its shortcut. Toolbar menus stay available.</p>

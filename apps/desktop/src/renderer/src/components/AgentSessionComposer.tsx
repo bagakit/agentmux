@@ -786,6 +786,7 @@ export function AgentSessionComposer({
         void store.openFile(path, undefined, undefined, target.id).catch(reportError)
       } } : {})}
       completionConfig={completion.completionConfig}
+      collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
       commands={completion.commands} skills={completion.skills} references={completion.references}
       promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
       completionFeedback={completion.completionFeedback}

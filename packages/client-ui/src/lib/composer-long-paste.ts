@@ -69,10 +69,12 @@ function toggle(view: EditorView, expanded: boolean, locked: boolean, hiddenLine
   return button
 }
 
-function present(doc: Node, range: Range, expanded: boolean, locked: boolean): Fold {
+function present(doc: Node, range: Range, expanded: boolean, locked: boolean, pasteEnd?: number): Fold {
   const { from, to } = range
   const blocks = doc.resolve(from).depth === 0
-  const anchor = blocks ? Math.max(1, from - 1) : from
+  // A new paste scrolls to its end. A manual expansion keeps the preview in view.
+  const preview = blocks ? Math.max(1, from - 1) : from
+  const anchor = expanded ? pasteEnd ?? preview : preview
   const decorations: Decoration[] = []
   if (!expanded) {
     const attrs = { class: 'composer-long-paste-hidden' }
@@ -90,12 +92,12 @@ function present(doc: Node, range: Range, expanded: boolean, locked: boolean): F
   return { from, to, anchor, expanded, locked, decorations: DecorationSet.create(doc, decorations) }
 }
 
-function update(tr: Transaction, previous: Fold | null, pasteStart: number): Fold | null {
+function update(tr: Transaction, previous: Fold | null, pasteStart: number, collapseLongPastes: () => boolean): Fold | null {
   if (tr.getMeta('uiEvent') === 'paste' && tr.docChanged) {
     // A whole-document selection starts before the first paragraph.
     const range = middle(tr.doc, Math.max(1, pasteStart), tr.selection.from)
     if (range) {
-      return present(tr.doc, range, false, false)
+      return present(tr.doc, range, !collapseLongPastes(), false, tr.selection.from)
     }
   }
   if (!previous) return null
@@ -116,14 +118,14 @@ function update(tr: Transaction, previous: Fold | null, pasteStart: number): Fol
   return removed ? null : { ...previous, from, to, anchor: mappedAnchor, decorations }
 }
 
-export const composerLongPastePlugin = Extension.create({
+export const composerLongPastePlugin = Extension.create<{ collapseLongPastes: () => boolean }>({
   name: 'composerLongPaste',
   addProseMirrorPlugins() {
     return [new Plugin<Fold | null>({
       key,
       state: {
         init: () => null,
-        apply: (tr, previous, before) => update(tr, previous, before.selection.from)
+        apply: (tr, previous, before) => update(tr, previous, before.selection.from, this.options.collapseLongPastes)
       },
       props: { decorations: state => key.getState(state)?.decorations },
       view: () => ({

@@ -14,7 +14,7 @@ import type { AgentTimelineSnapshot } from '../../../shared/contracts'
 import type { SessionViewMode } from './session-state'
 
 type PresentationSettings = Pick<AppConfig, 'hosts' | 'executors' | 'workspaces'> & {
-  completion: Pick<AppConfig, 'messageToolCompletion' | 'composerShortcuts'>
+  completion: Pick<AppConfig, 'messageToolCompletion' | 'composerShortcuts' | 'messageToolCollapseLongPastes'>
 }
 
 // IPC replaces the whole tree. Preserve only references to equal display sections
@@ -25,7 +25,8 @@ export function sessionPresentationSettings({ config }: { config: AppConfig | nu
   let settings = settingsByReceipt.get(config)
   if (!settings) {
     const { hosts, executors, composerShortcuts, messageToolCompletion } = config
-    const completion = { ...(composerShortcuts && { composerShortcuts }), ...(messageToolCompletion && { messageToolCompletion }) }
+    const completion = { ...(composerShortcuts && { composerShortcuts }), ...(messageToolCompletion && { messageToolCompletion }),
+      messageToolCollapseLongPastes: config.messageToolCollapseLongPastes !== false }
     settings = { hosts, executors, workspaces: config.workspaces, completion }
     settingsByReceipt.set(config, settings)
   }
