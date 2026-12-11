@@ -7,6 +7,7 @@ import type { Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import type { ScratchTopicSnapshot } from '../src/shared/contracts'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
@@ -25,14 +26,19 @@ import { installNativePopover, moteConfig, moteTopic, ordinaryAgent, scratchWork
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => createElement('div', { 'data-original-agent': 'kept' }) }))
 const initial = useAppStore.getState()
 const initialLauncher = useLauncherState.getState()
-const topic = moteTopic('launcher:empty-target', 'Original ordinary Topic', false)
-const other = moteTopic('launcher:empty-neighbor', 'Other Topic', false)
+function confirmedTopic(id: string, title: string) {
+  const topic = moteTopic(id, title, false)
+  return { ...topic, identityDirectoryPath: topic.directoryPath, physicalDirectoryPath: topic.directoryPath,
+    confirmedDirectoryPaths: [topic.directoryPath] }
+}
+const topic = confirmedTopic('23456789ABCD', 'Original ordinary Topic')
+const other = confirmedTopic('launcher:empty-neighbor', 'Other Topic')
 const category = { categoryId: '00000000-0000-4000-8000-000000000001', spaceId: directoryIdentity('local', _hygiene_fixturePath("categories/work")),
   hostId: 'local', directoryPath: _hygiene_fixturePath("categories/work"), title: 'Work', revision: null }
 const address = topicSpatialAddress(moteConfig, topic, {}, [])!
 const neighborAddress = topicSpatialAddress(moteConfig, other, {}, [])!
 const target = { ...createWorkbenchTab('empty-target-tab', { kind: 'launcher', workspaceId: SCRATCH_WORKSPACE_ID, regionId: 'empty-target-region' }),
-  topicId: topic.id, space: { ...address, spaceId: category.spaceId } }
+  topicId: topic.id, space: address }
 const neighbor = { ...createWorkbenchTab('empty-neighbor-tab', { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID,
   regionId: 'empty-neighbor-region', sessionId: ordinaryAgent.id }), topicId: other.id, space: neighborAddress }
 const groupId = 'original-empty-group'
@@ -46,7 +52,7 @@ beforeEach(() => {
     tabs: { [target.id]: target, [neighbor.id]: neighbor }, sessions: [ordinaryAgent], timelines: {}, agentNames: {},
     layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout(groupId, [target.id, neighbor.id]), project: createWorkspaceLayout('project-start') },
     topicCategories: [category], spaceZoneBindings: { [address.zoneId]: { workspaceId: SCRATCH_WORKSPACE_ID, spaceId: address.spaceId,
-      topicId: topic.id, directoryPath: topic.directoryPath, contentKind: 'topic', relations: { [category.spaceId]: true, [address.spaceId]: false } } },
+      topicId: topic.id, directoryPath: topic.physicalDirectoryPath, contentKind: 'topic', ownerSpaceId: category.spaceId, relations: { [category.spaceId]: true, [address.spaceId]: false } } },
     scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratchWorkspace), revision: 0, topics: [topic, other], reading: false, error: null } },
     workspaceFileRevisions: {}, workbenchSpaceSelection: null, retainedSpatialFocus: null, workbenchNavigationInputPolicy: null,
     pendingAgentLaunches: {}, recoveryCandidates: [], error: null, warmTerminals: {},
@@ -110,7 +116,9 @@ it('the empty-surface Launch action creates exactly one Agent in its original Zo
   expect(current.workbenchSpaceSelection).toMatchObject({ spaceId: category.spaceId, zoneId: address.zoneId, topicId: topic.id, tabId: created[0]!.id, groupId })
   expect(current.tabs[neighbor.id]).toBe(before.tabs[neighbor.id]); expect(current.sessions).toBe(before.sessions)
   expect(api.sessions.launchTerminal).not.toHaveBeenCalled(); expect(api.sessions.launchAgent).toHaveBeenCalledOnce()
-  expect(api.sessions.launchAgent).toHaveBeenCalledWith(expect.objectContaining({ workspacePath: scratchWorkspace.path, scratchTopicId: topic.id }), undefined)
+  expect(api.sessions.launchAgent).toHaveBeenCalledWith(expect.objectContaining({
+    workspacePath: scratchWorkspace.path, scratchTopicId: topic.id, expectedTopicPath: topic.physicalDirectoryPath
+  }), undefined)
 })
 it('reselecting an existing empty Topic does not reopen a Terminal or make a placeholder', async () => {
   await mount(); await closeTarget(); const before = useAppStore.getState()
@@ -157,7 +165,9 @@ it('two empty Topics keep separate inputs and transfer only the submitted origin
   await mount()
   expect(container.querySelector('[aria-label="Agent prompt"]')?.textContent).toContain('Original Topic request')
   await act(async () => startButton()!.click())
-  expect(api.sessions.launchAgent).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Original Topic request', workspacePath: scratchWorkspace.path, scratchTopicId: topic.id }), undefined)
+  expect(api.sessions.launchAgent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    prompt: 'Original Topic request', workspacePath: scratchWorkspace.path, scratchTopicId: topic.id, expectedTopicPath: topic.physicalDirectoryPath
+  }), undefined)
   const created = Object.values(useAppStore.getState().tabs)
   expect(created).toHaveLength(1)
   expect(useAppStore.getState().agentComposerDrafts[created[0]!.layout.activeRegionId]).toBe('Original Topic request')
@@ -252,7 +262,7 @@ it('a missing stored layout keeps the last confirmed empty workface as recovery,
   expect(useAppStore.getState().tabs).toBe(before.tabs); expect(useAppStore.getState().sessions).toBe(before.sessions)
 })
 it('the real shared Mote workface keeps its original empty discussion language and exact New discussion action', async () => {
-  const mote = moteTopic(topic.id, 'Original Mote', true)
+  const mote = { ...topic, ...moteTopic(topic.id, 'Original Mote', true) }
   const current = useAppStore.getState(), layout = current.layouts[SCRATCH_WORKSPACE_ID]!
   useAppStore.setState({ topicCategories: [], tabs: { ...current.tabs, [target.id]: { ...target, space: address } },
     spaceZoneBindings: { [address.zoneId]: { workspaceId: SCRATCH_WORKSPACE_ID, spaceId: address.spaceId, topicId: topic.id,
@@ -276,7 +286,7 @@ it('explicit original Topic creation still creates its first attached Terminal t
   // Only Host RPC/FS and Session responses are controlled; the real create/refresh/placement/Terminal owners execute.
   let born = topic
   vi.spyOn(api.topics, 'call').mockImplementation((async (method: string, input: { topicId: string; title: string }) => {
-    expect(method).toBe('topic.create'); born = moteTopic(input.topicId, input.title, false)
+    expect(method).toBe('topic.create'); born = confirmedTopic(input.topicId, input.title)
     const original = topicSpatialAddress(moteConfig, born, {}, [])!
     return { topic: { topicId: born.id, hostId: 'local', zoneId: original.zoneId, directoryPath: born.directoryPath,
       title: born.title, summary: '', categorySpaceIds: [], chatIds: [], spatialRevision: 1 }, diskDurability: 'confirmed' }
@@ -287,12 +297,14 @@ it('explicit original Topic creation still creates its first attached Terminal t
   vi.mocked(api.scratch.readTopic).mockImplementation(async () => born)
   const terminal = { ...ordinaryAgent, id: 'explicit-created-terminal', kind: 'terminal' as const, providerId: null,
     control: { kind: 'terminal' as const, hostId: 'local', runId: 'explicit-created-run', run: { runId: 'explicit-created-run' } } }
-  vi.mocked(api.sessions.launchTerminal).mockResolvedValue(terminal)
+  vi.mocked(api.sessions.launchTerminal).mockImplementation(async request => ({ ...terminal, workspacePath: request.workspacePath }))
   const before = useAppStore.getState()
-  let created = topic
+  let created: ScratchTopicSnapshot = topic
   await act(async () => { created = await useAppStore.getState().createScratchTopic() })
   expect(api.topics.call).toHaveBeenCalledWith('topic.create', { topicId: created.id, title: 'New Topic' })
-  expect(api.sessions.launchTerminal).toHaveBeenCalledOnce()
+  expect(api.sessions.launchTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    hostId: scratchWorkspace.hostId, workspacePath: born.physicalDirectoryPath
+  }))
   const tabs = Object.values(useAppStore.getState().tabs).filter(tab => tab.topicId === created.id)
   expect(tabs).toHaveLength(1)
   expect(tabs[0]!.regions[tabs[0]!.layout.activeRegionId]).toMatchObject({ kind: 'terminal', phase: 'attached', sessionId: terminal.id })
