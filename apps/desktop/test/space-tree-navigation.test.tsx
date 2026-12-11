@@ -17,6 +17,7 @@ const initial = useAppStore.getState()
 const folder = (id: string, name: string, path: string) => ({ id, name, path, hostId: 'local', kind: 'folder' as const })
 const alpha = folder('alpha', 'Alpha', _hygiene_fixturePath("work/alpha"))
 const core = folder('core', 'Core', _hygiene_fixturePath("work/alpha/core"))
+const beta = folder('beta', 'Beta', _hygiene_fixturePath("work/beta"))
 const scratch = folder(SCRATCH_WORKSPACE_ID, 'Topics', _hygiene_fixturePath("topics"))
 const topics = [
   { id: 'view:a', title: 'Harness archive', summary: 'Knowledge decisions', collaborators: [], directoryPath: _hygiene_fixturePath("topics/topic-a"), topicPath: _hygiene_fixturePath("topics/topic-a/topic.md") },
@@ -67,7 +68,7 @@ beforeEach(async () => {
     control: { kind: 'agent', hostId: 'local', agentSessionId: `agent-${index}`, run: { runId: `run-${index}` } }
   }))
   const tab = createWorkbenchTab('retained-tab', { regionId: 'retained-region', kind: 'agent', phase: 'attached', workspaceId: alpha.id, sessionId: sessions[0]!.id })
-  useAppStore.setState({ config: { ...initial.config!, version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {}, workspaces: [scratch, alpha, core, folder('beta', 'Beta', _hygiene_fixturePath("work/beta"))] }, sessions, tabs: { [tab.id]: tab }, layouts: { alpha: createWorkspaceLayout('main', [tab.id]) }, activeWorkspaceId: alpha.id, collapsedProjectGroups: {}, pinnedItems: { [SCRATCH_WORKSPACE_ID]: ['view:b'], [workspaceProjectId(core)]: ['dev'] }, scratchTopicOrder: [], workspaceFileRevisions: {}, selectWorkspace, openScratchTopic: openTopic,
+  useAppStore.setState({ config: { ...initial.config!, version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {}, workspaces: [scratch, alpha, core, beta] }, sessions, tabs: { [tab.id]: tab }, layouts: { alpha: createWorkspaceLayout('main', [tab.id]) }, activeWorkspaceId: alpha.id, collapsedProjectGroups: {}, pinnedItems: { [SCRATCH_WORKSPACE_ID]: ['view:b'], [workspaceProjectId(core)]: ['dev'] }, scratchTopicOrder: [], workspaceFileRevisions: {}, selectWorkspace, openScratchTopic: openTopic,
     topicCategories: categories,
     spaceZoneBindings: Object.fromEntries(topics.map((topic, i) => [topicContentZoneId(scratch, topic), { workspaceId: scratch.id, spaceId: topicContentSpaceId(scratch, topic), zoneId: topicContentZoneId(scratch, topic), topicId: topic.id, contentKind: 'topic' as const, relations: { [categories[i]!.spaceId]: true as const } }])) })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
@@ -110,7 +111,14 @@ it('moves through rendered objects, first/last and disclosure parents without ac
   await key(topics, 'ArrowLeft')
   expect(container.querySelectorAll('[data-project-entry-space]')).toHaveLength(0)
   await key(topics, 'ArrowRight')
-  expect(container.querySelectorAll('[data-project-entry-space]')).toHaveLength(2)
+  const projects = [...container.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
+  const expected = [...categories.map(category => category.spaceId), ...[alpha, core, beta].map(workspaceProjectId)]
+  expect(projects.map(row => row.dataset.projectEntrySpace).sort()).toEqual(expected.sort())
+  for (const workspace of [alpha, core, beta]) {
+    const row = button(`[data-workspace-id="${workspace.id}"]`).closest('[data-space-entry]')!
+    expect(row.parentElement?.closest('[data-space-entry]')).toBeNull()
+    expect(row.querySelector<HTMLButtonElement>('[data-project-entry-space]')?.dataset.projectEntrySpace).toBe(workspaceProjectId(workspace))
+  }
   expect(container.querySelectorAll('.space-topic-row')).toHaveLength(0)
   await key(topics, 'End')
   expect(document.activeElement).toBe(button('[data-workspace-id="beta"]'))
