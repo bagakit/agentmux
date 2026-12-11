@@ -156,8 +156,13 @@ app.whenReady().then(async () => {
           await until('document.querySelector("' + panel + ' .context-settings li")')
           if (page === 'context-access') {
             if (!await read('!!document.querySelector("' + panel + ' [role=status] code")')) {
-              await click(panel + ' [data-connector-instance^=slack]')
-              await click(button(page, 'Check account'))
+              const newAccount = 'js:[...document.querySelectorAll("' + panel + ' button")].find(b=>b.textContent==="Check a new account")'
+              if (await read('!!(' + newAccount.slice(3) + ')')) await click(newAccount)
+              const connector = panel + ' [data-connector-instance^=slack]'
+              if (await read('!!document.querySelector("' + connector + '")')) {
+                await click(connector)
+                await click(button(page, 'Check account'))
+              }
             }
             await until('document.querySelector("' + panel + ' fieldset input")')
           }
@@ -169,6 +174,28 @@ app.whenReady().then(async () => {
         await capture(page + '-light-' + suffix)
         await theme('dark')
         if (page === 'context-sources') {
+          const sourceRow = panel + ' [data-personal-source=oc_design_history]'
+          const subscribeCalls = 'window.conversationChannelsProof.calls.filter(call=>call.method==="context.subscribe").length'
+          const deliveryCalls = 'window.conversationChannelsProof.calls.filter(call=>call.method==="context.delivery").length'
+          const beforeSubscribe = await read(subscribeCalls)
+          const beforeDelivery = await read(deliveryCalls)
+          await until('!!document.querySelector("' + sourceRow + '")')
+          await click('js:[...document.querySelectorAll("' + sourceRow + ' button")].find(b=>b.textContent==="Grant this source to a Mote")')
+          await until('document.querySelector("[data-settings-pane=context-access]:not([hidden])")')
+          const access = '[data-settings-pane=context-access]:not([hidden])'
+          await until('document.querySelector("' + access + '").textContent.includes("oc_design_history")')
+          assert.equal(await read('document.querySelector("' + access + '").textContent.includes("feishu:work:cli_demo:ou_11111111111111111111111111111111")'), true)
+          assert.equal(await read('document.querySelector("' + access + '").textContent.includes("Retention changed")'), true)
+          assert.equal(await read('document.querySelector("' + access + '").textContent.includes("Current source retention is full messages")'), true)
+          assert.equal(await read('document.querySelector("' + access + ' select")?.selectedOptions[0]?.textContent.includes("Mote")'), true)
+          assert.equal(await read(subscribeCalls), beforeSubscribe)
+          assert.equal(await read(deliveryCalls), beforeDelivery)
+          await capture('source-grant-' + suffix)
+          await theme('light')
+          await capture('source-grant-light-' + suffix)
+          await theme('dark')
+          await navigate('context-sources', narrow)
+          await until('!!document.querySelector("' + sourceRow + '")')
           await click(button(page, 'Add source'))
           await click(panel + ' [data-connector-type=human-lark-cli]')
           await until('!!document.querySelector("' + panel + ' [data-account-editor] select")')
@@ -234,9 +261,17 @@ app.whenReady().then(async () => {
           await click(button(page, 'Close history'))
         }
         if (page === 'context-access') {
-          await click(button(page, 'Use a saved source'))
           const picker = panel + ' select[aria-label="Saved source"]'
+          const useSavedExpression = '[...document.querySelectorAll("' + panel + ' button")].find(b => b.textContent === "Use a saved source")'
+          const changeSourceExpression = '[...document.querySelectorAll("' + panel + ' button")].find(b => b.textContent === "Change source")'
+          const useSaved = 'js:' + useSavedExpression
+          const changeSource = 'js:' + changeSourceExpression
+          if (await read('!!(' + useSavedExpression + ')')) await click(useSaved)
           const selectSource = async key => {
+            if (!await read('!!document.querySelector(`' + picker + '`)')) {
+              if (await read('!!(' + changeSourceExpression + ')')) await click(changeSource)
+              if (await read('!!(' + useSavedExpression + ')')) await click(useSaved)
+            }
             await until('!!document.querySelector(`' + picker + '`)')
             await read('document.querySelector(`' + picker + '`).focus()')
             for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? key : key.toUpperCase() })

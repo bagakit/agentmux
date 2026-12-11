@@ -3,7 +3,10 @@ import { act, type ReactNode } from 'react'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { ContextHomeProvider } from '../src/renderer/src/components/settings/context/ContextHome'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { ContextSubscription, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import type {
+  AutomationHookMethod, AutomationHookParamsMap, AutomationHookPort, AutomationHookResultMap,
+  ContextSubscription, UserContextCaller, UserContextChannel, UserContextParamsMap, UserContextPort, UserContextResultMap
+} from '@agentmux/core'
 import type { DesktopContextMethod } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -11,6 +14,10 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { contextAccessSettingsModule, contextSubscriptionsSettingsModule, contextSharingSettingsModule } from '../src/renderer/src/components/settings/modules/context'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { moteConfig, moteTopic, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { createHostContext } from '../../host/src/context/index'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 function deferred<T>() {
   let resolve!: (result: T) => void, reject!: (reason: Error) => void
@@ -353,6 +360,11 @@ it('limits Slack access to the chosen level and a complete half-open personal ar
   const start = localMinute(1, 9), end = localMinute(2, 10, 15)
   await type(start, from!)
   await type(start, to!)
+  expect(dom.container.textContent).toContain('Save this archive grant paused')
+  await dom.click('[aria-label="Start receiving now"]')
+  expect(dom.container.textContent).toContain('This grant is limited to the selected dates')
+  expect(dom.container.textContent).toContain('does not listen for new messages')
+  await dom.click('[aria-label="Start receiving now"]')
   await click('Grant read access')
   expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors', 'context.account'])
   expect(dom.container.textContent).toContain('Includes personal archives')
@@ -656,6 +668,33 @@ it.each([false, true])('rechecks a saved source off the first page and keeps the
   }]])
 })
 
+it('requires confirmation when current retention changes from full to metadata', async () => {
+  const { saved, exact } = savedGrantFixture()
+  saved.retention = 'full'
+  await render(<Access {...props} />)
+  await chooseSavedGrant()
+  expect(dom.container.textContent).toContain('Current source retention allows full messages')
+
+  await render(<Access {...props} active={false} />)
+  const pending = deferred<Awaited<ReturnType<typeof exact>>>()
+  saved.retention = 'metadata'
+  exact.mockReturnValueOnce(pending.promise)
+  await render(<Access {...props} />)
+  expect(dom.container.textContent).toContain('Checking the current source retention')
+  expect(dom.container.textContent).not.toContain('allows full messages for new records')
+  expect(dom.container.textContent).not.toContain('metadata only for new records')
+  expect(dom.container.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(true)
+
+  await act(async () => pending.resolve({ sources: [{ ...saved }], next: null }))
+  expect(dom.container.textContent).toContain('Current source retention is metadata only')
+  expect(dom.container.textContent).toContain('previously selected full messages')
+  expect(dom.container.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(true)
+  await click('Use current retention')
+  expect(dom.container.textContent).not.toContain('previously selected full messages')
+  expect(dom.container.textContent).toContain('metadata only for new records')
+  expect(dom.container.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(false)
+})
+
 it('preserves dates through a failed lookup and a policy race at submission, without retrying the grant', async () => {
   const { exact, saved, invoke } = savedGrantFixture()
   await render(<Access {...props} />)
@@ -671,6 +710,8 @@ it('preserves dates through a failed lookup and a policy race at submission, wit
   expect(dom.container.textContent).toContain('Source offline')
   await click('Retry source')
   expect(dom.container.textContent).toContain('Saved source unavailable')
+  expect(dom.container.textContent).toContain('Current source retention could not be confirmed')
+  expect(dom.container.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(true)
   await click('Grant read access')
   expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
   saved.revision = 'page-advanced'
@@ -874,8 +915,12 @@ it('keeps the exact CLI account after returning from saved sources and offers on
   expect(calls.filter(([name]) => name === 'context.account')).toEqual([['context.account', profile], ['context.account', profile]])
   expect(dom.container.querySelector('select[aria-label="History access"]')).toBeNull()
   expect(dom.container.textContent).toContain('No live sync or Hook runs.')
+  expect(dom.container.textContent).toContain('Save this archive grant paused')
   await click('Enter ID')
   await type('oc_team')
+  await dom.click('[aria-label="Start receiving now"]')
+  expect(dom.container.textContent).toContain('This source is on-demand')
+  expect(dom.container.textContent).toContain('does not listen for new messages')
   await click('Grant read access')
   expect(calls.some(([name]) => name === 'context.subscribe')).toBe(false)
   const [from, to] = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
@@ -911,4 +956,204 @@ it('requires a fresh observation of an unconfirmed pause before another delivery
   expect(dom.container.querySelector('[data-subscription=other]')?.textContent).toContain('Sync next page')
   await click('Refresh')
   expect(dom.container.querySelector<HTMLInputElement>(toggle)?.disabled).toBe(false)
+})
+
+it('bridges a saved source through one grant, group hook receipt and paused delivery', async () => {
+  const directoryPath = mkdtempSync(join(tmpdir(), 'agentmux-settings-'))
+  const person: UserContextCaller = { assertCurrent: async () => {} }
+  const trace: { method: string; input: unknown; result?: unknown }[] = []
+  const collect = vi.fn<NonNullable<UserContextChannel['collect']>>(async (_source, cursor, check) => {
+    await check()
+    return { cursor: String(Number(cursor) + 1), more: false, events: [] }
+  })
+  const send = vi.fn(async () => { throw new Error('No external action in this test') })
+  const host = createHostContext({
+    path: join(directoryPath, 'context.sqlite'),
+    configurationPath: join(directoryPath, 'config.json'),
+    agentAudience: async () => ({ assertOwnAgent: async () => {} }),
+    channels: [{
+      adapterId: source.adapterId,
+      account: async () => source.accountId,
+      capabilities: ['account', 'history', 'range', 'automation'],
+      collect,
+      send
+    }],
+    main: {
+      async readCurrentMoteMain(target) {
+        return {
+          target,
+          identity: { hostId: 'local', moteId: 'original' },
+          status: 'ready',
+          current: { hostId: 'local', sessionId: 'private', displayWorkspaceId: target.spaceId, groupId: 'group', tabId: 'tab', regionId: 'region' },
+          roleRevision: 'current',
+          documentRevision: null,
+          resource: null,
+          issue: null
+        }
+      },
+      assertCurrent: async () => {}
+    }
+  })
+  const dispatch = vi.fn(async (_work, _message, tick) => ({
+    conversationId: 'thread',
+    agentSessionId: 'worker',
+    messageId: tick.operationId
+  }))
+  const controls = (method: string) => trace.filter(item => item.method === method)
+  const pane = (name: string) => dom.container.querySelector(`[data-settings-pane="${name}"]:not([hidden])`)! as HTMLElement
+  const settle = async () => {
+    for (let index = 0; index < 3; index++) await act(async () => { await new Promise<void>(resolve => setImmediate(resolve)) })
+  }
+  const bridgeUserContext = (owner: UserContextPort) => async <M extends DesktopContextMethod,>(
+    method: M, input: UserContextParamsMap[M]
+  ): Promise<UserContextResultMap[M]> => {
+    const item = { method, input, result: undefined as unknown }
+    trace.push(item)
+    const result = await owner.call(method, input, person)
+    item.result = result
+    return result
+  }
+  const bridgeAutomation = (owner: AutomationHookPort) => async <M extends AutomationHookMethod,>(
+    method: M, input: AutomationHookParamsMap[M]
+  ): Promise<AutomationHookResultMap[M]> => {
+    const item = { method, input, result: undefined as unknown }
+    trace.push(item)
+    const result = await owner.call(method, input, person)
+    item.result = result
+    return result
+  }
+  const navigate = async (section: string) => {
+    await dom.click(`nav [data-settings-target="${section}"]`)
+    await settle()
+  }
+
+  try {
+    await host.owner.call('context.source', { source, enabled: true, retention: 'metadata', createOnly: true }, person)
+    vi.mocked(api.userContext.call).mockImplementation(bridgeUserContext(host.owner))
+    vi.spyOn(api.automation, 'call').mockImplementation(bridgeAutomation(host.automationHooks))
+
+    await dom.render(<SettingsPanel initialSection="context-sources" onClose={() => {}} />)
+    await settle()
+    await click('Grant this source to a Mote', pane('context-sources'))
+    await settle()
+
+    const access = pane('context-access')
+    expect(access.textContent).toContain(source.channelId)
+    expect(access.textContent).toContain(source.accountId)
+    expect(controls('context.subscribe')).toHaveLength(0)
+
+    await click('Grant read access', access)
+    await settle()
+    const grant = controls('context.subscribe').at(-1)!
+    expect(grant.input).toMatchObject({ source, expectedRetention: 'metadata', receiving: false })
+    const { target, subscriptionId } = grant.input as UserContextParamsMap['context.subscribe']
+    expect(grant.result).toMatchObject({ source, subscriptionId, active: true, receiving: false, deliveryRevision: 0 })
+
+    await navigate('context-subscriptions')
+    const toggle = `[aria-label="Receive messages for ${subscriptionId}"]`
+    await dom.click(toggle)
+    await settle()
+    expect(controls('context.delivery').at(-1)).toMatchObject({
+      method: 'context.delivery',
+      input: { target, subscriptionId, receiving: true, expectedRevision: 0 },
+      result: { subscriptionId, receiving: true, deliveryRevision: 1 }
+    })
+
+    host.runner.start({
+      threads: {
+        dispatch,
+        validateDestination: vi.fn(),
+        isDispatching: () => false,
+        inspectOccurrence: vi.fn(),
+        reconcileOccurrence: vi.fn(),
+        readHistory: vi.fn()
+      },
+      resource: async () => ({ path: target.expectedResource.workspacePath })
+    })
+    await navigate('automation-hooks')
+    const hooks = pane('automation-hooks')
+    const group = hooks.querySelector('[aria-label="Group messages"]')!
+    await click('Set up', group)
+    await type('Inspect this event only', group.querySelector('[aria-label="Hook prompt"]') as HTMLTextAreaElement)
+    await click('Enable hook', group)
+    await settle()
+    const configured = controls('automation.hook').at(-1)!
+    const configuredInput = configured.input as AutomationHookParamsMap['automation.hook']
+    expect(configured.input).toMatchObject({
+      target,
+      subscriptionId,
+      enabled: true,
+      rule: { event: 'group', prompt: 'Inspect this event only' }
+    })
+
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const at = Date.now() + 10
+    const rule = configuredInput.rule!
+    collect.mockResolvedValueOnce({
+      cursor: 'new',
+      more: false,
+      events: [{ id: 'new', at, kind: 'text', senderId: 'someone', text: 'fixture-private', automationEvent: rule.event }]
+    })
+    vi.setSystemTime(at + 60_000)
+    await host.runner.poll()
+    vi.setSystemTime(at + 60_000 + rule.debounceMs + 1)
+    await host.runner.poll()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    const history = await api.automation.call('automation.history', { target, from: 0, to: Number.MAX_SAFE_INTEGER })
+    const overview = await api.userContext.call('context.sharing', { source })
+    expect(history.events).toHaveLength(1)
+    const receipt = history.events[0]!
+    expect(receipt).toMatchObject({
+      subscriptionId,
+      execution: { event: 'group', status: 'accepted', count: 1 }
+    })
+    expect(overview.items[0]).toMatchObject({
+      subscription: { subscriptionId },
+      latest: {
+        id: receipt.id,
+        submissionId: receipt.submissionId,
+        execution: { event: 'group', status: 'accepted', count: 1 }
+      }
+    })
+    expect(JSON.stringify([history, overview, dispatch.mock.calls[0]?.[1]])).not.toContain('fixture-private')
+
+    vi.useRealTimers()
+    await navigate('context-sharing')
+    const sharing = pane('context-sharing')
+    expect(sharing.textContent).toContain('Group messages · accepted')
+    expect(sharing.textContent).not.toContain('fixture-private')
+    expect(sharing.textContent).not.toContain('Inspect this event only')
+    const visibleReceipt = controls('context.sharing').at(-1)!.result as UserContextResultMap['context.sharing']
+    expect(visibleReceipt.items[0]?.latest).toMatchObject({
+      id: receipt.id,
+      submissionId: receipt.submissionId,
+      execution: { event: 'group', status: 'accepted', count: 1 }
+    })
+    expect(visibleReceipt.items[0]?.subscription.subscriptionId).toBe(subscriptionId)
+
+    await click('Hooks', sharing)
+    await settle()
+    expect(controls('automation.hooks').at(-1)).toMatchObject({ input: { target, subscriptionId } })
+    expect(pane('automation-hooks').textContent).toContain(subscriptionId)
+    await click('Subscriptions', pane('automation-hooks'))
+    await settle()
+    expect(controls('context.ls').at(-1)).toMatchObject({ input: { target, subscriptionId } })
+
+    await dom.click(toggle)
+    await settle()
+    expect(controls('context.delivery').at(-1)).toMatchObject({
+      input: { target, subscriptionId, receiving: false, expectedRevision: 1 },
+      result: { subscriptionId, receiving: false, deliveryRevision: 2 }
+    })
+    const collectedBeforePause = collect.mock.calls.length
+    await host.runner.poll()
+    expect(collect.mock.calls.length).toBe(collectedBeforePause)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    host.close()
+    rmSync(directoryPath, { recursive: true, force: true })
+  }
 })
