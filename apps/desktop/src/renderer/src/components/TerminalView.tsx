@@ -2389,6 +2389,8 @@ function TerminalViewOwner({
           savedReading = initial?.regionId === region ? await initial.saved : await loadTerminalRegionReading(
             region, readingSource, () => !disposed, readTerminalRegionPreference(region, observationLifetime.signal, readingDeadline))
           if (disposed) return
+          // Hiding a member closes its handle while the original canvas can stay mounted.
+          if (initial?.signal.aborted) { clearTimeout(revealDeadline); return }
         }
         const requestedPosition = region ? terminalRegionReadPosition(region, readingSource) : undefined
         const readingRequest = !refresh && region ? { kind: 'terminal-read' as const, ...(requestedPosition ? { position: requestedPosition } : {}) } : undefined

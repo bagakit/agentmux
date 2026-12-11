@@ -259,7 +259,7 @@ export function SpaceMemberWorkface({
           runtimeId: readingPlacement?.runtimeId, runId: target.target.expectedRun.runId }
         const active = () => current() && surface === acquired
         const initialReading = regionId && preference
-          ? { regionId, saved: loadTerminalRegionReading(regionId, identity, active, preference) } : undefined
+          ? { regionId, signal: controller.signal, saved: loadTerminalRegionReading(regionId, identity, active, preference) } : undefined
         // A verified fixed read can mount the input surface while the preference
         // is pending. Otherwise the original attachment never waits for that read.
         const confirmed = initialReading && observation && await Promise.race([observation, initialReading.saved.then(() => undefined)])

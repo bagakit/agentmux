@@ -10,7 +10,7 @@ import { rememberTerminalViewport, type TerminalViewportMemory } from './termina
 
 export type TerminalReadingPlacement = { tabId: string; regionId: string; workbenchSessionId: string; runtimeId: string }
 type SavedReading = TerminalRegionReadingRecord | null | undefined
-export type InitialTerminalReading = { regionId: string; saved: Promise<SavedReading> }
+export type InitialTerminalReading = { regionId: string; signal: AbortSignal; saved: Promise<SavedReading> }
 type ReadingSource = { hostId: string; sessionId: string; runId: string; runtimeId?: string | undefined }
 type ReadingCursor = { throughByte: number; resizeRevision: number; seedId?: string }
 type Reading = { viewport: TerminalViewportMemory; selection: ISelectionSnapshot | undefined }
