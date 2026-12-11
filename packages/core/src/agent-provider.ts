@@ -7,7 +7,8 @@ import {
   resolveLaunchOptionArgv,
   validateLaunchOptionDeclarations,
   type LaunchOptionDeclaration,
-  type LaunchOptionSelection
+  type LaunchOptionSelection,
+  type TakesLaunchValue
 } from './agent-launch-option.js'
 import {
   createPostureControl,
@@ -349,6 +350,7 @@ export type AgentProviderDefinition = {
   buildArgs(prompt: string, args: readonly string[]): string[]
   hook: AgentNativeHookSpecification
   launchOptions?: readonly LaunchOptionDeclaration[]
+  takesLaunchValue?: TakesLaunchValue
   launchOptionsForReopen?: AgentProvider['launchOptionsForReopen']
   terminalHandshake?: AgentTerminalHandshake
   terminalPromptRender?: AgentTerminalPromptRenderMatcher
@@ -727,7 +729,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
       }
     },
     resolveLaunchArgv(selections, args) {
-      return resolveLaunchOptionArgv(catalog.id, launchOptionDeclarations, selections, args)
+      return resolveLaunchOptionArgv(catalog.id, launchOptionDeclarations, selections, args, definition.takesLaunchValue)
     },
     planPromptInput(prompt, context) {
       const immediate = context?.execution === 'immediate'

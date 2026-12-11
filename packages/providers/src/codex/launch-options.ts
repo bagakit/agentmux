@@ -58,6 +58,20 @@ export const codexValueOptions = new Set(['-c', '--config', '--enable', '--disab
   '-i', '--image', '-m', '--model', '--local-provider', '-p', '--profile', '-s', '--sandbox',
   '-C', '--cd', '--add-dir', '-a', '--ask-for-approval'])
 
+function isPolicyFlag(arg: string): boolean {
+  return arg === '-s' || arg === '-a' || arg === '--sandbox' || arg === '--ask-for-approval'
+}
+
+/** A missing policy enum must not swallow the next native option and orphan its argument. */
+export function codexTakesLaunchValue(arg: string, next: string | undefined): boolean {
+  return codexValueOptions.has(arg) && !(isPolicyFlag(arg) && next !== undefined && codexValueOptions.has(next))
+}
+
+export const CODEX_LAUNCH = {
+  launchOptions: CODEX_LAUNCH_OPTIONS,
+  takesLaunchValue: codexTakesLaunchValue
+}
+
 export function codexConfigValue(arg: string, next: string | undefined): string | undefined {
   if (arg === '-c' || arg === '--config') return next
   if (arg.startsWith('--config=')) return arg.slice('--config='.length)
@@ -73,13 +87,13 @@ export function codexNativeReadArgs(args: readonly string[]): string[] {
     const arg = args[index]!
     const next = args[index + 1]
     if (coupledPermissions.some(({ flag }) => flag === arg)) continue
-    if (arg === '-s' || arg === '-a' || arg === '--sandbox' || arg === '--ask-for-approval') {
-      if (next !== undefined && !next.startsWith('-')) index++
+    const split = next !== undefined && codexTakesLaunchValue(arg, next)
+    if (isPolicyFlag(arg)) {
+      if (split) index++
       continue
     }
     if (arg.startsWith('--sandbox=') || arg.startsWith('--ask-for-approval=') || arg.startsWith('-s') || arg.startsWith('-a')) continue
     const config = codexConfigValue(arg, next)
-    const split = codexValueOptions.has(arg) && next !== undefined
     if (split) index++
     if (config !== undefined && config.includes('=')) {
       const key = config.slice(0, config.indexOf('=')).trim()

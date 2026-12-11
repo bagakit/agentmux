@@ -63,6 +63,11 @@ export const claudeLaunchValueOptions = new Set([
   '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools'
 ])
 
+export const CLAUDE_LAUNCH = {
+  launchOptions: CLAUDE_LAUNCH_OPTIONS,
+  takesLaunchValue: (token: string) => claudeLaunchValueOptions.has(token)
+}
+
 /** Native Claude safe-mode environment values; unrelated nonempty values do not enable it. */
 export function claudeSafeModeEnvironmentEnabled(env: Readonly<Record<string, string | undefined>>): boolean {
   return ['1', 'true', 'yes', 'on'].includes((env.CLAUDE_CODE_SAFE_MODE ?? '').trim().toLowerCase())

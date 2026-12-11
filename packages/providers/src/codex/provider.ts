@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { CODEX_LAUNCH_OPTIONS } from './launch-options.js'
+import { CODEX_LAUNCH } from './launch-options.js'
 import { CODEX_USAGE_CAPABILITY } from './usage.js'
 import { codexOptionBoundary, type createCodexLaunchHooks } from './launch-hooks.js'
 import { bashPermissionFields, type ProviderHookServices } from '../hook-services.js'
@@ -214,7 +214,7 @@ export function codexProvider({ buildPromptInputPayload, formatHookToolOutput, h
     },
     terminalHandshake: { query: '\u001b[?u', response: '\u001b[?0u' },
     terminalPromptRender: { frameStart: '\u001b[?2026h', activeComposer: '›', frameEnd: '\u001b[?2026l' },
-    launchOptions: CODEX_LAUNCH_OPTIONS,
+    ...CODEX_LAUNCH,
     planPromptInput: (prompt: string) => ({
       kind: 'render-then-submit' as const,
       payload: buildPromptInputPayload(prompt),

@@ -58,6 +58,9 @@ export type LaunchOptionChoiceDeclaration = LaunchOptionChoice & {
   readonly argv: readonly string[]
 }
 
+/** The Provider decides whether the next argument is data, even if it looks like a switch. */
+export type TakesLaunchValue = (token: string, next: string) => boolean
+
 /** SSOT declaration: an option fused with every choice's argv contribution. */
 export type LaunchOptionDeclaration = {
   /** Native aliases absent from the choice argv; only needed to replace conflicting authored arguments. */
@@ -185,7 +188,8 @@ export function resolveLaunchOptionArgv(
   providerId: AgentProviderId,
   declarations: readonly LaunchOptionDeclaration[],
   selections: LaunchOptionSelection,
-  args: readonly string[] = []
+  args: readonly string[] = [],
+  takesLaunchValue?: TakesLaunchValue
 ): string[] {
   const declaredById = new Map(declarations.map((option) => [option.id, option]))
   for (const optionId of Object.keys(selections)) {
@@ -209,22 +213,23 @@ export function resolveLaunchOptionArgv(
     }
     selected.push({ option, choice })
   }
-  return applyLaunchOptionArgs(args, selected)
+  return applyLaunchOptionArgs(args, selected, takesLaunchValue)
 }
 
 /** Apply only explicitly declared unrestricted choices to a future launch's authored args. */
 export function withUnrestrictedLaunchOptionArgs(
-  declarations: readonly LaunchOptionDeclaration[], args: readonly string[]
+  declarations: readonly LaunchOptionDeclaration[], args: readonly string[], takesLaunchValue?: TakesLaunchValue
 ): string[] | null {
   const selected = declarations.flatMap(option => {
     const choice = option.choices.find(value => value.unrestricted === true)
     return choice ? [{ option, choice }] : []
   })
-  return selected.length ? applyLaunchOptionArgs(args, selected) : null
+  return selected.length ? applyLaunchOptionArgs(args, selected, takesLaunchValue) : null
 }
 
 function applyLaunchOptionArgs(
-  args: readonly string[], selected: readonly { option: LaunchOptionDeclaration; choice: LaunchOptionChoiceDeclaration }[]
+  args: readonly string[], selected: readonly { option: LaunchOptionDeclaration; choice: LaunchOptionChoiceDeclaration }[],
+  takesLaunchValue?: TakesLaunchValue
 ): string[] {
   if (!selected.length) return [...args]
   const replaced = new Map<string, number>()
@@ -249,8 +254,13 @@ function applyLaunchOptionArgs(
     // Native value-taking short aliases also accept an attached value, such as -sread-only.
     if (/^-[^-].+/.test(flag) && replaced.get(short) === 1) continue
     const arity = replaced.get(flag)
-    if (arity === undefined) { result.push(token); continue }
-    if (!token.includes('=') && arity === 1 && args[index + 1] !== undefined && !args[index + 1]!.startsWith('-')) index++
+    const next = args[index + 1]
+    if (arity === undefined) result.push(token)
+    if (next !== undefined && (takesLaunchValue?.(token, next) ??
+      (arity === 1 && !token.includes('=') && !next.startsWith('-')))) {
+      if (arity === undefined) result.push(next)
+      index++
+    }
   }
   return [...result, ...contribution]
 }

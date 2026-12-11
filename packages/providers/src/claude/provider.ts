@@ -1,5 +1,5 @@
 import { bashPermissionFields, type ProviderHookServices } from '../hook-services.js'
-import { CLAUDE_LAUNCH_OPTIONS } from './launch-options.js'
+import { CLAUDE_LAUNCH } from './launch-options.js'
 import { CLAUDE_USAGE_CAPABILITY } from './usage.js'
 import {
   type claudePlugin, withClaudePlugin, CLAUDE_ASKED_TOOL_END_EVENT, CLAUDE_CHILD_ACTIVITY_EVENT, CLAUDE_TURN_END_DECISION, CLAUDE_TURN_END_EVENT,
@@ -232,7 +232,7 @@ export function claudeProvider({
       permissionOptions: CLAUDE_PERMISSION_OPTIONS
     },
     hook,
-    launchOptions: CLAUDE_LAUNCH_OPTIONS,
+    ...CLAUDE_LAUNCH,
     buildForkArgs: (sessionId: string, _transcriptPath: string | undefined, prompt: string | undefined, args: readonly string[]) => [
       '--resume', sessionId, '--fork-session', ...launchArgs(args, prompt)
     ],
