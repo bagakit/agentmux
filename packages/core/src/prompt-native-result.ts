@@ -1,4 +1,4 @@
-import { agentInputIdentity } from './agent-input-identity.js'
+import { agentInputIdentity, type OriginalInputKey } from './agent-input-identity.js'
 import { dequal } from 'dequal'
 import { agentNativeTurnEnd, sameNativeHandle } from './agent-session-identity.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
@@ -8,24 +8,50 @@ export function finalPromptNativeResult(result: AgentPromptNativeResult | undefi
   return result?.state === 'completed' || result?.state === 'failed' || result?.state === 'interrupted'
 }
 
-/** Called only for a bounded, complete original native cut. A partial page cannot establish adoption uniqueness. */
+type QueueCandidate = { item: AgentSessionHistoryItem; original: OriginalInputKey }
+type QueueCut = {
+  inputs: ReadonlyMap<string, QueueCandidate | null>
+  ends: ReadonlyMap<string, AgentSessionHistoryItem | null>
+}
+
+/** Join only by the unique physical ID in one complete normalized page. The
+ * public text projection may carry a MID instead of the delivery correlation.
+ * Count every raw occurrence, including duplicates that failed adoption. */
+export function queuedPromptNativeCut(raw: readonly AgentSessionHistoryItem[], qualified: readonly AgentSessionHistoryItem[]): QueueCut {
+  const adopted = new Map<string, OriginalInputKey>()
+  for (const item of qualified) {
+    const original = item.conversation?.adoptedInput?.key
+    if (original) adopted.set(item.id, original)
+  }
+  const inputs = new Map<string, QueueCandidate | null>(), ends = new Map<string, AgentSessionHistoryItem | null>()
+  for (const item of raw) {
+    const correlation = item.conversation?.nativeInput?.clientCorrelation
+    if (correlation) {
+      const original = adopted.get(item.id)
+      inputs.set(correlation, original && !inputs.has(correlation) ? { item, original } : null)
+    }
+    if (item.turnId && item.turnOutcome) ends.set(item.turnId, ends.has(item.turnId) ? null : item)
+  }
+  return { inputs, ends }
+}
+
+/** A partial page cannot establish adoption uniqueness. */
 export function queuedPromptNativeResult(record: AgentPromptSubmissionRecord, source: AgentSessionHistorySource,
-  items: readonly AgentSessionHistoryItem[]): AgentPromptNativeResult | undefined {
+  cut: QueueCut): AgentPromptNativeResult | undefined {
   const claim = record.admission, key = claim?.inputKey
   if (claim?.transport !== 'native' || claim.native.outcome !== 'admitted' || !claim.acknowledged || !key ||
       claim.native.plan.operation !== 'queue-idle' || !claim.native.queuedSubmissionId) return
   const plan = claim.native.plan
   if (!plan.clientCorrelation || !dequal(nativeInputCorrelationKey(plan.clientCorrelation), key) ||
       !dequal(claim.intent?.plan, plan) || plan.sourceId !== nativeInputSourceId(source) || plan.threadId !== source.nativeSessionId) return
-  const candidates = items.filter(item => item.conversation?.nativeInput?.clientCorrelation === plan.clientCorrelation)
-  if (candidates.length !== 1) return
-  const input = candidates[0]!, native = input.conversation?.nativeInput
+  const candidate = cut.inputs.get(plan.clientCorrelation)
+  if (!candidate || !dequal(candidate.original, agentInputIdentity(key, claim.inputDispatch).original)) return
+  const input = candidate.item, native = input.conversation?.nativeInput
   if (input.kind !== 'user-message' || !native?.turnId || native.turnId !== input.turnId ||
-      !dequal(native.source, source) || !dequal(input.conversation?.adoptedInput?.key, agentInputIdentity(key, claim.inputDispatch).original) ||
+      native.userMessageRecordId !== undefined || native.queuedSubmissionId !== undefined || !dequal(native.source, source) ||
       input.contentParts.length !== 1 || input.contentParts[0]?.kind !== 'text' || input.contentParts[0].text !== claim.intent?.prompt) return
-  const ends = items.filter(item => item.turnId === native.turnId && item.turnOutcome !== undefined)
-  if (ends.length !== 1) return
-  const end = ends[0]!, outcome = end.turnOutcome!
+  const end = cut.ends.get(native.turnId), outcome = end?.turnOutcome
+  if (!end || !outcome) return
   return { state: outcome.status, run: { ...record.run }, promptSubmissionId: claim.submissionId!, sourceId: plan.sourceId,
     nativeSessionId: source.nativeSessionId, nativeTurnId: native.turnId, recordId: end.id, observedAt: Date.now(),
     ...(end.completedAt === undefined && end.startedAt === undefined ? {} : { nativeObservedAt: end.completedAt ?? end.startedAt! }),

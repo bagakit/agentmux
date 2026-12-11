@@ -205,7 +205,7 @@ import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentP
 import { parseScheduledPromptHistoryRequest } from './scheduled-prompt-history.js'
 import type { ScheduledPromptHistoryRequest, ScheduledPromptHistory } from './scheduled-prompt-history-contract.js'
 import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
-import { finalPromptNativeResult, nativeAckTurnId, promptNativeResult, queuedPromptNativeResult } from './prompt-native-result.js'
+import { finalPromptNativeResult, nativeAckTurnId, promptNativeResult, queuedPromptNativeCut, queuedPromptNativeResult } from './prompt-native-result.js'
 import { transitionAgentSemanticStatus, activityEvidenceSupersedes, nextActivityEvidenceRevision } from './agent-semantic-state.js'
 import { agentEvidenceStale, observeAgent, currentAgentSemanticStatus, isAgentActivityStatusSource } from './agent-status-freshness.js';
 import { runDisplayState, runExitFacts } from './agent-run-status.js'
@@ -5031,7 +5031,7 @@ export class AgentMuxClient {
       // A single page/record is only an adoption candidate. Only this original
       // whole cut may settle a queued input; no extra history scan is started.
       if (nativeInputCoverage && options.cursor === undefined && normalized.nextCursor === null && normalized.changesCursor)
-        await this.observeQueuedPromptResults(agentSessionId, source, items, controller.signal, () => binding.assertCurrent())
+        await this.observeQueuedPromptResults(agentSessionId, source, queuedPromptNativeCut(normalized.items, items), controller.signal, () => binding.assertCurrent())
       const accepted = normalizeSessionHistoryPage(source, { ...normalized, items }, limit)
       const revisioned = purpose === 'conversation' && Array.isArray(page.revisionedIds) ? new Set(page.revisionedIds) : undefined
       return { agentSessionId, sourceHostId: binding.sourceHostId, ...accepted,
@@ -5107,14 +5107,12 @@ export class AgentMuxClient {
 
   /** Persist only qualified original queue results already read in one complete native cut. */
   private async observeQueuedPromptResults(agentSessionId: string, source: AgentSessionHistorySource,
-    items: readonly AgentSessionHistoryItem[], signal: AbortSignal, assertCurrent: () => Promise<void>): Promise<void> {
+    cut: ReturnType<typeof queuedPromptNativeCut>, signal: AbortSignal, assertCurrent: () => Promise<void>): Promise<void> {
     const keys = new Map<string, AgentPromptInputKey>()
-    for (const item of items) {
-      const native = item.conversation?.nativeInput
-      if (!item.conversation?.adoptedInput || !native || native.textMessage) continue
-      // Adoption belongs to the journal input. Settlement belongs to the
-      // exact delivery encoded in the already qualified native correlation.
-      const key = nativeInputCorrelationKey(native.clientCorrelation)
+    for (const [correlation, candidate] of cut.inputs) {
+      if (!candidate) continue
+      // The address names a delivery. Recheck the exact frozen claim below.
+      const key = nativeInputCorrelationKey(correlation)
       if (key?.agentSessionId === agentSessionId) keys.set(JSON.stringify(key), key)
     }
     for (const key of keys.values()) {
@@ -5123,7 +5121,7 @@ export class AgentMuxClient {
         signal.throwIfAborted()
         const record = await this.inspectAgentPromptSubmission(key)
         if (!record || finalPromptNativeResult(record.nativeResult)) continue
-        const result = queuedPromptNativeResult(record, source, items)
+        const result = queuedPromptNativeResult(record, source, cut)
         if (!result) continue
         await assertCurrent()
         const session = await this.store.readMetadata(agentSessionId)
