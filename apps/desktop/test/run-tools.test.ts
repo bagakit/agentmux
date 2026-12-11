@@ -109,6 +109,22 @@ it('keeps shell arguments and private paths out of every group and retained memb
   expect(JSON.stringify([...tools.members!])).not.toMatch(/private|secret|--/u)
 })
 
+it('recognizes a leading node title without searching shell arguments, paths or npm descendants', async () => {
+  const f = fixture()
+  f.sampler.trackRun('run', 100, 'local')
+  const path = fixturePath('secret/node')
+  const frame = await f.sample(root, row(101, 100, 50, 'node (worker)'),
+    row(102, 100, 20, `node --config ${path}`), row(103, 100, 10, pack), row(104, 103, 25, 'node worker'),
+    row(105, 100, 1, 'bash -c node worker'), row(106, 100, 2, `sh -c ${path}`),
+    row(107, 100, 4, 'node-worker'), row(108, 100, 8, fixturePath('private/node/helper')))
+  expect(groups(frame)).toMatchObject([
+    { name: 'node', instances: 2, processCount: 2, rssKib: 70, repeatParentPid: null },
+    { name: 'probe-tool', instances: 1, processCount: 2, rssKib: 35, repeatParentPid: null },
+    { name: 'other', instances: 4, processCount: 4, rssKib: 15 }
+  ])
+  expect(JSON.stringify(frame.process)).not.toMatch(/secret|worker|config|private|helper/u)
+})
+
 it('requires the same parent and exact launcher title, never a shared executable or display name', async () => {
   const f = fixture()
   f.sampler.trackRun('run', 100, 'local')
@@ -283,8 +299,9 @@ it.for([1, 64])('one shared scan and one attribution per child with %i unrelated
   } } })
 })
 
-it('reads a real child title from the platform process table through the public metrics port', async () => {
-  const child = spawn(process.execPath, ['-e', 'process.title="npm exec probe";process.stdout.write("ready");process.stdin.resume()'], { env: {} })
+const childTitles = [['npm exec probe', 'probe'], ['node (worker)', 'node']] as const
+it.each(childTitles)('reads a real child titled %s through the public metrics port', async (title, name) => {
+  const child = spawn(process.execPath, ['-e', 'process.title=process.argv[1];process.stdout.write("ready");process.stdin.resume()', title], { env: {} })
   const exited = once(child, 'exit')
   const sampler = new ProcessResourceSampler()
   const port = createResourceMetricsPort({ sampler, currentWindow: () => null })
@@ -296,7 +313,7 @@ it('reads a real child title from the platform process table through the public 
     await vi.waitFor(() => {
       expect(latest?.process.state).toBe('available')
       const sample = parseMetricsObservation(latest)
-      const tool = groups(sample).find(group => group.name === 'probe')
+      const tool = groups(sample).find(group => group.name === name)
       expect(tool?.instances).toBe(1)
       expect(tool?.oldestAgeSeconds).toBeGreaterThanOrEqual(0)
       expect(tool?.rssKib).toBeGreaterThan(0)
