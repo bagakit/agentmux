@@ -194,6 +194,38 @@ const bot = (id: string): ConnectionRecord => ({
     intake: { state: 'unknown', reason: 'not-tested' }, delivery: { state: 'unknown', reason: 'not-tested' } }
 })
 
+it('routes a saved legacy Lark identity from its Host without registering it as a live platform', async () => {
+  const target = { hostId: 'local', runtimeId: 'original-host' }
+  const legacy = bot('legacy')
+  legacy.config.adapterId = 'lark'
+  const unrelated = bot('other')
+  unrelated.config = { ...unrelated.config, adapterId: 'lark', application: { domain: 'other.example', appId: 'cli_other' } }
+  expect(settingsCatalog.channelPresentation(legacy.config.application, 'lark')).toBeNull()
+  vi.spyOn(api.connections, 'hostingTarget').mockResolvedValue(target)
+  const call = vi.spyOn(api.connections, 'call').mockImplementation(async method => {
+    if (method === 'connection.ls') return { connections: [bot('current'), legacy, unrelated] }
+    throw new Error('No platform setup for this identity')
+  })
+  await dom.render(<SettingsPanel initialSection="agent-connectors" onClose={() => {}} />)
+  expect(dom.container.querySelector('[data-connector-instance="other"]')?.tagName).toBe('DIV')
+  await dom.click('[data-connector-instance="legacy"]')
+  expect(dom.container.querySelector('[data-legacy-connection]')?.textContent).toContain('cli_legacy')
+  expect(call.mock.calls.filter(([method]) => method === 'connection.ls')).toEqual([['connection.ls', {}, target], ['connection.ls', {}, target]])
+  expect(call.mock.calls.some(([method]) => method.startsWith('connection.setup.'))).toBe(false)
+  await dom.click('[data-connection-editor] .connector-editor-actions .small-button')
+  await searchFor('Connection name', 'Original draft')
+  const field = dom.container.querySelector<HTMLInputElement>('[aria-label="Connection name"]')
+  await dom.click('[aria-label="Back to Agent Connectors"]')
+  await dom.click('[data-connector-instance="current"]')
+  expect(dom.container.querySelector('[data-channel-target-issue]')).not.toBeNull()
+  await dom.click('[aria-label="Back to Agent Connectors"]')
+  await dom.click('[data-connector-instance="legacy"]')
+  expect(dom.container.querySelector('[data-channel-target-issue]')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Connection name"]')).toBe(field)
+  expect(field?.value).toBe('Original draft')
+  expect(call.mock.calls.some(([method]) => method === 'connection.configure')).toBe(false)
+})
+
 it('opens one exact bot on its own Host and keeps a local filter when returning to the library', async () => {
   const target = { hostId: 'local', runtimeId: 'original-host' }
   const human = vi.spyOn(api.userContext, 'call')

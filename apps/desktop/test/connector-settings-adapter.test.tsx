@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import type { ConnectionConfigureInput } from '@agentmux/core/connections'
+import { manualConnectionScope, restoredManualConnectionIntents } from '../src/renderer/src/lib/manual-connection-intent'
 import { unwrapSessionInputOperationResult } from '../src/shared/session-input-result.js'
 import { act } from 'react'
 import { join, resolve } from 'node:path'
@@ -99,6 +101,38 @@ describe('Mounted Settings preserves the registered adapter identity', () => {
       sdkReceivers: sdk.sockets.length, sdkAck: sdk.ack(), durableEvent: { ingressId: retained.ingresses[0]!.ingressId, externalMessageId: retained.ingresses[0]!.externalMessageId, body: retained.ingresses[0]!.body }
     }, null, 2) + '\n')
   })
+  it('renames only the legacy record beside a same-name registered bot without credential or setup actions', async () => {
+    const current = { ...feishuConfig, enabled: false }
+    const legacy = { ...current, connectionId: 'legacy-bot', adapterId: 'lark',
+      application: { domain: 'open.larksuite.com', appId: 'cli_legacy' }, credentialRef: 'legacy-credential' }
+    for (const connection of [current, legacy]) {
+      await services.connections.configure({ operationId: 'seed-' + connection.connectionId, expectedRevision: null, connection })
+    }
+    await dom.render(<ExternalConnectionsSettings connections={connections} hostingTarget={hostingTarget} active />)
+    await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelectorAll('[data-connection]')).toHaveLength(2) })
+    const card = '[data-connection="legacy-bot"]'
+    expect(dom.container.querySelector(card)?.textContent).toContain('Legacy Lark')
+    expect(dom.container.querySelector('[data-connection="feishu-connection"]')?.textContent).not.toContain('Legacy Lark')
+    await dom.click(card + ' button')
+    expect(dom.container.querySelector('[data-legacy-connection]')?.textContent).toContain('cli_legacy')
+    expect(dom.container.querySelector('[data-management-open], [data-connector-return-agent]')).toBeNull()
+    await dom.click('[data-connection-editor] .connector-editor-actions .small-button')
+    expect(dom.container.querySelector('input[type=password], [aria-label="Connection enabled"]')).toBeNull()
+    await fill('Connection name', 'Original local record')
+    await dom.click('[data-connection-save]')
+    await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Application saved.') })
+    const writes = vi.mocked(api.connections.call).mock.calls.filter(([method]) => method === 'connection.configure')
+    const renamed = { ...legacy, label: 'Original local record' }
+    expect(writes).toEqual([['connection.configure', { operationId: expect.any(String), expectedRevision: 1, connection: renamed }, hostingTarget]])
+    const saved = (await services.connections.list()).connections
+    expect(saved).toHaveLength(2)
+    expect(saved.find(item => item.config.connectionId === legacy.connectionId)).toMatchObject({ revision: 2, config: renamed })
+    expect(saved.find(item => item.config.connectionId === current.connectionId)).toMatchObject({ revision: 1, config: current })
+    expect(api.connections.storeCredential).not.toHaveBeenCalled()
+    expect(api.connections.inspectCredential).not.toHaveBeenCalled()
+    expect(sdk.sockets).toHaveLength(0)
+    expect(sdk.request).not.toHaveBeenCalled()
+  })
   it.each(['feishu', 'lark'])('edits an existing %s identity without replacing or aliasing it', async adapterId => {
     const credential = await services.secrets.store({ operationId: 'seed-credential', secret: 'fixture-credential' })
     await services.connections.configure({ operationId: 'seed-application', expectedRevision: null, connection: { ...feishuConfig, adapterId, credentialRef: credential.credentialRef, enabled: false } })
@@ -112,4 +146,101 @@ describe('Mounted Settings preserves the registered adapter identity', () => {
     expect(sdk.sockets).toHaveLength(0)
     expect(sdk.request).not.toHaveBeenCalled()
   })
+})
+
+const legacyRecord = { ...feishuConfig, adapterId: 'lark', enabled: false }
+const intentKey = manualConnectionScope('lark', hostingTarget)
+const retained = () => useAppStore.getState().manualConnectionIntents[intentKey]
+const previewLegacy = () => dom.render(<ExternalConnectionsSettings connections={connections} hostingTarget={hostingTarget} active />)
+const waitForElement = (selector: string) => vi.waitFor(async () => {
+  await act(async () => {})
+  expect(dom.container.querySelector(selector)).not.toBeNull()
+})
+async function clickAction(text: string) {
+  const action = [...dom.container.querySelectorAll('button')].find(button => button.textContent?.trim() === text)
+  expect(action, text).toBeDefined()
+  expect(action!.disabled).toBe(false)
+  await act(async () => action!.click())
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(dom.container.querySelector('[data-connection-save]')?.textContent ?? '').not.toMatch(/Saving|Checking/)
+  })
+}
+function restoreLegacyDraft(pending?: ConnectionConfigureInput) {
+  const draft = { view: 'edit', selectedConnectionId: legacyRecord.connectionId, selectedAdapterId: 'lark',
+    label: 'Renamed', enabled: false, appId: legacyRecord.application.appId, domain: legacyRecord.application.domain }
+  useAppStore.setState({ manualConnectionIntents: restoredManualConnectionIntents({
+    [intentKey]: { channel: 'lark', target: hostingTarget, draft, pending }
+  }) })
+}
+it.each(['missing','new','enabled','credential','other application','other adapter','different label','valid'])(
+  'continues a retained legacy rename only for the exact saved record (%s)', async scenario => {
+    if (scenario !== 'missing') await services.connections.configure({ operationId: 'seed', expectedRevision: null, connection: legacyRecord })
+    const connection = { ...legacyRecord, label: 'Renamed' }
+    if (scenario === 'enabled') connection.enabled = true
+    if (scenario === 'credential') connection.credentialRef = 'changed'
+    if (scenario === 'other application') connection.application = { ...connection.application, appId: 'cli_elsewhere' }
+    if (scenario === 'other adapter') connection.adapterId = 'feishu'
+    if (scenario === 'different label') connection.label = 'Other'
+    const pending = { operationId: 'retained-rename', expectedRevision: scenario === 'new' ? null : 1, connection }
+    restoreLegacyDraft(pending)
+    await previewLegacy()
+    await clickAction('Check this save')
+    await clickAction('Continue this save')
+    const writes = vi.mocked(api.connections.call).mock.calls.filter(([method]) => method === 'connection.configure')
+    expect(writes).toEqual(scenario === 'valid' ? [['connection.configure', pending, hostingTarget]] : [])
+    expect(retained()?.pending).toEqual(scenario === 'valid' ? undefined : pending)
+    expect(api.connections.inspectCredential).not.toHaveBeenCalled()
+    expect(api.connections.storeCredential).not.toHaveBeenCalled()
+  })
+
+it('preserves the local name across a revision conflict and asks before retrying against the latest legacy record', async () => {
+  await services.connections.configure({ operationId: 'seed', expectedRevision: null, connection: legacyRecord })
+  restoreLegacyDraft()
+  await previewLegacy()
+  await waitForElement('[data-legacy-connection]')
+  const newer = { ...legacyRecord, label: 'Concurrent name', credentialRef: 'newer-reference' }
+  await services.connections.configure({ operationId: 'concurrent', expectedRevision: 1, connection: newer })
+  await clickAction('Save changes')
+  await clickAction('Check this save')
+  await clickAction('Review latest record')
+  expect(dom.container.querySelector('[data-legacy-connection]')?.textContent).toContain(newer.label)
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Connection name"]')?.value).toBe('Renamed')
+  expect(retained()?.pending).toBeUndefined()
+  expect((await services.connections.list()).connections[0]?.revision).toBe(2)
+  await clickAction('Save changes')
+  expect(await saved()).toMatchObject({ revision: 3, config: { ...newer, label: 'Renamed' } })
+})
+
+it.each([false, true])('returns to independent setup after a missing legacy record (pending save %s)', async pending => {
+  restoreLegacyDraft(pending ? { operationId: 'missing', expectedRevision: 1, connection: { ...legacyRecord, label: 'Renamed' } } : undefined)
+  await previewLegacy()
+  if (pending) {
+    await clickAction('Check this save')
+    await clickAction('Leave without saving')
+  } else await clickAction('Back to bots')
+  await dom.click('[data-enrollment-existing]')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Connection app ID"]')?.value).toBe('')
+  expect(retained()?.pending).toBeUndefined()
+  expect(vi.mocked(api.connections.call).mock.calls.some(([method]) => method === 'connection.configure')).toBe(false)
+})
+
+it('keeps a pending name when the original Host cannot refresh its saved records', async () => {
+  await services.connections.configure({ operationId: 'seed', expectedRevision: null, connection: legacyRecord })
+  const pending = { operationId: 'lost-response', expectedRevision: 1, connection: { ...legacyRecord, label: 'Renamed' } }
+  restoreLegacyDraft(pending)
+  await previewLegacy()
+  await waitForElement('[data-legacy-connection]')
+  await clickAction('Check this save')
+  const call = vi.mocked(api.connections.call)
+  call.mockImplementationOnce(call.getMockImplementation()!).mockRejectedValueOnce(new Error('Host list unavailable'))
+  await clickAction('Continue this save')
+  expect(dom.container.textContent).toContain('Host list unavailable')
+  expect(retained()?.pending).toEqual(pending)
+  expect(call.mock.calls.some(([method]) => method === 'connection.configure')).toBe(false)
+  await services.connections.configure(pending)
+  await clickAction('Check this save')
+  expect(retained()?.pending).toBeUndefined()
+  expect(dom.container.querySelector('[data-legacy-connection]')?.textContent).toContain('Renamed')
+  expect(call.mock.calls.some(([method]) => method === 'connection.configure')).toBe(false)
 })
