@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
 import { channelInputMessageId } from '../src/agent-message-input.js'
 import { consumeConversationWindowPage, projectConversationWindow } from '../src/conversation.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
@@ -190,6 +191,40 @@ it.each([['indexed', 0], ['journal', 0], ['journal', 32], ['conflicting-source',
   for (const [id, run, op] of reads.mock.calls) expect([id, run, op]).toEqual([h.key.agentSessionId, h.key.expectedRun, h.key.messageId])
   expect(h.nativeWrites).toHaveBeenCalledTimes(terminal ? 0 : 1)
   expect(h.writes).toHaveBeenCalledTimes(terminal ? 1 : 0)
+})
+
+it.each(['original', 'missing', 'different', 'duplicate'] as const)(
+  'settles an adopted external message only with one frozen queue correlation (%s)', async evidence => {
+  const h = await fixture('queue')
+  h.setMode('accept')
+  expect((await h.submit()).status).toBe('admitted')
+  const claim = (await h.client.inspectAgentPromptSubmission(h.key))!.admission!
+  if (claim.transport !== 'native') throw new Error('Expected original native queue admission')
+  const wire = claim.intent!.prompt, correlation = claim.native.plan.clientCorrelation
+  const clientId = evidence === 'missing' ? undefined : evidence === 'different' ? createNativeInputCorrelation(h.key) : correlation
+  const event = (type: string, ordinal: number, id?: string) => ({
+    timestamp: new Date(ordinal * 1000).toISOString(), ordinal, type: 'event_msg',
+    payload: { type, thread_id: 'original-native', turn_id: 'turn-one',
+      ...(id ? { item: { type: 'UserMessage', id, client_id: clientId, content: [{ type: 'text', text: wire }] } } : {}) }
+  })
+  await writeFile(join(h.root, 'original.jsonl'), [
+    { type: 'session_meta', payload: { id: 'original-native', cwd: h.root, history_mode: 'paginated' } },
+    event('task_started', 1), event('item_completed', 2, 'one'),
+    ...(evidence === 'duplicate' ? [event('item_completed', 3, 'two')] : []), event('task_complete', 4)
+  ].map(row => JSON.stringify(row) + '\n').join(''))
+  const page = await h.client.sessionHistoryPage(h.key.agentSessionId)
+  expect(page.nextCursor).toBeNull()
+  expect(page.changesCursor).toBeTruthy()
+  const rows = page.items.filter(item => item.kind === 'user-message')
+  expect(rows).toHaveLength(evidence === 'duplicate' ? 2 : 1)
+  for (const row of rows) expect(row.conversation).toMatchObject({ adoptedInput: { key: h.key }, nativeInput: { textMessage: true } })
+  const observed = await h.client.inspectAgentPromptSubmission(h.key)
+  expect(observed?.nativeResult).toMatchObject(evidence === 'original'
+    ? { state: 'completed', nativeTurnId: 'turn-one', correlation: { kind: 'native-adoption',
+      clientCorrelation: correlation, nativeRecordId: rows[0]!.id, queuedSubmissionId: 'queued-native' } }
+    : { state: 'unknown' })
+  expect(h.nativeWrites).toHaveBeenCalledOnce()
+  expect(h.writes).not.toHaveBeenCalled()
 })
 
 async function manualInput(h: Awaited<ReturnType<typeof fixture>>, submissionId = 'manual-original') {

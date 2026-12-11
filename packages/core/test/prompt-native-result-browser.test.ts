@@ -3,7 +3,7 @@ import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
 import { parsePromptSubmissionRecord } from '../src/prompt-submission-record.js'
-import { promptNativeResult, queuedPromptNativeResult } from '../src/prompt-native-result.js'
+import { promptNativeResult, queuedPromptNativeCut, queuedPromptNativeResult } from '../src/prompt-native-result.js'
 import type { AgentMuxStoredAgentSession, AgentSessionHistoryItem } from '../src/types.js'
 
 function fixture(queue: boolean) {
@@ -44,7 +44,7 @@ it('bundles the native-result protocol leaf for a browser without Node modules o
 
 it.each([false, true])('retains the normalized original native result for queue=%s', queue => {
   const h = fixture(queue)
-  expect(queue ? queuedPromptNativeResult(h.record, h.source, h.items) : promptNativeResult(h.record, h.session))
+  expect(queue ? queuedPromptNativeResult(h.record, h.source, queuedPromptNativeCut(h.items, h.items)) : promptNativeResult(h.record, h.session))
     .toMatchObject({ state: 'completed', nativeTurnId: 'original-turn', promptSubmissionId: 'original-input' })
 })
 
@@ -63,5 +63,13 @@ it.each(['key', 'plan', 'source', 'adopted-key'] as const)('a queued result refu
   else if (field === 'plan') admission.intent!.plan = { ...admission.native.plan, actorId: 'other-actor' }
   else if (field === 'source') h.items[0]!.conversation!.nativeInput!.source = { ...h.source, providerId: 'other-provider' }
   else h.items[0]!.conversation!.adoptedInput!.key = { ...h.key, expectedRun: { runId: 'other-run' } }
-  expect(queuedPromptNativeResult(h.record, h.source, h.items)).toBeUndefined()
+  expect(queuedPromptNativeResult(h.record, h.source, queuedPromptNativeCut(h.items, h.items))).toBeUndefined()
+})
+
+it.each(['unadopted duplicate', 'other record', 'second end'] as const)('refuses a queue cut with %s', mismatch => {
+  const h = fixture(true), qualified = structuredClone(h.items)
+  if (mismatch === 'unadopted duplicate') h.items.push({ ...h.items[0]!, id: 'other-record' })
+  else if (mismatch === 'second end') h.items.push({ ...h.items[1]!, id: 'other-end' })
+  else qualified[0]!.id = 'other-record'
+  expect(queuedPromptNativeResult(h.record, h.source, queuedPromptNativeCut(h.items, qualified))).toBeUndefined()
 })
