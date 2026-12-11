@@ -42,7 +42,7 @@ function guards(input: unknown): string[] {
   return Array.from(input, item => fragment(rpcString(item, 'Guard')))
 }
 
-function target(edit: KnowledgeEdit, spaceId?: string) {
+function target(edit: Pick<KnowledgeEdit, 'path' | 'expectedResource' | 'expectedRevision'>, spaceId?: string) {
   return { zoneId: edit.expectedResource.zoneId, ...(spaceId === undefined ? {} : { spaceId }),
     path: edit.path, expectedResource: edit.expectedResource, expectedRevision: edit.expectedRevision }
 }
@@ -65,25 +65,25 @@ function parseEdit(input: unknown, spaceId?: string): KnowledgeEdit {
   return edit
 }
 const mapping = ['hostId', 'workspaceId', 'workspacePath', 'zoneId', 'zonePath', 'logicalDirectory'] as const
-const sameZone = (a: FileReadResource, b: FileReadResource) => mapping.every(k => a[k] === b[k])
+export const sameKnowledgeZone = (a: FileReadResource, b: FileReadResource) => mapping.every(k => a[k] === b[k])
 export function parseKnowledgeCorrection(input: unknown): KnowledgeCorrection {
   const p = rpcRecord(input, ['mode', 'sourceRef', 'scopeRef', 'spaceId', 'entry', 'index'])
   if (p.mode !== 'apply' && p.mode !== 'check') invalid('Choose check or apply explicitly.')
   const spaceId = p.spaceId === undefined ? undefined : rpcString(p.spaceId, 'Space')
   const entry = parseEdit(p.entry, spaceId)
   const index = p.index === undefined ? undefined : parseEdit(p.index, spaceId)
-  if (index && (!sameZone(entry.expectedResource, index.expectedResource) || entry.expectedResource.path === index.expectedResource.path))
+  if (index && (!sameKnowledgeZone(entry.expectedResource, index.expectedResource) || entry.expectedResource.path === index.expectedResource.path))
     invalid('Choose distinct originals within one exact Zone.')
   return { mode: p.mode, sourceRef: rpcString(p.sourceRef, 'Source reference'), scopeRef: rpcString(p.scopeRef, 'Scope reference'),
     ...(spaceId === undefined ? {} : { spaceId }), entry, ...(index ? { index } : {}) }
 }
 
-async function observe(client: FilesClient, edit: KnowledgeEdit, spaceId?: string) {
+export async function observeKnowledgeFile(client: FilesClient, edit: Pick<KnowledgeEdit, 'expectedResource' | 'path'>, spaceId?: string) {
   const { hostId, workspaceId, workspacePath, zoneId } = edit.expectedResource
   const params = { zoneId, path: edit.path, expectedResource: { hostId, workspaceId, workspacePath },
     maxBytes: limit, ...(spaceId === undefined ? {} : { spaceId }) }
   const { resource, result } = parseFileReadResult(await client.call('file.read', params), params)
-  if (!resource || !sameZone(resource, edit.expectedResource) || resource.path !== edit.expectedResource.path)
+  if (!resource || !sameKnowledgeZone(resource, edit.expectedResource) || resource.path !== edit.expectedResource.path)
     throw new AgentMuxError('Missing or changed original.', result.status === 'unknown' ? result.code : 'RESOURCE_CHANGED')
   if (result.status === 'deleted') return { revision: null, content: '' }
   if (result.status !== 'read') throw new AgentMuxError('Original unavailable.', 'code' in result ? result.code : 'NOT_TEXT')
@@ -112,7 +112,7 @@ const initial = (edit: KnowledgeEdit): KnowledgeObservation => ({
 async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit: KnowledgeEdit): Promise<KnowledgeObservation> {
   const out = initial(edit)
   try {
-    const prior = await observe(client, edit, request.spaceId)
+    const prior = await observeKnowledgeFile(client, edit, request.spaceId)
     out.observedRevision = prior.revision
     // A check can recognize an already corrected version. To publish anything, pin
     // the freshly observed version even when only the navigation needs work.
@@ -125,9 +125,22 @@ async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit
     const missing = (edit.keep ?? []).flatMap((key, i) => unique(prior.content, key) ? [] : [i])
     if (missing.length) return { ...out, status: 'guard-failed', failedKeep: missing }
     if (!content.trim() || bytes(content).length > limit || !satisfies(content, edit, out)) return { ...out, status: 'guard-failed' }
-    out.proposedRevision = digest(content)
-    if (request.mode === 'check') return { ...out, status: 'different' }
-    const fields = { ...target(edit, request.spaceId), content }
+    if (request.mode === 'check') return { ...out, status: 'different', proposedRevision: digest(content) }
+    return await publishKnowledgeFile(client, edit, content, request.spaceId)
+  } catch (error) {
+    return { ...out, status: 'unavailable', code: error instanceof AgentMuxError ? error.code : 'OBSERVATION_FAILED' }
+  }
+}
+
+/** Internal exact-CAS publisher, also used for the guarded MEMORY.md line. */
+export async function publishKnowledgeFile(client: FilesClient, edit: Pick<KnowledgeEdit, 'path' | 'expectedResource' | 'expectedRevision'>,
+  content: string, spaceId?: string): Promise<KnowledgeObservation> {
+  const out: KnowledgeObservation = { resource: edit.expectedResource, expectedRevision: edit.expectedRevision,
+    observedRevision: edit.expectedRevision, write: 'none', status: 'skipped' }
+  if (bytes(content).length > limit) return { ...out, status: 'guard-failed', code: 'CONTENT_TOO_LARGE' }
+  out.proposedRevision = digest(content)
+  try {
+    const fields = { ...target(edit, spaceId), content }
     out.write = 'unknown'
     let saved: FileWriteReceipt
     if (edit.expectedRevision === null) {
@@ -141,7 +154,7 @@ async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit
     if (saved.status === 'conflict') return { ...out, status: 'conflict', observedRevision: saved.observedRevision }
     if (saved.status !== 'written') return { ...out, status: saved.status === 'unknown' ? 'unconfirmed' : 'unavailable', code: saved.code }
     out.savedRevision = saved.revision
-    const readBack = await observe(client, edit, request.spaceId)
+    const readBack = await observeKnowledgeFile(client, edit, spaceId)
     out.readBackRevision = readBack.revision
     out.status = readBack.revision === saved.revision && saved.revision === out.proposedRevision &&
       readBack.content === content ? 'verified' : 'diverged'

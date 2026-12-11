@@ -5,14 +5,14 @@
     "schedules": [
       {
         "id": "dreaming-rsi",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "title": "DreamingRSI",
         "description": "Review work evidence and save a method candidate for evaluation.",
         "defaultTiming": {
           "everyMs": 604800000
         },
         "category": "general",
-        "prompt": "Run one DreamingRSI review of this occurrence's authorized records. Look for a recurring failure or repeated correction. This review permits a candidate only. Preserve active methods and original evidence.\nRead amux knowledge playbook dream. If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save and verify a draft via the authorized original entrypoint, keeping the problem, change and rationale.\nReport the draft location if saved and what someone could do differently next time. Leave adoption and rollback to the original authority."
+        "prompt": "Run one DreamingRSI review of this occurrence's authorized records. Look for a recurring failure or repeated correction. This review permits a candidate only. Preserve active methods and original evidence.\nFor managed memory failures run amux knowledge dream --help and the read-only AMUX Mem Bench review for the exact authorized scope. Require a candidate verdict and confirmed failure evidence before proposing this change. Never apply the trial to live notes.\nRead amux knowledge playbook dream. If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save and verify a draft via the authorized original entrypoint, keeping the problem, change and rationale.\nReport the draft location if saved and what someone could do differently next time. Leave adoption and rollback to the original authority."
       },
       {
         "id": "daily-work-plan",

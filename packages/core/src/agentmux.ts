@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { manageKnowledgeMemory, type MemoryRequest } from './knowledge-memory.js'
+import { reviewKnowledgeMemory, type MemoryReview } from './knowledge-memory-bench.js'
 import { correctKnowledge, type KnowledgeCorrection } from './knowledge-correction.js'
 import { verifyGoalTicketProof } from '@agentmux/demand/goal-ticket-crypto'
 import { meshPeerCode, decodeMeshPeerCode } from './mesh-peer-code.js'
@@ -330,7 +332,7 @@ async function main(): Promise<number> {
     return 0
   }
   if (method === 'system.endpoint') invocation.params = {}
-  if (method !== 'knowledge.correct' && !isAgentMuxRpcMethod(method)) throw new AgentMuxError('Command has no public service method.', 'INVALID_CLI_ARGUMENT')
+  if (method !== 'knowledge.memory' && method !== 'knowledge.dream' && method !== 'knowledge.correct' && !isAgentMuxRpcMethod(method)) throw new AgentMuxError('Command has no public service method.', 'INVALID_CLI_ARGUMENT')
   const credentials = agentMuxRpcEnvironmentCredentials()
   if (credentials && invocation.sourceHost && (method === 'goal.plan.discover' || method === 'goal.plan.review-request' ||
       (method === 'goal.plan.active' || method === 'goal.plan.claim' || method === 'goal.plan') && invocation.params.hostId !== undefined))
@@ -338,6 +340,14 @@ async function main(): Promise<number> {
   const client = await connectAgentMuxCliSource({ endpoint, ...(invocation.sourceHost === undefined ? {} : { sourceHost: invocation.sourceHost }), ...(credentials ? { credentials } : {}) })
   selectedSource = client.source
   try {
+    if (method === 'knowledge.memory' || method === 'knowledge.dream') {
+      const result = method === 'knowledge.memory' ? await manageKnowledgeMemory(client, invocation.params as MemoryRequest)
+        : await reviewKnowledgeMemory(client, invocation.params as MemoryReview)
+      const ok = ['current', 'withdrawn', 'candidate', 'unchanged'].includes(result.status) ||
+        (result.status === 'pending' && (invocation.params as MemoryRequest).action === 'begin')
+      write({ ok, operation: method, result })
+      return ok ? 0 : 1
+    }
     if (method === 'knowledge.correct') {
       const result = await correctKnowledge(client, invocation.params as KnowledgeCorrection)
       const ok = result.status === 'verified' || result.status === 'current'

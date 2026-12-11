@@ -1,3 +1,4 @@
+import { memoryIndexForLaunch } from '@agentmux/core'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { migrateTopicDirectories } from './mote-directory-maintenance.mjs'
 import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
@@ -159,7 +160,7 @@ async function initialFileContext(directory: string, fileName: string): Promise<
       content = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))
     } finally { await handle.close() }
     return optionalFileContext(directory, fileName, renderAmuxProtocol('topic-context', 'original-file', {
-      file: fileName, version: wikiVersion(content), content
+      file: fileName, version: wikiVersion(content), content: fileName === MOTE_MEMORY_PATH ? memoryIndexForLaunch(content) : content
     }))
   } catch (error) {
     const text = renderAmuxProtocol('topic-context', 'unavailable-file', {

@@ -14,6 +14,7 @@ examples:
 
 ~~~text
 Run one DreamingRSI review of this occurrence's authorized records. Look for a recurring failure or repeated correction. This review permits a candidate only. Preserve active methods and original evidence.
+For managed memory failures run amux knowledge dream --help and the read-only AMUX Mem Bench review for the exact authorized scope. Require a candidate verdict and confirmed failure evidence before proposing this change. Never apply the trial to live notes.
 Read [knowledge-dream](../core/guides/actions/knowledge-dream.md "amux:ref"). If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save and verify a draft via the authorized original entrypoint, keeping the problem, change and rationale.
 Report the draft location if saved and what someone could do differently next time. Leave adoption and rollback to the original authority.
 ~~~
