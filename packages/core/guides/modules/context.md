@@ -244,8 +244,10 @@ erase history, retract a sent message or resolve an in-flight operation.
 <!-- amux:generated command:context.query -->
 <!-- amux:generated command:context.around -->
 
-Check the account first. Discovery uses adapterId and accountId. Keep both unchanged and pass
-next as after even on empty pages. Manual entry of a known conversation remains available.
+Check the account first. Discovery uses adapterId and accountId. Add an optional query of at most
+64 characters to search by name or ID when the connector supports native search. Keep the account
+and query unchanged and pass next as after even on empty pages. Manual entry of a known
+conversation remains available.
 A source with continuous true opts in to background checks on the running Host. Without it
 collection is manual. Metadata retention limits future writes for that source including shared
 and live checks. Existing stored content stays in place. Changing a reading grant alone does not

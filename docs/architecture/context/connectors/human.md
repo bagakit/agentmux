@@ -54,7 +54,7 @@ Lark OpenAPI 只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取
 
 `discover` 每次由原连接器核对用户账号、等待 Host 复核授权，再读一页，最多 50 个会话。每项只给原生 ID 和可用的名称。空页也可能有后续页，按原账号用 `next` 续查，直到它为 `null`。发现不查询对方资料，也不创建订阅。
 
-- Lark CLI 按原用户请求群和单聊列表，携带 `types=p2p,group`。只保留会话 ID 与可用名称。
+- Lark CLI 没有查询词时仍按原用户请求群和单聊列表，使用 `types=p2p,group` 的原始 API。输入查询词时使用 `im +chat-list --types p2p,group` 逐页读取，并按同一词筛选群名、单聊名和会话 ID，分页游标绑定原查询词。只保留会话 ID 与可用名称。
 - Lark OpenAPI 沿用飞书的[群列表](https://open.feishu.cn/document/server-docs/group/chat/list)只含用户加入的群，不含单聊。应用需启用机器人能力并具备群信息读取权限，如 `im:chat:read`。调用仍使用用户令牌。按 `has_more` 和 `page_token` 续查。
 - Slack 的 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/) 按当前用户的成员关系列举公开频道、私有频道、单聊与多人私聊。可见范围受 `channels:read`、`groups:read`、`im:read`、`mpim:read` 限制。按 [next_cursor](https://docs.slack.dev/apis/web-api/pagination/) 续查。
 
