@@ -101,6 +101,14 @@ export function installLarkPreview() {
   }
   const probe = { botId, setupId, owner, calls, credentialWrites: [] as Array<{ operationId: string }>,
     boundary: 'Controlled current public DTOs; real App and Settings owners. No platform, keychain, live Runtime or external messaging.',
+    addLegacyRecord() {
+      const connectionId = 'preview-legacy'
+      records.set(connectionId, { ...record, config: { ...record.config,
+        connectionId, adapterId: 'lark', label: 'Archived research bot',
+        application: { domain: 'open.feishu.cn', appId: 'cli_preview_legacy' }
+      } })
+      return connectionId
+    },
     state: () => ({ service: structuredClone(service), records: [...records.values()].map(item => structuredClone(item)), setup: structuredClone(operation) }) }
   api.connections.call = async <M extends ConnectionMethod>(method: M, raw: ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<ConnectionResultMap[M]> => {
     if (!target || !owns(target)) return original(method, raw, target)

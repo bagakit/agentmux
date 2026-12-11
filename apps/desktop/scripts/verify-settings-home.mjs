@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import fs from 'node:fs/promises'
+import fs, { constants } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
@@ -208,7 +208,7 @@ try {
       if(takeoverMutationLoads>before) await fs.writeFile(path.join(evidence,'takeover-mutant.css'),css.toString())
     }}]}},
     build:{target:'esnext',outDir:compiled,emptyOutDir:true,minify:false}})
-  await fs.cp(compiled,path.join(evidence,'compiled'),{recursive:true})
+  await fs.cp(compiled,path.join(evidence,'compiled'),{recursive:true,mode:constants.COPYFILE_FICLONE})
   const visual = path.join(evidence,'visual'), stderr=[]
   await fs.mkdir(visual)
   if(takeoverMutant) assert.equal(takeoverMutationLoads,1,'One exact compact preview declaration is mutated')
@@ -277,7 +277,10 @@ try {
     assert.equal(capture.exitCode,0,render.failure?.message)
     assert.equal(render.passed,true,render.failure?.message)
     if (domains) {
-      assert.equal(render.frames.length,26 + 2 * render.catalog.length, 'Full domain navigation review')
+      assert.equal(render.frames.length,30 + 2 * render.catalog.length, 'Full domain navigation review')
+      for (const state of ['directory','name']) for (const theme of ['dark','light']) {
+        assert.ok(render.frames.some(frame=>frame.file===`legacy-${state}-${theme}.png` && frame.theme===theme))
+      }
       for (const { id } of render.catalog) {
         for (const [prefix, theme] of [['', 'dark'], ['compact-', 'light']]) {
           assert.ok(render.frames.some(frame => frame.file === `${prefix}${id}.png` && frame.page === id && frame.theme === theme), 'Missing original editor: ' + prefix + id)

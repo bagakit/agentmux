@@ -1139,6 +1139,37 @@ app.whenReady().then(async () => {
       await click(node('[data-settings-section="mobile"]'))
       await until(`!!document.querySelector('[data-settings-pane="mobile"]:not([hidden])')`)
       assert.equal(await read('window.settingsHomeProbe.saves.length'), 0)
+
+      // Keep the ordinary directory baselines unchanged. Now add an older
+      // identity beside the registered one on the same private preview Host.
+      const legacyId = await read('window.settingsHomeProbe.larkPreview.addLegacyRecord()')
+      for (const [width, height, color] of [[1440,908,'dark'],[500,840,'light']]) {
+        await resize(width,height)
+        await theme(color)
+        await nav('agent-connectors')
+        const original = node(`[data-connector-instance="${legacyId}"]`)
+        await until(`${original}?.checkVisibility()`)
+        await capture('legacy-directory-'+color,'agent-connectors',color,'coexisting identities')
+        await click(original)
+        const legacy = '[data-settings-pane="lark"]:not([hidden]) [data-legacy-connection]'
+        await until(`${node(legacy)}?.checkVisibility()`)
+        assert.ok(await read(`${node(legacy)}.textContent.includes("cli_preview_legacy")`))
+        const field = '[data-settings-pane="lark"] [aria-label="Connection name"]'
+        if (!await read(`${node(field)}?.checkVisibility()`))
+          await click(node(legacy+' ~ .connector-editor-actions button'))
+        await until(`${node(field)}?.checkVisibility()`)
+        if (color === 'dark') {
+          assert.equal(await read(`${node(field)}.value`), 'Archived research bot')
+          await fill(field,'Research archive')
+        }
+        assert.equal(await read(`${node(field)}.value`), 'Research archive', 'The same identity retains the unsaved name')
+        assert.equal(await read(`!!${node('[data-settings-pane="lark"] [data-channel-target-issue]')}`), false, 'Revisiting the same bot is not a conflicting request')
+        await capture('legacy-name-'+color,'lark',color,'name draft, no save')
+        await nav('overview')
+      }
+      assert.deepEqual(await read('window.settingsHomeProbe.larkPreview.credentialWrites'),[])
+      assert.equal(await read('window.settingsHomeProbe.larkPreview.calls.some(call=>call.effect)'),false)
+      assert.equal(await read('window.settingsHomeProbe.saves.length'),0)
       result.passed = true
       return
     }
