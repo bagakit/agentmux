@@ -304,3 +304,94 @@
   .goal-plan-levels__steps { flex-wrap: wrap; max-height: 112px; overflow: auto; }
   .goal-plan-levels__steps button { flex-grow: 0; flex-basis: calc(25% - var(--sp-2)); min-width: 98px; }
 }
+
+.goal-plan__views { width: 94px; margin: 0; background: var(--surface-0); }
+.goal-plan__zoom { min-width: 68px; }
+.goal-plan__hint { color: var(--text-2); }
+.goal-plan-node__ordinal { display: none; font: 550 var(--fs-meta)/15px var(--font-sans); font-variant-numeric: tabular-nums; }
+.goal-plan__hint > span { display: none; }
+.goal-plan__guide, .goal-plan__key, .goal-plan__finish { display: flex; align-items: center; gap: var(--sp-2); }
+.goal-plan__guide { flex-wrap: wrap; gap: var(--sp-3) var(--sp-6); padding-block: var(--sp-2) var(--sp-4); color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.goal-plan__guide > :last-child { margin-inline-start: auto; }
+.goal-plan__key > span:first-child { color: var(--blue); }
+.goal-plan__key > span:last-child { color: var(--green-text); }
+.goal-plan__finish { font-weight: 550; }
+.goal-plan__plot { display: contents; }
+
+/* Every Ticket keeps its original button. Fixed row centers and a common
+   coordinate system let us display the whole network without scaling text. */
+.goal-plan__canvas[data-overview] {
+  --goal-plan-inline-reading: 0;
+  max-height: min(84vh, 740px); padding: 0; scroll-padding-top: 48px; scroll-snap-type: none;
+  background-color: var(--surface-0);
+  .goal-plan__plot {
+    display: block; position: relative; margin-inline: auto;
+    min-width: calc(var(--goal-plan-columns) * clamp(62px, 13cqw, 132px));
+    max-width: calc(var(--goal-plan-columns) * 328px);
+  }
+  &[data-enlarged] .goal-plan__plot { min-width: calc(var(--goal-plan-columns) * 100cqw / var(--goal-visible-columns, 5)); }
+  &[data-enlarged] .goal-plan-node__heading { grid-template-columns: auto auto minmax(0, 1fr); }
+  &[data-enlarged] .goal-plan-node__ordinal { display: block; color: var(--text-2); }
+  .goal-plan-levels { padding: 0; position: sticky; top: 0; z-index: 3; background: var(--surface-0); }
+  .goal-plan-levels__steps, .goal-plan__columns {
+    display: grid; grid-template-columns: repeat(var(--goal-plan-columns), minmax(0, 1fr)); gap: 0; padding: 0; min-height: 0;
+  }
+  .goal-plan-levels__steps { max-height: none; overflow: visible; }
+  .goal-plan-levels__steps button { grid-template-columns: auto auto; align-items: center; justify-content: center; gap: var(--sp-1) var(--sp-3); padding: var(--sp-4) 0 0; min-width: 0; border-radius: 0; }
+  .goal-plan-levels__bar { width: 100%; margin-block-start: var(--sp-2); height: 2px; }
+  .goal-plan__columns { height: var(--goal-plan-height); }
+  .goal-plan__edges { display: block; inset: auto 0 0; }
+  .goal-plan__edge { stroke: color-mix(in srgb, var(--text-3) 68%, var(--surface-0)); stroke-width: 1.1; vector-effect: non-scaling-stroke; }
+  .goal-plan__edge--live { stroke: var(--green); }
+  .goal-plan__edge[data-goal-path] { marker-end: var(--goal-arrow); }
+  &[data-goal-trace] .goal-plan__edge:not([data-goal-path]) { opacity: .23; }
+  .goal-plan__edge[data-goal-path='upstream'] { stroke: var(--goal-path-before); stroke-width: 1.65; }
+  .goal-plan__edge[data-goal-path='downstream'] { stroke: var(--goal-path-after); stroke-width: 1.65; }
+  .goal-plan__depth, .goal-plan__boundary, .goal-plan-node__reader-slot { display: none; }
+  .goal-plan__column { container: lane / inline-size; min-width: 0; width: 100%; }
+  .goal-plan__nodes { width: var(--goal-plan-card); margin-inline: auto; align-items: center; gap: 0; padding: 0; border: none; }
+  .goal-plan-node { border-radius: var(--radius-sm); height: calc(100% - 12px); max-height: 78px; }
+  .goal-plan-node__head { padding: 0 var(--sp-3); }
+  .goal-plan-node__title { font-size: var(--fs-body); font-weight: 530; line-height: 15px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .goal-plan-node__mark { background: none; width: 14px; height: 15px; }
+  [data-density="short"] .goal-plan-node { height: calc(100% - 4px); }
+  [data-density="compact"] .goal-plan-node { height: calc(100% - 1px); border-radius: 3px; }
+  [data-density="compact"] .goal-plan-node__head { min-height: 16px; padding-inline: var(--sp-2); }
+  [data-density="compact"] .goal-plan-node__heading { gap: var(--sp-1); }
+  [data-density="compact"] .goal-plan-node__title, [data-density="short"] .goal-plan-node__title { -webkit-line-clamp: 1; font-size: var(--fs-meta); font-weight: 450; }
+  .goal-plan-node__metadata { display: none; }
+  .goal-plan__column:has(.goal-plan-node__head:is(:hover, :focus)) { z-index: 2; }
+  .goal-plan-node[data-goal-path="current"] .goal-plan-node__head:is(:hover, :focus) .goal-plan-node__metadata {
+    display: flex; position: absolute; box-sizing: border-box; z-index: 1; pointer-events: none;
+    width: min(236px, 48vw); padding: var(--sp-4) var(--sp-5); gap: var(--sp-2) var(--sp-4);
+    border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); box-shadow: 0 4px 16px color-mix(in srgb, var(--text) 8%, transparent);
+    color: var(--text-2); font-size: var(--fs-meta);
+  }
+  .goal-plan-node__preview-title { flex-basis: 100%; font: 600 var(--fs-body)/1.4 var(--font-sans); color: var(--text); overflow-wrap: anywhere; }
+  [data-preview="below"] .goal-plan-node__metadata { top: calc(100% + var(--sp-3)); }
+  [data-preview="above"] .goal-plan-node__metadata { bottom: calc(100% + var(--sp-3)); }
+  [data-align="start"] .goal-plan-node__metadata { left: 0; }
+  [data-align="end"] .goal-plan-node__metadata { right: 0; }
+}
+/* Always enter enlarged reading on whole columns, including narrow panes. */
+@container goal-plan (max-width: 1200px) { .goal-plan__plot { --goal-visible-columns: 4; } }
+@container goal-plan (max-width: 960px) {
+  .goal-plan__plot { --goal-visible-columns: 3; }
+  .goal-plan__hint > span { display: inline; }
+}
+@container goal-plan (max-width: 720px) { .goal-plan__plot { --goal-visible-columns: 2; } }
+@container goal-plan (max-width: 480px) { .goal-plan__plot { --goal-visible-columns: 1; } }
+@container lane (max-width: 119px) {
+  .goal-plan__canvas[data-overview] .goal-plan-node__head { padding-inline: 0; }
+  .goal-plan__canvas[data-overview] .goal-plan-node__heading { grid-template-columns: auto auto; justify-content: center; gap: var(--sp-1); }
+  .goal-plan__canvas[data-overview] .goal-plan-node__title { display: none; }
+  .goal-plan__canvas[data-overview] .goal-plan-node__ordinal { display: block; }
+  .goal-plan__canvas[data-overview] .goal-plan-node { max-height: 30px; }
+}
+@container goal-plan (max-width: 740px) {
+  .goal-plan__canvas[data-overview] .goal-plan-levels__steps button { grid-template-columns: 1fr; text-align: center; }
+  .goal-plan__canvas[data-overview] .goal-plan-levels__steps strong { justify-self: center; }
+  .goal-plan__canvas[data-overview] .goal-plan-levels__bar { grid-column: auto; }
+  .goal-plan__guide { gap: var(--sp-1) var(--sp-4); padding-block: 0 var(--sp-3); }
+  .goal-plan__hint { order: 1; flex-basis: 100%; }
+}
