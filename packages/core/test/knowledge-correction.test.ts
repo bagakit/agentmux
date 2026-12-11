@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { correctKnowledge, type KnowledgeCorrection, type KnowledgeEdit } from '../src/knowledge-correction.js'
+import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { fileUploadRevision, type AgentMuxRpcFilesOwner, type FileReadParams, type FileWriteParams, type FileCreateParams } from '../src/public-rpc-files.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
@@ -164,4 +166,25 @@ it('preserves the original request while an observation is in flight and blocks 
   const g = fixture()
   expect((await correctKnowledge(g.client, other)).entry).toMatchObject({ status: 'guard-failed', failedKeep: [1] })
   expect(g.calls).toEqual(['read ' + path])
+})
+
+it('retains the Agent caller on both Files writes and never turns a source reference into the writer', async () => {
+  const h = await rpcOwnerFixture()
+  const root = await mkdtemp(join(tmpdir(), 'correction-actor-')), socketPath = join(root, 'ctrl.sock')
+  const f = fixture(), actors: unknown[] = []
+  const files = { ...f.files, write: async (...args: Parameters<AgentMuxRpcFilesOwner['write']>) => {
+    actors.push(args[1]?.actor)
+    return f.files.write(...args)
+  } }
+  const server = new AgentMuxControlServer({ socketPath, coreClients: h.coreClients, files })
+  try {
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath }, credentials: h.credentials })
+    try {
+      const result = await correctKnowledge(rpc, { ...plan(), sourceRef: 'review-by-another-person' })
+      expect(result.status).toBe('verified')
+      expect(actors).toEqual(Array(2).fill({ kind: 'agent', id: h.credentials.agentSessionId }))
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+    } finally { await rpc.dispose() }
+  } finally { await server.stop(); await h.close(); await rm(root, { recursive: true, force: true }) }
 })

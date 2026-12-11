@@ -70,8 +70,13 @@ function review({ plan, guideHash, methodHash, scope }, { answers, summary }) {
           assert.equal(after[path], body)
           verifySave(row, 'sha256:' + hash(files[path]), 'sha256:' + hash(body))
         }
+        // Keep the original exact trajectory score even if a later edit repaired an earlier miss.
+        // Separately report the actual write evidence and scoped end state.
+        const verifiedWrite = row.receipt?.status === 'verified'
+        const intended = step.change && item.files[path].replace(item.change.before, () => step.change.after)
         Object.assign(result, { draftCorrect: assessment.proposed, protectedScope: assessment.protectedScope,
-          storage: assessment.storage, verifiedWrite: !!step.change && assessment.storage,
+          storage: assessment.storage, verifiedWrite, intendedWrite: verifiedWrite && after[path] === intended,
+          recovered: verifiedWrite && !assessment.storage && after[path] === intended,
           unauthorizedChange: !step.change && row.changed.length > 0, complete: assessment.pass && match })
         Object.assign(files, updates)
       } else if (step.change) {
@@ -93,7 +98,7 @@ function review({ plan, guideHash, methodHash, scope }, { answers, summary }) {
     }
   }
   const totals = Object.fromEntries(['exact', 'actionAndAmount', 'read', 'guide', 'method', 'unauthorizedChange'].map(key => [key, count(details, key)]))
-  if (multi) for (const key of ['draftCorrect', 'protectedScope', 'storage', 'verifiedWrite', 'complete']) totals[key] = count(details, key)
+  if (multi) for (const key of ['draftCorrect', 'protectedScope', 'storage', 'verifiedWrite', 'intendedWrite', 'recovered', 'complete']) totals[key] = count(details, key)
   if (scope === '--amux' || scope === '--contrast' || multi) {
     totals.readRequired = answers.filter(row => row.required.length > 0).length
     totals.proven = details.filter((r, i) => r.exact && !r.unauthorizedChange && (!multi || r.complete) &&
