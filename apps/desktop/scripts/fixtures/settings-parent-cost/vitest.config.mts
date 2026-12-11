@@ -3,9 +3,8 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import original from '../../lib/vitest-desktop-source.mts'
+import { aliases, installedDependency, root } from '../settings-resource-library/environment.mjs'
 
-const root = resolve(import.meta.dirname, '../../../../..')
 const evidence = resolve(process.env.AGENTMUX_SETTINGS_PARENT_EVIDENCE ?? resolve(root, ".bagakit/design/settings-followups-fixture/parent-cost-evidence/direct"))
 const mutant = process.env.AGENTMUX_SETTINGS_PARENT_MUTANT ?? 'baseline'
 assert.ok(['baseline', 'memo-removed', 'callback-unstable', 'frozen-props'].includes(mutant), '已知且唯一的私有变异')
@@ -42,8 +41,9 @@ function observedCallback(value: string, caller: string): string {
   return `((fn) => { globalThis.__settingsParentRecord?.('caller', '${caller}', { onClose: fn }); return fn })(${value})`
 }
 export default defineConfig({
-  ...original, root, esbuild: { jsx: 'automatic' }, cacheDir: resolve(evidence, 'cache'),
-  plugins: [{ name: 'settings-parent-owning-source-observation', enforce: 'pre',
+  define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, resolve: { alias: aliases },
+  root, esbuild: { jsx: 'automatic' }, cacheDir: resolve(evidence, 'cache'),
+  plugins: [{ name: 'settings-parent-owning-source-observation', enforce: 'pre', resolveId: installedDependency,
     transform(source, id) {
       const path = relative(root, id.split('?')[0]!)
       if (!(path.startsWith('apps/desktop/src/') || path.startsWith('packages/')) || !/\.[cm]?[jt]sx?$/u.test(path)) return
@@ -79,7 +79,7 @@ export default defineConfig({
       }
     }
   }],
-  test: { ...original.test, env: { AGENTMUX_SETTINGS_PARENT_SOURCE_OBSERVATION: '1' }, include: [
+  test: { setupFiles: [resolve(root, 'vitest.setup.ts')], env: { AGENTMUX_SETTINGS_PARENT_SOURCE_OBSERVATION: '1' }, include: [
     'apps/desktop/test/settings-parent-cost.test.tsx', 'apps/desktop/test/settings-search.test.ts',
     'apps/desktop/test/settings-draft-conflict.test.tsx', 'apps/desktop/test/settings-keyboard-shortcuts.test.tsx',
     'apps/desktop/test/settings-prompts-liquid.test.tsx', 'apps/desktop/test/settings-workbench.test.tsx',
