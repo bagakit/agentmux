@@ -77,6 +77,136 @@ async function desktopProjectFixture() {
 }
 
 describe('Topic knowledge content owner uses original files and Core membership', () => {
+  it('creates in a directory Project and moves to a displayed Project without replacing any other occurrence', async () => {
+    const f = await projectFixture(), topicId = mintObjectId(), entryId = mintObjectId()
+    try {
+      const created = await runCompiledObjectCli(['topic', 'create', '--space', 'local', '--topic', topicId, '--title', 'Notes'], f.env)
+      expect(created.code, created.stderr).toBe(0)
+      const { topic } = JSON.parse(created.stdout).result
+      expect(topic).toMatchObject({ topicId, ownerSpaceId: 'local', projectSpaceIds: ['local'], categorySpaceIds: [] })
+      const { zoneId, directoryPath } = topic
+      expect((await f.client.call('topic.category.ls', {})).categories).toEqual([])
+      const preview = await f.client.call('topic.migrate.preview', {})
+      expect(preview).toMatchObject({ topics: [], required: false, unavailable: [] })
+      expect(await f.client.call('topic.migrate.apply', { expectedRevision: preview.spatialRevision }))
+        .toMatchObject({ migratedTopicIds: [], spatialRevision: preview.spatialRevision, backupPath: null })
+      const { entry } = await f.client.call('topic.knowledge.write', { topicId, entryId, title: 'Research', content: 'Evidence',
+        form: 'derived', certainty: 'proposal', scope: 'Ranking', sources: [{ kind: 'topic', topicId }], expectedRevision: null })
+      const search = (categorySpaceId: string) => f.client.call('topic.knowledge.search', { query: 'Evidence', categorySpaceId })
+      expect((await search('local')).entries).toEqual([entry])
+      const { category } = await f.client.call('topic.category.create', { categoryId: CATEGORY, title: 'Reading' })
+      for (const spaceId of ['other', category.spaceId]) await f.state.bind({ kind: 'zone-space', spaceId, zoneId }, false)
+      const current = (await f.state.read())!, graph = current.graph
+      graph.tabs.push({ tabId: 'chat', zoneId, workspaceId: f.workspace.id, name: null, regionIds: ['thread'] })
+      graph.regions.push({ regionId: 'thread', tabId: 'chat', kind: 'agent', agentSessionId: 'session', runId: 'run',
+        execution: { hostId: f.workspace.hostId, cwd: directoryPath } })
+      graph.resources['tab:chat'] = { draft: 'Keep draft' }
+      const before = await f.state.commit({ expectedRevision: current.revision, graph })
+      const original = (await f.client.call('topic.inspect', { topicId })).topic!
+      expect(original).toMatchObject({ zoneId, ownerSpaceId: 'local', categorySpaceIds: [category.spaceId],
+        projectSpaceIds: ['local', 'other', category.spaceId], chatIds: ['chat'] })
+      await expect(f.client.call('topic.move', { topicId, targetSpaceId: 'other', expectedRevision: before.revision }))
+        .rejects.toMatchObject({ code: 'PROJECT_TOPIC_TARGET_CHANGED' })
+      await expect(f.client.call('topic.move', { topicId, targetSpaceId: category.spaceId, expectedRevision: current.revision }))
+        .rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+      expect(await f.state.read()).toEqual(before)
+      const moved = await runCompiledObjectCli(['topic', 'move', '--topic', topicId, '--to-space', category.spaceId,
+        '--revision', String(before.revision)], f.env)
+      expect(moved.code, moved.stderr).toBe(0)
+      const receipt = JSON.parse(moved.stdout).result
+      expect(receipt).toMatchObject({ previousCategorySpaceIds: [category.spaceId], topic: { topicId, zoneId, directoryPath,
+        ownerSpaceId: category.spaceId, projectSpaceIds: ['other', category.spaceId], categorySpaceIds: [category.spaceId] } })
+      expect((await search('local')).entries).toEqual([])
+      expect((await search(category.spaceId)).entries).toEqual([entry])
+      const retry = await f.client.call('topic.create', { topicId, title: 'Ignored', spaceId: 'local' })
+      expect(retry.topic).toEqual(receipt.topic)
+      const back = await f.client.call('topic.move', { topicId, targetSpaceId: 'local', expectedRevision: receipt.spatialRevision })
+      expect(back).toMatchObject({ previousCategorySpaceIds: [category.spaceId], topic: { topicId, zoneId,
+        ownerSpaceId: 'local', projectSpaceIds: ['other', 'local'], categorySpaceIds: [], directoryPath, chatIds: ['chat'] } })
+      const reopened = (await new AgentMuxSpatialStateStore(f.state.path).read())!.graph
+      expect(projectCatalog(reopened).topics).toMatchObject([{ topicId, zoneId, ownerSpaceId: 'local', spaceIds: ['other', 'local'] }])
+      expect(reopened.tabs).toEqual(before.graph.tabs)
+      expect(reopened.regions).toEqual(before.graph.regions)
+      expect(reopened.resources['tab:chat']).toEqual(before.graph.resources['tab:chat'])
+      expect((await f.client.call('topic.knowledge.read', { topicId, entryId })).entry).toEqual(entry)
+      expect((await f.client.call('topic.ls', {})).topics).toEqual([back.topic])
+    } finally { await f.client.dispose() }
+  })
+
+  it('keeps a promoted directory Topic searchable without including an unrelated displayed Mote', async () => {
+    const f = await projectFixture(), topicId = mintObjectId(), entryId = mintObjectId()
+    try {
+      const { topic } = await f.client.call('topic.create', { spaceId: 'local', topicId, title: 'Retained' })
+      const { entry } = await f.client.call('topic.knowledge.write', { topicId, entryId, title: 'Research', content: 'Evidence',
+        form: 'derived', certainty: 'proposal', scope: 'Ranking', sources: [{ kind: 'topic', topicId }], expectedRevision: null })
+      const { promotion } = await f.client.call('topic.promote.apply', { topicId, operationId: mintObjectId() })
+      expect(promotion).toMatchObject({ state: 'complete', topic: { topicId, zoneId: topic.zoneId, contentKind: 'mote',
+        projectSpaceIds: ['local'], ownerSpaceId: null } })
+      const privateMote = await f.scratch.ensureMote(f.workspace, mintObjectId())
+      const zoneId = topicContentZoneId(f.workspace, privateMote), spaceId = topicContentSpaceId(f.workspace, privateMote)
+      const directoryPath = scratchTopicPhysicalPath(f.workspace, privateMote)
+      const { graph, revision } = (await f.state.read())!
+      graph.spaces.push({ spaceId, kind: 'mote', topicId: privateMote.id, name: 'Private', hostId: 'local', directoryPath, projectId: null })
+      graph.zones.push({ zoneId, workspaceId: f.workspace.id, kind: 'home', hostId: 'local', directoryPath, branch: null })
+      graph.bindings.push({ zoneId, spaceId }, { zoneId, spaceId: 'local' })
+      graph.resources['zone:' + zoneId] = { spaceId, topicId: privateMote.id, contentKind: 'mote', workspaceId: f.workspace.id }
+      await f.state.commit({ expectedRevision: revision, graph })
+      await mkdir(join(directoryPath, 'knowledge'))
+      const { revision: _revision, ...stored } = entry
+      await writeFile(join(directoryPath, 'knowledge', entryId + '.json'), JSON.stringify({ ...stored, topicId: privateMote.id }))
+      expect((await f.client.call('topic.knowledge.read', { topicId, entryId })).entry).toEqual(entry)
+      const reads = vi.spyOn(f.state, 'read')
+      const results = await f.owner.call('topic.knowledge.search', { query: 'Evidence', categorySpaceId: 'local' })
+      expect(results.entries).toEqual([entry])
+      expect(reads).toHaveBeenCalledTimes(1)
+      expect((await f.client.call('topic.ls', {})).topics.map(value => value.topicId)).toEqual([topicId])
+    } finally { await f.client.dispose() }
+  })
+
+  it('checks the selected Project before creating files and again before binding retained content', async () => {
+    const f = await projectFixture(), topicId = mintObjectId(), code = 'PROJECT_TOPIC_TARGET_CHANGED'
+    const create = (spaceId: string) => f.client.call('topic.create', { topicId, title: 'Retained', spaceId })
+    try {
+      await expect(create('other')).rejects.toMatchObject({ code })
+      await expect(create('absent')).rejects.toMatchObject({ code })
+      await expect(lstat(scratchTopicStorageRoots(f.workspace.path).topics)).rejects.toMatchObject({ code: 'ENOENT' })
+      const ensure = f.scratch.ensure.bind(f.scratch)
+      vi.spyOn(f.scratch, 'ensure').mockImplementationOnce(async (...args) => {
+        const snapshot = await ensure(...args)
+        const current = (await f.state.read())!
+        current.graph.spaces[0]!.projectId = null
+        await f.state.commit({ expectedRevision: current.revision, graph: current.graph })
+        return snapshot
+      })
+      await expect(create('local')).rejects.toMatchObject({ code })
+      const original = (await f.scratch.read(f.workspace, topicId))!
+      const file = join(scratchTopicPhysicalPath(f.workspace, original), 'topic.md')
+      await writeFile(file, '# Keep authored notes\n')
+      const current = (await f.state.read())!
+      expect(projectCatalog(current.graph).topics).toEqual([])
+      current.graph.spaces[0]!.projectId = 'local'
+      await f.state.commit({ expectedRevision: current.revision, graph: current.graph })
+      expect((await create('local')).topic).toMatchObject({ topicId, ownerSpaceId: 'local', categorySpaceIds: [] })
+      expect(await readFile(file, 'utf8')).toBe('# Keep authored notes\n')
+    } finally { await f.client.dispose() }
+  })
+
+  it('does not promote a display to ownership after the explicit owner loses its binding', async () => {
+    const f = await projectFixture(), topicId = mintObjectId()
+    try {
+      const { topic } = await f.client.call('topic.create', { spaceId: 'local', topicId, title: 'Research' })
+      const { category } = await f.client.call('topic.category.create', { categoryId: CATEGORY, title: 'Reading' })
+      await f.state.bind({ kind: 'zone-space', zoneId: topic.zoneId, spaceId: category.spaceId }, false)
+      const current = await f.state.bind({ kind: 'zone-space', zoneId: topic.zoneId, spaceId: 'local' }, true)
+      const original = await f.client.call('topic.inspect', { topicId })
+      expect(original.topic).toMatchObject({ ownerSpaceId: null, projectSpaceIds: [category.spaceId] })
+      await expect(f.client.call('topic.move', { topicId, targetSpaceId: category.spaceId, expectedRevision: current.revision }))
+        .rejects.toMatchObject({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' })
+      expect(await f.client.call('topic.migrate.preview', {})).toMatchObject({ topics: [], unavailable: [{ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }] })
+      expect(await f.state.read()).toEqual(current)
+    } finally { await f.client.dispose() }
+  })
+
   it('checks the original Project Topic ID before creating any local category or Topic files through RPC or CLI', async () => {
     const f = await projectFixture(), topicId = mintObjectId(), otherId = mintObjectId()
     try {
@@ -468,6 +598,28 @@ describe('Topic knowledge content owner uses original files and Core membership'
     expect(await f.state.read()).toEqual(before)
     expect(await readFile(join(created.topic.directoryPath, 'topic.md'), 'utf8')).toBe(body)
   })
+  it('retains one Project when a registered directory also holds a managed category description', async () => {
+    const f = await fixture(), topicId = mintObjectId()
+    const { spaceId, directoryPath, hostId } = f.owner.categoryDescriptor(CATEGORY, 'Original')
+    const folder = { spaceId, directoryPath, hostId, projectId: 'registered', kind: 'folder' as const, name: 'Original' }
+    const root = { zoneId: 'directory', workspaceId: 'source', kind: 'directory' as const, directoryPath, hostId, branch: null }
+    await f.state.commit({ expectedRevision: 0, graph: { spaces: [folder], zones: [root], bindings: [{ zoneId: root.zoneId, spaceId }],
+      tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {} } })
+    const { category } = await f.owner.call('topic.category.create', { categoryId: CATEGORY, title: 'Original' })
+    const { topic } = await f.owner.call('topic.create', { topicId, categoryId: CATEGORY, title: 'Draft' })
+    await f.owner.call('topic.category.rename', { categoryId: CATEGORY, title: 'Renamed', expectedRevision: category.revision! })
+    const graph = (await new AgentMuxSpatialStateStore(f.state.path).read())!.graph
+    expect(graph.spaces).toEqual([{ ...folder, name: 'Renamed' }])
+    expect(graph.zones).toContainEqual(root)
+    expect(projectCatalog(graph)).toMatchObject({
+      projects: [{ spaceId, projectId: 'registered', categoryId: CATEGORY, directoryZoneIds: [root.zoneId], ownedTopicZoneIds: [topic.zoneId] }],
+      topics: [{ topicId, zoneId: topic.zoneId, ownerSpaceId: spaceId, source: 'managed' }]
+    })
+    const inspected = (await f.owner.call('topic.inspect', { topicId })).topic!
+    expect(inspected).toMatchObject({ ownerSpaceId: spaceId, projectSpaceIds: [spaceId], categorySpaceIds: [spaceId] })
+    expect((await f.owner.call('topic.ls', { categoryId: CATEGORY })).topics).toEqual([inspected])
+  })
+
   it('keeps category directory identity and rejects stale title saves through the original file CAS', async () => {
     const f = await fixture()
     const first = await f.owner.call('topic.category.create', { categoryId: CATEGORY, title: '工作' })
@@ -500,6 +652,10 @@ describe('Topic knowledge content owner uses original files and Core membership'
         categoryId: '22222222-2222-4222-8222-222222222222', title: 'Destination'
       })
       const { topicId, zoneId } = topic
+      // Legacy categories did not store an explicit owner.
+      const legacy = (await f.state.read())!
+      delete (legacy.graph.resources['zone:' + zoneId] as Record<string, unknown>).ownerSpaceId
+      await f.state.commit({ expectedRevision: legacy.revision, graph: legacy.graph })
       const binding = { kind: 'zone-space' as const, spaceId: category.spaceId, zoneId }
       await client.call('space.bind', { operationId: 'add-reference', binding })
       const before = (await f.state.read())!
