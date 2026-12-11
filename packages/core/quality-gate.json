@@ -198,6 +198,7 @@
     "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts",
     "project-topic-commit": "packages/core/test/project-topic.test.ts",
     "project-model": "packages/core/test/project-model.test.ts",
+    "project-topic-target": "packages/core/test/project-topic-target.test.ts",
     "project-catalog": "packages/core/test/project-catalog-rpc.test.ts",
     "project-markdown-sections": "packages/core/test/project-section.test.ts",
     "project-link-commit": "apps/host/test/project-continuity.test.ts",
@@ -364,6 +365,7 @@
       "original-takeover-endpoints",
       "project-topic-commit",
       "project-model",
+      "project-topic-target",
       "project-catalog",
       "project-link-commit"
     ],
@@ -390,5 +392,5 @@
       "run-tool-metrics"
     ]
   },
-  "revision": "efb3c3d8203f54bb690821a0f1d1cf4f3b80cca47b9b74aa446cf79c08ec9b13"
+  "revision": "2068998c39023da0103fc6e2b2ae248cfe50fa8c40ccf47cc31bc64426de4585"
 }
