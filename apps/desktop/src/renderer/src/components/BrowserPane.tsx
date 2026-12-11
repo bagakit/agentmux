@@ -1082,7 +1082,7 @@ function BrowserPaneContent({
     const managementOpen = management === 'open'
     const toolbar = visible && managementOpen && savedToolbar && toolbarEdit.open
       ? browserToolbarValue(savedToolbar, toolbarEdit.record) : savedToolbar
-    const regionSurface = stagePresentation?.target.surface ?? regionSplitSurface
+    const regionSurface = presentation?.target.surface ?? regionSplitSurface
     const inSurvey = regionSurface === 'survey'
     const startPageConfig = presentation ? presentation.target.browserStartPage : startPage
     const regionSplitAllowed = regionSurface !== undefined && regionSurface !== 'survey'
