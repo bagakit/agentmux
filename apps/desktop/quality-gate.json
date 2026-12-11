@@ -675,6 +675,10 @@
     "native-context-readings": "apps/desktop/test/agent-context-headroom.test.tsx",
     "narrow-browser-toolbar": "apps/desktop/test/browser-toolbar-overflow.test.tsx",
     "browser-toolbar-layout": "apps/desktop/test/browser-toolbar-layout.test.tsx",
+    "browser-link-handoff": "apps/desktop/test/browser-app-link-handoff.test.ts",
+    "browser-link-presentation": "apps/desktop/test/browser-presentation-host.test.tsx",
+    "browser-native-registration": "apps/desktop/test/browser-presentation-registration-recovery.test.tsx",
+    "browser-preview-coverage": "apps/desktop/test/browser-presentation-native-coverage.test.tsx",
     "browser-address-editing": "apps/desktop/test/browser-address-input-callers.test.tsx",
     "survey-page-finder": "apps/desktop/test/survey-profile-workface.test.tsx",
     "terminal-refresh-stream": "apps/desktop/test/terminal-checkpoint-continuation.test.tsx",
@@ -925,6 +929,8 @@
   },
   "coverage": {
     "performance": [
+      "browser-native-registration",
+      "browser-preview-coverage",
       "project-rail-tree",
       "survey-page-location",
       "native-permission-card",
@@ -1219,6 +1225,10 @@
       "native-context-readings",
       "narrow-browser-toolbar",
       "browser-toolbar-layout",
+      "browser-link-handoff",
+      "browser-link-presentation",
+      "browser-native-registration",
+      "browser-preview-coverage",
       "browser-address-editing",
       "survey-page-finder",
       "terminal-refresh-stream",
@@ -1476,5 +1486,5 @@
       "toolkit-status-metrics"
     ]
   },
-  "revision": "e3835dde3791d2aed4b6b8fa7b5e67f90be188bbaa77371057fbbcddcd5d2421"
+  "revision": "6454416142d63e022c2d5764c090166e554f0563a6c6d32c849e2c7ff004fe9e"
 }
