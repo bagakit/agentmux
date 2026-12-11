@@ -18,7 +18,7 @@ import type { TerminalSessionSource } from '../src/renderer/src/lib/terminal-ses
 import { TERMINAL_REPLAY_BATCH_BYTES, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { parseRendererPerformanceSnapshot } from '@agentmux/core/control'
-import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
+import { checkpointTerminalViewReadings, readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder'
 import { RuntimeController } from '../src/main/runtime-controller'
 
@@ -1363,10 +1363,20 @@ it.each(['retained', 'expired', 'timed out', 'cancelled'] as const)('opens persi
     }
     const first = await open('')
     await act(() => first.scrollToLine(30))
+    const { initial } = await member.mock.results[0]!.value
+    expect(readTerminalViewObservation({ regionId, sessionId: initial.id, runId: run.runId })).toBeUndefined()
+    await checkpointTerminalViewReadings()
+    expect(save).toHaveBeenCalledExactlyOnceWith(regionId, expect.objectContaining({ ...position, line: 30 }))
+    expect(await store.readTerminalRegionReading(regionId)).toMatchObject({
+      source: { hostId: initial.hostId, sessionId: initial.id, runtimeId: f.d.owner.runtimeId, runId: run.runId } })
+    await checkpointTerminalViewReadings()
+    const readSelection = vi.spyOn(first, 'getSelectionSnapshot')
     await act(async () => root.render(null))
     await vi.waitFor(() => expect(release).toHaveBeenCalledOnce())
+    readSelection.mockClear()
+    await checkpointTerminalViewReadings()
+    expect(readSelection).not.toHaveBeenCalled()
     expect(save).toHaveBeenCalledOnce()
-    await save.mock.results[0]!.value
     store = new WorkbenchUserStateStore(store.path)
     const saved = await store.readTerminalRegionReading(regionId)
     expect(saved).toMatchObject({ ...position, line: 30,
