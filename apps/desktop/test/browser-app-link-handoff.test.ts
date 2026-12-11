@@ -1,6 +1,6 @@
 const { fixtureFileUrl: _hygiene_fixtureFileUrl } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
-import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -64,7 +64,14 @@ const fakeElectron = vi.hoisted(() => {
     getURL(): string { return this.url }
     getTitle(): string { return this.title }
     isLoading(): boolean { return this.loading }
-    async loadURL(next: string): Promise<void> { this.url = next }
+    getZoomFactor() { return 1 }
+    async loadURL(next: string): Promise<void> {
+      this.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: next })
+      this.url = next
+      this.emit('did-navigate', {}, next)
+      this.emit('dom-ready')
+      this.emit('did-stop-loading')
+    }
     emit(event: string, ...args: unknown[]): void {
       for (const listener of this.listeners.get(event) ?? []) listener(...args)
     }
@@ -74,6 +81,7 @@ const fakeElectron = vi.hoisted(() => {
     static readonly instances: FakeWebContentsView[] = []
     readonly webContents = new FakeWebContents()
     constructor() { FakeWebContentsView.instances.push(this) }
+    getVisible() { return false }
     setVisible(): void {}
     setBounds(): void {}
     setBorderRadius(): void {}
@@ -132,15 +140,21 @@ function latest(fixture: ReturnType<typeof fakeWindow>) {
   return updates[updates.length - 1]!.browser
 }
 
+const cleanup: Array<() => void> = []
+afterEach(() => { for (const release of cleanup.splice(0).reverse()) release() })
+
 async function managerWith(host: ReturnType<typeof appLinkHost>) {
   fakeElectron.FakeWebContentsView.instances.length = 0
   const fixture = fakeWindow()
+  const directory = mkdtempSync(join(tmpdir(), 'agentmux-applink-'))
+  cleanup.push(() => rmSync(directory, { recursive: true, force: true }))
   const manager = new BrowserViewManager(
     fixture.window as never,
     profiles,
-    new BrowserRefLedgerStore(join(mkdtempSync(join(tmpdir(), 'agentmux-applink-')), 'ledger.json')),
+    new BrowserRefLedgerStore(join(directory, 'ledger.json')),
     host
   )
+  cleanup.push(() => manager.dispose())
   await manager.create('b1', 'https://example.com/')
   const view = fakeElectron.FakeWebContentsView.instances[0]!
   return { manager, view, fixture }
@@ -202,7 +216,7 @@ describe('记住的答案决定这一次怎么走', () => {
   it('记过 allow 就直接开；记过 deny 就不开，且有话说', () => {
     const allowed: string[] = []
     expect(appLinkOutcome('customapp://open', 'customapp', 'allow', (t) => allowed.push(t)))
-      .toEqual({ kind: 'opened', scheme: 'customapp' })
+      .toEqual({ kind: 'dispatched', scheme: 'customapp' })
     expect(allowed).toEqual(['customapp://open'])
 
     const denied: string[] = []
@@ -231,6 +245,7 @@ describe('嵌入 frame 的应用链接', () => {
 
     expect(prevented).toBe(true)
     expect(latest(fixture).appLinkPrompt).toEqual({
+      requestId: expect.any(String),
       url: 'customapp://app.example.invalid/client/security/bind_device',
       scheme: 'customapp'
     })
@@ -255,7 +270,7 @@ describe('导航路：闸门之前分流，闸门本身不变', () => {
     await Promise.resolve()
 
     expect(prevented, '没拦住——页面会真的导航到一个装不下的地址').toBe(true)
-    expect(latest(fixture).appLinkPrompt).toEqual({ url: 'customapp://open?token=1', scheme: 'customapp' })
+    expect(latest(fixture).appLinkPrompt).toEqual({ requestId: expect.any(String), url: 'customapp://open?token=1', scheme: 'customapp' })
     expect(host.opened, '还没问就交出去了').toEqual([])
   })
 
@@ -273,13 +288,17 @@ describe('导航路：闸门之前分流，闸门本身不变', () => {
 
   it('系统交接失败时在当前 Browser 留下可恢复的反馈', async () => {
     const host = appLinkHost()
-    host.openExternal = async () => { throw new Error('no handler') }
+    host.openExternal = async target => { throw new Error(`no handler for ${target}`) }
     const { manager, view, fixture } = await managerWith(host)
     navigateTo(view, 'customapp://open?token=failure')
     await Promise.resolve(); await Promise.resolve()
-    await manager.answerAppLink('b1', true, false)
+    await manager.answerAppLink('b1', latest(fixture).appLinkPrompt.requestId, true, false)
     await Promise.resolve(); await Promise.resolve()
-    expect(latest(fixture).error).toMatch(/Could not open this link.*no handler/u)
+    expect(latest(fixture).error).toBeNull()
+    expect(latest(fixture).appLinkNotice?.message).toMatch(/customapp:.*check.*before retrying/iu)
+    expect(latest(fixture).appLinkNotice?.message).not.toContain('token=failure')
+    expect(manager.targets()[0]?.navigation).toMatchObject({ error: null, documentUrl: 'https://example.com/',
+      navigationId: latest(fixture).navigationId, committedNavigationId: latest(fixture).navigationId })
     expect(latest(fixture).appLinkPrompt).toBeNull()
   })
 
@@ -303,8 +322,8 @@ describe('导航路：闸门之前分流，闸门本身不变', () => {
     await Promise.resolve()
 
     expect(prevented).toBe(true)
-    expect(latest(fixture).error, '闸门那句话变了——它的行为本该逐字不变')
-      .toContain('Unsupported browser URL protocol')
+    expect(latest(fixture).error).toBeNull()
+    expect(latest(fixture).appLinkNotice?.message).toContain('Check the link')
     expect(latest(fixture).appLinkPrompt, '伪 scheme 也去问用户了').toBeNull()
     expect(host.opened, 'javascript: 被交给了系统').toEqual([])
   })
@@ -354,6 +373,152 @@ describe('弹窗路：只截应用链接，其余交回 Chromium', () => {
   })
 })
 
+describe('应用链接回执与页面生命周期相互独立', () => {
+  it.each(['frame', 'popup', 'redirect'])('已记住的拒绝只约束 %s 目标，保留当前页面和其他原生能力', async kind => {
+    const host = appLinkHost({ customapp: 'deny' })
+    const { manager, view, fixture } = await managerWith(host)
+    const original = manager.targets()[0]!.navigation
+    const url = 'customapp://open?private=secret'
+    if (kind === 'popup') expect(view.webContents.windowOpenHandler!({ url })).toEqual({ action: 'deny' })
+    else expect(navigateTo(view, url, kind === 'redirect', kind === 'redirect' ? 'will-redirect' : 'will-frame-navigate').prevented).toBe(true)
+    await Promise.resolve()
+    expect(host.opened).toEqual([])
+    expect(latest(fixture)).toMatchObject({ appLinkPrompt: null, error: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringMatching(/saved choice.*Remembered app links/u) } })
+    expect(latest(fixture).appLinkNotice?.message).not.toContain('secret')
+    expect(manager.targets()[0]!.navigation).toEqual(original)
+    expect(navigateTo(view, 'https://example.com/next').prevented).toBe(false)
+  })
+
+  it('同一链接再次命中同一偏好会产生新回执，页面状态刷新保留本次回执', async () => {
+    const { view, fixture } = await managerWith(appLinkHost({ customapp: 'deny' }))
+    const select = async () => {
+      expect(navigateTo(view, 'customapp://open').prevented).toBe(true)
+      await Promise.resolve()
+      return latest(fixture).appLinkNotice
+    }
+    const first = await select()
+    const second = await select()
+    expect(first).toEqual({ requestId: expect.any(String), message: expect.stringContaining('saved choice') })
+    expect(second).toEqual({ requestId: expect.any(String), message: first.message })
+    expect(second.requestId).not.toBe(first.requestId)
+    view.webContents.emit('did-stop-loading')
+    expect(latest(fixture).appLinkNotice).toEqual(second)
+  })
+
+  it('保留主文档真失败，外链提示可独立更新和清除', async () => {
+    const host = appLinkHost({ customapp: 'allow' })
+    const { view, fixture } = await managerWith(host)
+    const page = view.webContents
+    page.emit('did-fail-load', {}, -105, 'DNS failed', page.url, true)
+    navigateTo(view, 'mailto:reader@example.com')
+    await Promise.resolve()
+    expect(latest(fixture)).toMatchObject({ error: 'DNS failed (-105)', appLinkPrompt: { scheme: 'mailto' } })
+    expect(navigateTo(view, 'blob:https://example.com/file', true, 'will-redirect').prevented).toBe(true)
+    expect(latest(fixture)).toMatchObject({ error: 'DNS failed (-105)', appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('Check the link') } })
+    navigateTo(view, 'customapp://open')
+    await Promise.resolve()
+    expect(host.opened).toEqual(['customapp://open'])
+    expect(latest(fixture)).toMatchObject({ error: 'DNS failed (-105)', appLinkPrompt: null, appLinkNotice: null })
+  })
+
+  it('同协议提问先后到达时只接受本人看到的那一次，拒绝不记住时不引导删除设置', async () => {
+    const host = appLinkHost(), { manager, fixture } = await managerWith(host)
+    const old = (await manager.navigate('b1', 'customapp://first')).appLinkPrompt!
+    const current = (await manager.navigate('b1', 'customapp://second')).appLinkPrompt!
+    expect(current.requestId).not.toBe(old.requestId)
+    await expect(manager.answerAppLink('b1', old.requestId, true, true)).rejects.toThrow(/current request/u)
+    expect(latest(fixture).appLinkPrompt).toEqual(current)
+    const snapshot = await manager.answerAppLink('b1', current.requestId, false, false)
+    expect(snapshot).toMatchObject({ error: null, appLinkPrompt: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('Select the link again') } })
+    expect(snapshot.appLinkNotice?.message).not.toContain('Settings')
+    expect(host.saved).toEqual([])
+    expect(host.opened).toEqual([])
+  })
+
+  it.each(['navigation', 'profile', 'renderer'])('%s 替换原文档后旧回答不外唤也不保存', async action => {
+    const host = appLinkHost(), { manager, view, fixture } = await managerWith(host)
+    const pending = (await manager.navigate('b1', 'customapp://first')).appLinkPrompt!
+    if (action === 'navigation') await manager.navigate('b1', 'https://example.com/next')
+    else if (action === 'profile') expect((await manager.switchProfile('b1', 'second')).profileId).toBe('second')
+    else view.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    expect(latest(fixture)).toMatchObject({ appLinkPrompt: null, appLinkNotice: null,
+      error: action === 'renderer' ? 'Browser renderer stopped: crashed' : null })
+    await expect(manager.answerAppLink('b1', pending.requestId, true, true)).rejects.toThrow(/current request/u)
+    expect(host.saved).toEqual([])
+    expect(host.opened).toEqual([])
+  })
+
+  it.each([true, false])('偏好迟迟未写入或失败时只执行一次原答案 %s', async allow => {
+    const host = appLinkHost(), { manager, fixture, view } = await managerWith(host)
+    const storage = Promise.withResolvers<void>()
+    host.rememberScheme = vi.fn(() => storage.promise)
+    const prompt = (await manager.navigate('b1', 'mailto:reader@example.com')).appLinkPrompt!
+    const first = manager.answerAppLink('b1', prompt.requestId, allow, true)
+    expect(host.opened).toEqual(allow ? [prompt.url] : [])
+    expect(latest(fixture).appLinkPrompt).toBeNull()
+    const again = manager.answerAppLink('b1', prompt.requestId, true, true)
+    storage.reject(new Error('private storage path'))
+    await first
+    await expect(again).rejects.toThrow(/current request/u)
+    expect(host.rememberScheme).toHaveBeenCalledExactlyOnceWith('mailto', allow ? 'allow' : 'deny')
+    expect(host.opened).toEqual(allow ? [prompt.url] : [])
+    view.webContents.emit('did-stop-loading')
+    expect(latest(fixture)).toMatchObject({ error: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringMatching(/saving.*Settings › Browser/u) } })
+    expect(latest(fixture).appLinkNotice?.message).not.toMatch(/private storage path|saved choice|Remembered app links/u)
+  })
+
+  it.each(['open', 'save'])('外唤和记住都失败，先收到 %s 失败仍保留两项回执', async first => {
+    const host = appLinkHost(), { manager, fixture } = await managerWith(host)
+    const open = Promise.withResolvers<void>(), save = Promise.withResolvers<void>()
+    host.openExternal = () => open.promise
+    host.rememberScheme = () => save.promise
+    const prompt = (await manager.navigate('b1', 'customapp://open?private=secret')).appLinkPrompt!
+    await manager.answerAppLink('b1', prompt.requestId, true, true)
+    for (const action of first === 'save' ? [save, open] : [open, save]) {
+      action.reject(new Error(prompt.url))
+      await Promise.resolve()
+      expect(latest(fixture).appLinkNotice?.requestId).toBe(prompt.requestId)
+    }
+    expect(latest(fixture).error).toBeNull()
+    expect(latest(fixture).appLinkNotice?.message).toContain('opening')
+    expect(latest(fixture).appLinkNotice?.message).toContain('saving')
+    expect(latest(fixture).appLinkNotice?.message).not.toContain('secret')
+    await manager.navigate('b1', 'https://example.com/next')
+    expect(latest(fixture).appLinkNotice).toBeNull()
+  })
+
+  it('迟到的外唤和设置回执不覆盖后来的拒绝，旧偏好读取不再发起移交', async () => {
+    const host = appLinkHost({ mailto: 'deny' }), { manager, fixture, view } = await managerWith(host)
+    const open = Promise.withResolvers<void>(), save = Promise.withResolvers<void>()
+    host.openExternal = vi.fn(() => open.promise)
+    host.rememberScheme = () => save.promise
+    const prompt = (await manager.navigate('b1', 'customapp://first')).appLinkPrompt!
+    await manager.answerAppLink('b1', prompt.requestId, true, true)
+    const read = Promise.withResolvers<Record<string, 'allow' | 'deny'>>()
+    host.rememberedSchemes = vi.fn(host.rememberedSchemes).mockReturnValueOnce(read.promise)
+    navigateTo(view, 'customapp://second')
+    const latestChoice = await manager.navigate('b1', 'mailto:reader@example.com')
+    expect(latestChoice.appLinkNotice?.message).toContain('saved choice')
+    open.reject(new Error('late open'))
+    save.reject(new Error('late save'))
+    read.resolve({ customapp: 'allow' })
+    await Promise.resolve()
+    expect(latest(fixture)).toMatchObject({ error: null, appLinkNotice: latestChoice.appLinkNotice, appLinkPrompt: null })
+    expect(host.openExternal).toHaveBeenCalledExactlyOnceWith(prompt.url)
+  })
+
+  it('读取偏好不可用时仍需本人回答', async () => {
+    const host = appLinkHost({ customapp: 'allow' })
+    host.rememberedSchemes = async () => { throw new Error('private path') }
+    const { manager } = await managerWith(host)
+    const question = await manager.navigate('b1', 'customapp://open')
+    expect(question).toMatchObject({ error: null, appLinkPrompt: { scheme: 'customapp' }, appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('check saved') } })
+    expect(host.opened).toEqual([])
+    await manager.answerAppLink('b1', question.appLinkPrompt!.requestId, true, false)
+    expect(host.opened).toEqual(['customapp://open'])
+  })
+})
+
 describe('回答那一问', () => {
   it('答 Open 就开；勾了记住才落盘', async () => {
     const host = appLinkHost()
@@ -362,7 +527,7 @@ describe('回答那一问', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    const snapshot = await manager.answerAppLink('b1', true, true)
+    const snapshot = await manager.answerAppLink('b1', latest(fixture).appLinkPrompt.requestId, true, true)
 
     expect(host.opened).toEqual(['customapp://open?token=3'])
     expect(host.saved).toEqual([{ scheme: 'customapp', choice: 'allow' }])
@@ -376,7 +541,7 @@ describe('回答那一问', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    await manager.answerAppLink('b1', true, false)
+    await manager.answerAppLink('b1', latest(fixture).appLinkPrompt.requestId, true, false)
 
     expect(host.opened).toEqual(['customapp://open?token=4'])
     // 反向的一半：一个「答了就记住」的实现会让上一条全绿，而它把「就这一次」变成了永久授权。
@@ -390,18 +555,19 @@ describe('回答那一问', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    const snapshot = await manager.answerAppLink('b1', false, true)
+    const snapshot = await manager.answerAppLink('b1', latest(fixture).appLinkPrompt.requestId, false, true)
 
     expect(host.opened, '答了 Not now 还是开了').toEqual([])
     expect(host.saved).toEqual([{ scheme: 'customapp', choice: 'deny' }])
     expect(snapshot.appLinkPrompt).toBeNull()
-    expect(snapshot.error).toContain('Settings › Browser')
+    expect(snapshot.error).toBeNull()
+    expect(latest(fixture).appLinkNotice?.message).toContain('Settings › Browser')
   })
 
   it('没有待答的提问时回答会抛，而不是默默开一个上次的地址', async () => {
     const host = appLinkHost()
     const { manager } = await managerWith(host)
-    await expect(manager.answerAppLink('b1', true, false)).rejects.toThrow(/waiting for an answer/u)
+    await expect(manager.answerAppLink('b1', 'expired', true, false)).rejects.toThrow(/current request/u)
     expect(host.opened).toEqual([])
   })
 })

@@ -1459,8 +1459,8 @@ describe('BrowserViewManager', () => {
       const view = fixture.children[0]!
       expect(opened.url).toBe('https://www.google.com/search?q=%E5%A4%A9%E6%B0%94')
       expect(view.webContents.url).toBe(opened.url)
-      const searched = await manager.navigate(opened.id, 'skyvern')
-      expect(searched.url).toBe('https://www.google.com/search?q=skyvern')
+      const searched = await manager.navigate(opened.id, 'skylark')
+      expect(searched.url).toBe('https://www.google.com/search?q=skylark')
       expect(view.webContents.url).toBe(searched.url)
       expect(searched.profileId).toBe('work')
       expect(searched.id).toBe(opened.id)
@@ -2383,7 +2383,7 @@ describe('BrowserViewManager', () => {
     expect(handler!({ url: 'customapp://open?token=9' })).toEqual({ action: 'deny' })
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect((await manager.setViewport('browser-native-window-open', 'responsive')).appLinkPrompt)
-      .toEqual({ url: 'customapp://open?token=9', scheme: 'customapp' })
+      .toEqual({ requestId: expect.any(String), url: 'customapp://open?token=9', scheme: 'customapp' })
     expect(host.opened, '还没问就交出去了').toEqual([])
   })
 
