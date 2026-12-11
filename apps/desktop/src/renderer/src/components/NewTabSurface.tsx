@@ -389,7 +389,8 @@ export function NewTabSurface({
   const executorRevision = selectedExecutor?.executorRevision
   const projectMount = !sourceMode ? undefined : sourceExecution && launcherSourceMatches(sourceExecution, workspace) ? sourceExecution.target : null
   const resourceScope = JSON.stringify([launcherId, workspace?.id, workspace?.hostId, workspace?.path, effectiveWorkspacePath, executionTopicDirectory, projectMount])
-  const toolsScope = JSON.stringify([resourceScope, selectedProviderId,
+  const skillTopicId = !sourceMode && !splitExecution && workspace?.id === SCRATCH_WORKSPACE_ID ? focusTopic?.topicId ?? topicId : undefined
+  const toolsScope = JSON.stringify([resourceScope, skillTopicId, selectedProviderId,
     displayedExecutorId, executorRevision, executionRuntimeId, sourceExecution])
   useEffect(() => { setFileReferencesScope(null) }, [resourceScope, motionActive])
   const feedback = useComposerFeedback(toolsScope)
@@ -397,10 +398,12 @@ export function NewTabSurface({
     if (!displayedExecutorId || !selectedProviderId) throw Error('Choose the original Agent execution target to read Skills.')
     if (sourceMode) return sourceLauncher.readSkills(displayedExecutorId, selectedProviderId, executorRevision)
     if (!agentWorkspace) throw Error('The original Agent execution workspace is unavailable.')
+    if (skillTopicId && !effectiveWorkspacePath) throw Error('The original Topic directory is unconfirmed. Refresh this Topic to read its Skills.')
     return api.ui.listWorkspaceSkills(agentWorkspace.id, { hostId: agentWorkspace.hostId, workspacePath: agentWorkspace.path,
+      ...(skillTopicId && effectiveWorkspacePath ? { topic: { id: skillTopicId, expectedDirectoryPath: effectiveWorkspacePath } } : {}),
       executorId: displayedExecutorId, providerId: selectedProviderId, ...(executorRevision ? { executorRevision } : {}),
       ...(executionRuntimeId ? { expectedRuntimeId: executionRuntimeId } : {}) })
-  }, [agentWorkspace, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
+  }, [agentWorkspace, skillTopicId, effectiveWorkspacePath, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
   const completion = useComposerCandidates({ scope: toolsScope, active: motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: composerResourceWorkspace, runtimeWorkspace: agentWorkspace, resourceDirectory: executionTopicDirectory,
     originalSkills: readLaunchSkills, projectMount,
     providerId: selectedProviderId, commands: sourceMode ? undefined : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands, insertion: insertionRef })

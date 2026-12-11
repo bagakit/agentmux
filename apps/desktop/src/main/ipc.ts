@@ -2088,7 +2088,9 @@ export async function registerIpc(args: {
     const { skills } = await callUserRpc('skill.ls', { hostId, agentSessionId })
     return skills
   })
-  registerLauncherSkillsIpc({ handle: handleWithEvent, workspaces: () => config.workspaces, preview: input => callUserRpc('skill.preview', input) })
+  registerLauncherSkillsIpc({ handle: handleWithEvent, workspaces: () => config.workspaces,
+    topicForDirectory: (workspace, path) => args.scratchTopics.readForDirectory(workspace, path),
+    preview: input => callUserRpc('skill.preview', input) })
   handleWithEvent('ui:retainInputImage', async (event, input: { session: AgentSessionControl; bytes: Uint8Array; mimeType: string }) => {
     const bytes = Buffer.from(input.bytes)
     const identity = parseFileUploadIdentity({ hostId: input.session.hostId, agentSessionId: input.session.agentSessionId, expectedRun: { runId: input.session.run.runId },
