@@ -14,14 +14,14 @@ vi.mock('../src/renderer/src/store', async () => {
 })
 import { BrowserPresentationStage, useBrowserPresentationCapture } from '../src/renderer/src/components/BrowserPresentationStage'
 import type { BrowserPresentationEvent } from '../src/shared/contracts'
-type Props = Omit<ComponentProps<typeof BrowserPresentationStage>, 'media'>
+type Props = Omit<ComponentProps<typeof BrowserPresentationStage>, 'media'> & { presentationOwnerId?: string }
 const presentation: Props['presentation'] = {
   occurrence: { presentationId: 'original-presentation', location: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region' } },
   stageHostId: 'original-host', visible: true, active: true, yieldToFocusRing: false,
   target: { hostId: 'original-host', surface: 'space', active: true }
 }
-function LiveStage(props: Props) {
-  const media = useBrowserPresentationCapture(props.browserId)
+function LiveStage({ presentationOwnerId, ...props }: Props) {
+  const media = useBrowserPresentationCapture(props.browserId, presentationOwnerId)
   return createElement(BrowserPresentationStage, { ...props, media }, createElement('span', { 'data-original-page': '' }, 'Original page and draft'))
 }
 function deferred<T>() {
@@ -304,14 +304,40 @@ it('reconnects a quickly reshown original page after stopping its late hidden ca
 })
 
 /** Invoke the actual registered React handler with trusted native pointer facts; happy-dom dispatch is untrusted. */
-async function previewPress() {
+async function previewPress(action: 'onPointerDown' | 'onPointerUp' = 'onPointerDown') {
   const stage = container.querySelector<HTMLDivElement>('[data-native-browser-stage]')!
   const propsKey = Object.keys(stage).find(key => key.startsWith('__reactProps$'))!
-  const handlers = (stage as unknown as Record<string, { onPointerDown(event: unknown): void }>)[propsKey]!
-  await act(async () => handlers.onPointerDown({ currentTarget: { setPointerCapture: vi.fn() }, clientX: 30, clientY: 70,
+  const handlers = (stage as unknown as Record<string, Record<typeof action, (event: unknown) => void>>)[propsKey]!
+  await act(async () => handlers[action]({ currentTarget: { setPointerCapture: vi.fn() }, clientX: 30, clientY: 70,
     pointerType: 'mouse', isTrusted: true, pointerId: 1, button: 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
     preventDefault: vi.fn(), stopPropagation: vi.fn() }))
 }
+it.each(['down', 'preparing', 'committing'] as const)('does not transfer a retired %s gesture to the restored page', async phase => {
+  const selected = vi.fn()
+  await render({ presentationOwnerId: 'old', inputSelected: false, onInputSelected: selected }); await frame()
+  const receipt = deferred<{ outcome: 'prepared' | 'input-dispatched'; inputScopeId: string }>()
+  if (phase === 'committing') bridge.activatePresentation.mockResolvedValueOnce({ outcome: 'prepared', inputScopeId: 'old-scope' })
+  bridge.activatePresentation.mockReturnValueOnce(receipt.promise)
+  await previewPress()
+  if (phase !== 'down') await previewPress('onPointerUp')
+  const submitted = phase === 'committing' ? 2 : 1
+  expect(bridge.activatePresentation).toHaveBeenCalledTimes(submitted)
+  bridge.registerPresentation.mockResolvedValueOnce({ leaseId: 'restored-lease' })
+  display.mockResolvedValueOnce(previewMedia('restored-track').stream)
+  await render({ presentationOwnerId: 'restored', navigationId: 'restored-navigation' }); await frame()
+  if (phase === 'down') await previewPress('onPointerUp')
+  await act(async () => receipt.resolve({ outcome: phase === 'committing' ? 'input-dispatched' : 'prepared', inputScopeId: 'old-scope' }))
+  expect(bridge.activatePresentation).toHaveBeenCalledTimes(submitted)
+  expect(selected).not.toHaveBeenCalled()
+  bridge.activatePresentation.mockResolvedValueOnce({ outcome: 'prepared', inputScopeId: 'new-scope' })
+    .mockResolvedValueOnce({ outcome: 'input-dispatched', inputScopeId: 'new-scope' })
+  await previewPress(); await previewPress('onPointerUp')
+  expect(bridge.activatePresentation.mock.calls.slice(submitted)).toEqual([
+    ['restored-lease', expect.objectContaining({ kind: 'prepare-first-press', navigationId: 'restored-navigation', captureId: 'capture-2' })],
+    ['restored-lease', expect.objectContaining({ kind: 'commit-first-press', inputScopeId: 'new-scope' })]
+  ])
+  expect(selected).toHaveBeenCalledTimes(1)
+})
 it('T045 positive metadata without a first frame cannot prepare preview input', async () => {
   await render()
   Object.defineProperties(container.querySelector('video')!, {

@@ -17,7 +17,7 @@ vi.mock('../src/renderer/src/store', async () => {
 // Consume the actual persistent disclosure; a null mock would hide the source failure.
 import { BrowserPresentationStage, useBrowserPresentationCapture } from '../src/renderer/src/components/BrowserPresentationStage'
 
-type StageProps = Omit<ComponentProps<typeof BrowserPresentationStage>, 'media'>
+type StageProps = Omit<ComponentProps<typeof BrowserPresentationStage>, 'media'> & { presentationOwnerId?: string }
 const presentation: StageProps['presentation'] = {
   occurrence: { presentationId: 'presentation-one', location: {
     displayWorkspaceId: 'workspace-one', groupId: 'group-one', tabId: 'tab-one', regionId: 'region-one'
@@ -25,8 +25,8 @@ const presentation: StageProps['presentation'] = {
   stageHostId: 'original-stage-host', visible: true, active: true, yieldToFocusRing: false,
   target: { hostId: 'original-host', surface: 'space', active: true }
 }
-function LiveStage(props: StageProps) {
-  const media = useBrowserPresentationCapture(props.browserId)
+function LiveStage({ presentationOwnerId, ...props }: StageProps) {
+  const media = useBrowserPresentationCapture(props.browserId, presentationOwnerId)
   return createElement(BrowserPresentationStage, { ...props, media },
     createElement('span', { 'data-original-content': '' }, 'Original page retained'))
 }
@@ -155,12 +155,92 @@ it('does not replay an older registration failure when a retry succeeds after an
 })
 
 it('retains a successful lease and its original initial owner through ordinary navigation', async () => {
-  await render({ navigationId: 'first-navigation' })
-  await render({ navigationId: 'second-navigation' })
+  await render({ navigationId: 'first-navigation', presentationOwnerId: 'live-owner' })
+  for (let index = 0; index < 16; index++) await render({ navigationId: 'next-' + index })
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   expect(bridge.removePresentation).not.toHaveBeenCalled()
   expect(bridge.activatePresentation.mock.calls).toEqual([['actual-lease', { kind: 'select', focus: 'preserve' }]])
   expect(bridge.armPresentationCapture).toHaveBeenCalledTimes(1)
+  expect(bridge.onPresentationEvent).toHaveBeenCalledTimes(1)
+  expect(stopped).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('renews only the retired native owner in place, with input selected = %s', async inputSelected => {
+  await render({ navigationId: 'original-navigation', presentationOwnerId: 'original-owner', inputSelected })
+  const stage = container.querySelector('[data-native-browser-stage]')!
+  const original = stage.querySelector('video')!.srcObject
+  const send = bridge.onPresentationEvent.mock.calls[0]![0]
+  await act(async () => {
+    send({ type: 'capture-revoked', browserId: props.browserId, captureId: 'capture-one', reason: 'source-released' })
+    if (inputSelected) send({ type: 'input-owner-changed', browserId: props.browserId, leaseId: null })
+  })
+  await render({ blocked: true })
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
+  expect(stopped).toHaveBeenCalledTimes(1)
+  bridge.registerPresentation.mockResolvedValueOnce({ leaseId: 'restored-lease' })
+  bridge.armPresentationCapture.mockResolvedValueOnce({ captureId: 'capture-two', browserId: props.browserId })
+  const restored = previewMedia('restored-track')
+  vi.mocked(navigator.mediaDevices.getDisplayMedia).mockResolvedValueOnce(restored.stream)
+  await render({ navigationId: 'restored-navigation', presentationOwnerId: 'restored-owner' })
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
+  bridge.activatePresentation.mockClear()
+  bridge.updatePresentation.mockClear()
+  await render({ blocked: false })
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(2)
+  expect(bridge.registerPresentation).toHaveBeenLastCalledWith(expect.objectContaining({
+    browserId: props.browserId, occurrence: presentation.occurrence, presentationOwnerId: 'restored-owner'
+  }))
+  expect(bridge.updatePresentation.mock.calls.map(([id]) => id)).toEqual(['restored-lease'])
+  expect(bridge.activatePresentation.mock.calls).toEqual(inputSelected ? [['restored-lease', { kind: 'select', focus: 'preserve' }]] : [])
+  expect(bridge.armPresentationCapture.mock.calls).toEqual([['actual-lease'], ['restored-lease']])
+  expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('capture-two', { outcome: 'presented', trackIds: ['restored-track'] })
+  expect(container.querySelector('[data-native-browser-stage]')).toBe(stage)
+  expect(stage.querySelector('video')!.srcObject).not.toBe(original)
+  expect(stage.querySelector('video')!.srcObject).toBe(restored.stream)
+  expect(container.querySelector('[role="status"]')).toBeNull()
+})
+
+it('retires an old selection without waiting for its receipt or a capture event', async () => {
+  const pending = deferred<{ outcome: 'selected' }>()
+  bridge.activatePresentation.mockReturnValueOnce(pending.promise)
+  await render({ presentationOwnerId: 'old' })
+  expect(bridge.armPresentationCapture).not.toHaveBeenCalled()
+  bridge.registerPresentation.mockResolvedValueOnce({ leaseId: 'replacement' })
+  await render({ presentationOwnerId: 'replacement-owner' })
+  expect(bridge.activatePresentation.mock.calls.map(([lease]) => lease)).toEqual(['actual-lease', 'replacement'])
+  expect(bridge.armPresentationCapture.mock.calls).toEqual([['replacement']])
+  await act(async () => pending.reject(new Error('Selection lost on the old page')))
+  expect(container.textContent).not.toContain('Selection lost')
+  expect(container.querySelector('[role="status"]')).toBeNull()
+})
+
+it('ignores a retired registration receipt after the new owner has a playable frame', async () => {
+  const pending = deferred<{ leaseId: string }>()
+  bridge.registerPresentation.mockReturnValueOnce(pending.promise)
+  await render({ presentationOwnerId: 'old' })
+  await render({ presentationOwnerId: 'new' })
+  expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('capture-one', { outcome: 'presented', trackIds: ['track-one'] })
+  await act(async () => pending.resolve({ leaseId: 'retired' }))
+  expect(bridge.updatePresentation.mock.calls.map(([id]) => id)).toEqual(['actual-lease'])
+  expect(bridge.activatePresentation.mock.calls).toEqual([['actual-lease', { kind: 'select', focus: 'preserve' }]])
+  expect(container.querySelector('[role="status"]')).toBeNull()
+})
+
+it('offers one current registration retry after recovery fails, without a timing or error-text loop', async () => {
+  await render({ presentationOwnerId: 'old' })
+  bridge.registerPresentation.mockRejectedValueOnce(new Error('The replacement is not ready'))
+    .mockResolvedValueOnce({ leaseId: 'new-lease' })
+  await render({ presentationOwnerId: 'new' })
+  await render()
+  await act(async () => window.dispatchEvent(new Event('resize')))
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(2)
+  expect(stopped).toHaveBeenCalledTimes(1)
+  expect(container.textContent).toContain('The replacement is not ready')
+  const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry connection')!
+  await act(async () => retry.click())
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(3)
+  expect(bridge.armPresentationCapture.mock.calls).toEqual([['actual-lease'], ['new-lease']])
+  expect(container.querySelector('[role="status"]')).toBeNull()
 })
 
 it('does not poll or retry the same failed identity on unrelated rerenders', async () => {
