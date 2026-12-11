@@ -1171,7 +1171,7 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
     { '--input': 'data' }, async f => parseAutomationHookParams(`automation.${action}`, await readControlJsonInput(value(f, '--input', true)!, 'Automation input')),
     `JSON {target:${MOTE_TARGET_INPUT},${fields}}. ${details}`)),
   ...([
-    ['discover','Discover conversations for a checked human account.', 'Local user only. JSON {adapterId,accountId,after?}. Pass next as after even on empty pages. No grants or collection.'],
+    ['discover','Discover conversations for a checked human account.', 'Local user only. JSON {adapterId,accountId,query?,after?}. Keep the account and query unchanged. Pass next as after even on empty pages. No grants or collection.'],
     ['query','Scan a bounded increment of saved personal history.', 'Local user only. JSON {sources,range?,after?,limit?,read?,mention?,threadId?,parentId?}. Supply 1–8 sources. Default summary, max 20 items. Optional copies counts identical native duplicates skipped on this page. Continue with through as after even on empty pages.'],
     ['around','Read nearby saved messages for one current reference.', 'Local user only. JSON {ref:{source,sequence},before?,after?}. Defaults to two each side in local arrival order, maximum five.'],
     ['connectors', 'List Agent and Human connector capabilities.', 'Local user only. JSON {}. Capabilities describe adapter support. On-demand connectors require manual collection and share only dated local archives.'],

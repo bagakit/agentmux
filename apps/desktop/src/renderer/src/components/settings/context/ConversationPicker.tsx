@@ -2,13 +2,19 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { NativeSelect, SearchInput, TextInput } from '@agentmux/client-ui/input'
-import type { ContextSource, HumanSource, UserContextResultMap } from '@agentmux/core'
+import type { ContextSource, HumanSource } from '@agentmux/core'
+import { humanConversationMatcher, type HumanConversation as Conversation } from '@agentmux/core/context-discovery'
 import { channelHint, ConversationIdHelp, humanConnectorName, validChannelId } from './HumanConnectorCatalog'
 import { useContextRead } from './useContextRead'
 import './ConversationPicker.css'
 
 type Account = Omit<ContextSource, 'channelId'>
-type Conversation = UserContextResultMap['context.discover']['conversations'][number]
+type ConversationCursor = {
+  query: string
+  after?: string
+  loaded: Conversation[]
+  visited: Set<string>
+}
 // A manual draft keeps its raw input. Discovered names never enter the source identity.
 export type ConversationChoice = Conversation | string | undefined
 
@@ -17,18 +23,21 @@ export function conversationId(choice: ConversationChoice) {
 }
 
 function filterConversations(items: Conversation[], query: string) {
-  const text = query.trim().toLowerCase()
-  if (!text) return items
-  const words = text.split(/\s+/)
-  const groups: Conversation[][] = [[], [], [], []]
+  if (!query) return items
+  const match = humanConversationMatcher(query)
+  const groups: Record<NonNullable<ReturnType<typeof match>>, Conversation[]> = { id: [], name: [], prefix: [], contains: [] }
   for (const item of items) {
-    const id = item.channelId.toLowerCase()
-    const name = item.name?.toLowerCase() ?? ''
-    if (!words.every(word => name.includes(word) || id.includes(word))) continue
-    const rank = id === text ? 0 : name === text ? 1 : name.startsWith(text) || id.startsWith(text) ? 2 : 3
-    groups[rank]!.push(item)
+    const kind = match(item)
+    if (kind) groups[kind].push(item)
   }
-  return groups.flat()
+  return groups.id.concat(groups.name, groups.prefix, groups.contains)
+}
+
+function mergeConversations(loaded: Conversation[], incoming: Conversation[]) {
+  if (!incoming.length) return loaded
+  const unique = new Map(loaded.map(item => [item.channelId, item]))
+  for (const item of incoming) unique.set(item.channelId, item)
+  return [...unique.values()]
 }
 
 function ConversationLabel({ item, compact }: { item: Conversation; compact?: boolean }) {
@@ -55,12 +64,15 @@ const ConversationOption = memo(function ConversationOption({ item, id, selected
 })
 
 const MAX_AUTOMATIC_SEARCH_CONTINUATIONS = 20
+const emptyConversationCursor = (query = ''): ConversationCursor => ({
+  query, loaded: [], visited: new Set()
+})
 
 function directoryStatus(searching: boolean, count: number, loading: boolean, more: boolean, paused: boolean) {
-  if (paused) return 'Search paused after 20 automatic continuations. Load more to continue.'
+  if (paused) return `Search paused after ${MAX_AUTOMATIC_SEARCH_CONTINUATIONS} automatic continuations. Load more to continue.`
   if (searching && (loading || more)) return 'Searching conversations…'
   if (loading) return 'Loading conversations…'
-  if (!count) return more ? 'No conversations on this page.' : 'No conversations found.'
+  if (!count) return more ? 'No conversations on this page.' : 'No conversations found. Try another name or use Enter ID.'
   if (!searching) return count + ' loaded'
   return count === 1 ? '1 conversation found' : count + ' conversations found'
 }
@@ -68,48 +80,43 @@ function directoryStatus(searching: boolean, count: number, loading: boolean, mo
 function ConversationList({ account, selected, choose, close }: {
   account: Account; selected: string; choose(item: Conversation): void; close(): void
 }) {
-  const [cursor, setCursor] = useState<{ query: string; after?: string; previous: Conversation[]; visited: Set<string>; pages: number }>({
-    query: '', previous: [], visited: new Set(), pages: 0
-  })
-  const [query, search] = useState('')
-  const term = query.trim()
-  const [remoteTerm, setRemoteTerm] = useState('')
+  const [cursor, setCursor] = useState<ConversationCursor>(() => emptyConversationCursor())
+  const [draft, setDraft] = useState<{ text: string; preview: Conversation[] }>({ text: '', preview: [] })
+  const term = draft.text.trim()
+  const editing = term !== cursor.query
   useEffect(() => {
-    if (!term || term === remoteTerm) return
-    const timer = setTimeout(() => {
-      setCursor({ query: term, previous: [], visited: new Set(), pages: 0 })
-      setRemoteTerm(term)
-    }, 300)
+    if (!editing) return
+    const timer = setTimeout(() => setCursor(emptyConversationCursor(term)), 300)
     return () => clearTimeout(timer)
-  }, [term, remoteTerm])
-  const activeCursor = cursor.query === remoteTerm ? cursor : { query: remoteTerm, previous: [], visited: new Set<string>(), pages: 0 }
+  }, [term, editing])
   const { page, error, reload } = useContextRead(true, 'context.discover', {
-    ...account, ...(remoteTerm && { query: remoteTerm }), ...(activeCursor.after && { after: activeCursor.after })
+    ...account, ...(cursor.query && { query: cursor.query }), ...(cursor.after && { after: cursor.after })
   })
   const mismatch = page && (page.adapterId !== account.adapterId || page.accountId !== account.accountId)
-  const items = useMemo(() => {
-    if (!page || mismatch) return activeCursor.previous
-    const unique = new Map(activeCursor.previous.map(item => [item.channelId, item]))
-    for (const item of page.conversations) unique.set(item.channelId, item)
-    return [...unique.values()]
-  }, [activeCursor, page, mismatch])
-  const next = mismatch ? null : page?.next
-  const repeated = next && activeCursor.visited.has(next)
+  const items = useMemo(() => page && !mismatch ? mergeConversations(cursor.loaded, page.conversations) : cursor.loaded,
+    [cursor.loaded, page, mismatch])
+  const next = mismatch || editing ? null : page?.next
+  const repeated = next && cursor.visited.has(next)
+  const paused = !!term && !!next && cursor.visited.size >= MAX_AUTOMATIC_SEARCH_CONTINUATIONS
   const advance = useCallback(() => {
-    if (next && !repeated) setCursor({
-      query: remoteTerm, previous: items, after: next, visited: new Set(activeCursor.visited).add(next), pages: activeCursor.pages + 1
-    })
-  }, [next, repeated, items, activeCursor, remoteTerm])
+    if (next && !repeated) setCursor({ query: cursor.query, loaded: items, after: next, visited: new Set(cursor.visited).add(next) })
+  }, [next, repeated, items, cursor])
 
   // Discovery is account-scoped. Keep the query local and pace one page at a time.
   useEffect(() => {
-    if (!term || remoteTerm !== term || !next || repeated || activeCursor.pages >= MAX_AUTOMATIC_SEARCH_CONTINUATIONS) return
+    if (!term || !next || repeated || paused) return
     const timer = setTimeout(advance, 300)
     return () => clearTimeout(timer)
-  }, [term, remoteTerm, next, repeated, activeCursor.pages, advance])
+  }, [term, next, repeated, paused, advance])
 
   const [highlight, setHighlight] = useState(selected)
-  const results = useMemo(() => filterConversations(items, query), [items, query])
+  const candidates = useMemo(() => {
+    if (mismatch) return []
+    if (editing) return draft.preview
+    if (term && page?.next !== null && draft.preview.length) return mergeConversations(draft.preview, items)
+    return items
+  }, [items, term, mismatch, editing, draft.preview, page?.next])
+  const results = useMemo(() => filterConversations(candidates, term), [candidates, term])
   const index = Math.max(0, results.findIndex(item => item.channelId === highlight))
   const current = results[index]
   const listId = useId()
@@ -127,13 +134,11 @@ function ConversationList({ account, selected, choose, close }: {
   }}>
     <SearchInput ref={field} role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
       aria-activedescendant={current ? listId + '-' + index : undefined} aria-label="Search conversations"
-      placeholder="Search by name or ID" value={query} clearLabel="Clear search" spellCheck={false}
+      placeholder="Search by name or ID" value={draft.text} clearLabel="Clear search" spellCheck={false}
       onValueChange={value => {
-        search(value)
-        if (!value.trim()) {
-          setRemoteTerm('')
-          setCursor({ query: '', previous: [], visited: new Set(), pages: 0 })
-        }
+        const input = value.trim()
+        setDraft({ text: value, preview: input ? candidates : [] })
+        if (!input && cursor.query) setCursor(emptyConversationCursor())
         setHighlight('')
       }}
       onKeyDown={event => {
@@ -153,11 +158,12 @@ function ConversationList({ account, selected, choose, close }: {
     </div>
     {mismatch ? <p role="alert">Account changed. Check the account again.</p> :
       repeated ? <p role="alert">The directory returned a previous page. Reopen the list to search again.</p> :
-      error ? <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Retry</Button></div> :
+      error && !editing ? <div className="context-line context-notice" role="alert">
+        <div><strong>Couldn’t load conversations</strong><p>{error}</p></div><Button onClick={reload}>Retry</Button>
+      </div> :
       <div className="conversation-list__footer">
-        <span role="status">{directoryStatus(!!term, results.length, !page || remoteTerm !== term, !!next,
-          !!term && activeCursor.pages >= MAX_AUTOMATIC_SEARCH_CONTINUATIONS && !!next)}</span>
-        {next && (!term || activeCursor.pages >= MAX_AUTOMATIC_SEARCH_CONTINUATIONS) && <Button onClick={() => {
+        <span role="status">{directoryStatus(!!term, results.length, !page || editing, !!next, paused)}</span>
+        {next && (!term || paused) && <Button onClick={() => {
           field.current?.focus({ preventScroll: true })
           advance()
         }}>Load more</Button>}

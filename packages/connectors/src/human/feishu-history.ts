@@ -1,4 +1,5 @@
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource } from '@agentmux/core'
+import { humanConversationMatcher, type HumanConversation } from '@agentmux/core/context-discovery'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
 import { historyWindow } from './history.js'
@@ -82,13 +83,8 @@ export function chatListPage(after?: string) {
   }
 }
 
-export function filterChatPage(page: { conversations: { channelId: string; name?: string }[]; next: string | null }, query: string) {
-  const terms = query.trim().toLowerCase().split(/\s+/u).filter(Boolean)
-  return {
-    conversations: page.conversations.filter(item => terms.every(term =>
-      item.channelId.toLowerCase().includes(term) || item.name?.toLowerCase().includes(term))),
-    next: page.next
-  }
+export function filterChatPage(page: { conversations: HumanConversation[]; next: string | null }, query: string) {
+  return { conversations: page.conversations.filter(humanConversationMatcher(query)), next: page.next }
 }
 
 export function messagePage(source: ContextSource, cursor: string | null) {

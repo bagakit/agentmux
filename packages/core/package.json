@@ -438,6 +438,10 @@
       "types": "./dist/conversation.d.ts",
       "import": "./dist/conversation.js"
     },
+    "./context-discovery": {
+      "types": "./dist/context/discovery.d.ts",
+      "import": "./dist/context/discovery.js"
+    },
     "./search": {
       "types": "./dist/search.d.ts",
       "import": "./dist/search.js"
