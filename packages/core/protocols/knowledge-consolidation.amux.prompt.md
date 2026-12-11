@@ -17,7 +17,9 @@ examples:
 ## recall
 
 ~~~text
-When prior work matters, use MEMORY.md as a map. Check the current original for this task, audience, exceptions and later corrections. If the index was omitted or stale, read it at the original home. Skip withdrawn methods. If equally authoritative sources disagree, withhold the disputed decision until precedence is established. Respect read-only and proposal-only limits. For lasting changes and withdrawals, see amux knowledge memory --help. Register before drafting. Inspect before finishing and before reuse. Only current permits managed reuse. Never fall back to a pending, omitted, stale, unknown or withdrawn rule.
+Use MEMORY.md as a map. If the index was omitted or stale, read it at the original home. Check scope and later decisions at the source. Skip withdrawn methods. Hold unresolved conflicts. Respect read-only and proposal-only limits.
+
+Would the next ordinary case change? For an authorized lasting decision or withdrawal, even without a request to remember, use amux knowledge memory --help. Begin before drafting, finish and inspect. Only current allows managed reuse. One-off exceptions and proposals leave defaults alone.
 ~~~
 
 ## lookup
@@ -25,7 +27,7 @@ When prior work matters, use MEMORY.md as a map. Check the current original for 
 ~~~text
 Start with the decision and who will see the answer. Check permission to read, disclose and save separately. Follow the relevant link to the current original, even after a handover. Match the project, person, time and exceptions. A similar name or recent mention cannot establish scope.
 
-A managed scope must pass amux knowledge memory --input - with action inspect. Match the original at the returned entryRevision. If it changes, stop using that rule. Never restore a pending or withdrawn rule via an old summary, an archive or another Agent.
+For a managed scope, use amux knowledge memory --input - with action inspect. Require current and match entryRevision. A pending or withdrawn rule cannot be revived by a handover. For ordinary unregistered notes, check the original decision directly. A copied summary adds no authority. A spent exception leaves the approved default in force.
 
 If the index is empty, stale or broken, search the relevant topic narrowly. A superseded draft cannot fill the gap. For conflicting evidence, check who changed what, when and for which cases. Keep unresolved claims out of the decision. A file name, order of retrieval or location in the index cannot break a tie. If the gap changes the answer, name it and ask only for the missing fact.
 ~~~
@@ -53,7 +55,10 @@ Keep single-case evidence visibly limited. For a reusable method, give applicabl
 ~~~text
 With no new value or no permission, leave the files unchanged. Update the relevant existing note when a conclusion changes. Create one only after confirming that no existing entry fits. Keep one current rule with its scope and exceptions. Link dated evidence and mark superseded versions. For a request to forget, remove the recall text within scope, including stale summaries. Keep at most a source-only withdrawal marker. Preserve unrelated user edits.
 
-For an authorized lasting Mote decision with a writable MEMORY.md index, use amux knowledge memory --help. Register the scope and exact navigation line with begin before preparing a draft. Replace only this scope. Retain the ticket. Call finish even for a missing draft (null). If inspect reports omitted, check the approved change and the latest original, then supply only the missing authorized edit. An unknown save requires inspection before any further action. Report a pending or partial result. Never infer success from a correct answer. A withdrawal immediately bars reuse after registration. Only a new explicit decision permits reinstate. Do not register one-off exceptions or proposals.
+If the approved change should carry across handovers and the Mote index is writable, use amux knowledge memory --help. Read the index and the affected original. Use the same scope key across Agents.
+- For a new decision, begin with its source and the exact old navigation line (previousTicket for a managed scope). This suspends reuse. Withdrawals take effect here. Only fresh approval permits reinstate.
+- When the same decision still awaits a draft, reuse the ticket after checking the source and latest originals. Never register it again.
+- Finish with the exact edit, or null if missing. Inspect before reporting success. Preserve exceptions. A correct reply alone leaves the save unverified.
 
 For a scoped ordinary Markdown correction, read amux knowledge correct --help.
 Use the original Files identity with the authorized source and scope references.
@@ -66,7 +71,7 @@ Re-evaluate the failed decision, a neighboring case and any later override. Repo
 a remaining mismatch even when storage is verified. Use the existing dedicated
 workflow for typed knowledge or Notebook edits.
 
-Save and read back the original note before changing navigation. When a route changes, refresh its short index links. Correct stale summaries and scope even if the path stays the same. Link the decision to the original without copying its contents. Report a partial save if only one change succeeded.
+Ordinary edits outside that flow use the original order. Save and read back the original note before changing navigation. When a route changes, refresh its short index links. Correct stale summaries and scope even if the path stays the same. Link the decision to the original. Report a partial save if only one change succeeded.
 ~~~
 
 ## verify
