@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BrowserPresentationEvent } from '../src/shared/contracts'
 import type { AgentMuxBrowserControl } from '@agentmux/core'
 import { resolveBrowserAgentControl, type BrowserAgentControlPreferences } from '../src/shared/browser-agent-control'
+import { previewMedia } from './helpers/browser-preview-media'
 
 const bridge = vi.hoisted(() => ({
   registerPresentation: vi.fn(), updatePresentation: vi.fn(), removePresentation: vi.fn(),
@@ -26,9 +27,9 @@ const presentation = (id: string): WorkbenchBrowserPresentation => ({
   target: { hostId: id, surface: 'space', active: true }
 })
 const presentations = [presentation('stage-a'), presentation('stage-b')]
-type WorkfaceOptions = { secondVisible?: boolean; secondBlocked?: boolean; control?: AgentMuxBrowserControl; preferences?: BrowserAgentControlPreferences }
-function Workfaces({ secondVisible = true, secondBlocked = false, control, preferences }: WorkfaceOptions) {
-  const media = useBrowserPresentationCapture(browserId)
+type WorkfaceOptions = { secondVisible?: boolean; secondBlocked?: boolean; control?: AgentMuxBrowserControl; preferences?: BrowserAgentControlPreferences; presentationOwnerId?: string }
+function Workfaces({ secondVisible = true, secondBlocked = false, control, preferences, presentationOwnerId = 'original-owner' }: WorkfaceOptions) {
+  const media = useBrowserPresentationCapture(browserId, presentationOwnerId)
   return createElement('div', null, ...presentations.map((item, index) => createElement(BrowserPresentationStage, {
     key: item.occurrence.presentationId, browserId, navigationId: 'original-navigation',
     presentation: index === 1 ? { ...item, visible: secondVisible } : item,
@@ -80,6 +81,11 @@ function video(id: string) {
   return node!
 }
 function surface(id: string) { return stage(id).parentElement! }
+function retryButton(id: string) {
+  const button = surface(id).querySelector<HTMLButtonElement>('.browser-presentation-notice .service-disclosure__actions > button')
+  expect(button).not.toBeNull()
+  return button!
+}
 async function emit(event: BrowserPresentationEvent) {
   await act(async () => { for (const listener of listeners) listener(event) })
 }
@@ -283,14 +289,15 @@ it.each(inactiveWorkfaces)('does not attach an initially %s receiver to its visi
   expect(a.srcObject).toBe(stream); expect(a.paused).toBe(false)
   expect(b.srcObject).toBeNull(); expect(b.paused).toBe(true)
   expect(drawFrame).not.toHaveBeenCalled(); expect(stopTrack).not.toHaveBeenCalled()
-  expect(bridge.registerPresentation).toHaveBeenCalledWith(expect.objectContaining({
-    occurrence: presentations[1]!.occurrence, geometry: { visible: false }
-  }))
+  expect(bridge.registerPresentation.mock.calls.map(([request]) => request.occurrence)).toEqual([presentations[0]!.occurrence])
   await act(async () => root.render(createElement(Workfaces)))
+  expect(bridge.registerPresentation).toHaveBeenLastCalledWith(expect.objectContaining({
+    occurrence: presentations[1]!.occurrence, geometry: expect.objectContaining({ visible: true })
+  }))
   expect(video('stage-b')).toBe(b); expect(b.srcObject).toBe(stream); expect(b.paused).toBe(false)
   await frame('stage-b')
   expect(surface('stage-b').querySelector('[role="status"]')).toBeNull()
-  expect(sourceCounts()).toEqual(counts); expect(stopTrack).not.toHaveBeenCalled()
+  expect(sourceCounts()).toEqual({ ...counts, register: counts.register + 1 }); expect(stopTrack).not.toHaveBeenCalled()
 })
 
 it('keeps hidden and Native-covered receivers detached until each original condition clears', async () => {
@@ -341,7 +348,8 @@ it.each(inactiveWorkfaces)('keeps the original receiver and recovery notice if r
   await act(async () => root.render(createElement(Workfaces, options)))
   expect(b.srcObject).toBe(stream); expect(b.paused).toBe(false)
   expect(surface('stage-b').textContent).toContain('Frame retention failed')
-  expect(surface('stage-b').querySelector<HTMLButtonElement>('button')!.disabled).toBe(true)
+  expect(retryButton('stage-b').disabled).toBe(true)
+  expect(drawFrame).toHaveBeenCalledTimes(1)
   await act(async () => root.render(createElement(Workfaces)))
   await frame('stage-b')
   expect(video('stage-b')).toBe(b); expect(b.srcObject).toBe(stream)
@@ -448,7 +456,7 @@ it.each(['missing-context', 'draw-failure'] as const)('keeps the original previe
   expect(video('stage-a').srcObject).toBe(stream); expect(video('stage-a').paused).toBe(false)
   expect(video('stage-b').srcObject).toBe(stream); expect(video('stage-b').paused).toBe(false)
   expect(surface('stage-a').textContent).toContain('Page preview needs attention')
-  const retry = surface('stage-a').querySelector<HTMLButtonElement>('button')!
+  const retry = retryButton('stage-a')
   expect(retry.disabled).toBe(false)
   expect(track.readyState).toBe('live'); expect(stopTrack).not.toHaveBeenCalled()
   expect(controlCounts()).toEqual(counts)
@@ -468,7 +476,7 @@ it('does not clear an actual playback failure when Native coverage succeeds', as
   await emit(coverage('lease-stage-a'))
   expect(video('stage-a').srcObject).toBeNull()
   expect(surface('stage-a').textContent).toContain('Playback denied')
-  expect(surface('stage-a').querySelector<HTMLButtonElement>('button')!.disabled).toBe(false)
+  expect(retryButton('stage-a').disabled).toBe(false)
 })
 
 it('releases a revoked source bitmap and never lends its image to the next capture', async () => {
@@ -479,15 +487,15 @@ it('releases a revoked source bitmap and never lends its image to the next captu
   expect([oldCanvas.width, oldCanvas.height, oldCanvas.hidden]).toEqual([0, 0, true])
   expect(oldVideo.srcObject).toBeNull()
   expect(stage('stage-a').querySelector('canvas')).toBeNull()
-  expect(surface('stage-a').textContent).toContain('Live preview source changed')
-  const nextStream = new MediaStream()
-  Object.defineProperty(nextStream, 'getTracks', { value: () => [track] })
-  trackState = 'live'
-  display.mockResolvedValueOnce(nextStream)
+  expect(surface('stage-a').textContent).toContain('The live preview source changed.')
+  const next = previewMedia('replacement-track')
+  stream = next.stream
   bridge.armPresentationCapture.mockResolvedValueOnce({ captureId: 'next-capture', browserId })
   await emit(uncover())
-  await act(async () => surface('stage-a').querySelector<HTMLButtonElement>('button')!.click())
-  expect(video('stage-a').srcObject).toBe(nextStream)
+  await act(async () => retryButton('stage-a').click())
+  expect(video('stage-a').srcObject).toBe(next.stream)
+  await frame('stage-a')
+  expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('next-capture', { outcome: 'presented', trackIds: ['replacement-track'] })
   const nextCanvas = stage('stage-a').querySelector('canvas')!
   expect(nextCanvas).not.toBe(oldCanvas)
   expect(nextCanvas.hidden).toBe(true)
@@ -512,17 +520,18 @@ it('releases the local bitmap, attached receiver and pending frame callback when
   expect(canvas.hidden).toBe(true)
 })
 
-it.each(['track-ended', 'source-released'] as const)('reports %s while covered and keeps the original page available for explicit recovery', async reason => {
+it.each(['track-ended', 'source-released'] as const)('recovers both covered and mirrored workfaces after %s', async reason => {
   await mount(); await frame('stage-a'); await frame('stage-b')
+  const original = stage('stage-a')
   await emit(coverage('lease-stage-a'))
   if (reason === 'track-ended') await act(async () => { trackState = 'ended'; track.dispatchEvent(new Event('ended')) })
   else await emit({ type: 'capture-revoked', browserId, captureId, reason })
-  const message = reason === 'track-ended' ? 'Live preview media ended' : 'Live preview stopped (source-released)'
+  const message = reason === 'track-ended' ? 'The live preview ended.' : 'Live preview stopped (source-released)'
   expect(container.querySelector('video')).toBeNull()
   expect(surface('stage-a').textContent).toContain(message)
   expect(surface('stage-b').textContent).toContain(message)
   expect(stage('stage-a').querySelector('[data-original-page]')).not.toBeNull()
-  expect(surface('stage-a').querySelector<HTMLButtonElement>('button')?.disabled).toBe(false)
+  expect(retryButton('stage-a').disabled).toBe(false)
   expect(stopTrack).toHaveBeenCalledTimes(1)
   if (reason === 'track-ended') expect(bridge.ackPresentationCapture).toHaveBeenCalledWith(captureId, { outcome: 'stopped', trackIds: ['original-track'] })
   const counts = controlCounts()
@@ -530,4 +539,24 @@ it.each(['track-ended', 'source-released'] as const)('reports %s while covered a
   expect(container.querySelector('video')).toBeNull()
   expect(surface('stage-a').textContent).toContain(message)
   expect(controlCounts()).toEqual(counts)
+  const next = previewMedia('recovered-track')
+  stream = next.stream
+  bridge.armPresentationCapture.mockResolvedValueOnce({ captureId: 'next-capture', browserId })
+  if (reason === 'source-released') {
+    bridge.registerPresentation.mockImplementation(async request => ({ leaseId: 'new-' + request.occurrence.presentationId }))
+    await mount({ presentationOwnerId: 'restored-owner' })
+    expect(bridge.registerPresentation).toHaveBeenCalledTimes(4)
+    expect(bridge.activatePresentation.mock.calls.map(([id]) => id)).toEqual(['lease-stage-a', 'new-stage-a'])
+  } else {
+    await act(async () => retryButton('stage-a').click())
+    expect(bridge.registerPresentation).toHaveBeenCalledTimes(2)
+    expect(bridge.activatePresentation.mock.calls.map(([id]) => id)).toEqual(['lease-stage-a'])
+  }
+  expect(stage('stage-a')).toBe(original)
+  expect(display).toHaveBeenCalledTimes(2)
+  expect(video('stage-a').srcObject).toBe(next.stream)
+  expect(video('stage-b').srcObject).toBe(next.stream)
+  await frame('stage-a'); await frame('stage-b')
+  expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('next-capture', { outcome: 'presented', trackIds: ['recovered-track'] })
+  expect(container.querySelector('[role="status"]')).toBeNull()
 })

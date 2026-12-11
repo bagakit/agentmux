@@ -8,8 +8,8 @@ const root = resolve(import.meta.dirname, '../../../../..')
 const owner = 'apps/desktop/src/renderer/src/components/BrowserPresentationStage.tsx'
 const placement = 'apps/desktop/src/renderer/src/lib/workbench-host-placement.ts'
 const mutations = {
-  'decode-parked-stream': ['if (nativeCovered || !hostVisible || !presentation.visible || blocked) {',
-    'if (nativeCovered || !presentation.visible || blocked) {'],
+  'decode-parked-stream': ['const receiveFrames = !nativeCovered && hostVisible && presentation.visible && !blocked',
+    'const receiveFrames = !nativeCovered && presentation.visible && !blocked'],
   'allow-parked-ancestor': ['if (!placement.slot || placement.slot !== host.parentElement) placed = false',
     'if (false) placed = false', placement],
   'rebind-unchanged-host': ['if (placement.slot === slot) return', 'if (false) return', placement],
