@@ -29,7 +29,9 @@ export type AgentOperationFeedback = OperationBase & (
   | { kind: 'restart'; control: AgentSessionControl }
   | { kind: 'source-close'; close: { destination: SourceWorkbenchCloseDestination; member: SourceWorkbenchCloseMember;
     onlyMember?: true; prepared: SpaceClosePrepare; apply: SpaceCloseApply; name: string; sourceName?: string } }
-  | { kind: 'takeover'; takeoverSource: TakeoverSource; cancellation?: TakeoverCancellation; cardFeedbackDismissed?: true }
+  | { kind: 'takeover'; takeoverSource: TakeoverSource; cancellation?: TakeoverCancellation; cardFeedbackDismissed?: true
+    /** Display-only receipt for a previous observation. Never sent to Core to advance source actions. */
+    deliveredTo?: string }
   | { kind: 'fork'; admittedReference?: true; receiptRead?: 'needed' | 'attempted'; feedbackDismissed?: true; confirmedForkChildId?: string }
 )
 export type AgentOperationReferences = Record<string, AgentOperationFeedback>
@@ -45,6 +47,18 @@ export function isRetainedTakeoverRecord(operation: AgentOperationFeedback): boo
 }
 export const agentOperationKey = (operation: Pick<AgentOperationFeedback, 'kind' | 'operationId' | 'subject'>) =>
   JSON.stringify([operation.subject.hostId, operation.subject.agentSessionId ?? operation.subject.regionId, operation.kind, operation.operationId])
+
+export function takeoverDelivery(operation: Extract<AgentOperationFeedback, { kind: 'takeover' }>) {
+  const { report, operationId, takeoverSource: { coreRuntimeId, coreRequest } } = operation
+  const agent = report?.agent, owner = agent?.takeover?.destination.owner.runtimeId
+  const recipient = agent?.takeoverRecipient
+  if (report?.requestId !== operationId || coreRequest?.operationId !== operationId || agent?.createOperationId !== operationId ||
+      !owner || coreRuntimeId && coreRuntimeId !== owner || !agent.runId || agent.createdRun?.runId !== agent.runId ||
+      recipient && recipient.run.runId !== agent.runId) return
+  const key = JSON.stringify([operationId, owner, agent.hostId, agent.agentSessionId, agent.runId])
+  const confirmed = recipient?.handoff === 'confirmed' && recipient.run.state === 'running'
+  if (confirmed || operation.deliveredTo === key) return { key, ready: confirmed && operation.phase === 'partial' }
+}
 
 export function canDismissTakeoverCardFeedback(operation: Extract<AgentOperationFeedback, { kind: 'takeover' }>): boolean {
   const result = operation.cancellation?.result

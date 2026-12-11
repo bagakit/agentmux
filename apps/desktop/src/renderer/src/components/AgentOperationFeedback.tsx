@@ -10,7 +10,7 @@ import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { agentOperationKey, checkRetainedFork, continueSessionRestart, dismissAgentOperation, dismissTakeoverCardFeedback, inspectAgentOperation, type AgentOperationFeedback as Operation, type AgentOperationSubject } from '../lib/agent-operation-feedback'
 import { observedForkChild } from '../lib/agent-current-fork'
 import { stopSessionInBackground } from '../lib/session-stop-background'
-import { canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetainedTakeoverRecord } from '../lib/agent-operation'
+import { canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetainedTakeoverRecord, takeoverDelivery } from '../lib/agent-operation'
 import { sourceActions } from '../lib/takeover-actions'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
@@ -58,9 +58,9 @@ function onlyClubPreparation(operation: Operation): boolean {
 function remainingHandoff(operation: Operation) {
   if (operation.kind !== 'takeover' || operation.cancellation) return
   // Restoring a request invalidates live progress, but retains the original delivery receipt.
-  const historical = operation.phase === 'unconfirmed' &&
+  const restored = operation.phase === 'unconfirmed' &&
     (operation.report?.outcome === 'partial' || operation.report?.outcome === 'opened')
-  if (!historical && operation.phase !== 'partial') return
+  if (!restored && operation.phase !== 'partial') return
   const { report, operationId, takeoverSource: { coreRequest } } = operation
   if (report?.requestId !== operationId || report.agent?.createOperationId !== operationId ||
       coreRequest?.operationId !== operationId || coreRequest.content.kind !== 'takeover-agent') return
@@ -70,18 +70,17 @@ function remainingHandoff(operation: Operation) {
   const transfer = source.automationOperationId && source.automationOperationId === selected.automationOperationId && !report.automationTransfer
   const close = source.closeOperationId && source.closeOperationId === selected.closeOperationId && !report.sourceStop
   if (!transfer && !close) return
-  const ready = recipient?.handoff === 'confirmed' && recipient.run.runId === report.agent.runId &&
-    recipient.run.runId === report.agent.createdRun?.runId
-  if (historical && !ready) return
+  const delivery = takeoverDelivery(operation)
+  if (restored && !delivery) return
   const actions = transfer ? close ? '转移 Automation 和关闭原会话' : '转移 Automation' : '关闭原会话'
   const next = transfer && close ? '待转移并关闭' : '待' + actions
-  const delivered = historical ? '新 Agent 已收到交接。' : '新 Agent 已就绪。'
+  const message = delivery?.ready ? '新 Agent 已就绪。' : '新 Agent 已收到交接。'
   const automatic = sourceActions(operation)
   return {
-    ready,
-    status: !ready ? '交接待确认' : historical ? '交接已送达 · 后续待核对' : '交接已送达 · ' + next,
-    summary: !ready ? '新 Agent 已创建，尚未确认就绪。' + (automatic ? '确认后将自动' + actions + '。' : actions + '仍待确认。')
-      : delivered + (automatic ? '系统会自动核对状态，按原选择' : '请核对') + actions + '，不会重发交接消息。',
+    delivered: !!delivery,
+    status: !delivery ? '交接待确认' : delivery.ready ? '交接已送达 · ' + next : '交接已送达 · 后续待核对',
+    summary: !delivery ? '新 Agent 已创建，尚未确认就绪。' + (automatic ? '确认后将自动' + actions + '。' : actions + '仍待确认。')
+      : message + (automatic ? '系统会自动核对状态，按原选择' : '请核对') + actions + '，不会重发交接消息。',
     action: transfer && close ? '继续转移并关闭原会话' : '继续' + actions
   }
 }
@@ -250,7 +249,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
     {canCancel || canContinueCancel || cancellation?.pending ? <Button data-operation-action="cancel"
       disabled={preparingCancel || cancellation?.pending} aria-busy={preparingCancel || cancellation?.pending}
       onClick={() => cancel(Boolean(canContinueCancel))}>
-      {canContinueCancel ? '继续取消' : cancelPreparationIssue || cancellation?.dispatch === 'not-submitted' ? '重试取消' : remaining?.ready ? '取消后续操作' : '取消接手'}
+      {canContinueCancel ? '继续取消' : cancelPreparationIssue || cancellation?.dispatch === 'not-submitted' ? '重试取消' : remaining?.delivered ? '取消后续操作' : '取消接手'}
     </Button> : null}
   </> : null
   const close = operation.kind === 'source-close' ? operation.close : undefined
@@ -336,7 +335,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
         <div className="agent-operation-feedback__quick-actions">
           {showTakeoverRail ? quickActions : null}
           <CompactOperationDetail operation={operation} active={active} open={open} onOpenChange={changeOpen} status={status}
-            statusText={statusText} focusFork={focusFork} regionStatus={regionStatus ? statusText : undefined} align={compact ? 'end' : 'start'} rail={showTakeoverRail && (remaining?.ready ? 'follow-up' : 'more')}
+            statusText={statusText} focusFork={focusFork} regionStatus={regionStatus ? statusText : undefined} align={compact ? 'end' : 'start'} rail={showTakeoverRail && (remaining?.delivered ? 'follow-up' : 'more')}
             retainedOnly={retainedOnly} clubPreparation={clubPreparation} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
           {!compact && takeover && canDismissTakeoverCardFeedback(takeover) ? <button type="button" className="icon-button" aria-label={dismissLabel} title={dismissLabel}
             onClick={() => { dismissTakeoverCardFeedback(takeover); onCardDismiss?.() }}><CloseIcon size={14} /></button> : null}

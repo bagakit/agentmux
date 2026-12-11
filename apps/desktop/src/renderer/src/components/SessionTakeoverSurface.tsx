@@ -12,7 +12,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent-promotion-jade.jpg'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
 import { derivedRegionDestination, focusTakeoverResult, inspectTakeover, inspectTakeoverClub, observedTakeoverNature, takeoverNatureLabel, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
-import { agentOperationKey, takeoverCreationNotApplied, type AgentOperationFeedback } from '../lib/agent-operation'
+import { agentOperationKey, takeoverCreationNotApplied, takeoverDelivery, type AgentOperationFeedback } from '../lib/agent-operation'
 import { sourceActions } from '../lib/takeover-actions'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { settleAgentCreation } from '../lib/agent-operation-feedback'
@@ -298,6 +298,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const requestId = workingSource.coreRequest?.operationId
   const reviewedOperation = requestId ? originals.find(item => item.kind === 'takeover' && !item.cancellation && item.operationId === requestId) : undefined
   const currentReport = reviewedOperation?.report
+  const delivered = reviewedOperation?.kind === 'takeover' && !!takeoverDelivery(reviewedOperation)
   // A completed operation leaves the pending list and its decoration can be
   // dismissed independently. Keep the last verified receipt in this open review.
   useLayoutEffect(() => {
@@ -308,14 +309,15 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     const selected = currentReport.agent?.takeover?.source
     if (!selected?.closeOperationId && !selected?.automationOperationId) return
     if (reviewedOperation?.phase !== 'succeeded' &&
-        !(reviewedOperation?.phase === 'partial' && (currentReport.automationTransfer || currentReport.sourceStop))) return
+        !(reviewedOperation?.phase === 'partial' && (delivered || currentReport.automationTransfer || currentReport.sourceStop))) return
     setIssue(null)
     setUnconfirmed(false)
     setResult({ report: currentReport, presentation: 'review' })
-  }, [busy, closedRequest, reviewedOperation?.phase, currentReport, requestId, result, unconfirmed])
+  }, [busy, closedRequest, reviewedOperation?.phase, currentReport, delivered, requestId, result, unconfirmed])
   const completion = result?.presentation === 'celebration' ? result.report : null
   const reviewedResult = result?.presentation === 'review' ? result.report : null
   const reviewedRecipient = reviewedResult?.agent?.takeoverRecipient
+  const handoffConfirmed = reviewedRecipient?.handoff === 'confirmed' || (delivered && reviewedResult === currentReport)
   const recipientExited = takeoverRecipientExited(reviewedRecipient)
   const reviewedSource = reviewedResult?.agent?.takeover?.source
   const transferPending = Boolean(reviewedSource?.automationOperationId && !reviewedResult?.automationTransfer)
@@ -755,21 +757,23 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         </details> : null}
         {reviewedResult ? <section className="session-takeover__promotion-path">
           <h3>{recipientExited ? 'Takeover Agent’s first run ended'
-            : !promotionReview && reviewedRecipient?.handoff === 'confirmed' ? 'Handoff confirmed'
+            : !promotionReview && handoffConfirmed ? 'Handoff confirmed'
             : newMote && reviewedResult.agent?.initialPrompt === 'confirmed' && reviewedResult.issues.length === 0 ? 'Main ready' : 'Takeover Agent created'}</h3>
           <p>{reviewedResult.agent?.takeover?.destination.organization?.title ?? retainedDestination(workingSource)}</p>
           {recipientExited ? <p role="status">{reviewedRecipient?.run.exitCode === undefined ? '' : `Exit code ${reviewedRecipient.run.exitCode}. `}
             {reviewedRecipient?.initialInput === 'not-applied' ? 'The original handoff input was not applied. ' : 'Whether the previous Agent received the handoff is unconfirmed. Another Takeover may repeat work. '}
             The original work and this attempt are kept.</p>
             : reviewedRecipient?.initialInput === 'native-admitted' ? <p role="status">The Agent accepted the handoff input.</p>
-              : reviewedRecipient?.handoff === 'confirmed' ? <p role="status">The handoff was delivered to the new Agent.</p>
+              : handoffConfirmed ? <p role="status">The handoff was delivered to the new Agent.</p>
                 : reviewedRecipient?.initialInput === 'launch-carried' || reviewedRecipient?.initialInput === 'terminal-confirmed'
                   ? <p role="status">The handoff input was sent. Agent acceptance is unconfirmed.</p> : null}
           {reviewedResult.automationTransfer ? <p role="status">{reviewedResult.automationTransfer.arrangementIds.length
             ? `Automation moved · ${reviewedResult.automationTransfer.arrangementIds.length}` : 'No Automation to transfer.'}</p> : null}
           {transferPending && !reviewedResult.issues.some(item => item.step === 'automation-transfer')
             ? <p role="status">Automation transfer is unconfirmed.</p> : null}
-          {reviewedResult.issues.map((item, index) => item.code === 'TAKEOVER_SOURCE_ACTION_PENDING' ? null : <p key={index} role="status">{item.message}</p>)}
+          {reviewedResult.issues.map((item, index) => item.code === 'TAKEOVER_SOURCE_ACTION_PENDING' ? null : <p key={index} role="status">
+            {handoffConfirmed && item.code === 'TAKEOVER_HANDOFF_UNCONFIRMED'
+              ? 'Current readiness is unconfirmed. No new source action was started.' : item.message}</p>)}
           {reviewedResult.sourceStop ? <p role="status">Original session closed.</p>
             : closePending && !reviewedResult.issues.some(item => item.step === 'source-stop')
               ? <p role="status">{transferPending ? 'Closing the original session requires a confirmed transfer.' : 'Closing the original session is unconfirmed.'}</p> : null}

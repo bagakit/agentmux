@@ -7,7 +7,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import type { TakeoverSource } from './session-takeover'
 import type { AgentMuxAgentStopReceipt } from '@agentmux/core'
 
-import { agentOperationKey, agentOperationsForSubject, canDismissTakeoverCardFeedback, isRetainedTakeoverRecord, takeoverCreationNotApplied, withoutCancellationFeedback, type AgentOperationFeedback } from './agent-operation'
+import { agentOperationKey, agentOperationsForSubject, canDismissTakeoverCardFeedback, isRetainedTakeoverRecord, takeoverCreationNotApplied, takeoverDelivery, withoutCancellationFeedback, type AgentOperationFeedback } from './agent-operation'
 import { agentMenuSession, type retainAgentMenuTarget } from './agent-menu-target'
 import { originalSessionRestart } from './session-original-recovery'
 export { agentOperationKey, restoredAgentOperations } from './agent-operation'
@@ -46,8 +46,10 @@ export function updateAgentOperation(operation: AgentOperationFeedback, patch: P
     const held = state.agentOperations[key]
     const regresses = held && patch.phase && patch.phase !== held.phase &&
       (held.phase === 'cancelled' || held.phase === 'retired' || held.phase === 'succeeded' && !(held.kind !== 'stop' && patch.phase === 'retired'))
+    const delivery = held?.kind === 'takeover' && patch.report && takeoverDelivery(held)
     return held && !regresses
       ? { agentOperations: { ...state.agentOperations, [key]: { ...held, ...patch,
+        ...(delivery ? { deliveredTo: delivery.key } : {}),
         ...(held.kind === 'takeover' && held.cancellation && held.message ? { message: held.message } : {}) } } } : state
   })
 }
