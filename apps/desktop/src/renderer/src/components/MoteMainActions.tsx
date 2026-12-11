@@ -143,7 +143,7 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
   // used for the current device pointer or the next explicit submission.
   const previous = retained && result?.operationId === retained.operationId ? result : reading?.previousCreation
   const pendingCreations = [...new Set([...(reading?.pendingOperationId ? [reading.pendingOperationId] : []),
-    ...(retained && !canReplaceMainReference(retained, previous, reading?.operationId ?? null) ? [retained.operationId] : [])])]
+    ...(retained && !canReplaceMainReference(retained, reading, reading?.operationId ?? null, previous) ? [retained.operationId] : [])])]
   // Bound first-message custody stays inspectable; it is not another creation intent.
   const pending = [...new Set([...(reading?.pendingStarts ?? []), ...pendingCreations])]
   const pendingCreationKey = JSON.stringify(pendingCreations)
@@ -189,7 +189,7 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
       {(result.binding === 'unconfirmed' || queryPending) && result.creation === 'confirmed' ? <Button type="button" disabled={busy}
         onClick={() => void run(() => continueMoteMainAction(scope, result.operationId), undefined, true)}>继续原开始请求</Button> : null}
     </details> : null}
-    {pending.length > 1 || retained?.deferredInputIssue ? <details><summary>待核对的开始请求 · {pending.length}</summary>{pending.map(id => <div key={id}><code>{id}</code>
+    {pending.some(id => id !== result?.operationId) || retained?.deferredInputIssue ? <details><summary>待核对的开始请求 · {pending.length}</summary>{pending.map(id => <div key={id}><code>{id}</code>
       <button type="button" disabled={checking} onClick={() => void inspectOriginal(id)}>核对原请求</button>
       <button type="button" disabled={busy} onClick={() => void run(() => continueMoteMainAction(scope, id))}>继续原请求</button></div>)}</details> : null}
   </>

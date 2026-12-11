@@ -23,13 +23,20 @@ const message = (cause: unknown) => cause instanceof Error ? cause.message : Str
 /** Custody of this exact caller text, not proof of Native delivery. */
 export function originalMainCreationRetainsInput(reference: MoteMainCreationReference, result: Pick<MoteMainActionResult, 'record'> | null | undefined): boolean {
   const query = reference.deferredInput, original = result?.record?.moteMain?.deferredInput
-  return !query || result?.record?.requestId === reference.operationId && original?.operationId === query.operationId && original.prompt === query.prompt && same(original.focusTask, query.focusTask)
+  return !query || result?.record?.requestId === reference.operationId && original?.operationId === query.operationId && original.prompt === query.prompt &&
+    original.sourceChannel === query.sourceChannel && same(original.inputImages, query.inputImages) && same(original.focusTask, query.focusTask)
 }
 // A device pointer is not an admission. Only the original owner can report a
 // vacant key. Never replace a locally held question or replay the same intent.
-export function canReplaceMainReference(reference: MoteMainCreationReference, observed: MoteMainActionResult | null | undefined, nextId: string | null): boolean {
-  if (!nextId || observed?.operationId !== reference.operationId ||
-      reference.deferredInputIssue || reference.unconfirmedDeferredInput !== undefined) return false
+type MainCustody = Pick<MoteMainActionReading, 'pendingOperationId' | 'retainedStart' | 'previousCreation'>
+export function canReplaceMainReference(reference: MoteMainCreationReference, reading: MainCustody | null,
+  nextId: string | null, observed = reading?.previousCreation): boolean {
+  if (!nextId || reference.deferredInputIssue || reference.unconfirmedDeferredInput !== undefined) return false
+  // Core excludes refused starts from pendingStarts and reports unfinished
+  // bindings separately. A bound start can prove custody without a delivery ACK.
+  if (nextId !== reference.operationId && reading?.pendingOperationId === null && reading.retainedStart?.requestId === reference.operationId &&
+      originalMainCreationRetainsInput(reference, { record: reading.retainedStart })) return true
+  if (observed?.operationId !== reference.operationId) return false
   if (observed.admission === 'absent') return !reference.deferredInput
   return nextId !== reference.operationId && observed.binding !== 'unconfirmed' && originalMainCreationRetainsInput(reference, observed)
 }
@@ -83,10 +90,12 @@ export async function readMoteMainAction(scope: MoteWorkfaceScope): Promise<Mote
   const pendingStarts = starts.map(item => item.requestId)
   const pendingOperationId = spatial ? pendingMoteMainCreation(spatial.graph, target)?.requestId ?? null : null
   const retained = useAppStore.getState().moteMainCreationReferences[JSON.stringify(target)]
-  const previousId = pendingOperationId ?? retained?.operationId ?? (pendingStarts.length === 1 ? pendingStarts[0]! : undefined)
+  const operationId = baseline && configured ? await actionId(preferences) : null
+  const retainedStart = starts.find(item => item.requestId === retained?.operationId) ?? null
+  const previousId = pendingOperationId ?? (retained && !canReplaceMainReference(retained, { pendingOperationId, retainedStart }, operationId)
+    ? retained.operationId : null)
   const previousCreation = previousId ? await inspectMoteMainAction(scope, previousId) : null
-  return { preferences, dialogue, pendingStarts, pendingOperationId, operationId: baseline && configured ? await actionId(preferences) : null,
-    executor, issue, previousCreation, retainedStart: starts.find(item => item.requestId === retained?.operationId) ?? null }
+  return { preferences, dialogue, pendingStarts, pendingOperationId, operationId, executor, issue, previousCreation, retainedStart }
 }
 
 function refuseDirty(scope: MoteWorkfaceScope) {
@@ -101,7 +110,7 @@ export async function createMoteMain(scope: MoteWorkfaceScope, reading: MoteMain
   refuseDirty(scope)
   const operationId = rollover?.creationOperationId ?? reading.operationId, target = reading.preferences.target, baseline = moteQuickBaseline(reading.preferences)!
   const key = JSON.stringify(target), prior = useAppStore.getState().moteMainCreationReferences[key]
-  if (prior && !canReplaceMainReference(prior, reading.previousCreation, operationId)) {
+  if (prior && !canReplaceMainReference(prior, reading, operationId)) {
     if (prior.operationId !== operationId && reading.previousCreation?.operationId === prior.operationId &&
         !originalMainCreationRetainsInput(prior, reading.previousCreation))
       throw new Error('本设备仍保留一条未由原创建保管的问题。请先移回草稿，再开始另一轮。')
