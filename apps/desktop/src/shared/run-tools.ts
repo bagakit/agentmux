@@ -32,6 +32,8 @@ export function readProcessTool(fields: string, titles: Map<string, number>): Pr
     // A substring retained for the next sample must not pin the original ps output.
     return { startedAt, name: [...npm[1]!].join(''), launcher }
   }
+  // Node may rewrite comm to "node (worker)" or "node …". Only the first token is a label.
+  if (comm!.startsWith('node ')) return { startedAt, name: 'node', launcher: null }
   const base = comm!.slice(comm!.lastIndexOf('/') + 1)
   const name = executableNames.has(base) && !/\s/u.test(comm!) ? base : 'other'
   return { startedAt, name, launcher: null }
