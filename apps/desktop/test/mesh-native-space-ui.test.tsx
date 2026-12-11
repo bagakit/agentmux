@@ -309,6 +309,42 @@ it('stops after one transient retry and releases a pending retry when hidden', a
   } finally { vi.useRealTimers() }
 })
 
+it('refreshes an exhausted visible directory once and leaves healthy and filtered directories alone', async () => {
+  const mesh = observeSelectedMesh(() => true)
+  let down = true
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async () => {
+    if (down) throw Object.assign(Error('Disconnected'), { code: 'CONTROL_UNAVAILABLE' })
+    return [] as never
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const refresh = () => dom.click('[aria-label="Refresh Mesh devices"]')
+    const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    await dom.render(<WorkspaceSidebar />)
+    await dom.click('.mesh-trigger')
+    await settle()
+    expect(mount).toHaveBeenCalledTimes(2)
+    await refresh()
+    await settle()
+    expect(mount).toHaveBeenCalledTimes(3)
+    expect(mesh).toHaveBeenCalledTimes(6)
+    down = false
+    await refresh()
+    expect(dom.container.textContent).toContain('No folder Spaces')
+    await refresh()
+    expect(mount).toHaveBeenCalledTimes(4)
+    await dom.click('.mesh-trigger')
+    down = true
+    await dom.click('.mesh-trigger')
+    await settle()
+    expect(mount).toHaveBeenCalledTimes(6)
+    await search('unrelated-device')
+    await refresh()
+    await settle()
+    expect(mount).toHaveBeenCalledTimes(6)
+  } finally { vi.useRealTimers() }
+})
+
 it('separates Host transport loss from path formatting and leaves healthy Hosts alone on a Mesh recheck', async () => {
   const ssh = { id: 'saved', label: 'Station', hostname: 'station.invalid', runtimeId: 'other-runtime', kind: 'ssh' as const }
   const remote = { ...composerConfig.workspaces[0]!, hostId: ssh.id }
