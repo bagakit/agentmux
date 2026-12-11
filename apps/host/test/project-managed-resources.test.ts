@@ -176,16 +176,19 @@ it('gives no Topic access to a Mote home even with a real readable directory and
   expect(await readFile(join(home.zonePath, 'topic.md'), 'utf8')).toBe(original)
 })
 
-it('keeps file access through explicit memberships while an ambiguous Topic owner cannot change links', async () => {
+it.each([false, true])('keeps both file memberships and restricts link changes to a confirmed owner (legacy %s)', async legacy => {
   const { client, managed, home, change, project, directory } = await fixture()
   const { category } = await client.call('topic.category.create', { categoryId: mintObjectId(), title: 'Additional' })
-  await change(graph => { graph.bindings.push({ zoneId: home.zoneId, spaceId: category.spaceId }) })
+  await change(graph => {
+    if (legacy) delete (graph.resources['zone:' + home.zoneId] as Record<string, unknown>).ownerSpaceId
+    graph.bindings.push({ zoneId: home.zoneId, spaceId: category.spaceId })
+  })
   const source = { resource: home, path: 'topic.md', kind: 'markdown' as const }
   const link = { kind: 'workface' as const, targetSpaceId: project.spaceId, target: directory }
-  for (const spaceId of [managed.spaceId, category.spaceId]) {
-    await expect(client.call('topic.project.link', {
-      spaceId, topicZoneId: home.zoneId, action: 'add', expectedRevision: 0, link
-    })).rejects.toThrow()
+  for (const spaceId of [category.spaceId, managed.spaceId]) {
+    const add = client.call('topic.project.link', { spaceId, topicZoneId: home.zoneId, action: 'add', expectedRevision: 0, link })
+    if (legacy || spaceId !== managed.spaceId) await expect(add).rejects.toMatchObject({ code: 'PROJECT_LINK_CHANGED' })
+    else expect(await add).toMatchObject({ links: [link], diskDurability: 'confirmed' })
     expect(await client.call('topic.knowledge.source', { spaceId, source, action: 'add', expectedRevision: 0 }))
       .toMatchObject({ sources: [source], diskDurability: 'confirmed' })
   }

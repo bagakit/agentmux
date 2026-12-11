@@ -255,6 +255,58 @@ it('returns the exact original file through RPC and preserves later bytes on a s
   } finally { await client.dispose(); await server.stop() }
 },60000)
 
+it.each([false, true])('repairs an explicitly reselected source after its Topic left the Project (file %s)', async file => {
+  const { spaceId, spatial, open, source, root } = await fixture()
+  const initial = (await spatial.read())!, targetSpaceId = 'research', topicId = '23456789ABCD'
+  initial.graph.spaces.push({ ...initial.graph.spaces[0]!, spaceId: targetSpaceId, projectId: targetSpaceId,
+    directoryPath: join(root, 'research') })
+  const before = await spatial.commit({ expectedRevision: initial.revision, graph: initial.graph })
+  const server = new AgentMuxControlServer({ coreClients: () => [], topics: open(), spatialState: spatial })
+  const context = { transport: 'unix', principal: { kind: 'user', id: 'local-user:test' } } as const
+  try {
+    const { zoneId } = await server.callRpc('space.project-topic.create', {
+      spaceId, topicId, sourceZoneId: 'first', expectedRevision: before.revision, title: 'Research'
+    }, context)
+    const original = source('first', file), viaTopic = { ...original, resource: { ...original.resource, zoneId } }
+    const add = (source: ProjectKnowledgeSource, expectedRevision: number) =>
+      server.callRpc('topic.knowledge.source', { spaceId, source, expectedRevision, action: 'add' }, context)
+    await add(viaTopic, 0)
+    await add(source('second'), 1)
+    await expect(add(original, 2)).rejects.toMatchObject({ code: 'PROJECT_KNOWLEDGE_SOURCE_INCLUDED' })
+    await server.callRpc('space.project-topic.transfer', { spaceId, targetSpaceId, topicId,
+      confirmation: 'transfer', expectedRevision: (await spatial.read())!.revision }, context)
+    const partial = await server.callRpc('topic.knowledge.project', { spaceId, query: 'Evidence' }, context)
+    expect(partial.sources).toEqual([viaTopic, source('second')])
+    expect(partial.unavailable).toHaveLength(1)
+    expect(partial.documents).toMatchObject([{ sourceIndex: 1, snippet: '# Evidence second' }])
+    await expect(add(original, 1)).rejects.toMatchObject({ code: 'PROJECT_KNOWLEDGE_RESOURCE_CHANGED' })
+    const repaired = await add(original, 2)
+    expect(repaired).toMatchObject({ revision: 3, sources: [original, source('second')], diskDurability: 'confirmed' })
+    const reopened = await open().call('topic.knowledge.project', { spaceId, query: 'Evidence' })
+    expect(reopened.unavailable).toEqual([])
+    expect(reopened.documents).toMatchObject([{ sourceIndex: 0, snippet: '# Evidence first' }, { sourceIndex: 1, snippet: '# Evidence second' }])
+    expect((await open().call('topic.knowledge.project', { spaceId: targetSpaceId })).sources).toEqual([])
+  } finally { await server.stop() }
+})
+
+it('keeps the original source when its binding returns during revalidation', async () => {
+  const { spatial, open, change, ordinary, source, spaceId } = await fixture()
+  const original = source('first'), binding = { kind: 'zone-space' as const, spaceId, zoneId: 'first' }
+  await change(original, 0)
+  const before = (await spatial.read())!, topicId = '23456789ABCD'
+  const graph = addProjectTopic(before.graph, { spaceId, sourceZoneId: 'first', topicId, title: 'Shared', expectedRevision: before.revision })
+  await spatial.commit({ expectedRevision: before.revision, graph })
+  await spatial.bind(binding, true)
+  vi.spyOn(ordinary, 'statPath').mockImplementationOnce(async (...args) => {
+    await spatial.bind(binding, false)
+    return await OrdinaryWorkspaceFiles.prototype.statPath.apply(ordinary, args)
+  })
+  const replacement = { ...original, resource: { ...original.resource, zoneId: projectTopicZoneId(topicId) } }
+  await expect(change(replacement, 1)).rejects.toMatchObject({ code: 'PROJECT_KNOWLEDGE_RESOURCE_CHANGED' })
+  const saved = await open().call('topic.knowledge.project', { spaceId, query: 'Evidence' })
+  expect(saved).toMatchObject({ revision: 1, sources: [original], unavailable: [], documents: [{ snippet: '# Evidence first' }] })
+})
+
 it('shares a source across sibling Topics without changing its original Zone or reading overlapping Markdown twice',async()=>{
   const {spaceId,source,change,open,ordinary,spatial}=await fixture()
   const {revision,graph}=(await spatial.read())!
