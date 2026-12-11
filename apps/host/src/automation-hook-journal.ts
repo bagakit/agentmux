@@ -19,6 +19,7 @@ export const scopeKey = (target: MotePreferencesTarget, mote: string) => JSON.st
 const latestIndex = `
   CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id);
   CREATE INDEX IF NOT EXISTS context_ready_page ON context_ready(scope,id);`
+const subscriptionWindow = 'CREATE INDEX IF NOT EXISTS context_ready_subscription_window ON context_ready(subscription,at)'
 const schema = `
   CREATE TABLE IF NOT EXISTS context_hooks (
     subscription TEXT PRIMARY KEY REFERENCES subscriptions(id), through INTEGER NOT NULL);
@@ -115,12 +116,12 @@ export class AutomationJournal {
       const { source, through } = this.position(target, mote, subscriptionId)
       if (agent && subscription?.receiving === false) denied()
       if (params.rule || params.delegated !== undefined) {
-        db.exec(schema + ruleSchema)
+        db.exec(schema + (this.installed() ? '' : subscriptionWindow + ';') + ruleSchema)
         this.rules!.configure(params,executable,agent,subscription?.receiving !== false)
       }
       if (!params.rule && params.delegated === undefined) {
         if (enabled) {
-          if (!this.installed()) db.exec(schema)
+          if (!this.installed()) db.exec(schema + subscriptionWindow)
           db.prepare('INSERT INTO context_hooks VALUES (?,?) ON CONFLICT(subscription) DO NOTHING').run(subscriptionId, through)
         } else if (this.installed()) db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId)
       }
@@ -166,21 +167,20 @@ export class AutomationJournal {
     const select = `SELECT id, at, subscription AS subscriptionId, schedule AS scheduleId,
       submission AS submissionId, through FROM context_ready`
     const cursor = before ?? Number.MAX_SAFE_INTEGER
-    let rows: AutomationHookReceipt[]
-    if (subscriptionId !== undefined) {
-      rows = db.prepare(`${select} INDEXED BY latest_subscription
-        WHERE subscription=? AND scope=? AND id<? AND at>=? AND at<? ORDER BY id DESC LIMIT ?`)
-        .all(subscriptionId,scope,cursor,from,to,limit+1) as unknown as AutomationHookReceipt[]
-    } else {
-      const recent = db.prepare(`${select} INDEXED BY context_ready_page
-        WHERE scope=? AND id<? ORDER BY id DESC LIMIT ?`).all(scope,cursor,limit+1) as unknown as AutomationHookReceipt[]
-      rows = recent.filter(event=>event.at>=from && event.at<to)
-      if (recent.length>limit && rows.length<=limit) {
-        const remaining = db.prepare(`${select} INDEXED BY context_ready_window
-          WHERE scope=? AND at>=? AND at<? AND id<? ORDER BY id DESC LIMIT ?`)
-          .all(scope,from,to,recent.at(-1)!.id,limit+1-rows.length) as unknown as AutomationHookReceipt[]
-        rows = rows.concat(remaining)
-      }
+    if (subscriptionId !== undefined && !db.prepare('SELECT 1 FROM subscriptions WHERE id=? AND target=? AND mote=?')
+      .get(subscriptionId, moteTargetKey(target), mote)) return { events: [], next: null, buckets }
+    const filter = subscriptionId === undefined
+      ? { page: 'context_ready_page', window: 'context_ready_window', where: 'scope=?', args: [scope] }
+      : { page: 'latest_subscription', window: 'context_ready_subscription_window', where: 'subscription=? AND scope=?', args: [subscriptionId,scope] }
+    const recent = db.prepare(`${select} INDEXED BY ${filter.page}
+      WHERE ${filter.where} AND id<? ORDER BY id DESC LIMIT ?`).all(...filter.args,cursor,limit+1) as unknown as AutomationHookReceipt[]
+    let rows = recent.filter(event=>event.at>=from && event.at<to)
+    if (recent.length>limit && rows.length<=limit) {
+      if (subscriptionId !== undefined) db.exec(subscriptionWindow)
+      const remaining = db.prepare(`${select} INDEXED BY ${filter.window}
+        WHERE ${filter.where} AND at>=? AND at<? AND id<? ORDER BY id DESC LIMIT ?`)
+        .all(...filter.args,from,to,recent.at(-1)!.id,limit+1-rows.length) as unknown as AutomationHookReceipt[]
+      rows = rows.concat(remaining)
     }
     const events = rows.slice(0, limit)
     const rules = this.rules
