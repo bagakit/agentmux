@@ -831,6 +831,8 @@
     "focus-map-geometry": "apps/desktop/test/collaboration-map-geometry.test.ts",
     "amux-memory-bench": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/progression.mjs",
     "amux-memory-evidence": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/review-progress.mjs",
+    "amux-memory-workflows": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/workflow-cases.mjs",
+    "amux-memory-replay": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/replay-memory.mjs",
     "mote-memory-reuse": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs",
     "mote-entry-cost": "apps/desktop/test/focus-pmo-attention.test.tsx",
     "terminal-osc-framing": "apps/desktop/test/terminal-osc-clipboard.test.ts",
@@ -1522,5 +1524,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "0809840bc953b1ff1aef87c530dc338008e2dd3ecca412806cda45b9d9045088"
+  "revision": "a422c661af712f0de21c1f53c32894099bb8205cbc486fb3929f2be5842bb21c"
 }

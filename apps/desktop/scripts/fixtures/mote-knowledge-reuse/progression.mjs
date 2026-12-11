@@ -1,3 +1,4 @@
+import { workflowCases, checkWorkflowCases } from './workflow-cases.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -13,7 +14,7 @@ import { amuxCases, checkAmuxCases, contrastCases } from './amux-cases.mjs'
 import { repairCases, correctionCases, checkCorrectionCases, correctionRunner, inspectCorrection } from './correction-cases.mjs'
 
 const args = process.argv.slice(2)
-const suite = ['--amux', '--corrections', '--contrast', '--repair'].includes(args.at(-1)) ? args.pop() : undefined
+const suite = ['--amux', '--corrections', '--contrast', '--repair', '--workflow'].includes(args.at(-1)) ? args.pop() : undefined
 const repair = suite === '--repair'
 const multi = suite === '--corrections' || repair
 const [mode, executorId, repeat, scope] = args
@@ -32,7 +33,16 @@ const topics = new ScratchTopics()
 const guide = agentMuxModuleSkill('mote')
 const method = agentMuxPlaybook('actions/knowledge-consolidate').document
 const runCorrection = multi && await correctionRunner(from)
-const [generate, validate] = multi ? [correctionCases, checkCorrectionCases] :
+const workflow = suite === '--workflow'
+if (workflow) {
+  const { runMemoryBench } = await import(from('packages/core/src/knowledge-memory-bench.ts'))
+  for (const kind of ['replace', 'withdraw']) {
+    const control = await runMemoryBench(kind)
+    console.log('Dreaming control', control)
+    assert.ok(control.pass)
+  }
+}
+const [generate, validate] = workflow ? [workflowCases, checkWorkflowCases] : multi ? [correctionCases, checkCorrectionCases] :
   suite ? [suite === '--contrast' ? contrastCases : amuxCases, plan => checkAmuxCases(plan, suite === '--contrast')] :
     [cases, checkCases]
 const supplied = repeat ? JSON.parse(await readFile(repeat, 'utf8')).plan : generate()
@@ -67,6 +77,11 @@ if (live) {
   for (const file of ['apps/host/src/mote-resources.ts', 'apps/host/src/mote-agent-instructions.ts', 'packages/core/src/agent-outbound-message.ts',
     'packages/core/src/generated/agentmux-guides.ts', 'packages/core/src/generated/amux-protocols.ts']) sources[file] = hash(await readFile(join(repo, file)))
   for (const file of ['progression-cases.mjs', 'progression.mjs', 'trial.mjs', 'amux-cases.mjs', 'correction-cases.mjs']) sources[file] = hash(await readFile(join(import.meta.dirname, file)))
+  if (workflow) {
+    sources['workflow-cases.mjs'] = hash(await readFile(join(import.meta.dirname, 'workflow-cases.mjs')))
+    for (const file of ['knowledge-correction', 'knowledge-memory', 'knowledge-memory-bench'])
+      sources[file] = hash(await readFile(join(repo, 'packages/core/src/' + file + '.ts')))
+  }
   if (multi) for (const file of ['packages/core/src/knowledge-correction.ts', 'apps/host/src/file-resource.ts', 'apps/host/src/ordinary-files.ts'])
     sources[file] = hash(await readFile(join(repo, file)))
   const snapshot = { plan, scope: suite ?? scope ?? 'full', sources, executorId, version, configRevision, executableHash: hash(await readFile(path)), guideHash: hash(guide),
@@ -244,7 +259,7 @@ if (!live) {
 // Parallelize only isolated Motes, never successive corrections to the same original.
 if (live && suite) {
   const queue = plan.values()
-  const jobs = await Promise.allSettled(Array.from({ length: Math.min(plan.length, 3) }, async () => {
+  const jobs = await Promise.allSettled(Array.from({ length: Math.min(plan.length, workflow ? 4 : 3) }, async () => {
     for (const item of queue) {
       try { await scenario(item) }
       catch (error) {

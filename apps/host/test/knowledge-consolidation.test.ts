@@ -1,3 +1,5 @@
+import { learningBehaviorFixture } from './agent-learning-behavior-fixture.js'
+import { manageKnowledgeMemory, reviewKnowledgeMemory } from '@agentmux/core'
 import { expect, it } from 'vitest'
 import { composeAgentLaunchPrompt } from '@agentmux/core/agent-outbound-message'
 import { formatAmuxSourceReference } from '../../../packages/core/src/amux-protocol-definition.js'
@@ -74,15 +76,78 @@ it('resolves the official weekly Dreaming definition as candidate-only and leave
   const registry = new AgentMuxPluginRegistry([createBuiltInAgentMuxPlugin()])
   const catalog = registry.scheduleCatalog()
   const entry = catalog.find(item => item.reference.scheduleId === 'dreaming-rsi')!
-  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.2.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
-  for (const version of ['1.0.0', '1.1.0']) expect(registry.scheduleDefinition({ ...entry.reference, version })).toBeUndefined()
+  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.3.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
+  for (const version of ['1.0.0', '1.1.0', '1.2.0']) expect(registry.scheduleDefinition({ ...entry.reference, version })).toBeUndefined()
   expect(registry.scheduleDefinition({ ...entry.reference, digest: '0'.repeat(64) })).toBeUndefined()
   const prompt = registry.scheduleDefinition(entry.reference)!.prompt
   expect(prompt).toBe(getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi'))
   expect(prompt).toContain('amux knowledge playbook dream')
+  expect(prompt).toContain('amux knowledge dream --help')
+  expect(prompt).toContain('AMUX Mem Bench')
   for (const name of steps) expect(prompt).not.toContain(step(name))
   expect(prompt).toContain('permits a candidate only')
   expect(prompt).toContain('why there is no candidate')
   const weekly = catalog.find(item => item.reference.scheduleId === 'weekly-work-review')!
   expect(registry.scheduleDefinition(weekly.reference)!.prompt).not.toContain(step('extract'))
+})
+
+it('holds the withdrawn navigation in a subsequent Mote launch even with an omitted cleanup', async () => {
+  const f = await learningBehaviorFixture()
+  try {
+    const client = f.behaviorClient
+    const read = async (path: string) => {
+      const current = await client.call('file.read', f.resource(0, path))
+      if (!current.resource || current.result.status !== 'read') throw Error('Missing original ' + path)
+      return { resource: current.resource, ...current.result.document }
+    }
+    const path = 'refs/recovery.md', route = '- [cold-45](refs/recovery.md)'
+    const file = 'cold-45\nwarm-8'
+    const absent = await client.call('file.read', f.resource(0, path))
+    if (!absent.resource || absent.result.status !== 'deleted') throw Error('Expected a missing fixture original.')
+    const created = await client.call('file.create', { ...f.resource(0, path), expectedResource: absent.resource,
+      expectedRevision: null, content: file })
+    expect(created.result.status, JSON.stringify(created)).toBe('written')
+    const previous = await read('MEMORY.md')
+    const saved = await client.call('file.write', { ...f.resource(0, 'MEMORY.md'), expectedResource: previous.resource,
+      expectedRevision: previous.revision, content: previous.content + '\nKeep this user line.\n' + route + '\n' })
+    expect(saved.result.status).toBe('written')
+    const current = await read('MEMORY.md')
+    const scope = { index: current.resource, scopeRef: 'cold' }
+    const launch = async (sessionId: string) => {
+      const p = await f.topics.prepareAgent(f.workspace, f.targets[0]!.topicId, { providerId: 'codex', sessionId })
+      return composeAgentLaunchPrompt('Next recovery', false, p.prompt, p.optionalContext).systemContext!
+    }
+    expect(await launch('initial')).toContain('cold-45')
+    const registered = await manageKnowledgeMemory(client, { ...scope, action: 'begin', path, kind: 'withdraw',
+      previousLine: route, indexRevision: current.revision, sourceRef: 'approved-decision' })
+    expect(registered, JSON.stringify(registered)).toMatchObject({ status: 'pending', recall: 'withdrawn' })
+    const pending = await launch('pending')
+    expect(pending).toContain('Keep this user line.')
+    expect(pending).toContain('cold [withdrawn]')
+    expect(pending).not.toContain('cold-45')
+    expect(pending).not.toContain(registered.ticket)
+    expect((await manageKnowledgeMemory(client, { ...scope, action: 'finish', ticket: registered.ticket!, draft: null })).status).toBe('omitted')
+    const missing = await read('MEMORY.md')
+    expect(await reviewKnowledgeMemory(client, scope)).toMatchObject({ status: 'candidate', comparison: { pass: true } })
+    expect((await read('MEMORY.md')).revision).toBe(missing.revision)
+    expect(await launch('later')).toContain('cold [withdrawn]')
+    const entry = await read(path)
+    expect(entry.content).toBe(file)
+    const cleaned = await manageKnowledgeMemory(client, { ...scope, action: 'finish', ticket: registered.ticket!,
+      draft: { path, expectedResource: entry.resource, expectedRevision: entry.revision, before: 'cold-45', after: '', keep: ['warm-8'] } })
+    expect(cleaned, JSON.stringify(cleaned)).toMatchObject({ status: 'withdrawn', entry: { status: 'verified' } })
+    const after = await read(path)
+    expect(after.content).not.toContain('cold-45')
+    expect(after.content).toContain('warm-8')
+    const later = await manageKnowledgeMemory(client, { ...scope, action: 'begin', kind: 'reinstate',
+      previousTicket: registered.ticket!, previousLine: null, sourceRef: 'approved-new', path, indexRevision: cleaned.indexRevision! })
+    const restored = await manageKnowledgeMemory(client, { ...scope, action: 'finish', ticket: later.ticket!,
+      draft: { path, expectedResource: after.resource, expectedRevision: after.revision,
+        before: after.content.split('\n')[0]!, after: 'cold-15', keep: ['warm-8'] } })
+    expect(restored.status).toBe('current')
+    expect(await launch('reapproved')).toContain('cold [inspect]')
+    expect(await manageKnowledgeMemory(client, { ...scope, action: 'inspect' })).toMatchObject({
+      recall: 'current', entryRevision: (await read(path)).revision })
+    expect((await reviewKnowledgeMemory(client, scope)).status).toBe('unchanged')
+  } finally { await f.closeBehavior() }
 })

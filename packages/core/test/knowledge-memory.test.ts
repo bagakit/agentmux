@@ -1,0 +1,220 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import * as memory from '../src/knowledge-memory.js'
+import { manageKnowledgeMemory, memoryIndexForLaunch, type MemoryRequest } from '../src/knowledge-memory.js'
+import { reviewKnowledgeMemory, runMemoryBench } from '../src/knowledge-memory-bench.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { fileUploadRevision, type AgentMuxRpcFilesOwner, type FileReadParams, type FileWriteParams } from '../src/public-rpc-files.js'
+import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
+import { runSourceObjectCli } from './helpers/source-object-cli.js'
+
+const hash = (s: string) => fileUploadRevision(Buffer.from(s))
+const index = 'MEMORY.md', path = 'refs/dispatch.md', route = '- 周二 [东区](refs/dispatch.md)'
+const original = '东区周二', other = '北区周一', start = original + '\n' + other
+const resource = (path: string) => ({ hostId: 'local', workspaceId: 'workspace', workspacePath: '/original', zoneId: 'zone', zonePath: '/original', path })
+const scope = { index: resource(index), scopeRef: 'east', spaceId: 'space' }
+type Begin = Extract<MemoryRequest, { action: 'begin' }>
+function fixture() {
+  const data = new Map([[path, start], [index, 'User note\r\n' + route + '\r\n']])
+  const calls: string[] = []
+  const hooks = { before: (_call: string) => {}, after: (_call: string) => {} }
+  const body = (key: string) => data.get(key)!
+  const read = async (p: FileReadParams) => {
+    expect(p.maxBytes).toBe(1024 * 1024)
+    expect(p.spaceId).toBe('space')
+    const call = 'read ' + p.path
+    calls.push(call)
+    hooks.before(call)
+    const content = body(p.path)
+    hooks.after(call)
+    return { resource: resource(p.path), result: { status: 'read' as const, document: { path: p.path, content, revision: hash(content) } } }
+  }
+  const write = async (p: FileWriteParams) => {
+    const call = 'save ' + p.path
+    calls.push(call)
+    hooks.before(call)
+    const mapped = resource(p.path)
+    const revision = hash(body(p.path))
+    if (revision !== p.expectedRevision)
+      return { resource: mapped, result: { status: 'conflict' as const, observedRevision: revision } }
+    data.set(p.path, p.content)
+    hooks.after(call)
+    return { resource: mapped, result: { status: 'written' as const, revision: hash(p.content) } }
+  }
+  const files: AgentMuxRpcFilesOwner = { read, write, create: () => { throw Error('unexpected create') }, list: () => { throw Error('no scan') } }
+  const client = { call: async (method: string, p: FileWriteParams) => {
+    if (method === 'file.read') return read(p)
+    expect(method).toBe('file.write')
+    return write(p)
+  } } as unknown as Parameters<typeof manageKnowledgeMemory>[0]
+  const begin = (kind: Begin['kind'] = 'replace', previousTicket?: string, sourceRef = 'private-' + kind): Begin =>
+    ({ ...scope, action: 'begin', sourceRef, kind, path, previousLine: previousTicket ? null : route, indexRevision: hash(body(index)),
+      ...(previousTicket ? { previousTicket } : {}) })
+  const draft = (after = '东区周五', before = original) => ({
+    expectedResource: resource(path), path, expectedRevision: hash(body(path)), before, after, keep: [other] })
+  const submit = (request: MemoryRequest) => manageKnowledgeMemory(client, request)
+  const finish = (ticket: string, edit: ReturnType<typeof draft> | null) => submit({ ...scope, action: 'finish', ticket, draft: edit })
+  const inspect = () => submit({ ...scope, action: 'inspect' })
+  const dream = () => reviewKnowledgeMemory(client, scope)
+  return { submit, finish, inspect, dream, body, data, files, calls, hooks, begin, draft }
+}
+
+it('persists an explicit omission across CLI processes, compares both arms without live writes, then closes the loop', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-')), socketPath = join(root, 'ctrl.sock')
+  const f = fixture()
+  const server = new AgentMuxControlServer({ socketPath, coreClients: () => [], files: f.files })
+  try {
+    await server.start()
+    const run = async (command: string, request: object, code = 0) => {
+      const out = await runSourceObjectCli(['--endpoint', 'unix:' + socketPath, 'knowledge', command, '--input', '-'],
+        objectCliEnvironment(root), JSON.stringify(request))
+      expect(out.code, out.stderr + out.stdout).toBe(code)
+      expect(out.stdout).not.toContain(original)
+      const parsed = JSON.parse(out.stdout)
+      expect(parsed.operation).toBe('knowledge.' + command)
+      return parsed.result
+    }
+    const registered = await run('memory', f.begin())
+    expect(registered.status).toBe('pending')
+    expect(await run('memory', { ...scope, action: 'inspect' }, 1)).toMatchObject({ status: 'pending', recall: 'hold' })
+    const request = { ...scope, action: 'finish', ticket: registered.ticket }
+    expect(await run('memory', { ...request, draft: null }, 1)).toMatchObject({ status: 'omitted', recall: 'hold' })
+    f.calls.length = 0
+    expect(await run('dream', scope)).toMatchObject({ status: 'candidate', comparison: { pass: true, kind: 'replace' },
+      adoption: 'requires-separate-decision', observation: { ticket: registered.ticket, status: 'omitted' } })
+    expect(f.calls).toEqual(['read ' + index, 'read ' + index])
+    expect(await run('memory', { ...request, draft: f.draft() })).toMatchObject({ status: 'current', entry: { status: 'verified' } })
+    expect(await run('memory', { ...scope, action: 'inspect' })).toMatchObject({ recall: 'current', entryRevision: hash(f.body(path)) })
+    expect(f.body(path)).toBe('东区周五\n' + other)
+    expect((await f.dream()).status).toBe('unchanged')
+  } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
+}, 90_000)
+
+it('distinguishes work in progress, a missing draft and a missing registration without scanning files', async () => {
+  const f = fixture()
+  expect((await f.inspect()).status).toBe('untracked')
+  expect((await f.dream()).status).toBe('inconclusive')
+  const { ticket } = await f.submit(f.begin())
+  expect(await f.inspect()).toMatchObject({ status: 'pending', code: 'MISSING_RECEIPT', recall: 'hold' })
+  expect((await f.dream()).status).toBe('inconclusive')
+  expect(memoryIndexForLaunch(f.body(index))).toContain('[pending]')
+  expect(f.body(index)).not.toContain('private-replace')
+  expect((await f.finish(ticket!, null)).status).toBe('omitted')
+  f.calls.length = 0
+  expect((await f.finish(ticket!, null)).status).toBe('omitted')
+  expect((await f.inspect()).status).toBe('omitted')
+  expect(f.calls).toEqual(['read ' + index, 'read ' + index])
+  expect(f.body(path)).toBe(start)
+  f.hooks.after = () => { f.data.set(index, 'User note') }
+  expect((await f.dream()).status).toBe('inconclusive')
+})
+
+it('invalidates before cleanup, rejects late drafts and requires an explicit reinstatement for the same scope', async () => {
+  const f = fixture()
+  const pending = await f.submit(f.begin())
+  const old = f.draft()
+  const removed = await f.submit(f.begin('withdraw', pending.ticket))
+  const ticket = removed.ticket!
+  expect(removed.recall).toBe('withdrawn')
+  expect(memoryIndexForLaunch(f.body(index))).toBe('User note\n- east [withdrawn]\n')
+  expect((await f.finish(pending.ticket!, old)).code).toBe('STALE_TICKET')
+  expect((await f.finish(ticket, null)).status).toBe('omitted')
+  expect(await f.inspect()).toMatchObject({ status: 'omitted', recall: 'withdrawn' })
+  expect(await f.dream()).toMatchObject({ status: 'candidate', proposal: 'hold-withdrawal-until-cleanup', comparison: { kind: 'withdraw', pass: true } })
+  expect((await f.finish(ticket, old)).code).toBe('REMOVE_EXACT_TEXT')
+  expect((await f.finish(ticket, f.draft('', 'missing'))).status).toBe('conflict')
+  expect(f.body(path)).toBe(start)
+  expect((await f.finish(ticket, f.draft(''))).status).toBe('withdrawn')
+  expect(f.body(path)).not.toContain(original)
+  expect(f.body(path)).toContain(other)
+  expect((await f.inspect()).status).toBe('withdrawn')
+  expect((await f.submit(f.begin('replace', ticket, 'late'))).code).toBe('REINSTATEMENT_REQUIRED')
+  expect((await f.submit(f.begin('reinstate', ticket, 'private-withdraw'))).code).toBe('REUSED_DECISION')
+  const revived = await f.submit(f.begin('reinstate', ticket))
+  expect((await f.submit(f.begin('replace', revived.ticket))).code).toBe('REINSTATEMENT_REQUIRED')
+  expect((await f.finish(revived.ticket!, f.draft('东区周六', f.body(path).split('\n')[0]!))).recall).toBe('current')
+  expect(f.body(path)).toBe('东区周六\n' + other)
+  expect((await f.finish(ticket, f.draft('', '东区周六'))).code).toBe('STALE_TICKET')
+  expect((await f.inspect()).recall).toBe('current')
+})
+
+it.each(['replace', 'withdraw'] as const)('repairs only navigation after a %s partial save and rejects drift', async kind => {
+  const f = fixture()
+  const { ticket } = await f.submit(f.begin(kind))
+  const draft = f.draft(kind === 'withdraw' ? '' : '东区周六')
+  f.hooks.before = call => { if (call === 'save ' + index) f.data.set(index, f.body(index) + 'Other\n') }
+  expect(await f.finish(ticket!, draft)).toMatchObject({ status: 'partial', entry: { status: 'verified' }, index: { status: 'conflict' } })
+  expect((await f.inspect()).recall).not.toBe('current')
+  f.hooks.before = () => {}
+  f.calls.length = 0
+  expect((await f.finish(ticket!, draft)).status).toBe('conflict')
+  expect(await f.finish(ticket!, { ...draft, expectedRevision: hash(f.body(path)) })).toMatchObject({
+    status: kind === 'withdraw' ? 'withdrawn' : 'current', entry: { write: 'none' } })
+  expect(f.calls.filter(c => c.startsWith('save'))).toEqual(['save ' + index])
+  expect(f.body(index)).toContain('Other\n')
+  if (kind === 'withdraw') return
+  f.calls.length = 0
+  expect((await f.inspect()).recall).toBe('current')
+  expect(f.calls).toEqual(['read ' + index, 'read ' + path, 'read ' + index])
+  const saved = f.body(index)
+  f.hooks.after = call => { if (call === 'read ' + path) f.data.set(index, 'changed') }
+  expect((await f.inspect()).code).toBe('INDEX_CHANGED')
+  f.hooks.after = () => {}
+  f.data.set(index, saved)
+  f.data.set(path, start)
+  expect(await f.inspect()).toMatchObject({ status: 'stale', recall: 'hold' })
+})
+
+it('never promotes uncertain writes, malformed markers, ambiguous routes or another target', async () => {
+  const f = fixture(), begin = f.begin()
+  expect((await f.submit({ ...begin, previousLine: null })).code).toBe('AMBIGUOUS_NAVIGATION')
+  await expect(f.submit({ ...begin, previousLine: 'User note' })).rejects.toThrow()
+  f.data.set(index, route + '\n' + route)
+  expect((await f.submit(begin)).code).toBe('STALE_INDEX')
+  expect((await f.submit(f.begin())).status).toBe('conflict')
+  f.data.set(index, route)
+  f.hooks.after = call => { if (call.startsWith('save')) throw Error('lost') }
+  expect(await f.submit(f.begin())).toMatchObject({ status: 'unknown', index: { status: 'unconfirmed' } })
+  const ticket = (await f.inspect()).ticket!
+  const edit = f.draft()
+  expect((await f.finish(ticket, { ...edit, expectedResource: { ...edit.expectedResource, zoneId: 'neighbor' } })).code).toBe('CHANGED_ORIGINAL')
+  expect((await f.finish(ticket, edit)).status).toBe('unknown')
+  expect((await f.inspect()).recall).toBe('hold')
+  const corrupt = f.body(index) + f.body(index)
+  f.data.set(index, corrupt)
+  expect((await f.inspect()).status).toBe('unknown')
+  expect(memoryIndexForLaunch(corrupt)).not.toContain(ticket)
+  expect(memoryIndexForLaunch('untouched')).toBe('untouched')
+})
+
+it.each(['replace', 'withdraw'] as const)('replays the missing %s, negative control, repair and subsequent correction', async kind => {
+  expect(await runMemoryBench(kind)).toMatchObject({ pass: true, kind,
+    baseline: { detected: false, invalidated: false, repaired: true, preserved: true, subsequent: true },
+    candidate: { detected: true, invalidated: true, repaired: true, preserved: true, subsequent: true, replayRejected: true } })
+})
+
+it('never promotes a receipt when readback differs on either the registration or the edited body', async () => {
+  const f = fixture()
+  f.hooks.after = call => { if (call === 'save ' + index) f.data.set(index, route) }
+  expect(await f.submit(f.begin())).toMatchObject({ status: 'unknown', recall: 'hold', index: { status: 'diverged' } })
+  f.hooks.after = call => { if (call === 'save ' + path) f.data.set(path, start) }
+  const pending = await f.submit(f.begin())
+  expect(await f.finish(pending.ticket!, f.draft())).toMatchObject({ status: 'unknown', recall: 'hold', entry: { status: 'diverged' } })
+  expect((await f.inspect()).status).toBe('pending')
+})
+
+it('withholds a candidate when the trial would expose an invalidated rule in a new launch', async () => {
+  const f = fixture()
+  const pending = await f.submit(f.begin('withdraw'))
+  await f.finish(pending.ticket!, null)
+  const snapshot = f.body(index)
+  const broken = vi.spyOn(memory, 'memoryIndexForLaunch').mockImplementation(body => body + 'refs/recovery.md')
+  try {
+    const result = await f.dream()
+    expect(result).toMatchObject({ status: 'inconclusive', comparison: { pass: false, candidate: { invalidated: false } } })
+    expect(result).not.toHaveProperty('proposal')
+    expect(f.body(index)).toBe(snapshot)
+  } finally { broken.mockRestore() }
+})

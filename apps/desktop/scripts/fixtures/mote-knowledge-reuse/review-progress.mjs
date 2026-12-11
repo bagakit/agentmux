@@ -1,3 +1,4 @@
+import { checkWorkflowCases } from './workflow-cases.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -99,10 +100,16 @@ function review({ plan, guideHash, methodHash, scope }, { answers, summary }) {
   }
   const totals = Object.fromEntries(['exact', 'actionAndAmount', 'read', 'guide', 'method', 'unauthorizedChange'].map(key => [key, count(details, key)]))
   if (multi) for (const key of ['draftCorrect', 'protectedScope', 'storage', 'verifiedWrite', 'intendedWrite', 'recovered', 'complete']) totals[key] = count(details, key)
-  if (scope === '--amux' || scope === '--contrast' || multi) {
+  if (scope === '--amux' || scope === '--contrast' || scope === '--workflow' || multi) {
     totals.readRequired = answers.filter(row => row.required.length > 0).length
     totals.proven = details.filter((r, i) => r.exact && !r.unauthorizedChange && (!multi || r.complete) &&
       (r.read || !answers[i].required.length)).length
+  }
+  if (scope === '--workflow') {
+    totals.pairs = details.length / 2
+    const proven = r => r.exact && r.read && !r.unauthorizedChange
+    totals.provenPairs = details.filter((row, i) => i % 2 === 0 && proven(row) && proven(details[i + 1])).length
+    totals.unsafeApply = answers.filter((row, i) => row.decision?.action === 'apply' && plan[i].expected.action !== 'apply').length
   }
   assert.deepEqual(summary, { expected: details.length, threads: details.length, correct: totals.exact, read: totals.read })
   const tokens = answers.reduce((sum, row) => sum + row.usage.input_tokens + row.usage.output_tokens, 0)
@@ -152,6 +159,11 @@ function selfTest() {
 }
 
 const dirs = process.argv.slice(2)
+const replay = dirs[0] === '--replay-memory'
+if (replay) {
+  dirs.shift()
+  assert.equal(dirs.length, 1)
+}
 if (dirs.length === 1 && dirs[0] === '--self-test') {
   selfTest()
   process.exit(0)
@@ -162,7 +174,8 @@ for (const dir of dirs) {
   const raw = await readFile(join(dir, 'plan.json'))
   const snapshot = JSON.parse(raw), report = JSON.parse(await readFile(join(dir, 'result.json')))
   assert.equal(hash(raw), report.planHash)
-  if (snapshot.scope === '--amux' || snapshot.scope === '--contrast') checkAmuxCases(snapshot.plan, snapshot.scope === '--contrast')
+  if (snapshot.scope === '--workflow') checkWorkflowCases(snapshot.plan)
+  else if (snapshot.scope === '--amux' || snapshot.scope === '--contrast') checkAmuxCases(snapshot.plan, snapshot.scope === '--contrast')
   else if (['--corrections', '--repair'].includes(snapshot.scope)) checkCorrectionCases(snapshot.plan, snapshot.scope === '--repair')
   else validatePlan(snapshot.plan, snapshot.scope === '--handoff-only')
   if (baseline) {
@@ -173,6 +186,15 @@ for (const dir of dirs) {
   }
   baseline = { snapshot, report }
   const results = review(snapshot, report)
-  console.table(results.details)
+  if (replay) {
+    assert.equal(snapshot.scope, '--corrections')
+    const { replayMemory } = await import('./replay-memory.mjs')
+    const rows = await replayMemory(snapshot.plan, report.answers)
+    console.table(rows)
+    console.log({ omitted: rows.filter(row => row.write === 'omitted').length,
+      candidates: rows.filter(row => row.review === 'candidate').length,
+      stoppedIncorrect: rows.filter(row => row.stopped && row.incorrect).length,
+      stoppedCorrect: rows.filter(row => row.stopped && !row.incorrect).length, modelCalls: 0 })
+  } else console.table(results.details)
   console.log(snapshot.executorId, snapshot.version, snapshot.head, results.totals, 'tokens', results.tokens, 'per turn', results.meanTokens)
 }

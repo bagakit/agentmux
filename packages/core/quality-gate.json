@@ -157,6 +157,7 @@
     "local-guide-isolation": "packages/core/test/agentmux-guide-isolation.test.ts",
     "knowledge-playbook": "packages/core/test/knowledge-playbook.test.ts",
     "knowledge-correction": "packages/core/test/knowledge-correction.test.ts",
+    "knowledge-memory": "packages/core/test/knowledge-memory.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
     "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts",
     "native-input-listener-cost": "packages/core/test/native-listener-cost.test.ts",
@@ -393,5 +394,5 @@
       "run-tool-metrics"
     ]
   },
-  "revision": "0ee43caac97e92d1b3de8c7641af300618658b01a4d4ce604f53cd9de40323a8"
+  "revision": "b0b27a3587f044d0a6bd7c13f9e6ff2ab46383f6aec781b646f6cd58622cdab8"
 }
