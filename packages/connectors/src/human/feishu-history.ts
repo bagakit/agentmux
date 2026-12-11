@@ -66,6 +66,30 @@ export function chatPage(after?: string) {
   }
 }
 
+export function chatListPage(after?: string) {
+  return {
+    decode(data: Record<string, unknown>) {
+      const meta = data.meta === undefined ? {} : record(data.meta)
+      const pagination = meta.pagination === undefined ? {} : record(meta.pagination)
+      const complete = pagination.complete
+      const hasMore = typeof data.has_more === 'boolean' ? data.has_more :
+        typeof pagination.has_more === 'boolean' ? pagination.has_more :
+          typeof complete === 'boolean' ? !complete : invalidDiscovery()
+      const token = data.page_token ?? pagination.next_token
+      if (hasMore && typeof token !== 'string') invalidDiscovery()
+      return discoveryPage(data.chats, hasMore ? discoveryCursor(token) : null, after, 'chat_id', /^oc_[\w-]+$/u)
+    }
+  }
+}
+
+export function filterChatPage(page: { conversations: { channelId: string; name?: string }[]; next: string | null }, query: string) {
+  const text = query.toLowerCase()
+  return {
+    conversations: page.conversations.filter(item => item.channelId.toLowerCase().includes(text) || item.name?.toLowerCase().includes(text)),
+    next: page.next
+  }
+}
+
 export function messagePage(source: ContextSource, cursor: string | null) {
   const window = historyWindow(source, cursor, 'inclusive-second')
   const params = {

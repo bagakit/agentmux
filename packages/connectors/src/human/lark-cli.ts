@@ -35,10 +35,10 @@ export function larkCli(signal?: AbortSignal) {
     return undefined
   }
 
-  async function run(args: string[], params?: Record<string, string>, limit = 512 * 1024): Promise<unknown> {
+  async function run(args: string[], params?: Record<string, string>, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000): Promise<unknown> {
     signal?.throwIfAborted()
     if (!env.PATH) throw unconfirmed()
-    const timeout = AbortSignal.timeout(params ? 20_000 : 3_000)
+    const timeout = AbortSignal.timeout(timeoutMs)
     const stop = signal ? AbortSignal.any([signal, timeout]) : timeout
     return new Promise((resolve, reject) => {
       // The official npm launcher runs the native CLI as a child. On POSIX

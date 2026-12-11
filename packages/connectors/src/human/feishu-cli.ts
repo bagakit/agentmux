@@ -1,5 +1,6 @@
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
-import { chatPage, chats, messagePage, messagePageBytes, messages } from './feishu-history.js'
+import { chatListPage, chatPage, chats, filterChatPage, messagePage, messagePageBytes, messages } from './feishu-history.js'
+import { discoverySize } from './discovery.js'
 import { openHistoryWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, unconfirmed } from './lark-cli.js'
 
@@ -91,6 +92,18 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
     if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user' || !isRecord(reply.data)) throw unconfirmed()
     return reply.data
   }
+  async function listSearch(after: string | undefined, assertCurrent: () => Promise<void>) {
+    await assertCurrent()
+    const args = ['im', '+chat-list', '--as', 'user', '--profile', self.profile, '--types', 'p2p,group',
+      '--page-size', String(discoverySize), '--format', 'json', '--jq', '.']
+    if (after !== undefined) args.push('--page-token', after)
+    const reply = await cli.run(args, undefined, 512 * 1024, 20_000)
+    check()
+    if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user' || !isRecord(reply.data)) throw unconfirmed()
+    if ((await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
+    check()
+    return reply.data
+  }
   const identity = await get(identityPath, {})
   if (identity.open_id !== self.openId) throw accountChanged()
   return {
@@ -101,7 +114,8 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
       if ((await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
       check()
       return data
-    }
+    },
+    listSearch
   }
 }
 
@@ -119,9 +133,12 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     async account(signal, expected) {
       return (await verify(expected === undefined ? undefined : selection(expected), signal)).accountId
     },
-    async discover(accountId, after, assertCurrent, signal) {
-      const page = chatPage(after)
+    async discover(accountId, after, assertCurrent, signal, query) {
       const user = await verify(selection(accountId), signal)
+      if (query !== undefined) {
+        return filterChatPage(chatListPage(after).decode(await user.listSearch(after, assertCurrent)), query)
+      }
+      const page = chatPage(after)
       return page.decode(await user.read(chats, { ...page.params, types: 'p2p,group' }, assertCurrent))
     },
     openWindow: openHistoryWindow,

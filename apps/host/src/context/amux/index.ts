@@ -46,7 +46,7 @@ export class ContextMux implements UserContextPort {
       case 'context.query': return this.store.query(input as UserContextParamsMap['context.query'], this.adapters.nativeAccount)
       case 'context.around': return this.store.around(input as UserContextParamsMap['context.around'])
       case 'context.discover': {
-        const {adapterId,accountId,after} = input as UserContextParamsMap['context.discover']
+        const {adapterId,accountId,after,query} = input as UserContextParamsMap['context.discover']
         const channel = this.adapters.channel(adapterId)
         if (!channel.discover || !channel.capabilities?.includes('discover'))
           throw new AgentMuxError('Conversation discovery unavailable. Enter an exact conversation ID.', 'CONTROL_UNAVAILABLE')
@@ -54,15 +54,19 @@ export class ContextMux implements UserContextPort {
         if (after) {
           let saved:unknown
           try { saved=JSON.parse(after) } catch { denied() }
-          if (!Array.isArray(saved) || saved.length!==3 || saved[0]!==adapterId || saved[1]!==accountId ||
-            typeof saved[2] !== 'string' || !saved[2]) denied()
-          cursor=saved[2]
+          if (!Array.isArray(saved) || saved[0]!==adapterId || saved[1]!==accountId ||
+            saved.length !== 3 && saved.length !== 4) denied()
+          if (saved.length === 4 && saved[2] !== query || saved.length === 3 && query !== undefined) denied()
+          const position = saved.length === 4 ? saved[3] : saved[2]
+          if (typeof position !== 'string' || !position) denied()
+          cursor=position
         }
-        const page=await channel.discover(accountId,cursor,()=>caller.assertCurrent(),caller.signal)
+        const page=await channel.discover(accountId,cursor,()=>caller.assertCurrent(),caller.signal,query)
         await caller.assertCurrent()
         if (page.next!==null && (!page.next || page.next===cursor)) denied()
         return {adapterId,accountId,conversations:page.conversations,
-          next:page.next===null ? null : JSON.stringify([adapterId,accountId,page.next])}
+          next:page.next===null ? null : JSON.stringify(query === undefined
+            ? [adapterId,accountId,page.next] : [adapterId,accountId,query,page.next])}
       }
       case 'context.connectors': return this.adapters.connectors()
       case 'context.accounts': {

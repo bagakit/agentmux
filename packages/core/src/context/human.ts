@@ -29,7 +29,7 @@ export type UserContextChannel = {
   account(signal?: AbortSignal, accountId?: string): Promise<string>
   /** Verify this account and recheck authority before reading one native page of at most 50
    * conversations. Even an empty page may have a continuation. Discovery grants no access. */
-  discover?(accountId: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal):
+  discover?(accountId: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal, query?: string):
     Promise<{ conversations: { channelId: string; name?: string }[]; next: string | null }>
   /** Build a durable first-page cursor, or reopen the same unfinished window without its page token. No I/O. */
   openWindow?(source: ContextSource, cursor: string | null, range?: ContextRange): string

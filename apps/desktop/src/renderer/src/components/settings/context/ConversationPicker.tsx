@@ -65,29 +65,37 @@ function directoryStatus(searching: boolean, count: number, loading: boolean, mo
 function ConversationList({ account, selected, choose, close }: {
   account: Account; selected: string; choose(item: Conversation): void; close(): void
 }) {
-  const [cursor, setCursor] = useState<{ after?: string; previous: Conversation[]; visited: Set<string> }>({ previous: [], visited: new Set() })
-  const { page, error, reload } = useContextRead(true, 'context.discover', { ...account, ...(cursor.after && { after: cursor.after }) })
-  const mismatch = page && (page.adapterId !== account.adapterId || page.accountId !== account.accountId)
-  const items = useMemo(() => {
-    if (!page || mismatch) return cursor.previous
-    const unique = new Map(cursor.previous.map(item => [item.channelId, item]))
-    for (const item of page.conversations) unique.set(item.channelId, item)
-    return [...unique.values()]
-  }, [cursor, page, mismatch])
+  const [cursor, setCursor] = useState<{ query: string; after?: string; previous: Conversation[]; visited: Set<string> }>({ query: '', previous: [], visited: new Set() })
   const [query, search] = useState('')
   const term = query.trim()
+  const [remoteTerm, setRemoteTerm] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setRemoteTerm(term), 300)
+    return () => clearTimeout(timer)
+  }, [term])
+  const activeCursor = cursor.query === remoteTerm ? cursor : { query: remoteTerm, previous: [], visited: new Set<string>() }
+  const { page, error, reload } = useContextRead(true, 'context.discover', {
+    ...account, ...(remoteTerm && { query: remoteTerm }), ...(activeCursor.after && { after: activeCursor.after })
+  })
+  const mismatch = page && (page.adapterId !== account.adapterId || page.accountId !== account.accountId)
+  const items = useMemo(() => {
+    if (!page || mismatch) return activeCursor.previous
+    const unique = new Map(activeCursor.previous.map(item => [item.channelId, item]))
+    for (const item of page.conversations) unique.set(item.channelId, item)
+    return [...unique.values()]
+  }, [activeCursor, page, mismatch])
   const next = mismatch ? null : page?.next
-  const repeated = next && cursor.visited.has(next)
+  const repeated = next && activeCursor.visited.has(next)
   const advance = useCallback(() => {
-    if (next && !repeated) setCursor({ previous: items, after: next, visited: new Set(cursor.visited).add(next) })
-  }, [next, repeated, items, cursor.visited])
+    if (next && !repeated) setCursor({ query: remoteTerm, previous: items, after: next, visited: new Set(activeCursor.visited).add(next) })
+  }, [next, repeated, items, activeCursor, remoteTerm])
 
   // Discovery is account-scoped. Keep the query local and pace one page at a time.
   useEffect(() => {
-    if (!term || !next || repeated) return
+    if (!term || remoteTerm !== term || !next || repeated) return
     const timer = setTimeout(advance, 300)
     return () => clearTimeout(timer)
-  }, [term, next, repeated, advance])
+  }, [term, remoteTerm, next, repeated, advance])
 
   const [highlight, setHighlight] = useState(selected)
   const results = useMemo(() => filterConversations(items, query), [items, query])
@@ -109,7 +117,11 @@ function ConversationList({ account, selected, choose, close }: {
     <SearchInput ref={field} role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
       aria-activedescendant={current ? listId + '-' + index : undefined} aria-label="Search conversations"
       placeholder="Search by name or ID" value={query} clearLabel="Clear search" spellCheck={false}
-      onValueChange={value => { search(value); setHighlight('') }}
+      onValueChange={value => {
+        search(value)
+        if (!value.trim()) setRemoteTerm('')
+        setHighlight('')
+      }}
       onKeyDown={event => {
         if (!current) return
         if (event.key === 'Enter') {
@@ -129,7 +141,7 @@ function ConversationList({ account, selected, choose, close }: {
       repeated ? <p role="alert">The directory returned a previous page. Reopen the list to search again.</p> :
       error ? <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Retry</Button></div> :
       <div className="conversation-list__footer">
-        <span role="status">{directoryStatus(!!term, results.length, !page, !!next)}</span>
+        <span role="status">{directoryStatus(!!term, results.length, !page || remoteTerm !== term, !!next)}</span>
         {!term && next && <Button onClick={() => {
           field.current?.focus({ preventScroll: true })
           advance()
