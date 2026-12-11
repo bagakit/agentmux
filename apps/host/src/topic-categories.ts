@@ -1,5 +1,5 @@
-import type { TopicCategory, AgentMuxSpaceFact } from '@agentmux/core/control'
-import type { AgentMuxSpatialGraph, SpatialJson } from '@agentmux/core/spatial-graph'
+import type { TopicCategory } from '@agentmux/core/control'
+import { projectDescription, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
 import { scratchTopicIdentityPath } from './mote-topic-model.js'
@@ -33,22 +33,9 @@ export function knownTopicContentSpaceId(workspace: Pick<WorkspaceRecord, 'hostI
 export function topicContentZoneId(workspace: WorkspaceRecord, topic: Pick<ScratchTopicSnapshot, 'directoryPath' | 'identityDirectoryPath'>): string {
   return homeZoneId(topicContentSpaceId(workspace, topic))
 }
-export function categorySpaceFact(category: TopicCategory): AgentMuxSpaceFact {
-  return { spaceId: category.spaceId, kind: 'container', name: category.title, hostId: category.hostId,
-    directoryPath: category.directoryPath, projectId: null, ...(category.readError ? { issue: category.readError } : {}) }
-}
-export function categoryResource(category: TopicCategory): SpatialJson {
-  return JSON.parse(JSON.stringify({ kind: 'topic-category', ...category })) as SpatialJson
-}
+export { categoryResource, categorySpaceFact } from '@agentmux/core/spatial-graph'
+
 /** Descriptions cached by the Host; membership remains exclusively graph.bindings. */
 export function categoriesFromSpatial(graph: AgentMuxSpatialGraph): TopicCategory[] {
-  return graph.spaces.flatMap(space => {
-    const data = graph.resources['space:' + space.spaceId]
-    if (!data || typeof data !== 'object' || Array.isArray(data) || data.kind !== 'topic-category' ||
-      typeof data.categoryId !== 'string' || data.spaceId !== space.spaceId || typeof data.title !== 'string' ||
-      typeof data.hostId !== 'string' || typeof data.directoryPath !== 'string') return []
-    return [{ categoryId: data.categoryId, spaceId: space.spaceId, hostId: data.hostId,
-      directoryPath: data.directoryPath, title: data.title, revision: typeof data.revision === 'string' ? data.revision : null,
-      ...(typeof data.readError === 'string' ? { readError: data.readError } : {}) }]
-  })
+  return graph.spaces.flatMap(space => projectDescription(graph, space) ?? [])
 }

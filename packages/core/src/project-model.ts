@@ -1,4 +1,5 @@
 import { AgentMuxError } from './errors.js'
+import type { TopicCategory } from './public-rpc-topics.js'
 import { homeZoneId } from './space-identity.js'
 import type { AgentMuxSpaceFact, AgentMuxZoneFact } from './space-control.js'
 import type { AgentMuxSpatialGraph, SpatialJson } from './spatial-graph.js'
@@ -52,19 +53,23 @@ function contentId(value: SpatialJson | undefined): value is string {
 }
 
 /** A container alone can also be Scratch or an unresolved Space. */
-function categoryId(graph: ProjectGraph, space: AgentMuxSpaceFact): string | undefined {
+export function projectDescription(graph: ProjectGraph, space: AgentMuxSpaceFact): TopicCategory | undefined {
   if (space.kind !== 'container' && space.kind !== 'folder' || space.topicId !== undefined) return
   const data = descriptor(graph.resources['space:' + space.spaceId])
   if (data?.kind === 'topic-category' && contentId(data.categoryId) &&
       data.spaceId === space.spaceId && data.hostId === space.hostId && data.directoryPath === space.directoryPath &&
-      typeof data.title === 'string') return data.categoryId
+      typeof data.title === 'string') {
+    return { categoryId: data.categoryId, spaceId: space.spaceId, hostId: space.hostId,
+      directoryPath: space.directoryPath, title: data.title, revision: typeof data.revision === 'string' ? data.revision : null,
+      ...(typeof data.readError === 'string' ? { readError: data.readError } : {}) }
+  }
 }
 
 /** One Space can have both a directory registration and a managed description. */
 export function projectSpace(graph: ProjectGraph, space: AgentMuxSpaceFact | undefined): ProjectIdentity | undefined {
   if (!space) return
   const projectId = space.kind === 'folder' && space.projectId || undefined
-  const category = categoryId(graph, space)
+  const category = projectDescription(graph, space)?.categoryId
   if (!projectId && !category) return
   const { spaceId, hostId, name, directoryPath } = space
   return { spaceId, hostId, name, directoryPath, ...(projectId ? { projectId } : {}), ...(category ? { categoryId: category } : {}) }
@@ -74,18 +79,37 @@ export function isProjectSpace(graph: ProjectGraph, space: AgentMuxSpaceFact | u
   return projectSpace(graph, space) !== undefined
 }
 
-/** Merge confirmed observations of the same Project. Callers retain the category descriptor separately. */
-export function mergeProjectSpace(current: AgentMuxSpaceFact | undefined, incoming: AgentMuxSpaceFact): AgentMuxSpaceFact {
+function projectSpaceCandidate(current: AgentMuxSpaceFact | undefined, incoming: AgentMuxSpaceFact): AgentMuxSpaceFact | undefined {
   if (!current) return { ...incoming }
   if (current.spaceId !== incoming.spaceId || current.hostId !== incoming.hostId || current.directoryPath !== incoming.directoryPath ||
       current.topicId !== undefined || incoming.topicId !== undefined ||
       current.kind !== 'folder' && current.kind !== 'container' || incoming.kind !== 'folder' && incoming.kind !== 'container' ||
-      current.projectId && incoming.projectId && current.projectId !== incoming.projectId)
-    throw new AgentMuxError('The Project observations identify different resources. Inspect the original Space before registering this change.', 'SPACE_RESOURCE_CHANGED')
+      current.projectId && incoming.projectId && current.projectId !== incoming.projectId) return
   if (current.kind === incoming.kind) return { ...incoming, projectId: incoming.projectId ?? current.projectId }
   const folder = incoming.kind === 'folder' ? incoming : current
   const category = incoming.kind === 'container' ? incoming : current
   return { ...folder, name: category.name }
+}
+
+/** Merge confirmed observations of the same Project. Callers retain the category descriptor separately. */
+export function mergeProjectSpace(current: AgentMuxSpaceFact | undefined, incoming: AgentMuxSpaceFact): AgentMuxSpaceFact {
+  const candidate = projectSpaceCandidate(current, incoming)
+  if (!candidate) throw new AgentMuxError('The Project observations identify different resources. Inspect the original Space before registering this change.', 'SPACE_RESOURCE_CHANGED')
+  return candidate
+}
+
+export function categorySpaceFact(category: TopicCategory): AgentMuxSpaceFact {
+  return { spaceId: category.spaceId, kind: 'container', name: category.title, hostId: category.hostId,
+    directoryPath: category.directoryPath, projectId: null, ...(category.readError ? { issue: category.readError } : {}) }
+}
+
+export function categoryResource(category: TopicCategory): SpatialJson {
+  return { kind: 'topic-category', ...category }
+}
+
+/** A conflicting observation cannot replace another Space in a read-only projection. */
+export function projectDescriptionSpace(current: AgentMuxSpaceFact | undefined, category: TopicCategory): AgentMuxSpaceFact | undefined {
+  return contentId(category.categoryId) ? projectSpaceCandidate(current, categorySpaceFact(category)) : undefined
 }
 
 /** Requires an explicit binding. The physical resource is checked separately by the Files owner. */
