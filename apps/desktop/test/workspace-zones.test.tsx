@@ -5,9 +5,10 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import type { ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
-import { directoryIdentity, homeZoneId, workspaceZoneId } from '../src/shared/space-addresses'
+import { directoryIdentity, homeZoneId, originalTopicAddress, workspaceZoneId } from '../src/shared/space-addresses'
 import { WorkspaceZonesPanel } from '../src/renderer/src/components/WorkspaceZonesPanel'
 import { ProjectFilesTool } from '../src/renderer/src/components/ProjectFilesTool'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { api } from '../src/renderer/src/lib/api'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { createWorkbenchTab, documentKey } from '../src/renderer/src/lib/workbench-tabs'
@@ -538,26 +539,49 @@ describe('Workspace Zones original Store projection and navigation', () => {
     expect(setMode).not.toHaveBeenCalled()
   })
 
-  it('a delayed original Topic discovery cannot take later user navigation before the File owner starts reading', async () => {
+  const scratch = { ...display, id: SCRATCH_WORKSPACE_ID, path: fixturePath('zones/scratch') }
+
+  it('opens a known Worktree file independently of Scratch discovery', async () => {
     choose(firstZone)
-    useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces,
-      { ...display, id: SCRATCH_WORKSPACE_ID, path: fixturePath('zones/scratch') }] } }))
+    useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces, scratch] } }))
+    await renderFiles()
+    const discover = vi.spyOn(api.scratch, 'listTopics').mockRejectedValue(new Error('Discovery unavailable'))
+    await act(async () => openWorkspaceZoneFile(display, 'note.md', 'diff'))
+    expect(discover).not.toHaveBeenCalled()
+    expect(api.files.read).toHaveBeenCalledExactlyOnceWith(first.id, 'note.md')
+    const choice = useAppStore.getState().workbenchSpaceSelection
+    expect(choice).toMatchObject({ spaceId, zoneId: firstZone, workspaceId: display.id })
+    expect(useAppStore.getState().editorRegionModes[choice!.regionId!]).toBe('diff')
+  })
+
+  it('a delayed original Topic discovery cannot take later user navigation before the File owner starts reading', async () => {
+    const topic: ScratchTopicSnapshot = { id: 'view:original', title: 'Original', summary: '', collaborators: [],
+      directoryPath: 'topic--view--original', topicPath: 'topic--view--original/topic.md' }
+    const original = originalTopicAddress(scratch, topic, {})!
+    const path = `${topic.directoryPath}/note.md`
+    useAppStore.setState(state => ({
+      config: { ...state.config!, workspaces: [...state.config!.workspaces, scratch] },
+      scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), topics: [topic], revision: 1, reading: false, error: null } },
+      spaceZoneBindings: { ...state.spaceZoneBindings, [original.zoneId]: { spaceId: original.spaceId, workspaceId: scratch.id,
+        topicId: topic.id, contentKind: 'topic', relations: { [spaceId]: true } } }
+    }))
+    choose(original.zoneId)
     await renderFiles()
     let finish!: (topics: ScratchTopicSnapshot[]) => void
     const discover = vi.spyOn(api.scratch, 'listTopics').mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const setMode = vi.spyOn(useAppStore.getState(), 'setEditorRegionMode')
     const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
     let pending!: Promise<void>
-    await act(async () => { pending = openWorkspaceZoneFile(display, 'note.md', 'diff'); await Promise.resolve() })
-    expect(discover).toHaveBeenCalledTimes(1)
+    await act(async () => { pending = openWorkspaceZoneFile(display, path, 'diff'); await Promise.resolve() })
+    expect(discover).toHaveBeenCalledExactlyOnceWith(scratch.id)
     expect(api.files.read).not.toHaveBeenCalled()
     await act(async () => useAppStore.setState({ mainSurface: 'survey' }))
     const choice = useAppStore.getState().workbenchSpaceSelection
-    await act(async () => { finish([]); await pending })
+    await act(async () => { finish([topic]); await pending })
     expect(useAppStore.getState().mainSurface).toBe('survey')
     expect(useAppStore.getState().workbenchSpaceSelection).toBe(choice)
-    expect(api.files.read).toHaveBeenCalledExactlyOnceWith(first.id, 'note.md')
-    expect(useAppStore.getState().documents[documentKey(first.id, 'note.md')]?.content).toBe('# Original Zone file')
+    expect(api.files.read).toHaveBeenCalledExactlyOnceWith(scratch.id, path)
+    expect(useAppStore.getState().documents[documentKey(scratch.id, path)]?.content).toBe('# Original Zone file')
     expect(await execute.mock.results[0]!.value).toMatchObject({ operation: 'open.file', navigation: 'cancelled',
       data: { kind: 'text' }, placement: { status: 'created' }, outcome: 'partial' })
     expect(setMode).not.toHaveBeenCalled()
