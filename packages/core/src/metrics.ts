@@ -33,15 +33,25 @@ export type RendererResourceOwnerCounts = {
   monacoEditors: number | null; monacoModels: number | null; documents: number
   runtimeSubscriptions: number; terminalViews: number; terminalAddons: number; terminalListeners: number
 }
+/** Disjoint Run descendants in one process sample. CPU is the current ps reading. */
+export type RunToolGroup = {
+  name: string; instances: number; processCount: number; rssKib: number; cpuPercent: number
+  oldestAgeSeconds: number | null; repeatParentPid: number | null
+  growth: { rssKib: number; samples: number } | null
+}
 export type RunUsage = {
   runId: string; hostId: string; rootPid: number; processCount: number | null
   cpuPercent: number | null; rssKib: number | null; rootRssKib: number | null
   descendantsRssKib: number | null; descendantProcessCount: number | null
+  /** Absent when tool identity is unavailable. */
+  tools?: { groups: RunToolGroup[]; omittedGroups: number }
 }
 /** Totals of the same claimed PID batch; availability and observation time belong to process. */
 export type RunUsageTotals = {
   coverage: { trackedRuns: number; observedRoots: number; missingRoots: number }
   processCount: number | null; cpuPercent: number | null; rssKib: number | null
+  /** Previously attributed tools outside the current Run trees, excluded from all totals. */
+  detachedTools?: { items: { runId: string; hostId: string; name: string; pid: number; rssKib: number }[]; omitted: number }
 }
 export type AppProcessRole = 'main' | 'renderer' | 'browser' | 'gpu' | 'utility' | 'other'
 export type AppUsageGroup = { role: AppProcessRole; processCount: number; cpuPercent: number | null; rssKib: number }
@@ -347,13 +357,39 @@ export function parseMetricsRendererResult(value: unknown): MetricsRendererResul
     memory: rendererMemoryParser, counts: countsParser, performance: performanceParser })(value)
   return value as MetricsRendererResult
 }
-const runParser = record({ runId: identity, hostId: identity, rootPid: count,
+const toolNameParser: Parser = v => { if (typeof v !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/u.test(v)) invalid() }
+const toolGroupParser = record({ name: toolNameParser, instances: positiveCount, processCount: positiveCount,
+  rssKib: number, cpuPercent: number, oldestAgeSeconds: nullable(number), repeatParentPid: nullable(positiveCount),
+  growth: nullable(record({ rssKib: positive, samples: v => { count(v); if ((v as number) < 3) invalid() } })) })
+const runShape = record({ runId: identity, hostId: identity, rootPid: count,
   processCount: nullable(count), cpuPercent: nullable(number), rssKib: nullable(number), rootRssKib: nullable(number),
-  descendantsRssKib: nullable(number), descendantProcessCount: nullable(count) })
+  descendantsRssKib: nullable(number), descendantProcessCount: nullable(count),
+  tools: record({ groups: boundedArray(8, toolGroupParser), omittedGroups: count }) }, ['tools'])
+const runParser: Parser = value => {
+  runShape(value)
+  const { tools, descendantProcessCount, descendantsRssKib } = value as RunUsage
+  if (!tools) return
+  if (descendantProcessCount === null || descendantsRssKib === null) invalid()
+  const names = new Set<string>()
+  let processes = 0, rss = 0
+  for (const group of tools.groups) {
+    if (names.has(group.name) || group.instances > group.processCount ||
+      (group.repeatParentPid !== null && group.instances < 2)) invalid()
+    names.add(group.name)
+    processes += group.processCount
+    rss += group.rssKib
+  }
+  if (processes > descendantProcessCount || rss > descendantsRssKib) invalid()
+}
+const runTotalsShape = record({ coverage: record({ trackedRuns: count, observedRoots: count, missingRoots: count }),
+  processCount: nullable(count), cpuPercent: nullable(number), rssKib: nullable(number),
+  detachedTools: record({ items: boundedArray(8, record({ runId: identity, hostId: identity, name: toolNameParser,
+    pid: positiveCount, rssKib: number })), omitted: count }) }, ['detachedTools'])
 const runTotalsParser: Parser = value => {
-  record({ coverage: record({ trackedRuns: count, observedRoots: count, missingRoots: count }),
-    processCount: nullable(count), cpuPercent: nullable(number), rssKib: nullable(number) })(value)
+  runTotalsShape(value)
   const totals = value as RunUsageTotals
+  const detached = totals.detachedTools?.items
+  if (detached && new Set(detached.map(item => item.pid)).size !== detached.length) invalid()
   if (totals.coverage.trackedRuns !== totals.coverage.observedRoots + totals.coverage.missingRoots) invalid()
   if (totals.coverage.missingRoots > 0 && [totals.processCount, totals.cpuPercent, totals.rssKib].some(v => v !== null)) invalid()
 }
