@@ -5,11 +5,15 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
 import type { AgentMuxTerminalReplyProjection } from '@agentmux/core'
 import { afterAll, afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
-import type { RuntimeEvent, AppConfig, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
+import type { DesktopControlRequest, DesktopControlCancellation, RuntimeEvent, AppConfig, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { rendererMemoryFixture } from '../../../packages/core/test/helpers/toolkit-metrics'
+import { DesktopControlIpcBridge } from '../src/main/control-ipc-bridge'
+import { observeRendererResources } from '../src/main/resource-usage-control'
+import { createRendererControlApi } from '../src/renderer/src/lib/control-api'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { TERMINAL_REPLAY_BATCH_BYTES, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
@@ -748,4 +752,46 @@ it('reuses terminal task ports across sequential real live writes without changi
     observerId: expect.any(String), source: 'user', sequence: expect.any(Number)
   })
   expect(recover).not.toHaveBeenCalled()
+})
+
+it('projects live delivery from a mounted terminal through the Store and Main, then releases the reader', async () => {
+  // Wire the two sides in memory. Only Electron transport and the OS memory sample are synthetic.
+  let request: (value: DesktopControlRequest) => void
+  let cancel: (value: DesktopControlCancellation) => void
+  const bridge = new DesktopControlIpcBridge({
+    isAvailable: () => true, sendRequest: value => request(value), sendCancellation: value => cancel(value)
+  })
+  const control = createRendererControlApi({
+    onRequest(listener) { request = listener; return () => {} },
+    onCancellation(listener) { cancel = listener; return () => {} },
+    respond: response => { bridge.accept(response) }
+  })
+  vi.spyOn(api.control, 'onRequest').mockImplementation(control.onRequest)
+  vi.spyOn(api, 'readRendererMemory').mockImplementation(() => rendererMemoryFixture(process.pid))
+  const dispose = await useAppStore.getState().initialize()
+  const read = async () => {
+    const result = await observeRendererResources(bridge, () => ({ windowId: 1, webContentsId: 2, generation: 3 }),
+      new AbortController().signal, () => process.pid)
+    expect(result.data.performance).toBeDefined()
+    return result.data.performance.terminals
+  }
+  try {
+    const terminal = await ready(replay(''))
+    await act(async () => {
+      receive(output(0, 'A'))
+      receive(output(1, 'B'))
+      await vi.waitFor(() => expect(contents(terminal)).toContain('AB'))
+    })
+    expect(await read()).toMatchObject([{
+      runId: session.control.run.runId, sessionId: session.id,
+      liveDelivery: { events: 2, bytes: 2, peakQueuedItems: 2, peakQueuedBytes: 2, evictedBytes: 0,
+        queueWait: { count: 1 }, compose: { count: 1 } },
+      writes: { live: { completed: 1 } }
+    }])
+    await act(async () => root.render(null))
+    expect(await read()).toEqual([])
+  } finally {
+    dispose()
+    bridge.dispose()
+  }
 })
