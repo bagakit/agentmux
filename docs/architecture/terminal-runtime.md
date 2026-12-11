@@ -242,8 +242,8 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 - 每个 region 都是 `position: absolute; inset: 0`：隐藏格不占文档流，不会把活动格挤变形。
 - 已挂载的 xterm 实例保持存活，切回可直接继续阅读。恢复后台 Tab 时，[SessionPane](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 在已确认退出的普通终端首次可见时才挂载历史读窗，按原 Run 读取。进程仍在运行或未确认时继续沿原附着路径。加载顺序见[冷启动按需恢复](../design/behavior/session-recovery.md#冷启动按需恢复p0-末位)。
 - `inert` 让隐藏格退出可交互树：Tab 键走不到，页内搜索也不会命中。
-- 切换显示 Workspace 同样只隐藏不卸载：[App.tsx](../../apps/desktop/src/renderer/src/App.tsx) 给非当前的工作面槽加 `.workspace-workbench-slot--parked`（整个工作面区域不可见时给外层加 `.workspace-workbench-registry--parked`），并设 `aria-hidden` 与 `inert`；[workbench-tabs.css](../../apps/desktop/src/renderer/src/styles/workbench-tabs.css) 让它们 `visibility: hidden` 并绝对定位叠放。通常，停放槽与非活动 Region 一起使用 `clip-path: inset(50%)` 与 `content-visibility: hidden`（workbench.css），保留 DOM 与可测量的盒子，浏览器可跳过其后代的布局与绘制，后代动画暂停。
-- 打开设置覆盖当前工作台时，外层和当前 Workspace 槽仍隐藏、裁剪、暂停动画并隔离输入，但保留布局。这样 xterm 从 WebGL 切回 DOM 和设置搜索框接管焦点时，两层祖先都不会同时锁住正在变化的终端布局。其他 Workspace 和非活动 Region 仍可跳过布局和绘制。关闭设置后在原节点恢复阅读。
+- 切换显示 Workspace 同样只隐藏不卸载：[App.tsx](../../apps/desktop/src/renderer/src/App.tsx) 给非当前的工作面槽加 `.workspace-workbench-slot--parked`（整个工作面区域不可见时给外层加 `.workspace-workbench-registry--parked`），并设 `aria-hidden` 与 `inert`；[workbench-tabs.css](../../apps/desktop/src/renderer/src/styles/workbench-tabs.css) 让它们 `visibility: hidden` 并绝对定位叠放。这些停放槽与非活动 Region 一起使用 `clip-path: inset(50%)` 与 `content-visibility: hidden`（workbench.css），保留 DOM 与可测量的盒子，浏览器可跳过其后代的布局与绘制，后代动画暂停。
+- 当设置覆盖 Focus，且同一 Tab 的所有展示位置均明确不可见时，已确认挂在 Focus 槽的原主视图留在原位。隐藏不授予输入，也不要求把对话搬回停放的 Space。关闭设置后继续使用原阅读位置，显式切换到 Space 时再按实际目标放置。
 
 已挂载的终端隐藏后保留同一个 xterm、Attachment 和读位，继续按序消费原 Run 的字节。[TerminalView](../../apps/desktop/src/renderer/src/components/TerminalView.tsx) 只为可见视图按需加载 WebGL。首次加载时原 DOM 渲染与输入可用，加载完成后由当前可见视图创建 GPU 实例。隐藏、关闭或移窗时，该视图撤销加载等待并释放原 GPU 实例。重新显示复用已加载的模块，切换不触发终端重放。搜索资源的生命周期见[《Terminal 连续向上阅读历史》](../design/behavior/terminal-reading.md#terminal-连续向上阅读历史)。有界回放能恢复的内容见本页 [Attachment 回放](#5-attachment-回放历史只读与尺寸同步)。
 
