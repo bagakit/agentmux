@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import source from './vitest.mote-context.config.mts'
 const mutations: Record<string, [string, string, string]> = {
+  'immediate-recap-loop': ['apps/desktop/src/renderer/src/lib/focus-recap-observation.ts', 'timer = setTimeout(observe, wait)', 'observe()'],
   'hide-device-disconnect': ['apps/desktop/src/renderer/src/components/FocusExecutionDevice.tsx', "transport && transport !== 'unopened' ? transport", "transport && transport !== 'unopened' ? (transport === 'disconnected' ? 'connected' : transport)"],
   'borrow-replacement-device': ['apps/desktop/src/renderer/src/lib/use-focus-sources.tsx', ' || (boundRuntime && boundRuntime !== candidate.runtimeId)', ''],
   'source-skills-exclusion': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'loadSkills={completion.loadSkills}', 'loadSkills={source ? async () => { throw new Error("Original Skills excluded by the old Source branch") } : completion.loadSkills}'],

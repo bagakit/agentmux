@@ -2185,7 +2185,7 @@ it('publishes the visible recap and its next update without waiting for the orig
   expect(returned.every(result => result.released)).toBe(true)
 })
 
-it.each(['reader', 'owner', 'pending', 'failed', 'overlap', 'unavailable', 'identity'])('refreshes the original visible recap without replacing its Context (%s)', async kind => {
+async function visibleRecapFixture() {
   const f = await fixture({ foreign: true })
   const reading = vi.mocked(api.spaceMounts.reading)
   reading.mockImplementation(async (...args) => {
@@ -2218,6 +2218,52 @@ it.each(['reader', 'owner', 'pending', 'failed', 'overlap', 'unavailable', 'iden
   expect(handle.closed.aborted).toBe(false)
   const names = () => vi.mocked(api.spaceMounts.call).mock.calls.filter(([method]) => method === 'memberNameInspect').length
   expect(names()).toBe(1)
+  return { f, reading, observe, watches, original, card, recap, calls, openings, identity, reader, handle, names }
+}
+
+it('backs off repeated short recap observations and cancels recovery with the last visible card', async () => {
+  const { f, reading, watches, original, card, recap, calls, openings, reader } = await visibleRecapFixture()
+  const close = async (index: number) => {
+    const stream = await original()[index]!
+    await act(async () => stream.dispose())
+    const handle = await watches.mock.results[index]!.value
+    await vi.waitFor(() => expect(handle.closed.aborted).toBe(true))
+  }
+  await act(async () => reader.dispose())
+  await vi.waitFor(() => expect(openings()).toHaveLength(2))
+  await act(async () => { await openings()[1] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await close(1)
+    const reads = () => calls.mock.calls.filter(([method]) => method === 'conversationRead').length
+    const before = reads()
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(openings()).toHaveLength(2)
+    expect(reads()).toBe(before)
+    expect(card().getAttribute('aria-label')).toContain('Observation:')
+    expect(recap()).toContain(foreignRecap)
+    await appendFollowingMessages(f, 2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(openings()).toHaveLength(3)
+      expect(recap()).toContain('Following message 1')
+      expect(card().getAttribute('aria-label')).not.toContain('Observation:')
+    })
+    await close(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(openings()).toHaveLength(3)
+    await query('no_matching_context')
+    expect(cards()).toHaveLength(0)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(openings()).toHaveLength(3)
+    expect(watches).toHaveBeenCalledTimes(3)
+    expect(reading).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['reader', 'owner', 'pending', 'failed', 'overlap', 'unavailable', 'identity'])('refreshes the original visible recap without replacing its Context (%s)', async kind => {
+  const { f, reading, observe, watches, card, recap, calls, openings, identity, reader, handle, names } = await visibleRecapFixture()
   if (kind === 'overlap') {
     const metadata = useAppStore.getState().mountedSpaceSessions[f.key]!
     const member = Object.values(metadata.members)[0]!
