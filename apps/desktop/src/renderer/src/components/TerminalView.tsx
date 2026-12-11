@@ -1941,10 +1941,15 @@ function TerminalViewOwner({
     const liveDrainAtBoundary = (): boolean => liveDrainBoundary === 'refresh-merge' ||
       (liveDrainBoundary !== null && cursor >= liveDrainBoundary.throughByte && resizeRevision >= liveDrainBoundary.resizeRevision)
 
-    const drainLiveOutput = async (): Promise<void> => {
-      // Let same-turn IPC events accumulate so xterm sees one visual write instead of one write
-      // per RuntimeEvent. The loop remains bounded and yields between batches when output is large.
-      await yieldTerminalWork()
+    const drainLiveOutput = async (canWait: boolean): Promise<void> => {
+      const wait = canWait && !visibleRef.current && delivery.waitForBatch(terminalRoot.ownerDocument)
+      if (wait) {
+        await wait
+        if (disposed) return
+      }
+      // On reveal the pending batch is already due. Otherwise share turns
+      // with foreground readers, including when many deadlines coincide.
+      if (!wait || !visibleRef.current) await yieldTerminalWork()
       let geometrySteps = 0
       while (!disposed && !liveDrainAtBoundary() && liveOutputQueue.length > 0 && liveOutputCanDrain()) {
         const taken = delivery.take()
@@ -2081,17 +2086,12 @@ function TerminalViewOwner({
       }
     }
 
-    const scheduleLiveOutputDrain = (output?: TerminalLiveChange): void => {
+    const scheduleLiveOutputDrain = (output?: TerminalLiveChange, continuous = false): void => {
       if (disposed) return
-      // 入队必须**经过** admit：直接 push 会让这个队列无界，而 attach 之后再没有第二道闸
-      // （MAX_PENDING_* 那对只管 attach 前的启动缓冲）。积压超上限时从队头丢，drain 从
-      // Runtime 回补仍保留的字节；只有真实 Gap 或读取失败才产生历史缺失提示。
-      if (output) {
-        if ('size' in output && output.resizeRevision <= resizeRevision) return
-        delivery.admit(output)
-      }
+      if (output && 'size' in output && output.resizeRevision <= resizeRevision) return
+      const canWait = output !== undefined && delivery.admit(output, continuous)
       if (liveDrain || liveDrainAtBoundary() || !liveOutputCanDrain()) return
-      const drain = drainLiveOutput().catch((error) => {
+      const drain = drainLiveOutput(canWait).catch((error) => {
         if (disposed) return
         readingCutKnown = continuationKnown = false
         incidents?.capture('terminal-continuation-unavailable', 'observation-unavailable', error)
@@ -2110,6 +2110,7 @@ function TerminalViewOwner({
       if (liveOutputQueue.length > 0 || (liveGapRedrawPending && canControlRunRef.current)) scheduleLiveOutputDrain()
     }
     const drainAcceptedLiveOutput = async (merge?: { throughByte: number; resizeRevision: number }): Promise<void> => {
+      delivery.flush()
       if (!liveDrain) {
         if (merge) liveDrainBoundary = 'refresh-merge'
         return
@@ -2160,7 +2161,7 @@ function TerminalViewOwner({
       if (core.type === 'terminal-snapshot') {
         // An in-flight parser can still reject after this snapshot arrives.
         const preserve = readyForLiveOutput && (liveDrain !== null || pendingLiveRepair !== null)
-        liveOutputQueue.admitSnapshot(core, preserve ? 'preserve-live' : 'replace-covered')
+        delivery.admitSnapshot(core, preserve)
         if (readyForLiveOutput) scheduleLiveOutputDrain()
         return
       }
@@ -2168,6 +2169,7 @@ function TerminalViewOwner({
       // Extract only the original bytes, reply ownership and grid. The transport
       // event has no role in either queue once it has passed the Run check.
       let item: TerminalLiveChange
+      let continuous = false
       if (core.type === 'terminal-resized') {
         item = { size: { cols: core.cols, rows: core.rows }, throughByte: core.throughByte, resizeRevision: core.resizeRevision }
         incidents?.mark('resize')
@@ -2178,13 +2180,14 @@ function TerminalViewOwner({
         if (terminalReplies) {
           const { queryEndBytes } = terminalReplies
           if (queryEndBytes === null) item.unclassifiedNativeReplies = terminalReplies.profile
-          else if (queryEndBytes.length) item.queryEndBytes = queryEndBytes
+          else item.queryEndBytes = queryEndBytes
         }
+        continuous = startByte === latestObservedOutputBytes
         latestObservedOutputBytes = Math.max(latestObservedOutputBytes, endByte)
         if (dataBytes.byteLength > 0) observeOutput()
       }
 
-      if (readyForLiveOutput) return scheduleLiveOutputDrain(item)
+      if (readyForLiveOutput) return scheduleLiveOutputDrain(item, continuous)
       pending.push(item)
       if ('dataBytes' in item) pendingBytes += item.endByte - item.startByte
       while (pending.length > MAX_PENDING_OUTPUT_EVENTS || pendingBytes > MAX_PENDING_OUTPUT_BYTES) {
@@ -2233,10 +2236,12 @@ function TerminalViewOwner({
       }
     })
     const sendInput: typeof sendDirect = (data, source) => {
+      delivery.flush()
       if (repairEffects && source === 'terminal-protocol') repairEffects.push(() => sendDirect(data, source))
       else sendDirect(data, source)
     }
     const pasteInput = createTerminalPasteInput(terminal, (text, terminalData) => {
+      delivery.flush()
       terminalInputSender({
         accepts: acceptsCurrentInput,
         write: () => {
@@ -2596,6 +2601,7 @@ function TerminalViewOwner({
       () => !disposed && attachmentId === null && operation === null,
       () => refreshObservation(true))
     const observeInitialVisibility = (shown: boolean) => {
+      delivery.flush()
       workVisibility?.abort()
       workVisibility = undefined
       initialRecovery?.setVisible(shown)
@@ -2631,6 +2637,7 @@ function TerminalViewOwner({
     checkpointReadingRef.current = checkpointReading
     return () => {
       disposed = true
+      delivery.flush()
       // Pending requests retain this marker; an Error created here would also retain its old effect stack.
       historyAction.current = null
       observationLifetime.abort(Symbol('retired-terminal-observation'))
