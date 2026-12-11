@@ -4,6 +4,9 @@ import { act, createElement } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
+import { webcrypto } from 'node:crypto'
+import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 import { useAppStore } from '../src/renderer/src/store'
@@ -56,14 +59,39 @@ beforeEach(() => {
 })
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); useAppStore.setState(baseline, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it('records actual Store focus identity, closes keepSession display, and retains grouped archive through durable restore', async () => {
+it('records actual Store focus identity, closes keepSession display, and retains grouped archive through durable restore', async ({ onTestFinished }) => {
   const stop = vi.spyOn(api.sessions, 'stop'), recover = vi.spyOn(api.sessions, 'recover'), create = vi.spyOn(api.sessions, 'launchAgent')
   const tab = createWorkbenchTab('agent-tab', { regionId: 'agent-region', kind: 'agent', phase: 'attached', workspaceId: 'checkout', sessionId: 'a' })
-  useAppStore.setState({ tabs: { [tab.id]: tab }, layouts: { checkout: createWorkspaceLayout('group', [tab.id]) } })
+  const { config: original, sessions, agentNames } = useAppStore.getState()
+  vi.stubGlobal('crypto', webcrypto)
+  vi.spyOn(api.config, 'get').mockResolvedValue(original!)
+  vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
+  vi.spyOn(api.demands, 'list').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
+  const dispose = await useAppStore.getState().initialize()
+  onTestFinished(() => dispose())
+  useAppStore.setState({ mainSurface: 'agents', activeWorkspaceId: 'checkout', agentNames, sessions, agentFocus: EMPTY_AGENT_FOCUS,
+    tabs: { [tab.id]: tab }, layouts: { checkout: createWorkspaceLayout('group', [tab.id]) } })
+  await useAppStore.getState().retryWorkbenchSave()
+  expect((await api.spatial.read())?.graph.tabs.map(item => item.tabId)).toContain(tab.id)
   record('a', NOW - 2 * HOUR); record('b', NOW - HOUR); vi.spyOn(Date, 'now').mockReturnValue(NOW)
   const saved = useAppStore.persist.getOptions().partialize!(useAppStore.getState()).agentFocus
   expect(restoreAgentFocus(saved).execution.history.map(item => [item.sessionId, item.identity?.project?.name, item.identity?.kind])).toEqual([['b', 'Beta project', 'terminal'], ['a', 'Alpha project', 'agent']])
-  expect(await useAppStore.getState().closeTab('checkout', 'group', tab.id, { keepAgentSessions: true })).toBe(true)
+  const owner = await connectWorkbenchCloseApiOwner()
+  try {
+    const prepare = vi.spyOn(useAppStore.getState(), 'prepareWorkbenchClose')
+    const closed = await useAppStore.getState().closeTab('checkout', 'group', tab.id, { keepAgentSessions: true })
+    const approved = await prepare.mock.results[0]!.value
+    const receipt = await api.workbenchClose.call('space.close.inspect', { operationId: approved.operationId })
+    expect(receipt).toMatchObject({ operation: { phase: 'settled', diskDurability: 'confirmed',
+      outcome: __AGENTMUX_WEB_PREVIEW__ ? 'unknown' : 'applied',
+      clientProjection: { applied: true, removedRegions: ['agent-region'], retainedRegions: [],
+        save: { layoutApplied: true, clientStateWritten: true, storageFlushRequested: true, diskDurability: __AGENTMUX_WEB_PREVIEW__ ? 'unconfirmed' : 'confirmed' } },
+      spatialContribution: { save: { layoutApplied: true, diskDurability: 'confirmed' } } } })
+    expect(closed).toBe(!__AGENTMUX_WEB_PREVIEW__)
+    expect((await api.spatial.read())!.graph.tabs.map(item => item.tabId)).not.toContain(tab.id)
+  } finally { await owner.dispose() }
   expect(useAppStore.getState().tabs).toEqual({}); expect(useAppStore.getState().sessions.map(item => item.id)).toEqual(['a', 'b'])
   const retained = sanitizeAgentFocus(restoreAgentFocus(saved), [], () => 'execution')
   expect(retained.execution.sessionId).toBe(saved?.execution.sessionId); expect(retained.execution.history).toEqual(restoreAgentFocus(saved).execution.history)
@@ -90,7 +118,13 @@ it('does not substitute current ownership or renames for past observations, incl
   const alpha = groups.find(node => node.querySelector('strong')!.textContent === 'Alpha project')!
   const unknown = groups.find(node => node.querySelector('strong')!.textContent === 'Project not recorded')!
   expect(alpha.querySelector('.recent-focus__track .recent-focus__gutter > span')!.textContent).toContain('Observed worker')
-  expect(unknown.querySelector('.recent-focus__segment')!.getAttribute('title')).toContain('Historical name not recorded · Project not recorded')
+  const unknownVisit = unknown.querySelector<HTMLButtonElement>('.recent-focus__segment')!
+  await act(async () => unknownVisit.focus())
+  const preview = document.querySelector('.recent-focus__event-preview')!
+  expect(preview.textContent).toContain('Retained Context')
+  expect(preview.textContent).toContain('Project not recorded')
+  expect(preview.textContent).not.toContain('Renamed now')
+  expect(preview.textContent).not.toContain('Beta project')
   expect(alpha.querySelector('[data-history-only="true"]')).not.toBeNull()
 })
 
