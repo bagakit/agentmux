@@ -46,6 +46,10 @@ const sources = [
 ]
 if (reading) sources.push('apps/desktop/test/terminal-reconnect-reading.test.tsx',
   'apps/desktop/test/terminal-checkpoint-continuation.test.tsx',
+  'apps/desktop/src/renderer/src/components/OrdinarySpaceMemberViewport.tsx',
+  'apps/desktop/src/renderer/src/components/MountedSpaceAgent.tsx',
+  'apps/desktop/src/renderer/src/lib/space-member-terminal.ts',
+  'apps/desktop/src/renderer/src/lib/terminal-view-observation.ts',
   'apps/desktop/test/tsconfig.terminal-reconnect-reading.json', 'apps/desktop/src/renderer/src/global.d.ts',
   'apps/desktop/src/renderer/src/lib/terminal-viewport-memory.ts', 'apps/desktop/src/renderer/src/lib/terminal-viewport-sync.ts',
   'apps/desktop/src/renderer/src/lib/terminal-region-reading.ts', 'apps/desktop/src/renderer/src/store.ts',
@@ -56,7 +60,7 @@ const nativePattern = 'connection restoration|holds the actual first request|can
 const apiPattern = 'connection restoration|actual Desktop API|keeps resize|routes reader|owns duplicate|takes a current|allows last|delivers remaining|routes nonempty'
 const attempts = reading ? [
   { name: 'baseline-reading', target: 'reading', pattern: 'live reconnect|cold rebuild rejects|cold rebuild restores|cold rebuild after an early reveal' },
-  { name: 'baseline-checkpoint', target: 'checkpoint', pattern: 'retains the existing drain|held reconnect suffix|keeps the canvas on|reports an invalid reconnect' },
+  { name: 'baseline-checkpoint', target: 'checkpoint', pattern: 'retains the existing drain|held reconnect suffix|keeps the canvas on|reports an invalid reconnect|persisted member reading' },
   { name: 'baseline-native', target: 'native', pattern: 'live reconnect preserves the original Native' },
   { name: 'baseline-cold-reading', target: 'native', pattern: 'cold rebuild' },
   { name: 'skip-cold-reading', target: 'native', mutation: 'skip-cold-reading', pattern: 'cold rebuild preserves the retained reading' },
