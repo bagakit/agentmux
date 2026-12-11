@@ -8,7 +8,7 @@ import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { AgentMuxNotesStorage } from '../src/notes-storage.js'
 import { readSpaceSnapshot, observeSpace } from '../src/space-authority-stream.js'
 import { folderSpaceFacts } from '../src/space-folder.js'
-import { folderDirectoryResourceKey } from '../src/space-folder-resources.js'
+import { folderDirectoryResourceKey, folderWorkspaceBindings } from '../src/space-folder-resources.js'
 import { mintObjectId } from '../src/object-id.js'
 import { directoryIdentity, homeZoneId } from '../src/space-identity.js'
 import { mergeProjectSpace, type AgentMuxSpatialGraph } from '../src/spatial-graph.js'
@@ -254,6 +254,9 @@ it('retains a previously admitted Workspace address and ignores its other displa
   expect(await f.rpc.call('space.folder.register', { runtimeId, directory })).toMatchObject({
     created: false, revision: state.revision, reference: { spaceId }, zoneId, workspaceId: resource.id
   })
+  expect(await f.rpc.call('space.folder.register', { runtimeId, workspaceId: resource.id, expectedResource: {
+    hostId: resource.hostId, workspacePath: resource.path, projectRootPath: resource.path
+  } })).toMatchObject({ created: false, revision: state.revision, reference: { spaceId }, zoneId, workspaceId: resource.id })
   expect(await f.spatial.read()).toEqual(state)
 })
 
@@ -309,4 +312,79 @@ it.each(['topic', 'home', 'other-zone', 'other-host', 'ambiguous'] as const)('ne
     code: variant === 'ambiguous' ? 'SPACE_REGISTRATION_AMBIGUOUS' : 'SPACE_RESOURCE_CHANGED'
   })
   expect(await f.spatial.read()).toEqual(f.before)
+})
+
+it('recovers the same retained folder through configured admission without changing the directory owner', async () => {
+  const f = await retainedDirectory('directory')
+  const { runtimeId, directory } = f.packet
+  const workspace = { id: f.zone.workspaceId, hostId: directory.hostId, path: directory.workspacePath, name: 'Configured label' }
+  await writeFile(f.configurationPath, JSON.stringify({ workspaces: [workspace] }))
+  const input = { runtimeId, workspaceId: workspace.id, expectedResource: {
+    hostId: workspace.hostId, workspacePath: workspace.path, projectRootPath: workspace.path
+  } }
+  const saved = await f.rpc.call('space.folder.register', input)
+  expect(saved).toMatchObject({ created: true, reference: { spaceId: f.space.spaceId }, zoneId: f.zone.zoneId })
+  const current = (await f.spatial.read())!
+  expect(current.graph.spaces).toEqual([{ ...folderSpaceFacts(workspace).space, name: f.space.name }])
+  expect(current.graph.resources).toEqual(f.before.graph.resources)
+  for (const request of [input, f.packet]) {
+    expect(await f.rpc.call('space.folder.register', request)).toMatchObject({
+      created: false, revision: saved.revision, workspaceId: workspace.id, zoneId: f.zone.zoneId
+    })
+  }
+  expect(await new AgentMuxSpatialStateStore(f.spatial.path).read()).toEqual(current)
+})
+
+it('resolves a retained worktree from its project description after a conflicting configuration is corrected', async () => {
+  const f = await fixture(), runtimeId = f.source.runtimeId
+  const workspace = { id: 'checkout', hostId: 'local', name: 'Checkout', path: f.directory,
+    repoPath: join(f.root, 'original-project'), kind: 'worktree', branch: 'original' }
+  const { space, zone } = folderSpaceFacts(workspace)
+  const { spaceId, hostId, directoryPath } = space
+  const category = { kind: 'topic-category', spaceId, hostId, directoryPath, categoryId: 'reading', title: 'Reading' }
+  const before = await f.spatial.commit({ expectedRevision: 0, graph: {
+    spaces: [{ ...space, kind: 'container', projectId: null, name: category.title }], zones: [zone], bindings: [{ spaceId, zoneId: zone.zoneId }],
+    tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: { ['space:' + spaceId]: category }
+  } })
+  const inspect = () => f.rpc.call('space.folder.inspect', { runtimeId, path: f.directory })
+  const observation = await inspect()
+  expect(observation).toMatchObject({ resource: { projectRootPath: workspace.repoPath }, registrations: [] })
+  const request = { runtimeId, directory: observation.resource! }
+  await writeFile(f.configurationPath, JSON.stringify({ workspaces: [{ ...workspace, kind: 'folder' }] }))
+  await expect(f.rpc.call('space.folder.register', request)).rejects.toMatchObject({ code: 'SPACE_RESOURCE_CHANGED' })
+  expect(await f.spatial.read()).toEqual(before)
+  await writeFile(f.configurationPath, JSON.stringify({ workspaces: [] }))
+  const saved = await f.rpc.call('space.folder.register', request)
+  expect(saved).toMatchObject({ reference: { spaceId }, workspaceId: workspace.id, zoneId: zone.zoneId, created: true })
+  expect(await inspect()).toMatchObject({ registrations: [{ reference: saved.reference, workspaceId: workspace.id, zoneId: zone.zoneId }] })
+  const reopened = await new AgentMuxSpatialStateStore(f.spatial.path).read()
+  expect(reopened!.graph.spaces).toEqual([{ ...space, name: category.title }])
+  expect(reopened!.graph.zones).toEqual([zone])
+  expect(await f.rpc.call('space.folder.register', request)).toMatchObject({ created: false, revision: saved.revision })
+  expect((await f.rpc.call('file.read', { spaceId, zoneId: zone.zoneId, path: 'hello.txt',
+    expectedResource: { workspaceId: workspace.id, hostId, workspacePath: workspace.path } })).result)
+    .toMatchObject({ status: 'read', document: { content: 'Source original file\n' } })
+})
+
+it.each([0, 512])('inspects only relevant descriptions when resolving a directory among %i unrelated projects', async count => {
+  const f = await retainedDirectory('directory')
+  const graph = structuredClone(f.before.graph)
+  let unrelated = 0, target = 0
+  const { spaceId, hostId, directoryPath } = f.space
+  const category = { spaceId, hostId, directoryPath, kind: 'topic-category', categoryId: 'library', title: 'Library' }
+  Object.defineProperty(graph.resources, 'space:' + spaceId, { enumerable: true, get() { target++; return category } })
+  for (let index = 0; index < count; index++) {
+    const { space, zone } = folderSpaceFacts({ hostId, id: 'other-' + index, path: join(f.root, 'other-' + index), name: 'Other' })
+    graph.spaces.push({ ...space, kind: 'container', projectId: null })
+    graph.zones.push(zone)
+    graph.bindings.push({ spaceId: space.spaceId, zoneId: zone.zoneId })
+    Object.defineProperty(graph.resources, 'space:' + space.spaceId, { enumerable: true, get() {
+      unrelated++
+      return { ...category, spaceId: space.spaceId, directoryPath: space.directoryPath }
+    } })
+  }
+  const { workspaces } = folderWorkspaceBindings(graph, f.packet.directory)
+  expect(workspaces).toMatchObject([{ space: { spaceId }, zone: { zoneId: f.zone.zoneId } }])
+  expect(unrelated).toBe(0)
+  expect(target).toBe(1)
 })

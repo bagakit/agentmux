@@ -2,6 +2,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as core from '@agentmux/core'
+import { mintObjectId } from '@agentmux/core/object-id'
+import { sourceFolderFixture } from '../../../packages/core/test/helpers/space-folder-directory-fixture.js'
+import { SCRATCH_WORKSPACE_ID, scratchTopicStorageRoots } from '../src/mote-topic-model.js'
+import { categoriesFromSpatial } from '../src/topic-categories.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { startAgentMuxHost } from '../src/host.js'
 
@@ -37,4 +41,64 @@ it('the production Host assembles Source directory admission, snapshot and Files
     expectedResource:{hostId:'local',workspacePath:directory,projectRootPath:directory}})
   expect(repeated).toMatchObject({reference:saved.reference,zoneId:saved.zoneId,workspaceId:saved.workspaceId,created:false})
   expect(await readFile(configurationPath,'utf8')).toBe(originalConfig)
+})
+
+it.each(['configured', 'directory'])('keeps both project capabilities across rename and partial layout saves · %s', async first => {
+  const f = await sourceFolderFixture(cleanup)
+  const { runtimeId } = f.source
+  const scratch = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: join(f.root, 'scratch'), name: 'Topics' }
+  const categoryId = mintObjectId()
+  const path = join(scratchTopicStorageRoots(scratch.path).topics, 'category--' + categoryId)
+  const configured = { id: 'folder', hostId: scratch.hostId, path, name: 'Files' }
+  await mkdir(scratch.path)
+  await mkdir(path, { recursive: true })
+  const workspaces = first === 'configured' ? [scratch, configured] : [scratch]
+  const config = JSON.stringify({ workspaces, hosts: [{ id: 'local', kind: 'local', label: 'Local' }] })
+  await writeFile(f.configurationPath, config)
+  const description = { categoryId, title: 'Research' }
+  const create = () => f.rpc.call('topic.category.create', description)
+  const initial = first === 'configured' ? await create() : undefined
+  const directory = (await f.rpc.call('space.folder.inspect', { runtimeId, path })).resource!
+  const saved = await f.rpc.call('space.folder.register', { runtimeId, directory })
+  const { category } = initial ?? await create()
+  const { spaceId } = category
+  expect(saved.reference.spaceId).toBe(spaceId)
+  const { topic } = await f.rpc.call('topic.create', { categoryId, topicId: mintObjectId(), title: 'Reading' })
+  const before = (await f.spatial.read())!
+  const { category: renamed } = await f.rpc.call('topic.category.rename', { categoryId, expectedRevision: category.revision!, title: 'Library' })
+  await expect(f.rpc.call('space.commit', { expectedRevision: before.revision, graph: before.graph }))
+    .rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+  const current = (await f.spatial.read())!
+  expect(categoriesFromSpatial(current.graph)).toEqual([renamed])
+  for (const mismatch of [{ hostId: 'another' }, { directoryPath: f.directory }]) {
+    const foreign = structuredClone(current.graph)
+    foreign.resources['space:' + spaceId] = { kind: 'topic-category', ...renamed, ...mismatch }
+    expect(categoriesFromSpatial(foreign)).toEqual([])
+  }
+  expect(current.graph.zones).toEqual(before.graph.zones)
+  expect(current.graph.bindings).toEqual(before.graph.bindings)
+  const { graph } = structuredClone(current)
+  const space = graph.spaces.find(item => item.spaceId === spaceId)!
+  if (first === 'configured') {
+    space.kind = 'container'
+    space.projectId = null
+  } else {
+    delete graph.resources['space:' + spaceId]
+    space.name = 'Files'
+  }
+  const { state } = await f.rpc.call('space.commit', { expectedRevision: current.revision, graph })
+  expect(state.graph).toEqual(current.graph)
+  const projected = structuredClone(state.graph)
+  projected.resources['space:' + spaceId] = { kind: 'topic-category', ...categoriesFromSpatial(projected)[0]! }
+  const refreshed = await f.rpc.call('space.commit', { expectedRevision: state.revision, graph: projected })
+  const original = await readFile(f.spatial.path, 'utf8')
+  expect((await f.rpc.call('project.ls', {})).projects).toMatchObject([{
+    spaceId, categoryId, projectId: spaceId, name: 'Library', ownedTopicZoneIds: [topic.zoneId], directoryZoneIds: [saved.zoneId]
+  }])
+  expect(await f.rpc.call('space.folder.register', { runtimeId, directory }))
+    .toMatchObject({ created: false, revision: refreshed.state.revision, reference: saved.reference, workspaceId: saved.workspaceId, zoneId: saved.zoneId })
+  await create()
+  expect(await readFile(f.spatial.path, 'utf8')).toBe(original)
+  expect(await readFile(f.configurationPath, 'utf8')).toBe(config)
+  expect(await readFile(join(path, 'category.md'), 'utf8')).toBe('# Library\n')
 })
