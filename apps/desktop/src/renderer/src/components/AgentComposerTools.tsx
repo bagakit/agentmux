@@ -15,7 +15,7 @@ import { MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT } from '../../../shared/contracts'
 import { SCREENSHOT_SHORTCUTS } from '../../../shared/screenshot-shortcut'
 import { formatChord } from '../lib/shortcut-cheat-sheet'
 import { isMacPlatform } from '../lib/host-platform'
-import { skillSourceLabel, type ComposerSkillDirectory } from '../lib/use-composer-candidates'
+import { skillChoices, type ComposerSkillDirectory } from '../lib/use-composer-candidates'
 
 import { ComposerLayoutToggle, type ComposerToolPhase as ToolDockPhase } from '@agentmux/client-ui/components/ComposerLayoutToggle'
 
@@ -112,9 +112,11 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
           {hasKnownSkills && <> <Button onClick={refreshSkills} aria-label="Retry skill refresh">Retry</Button></>}
         </div> : null}
         {!hasKnownSkills && !loading && !error ? <div className="search-choice__hint" role="status">No skills found in this Agent’s skill folders.</div> : null}
-        {matchingSkills.map(skill =>
-          <SearchChoiceOption key={composerSkillId(skill)} disabled={disabled} {...composerChoiceReadingProps(`${skill.name}\n${skillSourceLabel(skill)} · ${skill.description}\n${skill.path}`)} onClick={() => choose(() => { void runAction(() => onChooseSkill(skill)) })}>
-            <SemanticIcon name={semanticReferenceKind(skill.path) === 'component' ? 'object.component' : 'object.skill'} size={13} /><span><span data-choice-reading=""><span>{skill.name}</span></span><small data-choice-reading=""><span>{skillSourceLabel(skill)} · {skill.description ? `${skill.description} · ` : ''}{skill.path}</span></small></span>
+        {skillChoices(matchingSkills, 'picker').map(({ skill, description, contextLabel }) =>
+          <SearchChoiceOption key={composerSkillId(skill)} disabled={disabled} {...composerChoiceReadingProps([skill.name, contextLabel, description].filter(Boolean).join('\n'))} onClick={() => choose(() => { void runAction(() => onChooseSkill(skill)) })}>
+            <SemanticIcon name={semanticReferenceKind(skill.path) === 'component' ? 'object.component' : 'object.skill'} size={13} />
+            <span><span data-choice-reading=""><span>{skill.name}{contextLabel && ` · ${contextLabel}`}</span></span>
+              <small data-choice-reading=""><span>{description}</span></small></span>
           </SearchChoiceOption>)}
         {hasKnownSkills && !loading && !error && !matchingSkills.length ? <div className="search-choice__hint" role="status">No matching skills.</div> : null}
         </>

@@ -141,6 +141,11 @@ export function ComposerCompletionEditor({ completionConfig, commands = noSugges
   const groups = useMemo(() => groupComposerSuggestions(suggestions), [suggestions])
   return <div ref={shell} className="composer-completion-editor" data-completion-open={open || undefined}>
     <InlineComposer {...editorProps} onActivateLink={platform.activateComposerLink} previewLinks completionConfig={config} insertionRef={editorHandle} onSelectionChange={selectionChanged}
+      onValueChange={value => {
+        // Escape dismisses this draft's query, not a later edit at the same position.
+        if (dismissed !== null) setDismissed(null)
+        editorProps.onValueChange(value)
+      }}
       keywords={keywordNames}
       onKeyDown={(event, position, empty) => {
         if (empty && suggestionKeyDown(event)) return

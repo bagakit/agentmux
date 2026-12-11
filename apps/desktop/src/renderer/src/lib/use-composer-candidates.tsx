@@ -24,13 +24,26 @@ type Resource<T> = { scope: string; value: T[]; loading: boolean; error: string 
 export type ComposerSkillDirectory = Pick<Resource<AgentSkill>, 'value' | 'loading' | 'error'>
 const EMPTY: never[] = []
 
-export function skillSourceLabel(skill: AgentSkill): string {
-  return `${skill.source === 'project' ? 'Project' : 'User'} · ${skill.version ? `Version ${skill.version}` : 'Version not declared'}`
+export function skillChoices(skills: readonly AgentSkill[], surface: 'completion' | 'picker') {
+  const counts = new Map<string, number>()
+  for (const { name } of skills) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return skills.map(skill => {
+    const source = skill.source === 'project' ? 'Project' : 'User'
+    const version = skill.version ? `Version ${skill.version}` : ''
+    const description = skill.description.trim()
+    const origin = version ? `${source} · ${version}` : source
+    // Keep the distinguishing source visible even when the description overflows.
+    if (counts.get(skill.name)! > 1) {
+      return { skill, contextLabel: description ? `${origin} · ${skill.path}` : origin, description: description || skill.path }
+    }
+    if (surface === 'completion' && description) return { skill, contextLabel: version, description }
+    return { skill, contextLabel: '', description: [description, origin, skill.path].filter(Boolean).join(' · ') }
+  })
 }
 
 export function skillComposerSuggestion(skill: AgentSkill): ComposerSuggestion {
   const { kind, ...candidate } = composerSkillCandidate(skill)
-  return { ...candidate, description: `${skillSourceLabel(skill)} · ${candidate.description}`,
+  return { ...candidate,
     icon: <SemanticIcon name={kind === 'component' ? 'object.component' : 'object.skill'} size={15} /> }
 }
 
@@ -156,7 +169,8 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   }, [scope, insertion])
   const skillState = skills?.scope === scope ? skills : null
   const skillValues = skillState?.value
-  const skillCandidates = useMemo(() => skillValues?.map(skillComposerSuggestion) ?? EMPTY, [skillValues])
+  const skillCandidates = useMemo(() => skillValues ? skillChoices(skillValues, 'completion').map(({ skill, description, contextLabel }) =>
+    ({ ...skillComposerSuggestion(skill), description, contextLabel })) : EMPTY, [skillValues])
   const fileState = files?.scope === fileScope ? files : null
   const source = kind === 'skill' ? skillState : kind === 'reference' && workspace ? fileState : null
   const completionFeedback = kind === 'reference' && !workspace && resourceIssue ? <span role="status">{resourceIssue}</span>
