@@ -773,6 +773,7 @@ function DesktopApp() {
   const hasSpaceWorkface = Boolean(workspace || ordinaryLayout)
   const mergedTopRow = mainSurface === 'agents' || mainSurface === 'survey' || mainSurface === 'recall' || (mainSurface === 'workbench' && hasSpaceWorkface)
   const workbenchVisible = mainSurface === 'workbench' && !settingsOpen
+  const settingsCoverWorkbench = mainSurface === 'workbench' && settingsOpen
   const workfaceVisible = workbenchVisible && !spaceContent.expanded
   const terminalParkingMeasurement = typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).has('agentmux-resource-probe')
@@ -971,6 +972,7 @@ function DesktopApp() {
               {config && mountedWorkspaceIds.length > 0 ? (
                 <div
                   className={`workspace-workbench-registry ${workbenchVisible || focusTab ? '' : 'workspace-workbench-registry--parked'}`}
+                  data-settings-covered={settingsCoverWorkbench || undefined}
                   aria-hidden={!workbenchVisible && !focusTab}
                   inert={!workbenchVisible && !focusTab}
                   >
@@ -984,6 +986,7 @@ function DesktopApp() {
                         key={workspaceId}
                         className={`workspace-workbench-slot ${mounted ? '' : 'workspace-workbench-slot--parked'} ${focusSource ? 'workspace-workbench-slot--focus-source' : ''}`}
                         data-workspace-id={workspaceId}
+                        data-settings-covered={settingsCoverWorkbench && workspaceId === activeWorkspaceId || undefined}
                         data-desktop-zone-id={workbenchSpaceSelection?.workspaceId === workspaceId ? workbenchSpaceSelection.zoneId : undefined}
                         data-visible={mounted ? 'true' : 'false'}
                         aria-hidden={!mounted}
