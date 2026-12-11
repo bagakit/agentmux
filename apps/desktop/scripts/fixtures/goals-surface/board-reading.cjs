@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const { readFile } = require('node:fs/promises')
+const { readGoalEdgeGeometry } = require('./edge-geometry.cjs')
 
 /** A portable public sample. Original user records enter only via the explicit private snapshot. */
 function sample() {
@@ -163,23 +164,114 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await waitFor('Boolean(' + q('[data-goal-destination="plan"]') + ')')
       await click(q('[data-goal-destination="plan"]'))
       await waitFor('document.activeElement.dataset.goalReadingSection === "plan"')
-      await take('levels')
-      await click(level)
+      const expected = goal.plan.nodes.flatMap(node => node.dependsOn.map(parent => parent + '>' + node.id)).sort()
+      const drawn = () => evaluate(`[...document.querySelectorAll('path[data-goal-plan-edge]')].map(edge => {
+        if (edge.getTotalLength() <= 0 || !edge.getClientRects().length || !edge.checkVisibility()) throw new Error('Missing rendered dependency')
+        return edge.dataset.goalPlanEdge
+      }).sort()`)
+      const go = async selector => {
+        await evaluate(q(selector) + '.scrollIntoView({block:"center", inline:"nearest"})')
+        await paint()
+        await click(q(selector))
+      }
+      const views = '[aria-label="Plan view"] button'
+      const motion = value => debuggerSession.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value }]
+      })
+      await motion('no-preference')
+      // Freeze only the transitions produced by the actual click, at their own
+      // midpoint. Capturing pixels may take longer than the entire transition.
+      const midway = async (trigger, selector, name) => {
+        const transitions = `document.getAnimations().filter(a => a.transitionProperty && a.effect.target.matches(${JSON.stringify(selector)}))`
+        await evaluate(`${trigger}.addEventListener('click', () => requestAnimationFrame(() => {
+          for (const animation of ${transitions}) {
+            animation.pause()
+            animation.currentTime = animation.effect.getTiming().duration / 2
+          }
+        }), {once:true})`)
+        await click(trigger)
+        const paused = await evaluate(`${transitions}.filter(a => a.playState === 'paused' &&
+          Math.abs(a.currentTime / a.effect.getTiming().duration - .5) < .01).length`)
+        assert.ok(paused > 0, 'Missing transition midpoint for ' + name)
+        await take(name)
+        await evaluate(`${transitions}.forEach(a => a.finish())`)
+        await paint()
+      }
+      await waitFor(q(views + ':first-of-type') + '?.getAttribute("aria-pressed") === "true"')
+      assert.deepEqual(await drawn(), expected)
+      assert.equal(await evaluate('Boolean(' + q('.goal-execution-time') + ')'), false)
+      const geometry = async () => {
+        const { visible, edges } = await readGoalEdgeGeometry(evaluate)
+        assert.ok(visible)
+        assert.equal(edges.length, expected.length)
+        // Dense links can share a port. Every line still reaches the two original
+        // nodes and clears all the intervening ones, including in the zoomed view.
+        for (const edge of edges) {
+          assert.ok(edge.error < 1, 'Ticket attachment error ' + edge.error + 'px at ' + edge.from + ' → ' + edge.to)
+          assert.deepEqual(edge.obstructions, [])
+        }
+        return Math.max(...edges.map(edge => edge.error))
+      }
+      const maxError = await geometry()
+      await take('graph')
+      const sizeOfTask = () => evaluate(q('[data-goal-plan-node]') + '.getBoundingClientRect().width')
+      const originalWidth = await sizeOfTask()
+      await click(q('.goal-plan__zoom'))
+      await waitFor(q('[data-goal-plan-node]') + '.getBoundingClientRect().width > ' + originalWidth)
+      const enlargedError = await geometry()
+      await take('enlarged')
+      await click(q('.goal-plan__zoom'))
+      await waitFor('Math.abs(' + q('[data-goal-plan-node]') + '.getBoundingClientRect().width - ' + originalWidth + ') < 1')
+      Object.assign(result.observations.at(-1), { maxError, enlargedError })
+      await midway(level, '.goal-plan__edge, .goal-plan-node', 'tracing')
       await waitFor('document.activeElement.closest("[data-goal-plan-column]")?.dataset.goalPlanColumn === "1"')
+      const target = goal.planState.nodes.find(node => node.column === 1)
+      await waitFor(q('.goal-plan__canvas') + '?.dataset.goalTrace === ' + JSON.stringify(target.id))
+      await take('trace')
       await pressEnter(debuggerSession)
       await waitFor('Boolean(' + q('.goal-plan-neighbors') + ')')
-      const target = goal.planState.nodes.find(node => node.column === 1)
       const original = goal.plan.nodes.find(node => node.id === target.id)
       const before = original.dependsOn.map(id => goal.plan.nodes.find(node => node.id === id).title)
       const after = goal.plan.nodes.filter(node => node.dependsOn.includes(target.id)).map(node => node.title)
       assert.deepEqual(await evaluate(`[...document.querySelectorAll('.goal-plan-neighbors button > span:nth-child(2)')].map(row => row.textContent)`), [...before, ...after])
       await waitFor('document.querySelector("[data-goal-outline-trigger]").textContent === "Execution plan"')
+      const activeTicket = 'document.querySelector("[data-goal-plan-node] [aria-expanded=true]")?.closest("[data-goal-plan-node]")?.dataset.goalPlanNode'
+      assert.equal(await evaluate(activeTicket), target.id)
+      await take('ticket')
+      await evaluate(q(views) + '.scrollIntoView({block:"center"})')
+      await paint()
+      await midway(q(views + ':last-of-type'), views, 'switching')
+      await waitFor(q(views + ':last-of-type') + '?.getAttribute("aria-pressed") === "true"')
+      assert.deepEqual(await drawn(), [])
+      assert.equal(await evaluate(activeTicket), target.id)
       if (width < 640) {
-        assert.equal(await evaluate('Boolean(document.querySelector(".goal-plan-node:has([aria-expanded=true]) + .goal-plan-node__reader-slot .goal-plan-neighbors"))'), true)
+        await waitFor('Boolean(document.querySelector(".goal-plan-node:has([aria-expanded=true]) + .goal-plan-node__reader-slot .goal-plan-neighbors"))')
         assert.equal(await evaluate('[...document.querySelectorAll(".goal-plan-handoff__agent strong")].every(name => name.scrollWidth <= name.clientWidth)'), true)
       }
-      await take('ticket')
-      await click(q('.goal-plan-history'))
+      await evaluate(q('.goal-plan-neighbors') + '.scrollIntoView({block:"center"})')
+      await take('list')
+      await go(views + ':first-of-type')
+      await waitFor('Boolean(' + q('.goal-plan__reader-dock .goal-plan-neighbors') + ')')
+      assert.equal(await evaluate(activeTicket), target.id)
+      assert.deepEqual(await drawn(), expected)
+      await go('.goal-plan__reading-header button')
+      await waitFor('document.activeElement.closest("[data-goal-plan-node]")?.dataset.goalPlanNode === ' + JSON.stringify(target.id))
+      Object.assign(result.observations.at(-1), { drawn: expected.length, viewRoundTrip: true })
+      await motion('reduce')
+      await waitFor('matchMedia("(prefers-reduced-motion: reduce)").matches')
+      await go(views + ':last-of-type')
+      const remaining = 'document.getAnimations().filter(a => a.transitionProperty && a.effect.target.matches(".goal-plan__edge, .goal-plan-node, [aria-label=\\"Plan view\\"] button")).length'
+      assert.equal(await evaluate(remaining), 0)
+      await take('reduced-list')
+      await go(views + ':first-of-type')
+      await evaluate(q('[data-goal-reading-section="plan"]') + '.scrollIntoView({block:"start"})')
+      await paint()
+      await click(level)
+      await waitFor(q('.goal-plan__canvas') + '?.dataset.goalTrace === ' + JSON.stringify(target.id))
+      assert.equal(await evaluate(remaining), 0)
+      await take('reduced-graph')
+      await motion('no-preference')
+      await go('.goal-plan-history')
       await waitFor('Boolean(' + q('.goal-execution-time') + ')')
       await evaluate(q('.goal-execution-time') + '.scrollIntoView({block:"center"})')
       await take('timeline')

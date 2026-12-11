@@ -1154,13 +1154,83 @@ describe('Reading a branching plan', () => {
     expect(document.activeElement).toBe(main.querySelector('[data-goal-reading-section="plan"]'))
   })
 
+  it('moves keyboard focus within a level and along actual dependencies without selecting a Ticket', async () => {
+    seed(goal({ plan: plan(tickets) }))
+    await dom.render(<GlobalBoardSurface />)
+    const root = graph()!
+    const head = (id: string) => root.querySelector<HTMLButtonElement>(`[data-goal-plan-node="${id}"] .goal-plan-node__head`)!
+    const move = (key: string, shiftKey = false) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, shiftKey }))
+    head('task-12').focus()
+    move('ArrowDown', true)
+    expect(document.activeElement).toBe(head('task-12'))
+    move('ArrowDown')
+    expect(document.activeElement).toBe(head('task-13'))
+    move('ArrowLeft')
+    expect(document.activeElement).toBe(head('api'))
+    move('ArrowRight')
+    expect(document.activeElement).toBe(head('task-0'))
+    expect(root.querySelector('.goal-plan__reading')).toBeNull()
+  })
+
+  it('traces a dense branch without measuring the other cards, redrawing the edges or opening work', async () => {
+    seed(goal({ plan: plan(tickets) }))
+    await dom.render(<GlobalBoardSurface />)
+    const root = graph()!
+    const edge = () => root.querySelector<SVGPathElement>('path[data-goal-plan-edge="api>task-12"]')!
+    const original = edge()
+    const cards = [...root.querySelectorAll<HTMLElement>('[data-goal-plan-node]')]
+    const measures = cards.map(card => vi.spyOn(card, 'getBoundingClientRect'))
+    try {
+      const task = root.querySelector<HTMLButtonElement>('[data-goal-plan-node="task-12"] button')!
+      task.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+      expect(original.dataset.goalPath).toBe('upstream')
+      expect(root.querySelector('path[data-goal-plan-edge="task-12>ui"]')?.getAttribute('data-goal-path')).toBe('downstream')
+      expect(root.querySelector('path[data-goal-plan-edge="task-13>ui"]')?.hasAttribute('data-goal-path')).toBe(false)
+      task.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }))
+      expect(original.dataset.goalPath).toBeUndefined()
+      expect(edge()).toBe(original)
+      expect(root.querySelector('.goal-plan__reading')).toBeNull()
+      expect(measures.reduce((count, measure) => count + measure.mock.calls.length, 0)).toBe(0)
+    } finally { for (const measure of measures) measure.mockRestore() }
+  })
+
+  it('draws the real branch, merge and skip edges by default and keeps the same Ticket through both views', async () => {
+    const tasks = [node('api'), ...branches, node('ui', ['task-3', 'task-12']), node('release', ['ui', 'task-0', 'api'])]
+    seed(goal({ plan: plan(tasks) }))
+    await dom.render(<GlobalBoardSurface />)
+    const root = graph()!
+    const buttons = () => [...root.querySelectorAll<HTMLButtonElement>('[aria-label="Plan view"] button')]
+    const drawn = () => [...root.querySelectorAll<SVGPathElement>('path[data-goal-plan-edge]')].map(edge => edge.dataset.goalPlanEdge).sort()
+    const links = tasks.flatMap(t => t.dependsOn.map(parent => parent + '>' + t.id)).sort()
+    expect(buttons().map(button => [button.textContent, button.getAttribute('aria-pressed')])).toEqual([['Graph', 'true'], ['List', 'false']])
+    expect(drawn()).toEqual(links)
+    const task = () => root.querySelector<HTMLButtonElement>('[data-goal-plan-node="release"] .goal-plan-node__head')!
+    await act(async () => task().click())
+    const reader = root.querySelector('.goal-plan__reading')!
+    expect(reader.textContent).toContain('Deliver release')
+    expect(reader.querySelectorAll('.goal-plan-neighbors button')).toHaveLength(3)
+    await act(async () => buttons()[1]!.click())
+    expect(buttons()[1]?.getAttribute('aria-pressed')).toBe('true')
+    expect(drawn()).toEqual([])
+    expect(root.querySelectorAll('[data-goal-plan-node]')).toHaveLength(tasks.length)
+    expect(task().getAttribute('aria-expanded')).toBe('true')
+    expect(root.querySelector('.goal-plan__reading')).toBe(reader)
+    await act(async () => buttons()[0]!.click())
+    expect(drawn()).toEqual(links)
+    expect(task().getAttribute('aria-expanded')).toBe('true')
+    expect(root.querySelector('.goal-plan__reading')).toBe(reader)
+    expect(root.querySelector('.goal-execution-time')).toBeNull()
+    await act(async () => reader.querySelector<HTMLButtonElement>('.goal-plan__reading-header button')!.click())
+    expect(document.activeElement).toBe(task())
+  })
+
   it('jumps to a level, follows each direct edge in both directions and returns to the exact Ticket', async () => {
     seed(goal({ plan: plan(tickets) }))
     await dom.render(<GlobalBoardSurface />)
     const root = graph()!
     const head = (id: string) => root.querySelector<HTMLButtonElement>(`[data-goal-plan-node="${id}"] .goal-plan-node__head`)!
     expect(root.querySelectorAll('[data-goal-plan-node]')).toHaveLength(tickets.length)
-    expect(root.querySelector('.goal-plan__edges')).toBeNull()
+    expect(root.querySelectorAll('[data-goal-plan-edge]')).toHaveLength(70)
     expect(root.querySelector('.goal-execution-time')).toBeNull()
     const jump = root.querySelector<HTMLButtonElement>('[aria-label="Show level 2, 0 of 35 passed"]')!
     await act(async () => jump.click())
@@ -1187,13 +1257,16 @@ it('a deep chain uses the level index and an unavailable projection retains ever
   await dom.render(<GlobalBoardSurface />)
   const root = graph()!
   expect(root.querySelectorAll('.goal-plan-levels__steps button')).toHaveLength(chain.length)
-  const next = root.querySelector<HTMLButtonElement>('.goal-plan-levels__heading button')!
+  expect(root.querySelectorAll('[data-goal-plan-edge]')).toHaveLength(chain.length - 1)
+  const next = root.querySelector<HTMLButtonElement>('.goal-plan__guide button')!
   await act(async () => next.click())
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Node step-0')
   const { planState: _unavailable, ...original } = record
   await act(async () => seed(original))
   expect(root.querySelectorAll('[data-goal-plan-node]')).toHaveLength(chain.length)
   expect(root.querySelector('.goal-plan-levels')).toBeNull()
+  expect(root.querySelector('[data-goal-plan-edge]')).toBeNull()
+  expect(root.querySelector('[aria-label="Plan view"]')).toBeNull()
   expect(root.querySelector('[data-goal-plan-states-unavailable]')).not.toBeNull()
   expect(root.querySelector('[data-goal-plan-node="step-11"] .goal-plan-node__depends')?.textContent).toContain('Node step-10')
 })
