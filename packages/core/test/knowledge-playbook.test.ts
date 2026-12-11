@@ -31,6 +31,11 @@ it('discovers only the requested knowledge procedure and returns its exact order
   const help = await run('knowledge', 'playbook', '--help')
   expect(guide.code, guide.stderr).toBe(0)
   expect(help.code, help.stderr).toBe(0)
+  const command = await run('knowledge', 'correct', '--help')
+  expect(command.code, command.stderr).toBe(0)
+  expect(command.stdout).toContain('expectedRevision')
+  expect(command.stdout).toContain('mode:"check"|"apply"')
+  expect(guide.stdout).toContain('amux knowledge correct --help')
   expect(guide.stdout).toContain('link directly to its current owner')
   expect(guide.stdout).toContain('A superseded draft cannot fill the gap')
   for (const [name, expected] of Object.entries(stages)) {

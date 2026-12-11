@@ -4,6 +4,9 @@ import type { AgentMuxRpcMethod } from '../../src/public-rpc.js'
 export const CLI_SDK_BOUNDARIES = {
   'goal.activity.read': 'Original full-read primitive; user CLI offers exact paged activity history.',
   'goal.activity.collection': 'Original selected-Goal confirmation cut composed by goal activity.',
+  'goal.plan.peer': 'Peer transport carries the original Goal request and proof from goal-plan-routing.',
+  'space.mote.group.member.origin': 'Original Group owner dispatch with a pinned membership generation and input claim.',
+  'space.mote.group.thread.call': 'Peer transport for the original Mote Group Thread request and proof.',
   'route.receive': 'Signed receiver transport; explicit route call is the original caller intent.',
   'route.receive-watch': 'Signed receiver stream; route watch retains the original reader and scope.',
   'agent.learning.confirm': 'Actual App person confirmation, not an Agent assertion.',

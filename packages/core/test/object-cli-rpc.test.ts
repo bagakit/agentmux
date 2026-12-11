@@ -20,7 +20,11 @@ async function probe(handle?: ConstructorParameters<typeof ObjectCliProbe>[0]) {
 
 describe('compiled object CLI through a private RPC transport probe', () => {
   it('maps every registered public method or exact documented SDK boundary', () => {
-    const methods = AGENTMUX_CLI_COMMANDS.filter(entry => !entry.local).map(entry => entry.rpcMethod ?? entry.method)
+    const commands = AGENTMUX_CLI_COMMANDS.filter(entry => !entry.local)
+    const methods = commands.filter(entry => !entry.composes).map(entry => entry.rpcMethod ?? entry.method)
+    expect(commands.filter(entry => entry.composes).map(entry => [entry.method, entry.composes]))
+      .toEqual([['knowledge.correct', ['file.read', 'file.write', 'file.create']]])
+    for (const entry of commands) for (const used of entry.composes ?? []) expect(methods).toContain(used)
     // Learning approval belongs to the actual App. Mobile producer writes belong
     // to the authenticated original phone document, never an Agent CLI impersonation.
     const appOnly = new Set(['agent.learning.confirm', 'agent.learning.confirmation', 'app.mobile.assets.loaded', 'app.mobile.report'])
@@ -35,7 +39,10 @@ describe('compiled object CLI through a private RPC transport probe', () => {
     expect(methods.length).toBeGreaterThan(0)
     const names = AGENTMUX_CLI_COMMANDS.filter(entry => !entry.local).map(entry => entry.method)
     expect(new Set(names).size).toBe(names.length)
-    expect(AGENTMUX_CLI_COMMANDS.filter(entry => entry.rpcMethod).map(entry => [entry.method, entry.rpcMethod])).toEqual([['file.ls', 'file.list'], ['toolkit.install', 'toolkit.create']])
+    expect(AGENTMUX_CLI_COMMANDS.filter(entry => entry.rpcMethod).map(entry => [entry.method, entry.rpcMethod])).toEqual([
+      ['mesh.code', 'settings.mesh.inspect'], ['file.ls', 'file.list'], ['browser.viewport', 'browser.run'],
+      ['browser.capture', 'browser.run'], ['goal.plan.append', 'goal.plan.revise'], ['toolkit.install', 'toolkit.create']
+    ])
     expect([...new Set(methods)].sort()).toEqual(publicMethods.sort())
   })
 
@@ -46,7 +53,7 @@ describe('compiled object CLI through a private RPC transport probe', () => {
     // Receiver commands first prove original hosting-owner locality. The probe
     // deliberately stops there; their end-to-end tests own receiver execution.
     const firstRpc = (entry: typeof AGENTMUX_CLI_COMMANDS[number]) => entry.method.startsWith('connection.receiver.')
-      ? 'connection.owner.inspect' : entry.rpcMethod ?? entry.method
+      ? 'connection.owner.inspect' : entry.composes?.[0] ?? entry.rpcMethod ?? entry.method
     const ordinary = AGENTMUX_CLI_COMMANDS.filter(entry => !entry.local).flatMap(entry => {
       try { return [{ ...entry, argv: objectCliSeed(entry.method, fixture.inputPath) }] }
       catch (error) {
