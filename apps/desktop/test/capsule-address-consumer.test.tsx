@@ -69,12 +69,23 @@ it('opens a different Capsule with the source occurrence and leaves the old Brow
 it('keeps an untouched submitted Capsule URI after an unconfirmed open and a later external observation', async () => {
   const open = vi.spyOn(api.ui, 'openObjectLink').mockRejectedValue(new Error('The original occurrence changed'))
   const navigate = vi.spyOn(api.browser, 'navigate')
-  await render(); await enter()
+  await render()
+  const input = address()
+  await act(async () => input.focus())
+  await enter()
   expect(open).toHaveBeenCalledExactlyOnceWith(uri, { browserId: page.browserId, occurrence })
   const { objectLink: _object, ...original } = page
-  await render({ ...original, url: 'https://outside.invalid/actual-current-page' })
-  expect(address().value).toBe(uri)
+  const url = 'https://outside.invalid/actual-current-page'
+  await render({ ...original, url })
+  expect(address()).toBe(input)
+  expect(document.activeElement).toBe(input)
+  expect(input.value).toBe(uri)
+  await act(async () => input.blur())
+  expect(input.value).toBe(url)
+  await act(async () => input.focus())
+  expect(input.value).toBe(uri)
   expect(container.textContent).toContain('The original occurrence changed')
+  expect(open).toHaveBeenCalledOnce()
   expect(navigate).not.toHaveBeenCalled()
 })
 
