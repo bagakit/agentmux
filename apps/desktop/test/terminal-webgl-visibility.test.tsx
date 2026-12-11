@@ -842,65 +842,67 @@ function liveContentionSample() {
   }
 }
 
-it.for([4, 24])('sustained hidden small packets on %i Runs preserve visible echoes and split private replies', async (count, { task }) => {
-  const { peers, hidden, foreground, echo } = await contendForLive(count)
-  const frames = 'ABCDEFGHIJKLMNOPQRST'
-  // Keep MessageChannel turns real. Advance the cadence clock and xterm's
-  // headless callback timers together, without charging test-runner delays.
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-  const origin = Date.now(), start = performance.now()
-  const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + (Date.now() - origin))
-  const turn = async () => {
-    await yieldTerminalWork(undefined, 'hidden-live')
-    await yieldTerminalWork()
-    await vi.advanceTimersByTimeAsync(10)
-  }
-  try {
-    await act(async () => {
-      let cursor = 4
-      for (const [frame, text] of [...frames].entries()) {
-        // Private CPR stays with the parser, even on a Run whose ordinary
-        // DSR queries have a Native owner.
-        const query = frame === 2 ? '\x1b[?' : frame === 3 ? '6n' : undefined
-        for (const [index, peer] of peers.entries()) {
-          const event = liveOutput(query ?? index.toString(36) + text, cursor, peer)
-          if (event.event.type === 'terminal-output') event.event.terminalReplies = { profile: 'native_dsr_da', queryEndBytes: [] }
-          fixture.subscribe.mock.calls[index + 1]![0](event)
-        }
-        cursor += query?.length ?? 2
-        foreground.userInput(text)
-        expect(fixture.write).toHaveBeenLastCalledWith(session.control, text, 'user', expect.anything())
-        echo(liveOutput(text, 7 + frame))
-        await turn()
-        expect(foreground.completed.at(-1)).toBe(text)
-        if (frame === 0) expect(hidden.every(term => term.completed.length === 2)).toBe(true)
-        if (frame === 10) expect(fixture.write.mock.calls.filter(([, , source]) => source === 'terminal-protocol')).toHaveLength(count)
-      }
-      await vi.advanceTimersByTimeAsync(90)
-      await turn()
-    })
-    expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before ' + frames)
-    expect(fixture.write.mock.calls.filter(([, , source]) => source === 'user').map(([, data]) => data).join('')).toBe(frames)
-    for (const [index, term] of hidden.entries()) {
-      const text = [...frames.replace('CD', '')].map(frame => index.toString(36) + frame).join('')
-      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('tail' + text)
-      // Allow one replay write and one extra parser call at the first live CSI.
-      expect(term.completed.length).toBeLessThanOrEqual(7)
-      expect(fixture.write).toHaveBeenCalledWith(peers[index]!.control, '\x1b[?1;9R', 'terminal-protocol', expect.anything())
+it.for([[4, 10, 5], [24, 10, 5], [4, 40, 12]] as const)(
+  'sustained hidden small packets on %i Runs every %i ms preserve visible echoes and split private replies', async ([count, interval, maxWrites], { task }) => {
+    const { peers, hidden, foreground, echo } = await contendForLive(count)
+    const frames = 'ABCDEFGHIJKLMNOPQRST'
+    // Keep MessageChannel turns real. Advance the cadence clock and xterm's
+    // headless callback timers together, without charging test-runner delays.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const origin = Date.now(), start = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + (Date.now() - origin))
+    const turn = async () => {
+      await yieldTerminalWork(undefined, 'hidden-live')
+      await yieldTerminalWork()
+      await vi.advanceTimersByTimeAsync(interval)
     }
-    const sample = liveContentionSample()
-    expect(sample).toMatchObject({ hiddenRuns: count, events: count * frames.length, bytes: count * (frames.length * 2 + 1),
-      evictedBytes: 0, visibleEchoes: frames.length, replies: count, compositions: sample.writes })
-    expect(sample.writes).toBeLessThanOrEqual(5 * count)
-    expect(sample.peakQueuedItems).toBeGreaterThan(1)
-    expect(sample.queueWaitMaxMs).toBeGreaterThan(0)
-    expect(sample.queueWaitMaxMs).toBeLessThanOrEqual(100)
-    Object.assign(task.meta, { benchmark: { [`hidden-small-${count}`]: sample } })
-  } finally {
-    clock.mockRestore()
-    vi.useRealTimers()
-  }
-})
+    try {
+      await act(async () => {
+        let cursor = 4
+        for (const [frame, text] of [...frames].entries()) {
+          // Private CPR stays with the parser, even on a Run whose ordinary
+          // DSR queries have a Native owner.
+          const query = frame === 2 ? '\x1b[?' : frame === 3 ? '6n' : undefined
+          for (const [index, peer] of peers.entries()) {
+            const event = liveOutput(query ?? index.toString(36) + text, cursor, peer)
+            if (event.event.type === 'terminal-output') event.event.terminalReplies = { profile: 'native_dsr_da', queryEndBytes: [] }
+            fixture.subscribe.mock.calls[index + 1]![0](event)
+          }
+          cursor += query?.length ?? 2
+          foreground.userInput(text)
+          expect(fixture.write).toHaveBeenLastCalledWith(session.control, text, 'user', expect.anything())
+          echo(liveOutput(text, 7 + frame))
+          await turn()
+          expect(foreground.completed.at(-1)).toBe(text)
+          if (frame === 0) expect(hidden.every(term => term.completed.length === 2)).toBe(true)
+          if (frame === 10) expect(fixture.write.mock.calls.filter(([, , source]) => source === 'terminal-protocol')).toHaveLength(count)
+        }
+        await vi.advanceTimersByTimeAsync(90)
+        await turn()
+      })
+      expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before ' + frames)
+      expect(fixture.write.mock.calls.filter(([, , source]) => source === 'user').map(([, data]) => data).join('')).toBe(frames)
+      for (const [index, term] of hidden.entries()) {
+        const text = [...frames.replace('CD', '')].map(frame => index.toString(36) + frame).join('')
+        expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('tail' + text)
+        // Allow one replay write and one extra parser call at the first live CSI.
+        expect(term.completed.length).toBeLessThanOrEqual(maxWrites + 2)
+        expect(fixture.write).toHaveBeenCalledWith(peers[index]!.control, '\x1b[?1;9R', 'terminal-protocol', expect.anything())
+      }
+      const sample = liveContentionSample()
+      expect(sample).toMatchObject({ hiddenRuns: count, events: count * frames.length, bytes: count * (frames.length * 2 + 1),
+        evictedBytes: 0, visibleEchoes: frames.length, replies: count, compositions: sample.writes })
+      expect(sample.writes).toBeLessThanOrEqual(maxWrites * count)
+      expect(sample.peakQueuedItems).toBeGreaterThan(1)
+      expect(sample.queueWaitMaxMs).toBeGreaterThan(0)
+      expect(sample.queueWaitMaxMs).toBeLessThanOrEqual(100)
+      const name = interval === 40 ? 'hidden-steady-4' : `hidden-small-${count}`
+      Object.assign(task.meta, { benchmark: { [name]: sample } })
+    } finally {
+      clock.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 
 it.for([[2, false], [12, false], [29, false], [12, true]] as const)(
   'live contention bounds initial and subsequent batches ahead of a visible echo with %i hidden Runs (hide pending %s)', async ([count, hidePending], { task }) => {
