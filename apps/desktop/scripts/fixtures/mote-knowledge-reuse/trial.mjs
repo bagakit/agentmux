@@ -35,8 +35,7 @@ export function observe(items, ledger) {
   return null
 }
 
-async function execute(cwd, env, args, nativeProcessBirth) {
-  const executable = execFileSync('which', ['codex'], { encoding: 'utf8' }).trim()
+export async function execute(cwd, env, args, nativeProcessBirth, executable = execFileSync('which', ['codex'], { encoding: 'utf8' }).trim()) {
   const child = spawn(executable, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const closed = once(child, 'close')
   const identity = registerChild(child, nativeProcessBirth)
