@@ -68,6 +68,15 @@ observation time and process intervalMs to identify actual CPU intervals.
 Run totals inherit process source availability and time. CPU uses the 10-second
 peak of same-batch sums across unique PIDs. RSS uses the latest PID sum. Missing
 roots leave full totals unknown.
+To investigate a large Run, use `amux system metrics watch` and compare distinct
+process samples. When available, each Run’s tools.groups breaks down its descendants.
+Check omittedGroups for coverage. A launcher and its children share one charge.
+Group CPU comes from the current ps reading. repeatParentPid identifies simultaneous
+launchers under one parent. growth gives the RSS increase across consecutive samples
+of the same processes. runTotals.detachedTools lists former descendants now parented
+by the system outside all tracked Runs. Their RSS is excluded from the totals.
+These observations cannot establish a leak or tell you which clients still use a tool.
+
 Input diagnostics preserve an optional Renderer parent {observerId,source,sequence}; it is an
 untrusted correlation label, never identity, an operation ID or an input receipt. Compare
 Host/Session/Run and execution owner too; Main sender/window facts are captured independently.
