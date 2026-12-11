@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ts from 'typescript'
+import { openDesktopObjectLink } from '../src/main/desktop-object-link.js'
+import type { AppLinkHost } from '../src/main/browser-view-manager.js'
 import mainSource from '../src/main/ipc.ts?raw'
 import { SpatialLinkIngress } from '../src/main/spatial-link-ingress'
 import { focusFacts } from '../../../packages/core/test/fixtures/desktop-focus-facts'
@@ -34,6 +36,7 @@ const native = await vi.hoisted(async () => {
   class View {
     readonly webContents: Contents
     constructor(options: { webContents?: Contents } = {}) { this.webContents = options.webContents ?? new Contents() }
+    getVisible() { return false }
     setVisible() {}
     setBounds() {}
     setBorderRadius() {}
@@ -59,7 +62,8 @@ const { BrowserViewManager } = await import('../src/main/browser-view-manager')
 const { BrowserRefLedgerStore } = await import('@agentmux/browser/operations')
 
 /** Execute the actual BrowserViewManager host callback registered by Main. */
-function mainDestination(args: { spatialLinks?: SpatialLinkIngress }, shell: { openExternal: (target: string) => unknown }) {
+function mainDestination(args: { spatialLinks?: SpatialLinkIngress }, shell: { openExternal: (target: string) => unknown },
+  browsers: Parameters<typeof openDesktopObjectLink>[1]): AppLinkHost['openExternal'] {
   const ast = ts.createSourceFile('ipc.ts', mainSource, ts.ScriptTarget.Latest, true)
   const found: ts.Expression[] = []
   const visit = (node: ts.Node): void => {
@@ -74,7 +78,7 @@ function mainDestination(args: { spatialLinks?: SpatialLinkIngress }, shell: { o
   visit(ast)
   expect(found, 'one actual Main destination must be consumed').toHaveLength(1)
   const compiled = ts.transpileModule(`const destination = ${found[0]!.getText(ast)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
-  return new Function('args', 'shell', `${compiled}; return destination`)(args, shell) as (target: string) => void | Promise<void>
+  return new Function('args', 'shell', 'browsers', 'openDesktopObjectLink', `${compiled}; return destination`)(args, shell, browsers, openDesktopObjectLink)
 }
 const settled = () => new Promise(resolve => setImmediate(resolve))
 const cleanup: Array<() => void> = []
@@ -103,10 +107,12 @@ async function fixture(choices: Record<string, 'allow' | 'deny'> = {}, available
       presentation: { provenance: 'observed', state: 'main-visible', tabId: null, regionId: null, blockers: [] } }
   })
   owner.ready(execute, report)
-  const appLinks = {
+  const appLinks: AppLinkHost = {
     rememberedSchemes: async () => choices,
     rememberScheme: async (scheme: string, answer: 'allow' | 'deny') => { choices[scheme] = answer },
-    openExternal: mainDestination(available ? { spatialLinks: owner } : {}, shell)
+    openExternal: mainDestination(available ? { spatialLinks: owner } : {}, shell, {
+      currentCapsuleAddress: (id, target) => manager.currentCapsuleAddress(id, target)
+    })
   }
   const window = new native.Window()
   const manager = new BrowserViewManager(window as never, { defaultProfileId: () => 'default', resolvePartition: (id: string) => `persist:${id}` },
@@ -115,6 +121,10 @@ async function fixture(choices: Record<string, 'allow' | 'deny'> = {}, available
   await manager.create('source-browser', 'https://source.invalid/original')
   const page = window.children[0]!.webContents
   const snapshot = () => manager.setViewport('source-browser', 'responsive')
+  const answer = async (id: string, allow: boolean, remember = false) => {
+    const prompt = (await manager.setViewport(id, 'responsive')).appLinkPrompt!
+    return manager.answerAppLink(id, prompt.requestId, allow, remember)
+  }
   const popup = async () => {
     const guest = new native.Contents()
     await guest.loadURL('https://popup.invalid/original')
@@ -128,10 +138,10 @@ async function fixture(choices: Record<string, 'allow' | 'deny'> = {}, available
     expect(targets[0]!.openedFrom).toMatchObject({ browserId: 'source-browser' })
     return { id, page: guest,
       snapshot: () => manager.setViewport(id, 'responsive'),
-      answer: (allow: boolean, remember = false) => manager.answerAppLink(id, allow, remember) }
+      answer: (allow: boolean, remember = false) => answer(id, allow, remember) }
 
   }
-  return { id: 'source-browser', manager, page, snapshot, popup, owner, receive, report, requests, shell, choices, execute }
+  return { id: 'source-browser', manager, page, snapshot, answer, popup, owner, receive, report, requests, shell, choices, execute }
 }
 function navigate(page: InstanceType<typeof native.Contents>, url: string, channel = 'will-navigate') {
   const preventDefault = vi.fn()
@@ -140,40 +150,46 @@ function navigate(page: InstanceType<typeof native.Contents>, url: string, chann
 }
 
 describe('Browser object links share Main navigation after the original authorization', () => {
-  it.each(['Browser', 'Popup'])('%s address submission preserves one-use authorization and the original object', async kind => {
+  it.each(['Browser', 'Popup'])('%s page requests preserve one-use authorization and the original object', async kind => {
     const f = await fixture(), source = kind === 'Popup' ? await f.popup() : f
+    const checkSource = vi.spyOn(f.manager, 'currentCapsuleAddress')
     const url = 'amux://agent/original%20SID%2F%E4%B8%AD%E6%96%87', pageUrl = source.page.getURL()
-    expect((await f.manager.navigate(source.id, url)).appLinkPrompt).toEqual({ url, scheme: 'amux' })
+    navigate(source.page, url); await settled()
+    expect((await source.snapshot()).appLinkPrompt).toMatchObject({ url, scheme: 'amux' })
     expect(f.receive).not.toHaveBeenCalled(); expect(f.shell.openExternal).not.toHaveBeenCalled()
-    await f.manager.answerAppLink(source.id, false, false)
-    expect((await source.snapshot()).error).toContain('You chose not')
+    await f.answer(source.id, false, false)
+    expect(checkSource).not.toHaveBeenCalled()
+    expect((await source.snapshot()).appLinkNotice?.message).toContain('You chose not')
     expect(f.choices).toEqual({})
-    expect((await f.manager.navigate(source.id, url)).appLinkPrompt).toEqual({ url, scheme: 'amux' })
-    await f.manager.answerAppLink(source.id, true, false); await settled()
-    expect(f.receive).toHaveBeenCalledExactlyOnceWith(url)
+    navigate(source.page, url); await settled()
+    expect((await source.snapshot()).appLinkPrompt).toMatchObject({ url, scheme: 'amux' })
+    await f.answer(source.id, true, false); await settled()
+    expect(checkSource).toHaveBeenCalledExactlyOnceWith(source.id, expect.any(Object))
+    expect(f.receive).toHaveBeenCalledExactlyOnceWith(url, undefined)
     expect(f.requests).toHaveLength(2)
     expect(f.requests[1]).toMatchObject({ operation: 'focus', inputPolicy: 'preserve', expectedAgentSessionId: 'original SID/中文' })
     expect(source.page.getURL()).toBe(pageUrl); expect(f.shell.openExternal).not.toHaveBeenCalled()
   })
 
-  it.each(['Browser', 'Popup'])('%s address submission keeps remembered choices, raw validation and source feedback', async kind => {
+  it.each(['Browser', 'Popup'])('%s page requests keep remembered choices, raw validation and source feedback', async kind => {
     const f = await fixture({ amux: 'deny', 'other-app': 'allow' }), source = kind === 'Popup' ? await f.popup() : f
     const pageUrl = source.page.getURL(), url = 'amux://region/raw%2Fvalue'
-    expect((await f.manager.navigate(source.id, url)).error).toContain('You chose not')
+    navigate(source.page, url); await settled()
+    expect((await source.snapshot()).appLinkNotice?.message).toContain('saved choice')
     expect(f.receive).not.toHaveBeenCalled(); expect(f.requests).toEqual([])
     f.choices.amux = 'allow'
     const malformed = 'amux://region/raw%2fvalue'
-    await f.manager.navigate(source.id, malformed); await settled()
-    expect(f.receive).toHaveBeenLastCalledWith(malformed)
-    expect((await source.snapshot()).error).toContain('not an exact original identity')
+    navigate(source.page, malformed); await settled()
+    expect(f.receive).not.toHaveBeenCalled()
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('object link') } })
     expect(f.requests).toEqual([])
-    await f.manager.navigate(source.id, url); await settled()
+    navigate(source.page, url); await settled()
     expect(f.requests).toHaveLength(1)
     expect(f.requests[0]).toMatchObject({ operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', regionId: 'raw/value' } })
-    expect((await source.snapshot()).error).toBeNull(); expect(f.shell.openExternal).not.toHaveBeenCalled()
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: null }); expect(f.shell.openExternal).not.toHaveBeenCalled()
     await f.manager.navigate(source.id, 'other-app://open/original'); await settled()
     expect(f.shell.openExternal).toHaveBeenCalledExactlyOnceWith('other-app://open/original')
-    expect(f.receive).toHaveBeenCalledTimes(2); expect(source.page.getURL()).toBe(pageUrl)
+    expect(f.receive).toHaveBeenCalledExactlyOnceWith(url, undefined); expect(source.page.getURL()).toBe(pageUrl)
   })
 
   it.each(['Browser', 'Popup'])('%s address submission preserves ordinary addresses and refused pseudo-protocols', async kind => {
@@ -183,6 +199,7 @@ describe('Browser object links share Main navigation after the original authoriz
       expect(source.page.getURL()).toBe(expected)
     }
     const pageUrl = source.page.getURL()
+    await expect(f.manager.navigate(source.id, 'amux://region/original-region')).rejects.toThrow(/original Capsule/u)
     await expect(f.manager.navigate(source.id, 'javascript:123')).rejects.toThrow('Unsupported browser URL protocol')
     expect(source.page.getURL()).toBe(pageUrl)
     expect(f.receive).not.toHaveBeenCalled(); expect(f.shell.openExternal).not.toHaveBeenCalled()
@@ -191,10 +208,10 @@ describe('Browser object links share Main navigation after the original authoriz
   it('asks before opening, then keeps the exact Agent identity and original page', async () => {
     const f = await fixture(), url = 'amux://agent/original%20SID%2F%E4%B8%AD%E6%96%87'
     navigate(f.page, url); await settled()
-    expect((await f.snapshot()).appLinkPrompt).toEqual({ url, scheme: 'amux' })
+    expect((await f.snapshot()).appLinkPrompt).toMatchObject({ url, scheme: 'amux' })
     expect(f.receive).not.toHaveBeenCalled(); expect(f.requests).toEqual([]); expect(f.shell.openExternal).not.toHaveBeenCalled()
-    await f.manager.answerAppLink('source-browser', true, false); await settled()
-    expect(f.receive).toHaveBeenCalledExactlyOnceWith(url)
+    await f.answer('source-browser', true, false); await settled()
+    expect(f.receive).toHaveBeenCalledExactlyOnceWith(url, undefined)
     expect(f.requests).toHaveLength(2)
     expect(f.requests[1]).toMatchObject({ operation: 'focus', inputPolicy: 'preserve', expectedAgentSessionId: 'original SID/中文',
       target: { kind: 'space', regionId: 'original-region', tabId: 'original-tab', groupId: 'original-group', displayWorkspaceId: 'display-workspace' } })
@@ -205,7 +222,7 @@ describe('Browser object links share Main navigation after the original authoriz
   it.each(['will-frame-navigate', 'will-redirect'])('remembered allow routes %s internally and keeps other app schemes external', async channel => {
     const f = await fixture({ amux: 'allow', 'other-app': 'allow' }), url = 'amux://tab/tab%2Fexact'
     navigate(f.page, url, channel); await settled()
-    expect(f.receive).toHaveBeenCalledExactlyOnceWith(url)
+    expect(f.receive).toHaveBeenCalledExactlyOnceWith(url, undefined)
     expect(f.requests).toHaveLength(1)
     expect(f.requests[0]).toMatchObject({ operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', tabId: 'tab/exact' } })
     expect(f.shell.openExternal).not.toHaveBeenCalled()
@@ -217,11 +234,11 @@ describe('Browser object links share Main navigation after the original authoriz
   it('remembered deny and an explicit one-use denial never dispatch object navigation', async () => {
     const f = await fixture({ amux: 'deny' })
     navigate(f.page, 'amux://region/original-region'); await settled()
-    expect((await f.snapshot()).error).toContain('You chose not')
+    expect((await f.snapshot()).appLinkNotice?.message).toContain('saved choice')
     delete f.choices.amux
     navigate(f.page, 'amux://region/original-region'); await settled()
     expect((await f.snapshot()).appLinkPrompt?.scheme).toBe('amux')
-    await f.manager.answerAppLink('source-browser', false, false); await settled()
+    await f.answer('source-browser', false, false); await settled()
     expect(f.receive).not.toHaveBeenCalled(); expect(f.requests).toEqual([]); expect(f.shell.openExternal).not.toHaveBeenCalled()
     expect(f.page.getURL()).toBe('https://source.invalid/original')
   })
@@ -236,10 +253,10 @@ describe('Browser object links share Main navigation after the original authoriz
       if (answer === undefined) {
         expect((await popup.snapshot()).appLinkPrompt).toMatchObject({ url, scheme: 'amux' })
         await popup.answer(true); await settled()
-      } else expect((await popup.snapshot()).error).toContain('You chose not')
+      } else expect((await popup.snapshot()).appLinkNotice?.message).toContain('saved choice')
     }
     if (answer !== 'deny') {
-      expect(f.receive).toHaveBeenCalledExactlyOnceWith(url)
+      expect(f.receive).toHaveBeenCalledExactlyOnceWith(url, undefined)
       expect(f.requests).toHaveLength(1)
       expect(f.requests[0]).toMatchObject({ operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', zoneId: 'original/zone' } })
     }
@@ -252,28 +269,28 @@ describe('Browser object links share Main navigation after the original authoriz
     navigate(popup.page, url); await settled()
     expect((await popup.snapshot()).appLinkPrompt).toMatchObject({ url, scheme: 'amux' })
     await popup.answer(false); await settled()
-    expect((await popup.snapshot()).error).toContain('You chose not')
+    expect((await popup.snapshot()).appLinkNotice?.message).toContain('You chose not')
     expect(f.choices).toEqual({}); expect(f.receive).not.toHaveBeenCalled(); expect(f.requests).toEqual([])
     navigate(popup.page, url, 'will-frame-navigate'); await settled()
     expect((await popup.snapshot()).appLinkPrompt).toMatchObject({ url, scheme: 'amux' })
     await popup.answer(true, true); await settled()
-    expect(f.choices).toEqual({ amux: 'allow' }); expect(f.receive).toHaveBeenCalledExactlyOnceWith(url)
+    expect(f.choices).toEqual({ amux: 'allow' }); expect(f.receive).toHaveBeenCalledExactlyOnceWith(url, undefined)
     expect(f.shell.openExternal).not.toHaveBeenCalled(); expect(popup.page.getURL()).toBe('https://popup.invalid/original')
   })
 
-  it.each(['Browser', 'Popup'])('%s malformed objects report through the original ingress and a later exact link still works', async kind => {
+  it.each(['Browser', 'Popup'])('%s rejects malformed objects before routing and a later exact link still works', async kind => {
     const f = await fixture({ amux: 'allow' }), malformed = 'amux://agent/original?unexpected=1'
     const source = kind === 'Popup' ? await f.popup() : { page: f.page, snapshot: f.snapshot }
     const { page } = source, originalUrl = page.getURL()
     navigate(page, malformed); await settled()
-    expect(f.receive).toHaveBeenCalledExactlyOnceWith(malformed)
-    expect(f.report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Your current workface is kept'))
-    expect((await source.snapshot()).error).toContain(f.report.mock.calls[0]![0])
+    expect(f.receive).not.toHaveBeenCalled()
+    expect(f.report).not.toHaveBeenCalled()
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('object link') } })
     expect(f.requests).toEqual([]); expect(page.getURL()).toBe(originalUrl)
     navigate(page, 'amux://region/original-region'); await settled()
     expect(f.requests).toHaveLength(1)
     expect(f.requests[0]).toMatchObject({ operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', regionId: 'original-region' } })
-    expect((await source.snapshot()).error).toBeNull()
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: null })
     expect(f.shell.openExternal).not.toHaveBeenCalled()
   })
 
@@ -283,7 +300,7 @@ describe('Browser object links share Main navigation after the original authoriz
     f.execute.mockResolvedValueOnce({ operation: 'space.ls', catalog: { spaces: [], zones: [], tabs: [], bindings: [], regions: [], locations: [] } })
     navigate(source.page, 'amux://agent/original%20SID'); await settled()
     expect(f.report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('0 confirmed display candidates'))
-    expect((await source.snapshot()).error).toContain(f.report.mock.calls[0]![0])
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('object link') } })
     expect(source.page.getURL()).toBe(originalUrl); expect(source.page.isDestroyed()).toBe(false)
     expect(f.shell.openExternal).not.toHaveBeenCalled()
   })
@@ -294,9 +311,9 @@ describe('Browser object links share Main navigation after the original authoriz
     f.execute.mockImplementationOnce(async () => await new Promise<AgentMuxControlResult>((_resolve, reject) => { fail = reject }))
     navigate(source.page, 'amux://region/earlier'); await settled()
     navigate(source.page, 'amux://region/newer'); await settled()
-    expect((await source.snapshot()).error).toBeNull()
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: null })
     fail(new Error('Earlier unconfirmed response')); await settled()
-    expect((await source.snapshot()).error).toBeNull(); expect(f.report).not.toHaveBeenCalled()
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: null }); expect(f.report).not.toHaveBeenCalled()
     expect(f.receive).toHaveBeenCalledTimes(2)
     expect(f.shell.openExternal).not.toHaveBeenCalled()
   })
@@ -307,13 +324,13 @@ describe('Browser object links share Main navigation after the original authoriz
     f.execute.mockImplementationOnce(async () => await new Promise<AgentMuxControlResult>((_resolve, reject) => { fail = reject }))
     navigate(source.page, 'amux://region/original'); await settled()
     f.owner.unavailable(); await settled()
-    expect((await source.snapshot()).error).toContain('interrupted before confirmation')
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('object link') } })
     f.owner.ready(f.execute, f.report); await settled()
     expect(f.report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('interrupted before confirmation'))
     navigate(source.page, 'amux://region/original'); await settled()
-    expect((await source.snapshot()).error).toBeNull()
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: null })
     fail(new Error('Old operation result')); await settled()
-    expect((await source.snapshot()).error).toBeNull(); expect(f.execute).toHaveBeenCalledTimes(2)
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: null }); expect(f.execute).toHaveBeenCalledTimes(2)
   })
 
   it.each(['Browser', 'Popup'])('%s does not apply a late opening failure to a newer prompt or document', async kind => {
@@ -324,13 +341,13 @@ describe('Browser object links share Main navigation after the original authoriz
     navigate(source.page, 'other-app://new-prompt'); await settled()
     fail(new Error('Earlier opening failed')); await settled()
     expect((await source.snapshot()).appLinkPrompt).toMatchObject({ url: 'other-app://new-prompt', scheme: 'other-app' })
-    expect((await source.snapshot()).error).toBeNull()
+    expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: null })
     f.execute.mockImplementationOnce(async () => await new Promise<AgentMuxControlResult>((_resolve, reject) => { fail = reject }))
     navigate(source.page, 'amux://region/another-earlier'); await settled()
     await source.page.loadURL('https://source.invalid/new-document')
     source.page.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: source.page.getURL() })
     fail(new Error('Previous document opening failed')); await settled()
-    expect((await source.snapshot()).appLinkPrompt).toBeNull(); expect((await source.snapshot()).error).toBeNull()
+    expect((await source.snapshot()).appLinkPrompt).toBeNull(); expect(await source.snapshot()).toMatchObject({ error: null, appLinkNotice: null })
     expect(source.page.getURL()).toBe('https://source.invalid/new-document')
     expect(f.shell.openExternal).not.toHaveBeenCalled()
   })
@@ -338,7 +355,7 @@ describe('Browser object links share Main navigation after the original authoriz
   it('an unavailable window owner rejects only that object handoff with visible Browser feedback', async () => {
     const f = await fixture({ amux: 'allow', 'other-app': 'allow' }, false)
     navigate(f.page, 'amux://region/original-region'); await settled()
-    expect((await f.snapshot()).error).toContain('Object link navigation is unavailable in this window')
+    expect(await f.snapshot()).toMatchObject({ error: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('main window') } })
     expect(f.receive).not.toHaveBeenCalled(); expect(f.requests).toEqual([]); expect(f.shell.openExternal).not.toHaveBeenCalled()
     navigate(f.page, 'other-app://open/original'); await settled()
     expect(f.shell.openExternal).toHaveBeenCalledExactlyOnceWith('other-app://open/original')
