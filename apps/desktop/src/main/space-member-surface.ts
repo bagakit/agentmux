@@ -42,7 +42,7 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     if (projected.kind !== 'agent' || projected.control.agentSessionId !== input.target.agentSessionId || projected.control.run.runId !== originalRun().runId) throw new AgentMuxError('This member now refers to another Run. The original input is retained.', 'STALE_AGENT_SESSION_BINDING')
     return { ...projected, id: initial.id, hostId: initial.hostId, control: { kind: 'agent' as const, hostId: initial.hostId, agentSessionId: input.target.agentSessionId, run: originalRun() } }
   }
-  const read = async () => {
+  const readSnapshot = async () => {
     check()
     const metadata = await client.metadata()
     const subject = await client.runtimeSubject({ kind: 'agent-session', agentSessionId: input.target.agentSessionId })
@@ -50,6 +50,32 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     const provider = metadata.catalog.find(entry => entry.id === (subject.kind === 'agent' ? subject.providerId : null))
     if (!provider) throw new AgentMuxError('The original member Provider declarations are unavailable. Its Agent and input are retained.', 'UNKNOWN_PROVIDER')
     return project(ports.project({ ...subject, hostId: initial.hostId }, provider.capabilities))
+  }
+  // Fixed reads and the event stream can finish in either order on the same Run.
+  // Compare Core records first, breaking ties by request order. Retain the result
+  // only while reads overlap, without making either wait for the other.
+  let pending = 0, sequence = 0
+  let latest: { order: number; session: SessionSnapshot } | undefined
+  const read = async () => {
+    const order = ++sequence
+    pending++
+    try {
+      const session = await readSnapshot()
+      if (latest?.session.kind === 'agent' && session.kind === 'agent') {
+        const delta = session.agentSessionUpdatedAt - latest.session.agentSessionUpdatedAt
+        if (delta < 0 || delta === 0 && order < latest.order) return latest.session
+      }
+      latest = { order, session }
+      return session
+    } catch (cause) {
+      check()
+      // A newer successful read supersedes an older transport failure only.
+      if (latest && order < latest.order && cause instanceof AgentMuxError &&
+        (cause.code === 'CONTROL_UNAVAILABLE' || cause.code === 'CONTROL_CONNECTION_FAILED' || cause.code === 'CONTROL_TIMEOUT')) return latest.session
+      throw cause
+    } finally {
+      if (--pending === 0) latest = undefined
+    }
   }
   const report = (cause: unknown) => { if (!closed) emit({ type: 'observation-error', error: { code: cause instanceof AgentMuxError ? cause.code : 'SPACE_MEMBER_OBSERVATION_UNAVAILABLE', message: cause instanceof Error ? cause.message : String(cause) } }) }
   const refresh = () => {
