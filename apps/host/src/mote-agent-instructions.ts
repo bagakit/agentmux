@@ -6,7 +6,7 @@ export const DEFAULT_MOTE_MEMORY = `# Memory
 
 ## Confirmed knowledge
 
-No entries have been added to this index yet. Relevant original files may already contain useful material; an empty index is not an empty knowledge library.
+Use short links from a decision and its scope to the current note. Check the relevant originals even if this index is empty.
 `
 
 const PUBLIC_CAPABILITIES = `## AgentMux

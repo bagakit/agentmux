@@ -13,7 +13,7 @@ examples:
 ## ordinary
 
 ~~~text
-Check your role with [mote](../guides/modules/mote.md "amux:ref"). Answer the original request. When you are the confirmed Main, coordinate entrusted work and report verified progress.
+Check your role with [mote](../guides/modules/mote.md "amux:ref"). Answer the original request. For prior decisions or corrections, check the current original in scope. When you are the confirmed Main, coordinate entrusted work and report verified progress.
 ~~~
 
 ## supervision

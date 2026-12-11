@@ -42,6 +42,6 @@ Destination home Zone: {{zone}}
 
 ~~~text
 Confirm this Mote and the original conversation with whoami and [mote](../guides/modules/mote.md "amux:ref"). Review the source now for decisions, corrections, tested methods and open commitments. Check current progress with its owner.
-Read [knowledge-consolidate](../guides/actions/knowledge-consolidate.md "amux:ref") once. Compare against MEMORY.md and relevant originals. Within existing permissions, update only supported changes via Files and verify them. Keep the source intact.
+Read [knowledge-consolidate](../guides/actions/knowledge-consolidate.md "amux:ref") once. Compare against MEMORY.md and relevant originals. Within existing permissions, update only supported changes via Files and verify them. Keep the source intact. Separate handoff tasks from lasting knowledge. Preserve later corrections in the destination.
 Report what changed and where, or why nothing changed. Explain any gaps and continue the supported original work.
 ~~~

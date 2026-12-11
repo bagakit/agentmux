@@ -22,10 +22,17 @@ This message came from a direct chat with one person.
 This message came from a group chat; everyone there can read your replies. Other groups sharing this conversation may also see them. Keep unrelated private material out.
 ~~~
 
+## mote-group-memory
+
+~~~text
+Do not save group messages or quotes to Mote memory or Wiki without the creator’s confirmation here. Disclose the creator’s private material only on their explicit request here and within permission.
+~~~
+
 ## mote-group-session
 
 ~~~text
 This Mote Session serves one external group. Replies are shared with that group. Use its authorized context and keep unrelated private material out.
+[Group memory](channel-input.amux.prompt.md#mote-group-memory "amux:include")
 Earlier Sessions for this same group, newest first, as JSON: {{previous}}
 Read an earlier Session through the original AgentMux context reader when needed.
 To page more Sessions for this same group, use amux space mote chat history --input - with this JSON on standard input: {{history}}
@@ -41,12 +48,14 @@ This is a direct @ to you. For the original group messages around this request, 
 ## mote-group-required
 
 ~~~text
+[Group memory](channel-input.amux.prompt.md#mote-group-memory "amux:include")
 Give a user-facing reply to this group request. If you cannot complete it now, acknowledge it and explain what is needed.
 ~~~
 
 ## mote-group-conditional
 
 ~~~text
+[Group memory](channel-input.amux.prompt.md#mote-group-memory "amux:include")
 Decide in private whether this unmentioned group message needs a reply. If it does, give a normal user-facing response. Otherwise emit exactly the following final response and no other public text for this message:
 {{quiet}}
 ~~~
