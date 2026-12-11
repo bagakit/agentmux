@@ -84,6 +84,66 @@ it('shares ContextStore quota admission across Hook page and regular collection 
   recoveredStore.close()
 })
 
+it('atomically rejects a Hook page that crosses quota and retries from the original cursor without duplicate hits', () => {
+  const path = openPath()
+  const initial = configure(path)
+  const before = initial.store.inspectStorage()
+  initial.store.close()
+
+  const constrained = new ContextStore(path,before.bytes+before.pageSize)
+  const rules = constrained.hooks.rules!
+  const sub = constrained.get('first').subscription
+  const events = Array.from({length:12},(_,index) => ({...signal('crossing-'+index),text:'x'.repeat(2048)}))
+  const rejected = rules.page(sub,'scope',null,'page-1',false,events)
+  expect(rejected).toMatchObject({advance:false,issue:expect.stringMatching(/quota/i)})
+  expect(constrained.inspectStorage().bytes).toBe(before.bytes)
+  expect(counts(path)).toMatchObject({cursor:null,signals:0,ready:0,batches:0,hits:0,issue:expect.stringMatching(/quota/i)})
+  constrained.close()
+
+  const recovered = new ContextStore(path)
+  const recoveredRules = recovered.hooks.rules!
+  const recoveredSub = recovered.get('first').subscription
+  const accepted = recoveredRules.page(recoveredSub,'scope',null,'page-1',false,events)
+  expect(accepted).toMatchObject({advance:true})
+  expect(counts(path)).toMatchObject({cursor:'page-1',signals:12,ready:1,batches:1,hits:12,issue:null})
+
+  const duplicate = recoveredRules.page(recoveredSub,'scope','page-1','page-2',false,events)
+  expect(duplicate).toMatchObject({advance:true})
+  expect(counts(path)).toMatchObject({cursor:'page-2',signals:12,ready:1,batches:1,hits:12,issue:null})
+  recovered.close()
+})
+
+it('keeps only retractions on a mixed Hook page and lets an empty page catch up', () => {
+  const path = openPath()
+  const initial = configure(path)
+  const before = initial.store.inspectStorage()
+  initial.store.close()
+
+  const constrained = new ContextStore(path,before.bytes+before.pageSize)
+  const rules = constrained.hooks.rules!
+  const sub = constrained.get('first').subscription
+  const events = [signal('withdrawn',true), ...Array.from({length:11},(_,index) => ({...signal('blocked-'+index),text:'x'.repeat(2048)}))]
+  const rejected = rules.page(sub,'scope',null,'mixed',false,events)
+  expect(rejected).toMatchObject({advance:false,issue:expect.stringMatching(/quota/i)})
+  expect(counts(path)).toMatchObject({cursor:null,signals:1,ready:0,batches:0,hits:0,issue:expect.stringMatching(/quota/i)})
+
+  const empty = rules.page(sub,'scope',null,'empty-after-quota',false,[])
+  expect(empty).toMatchObject({advance:true})
+  expect(counts(path)).toMatchObject({cursor:'empty-after-quota',signals:1,ready:0,batches:0,hits:0,issue:null})
+  constrained.close()
+})
+
+it('keeps the no-quota Hook path free of page-size probes', () => {
+  const path = openPath()
+  const {store,subscription} = configure(path)
+  const prepared = vi.spyOn(DatabaseSync.prototype,'prepare')
+  prepared.mockClear()
+  store.hooks.rules!.page(subscription,'scope',null,'unlimited',false,[signal('unlimited')])
+  expect(prepared.mock.calls.some(([sql]) => String(sql).includes('PRAGMA page_'))).toBe(false)
+  prepared.mockRestore()
+  store.close()
+})
+
 it('keeps submitted-unknown receipts and control revocation independent of quota recovery', () => {
   const path = openPath()
   const {store,subscription} = configure(path)

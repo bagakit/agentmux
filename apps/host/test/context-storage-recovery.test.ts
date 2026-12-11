@@ -57,6 +57,32 @@ it('preserves a used namespace and refuses a missing or replaced database', () =
   expect(() => new ContextStore(path).inspectStorage()).toThrow()
 })
 
+it('refuses an initialized database when its external identity file is missing', () => {
+  const path = join(root(), 'missing-identity.sqlite')
+  const store = initialize(path)
+  store.close()
+  rmSync(path + '.sqlite-identity')
+
+  expect(() => new ContextStore(path).inspectStorage()).toThrow(/identity/i)
+  expect(statSync(path + '.sqlite-identity',{throwIfNoEntry:false})).toBeUndefined()
+  const database = new DatabaseSync(path,{readOnly:true})
+  expect(database.prepare('SELECT count(*) AS count FROM signals').get()?.count).toBe(1)
+  database.close()
+})
+
+it('initializes an existing empty SQLite file without treating it as a recovered database', () => {
+  const path = join(root(), 'empty.sqlite')
+  const database = new DatabaseSync(path)
+  database.close()
+
+  const store = new ContextStore(path)
+  expect(store.inspectStorage().facts).toMatchObject({
+    signals: 0, personalSignals: 0, pastSignals: 0, subscriptions: 0, actions: 0, deliveries: 0
+  })
+  expect(statSync(path + '.sqlite-identity').isFile()).toBe(true)
+  store.close()
+})
+
 it('migrates a legacy Context database without losing its source rows', () => {
   const path = join(root(), 'legacy.sqlite')
   const legacy = new DatabaseSync(path)
@@ -139,6 +165,53 @@ it('measures synthetic storage and compacts without deleting revoked or historic
   constrained.close()
 }, 30000)
 
+it('rolls back a page that crosses an explicit quota while retaining retractions and cursor recovery', () => {
+  const path = join(root(), 'crossing.sqlite')
+  const store = initialize(path)
+  const before = store.inspectStorage()
+  store.close()
+
+  const constrained = new ContextStore(path, before.bytes)
+  const access = constrained.sources.access(source)
+  const appendAccess = { source, generation: access.generation, retention: access.retention }
+  const oversized = { ...live('crossing-live'), text:'x'.repeat(200_000) }
+  constrained.append(appendAccess,null,{cursor:'crossing',more:false,events:[oversized]})
+  expect(constrained.sources.checkpoint(source)).toMatchObject({cursor:null,issue:expect.stringMatching(/quota/i)})
+  expect(constrained.inspectStorage().bytes).toBe(before.bytes)
+
+  const mixed = { ...live('blocked-live'), text:'x'.repeat(200_000) }
+  constrained.append(appendAccess,null,{cursor:'mixed',more:false,events:[deleted('crossing-deleted'),mixed]})
+  expect(constrained.sources.checkpoint(source)).toMatchObject({cursor:null,issue:expect.stringMatching(/quota/i)})
+  const database = new DatabaseSync(path,{readOnly:true})
+  try {
+    expect(database.prepare('SELECT count(*) AS count FROM personal_signals WHERE native=?').get('crossing-deleted')?.count).toBe(1)
+    expect(database.prepare('SELECT count(*) AS count FROM personal_signals WHERE native=?').get('blocked-live')?.count).toBe(0)
+  } finally { database.close() }
+
+  constrained.append(appendAccess,null,{cursor:'empty-after-crossing',more:false,events:[]})
+  expect(constrained.sources.checkpoint(source)).toMatchObject({cursor:'empty-after-crossing',issue:null})
+  constrained.close()
+
+  const sharedPath = join(root(), 'shared-crossing.sqlite')
+  const sharedStore = initialize(sharedPath)
+  const grant = sharedStore.grant({userId:'local',subscriptionId:'shared',source,target},'mote')
+  const sharedBefore = sharedStore.inspectStorage()
+  sharedStore.close()
+  const constrainedShared = new ContextStore(sharedPath,sharedBefore.bytes)
+  const sharedAccess = { source, subscriptionId:grant.subscriptionId, deliveryRevision:grant.deliveryRevision }
+  constrainedShared.append(sharedAccess,null,{cursor:'shared-crossing',more:false,events:[oversized]})
+  expect(constrainedShared.get('shared')).toMatchObject({
+    cursor:null, subscription:{issue:expect.stringMatching(/quota/i)}
+  })
+  const sharedDatabase = new DatabaseSync(sharedPath,{readOnly:true})
+  try {
+    expect(sharedDatabase.prepare('SELECT count(*) AS count FROM signals WHERE native=?').get('crossing-live')?.count).toBe(0)
+  } finally { sharedDatabase.close() }
+  constrainedShared.append(sharedAccess,null,{cursor:'shared-empty',more:false,events:[]})
+  expect(constrainedShared.get('shared')).toMatchObject({cursor:'shared-empty',subscription:{issue:null}})
+  constrainedShared.close()
+})
+
 it('validates access, receiving and cursor before writing Context facts', () => {
   const path = join(root(), 'append-guards.sqlite')
   const store = initialize(path)
@@ -178,6 +251,10 @@ it('uses no default quota, keeps control writes available over an explicit quota
   expect(prepared.mock.calls.some(([sql]) => String(sql).includes('SELECT count(*)'))).toBe(false)
   prepared.mockRestore()
   const grant = constrained.grant({ userId:'local',subscriptionId:'control',source,target },'mote')
+  const paused = constrained.delivery({target,subscriptionId:'control',receiving:false,expectedRevision:0},'mote')
+  expect(paused).toMatchObject({receiving:false,deliveryRevision:1})
+  const resumed = constrained.delivery({target,subscriptionId:'control',receiving:true,expectedRevision:1},'mote')
+  expect(resumed).toMatchObject({receiving:true,deliveryRevision:2})
   const action = constrained.approve(grant,{ operationId:'pending',source,text:'draft' },false)
   expect(action.status).toBe('approved')
   expect(constrained.claim(grant,'pending')).toBe(true)
