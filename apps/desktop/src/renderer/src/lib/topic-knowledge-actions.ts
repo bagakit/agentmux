@@ -14,9 +14,12 @@ import { documentKey } from './workbench-tabs'
 export async function refreshTopicSpatial(): Promise<void> {
   await useAppStore.getState().refreshSpatialState()
 }
-export async function moveKnowledgeTopic(topic: KnowledgeTopic, categoryId: string): Promise<void> {
-  await api.topics.call('topic.move', { topicId: topic.topicId, categoryId, expectedRevision: topic.spatialRevision })
+export async function moveKnowledgeTopic(topic: KnowledgeTopic, targetSpaceId: string): Promise<void> {
+  const { topic: moved } = await api.topics.call('topic.move', { topicId: topic.topicId, targetSpaceId, expectedRevision: topic.spatialRevision })
   await refreshTopicSpatial()
+  if (moved.topicId !== topic.topicId || moved.zoneId !== topic.zoneId || moved.hostId !== topic.hostId ||
+      moved.ownerSpaceId !== targetSpaceId || !moved.projectSpaceIds?.includes(targetSpaceId))
+    throw new Error('The move could not be confirmed for the original Topic and destination project.')
 }
 /** Capture only the selected original resource. No terminal or conversation scraping. */
 export function selectedKnowledgeSources(workspaceId: string): { title: string; sources: TopicKnowledgeSource[] } | null {

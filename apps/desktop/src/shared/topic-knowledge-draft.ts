@@ -12,7 +12,7 @@ export type KnowledgeEditTarget = {
   title?: string
   sources?: TopicKnowledgeSource[]
   capture?: KnowledgeCapture
-  creation?: { title: string; categoryId?: string; stage: 'planned' | 'checking' | 'created' }
+  creation?: { title: string; spaceId?: string; categoryId?: string; stage: 'planned' | 'checking' | 'created' }
 }
 export type KnowledgeFields = Pick<TopicKnowledge, 'title' | 'content' | 'form' | 'certainty'> & { scope: string }
 export type BoundKnowledgeWrite = TopicKnowledgeWrite & { expectedResource: TopicKnowledgeResource }

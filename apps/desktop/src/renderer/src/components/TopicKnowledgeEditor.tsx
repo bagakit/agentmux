@@ -1,6 +1,7 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
+import { useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { parseTopicResult, type KnowledgeTopic, type TopicKnowledge, type TopicKnowledgeSource, type TopicKnowledgeResource, type TopicKnowledgeWrite } from '@agentmux/core/control'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -124,7 +125,10 @@ function KnowledgeEditor({ initial, onCreated, presented = true, onClose, onSave
 
   async function bindCreatedTopic(topic: KnowledgeTopic) {
     const resource = resourceOfTopic(topic, originalWorkspace())
-    if (!resource || topic.contentKind !== 'topic') throw new Error('The original Topic location is unconfirmed. Check the destination again.')
+    const spaceId = target.creation?.spaceId
+    if (!resource || topic.topicId !== target.topicId || topic.contentKind !== 'topic' ||
+        spaceId !== undefined && (topic.ownerSpaceId !== spaceId || !topic.projectSpaceIds?.includes(spaceId)))
+      throw new Error('The original Topic location is unconfirmed. Check the destination again.')
     session.edit({ ...current(), target: { ...target, expectedResource: resource, topicLabel: topic.title,
       creation: { ...target.creation!, stage: 'created' } } })
     await session.checkpoint()
@@ -159,11 +163,15 @@ function KnowledgeEditor({ initial, onCreated, presented = true, onClose, onSave
     try {
       let resource = target.expectedResource
       if (target.creation?.stage === 'planned') {
-        const { title, categoryId } = target.creation
+        // Already saved drafts may still carry their original Host category key.
+        const { title, categoryId, spaceId } = target.creation
+        if (spaceId !== undefined && categoryId !== undefined)
+          throw new Error('The original draft identifies two projects. Check its destination before saving.')
         session.edit({ ...current(), target: { ...target, creation: { ...target.creation, stage: 'checking' } } })
         await session.checkpoint()
         originalWorkspace()
-        const request = { topicId: target.topicId, title, ...(categoryId ? { categoryId } : {}) }
+        const request = { topicId: target.topicId, title,
+          ...(spaceId !== undefined ? { spaceId } : categoryId !== undefined ? { categoryId } : {}) }
         const result = parseTopicResult('topic.create', await api.topics.call('topic.create', request), request)
         resource = await bindCreatedTopic(result.topic)
       }
@@ -301,13 +309,13 @@ export function TopicKnowledgeCapture({ target, ...props }: CollectionProps & { 
 function CollectionDialog({ target, capture, workspace, onClose, onSaved }: CollectionProps & {
   target: Collection; capture: KnowledgeCapture | undefined; workspace: WorkspaceRecord | undefined
 }) {
-  const categories = useAppStore(state => state.topicCategories)
+  const { overviewById, projectLabel } = useDesktopProjectCatalog()
   const [topics, setTopics] = useState<KnowledgeTopic[]>([]), [topicId, setTopicId] = useState(''), [error, setError] = useState<string | null>(null)
   const [edit, setEdit] = useState<KnowledgeEditTarget | null>(null), [loading, setLoading] = useState(false)
-  const [newTitle, setNewTitle] = useState(target.title.slice(0, 120)), [categoryId, setCategoryId] = useState('')
+  const [newTitle, setNewTitle] = useState(target.title.slice(0, 120)), [spaceId, setSpaceId] = useState('')
   const [session] = useState(() => capture ? knowledgeDraftSession(knowledgeCaptureKey(capture), api.ui) : null)
   function destinationLabel(topic: KnowledgeTopic): string {
-    const categoryNames = categories.filter(category => topic.categorySpaceIds.includes(category.spaceId)).map(category => category.title)
+    const categoryNames = (topic.projectSpaceIds ?? topic.categorySpaceIds).flatMap(id => overviewById.get(id) ?? []).map(projectLabel)
     const context = topics.filter(candidate => candidate.title === topic.title).length > 1 ? [topic.hostId, topic.directoryPath] : []
     return [topic.title, ...categoryNames, ...context].join(' · ')
   }
@@ -335,7 +343,7 @@ function CollectionDialog({ target, capture, workspace, onClose, onSaved }: Coll
       if (topic) setEdit({ ...captured, topicId, expectedResource: resourceOfTopic(topic, workspace), topicLabel: destinationLabel(topic) })
     } else if (newTitle.trim()) {
       setEdit({ ...captured, topicId: mintObjectId(), topicLabel: newTitle.trim(), expectedResource: null,
-        creation: { title: newTitle.trim(), ...(categoryId ? { categoryId } : {}), stage: 'planned' } })
+        creation: { title: newTitle.trim(), ...(spaceId ? { spaceId } : {}), stage: 'planned' } })
     }
   }
   return <><Dialog.Root open={!edit} onOpenChange={open => { if (!open && !edit) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}>
@@ -343,7 +351,7 @@ function CollectionDialog({ target, capture, workspace, onClose, onSaved }: Coll
       <Dialog.Title className="confirmation-dialog__title">Collect sources</Dialog.Title><Dialog.Description className="confirmation-dialog__description">Create a knowledge note with references to {target?.title || 'the selected content'}. The original content stays in place.</Dialog.Description>
       <label>Destination topic<select value={topicId} onChange={event => setTopicId(event.target.value)}><option value="">Choose a knowledge topic…</option><option value="__new_topic__">Create a knowledge topic…</option>{topics.map(topic => <option key={topic.topicId} value={topic.topicId}>{destinationLabel(topic)}</option>)}</select></label>
       {topicId === '__new_topic__' ? <><label>Topic title<TextInput value={newTitle} maxLength={120} onChange={event => setNewTitle(event.target.value)} /></label>
-        <label>Project<select value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Uncategorized</option>{categories.filter(category => category.hostId === 'local' && !category.readError).map(category => <option key={category.categoryId} value={category.categoryId}>{category.title}</option>)}</select></label></> : null}
+        <label>Project<select value={spaceId} onChange={event => setSpaceId(event.target.value)}><option value="">Uncategorized</option>{Array.from(overviewById.values()).filter(project => project.hostId === 'local' && !project.readError).map(project => <option key={project.spaceId} value={project.spaceId}>{projectLabel(project)}</option>)}</select></label></> : null}
       {error ? <p role="status" className="surface-inline-error">{error}</p> : null}{loading ? <p role="status">Reading Topics…</p> : null}
       <footer><Button type="button" onClick={onClose}>Cancel</Button><Button type="button" variant="primary" disabled={!topicId || (topicId === '__new_topic__' && !newTitle.trim())} onClick={continueCapture}>Continue</Button></footer>
     </Dialog.Content></DocumentOverlayPortal></Dialog.Root>

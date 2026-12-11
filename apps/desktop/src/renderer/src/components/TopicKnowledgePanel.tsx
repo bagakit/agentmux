@@ -1,4 +1,5 @@
 import { TextInput } from '@agentmux/client-ui/input'
+import { useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { sameTopicKnowledgeResource, type KnowledgeTopic, type TopicKnowledge, type TopicKnowledgeDocument, type TopicKnowledgeItem, type TopicKnowledgeResource, type TopicKnowledgeSource, type TopicUnavailable } from '@agentmux/core/control'
 import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -78,7 +79,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
   active?: boolean | undefined; restoring?: boolean; workspace: WorkspaceRecord; topic?: ScratchTopicSnapshot | undefined
   topics?: readonly ScratchTopicSnapshot[] | undefined; categorySpaceId?: string | undefined
 }) {
-  const categories = useAppStore(state => state.topicCategories)
+  const { overviewById, projectLabel } = useDesktopProjectCatalog()
   const observationKey = useAppStore(state => active ? topicKnowledgeObservationKey(state.spaceZoneBindings, topic?.id) : null)
   const [entries, setEntries] = useState<ReadEntry[]>([])
   const [metadata, setMetadata] = useState<{ scope: string; fact: KnowledgeTopic | null; issues: TopicUnavailable[]; error?: string } | null>(null)
@@ -158,7 +159,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
     }).catch(cause => { if (live) setError(presentError(cause)) }).finally(() => { if (live) setLoading(false) })
     return () => { live = false }
   }, [active, topic?.id, categorySpaceId, activeResource?.zonePath, activeResource?.zoneId, workspace.id, workspace.hostId, workspace.path, submission, attempt, observationKey])
-  const current = categories.filter(category => fact?.categorySpaceIds.includes(category.spaceId))
+  const current = (fact?.projectSpaceIds ?? fact?.categorySpaceIds ?? []).flatMap(id => overviewById.get(id) ?? [])
   const sourceTopic = selected ? topics.find(candidate => candidate.id === selected.topicId && selected.originalResource &&
     sameOrigin(topicSnapshotResource(workspace, candidate), selected.originalResource))
     ?? (topic?.id === selected.topicId && selected.originalResource && sameOrigin(activeResource, selected.originalResource) ? topic : undefined) : topic
@@ -172,7 +173,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
   }
   useEffect(() => { if (savedEntry) showSaved(savedEntry.entry, savedEntry.resource) }, [savedEntry])
   const openEditor = onEdit ?? setEdit
-  const categoryTitle = categorySpaceId ? categories.find(category => category.spaceId === categorySpaceId)?.title : undefined
+  const categoryTitle = categorySpaceId ? overviewById.get(categorySpaceId)?.title : undefined
   const title = topic?.title ?? categoryTitle ?? 'All Topics'
   const searchLabel = topic ? 'Search this Topic' : categorySpaceId ? 'Search project knowledge' : 'Search all Topics'
   const readableCount = entries.filter(entry => !('readError' in entry)).length + documents.length
@@ -199,7 +200,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
     setSelected(null); setSelectedDocument(null)
   }
   const scopeLabel = topic
-    ? [title, current.map(category => category.title).join(' · ') || 'Project not confirmed'].join(' · ')
+    ? [title, current.map(projectLabel).join(' · ') || 'Project not confirmed'].join(' · ')
     : categorySpaceId
       ? `${title} · Project knowledge`
       : 'Search across all Topics'

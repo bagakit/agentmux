@@ -1,12 +1,12 @@
 import * as Dialog from '@agentmux/client-ui/components/Modal'
-import type { KnowledgeTopic, TopicCategory } from '@agentmux/core/control'
+import { useDesktopProjectCatalog } from '../lib/project-topic-navigation'
+import type { KnowledgeTopic } from '@agentmux/core/control'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../lib/api'
 import { moveKnowledgeTopic, refreshTopicSpatial } from '../lib/topic-knowledge-actions'
-import { useAppStore } from '../store'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
@@ -23,7 +23,7 @@ export function TopicMoveDialog({ target, onClose, onMoved }: TopicMoveDialogPro
 }
 
 function TopicMoveContent({ target, onClose, onMoved }: TopicMoveDialogProps & { target: TopicMoveTarget }) {
-  const categories = useAppStore(state => state.topicCategories)
+  const { overviewById, projectLabel } = useDesktopProjectCatalog()
   const [topic, setTopic] = useState<KnowledgeTopic | null>(null)
   const [destination, setDestination] = useState(''), [creating, setCreating] = useState(false)
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [confirmed, setConfirmed] = useState(false)
@@ -42,7 +42,7 @@ function TopicMoveContent({ target, onClose, onMoved }: TopicMoveDialogProps & {
       const inspection = await api.topics.call('topic.inspect', { topicId: target.topicId })
       if (attempt !== request.current) return
       const fact = inspection.topic
-      if (!fact || fact.topicId !== target.topicId || fact.readError || inspection.unavailable.length) {
+      if (!fact || fact.topicId !== target.topicId || !fact.ownerSpaceId || !fact.projectSpaceIds?.includes(fact.ownerSpaceId) || fact.readError || inspection.unavailable.length) {
         setError(fact?.readError || inspection.unavailable.map(issue => issue.message).join(' ') || 'This Topic could not be confirmed. Refresh to read it again.')
         return
       }
@@ -56,14 +56,11 @@ function TopicMoveContent({ target, onClose, onMoved }: TopicMoveDialogProps & {
     return () => { request.current += 1 }
   }, [target.topicId])
 
-  const current = categories.filter(category => topic?.categorySpaceIds.includes(category.spaceId))
-  const destinations = categories.filter(category => category.hostId === 'local' && !topic?.categorySpaceIds.includes(category.spaceId))
-  const chosen = destinations.find(category => category.categoryId === destination)
-  const canMove = confirmed && topic?.hostId === 'local' && chosen && !chosen.readError && !loading && !busy
-  function categoryLabel(category: TopicCategory): string {
-    return categories.filter(item => item.title === category.title).length > 1
-      ? `${category.title} — ${category.hostId} · ${category.directoryPath}` : category.title
-  }
+  const current = topic?.ownerSpaceId ? overviewById.get(topic.ownerSpaceId) : undefined
+  const destinations = Array.from(overviewById.values()).filter(project =>
+    project.hostId === 'local' && topic?.ownerSpaceId !== project.spaceId)
+  const chosen = destinations.find(project => project.spaceId === destination)
+  const canMove = confirmed && current && topic?.hostId === 'local' && chosen && !chosen.readError && !loading && !busy
   async function move() {
     if (!canMove || !topic || moving.current) return
     const attempt = request.current
@@ -92,11 +89,11 @@ function TopicMoveContent({ target, onClose, onMoved }: TopicMoveDialogProps & {
           <Dialog.Title className="confirmation-dialog__title">Move to project</Dialog.Title>
           <Dialog.Description className="confirmation-dialog__description">Keep discussions and knowledge together.</Dialog.Description>
           <p className="topic-move-dialog__topic"><strong>{topic?.title ?? target.title}</strong></p>
-          <p className="topic-knowledge-hint">Current project: {current.map(categoryLabel).join(' · ') || (loading ? 'Reading…' : 'Not confirmed')}</p>
+          <p className="topic-knowledge-hint">Current project: {current ? projectLabel(current) : (loading ? 'Reading…' : 'Not confirmed')}</p>
           <form onSubmit={event => { event.preventDefault(); void move() }}>
             <label>Destination project<select aria-label="Destination project" value={destination} disabled={loading || busy} onChange={event => setDestination(event.target.value)}>
               <option value="">Choose a project…</option>
-              {destinations.map(category => <option key={category.categoryId} value={category.categoryId} disabled={Boolean(category.readError)}>{categoryLabel(category)}{category.readError ? ' (unavailable)' : ''}</option>)}
+              {destinations.map(category => <option key={category.spaceId} value={category.spaceId} disabled={Boolean(category.readError)}>{projectLabel(category)}{category.readError ? ' (unavailable)' : ''}</option>)}
               {destination && !chosen ? <option value={destination} disabled>Selected project unavailable</option> : null}
             </select></label>
             {loading ? <p role="status" className="topic-knowledge-hint">Reading Topic and projects…</p> : null}
