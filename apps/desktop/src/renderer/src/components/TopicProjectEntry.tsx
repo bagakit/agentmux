@@ -101,7 +101,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
   const actions = { target, ...(local && category.categoryId !== undefined ? { onChangeIcon, onRename: () => onRename(category) } : {}),
     onCopyLink: () => void copyTextToClipboard(formatSpaceAddress({ spaceId: category.spaceId }), useAppStore.getState().reportError) }
   const overviewLabel = `${category.title} overview · ${count === null ? 'Topic count unavailable' : `${count} ${count === 1 ? 'Topic' : 'Topics'}`}`
-  return <div className="project-rail-entry" data-space-entry>
+  const content = (
     <div className="topic-project-entry__content">
       {folder ? folder.render(
         <button type="button" className="project-topic-overview" data-project-entry-space={category.spaceId}
@@ -148,6 +148,11 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
       })}
       {category.readError ? <div className="surface-inline-error" role="status">{category.readError}</div> : null}
     </div>
+  )
+  // ProjectRailRow already owns the folder entry and its disclosure.
+  if (folder && category.categoryId === undefined) return content
+  return <div className="project-rail-entry" data-space-entry>
+    {content}
     {category.categoryId !== undefined ? <TopicCategoryActionsMenu {...actions} /> : null}
   </div>
 }
