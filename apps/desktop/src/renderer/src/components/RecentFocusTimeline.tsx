@@ -428,8 +428,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   }, [track.key, runId, agent?.processState, semantic?.state, semantic?.stateEnteredAt, agent?.stale, activitySemantic, ownWorkItems, retainedWork?.items, visitVersion, messageGroupVersion, time.zone, onEventChanged])
   if (!present) return null
   const currentFact = `Run alive · ${currentStateLabel}${working && !work && !workIntervals.some(item => item.segment.end === 'current') ? ' · Work start unknown' : ''} · Run start unknown`
-  const path = [identity?.branch, identity?.topicId].filter(Boolean).join(' / ')
-  const currentPath = lanePath
+  const path = context ? lanePath ?? context.workspace?.branch : [identity?.branch, identity?.topicId].filter(Boolean).join(' / ')
   const project = context ? laneProject ?? context.workspaceName : identity?.project?.name
   const disclosure = {
     label: `Inspect ${name} Context`, scope: JSON.stringify([track.key, context?.runId, context?.hostId, context?.workspacePath, context?.topicId]),
@@ -443,7 +442,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     },
     ...(context?.kind === 'terminal' || identity?.kind === 'terminal' ? { mark: <ThemeObjectTerminalIcon size={12} /> } : !context && !identity?.providerId ? { mark: <ThemeObjectHistoryIcon size={12} /> } : {}),
     content: <><header><strong>{context ? name : identity?.name ?? sessionId}</strong><span>{context ? currentStateLabel : 'Retained history'}</span></header>
-      <p className="recent-focus__context-location">{project ?? 'Project not recorded'}{(context ? currentPath : path) ? <small>{context ? currentPath : path}</small> : null}</p>
+      <p className="recent-focus__context-location">{project ?? 'Project not recorded'}{path ? <small>{path}</small> : null}</p>
       {context?.detail ? <p className="recent-focus__context-task">{context.detail}</p> : null}
       {context && laneSummary && laneSummary !== context.detail ? <p className="recent-focus__context-topic"><span>Topic summary</span>{laneSummary}</p> : null}
       <footer>{context?.lastActivityAt ? <span>Last activity <time>{dateClock(context.lastActivityAt)}</time></span> : !context ? <span>Observed identity · Current state not recorded</span> : <span>Current Context</span>}<span>{context ? 'Click to open' : segments.length ? 'Click to inspect' : 'Read-only history'}</span></footer>

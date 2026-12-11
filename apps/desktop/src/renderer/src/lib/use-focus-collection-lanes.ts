@@ -80,7 +80,7 @@ export function useFocusCollectionLanes(lanes: readonly FocusProjectLane[], cata
   const currentIndex = index ?? lastIndex.current
   const held = useRef({ index: currentIndex, lanes })
   const [, update] = useReducer(value => value + 1, 0)
-  const desired: FocusScanLane[] = currentIndex ? projectFocusCollectionLanes(lanes, currentIndex) : [...lanes]
+  const desired = useMemo<FocusScanLane[]>(() => currentIndex ? projectFocusCollectionLanes(lanes, currentIndex) : [...lanes], [lanes, currentIndex])
   const prior = held.current
   const originalByContext = focusLanesByContext(prior.lanes)
   const sourcesChanged = prior.index !== currentIndex || lanes.some(lane => lane.contextRefs.some(ref => {

@@ -1,6 +1,9 @@
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from './agent-focus'
 import type { FocusContext } from './focus-context'
-import { focusLanesByContext, type FocusProjectLane } from './focus-project-lanes'
+import type { AppConfig } from '../../../shared/contracts'
+import { workspaceProjectId } from '@agentmux/host/workspace-projects'
+import type { FocusScanLane } from './focus-collection-lanes'
+import { focusLanesByContext, focusProjectRoots, type FocusProjectLane } from './focus-project-lanes'
 import { focusContextIdentityKey } from './focus-context-identity'
 import type { FocusTimeSegment } from './focus-time-window'
 import { shallow } from 'zustand/shallow'
@@ -32,9 +35,28 @@ export function focusTimelineTrackKey(sessionId: string, identity: FocusTimeline
   return JSON.stringify([projectKey(identity, hostId), identity?.hostId ?? hostId ?? null, sessionId])
 }
 const trackKey = focusTimelineTrackKey
+
+/** Project the board's confirmed groups onto the original Topic rows. The
+ * execution Workspace and each retained visit keep their own identities. */
+export function focusTimelineLanes(lanes: readonly FocusScanLane[], config: Pick<AppConfig, 'workspaces'> | null): FocusProjectLane[] {
+  const roots = focusProjectRoots(config)
+  return lanes.flatMap(lane => {
+    if (!lane.collection) return [lane]
+    const { categories, confirmed, topics } = lane.collection
+    const category = confirmed && categories.length === 1 ? categories[0] : undefined
+    const root = category && roots.get(JSON.stringify([category.hostId, category.directoryPath]))
+    const registered = root && !root.closeout && workspaceProjectId(root) === category?.spaceId ? root.id : null
+    return topics.map(({ projectSpaceId: _previousSpace, ...topic }) => ({
+      ...topic, projectId: registered ?? category?.spaceId ?? '', projectWorkspaceId: registered,
+      ...(category ? { projectSpaceId: category.spaceId } : {}),
+      labels: [lane.name, topic.labels.at(-1) ?? topic.name]
+    }))
+  })
+}
+
 function currentIdentity(context: FocusContext, lanes: readonly FocusProjectLane[] | undefined): FocusTimelineIdentity {
   const first = lanes?.[0]
-  const project = first?.projectWorkspaceId && lanes!.every(lane => !lane.locationUnconfirmed && lane.hostId === first.hostId && lane.projectId === first.projectId)
+  const project = (first?.projectWorkspaceId || first?.projectSpaceId) && lanes!.every(lane => !lane.locationUnconfirmed && lane.hostId === first.hostId && lane.projectId === first.projectId)
     ? { id: first.projectId, name: first.labels[0]!, hostId: first.hostId } : undefined
   return {
     name: context.name, kind: context.kind, providerId: context.providerId, hostId: context.hostId, workspacePath: context.workspacePath,
