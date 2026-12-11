@@ -1228,6 +1228,13 @@ it('an explicit member source runs the real Terminal reader through original Cor
     expect(useAppStore.getState().sessions).toBe(before.sessions)
     await act(async()=>root.render(null))
     await vi.waitFor(()=>expect(nativeRelease).toHaveBeenCalledTimes(1))
+    const reading = { kind: 'terminal-read' as const, position: {
+      seedId: '00000000-0000-4000-8000-000000000001', throughByte: 3, resizeRevision: 0
+    } }
+    const retry = await source.sessions.refreshAttachment(current.control, null, 0, reading)
+    expect(nativeReader).toHaveBeenLastCalledWith(original.run, 0, reading)
+    await source.sessions.detach(retry.attachmentId)
+    await vi.waitFor(() => expect(nativeRelease).toHaveBeenCalledTimes(2))
     expect(localDetach).not.toHaveBeenCalled();expect(listeners.size).toBe(0)
   }finally{for(const close of cleanup.reverse())await close()}
 })
