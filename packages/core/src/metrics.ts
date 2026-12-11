@@ -360,7 +360,7 @@ export function parseMetricsRendererResult(value: unknown): MetricsRendererResul
 const toolNameParser: Parser = v => { if (typeof v !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/u.test(v)) invalid() }
 const toolGroupParser = record({ name: toolNameParser, instances: positiveCount, processCount: positiveCount,
   rssKib: number, cpuPercent: number, oldestAgeSeconds: nullable(number), repeatParentPid: nullable(positiveCount),
-  growth: nullable(record({ rssKib: positive, samples: v => { count(v); if ((v as number) < 3) invalid() } })) })
+  growth: nullable(record({ rssKib: positive, samples: positiveCount })) })
 const runShape = record({ runId: identity, hostId: identity, rootPid: count,
   processCount: nullable(count), cpuPercent: nullable(number), rssKib: nullable(number), rootRssKib: nullable(number),
   descendantsRssKib: nullable(number), descendantProcessCount: nullable(count),
