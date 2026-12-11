@@ -10,6 +10,7 @@ import { api } from '../lib/api'
 import { useWorkbenchBrowserPresentation, type WorkbenchPresentation } from '../lib/workbench-presentation'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { BrowserPresentationStage, useBrowserPresentationCapture, type BrowserStagePresentation } from './BrowserPresentationStage'
+import { BrowserAppLink } from './BrowserAppLink'
 import { CapsuleInteractionChrome, type CapsuleAttention } from './CapsuleInteractionChrome'
 
 const PageIcon = semanticIconComponent('object.browser')
@@ -134,6 +135,8 @@ function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: Capsu
     </header>
     {!collapsed ? <>
       {notice ? <div className="conversation-capsule__notice" role="status"><span>{notice}</span><Button type="button" onClick={() => setRetry(value => value + 1)}>Retry original page</Button></div> : null}
+      {active && browser?.capsuleId === capsuleId && !browser.certificateRequest ?
+        <BrowserAppLink browserId={browserId} prompt={browser.appLinkPrompt} notice={browser.appLinkNotice} /> : null}
       {active && browser ? <CapsuleNativePage browser={browser} presentation={presentation} release={release} noticeHost={previewNoticeHost} />
         : <div className="conversation-capsule__placeholder" role={loading ? 'status' : undefined} data-loading={loading ? '' : undefined}>{loading ? 'Connecting saved page…' : !visible ? 'Page preview paused while outside the reading window' : 'The original page reference is kept below.'}</div>}
     </> : null}

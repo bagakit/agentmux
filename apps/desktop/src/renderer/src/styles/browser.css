@@ -313,6 +313,10 @@
 @container browser-pane (max-width: 640px) {
   .browser-app-link-prompt__actions { width: 100%; }
 }
+.conversation-capsule > .browser-app-link { max-height: var(--capsule-page-height); }
+@container capsule-card (max-width: 640px) {
+  .browser-app-link-prompt__actions { width: 100%; }
+}
 
 /* 正常轨迹占页面一侧；极窄 Pane 的显式详情沿 SSOT 下方阅读区例外。
    两种布局都由真实 stage 矩形让出空间，原生页面不被详情覆盖。 */
