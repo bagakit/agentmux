@@ -391,23 +391,23 @@ function row(ref: ConversationRef, original: ConversationSourceRecord['original'
   return { id: conversationRecordId(reference), reference, revision: version ?? conversationRevision(original.item), order, original }
 }
 /** The original Provider and captured streams can advance at very different
- * rates. Query only this page's unresolved sends, sharing one frozen native
- * continuation. Never insert a preview into page order or the record directory. */
+ * rates. A single visible witness can still have a duplicate beyond the frozen
+ * continuation. Batch this page's sends without publishing another page. */
 async function originalMessageWitnesses(ref: ConversationRef, port: ConversationReaderPort, cursor: string,
   source: Extract<ConversationSourceRef, { kind: 'native' }>, submissions: readonly ConversationReadRecord[],
-  known: ReturnType<typeof conversationInputAdoptionEdges>): Promise<ConversationInputRecord[]> {
+  known: ReturnType<typeof conversationInputAdoptionEdges>): Promise<{ records: ConversationInputRecord[]; unavailable?: ReadonlySet<string> }> {
   const wanted = new Map<string, string>()
   for (const record of submissions) {
     if (!isCompleteConversationRecord(record) || record.original.kind !== 'captured') continue
     const item = record.original.item
     if (item.kind !== 'user_message' || item.source !== 'user' || item.inputSubmission?.status !== 'terminal-confirmed' || !item.inputRef) continue
     const identity = conversationInputKey(record)
-    if (identity && !known.byKey.has(identity)) wanted.set(identity, promptMessageId(item.inputRef))
+    if (identity && !known.ambiguous.has(identity)) wanted.set(identity, promptMessageId(item.inputRef))
   }
-  if (!wanted.size || !port.nativeMessages) return []
+  if (!wanted.size || !port.nativeMessages) return { records: [] }
   try {
     const candidates = await port.nativeMessages(cursor, [...new Set(wanted.values())])
-    return candidates.flatMap(item => {
+    const records = candidates.flatMap(item => {
       const input = item.conversation?.nativeInput
       if (!input?.textMessage || !item.conversation?.adoptedInput) return []
       const reference = { ...ref, source: { ...source, recordId: item.id } }
@@ -416,11 +416,12 @@ async function originalMessageWitnesses(ref: ConversationRef, port: Conversation
       const identity = conversationInputKey(record)
       return identity && wanted.get(identity) === input.messageId ? [record] : []
     })
+    return { records }
   } catch {
-    // Optional evidence cannot take away an already readable page. Its native
-    // continuation remains available and the receipt remains unconfirmed.
+    // Preserve the page. Even a visible singleton cannot rule out a
+    // conflicting original while this exact bounded read is unavailable.
     port.signal?.throwIfAborted()
-    return []
+    return { records: [], unavailable: new Set(wanted.keys()) }
   }
 }
 
@@ -1953,13 +1954,23 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const knownInputs = conversationInputAdoptionEdges(completeRows, inputWitnesses.context(completeRows))
       const continuation = history.at(-1)?.after.native
       const nativeSource = frontier.scope.sources.find(source => source.kind === 'native')
-      const messageWitnesses = (mode === 'inspect' || late) && port.nativeMessages && continuation && nativeSource
-        ? await originalMessageWitnesses(ref, port, continuation, nativeSource, late ? completeRows : accepted, knownInputs) : []
+      const previous = view.accepted?.frame
+      const unavailable = continuation ? previous?.inputAdoption.unconfirmedKeys : undefined
+      const messageProbe = (mode === 'inspect' || late) && port.nativeMessages && continuation && nativeSource
+        ? await originalMessageWitnesses(ref, port, continuation, nativeSource, late || unavailable?.size ? completeRows : accepted, knownInputs)
+        : { records: [], unavailable }
+      const messageWitnesses = messageProbe.records
       inputWitnesses.accept(messageWitnesses)
+      // Read gaps belong to this frame only. A subsequent successful probe
+      // or reaching the beginning can qualify a singleton again.
+      const adoptionEvidence = (records: ConversationSourceRecord[]) => {
+        const evidence = inputWitnesses.context(records)
+        return messageProbe.unavailable?.size
+          ? { ...evidence, unconfirmedKeys: new Set([...(evidence.unconfirmedKeys ?? []), ...messageProbe.unavailable]) } : evidence
+      }
       // Bound the temporary accepted window before duplicating bodies into a projection.
       // Whole existing event groups leave the window; their original owners and exact
       // versioned anchors remain available. Incoming originals never disappear here.
-      const previous = view.accepted?.frame
       const evicted = { older: { ...previous?.navigation.evicted.older }, newer: { ...previous?.navigation.evicted.newer } }
       const displacedSide = mode === 'changes' || state.direction === 'newer' ? 'older' : 'newer'
       const protectedIds = new Set(accepted.flatMap(record => [record.id,
@@ -1999,7 +2010,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       rows = rows.filter(record => !removed.has(record.id))
       if (retainedCount > CONVERSATION_MAX_WINDOW_RECORDS || retainedBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This exact event contribution exceeds the temporary window assembly bound. Its original source and continuation are retained.', 'AGENT_SESSION_HISTORY_BUDGET')
       const visibleOriginals = removed.size ? rows.filter(isCompleteConversationRecord) : completeRows
-      let inputAdoption = inputWitnesses.context(visibleOriginals)
+      let inputAdoption = adoptionEvidence(visibleOriginals)
       const removedBeforeProjection = removed.size
       const retainedUnits = new Map(previous?.units.map(unit => [unit.event.id, unit]))
       const latestUnits = reusedLatest ? view.latest?.frame.units : undefined
@@ -2020,7 +2031,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         unitBytes -= measuredBodyBytes(unit); evict(unit)
       }
       if (unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This exact event exceeds its wire assembly bound. Its original source and continuation are retained.', 'AGENT_SESSION_HISTORY_BUDGET')
-      if (removed.size > removedBeforeProjection) { rows = rows.filter(record => !removed.has(record.id)); inputAdoption = inputWitnesses.context(rows.filter(isCompleteConversationRecord)); projected = projection(ref, frontier.scope, rows, loaded.batch.coverage, inputAdoption, false, retainedUnits, noticeOrigins, !!extended) }
+      if (removed.size > removedBeforeProjection) { rows = rows.filter(record => !removed.has(record.id)); inputAdoption = adoptionEvidence(rows.filter(isCompleteConversationRecord)); projected = projection(ref, frontier.scope, rows, loaded.batch.coverage, inputAdoption, false, retainedUnits, noticeOrigins, !!extended) }
       const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }
       const navigation = historyNavigation(rows, history, frontier, loaded.batch.coverage, evicted, mode === 'inspect' ? state : undefined)
       if (navigation.older === null) outside.older = null

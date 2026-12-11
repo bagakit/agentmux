@@ -76,7 +76,8 @@ export async function readMessageCandidates<Item>(
     for await (const row of reader.messageCandidates(context.messageIds)) {
       const item = await project(row)
       if (item) {
-        if (items.length >= context.limit || !reader.acceptHistoryItem(item)) return []
+        if (items.length >= context.limit || !reader.acceptHistoryItem(item))
+          throw new Error('Original message evidence exceeds this read budget.')
         items.push(item)
       }
     }
