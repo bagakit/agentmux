@@ -26,10 +26,25 @@ const limits = {
   summary: 'Adds a short preview for plain text messages. No originals or attachments.',
   full: 'Includes saved originals, mentions and resource references when available.'
 }
-export function contextRetentionNotice(retention: HumanSource['retention'] | undefined, read: ContextReadScope['read']) {
-  return retention === 'metadata'
+type RetentionCheckState = 'manual' | 'checking' | 'unavailable' | 'confirmed' | 'changed'
+
+function retentionLabel(retention: HumanSource['retention']) {
+  return retention === 'metadata' ? 'metadata only' : 'full messages'
+}
+
+export function contextRetentionNotice(selected: HumanSource['retention'] | undefined, read: ContextReadScope['read'],
+  current: HumanSource['retention'] | undefined = selected,
+  state: RetentionCheckState = selected === undefined ? 'manual' : current === undefined ? 'checking' : current === selected ? 'confirmed' : 'changed') {
+  if (state === 'checking') return 'Checking the current source retention. Grant access stays unavailable until the Host confirms it.'
+  if (state === 'unavailable') return 'Current source retention could not be confirmed. Retry the source check before granting access.'
+  if (state === 'changed' && selected && current) {
+    return `Current source retention is ${retentionLabel(current)}. The pending grant still uses the previously selected ${retentionLabel(selected)} value. Confirm the current value before granting access.`
+  }
+  if (state === 'manual' || !current)
+    return `Source retention is separate from this grant. The Host may keep full messages locally, while this Mote can read ${levels[read].toLowerCase()} within the grant.`
+  return current === 'metadata'
     ? `Source retention is metadata only for new records. This Mote grant is ${levels[read].toLowerCase()}, but full message bodies are unavailable for new records.`
-    : `Source retention is separate from this grant. The Host may keep full messages locally, while this Mote can read ${levels[read].toLowerCase()} within the grant.`
+    : `Current source retention allows full messages for new records. This Mote can read ${levels[read].toLowerCase()} within the grant.`
 }
 
 // In-memory drafts belong to one Settings session, the exact Home and the selected input method.
@@ -74,9 +89,13 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const connector = connectors?.find(item => item.adapterId === adapterId)
   const archiveOnly = connector?.capabilities.includes('on-demand')
   const history = archiveOnly || form.history
-  const receivingHint = history ? 'Allow reading during the selected dates only.' :
+  const receivingHint = history ? archiveOnly
+    ? 'This source is on-demand. Read only saved messages in the selected dates. It does not listen for new messages.'
+    : 'This grant is limited to the selected dates. Read archived messages only. It does not listen for new messages.' :
     connector?.capabilities.includes('automation') ? 'Allow reading, subscription sync and enabled hooks.' :
       'Allow reading within this grant.'
+  const pausedHint = history ? 'Save this archive grant paused. It remains available for review and does not listen for new messages.' :
+    'Save the grant paused. Turn it on later in Subscriptions.'
   useLayoutEffect(() => {
     drafts.delete(key)
     drafts.set(key, form)
@@ -88,7 +107,9 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   // A draft survives leaving this Home. An observation must not survive leaving it.
   useLayoutEffect(() => { if (!checking && (check.page || check.error)) check.reload() }, [checking])
   const current = check.page?.sources[0]
-  const confirmed = !saved || checking && current?.retention === saved.retention
+  const retentionState: RetentionCheckState = !saved ? 'manual' : check.error || check.page && !current ? 'unavailable'
+    : !current ? 'checking' : current.retention === saved.retention ? 'confirmed' : 'changed'
+  const confirmed = retentionState === 'manual' || retentionState === 'confirmed'
   const channelId = savedMode ? saved?.source.channelId ?? '' : conversationId(chat)
   const source = savedMode ? saved?.source :
     account && validChannelId(account.adapterId, channelId) ? { ...account, channelId } : undefined
@@ -148,10 +169,12 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
           {history && <ContextRange value={draft} onChange={draft => edit({ draft })} />}
           <div className="context-line">
             <div><h3>Start receiving now</h3>
-              <p>{receiving ? receivingHint : 'Save the grant paused. Turn it on later in Subscriptions.'}</p></div>
+              <p>{receiving ? receivingHint : pausedHint}</p></div>
             <Switch aria-label="Start receiving now" checked={receiving} onChange={() => edit({ receiving: !receiving })} />
           </div>
-          <p className="context-policy-note" data-context-boundary="retention">{contextRetentionNotice(saved?.retention, read)}</p>
+          <p className="context-policy-note" data-context-boundary="retention">
+            {contextRetentionNotice(saved?.retention, read, current?.retention, retentionState)}
+          </p>
           <div className="context-line">
             <div>
               <p><strong>{home.name}</strong> · {limits[read]}</p>
