@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
+import { legacyProjectLinksResourceKey, projectLinksResourceKey } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import type { TopicCategory } from '@agentmux/core/control'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -213,6 +214,64 @@ describe('Topic Category uses original Core identities through local migration',
     expect(restored.graph.tabs).toEqual(before.graph.tabs)
     expect(restored.graph.regions).toEqual(before.graph.regions)
     expect(restored.graph.resources['tab:original-chat']).toEqual(before.graph.resources['tab:original-chat'])
+  })
+  it('retains a concurrent display added while resolving the requested project and retries against that revision', async () => {
+    const f = await fixture()
+    const { zoneId } = await f.owner.ensureTopic(f.topic)
+    const directoryPath = join(f.root, 'other')
+    const target = { ...f.category, categoryId: '11111111-1111-4111-8111-111111111111', directoryPath,
+      spaceId: directoryIdentity('local', directoryPath) }
+    f.categories.push(target)
+    await f.owner.ensureCategory(target)
+    const before = (await f.state.read())!
+    const concurrent = new TopicSpatialOwner({
+      state: f.state, workspace: () => f.workspace, topics: async () => [f.topic],
+      categories: async () => {
+        await f.state.bind({ kind: 'zone-space', zoneId, spaceId: target.spaceId }, false)
+        return f.categories
+      },
+      ensureDefaultCategory: async () => f.category
+    })
+    await expect(concurrent.moveTopic(f.topic.id, target.categoryId, before.revision))
+      .rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+    const newer = (await f.state.read())!
+    expect(newer.graph).toEqual({ ...before.graph, bindings: [...before.graph.bindings, { zoneId, spaceId: target.spaceId }] })
+    const moved = await f.owner.moveTopic(f.topic.id, target.categoryId, newer.revision)
+    expect(moved).toMatchObject({ zoneId, ownerSpaceId: target.spaceId, projectSpaceIds: [target.spaceId] })
+  })
+
+  it('keeps conflicting link records on a managed transfer and retries the original Home after reconciliation', async () => {
+    const f = await fixture()
+    const { zoneId } = await f.owner.ensureTopic(f.topic)
+    const directoryPath = join(f.root, 'destination')
+    const target = { ...f.category, categoryId: '11111111-1111-4111-8111-111111111111', directoryPath,
+      spaceId: directoryIdentity('local', directoryPath) }
+    await f.owner.ensureCategory(target)
+    const display = await f.state.bind({ kind: 'zone-space', zoneId, spaceId: target.spaceId }, false)
+    const source = { spaceId: f.category.spaceId, topicZoneId: zoneId, revision: 2, links: [] }
+    const destination = { ...source, spaceId: target.spaceId, revision: 1 }
+    const key = projectLinksResourceKey(zoneId)
+    const { state } = await f.state.commitOwnedResource({ key, expectedRevision: display.revision, value: source })
+    const { state: before } = await f.state.commitOwnedResource({
+      key: legacyProjectLinksResourceKey(destination), expectedRevision: state.revision, value: destination
+    })
+    const move = (revision: number) => f.owner.moveTopic(f.topic.id, { spaceId: target.spaceId }, revision)
+    await expect(move(before.revision)).rejects.toMatchObject({ code: 'PROJECT_TOPIC_TARGET_CHANGED' })
+    expect(await f.state.read()).toEqual(before)
+    const { state: resolved } = await f.state.commitOwnedResource({ key, expectedRevision: before.revision,
+      value: { ...source, legacyOrigin: { sourceSpaceId: target.spaceId, sourceRevision: destination.revision } } })
+    await expect(move(before.revision)).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+    expect(await f.state.read()).toEqual(resolved)
+    const moved = await move(resolved.revision)
+    expect(moved).toMatchObject({ zoneId, ownerSpaceId: target.spaceId, previousCategorySpaceIds: [f.category.spaceId, target.spaceId] })
+    const after = await restartRead(f.state.path)
+    const homeKey = 'zone:' + zoneId
+    expect(after.graph).toEqual({ ...resolved.graph,
+      bindings: resolved.graph.bindings.filter(b => b.zoneId !== zoneId || b.spaceId !== f.category.spaceId),
+      resources: { ...resolved.graph.resources, [homeKey]: { ...resolved.graph.resources[homeKey] as object, ownerSpaceId: target.spaceId } }
+    })
+    await f.owner.ensureTopic(f.topic, { spaceId: target.spaceId })
+    expect(await f.state.read()).toEqual(after)
   })
   it('does not discard a second local Category binding while its Core description is unavailable', async () => {
     const f = await fixture()
