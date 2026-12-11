@@ -433,6 +433,10 @@ ctxmux 只支持本机同一用户的非提权 daemon。每次发信号前重验
 
 空间保存沿[实际 Preload/Main](../../apps/desktop/test/startup-connection-ipc.test.ts)核对同 revision 的普通提交没有整图预读。第二个 writer 先推进原文件时，验证类型化冲突触发准确重读和合并。用[真实文件与复启用例](../../apps/desktop/test/desktop-spatial-state.test.ts)扩大 Tab 和 Workspace 数量，记录原行访问次数，保留挂载 Source、原工作面和既有名称边界。
 
+#### Run 工具进程
+
+用 `pnpm benchmark:run apps/desktop:run-tool-usage` 对照相同的工具负载和不同数量的空闲 Run。核对进程表读取次数、归属次数、单个后代变化和退出后仍保留的成员。把[同一启动器的不同子命令、微小涨页、PID 复用、采样中断与重新认领](../../apps/desktop/test/run-tools.test.ts)作为误报反例。真实子进程至少走到 Main 资源端口，受控观察帧再核对[公共读取与订阅](../../packages/core/test/run-tool-metrics.test.ts)和[面板明细](../../apps/desktop/test/performance-workbench.test.tsx)。面板折叠时保留提示，隐藏时不扫描工具组。进程退出后样本清空只能证明观察器释放了记录，实际回收另核工具执行端。
+
 #### Focus 与空间目录
 
 [Focus 消费成本用例](../../apps/desktop/test/focus-consumer-cost.test.tsx)分别扩大原访问次数与不同 Session 数量。无关 Store 发布不重遍历原访问历史，无关 Runtime Timeline 发布不重读相关 Session。原 Host 的相关变化只读取对应 Timeline 条目后到达展示，草稿继续保留。
