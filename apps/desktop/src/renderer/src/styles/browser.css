@@ -305,6 +305,7 @@
 .browser-app-link-prompt__actions { min-width: 0; justify-content: flex-end; margin-left: auto; }
 .browser-app-link-prompt__actions label { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; margin-right: auto; cursor: pointer; }
 .browser-app-link-prompt__actions input { flex: none; margin: 0; accent-color: var(--green); }
+.browser-app-link-prompt__choices { display: flex; flex: none; gap: var(--sp-3); }
 .browser-app-link-prompt > [role="status"] { flex-basis: 100%; color: var(--amber-text); }
 .browser-app-link-notice { display: flex; align-items: center; gap: var(--sp-3); }
 .browser-app-link-notice > span { flex: 1; min-width: 0; user-select: text; }

@@ -36,8 +36,10 @@ function AppLinkQuestion({ browserId, prompt }: { browserId: string; prompt: Pro
     <div className="browser-app-link-prompt__actions">
       <label><input type="checkbox" checked={remember} disabled={answering} onChange={event => setRemember(event.target.checked)} />
         <span>Remember for all <bdi>{prompt.scheme}:</bdi> links across sites</span></label>
-      <Button type="button" disabled={answering} onClick={() => void answer(false)}>{remember ? 'Block' : 'Not now'}</Button>
-      <Button type="button" disabled={answering} variant="primary" onClick={() => void answer(true)}>{remember ? 'Allow' : 'Open'}</Button>
+      <div className="browser-app-link-prompt__choices">
+        <Button type="button" disabled={answering} onClick={() => void answer(false)}>{remember ? 'Block' : 'Not now'}</Button>
+        <Button type="button" disabled={answering} variant="primary" onClick={() => void answer(true)}>{remember ? 'Allow' : 'Open'}</Button>
+      </div>
     </div>
     {unconfirmed ? <span role="status">Your answer could not be confirmed. Check the destination and review this link before trying again.</span> : null}
   </div>
