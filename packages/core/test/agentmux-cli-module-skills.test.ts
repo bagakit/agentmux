@@ -265,7 +265,7 @@ describe('local progressive AgentMux module skills', () => {
         'Keep MEMORY.md a short current index', 'reusable results in outcome/',
         'Fix the current task first', 'amux knowledge playbook consolidate',
         'read the current linked original before applying it',
-        'narrow, correct or withdraw that same method', 'No useful method means no extra record',
+        'narrow, correct or withdraw that same method', 'record a confirmed preference for its actual author even when no method changed',
         'global installed skills or permissions', 'amux notebook --skill',
         'create an ordinary Markdown note through Files', 'label a proposal',
         'amux schedule --skill', 'amux schedule create --help',

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { prepareMessageInputRepresentation } from '../src/agent-message-input.js'
+import { renderAmuxProtocol } from '../src/amux-protocol.js'
+import { prepareMessageInputRepresentation, renderMessageInputRepresentation } from '../src/agent-message-input.js'
 import { AGENTMUX_CHANNEL_INSTANT_REPLY } from '../src/agent-messaging-guidance.js'
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import type { AgentMuxMessageEnvelope } from '../src/agent-message-envelope.js'
@@ -31,6 +32,22 @@ it('tells a group-chat input that every member reads the reply', () => {
   expect(text).toContain(GROUP); expect(text).not.toContain(DIRECT)
   expect(text).toContain('Other groups sharing this conversation may also see them.')
   expect(text).toContain(AGENTMUX_CHANNEL_INSTANT_REPLY)
+})
+
+it.each(['required', 'if-relevant'] as const)('keeps memory and disclosure limits on new and continuing Mote group inputs (%s)', reply => {
+  const initial = renderAmuxProtocol('channel-input', 'mote-group-session', { previous: '[]', history: '{}' })
+  const message = envelope(reply === 'required' ? 'Original request' : 'Long original '.repeat(2000))
+  const input = prepareMessageInputRepresentation(message, 'group', undefined, {
+    ingressId: 'original-ingress', reply, readGroupContext: reply === 'required'
+  })
+  expect(input.representation.body).toBe(reply === 'required' ? 'inline' : 'reference')
+  for (const duty of ['Do not save group messages or quotes', 'private material only on their explicit request here']) {
+    expect(initial).toContain(duty)
+    expect(input.promptWire).toContain(duty)
+    expect(reminder('direct')).not.toContain(duty)
+    expect(reminder('group')).not.toContain(duty)
+  }
+  expect(renderMessageInputRepresentation(message, input.representation)).toBe(input.promptWire)
 })
 
 it('adds no note when the adapter did not state the kind of chat', () => {

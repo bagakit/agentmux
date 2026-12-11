@@ -539,6 +539,7 @@ it('logical main input freezes an unknown original through actual CLI intake, ro
   const producer=original.record?.admission?.intent?.message
   expect(producer?.userContent).toBe(request.input.prompt)
   expect(producer?.systemContext).toBe(MOTE_INPUT_GUIDANCE)
+  expect(producer?.systemContext).toContain('For prior decisions or corrections, check the current original in scope.')
   expect(producer?.authorHuman).toBe(true)
   expect(producer?.inputContext).toBeUndefined()
   expect(f.writes).toHaveLength(1)

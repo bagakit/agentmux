@@ -12,9 +12,13 @@ afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }
 const run = (...args: string[]) => runSourceObjectCli(['--endpoint', 'unix:' + join(root, 'absent.sock'), ...args], objectCliEnvironment(root))
 const steps = {
   extract: ['what did the Agent actually do', 'With only requests or plans'],
-  compare: ['If it already covers the lesson', 'the observation that would distinguish it'],
+  compare: ['If it already covers the lesson', 'the observation that would distinguish it',
+    'A one-time override leaves the default intact', 'restore withdrawn material only on new explicit authority'],
   method: ['single-case evidence visibly limited', 'applicable conditions, concrete steps and failure'],
-  integrate: ['With no new value or no permission, leave the files unchanged'],
+  integrate: ['With no new value or no permission, leave the files unchanged',
+    'remove the recall text within scope', 'Save and read back the original note before changing navigation',
+    'Correct stale summaries and scope even if the path stays the same',
+    'Report a partial save if only one change succeeded'],
   verify: ['read back the exact resource and saved version']
 }
 const stages: Record<string, string[]> = {
@@ -47,6 +51,12 @@ it('discovers only the requested knowledge procedure and returns its exact order
         expect(document.indexOf(fragment)).toBeGreaterThan(previous)
         previous = document.indexOf(fragment)
       }
+    }
+    expect(document.includes('Approval of an older draft cannot reverse a withdrawal')).toBe(name === 'learn')
+    expect(document.includes('Never change live notes for a trial')).toBe(name === 'dream')
+    if (name === 'dream') {
+      expect(document).toContain('a nearby exception and a later correction under both methods')
+      expect(document).toContain('finish without a draft')
     }
     if (name === 'consolidate') {
       expect(document).toContain('Update the relevant existing note when a conclusion changes')

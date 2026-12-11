@@ -19,10 +19,19 @@ it('delivers one short recall rule in daily Mote input and defers consolidation 
   }
   const daily = await prepare(0)
   expect(daily.split(step('recall'))).toHaveLength(2)
+  expect(daily).toContain('If the index was omitted or stale, read it at the original home')
   expect(daily).toContain('Skip withdrawn methods')
   expect(daily).toContain('Respect read-only and proposal-only limits')
   expect(Buffer.byteLength(getAmuxProtocolTemplate('topic-context', 'mote-role'))).toBeLessThan(1800)
   const guide = agentMuxModuleSkill('mote')!
+  const lookup = getAmuxProtocolTemplate('knowledge-consolidation', 'lookup')
+  expect(daily).not.toContain(lookup)
+  for (const module of ['mote', 'knowledge', 'topic'] as const) {
+    const manual = agentMuxModuleSkill(module)!
+    expect(manual.split(lookup), module).toHaveLength(2)
+    expect(manual).toContain('Check permission to read, disclose and save separately')
+    expect(manual).toContain('Keep unresolved claims out of the decision')
+  }
   expect(guide.length).toBeLessThan(16000)
   expect(guide).toContain('amux knowledge playbook consolidate')
   for (const name of steps) {
