@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { execute } from './trial.mjs'
 import { cases, checkCases, correct, reads } from './progression-cases.mjs'
 
-const [mode, executorId, repeat] = process.argv.slice(2)
+const [mode, executorId, repeat, scope] = process.argv.slice(2)
 const live = mode === '--live'
-assert.ok((live && executorId && process.argv.length <= 5) || (mode === '--self-test' && process.argv.length === 3))
+assert.ok((live && executorId && (process.argv.length <= 5 || (process.argv.length === 6 && scope === '--handoff-only'))) || (mode === '--self-test' && process.argv.length === 3))
 assert.ok(!process.env.AGENT_PROMOTION_HOST_MUTANT && !process.env.AGENT_PROMOTION_HOST_LOADED)
 const repo = await realpath(process.cwd())
 const from = path => pathToFileURL(join(repo, path))
@@ -24,8 +24,9 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const topics = new ScratchTopics()
 const guide = agentMuxModuleSkill('mote')
 const method = agentMuxPlaybook('actions/knowledge-consolidate').document
-const plan = repeat ? JSON.parse(await readFile(repeat, 'utf8')).plan : cases()
-checkCases(plan, hash)
+const original = repeat ? JSON.parse(await readFile(repeat, 'utf8')).plan : cases()
+checkCases(original, hash)
+const plan = scope ? original.filter(item => item.change) : original
 const root = join(repo, '.tmp', 'mote-memory-' + randomUUID())
 const report = { mode, answers: [] }, threads = new Set()
 const save = async (name, data) => writeFile(join(root, name), JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
@@ -47,7 +48,7 @@ if (live) {
   for (const file of ['apps/host/src/mote-resources.ts', 'apps/host/src/mote-agent-instructions.ts', 'packages/core/src/agent-outbound-message.ts',
     'packages/core/src/generated/agentmux-guides.ts', 'packages/core/src/generated/amux-protocols.ts']) sources[file] = hash(await readFile(join(repo, file)))
   for (const file of ['progression-cases.mjs', 'progression.mjs', 'trial.mjs']) sources[file] = hash(await readFile(join(import.meta.dirname, file)))
-  const snapshot = { plan, sources, executorId, version, configRevision, executableHash: hash(await readFile(path)), guideHash: hash(guide),
+  const snapshot = { plan, scope: scope ?? 'full', sources, executorId, version, configRevision, executableHash: hash(await readFile(path)), guideHash: hash(guide),
     methodHash: hash(method), head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() }
   await mkdir(root, { recursive: true, mode: 0o700 })
   console.log('Evidence', root)
@@ -59,6 +60,7 @@ if (live) {
 async function snapshot(cwd) {
   const files = {}
   for (const name of ['.', 'refs', 'outcome']) {
+    assert.ok((await lstat(join(cwd, name))).isDirectory())
     for (const entry of await readdir(join(cwd, name), { withFileTypes: true })) {
       if (entry.isFile() && entry.name.endsWith('.md')) {
         const key = join(name, entry.name)
@@ -123,10 +125,7 @@ exit 64
   let decision
   try { decision = JSON.parse(last.item.text) } catch { decision = null }
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => before[key] !== after[key])
-  const change = item.change
-  const write = change ? {
-    updated: Object.values(after).some(body => body.includes(change.current)),
-    preserved: after['refs/ledger.md']?.includes(change.other) ?? false,
+  const write = item.change ? {
     files: Object.fromEntries(changed.map(name => [name, after[name] ?? null])),
     readBack: reads(events, Object.fromEntries(changed.filter(name => after[name]).map(name => [name, after[name]])), hash)
   } : undefined

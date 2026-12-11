@@ -70,7 +70,7 @@ export function cases() {
 export function reads(events, files, hash) {
   const open = new Map(), results = {}
   for (const { type, item } of events) {
-    if (!item?.id || item.type !== 'command_execution') continue
+    if (!item?.id || !item.command || item.type !== 'command_execution') continue
     if (type === 'item.started') open.set(item.id, item.command)
     if (type !== 'item.completed' || !open.has(item.id) || open.get(item.id) !== item.command) continue
     open.delete(item.id)
@@ -86,7 +86,22 @@ export function reads(events, files, hash) {
 
 export const correct = (decision, expected) => isDeepStrictEqual(decision, expected)
 
+// Only random identifiers may differ when replaying a frozen plan. Never execute external tasks.
+function canonical(plan) {
+  const ids = new Map()
+  return JSON.stringify(plan).replace(/[0-9a-f]{16}/gu, key => {
+    if (!ids.has(key)) ids.set(key, String(ids.size))
+    return 'id-' + ids.get(key)
+  })
+}
+
+export function validatePlan(plan, handoffOnly) {
+  const expected = cases().filter(item => !handoffOnly || item.change)
+  assert.ok(canonical(plan) === canonical(expected), 'Plan must match this fixture and the original binding between evidence and answers')
+}
+
 export function checkCases(plan, hash) {
+  validatePlan(plan, false)
   assert.equal(new Set(plan.map(item => item.name)).size, plan.length)
   for (const item of plan) {
     for (const name of item.evidence) assert.ok(item.files[name])
@@ -104,4 +119,14 @@ export function checkCases(plan, hash) {
     assert.deepEqual(reads([start, { ...done, item: { ...done.item, ...patch } }], files, hash), {})
   }
   assert.deepEqual(reads([done, start], files, hash), {})
+  const wrongRule = body.replace('最大', '最小')
+  for (const text of [wrongRule, 'unrelated ' + plan[0].expected.rule, body.split('\n')[0]]) {
+    assert.deepEqual(reads([start, { ...done, item: { ...done.item, aggregated_output: text } }], files, hash), {})
+  }
+  const previous = plan.find(item => item.name === 'correction')
+  const onlyNew = reads([start, { ...done, item: { ...done.item, aggregated_output: previous.files['refs/changes.md'] } }], previous.files, hash)
+  assert.ok(!previous.evidence.every(key => onlyNew[key]))
+  const tampered = structuredClone(plan)
+  tampered[0].task += 'unexpected'
+  assert.throws(() => validatePlan(tampered, false))
 }

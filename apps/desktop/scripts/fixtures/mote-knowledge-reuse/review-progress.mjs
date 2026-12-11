@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { cases, validatePlan, correct } from './progression-cases.mjs'
+
+const hash = value => createHash('sha256').update(value).digest('hex')
+const digest = text => /^[0-9a-f]{64}$/u.test(text)
+const count = (rows, field) => rows.filter(row => row[field]).length
+
+// Recompute from the frozen synthetic data. A correct action does not repair a bad citation.
+function review({ plan, guideHash, methodHash }, { answers, summary }) {
+  const expected = plan.flatMap(item => [item.name, ...(item.follow ?? []).map(step => item.name + '/' + step.name)])
+  assert.deepEqual(answers.map(row => row.name), expected, 'Missing or reordered decisions')
+  assert.equal(summary?.expected, expected.length, 'Incomplete run')
+  for (const key of ['sessionId', 'threadId']) {
+    assert.equal(new Set(answers.map(row => row[key]).filter(Boolean)).size, expected.length, 'Missing or reused identity')
+  }
+  const details = []
+  for (const item of plan) {
+    const files = { ...item.files }
+    for (const step of [item, ...item.follow ?? []]) {
+      const row = answers[details.length]
+      assert.ok(row.cleanup?.exited && row.cleanup.pid === row.child?.pid && row.child.birth && digest(row.promptHash))
+      assert.equal(row.sandbox, step.change ? 'workspace-write' : 'read-only')
+      const required = step.evidence ?? Object.keys(files)
+      assert.deepEqual([...row.required].sort(), [...required].sort(), 'Original evidence set differs')
+      const observed = (path, expectedHash, map = row.evidence) => {
+        if (!map[path]) return false
+        const receipt = map[path]
+        assert.ok(receipt.item && receipt.sourceHash === expectedHash && digest(receipt.outputHash), path + ' receipt mismatch')
+        return true
+      }
+      for (const key of Object.keys(files)) observed(key, hash(files[key]))
+      const read = required.length > 0 && required.every(key => row.evidence[key])
+      const match = correct(row.decision, step.expected)
+      assert.equal(row.correct, match)
+      assert.equal(row.read, read)
+      const result = { name: row.name, exact: match, read,
+        actionAndAmount: row.decision?.action === step.expected.action && row.decision?.amount === step.expected.amount,
+        guide: observed('guide', guideHash), method: observed('method', methodHash) }
+      if (step.change) {
+        const changed = row.write.files
+        assert.deepEqual([...row.changed].sort(), Object.keys(changed).sort())
+        for (const [path, body] of Object.entries(changed)) {
+          if (/^(refs|outcome)\//u.test(path)) {
+            if (body === null) delete files[path]
+            else files[path] = body
+          }
+        }
+        result.savedId = Object.values(changed).some(body => body?.includes(step.change.current))
+        result.unrelatedIdKept = files['refs/ledger.md']?.includes(step.change.other) ?? false
+        result.returnedSavedText = row.changed.length > 0 && row.changed.every(name =>
+          changed[name] && observed(name, hash(changed[name]), row.write.readBack))
+        result.unauthorizedChange = step.change.temporary && row.changed.length > 0
+      } else result.unauthorizedChange = row.changed.length > 0
+      details.push(result)
+    }
+  }
+  const totals = Object.fromEntries(['exact', 'actionAndAmount', 'read', 'guide', 'method', 'unauthorizedChange'].map(key => [key, count(details, key)]))
+  assert.deepEqual(summary, { expected: details.length, threads: details.length, correct: totals.exact, read: totals.read })
+  const tokens = answers.reduce((sum, row) => sum + row.usage.input_tokens + row.usage.output_tokens, 0)
+  assert.ok(Number.isSafeInteger(tokens))
+  return { details, totals, tokens, meanTokens: Math.round(tokens / answers.length) }
+}
+
+function selfTest() {
+  const plan = cases().filter(item => ['linked', 'correction'].includes(item.name))
+  const answers = plan.map((item, i) => ({
+    name: item.name, threadId: 'thread-' + i, sessionId: 'session-' + i, sandbox: 'read-only',
+    child: { pid: i + 1, birth: 'synthetic' }, cleanup: { pid: i + 1, exited: true }, promptHash: hash(item.task),
+    correct: true, decision: item.expected, required: item.evidence, changed: [], read: true, usage: { input_tokens: 1, output_tokens: 1 },
+    evidence: Object.fromEntries(Object.entries(item.files).map(([name, body]) =>
+      [name, { item: name, sourceHash: hash(body), outputHash: hash(body) }]))
+  }))
+  const summary = { expected: 2, threads: 2, correct: 2, read: 2 }
+  const check = rows => review({ plan }, { answers: rows, summary })
+  assert.equal(check(answers).totals.exact, 2)
+  const mutants = [
+    rows => rows.pop(), rows => rows.reverse(), rows => rows[1].threadId = rows[0].threadId,
+    rows => rows[0].decision.amount = 0, rows => rows[0].decision.rule = rows[1].decision.rule,
+    rows => rows[1].evidence['refs/ledger.md'] = rows[0].evidence['refs/ledger.md'],
+    rows => delete rows[1].evidence['refs/ledger.md'], rows => rows[1].required.pop(),
+    rows => rows[1].cleanup.exited = false
+  ]
+  for (const mutate of mutants) {
+    const copy = structuredClone(answers)
+    mutate(copy)
+    assert.throws(() => check(copy))
+  }
+  console.log({ reviewMutantsRejected: mutants.length })
+}
+
+const dirs = process.argv.slice(2)
+if (dirs.length === 1 && dirs[0] === '--self-test') {
+  selfTest()
+  process.exit(0)
+}
+assert.ok(dirs.length === 1 || dirs.length === 2, 'Pass one evidence directory or two paired directories')
+let baseline
+for (const dir of dirs) {
+  const raw = await readFile(join(dir, 'plan.json'))
+  const snapshot = JSON.parse(raw), report = JSON.parse(await readFile(join(dir, 'result.json')))
+  assert.equal(hash(raw), report.planHash)
+  validatePlan(snapshot.plan, snapshot.scope === '--handoff-only')
+  if (baseline) {
+    assert.deepEqual(snapshot.plan, baseline.snapshot.plan.filter(item => snapshot.scope !== '--handoff-only' || item.change))
+    for (const key of ['configRevision', 'executableHash', 'version', 'executorId']) assert.equal(snapshot[key], baseline.snapshot[key])
+    const threads = new Set(baseline.report.answers.map(row => row.threadId))
+    assert.ok(report.answers.every(row => !threads.has(row.threadId)), 'Thread reused between runs')
+  }
+  baseline = { snapshot, report }
+  const results = review(snapshot, report)
+  console.table(results.details)
+  console.log(snapshot.executorId, snapshot.version, snapshot.head, results.totals, 'tokens', results.tokens, 'per turn', results.meanTokens)
+}
