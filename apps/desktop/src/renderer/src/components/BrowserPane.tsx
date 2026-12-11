@@ -228,7 +228,13 @@ function useBrowserOwnerConnection({ tab, visible, presentations = [], released 
     setRestoring(false)
     setRestoreError(null)
     if (tab.nativeOwnerReleased || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable) { setNativeReleased(true); nativeLifecycleRef.current = 'released' }
-    else { setNativeReleased(false); nativeLifecycleRef.current = 'present' }
+    else {
+      // A live Main snapshot can settle this recovery before the restore IPC returns.
+      if (nativeLifecycleRef.current === 'restoring' || nativeLifecycleRef.current === 'released') {
+        recoveryInputs.current.onControlConfirmation?.(tab.regionId, false)
+      }
+      setNativeReleased(false); nativeLifecycleRef.current = 'present'
+    }
   }, [tab.nativeOwnerReleased, tab.nativeOwnerDeferred, tab.nativeOwnerUnavailable, tab.navigationId])
   useEffect(() => {
     if (!released || nativeReleased || nativeLifecycleRef.current !== 'present') return
@@ -254,7 +260,8 @@ function useBrowserOwnerConnection({ tab, visible, presentations = [], released 
   }, [applyBrowserEvent, nativeReleased, released, reportError, tab.browserId, tab.navigationId])
 
   useEffect(() => {
-    if (released || !nativeReleased || !consumed || restoreError !== null || nativeLifecycleRef.current === 'restoring') return
+    // nativeReleased can still be true for the commit that confirmed the live owner above.
+    if (released || !nativeReleased || !consumed || restoreError !== null || nativeLifecycleRef.current !== 'released') return
     const token = ++lifecycleTokenRef.current
     nativeLifecycleRef.current = 'restoring'
     onControlConfirmation?.(tab.regionId, true)
