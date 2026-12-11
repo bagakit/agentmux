@@ -95,6 +95,10 @@ beforeEach(() => {
       { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'automation'] },
       { adapterId: 'slack', identity: 'agent', capabilities: ['send'] }
     ] }
+    else if (method === 'context.sources') result = { sources: [{
+      source, enabled: true, retention: 'metadata', coverage: 'unknown', more: false, range: null,
+      revision: 'source-revision', collectedAt: null, issue: null
+    }], next: null }
     else if (method === 'context.account' && 'adapterId' in input && input.adapterId === profile.adapterId) result = profile
     else if (method === 'context.account' && 'adapterId' in input) result = input.adapterId === 'slack'
       ? { adapterId: 'slack', accountId: slack.accountId } : account
@@ -140,6 +144,73 @@ it('requires verified user and explicit chat, reads the original grant back and 
   await click('Revoke access')
   expect(calls.slice(5)).toEqual([['context.revoke', { subscriptionId: grant.subscriptionId }], ['context.ls', { target }]])
   expect(dom.container.textContent).toContain('No conversations shared')
+})
+
+it('starts Access & Permissions with the requested saved source and keeps the alternate account path', async () => {
+  await render(<Access {...props} navigationRequest={{ section: 'context-access', humanSource: { source, retention: 'metadata' } }} />)
+  expect(calls).toHaveLength(3)
+  expect(calls).toContainEqual(['context.ls', expect.any(Object)])
+  expect(calls).toContainEqual(['context.connectors', {}])
+  expect(calls).toContainEqual(['context.sources', { source }])
+  expect(dom.container.textContent).toContain(source.channelId)
+  expect(dom.container.textContent).toContain('Check a new account')
+  await click('Check a new account')
+  expect(dom.container.textContent).toContain('Connect an account')
+})
+
+it('replaces a mounted manual and saved draft on repeated Source navigation without submitting', async () => {
+  const otherAccount = { ...account, accountId: 'ou_other' }
+  const otherSource = { ...source, accountId: otherAccount.accountId }
+  const saved = (value: typeof source, retention: 'full' | 'metadata') => ({
+    source: value, enabled: true, retention, coverage: 'unknown' as const, more: false, range: null,
+    revision: 'source-revision', collectedAt: null, issue: null
+  })
+  const invoke = vi.mocked(api.userContext.call)
+  const original = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (method, input) => {
+    if (method === 'context.account' && 'adapterId' in input && input.adapterId === account.adapterId)
+      return otherAccount as Awaited<ReturnType<typeof api.userContext.call>>
+    if (method === 'context.sources') {
+      if ('source' in input)
+        return { sources: [input.source.accountId === otherSource.accountId ? saved(otherSource, 'full') : saved(source, 'metadata')], next: null } as Awaited<ReturnType<typeof api.userContext.call>>
+      return { sources: [saved(source, 'full'), saved(otherSource, 'full')], next: null } as Awaited<ReturnType<typeof api.userContext.call>>
+    }
+    return original(method, input)
+  })
+
+  await dom.render(<SettingsPanel initialSection="context-access" onClose={() => {}} />)
+  await chooseAccount()
+  await click('Enter ID')
+  await type(source.channelId)
+  await dom.click('nav [data-settings-target="context-sources"]')
+  await click('Grant this source to a Mote')
+
+  let accessPane = dom.container.querySelector('[data-settings-pane=context-access]:not([hidden])')!
+  expect(accessPane.textContent).toContain(source.accountId)
+  expect(accessPane.textContent).not.toContain(otherSource.accountId)
+  expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
+
+  await click('Change source', accessPane)
+  await choose('Saved source', '1')
+  expect(accessPane.textContent).toContain(otherSource.accountId)
+  await dom.click('nav [data-settings-target="context-sources"]')
+  await click('Grant this source to a Mote')
+
+  accessPane = dom.container.querySelector('[data-settings-pane=context-access]:not([hidden])')!
+  expect(accessPane.textContent).toContain(source.accountId)
+  expect(accessPane.textContent).not.toContain(otherSource.accountId)
+  expect(accessPane.textContent).toContain('Retention changed')
+  expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
+
+  await click('Check a new account', accessPane)
+  accessPane = dom.container.querySelector('[data-settings-pane=context-access]:not([hidden])')!
+  expect(accessPane.textContent).toContain(otherSource.accountId)
+  expect(accessPane.textContent).not.toContain('Retention changed')
+  await click('Use a saved source', accessPane)
+  await click('Use current retention', accessPane)
+  await click('Grant read access', accessPane)
+  const grant = calls.filter(([method]) => method === 'context.subscribe').at(-1)?.[1] as UserContextParamsMap['context.subscribe']
+  expect(grant).toMatchObject({ source, expectedRetention: 'metadata' })
 })
 
 it('states that Mote reading metadata does not change Host retention', async () => {

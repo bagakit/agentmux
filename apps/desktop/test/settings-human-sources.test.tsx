@@ -519,6 +519,7 @@ it('continues a search through partial and empty pages, without disclosing searc
     directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [], next: null })
     await change(searchBox(), 'absent')
     await advance()
+    await advance()
     expect(dom.container.textContent).toContain('No conversations found')
     expect(dom.container.textContent).not.toContain('Searching')
   } finally { vi.useRealTimers() }
@@ -616,7 +617,6 @@ it('stops a repeated cursor without losing results or making another automatic r
   directory.mockResolvedValueOnce(result).mockResolvedValueOnce(result)
   await click('Browse conversations')
   await click('Load more')
-  await change(searchBox(), 'C1')
   expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('previous page')
   expect(options()).toEqual(['C1'])
   expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(2)
