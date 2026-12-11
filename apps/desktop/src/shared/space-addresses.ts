@@ -1,3 +1,4 @@
+import { mergeProjectSpace } from '@agentmux/core/spatial-graph'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import type { AgentMuxSpaceFact, AgentMuxZoneFact, AgentMuxSpaceDestination, AgentMuxSpaceMutationReport, AgentMuxSpaceBindingFact, AgentMuxSpaceAddress, AgentMuxSpatialIssue, TopicCategory } from '@agentmux/core/control'
 import type { AgentMuxAgentForkSource, AgentMuxRunRef } from '@agentmux/core'
@@ -29,14 +30,18 @@ export function boundTopicZone(workspace: WorkspaceRecord, topic: ScratchTopicSn
   return { zoneId: address.zoneId, relations: binding.relations }
 }
 
-/** Content identity fixes the Topic Zone; Category membership fixes its display Space. */
+/** Content identity fixes the Topic Zone; an explicit Project owner selects the default display Space. */
 export function topicSpatialAddress(config: AppConfig | null, topic: ScratchTopicSnapshot,
-  bindings: SpaceZoneBindings = {}, categories: readonly TopicCategory[] = []): { spaceId: string; zoneId: string } | null {
+  bindings: SpaceZoneBindings = {}, categories: readonly TopicCategory[] = [], displaySpaceId?: string): { spaceId: string; zoneId: string } | null {
   const workspace = config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
   if (!workspace) return null
   const source = originalTopicAddress(workspace, topic, bindings)
   if (!source) return null
-  return topicDisplayAddress(source, topic, bindings[source.zoneId], categoryOrder(categories))
+  const binding = bindings[source.zoneId]
+  if (displaySpaceId !== undefined) return binding?.relations?.[displaySpaceId] === true &&
+    binding.workspaceId === workspace.id && binding.topicId === topic.id
+    ? { spaceId: displaySpaceId, zoneId: source.zoneId } : null
+  return topicDisplayAddress(source, topic, binding, categoryOrder(categories))
 }
 
 /** Resolve execution resources independently of every display Space and current focus. */
@@ -68,6 +73,8 @@ export type SpaceZoneBinding = {
   /** Read projection of the Core Zone, not a second durable resource descriptor. */
   resource?: Omit<AgentMuxZoneFact, 'zoneId' | 'workspaceId'>
   contentKind?: 'topic' | 'mote'
+  /** An absent owner field identifies legacy content. A null owner is unconfirmed. */
+  ownerSpaceId?: string | null
   /** Confirmed memberships and explicit edits on this same durable record. */
   relations?: Record<string, boolean>
   /** Runtime-only scope of the Core observation, shared by all projected Zones. */
@@ -161,7 +168,13 @@ function firstLinkedCategory(rank: ReadonlyMap<string, number>, relations: Space
 
 function topicDisplayAddress(source: NonNullable<ReturnType<typeof originalTopicAddress>>, topic: ScratchTopicSnapshot,
   binding: SpaceZoneBinding | undefined, order: ReturnType<typeof categoryOrder>): typeof source | null {
-  if (binding?.contentKind === 'mote' || binding?.contentKind !== 'topic' && !isKnowledgeTopic(topic) || !order.rank.size) return source
+  if (binding?.contentKind === 'mote' || binding?.contentKind !== 'topic' && !isKnowledgeTopic(topic)) return source
+  if (binding?.ownerSpaceId !== undefined) {
+    const spaceId = binding.ownerSpaceId
+    return spaceId && binding.relations?.[spaceId] === true && binding.topicId === topic.id
+      ? { spaceId, zoneId: source.zoneId } : null
+  }
+  if (!order.rank.size) return source
   const linked = firstLinkedCategory(order.rank, binding?.relations)
   if (binding?.topicId !== topic.id && linked === undefined) return source
   const spaceId = linked ?? order.unclassified.find(id => spaceZoneMembership(binding, id) !== false)
@@ -171,11 +184,12 @@ function topicDisplayAddress(source: NonNullable<ReturnType<typeof originalTopic
 /** Initial display memberships are derived only from these two inputs. */
 export function spatialCategorySeeds(bindings: SpaceZoneBindings, categories: readonly TopicCategory[]): Map<string, string | null> {
   const result = new Map<string, string | null>()
-  if (!categories.length) return result
   const { rank } = categoryOrder(categories)
   for (const binding of Object.values(bindings)) {
     if (!binding.topicId || binding.contentKind === 'mote' || binding.relations?.[binding.spaceId] === true) continue
-    result.set(binding.spaceId, firstLinkedCategory(rank, binding.relations) ?? null)
+    const owner = binding.ownerSpaceId
+    if (owner !== undefined) result.set(binding.spaceId, owner && binding.relations?.[owner] === true ? owner : null)
+    else if (rank.size) result.set(binding.spaceId, firstLinkedCategory(rank, binding.relations) ?? null)
   }
   return result
 }
@@ -252,7 +266,12 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
     spaces.set(container, { spaceId: container, kind: 'container', name: scratch.name,
       hostId: scratch.hostId, directoryPath: scratch.path, projectId: null })
     addZone(homeZoneId(container), scratch.id, container, scratch.path)
-    for (const category of categories) spaces.set(category.spaceId, categorySpaceFact(category))
+    for (const category of categories) {
+      const current = spaces.get(category.spaceId)
+      if (current && (current.kind !== 'folder' || current.topicId !== undefined ||
+          current.hostId !== category.hostId || current.directoryPath !== category.directoryPath)) continue
+      spaces.set(category.spaceId, mergeProjectSpace(current, categorySpaceFact(category)))
+    }
     const order = categoryOrder(categories)
     for (const topic of topics) {
       const source = originalTopicAddress(scratch, topic, bindings)
@@ -264,7 +283,7 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
       const address = topicDisplayAddress(source, topic, bindings[zoneId], order)
       // The Host has confirmed the original Mote directory even if a document within it could not be read.
       const originalMoteDirectory = kind === 'mote' && topic.identityDirectoryPath && topic.physicalDirectoryPath
-      if (kind === 'topic' && categories.length && address?.spaceId !== spaceId) {
+      if (kind === 'topic' && address?.spaceId !== spaceId) {
         categoryByContent.set(spaceId, address?.spaceId ?? null)
       } else spaces.set(spaceId, { spaceId, kind,
         name: topic.id === PMO_TEAMS_TOPIC_ID ? 'Mote' : topic.title, hostId: scratch.hostId,

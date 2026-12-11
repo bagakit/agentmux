@@ -285,6 +285,8 @@ export function desktopBindingsFromSpatial(graph: AgentMuxSpatialGraph, config?:
     result[zone.zoneId] = { spaceId, workspaceId: zone.workspaceId,
       ...(originalKind === 'topic' || originalKind === 'mote' ? { contentKind: originalKind } : {}),
       ...(topicId ? { topicId } : {}),
+      ...(originalKind === 'topic' && origin && Object.hasOwn(origin, 'ownerSpaceId')
+        ? { ownerSpaceId: typeof origin.ownerSpaceId === 'string' ? origin.ownerSpaceId : null } : {}),
       ...(!followsWorkspace && zone.directoryPath !== null ? { directoryPath: zone.directoryPath }
         : !followsWorkspace && typeof origin?.directoryPath === 'string' ? { directoryPath: origin.directoryPath } : {}),
       ...(followsWorkspace ? { workspacePath: zone.directoryPath! } : {}),

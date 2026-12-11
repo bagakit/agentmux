@@ -1,3 +1,5 @@
+import type { TopicCategory } from '@agentmux/core/control'
+import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { projectCatalog, type ProjectGraph, type ProjectTopicFact } from '@agentmux/core/spatial-graph'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -23,6 +25,10 @@ export function visibleManagedTopics(workspace: WorkspaceRecord, topics: readonl
   return visible
 }
 
+export type ProjectOverview = TopicCategory | (
+  Pick<TopicCategory, 'spaceId' | 'title' | 'hostId' | 'directoryPath' | 'readError'> & { categoryId?: never }
+)
+
 type Sources = ReturnType<typeof workbenchNavigationSources>
 const projections = new WeakMap<Sources, ReturnType<typeof projectNavigation>>()
 
@@ -31,9 +37,9 @@ function projectNavigation(state: NavigationState, sources: Sources, snapshots: 
   const bindings = state.spaceZoneBindings
   for (const category of state.topicCategories ?? []) resources['space:' + category.spaceId] = categoryResource(category)
   for (const [zoneId, binding] of Object.entries(bindings)) {
-    const { spaceId, workspaceId, contentKind, topicId, directoryPath } = binding
+    const { spaceId, workspaceId, contentKind, topicId, directoryPath, ownerSpaceId } = binding
     resources['zone:' + zoneId] = { spaceId, workspaceId, ...(directoryPath !== undefined ? { directoryPath } : {}),
-      ...(contentKind ? { contentKind } : {}), ...(topicId ? { topicId } : {}) }
+      ...(ownerSpaceId !== undefined ? { ownerSpaceId } : {}), ...(contentKind ? { contentKind } : {}), ...(topicId ? { topicId } : {}) }
   }
   const metadata = new Map<string, { topicId: string; title: string }>()
   const scratch = state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
@@ -57,7 +63,23 @@ function projectNavigation(state: NavigationState, sources: Sources, snapshots: 
       else bySpace.set(id, [topic])
     }
   }
-  return { ...catalog, bySpace, byZone, directories, projectsById: new Map(catalog.projects.map(item => [item.spaceId, item])) }
+  // A directory has a Topics view even before the first managed Topic. Only a
+  // real Host description can supply category actions or a category avatar.
+  const descriptions = new Map(state.topicCategories?.map(item => [item.spaceId, item]))
+  const overviewById = new Map<string, ProjectOverview>()
+  const names = new Map<string, number>()
+  const notes = state.config?.workspaces.find(workspace => workspace.id === NOTES_WORKSPACE_ID)
+  for (const project of catalog.projects) {
+    const { hostId, spaceId, name: title, directoryPath } = project
+    const description = descriptions.get(spaceId)
+    if (description && description.categoryId !== project.categoryId) continue
+    if (!description && (hostId !== scratch?.hostId || notes?.hostId === hostId && notes.path === directoryPath)) continue
+    overviewById.set(spaceId, description ?? { hostId, spaceId, title, directoryPath })
+    names.set(title, (names.get(title) ?? 0) + 1)
+  }
+  const projectLabel = (project: ProjectOverview) => (names.get(project.title) ?? 0) > 1
+    ? `${project.title} — ${project.hostId} · ${project.directoryPath}` : project.title
+  return { ...catalog, bySpace, byZone, directories, overviewById, projectLabel, projectsById: new Map(catalog.projects.map(item => [item.spaceId, item])) }
 }
 
 /** Share the structural navigation publication. Session updates and focus changes do not rebuild the index. */

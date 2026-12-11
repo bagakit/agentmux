@@ -1,5 +1,5 @@
 import { summarizeAgentWorkLocations, type AgentWorkLocationSummary } from '@agentmux/client-ui/patterns/agent-work-location'
-import { selectSpatialCatalog } from '@agentmux/core/spatial-graph'
+import { projectZoneTopic, selectSpatialCatalog } from '@agentmux/core/spatial-graph'
 import type { AgentMuxDesktopMainSurface, AgentMuxDesktopSelection, AgentMuxDesktopSpaceSelection,
   AgentMuxDesktopSurface, AgentMuxSpaceCatalog, AgentMuxSpaceSelector, AgentMuxSpatialIssue } from '@agentmux/core'
 import type { WorkspaceLayout } from '@agentmux/layout'
@@ -65,20 +65,22 @@ export function reconcileWorkbenchSpaceSelection(choice: AgentMuxDesktopSpaceSel
   }
   if (!choice?.spaceId || !choice.zoneId || !before || after.bindings.some(binding =>
     binding.spaceId === choice.spaceId && binding.zoneId === choice.zoneId)) return choice
-  const source = categoriesFromSpatial(before).find(category => category.spaceId === choice.spaceId)
-  if (!source || source.readError || before.spaces.find(space => space.spaceId === source.spaceId)?.issue || !before.bindings.some(binding =>
-    binding.spaceId === choice.spaceId && binding.zoneId === choice.zoneId)) return choice
   const originalZone = before.zones.find(zone => zone.zoneId === choice.zoneId)
   const zone = after.zones.find(zone => zone.zoneId === choice.zoneId)
   if (!originalZone || !zone || zone.issue || zone.kind === 'unknown' ||
     originalZone.workspaceId !== zone.workspaceId || originalZone.hostId !== zone.hostId) return choice
-  const categories = categoriesFromSpatial(after)
-  if (after.bindings.some(binding => binding.zoneId === choice.zoneId && after.spaces.some(space =>
-    space.spaceId === binding.spaceId && space.kind === 'container' &&
-    (space.issue || !categories.some(category => category.spaceId === space.spaceId))))) return choice
-  const destinations = categories.filter(category => after.bindings.some(binding =>
-    binding.spaceId === category.spaceId && binding.zoneId === choice.zoneId))
-  if (destinations.length !== 1 || destinations[0]!.readError) return choice
+  const source = projectZoneTopic(before, originalZone)
+  const destination = projectZoneTopic(after, zone)
+  if (source?.source !== 'managed' || source.ownerSpaceId !== choice.spaceId ||
+      destination?.source !== 'managed' || !destination.ownerSpaceId || destination.topicId !== source.topicId ||
+      choice.topicId && choice.topicId !== source.topicId) return choice
+  const unavailable = (graph: AgentMuxSpatialGraph, spaceId: string) =>
+    graph.spaces.find(space => space.spaceId === spaceId)?.issue ||
+    categoriesFromSpatial(graph).find(category => category.spaceId === spaceId)?.readError
+  if (unavailable(before, choice.spaceId) || unavailable(after, destination.ownerSpaceId)) return choice
+  // An unresolved legacy container could still be a second classification.
+  if (after.bindings.some(binding => binding.zoneId === choice.zoneId && !destination.spaceIds.includes(binding.spaceId) &&
+      after.spaces.some(space => space.spaceId === binding.spaceId && space.kind === 'container'))) return choice
   if (choice.tabId) {
     const exactOccurrence = (graph: AgentMuxSpatialGraph) => graph.tabs.some(tab =>
       tab.tabId === choice.tabId && tab.zoneId === choice.zoneId && tab.regionIds.includes(choice.regionId ?? '')) &&
@@ -86,7 +88,7 @@ export function reconcileWorkbenchSpaceSelection(choice: AgentMuxDesktopSpaceSel
       graph.layouts[choice.workspaceId]?.groups.some(group => group.id === choice.groupId && group.tabOrder.includes(choice.tabId!))
     if (!exactOccurrence(before) || !exactOccurrence(after)) return choice
   } else if (choice.groupId || choice.regionId) return choice
-  return { ...choice, spaceId: destinations[0]!.spaceId }
+  return { ...choice, spaceId: destination.ownerSpaceId }
 }
 export class DesktopFocusFailure extends Error {
   constructor(readonly issue: AgentMuxSpatialIssue) { super(issue.message) }
@@ -352,16 +354,20 @@ export function resolveDesktopSpaceSelection(state: DesktopPlacementFacts, catal
   target: AgentMuxSpaceSelector): AgentMuxDesktopSpaceSelection {
   const category = target.spaceId && !target.zoneId && !target.tabId && !target.regionId && !target.groupId
     ? state.topicCategories?.find(category => category.spaceId === target.spaceId) : undefined
-  if (category) {
-    const original = catalog.spaces.find(space => space.spaceId === category.spaceId)
-    const workspace = state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID && workspace.hostId === category.hostId)
-    if (!original || original.kind !== 'container' || original.hostId !== category.hostId || original.directoryPath !== category.directoryPath || !workspace) {
+  const overview = target.spaceId && !target.zoneId && !target.tabId && !target.regionId && !target.groupId &&
+    target.displayWorkspaceId === SCRATCH_WORKSPACE_ID
+    ? catalog.spaces.find(space => space.spaceId === target.spaceId && space.kind === 'folder' && space.projectId) : undefined
+  if (category || overview) {
+    const project = category ?? overview!
+    const original = catalog.spaces.find(space => space.spaceId === project.spaceId)
+    const workspace = state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID && workspace.hostId === project.hostId)
+    if (!original || original.kind !== 'container' && original.kind !== 'folder' || original.hostId !== project.hostId || original.directoryPath !== project.directoryPath || !workspace) {
       reject('SPACE_RESOURCE_UNKNOWN', 'The original Category resource is not currently confirmed.')
     }
     if (target.displayWorkspaceId && target.displayWorkspaceId !== workspace.id) {
-      reject('SPACE_LOCATION_REQUIRED', 'The requested display Workspace is not the original Category context.', [{ spaceId: category.spaceId, displayWorkspaceId: workspace.id }])
+      reject('SPACE_LOCATION_REQUIRED', 'The requested display Workspace is not the original Category context.', [{ spaceId: project.spaceId, displayWorkspaceId: workspace.id }])
     }
-    return { spaceId: category.spaceId, zoneId: null, workspaceId: workspace.id, topicId: null, tabId: null, groupId: null, regionId: null }
+    return { spaceId: project.spaceId, zoneId: null, workspaceId: workspace.id, topicId: null, tabId: null, groupId: null, regionId: null }
   }
   // A public focus can round-trip a displayed Source address. The observer catalog
   // locates the occurrence, while only the Source projection can check its parents.
