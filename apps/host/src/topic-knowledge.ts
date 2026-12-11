@@ -453,7 +453,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
   }
   private async collectKnowledge(topicId: string | undefined, query: string | null, limit: number,
     entries: TopicKnowledgeItem[], documents: TopicKnowledgeDocument[], unavailable: TopicUnavailable[], budget: KnowledgeReadBudget,
-    categorySpaceId?: string,
+    spaceId?: string,
     context?: AgentMuxRpcCallContext, entryResources?: TopicKnowledgeEntryResource[]): Promise<void> {
     context?.signal?.throwIfAborted()
     const discovery = topicId ? null : await this.listTopicSnapshots()
@@ -472,13 +472,16 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
       context?.signal?.throwIfAborted()
       let originalConfirmed = false
       try {
-        const observed = inspect?.(topic)
-        if (observed && isMoteDirectoryEntry(topic) && !observed.retainedTopic) continue
+        const observed = inspect?.(topic) ?? (spaceId ? await this.spatialPort().inspect(topic) : undefined)
+        if (discovery && observed && isMoteDirectoryEntry(topic) && !observed.retainedTopic) continue
+        // Membership is a spatial fact. Neither an entry match nor a file read is
+        // needed to select a Project, and other Projects cannot exhaust its limit.
+        if (spaceId && observed?.contentKind && (!observed.projectSpaceIds.includes(spaceId) ||
+          observed.contentKind === 'mote' && !observed.retainedTopic)) continue
         if (!this.canContinue(topic, budget, entries.length + documents.length, limit, unavailable)) break
         budget.topicsVisited++
         const original = await this.confirmKnowledgeTopic(topic, observed)
         originalConfirmed = true
-        if (categorySpaceId && (!original.projectSpaceIds.includes(categorySpaceId) || original.contentKind === 'mote' && !original.retainedTopic)) continue
         const resource = entryResources && this.knowledgeResource(topic, original)
         const directory = resource && await confirmDirectory(resource.zonePath)
         const startEntries = entries.length
@@ -508,7 +511,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     const entries: TopicKnowledgeItem[] = [], documents: TopicKnowledgeDocument[] = [], unavailable: TopicUnavailable[] = [], limit = params.limit ?? 32
     let failed = false, failure: unknown
     const entryResources: TopicKnowledgeEntryResource[] | undefined = params.includeEntryResources ? [] : undefined
-    try { await this.collectKnowledge(params.topicId, params.query.toLocaleLowerCase(), limit, entries, documents, unavailable, budget, params.categorySpaceId, context, entryResources) }
+    try { await this.collectKnowledge(params.topicId, params.query.toLocaleLowerCase(), limit, entries, documents, unavailable, budget, params.spaceId, context, entryResources) }
     catch (error) { failed = true; failure = error; unavailable.push(issue(error, params.topicId)) }
     const cancelled = context?.signal?.aborted === true
     if (cancelled) { budget.stopReason = 'cancelled'; unavailable.push(issue(new AgentMuxError('The caller cancelled this search.', 'TOPIC_SEARCH_CANCELLED'), params.topicId)) }
@@ -522,6 +525,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
       issues.push({ code, ...(source ? { source } : {}) })
     }
     const record: TopicSearchRecord = { searchId: mintObjectId(), query: params.query, topicId: params.topicId ?? null, limit,
+      ...(params.spaceId ? { spaceId: params.spaceId } : {}),
       startedAt, finishedAt: Math.max(startedAt, Date.now()), durationMs: Math.max(0, Math.round(performance.now() - clock)),
       outcome: cancelled ? 'cancelled' : failed ? 'error' : unavailable.length ? 'partial' : 'complete',
       counters: { topicsVisited: budget.topicsVisited, candidates: budget.candidates, readBytes: budget.readBytes,

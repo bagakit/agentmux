@@ -86,7 +86,7 @@ export function sameTopicKnowledgeResource(left: TopicKnowledgeResource, right: 
 }
 /** An executed query observation; no source body, snippet or inferred knowledge. */
 export type TopicSearchRecord = {
-  searchId: string; query: string; topicId: string | null; limit: number;
+  searchId: string; query: string; spaceId?: string; topicId: string | null; limit: number;
   startedAt: number; finishedAt: number; durationMs: number;
   outcome: 'complete' | 'partial' | 'cancelled' | 'error';
   counters: { topicsVisited: number; candidates: number; readBytes: number; chargedBytes: number;
@@ -123,8 +123,10 @@ export type TopicParameterMap = {
   'topic.migrate.preview': Record<string, never>
   'topic.migrate.apply': { expectedRevision: number }
   'topic.knowledge.ls': { topicId: string; limit?: number; includeEntryResources?: true }
-  'topic.knowledge.search': { topicId?: string; query: string; limit?: number; includeEntryResources?: true; categorySpaceId?: string }
-  'topic.knowledge.history': { topicId?: string; query?: string; searchId?: string; limit?: number }
+  'topic.knowledge.search': { topicId?: string; query: string; limit?: number; includeEntryResources?: true } & (
+    { spaceId?: string; categorySpaceId?: never } | { categorySpaceId: string; spaceId?: never }
+  )
+  'topic.knowledge.history': { spaceId?: string; topicId?: string; query?: string; searchId?: string; limit?: number }
   'topic.knowledge.read': TopicKnowledgeRead
   'topic.knowledge.write': TopicKnowledgeWrite
 }
@@ -244,8 +246,9 @@ function unavailable(value: unknown): void {
 }
 export function parseTopicSearchRecord(value: unknown): TopicSearchRecord {
   const code = 'CONTROL_PROTOCOL_ERROR'
-  const p = rpcRecord(value, ['searchId','query','topicId','limit','startedAt','finishedAt','durationMs','outcome','counters','stopReason','issues','omittedIssueCount'], code)
+  const p = rpcRecord(value, ['searchId','query','spaceId','topicId','limit','startedAt','finishedAt','durationMs','outcome','counters','stopReason','issues','omittedIssueCount'], code)
   categoryId(p.searchId, code); string(p.query, code)
+  if (p.spaceId !== undefined) spaceIdentityString(p.spaceId, 'Knowledge Project', code)
   if (!(p.query as string).trim()) invalid('A recorded query must be nonempty.', code)
   if (p.topicId !== null) topicId(p.topicId, code)
   if (!Number.isSafeInteger(p.limit) || (p.limit as number) < 1 || (p.limit as number) > 100) invalid('Recorded search limit is invalid.', code)
@@ -278,7 +281,8 @@ export function parseTopicSearchRecord(value: unknown): TopicSearchRecord {
 function searchObservation(value: unknown, input: Record<string, unknown>, entries: TopicKnowledgeItem[], documents: unknown[], issues: unknown[]): void {
   const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['record','history','unavailable'], code)
   const record = parseTopicSearchRecord(p.record)
-  if (record.query !== input.query || record.topicId !== (input.topicId ?? null) || record.limit !== (input.limit ?? 32)
+  if (record.spaceId !== (input.spaceId ?? input.categorySpaceId)
+    || record.query !== input.query || record.topicId !== (input.topicId ?? null) || record.limit !== (input.limit ?? 32)
     || record.counters.entryMatches !== entries.filter(entry => !('readError' in entry)).length
     || record.counters.documentMatches !== documents.length || record.outcome !== (issues.length ? 'partial' : 'complete'))
     invalid('Search observation belongs to another query or result.', code)
@@ -345,8 +349,8 @@ const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.inspect': ['topicId'], 'topic.create': ['topicId','title','categoryId','spaceId'],
   'topic.promote.apply': ['topicId','operationId'], 'topic.promote.inspect': ['topicId','operationId'],
   'topic.move': ['topicId','categoryId','targetSpaceId','expectedRevision'], 'topic.migrate.preview': [], 'topic.migrate.apply': ['expectedRevision'],
-  'topic.knowledge.ls': ['topicId','limit','includeEntryResources'], 'topic.knowledge.search': ['topicId','query','limit','includeEntryResources','categorySpaceId'],
-  'topic.knowledge.history': ['topicId','query','searchId','limit'],
+  'topic.knowledge.ls': ['topicId','limit','includeEntryResources'], 'topic.knowledge.search': ['topicId','query','limit','includeEntryResources','spaceId','categorySpaceId'],
+  'topic.knowledge.history': ['spaceId','topicId','query','searchId','limit'],
   'topic.knowledge.read': ['topicId','entryId','expectedResource'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource']
 }
 export function parseTopicParams<M extends TopicMethod>(method: M, value: unknown): TopicParams<M> {
@@ -374,8 +378,11 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
   const p = rpcRecord(value, PARAM_FIELDS[method]), code = 'INVALID_CONTROL_REQUEST'
   if (method !== 'topic.ls' && method !== 'topic.knowledge.search' && method !== 'topic.knowledge.history' && PARAM_FIELDS[method].includes('topicId')) topicId(p.topicId, code)
   if ((method === 'topic.ls' || method === 'topic.knowledge.search' || method === 'topic.knowledge.history') && p.topicId !== undefined) topicId(p.topicId, code)
-  if (method === 'topic.knowledge.search' && p.categorySpaceId !== undefined)
-    spaceIdentityString(p.categorySpaceId, 'Original Topic Category Space', code)
+  if (method === 'topic.knowledge.search' || method === 'topic.knowledge.history') {
+    if (p.spaceId !== undefined && p.categorySpaceId !== undefined) invalid('Choose one knowledge Project.', code)
+    if (p.spaceId !== undefined || p.categorySpaceId !== undefined)
+      spaceIdentityString(p.spaceId === undefined ? p.categorySpaceId : p.spaceId, 'Knowledge Project', code)
+  }
   if (method === 'topic.ls' && p.motes !== undefined && p.motes !== 'all' && p.motes !== 'new-targets') invalid('Choose all or new-targets for the Mote directory.', code)
   if (p.categoryId !== undefined || method === 'topic.category.create' || method === 'topic.category.rename') categoryId(p.categoryId, code)
   if (method === 'topic.create' || method === 'topic.move') {
@@ -399,6 +406,10 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
   }
   if (method === 'topic.promote.apply' || method === 'topic.promote.inspect' && p.operationId !== undefined) categoryId(p.operationId, code)
   if (p.limit !== undefined && (!Number.isSafeInteger(p.limit) || (p.limit as number) < 1 || (p.limit as number) > 100)) invalid('Knowledge limit must be between 1 and 100.', code)
+  if (method === 'topic.knowledge.search' && p.categorySpaceId !== undefined) {
+    const { categorySpaceId, ...query } = p
+    return { ...query, spaceId: categorySpaceId } as TopicParams<M>
+  }
   return p as TopicParams<M>
 }
 export function parseTopicResult<M extends TopicMethod>(method: M, value: unknown, params: TopicParams<M>): TopicResult<M> {
@@ -482,7 +493,8 @@ export function parseTopicResult<M extends TopicMethod>(method: M, value: unknow
     const ids = new Set<string>()
     for (const value of p.records) {
       const record = parseTopicSearchRecord(value)
-      if (ids.has(record.searchId) || input.topicId !== undefined && record.topicId !== input.topicId
+      if (ids.has(record.searchId) || input.spaceId !== undefined && record.spaceId !== input.spaceId
+        || input.topicId !== undefined && record.topicId !== input.topicId
         || input.query !== undefined && record.query !== input.query || input.searchId !== undefined && record.searchId !== input.searchId)
         invalid('Search history contains a different requested scope or duplicate observation.', code)
       ids.add(record.searchId)

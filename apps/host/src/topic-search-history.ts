@@ -91,6 +91,7 @@ export class TopicSearchHistoryOwner {
       try {
         const snapshot = await this.load()
         const records = snapshot.records.filter(record => (input.topicId === undefined || record.topicId === input.topicId)
+          && (input.spaceId === undefined || record.spaceId === input.spaceId)
           && (input.query === undefined || record.query === input.query) && (input.searchId === undefined || record.searchId === input.searchId))
         const limit = input.limit ?? 32
         return { records: records.slice(0, limit), hasMore: records.length > limit,
