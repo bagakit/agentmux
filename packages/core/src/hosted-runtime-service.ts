@@ -152,7 +152,7 @@ function count(value: unknown): number {
   return value
 }
 type Consumer = { events?: InitialReader; stopMessages?: () => void; histories: Set<() => void>; readers: Set<() => Promise<void>>; runs: Map<string, () => Promise<void>>; pending: number }
-type RunReaders = { readers: Set<Reader>; open: Promise<AgentMuxRunAttachment>; closing?: Promise<void> }
+type RunReaders = { readers: Set<Reader>; open: Promise<void>; closing?: Promise<void> }
 
 /** One semantic owner and one matching-Run dispatch index. Readers never own a Run's lifecycle. */
 export class AgentMuxHostedRuntimeService {
@@ -617,12 +617,14 @@ export class AgentMuxHostedRuntimeService {
     if (!runId || target.runId !== undefined && target.runId !== runId) throw new AgentMuxError('The Session now refers to another Run.', 'STALE_AGENT_SESSION_BINDING')
     let entry = this.runs.get(runId)
     while (entry?.closing) { await observe(entry.closing, signal); this.assertFence(fence); entry = this.runs.get(runId) }
-    const first = entry === undefined
+    let first: Promise<AgentMuxRunAttachment> | undefined
     if (!entry) {
-      entry = { readers: new Set(), open: Promise.resolve().then(async () => {
+      first = Promise.resolve().then(async () => {
         if (session && this.client.agentSession(session.agentSessionId).run.runId !== runId) throw new AgentMuxError('Session changed while its previous observation closed.', 'STALE_AGENT_SESSION_BINDING')
         return await this.client.refreshRunAttachment({ runId }, afterByte, view, ...(refresh && operationId !== undefined ? [operationId] : []))
-      }) }
+      })
+      // Every reader observes the opening failure. Only the first needs its replay and restore bytes.
+      entry = { readers: new Set(), open: first.then(() => {}) }
       this.runs.set(runId, entry)
     }
     const current = entry
@@ -640,8 +642,8 @@ export class AgentMuxHostedRuntimeService {
       }
     }
     try {
-      const initial = await observe(current.open, signal)
-      const attachment = first ? initial : refresh
+      await observe(current.open, signal)
+      const attachment = first ? await first : refresh
         ? await observe(this.client.refreshRunAttachment({ runId }, afterByte, view, operationId), signal)
         : await observe(this.client.readRunReplay({ runId }, afterByte, view), signal)
       signal?.throwIfAborted(); this.assertFence(fence)
@@ -785,7 +787,7 @@ export class AgentMuxHostedRuntimeService {
       }, dispose }
     }
     const pending: AgentMuxHostedTransferChunk[][] = []
-    let bytes = 0, failed: unknown, output: Reader | undefined, acquired: Awaited<ReturnType<AgentMuxHostedRuntimeService['acquire']>> | undefined
+    let bytes = 0, failed: unknown, output: Reader | undefined, release: (() => Promise<void>) | undefined
     const destination: Reader = { initialId: '', sessions: 'full', get closed() { return output?.closed ?? failed !== undefined },
       enqueue(chunks, metadata) {
         // A newly opening reader confirms its own initial cut. Existing readers receive
@@ -799,10 +801,11 @@ export class AgentMuxHostedRuntimeService {
         }
       }, fail(error) { if (output) output.fail(error); else { failed = error; pending.length = 0 } }, start: async () => {}, close() { pending.length = 0; output?.close() } }
     let released = false
-    const dispose = async () => { if (released) return; released = true; destination.close(); original.readers.delete(dispose); this.pruneConsumer(id, original); await acquired?.dispose() }
+    const dispose = async () => { if (released) return; released = true; destination.close(); original.readers.delete(dispose); this.pruneConsumer(id, original); await release?.() }
     try {
-      acquired = await this.acquire(target, afterByte, view, p.refresh === true,
+      const acquired = await this.acquire(target, afterByte, view, p.refresh === true,
         typeof p.operationId === 'string' ? p.operationId : undefined, destination, p.fence as AgentMuxRuntimeFence, context.signal)
+      release = acquired.dispose
       if (failed !== undefined) throw failed
       if (this.consumers.get(id) !== original || original.events?.closed) throw new AgentMuxError('Consumer closed during Attachment admission.', 'CONTROL_CANCELLED')
       output = attachmentReader(emit, acquired.value, () => { void dispose().catch(error => this.releaseUnconfirmed(error)) })
