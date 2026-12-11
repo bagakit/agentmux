@@ -8,6 +8,9 @@ import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { AgentMuxNotesStorage } from '../src/notes-storage.js'
 import { readSpaceSnapshot, observeSpace } from '../src/space-authority-stream.js'
 import { folderSpaceFacts } from '../src/space-folder.js'
+import { mintObjectId } from '../src/object-id.js'
+import { directoryIdentity, homeZoneId } from '../src/space-identity.js'
+import { mergeProjectSpace, type AgentMuxSpatialGraph } from '../src/spatial-graph.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { createHostWorkspaceResources } from '../../../apps/host/src/workspace-resources.js'
 import { createHostFolderDirectoryOwner } from '../../../apps/host/src/folder-directory-owner.js'
@@ -178,6 +181,58 @@ it.skipIf(!process.env.SPACE_FOLDER_CLI)('the real CLI inspects, explicitly regi
   await writeFile(inspectPath,JSON.stringify({runtimeId:f.source.runtimeId,path:f.directory,expectedResource:observed.resource}))
   const current=await invoke(['space','folder','inspect','--input='+inspectPath])
   expect(current.registrations).toHaveLength(1);expect(current.registrations[0].reference).toEqual(saved.reference)
+})
+
+it.each(['configured', 'directory', 'retained', 'folder-first'])('registers both capabilities on the same original Project · %s', async mode => {
+  const f = await fixture(), runtimeId = f.source.runtimeId
+  const configured = { id: 'registered', hostId: 'local', path: f.directory, name: 'Source' }
+  const { space, zone } = folderSpaceFacts(configured)
+  const { spaceId, hostId, directoryPath } = space
+  const category = { ...space, kind: 'container' as const, projectId: null, name: 'Library' }
+  const homePath = join(f.root, 'notes'), content = directoryIdentity(hostId, homePath)
+  const home = homeZoneId(content), topicId = mintObjectId()
+  if (mode === 'configured') await writeFile(f.configurationPath, JSON.stringify({ workspaces: [configured] }))
+  const inspect = () => f.rpc.call('space.folder.inspect', { runtimeId, path: f.directory })
+  const directory = (await inspect()).resource!
+  const input = mode === 'configured' ? { runtimeId, workspaceId: configured.id, expectedResource: {
+    hostId, workspacePath: directoryPath, projectRootPath: directoryPath
+  } } : { runtimeId, directory }
+  const register = () => f.rpc.call('space.folder.register', input)
+  const first = mode === 'folder-first' ? await register() : undefined
+  const graph: AgentMuxSpatialGraph = (await f.spatial.read())?.graph ?? {
+    spaces: [], zones: [], tabs: [], regions: [], bindings: [], layouts: {}, tabLayouts: {}, resources: {}
+  }
+  graph.spaces[0] = mergeProjectSpace(graph.spaces[0], category)
+  graph.resources['space:' + spaceId] = { spaceId, hostId, directoryPath, title: category.name, kind: 'topic-category', categoryId: 'library' }
+  graph.zones.push({ zoneId: home, hostId, workspaceId: 'notes', kind: 'home', directoryPath: homePath, branch: null })
+  graph.bindings.push({ zoneId: home, spaceId })
+  graph.resources['zone:' + home] = { workspaceId: 'notes', spaceId: content, topicId, contentKind: 'topic' }
+  if (mode === 'retained') {
+    graph.zones.push(zone)
+    graph.bindings.push({ zoneId: zone.zoneId, spaceId })
+  }
+  const before = await f.spatial.commit({ expectedRevision: first?.revision ?? 0, graph })
+  const saved = await register()
+  expect(saved).toMatchObject({ reference: { runtimeId, spaceId }, created: !first, revision: before.revision + (first ? 0 : 1) })
+  if (first) expect(saved.workspaceId).toBe(first.workspaceId)
+  if (mode === 'configured' || mode === 'retained') expect(saved.workspaceId).toBe(configured.id)
+  const created = await f.rpc.call('space.project-topic.create', {
+    spaceId, sourceZoneId: saved.zoneId, topicId: mintObjectId(), title: 'Directory topic', expectedRevision: saved.revision
+  })
+  const result = await f.rpc.call('project.ls', {})
+  expect(result.projects).toMatchObject([{ spaceId, name: category.name, projectId: spaceId, categoryId: 'library',
+    directoryZoneIds: [saved.zoneId, created.zoneId], topicZoneIds: [home, created.zoneId], ownedTopicZoneIds: [home, created.zoneId] }])
+  expect(result.topics).toMatchObject([{ ownerSpaceId: spaceId, topicId }, { ownerSpaceId: spaceId, topicId: created.topicId }])
+  expect((await inspect()).registrations.map(r => r.zoneId)).toEqual([saved.zoneId])
+  expect(await f.rpc.call('space.folder.register', { runtimeId, directory })).toMatchObject({
+    created: false, workspaceId: saved.workspaceId, zoneId: saved.zoneId, revision: created.revision
+  })
+  const reopened = await new AgentMuxSpatialStateStore(f.spatial.path).read()
+  expect(reopened!.graph.resources['zone:' + home]).toEqual(graph.resources['zone:' + home])
+  expect(reopened!.graph.spaces).toEqual([{ ...space, name: category.name }])
+  expect((await f.rpc.call('file.read', { spaceId, zoneId: saved.zoneId, path: 'hello.txt',
+    expectedResource: { hostId, workspaceId: saved.workspaceId, workspacePath: directoryPath } })).result)
+    .toMatchObject({ status: 'read', document: { content: 'Source original file\n' } })
 })
 
 async function retainedDirectory(variant: 'directory' | 'topic' | 'home' | 'other-zone' | 'ambiguous' | 'other-host') {
