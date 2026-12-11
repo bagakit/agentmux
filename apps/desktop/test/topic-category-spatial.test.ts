@@ -222,6 +222,8 @@ describe('Topic Category uses original Core identities through local migration',
       spaceId: directoryIdentity('local', directoryPath) }
     f.categories.push(second)
     const current = (await f.state.read())!
+    // A pre-ownership descriptor still needs all local classification evidence.
+    delete (current.graph.resources['zone:' + zoneId] as Record<string, unknown>).ownerSpaceId
     current.graph.bindings.push({ zoneId, spaceId: second.spaceId })
     const before = await f.state.commit({ expectedRevision: current.revision, graph: current.graph })
     const unknown = { code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }
@@ -229,6 +231,25 @@ describe('Topic Category uses original Core identities through local migration',
     await expect(f.owner.ensureTopic(f.topic, second.categoryId)).rejects.toMatchObject(unknown)
     expect(await f.state.read()).toEqual(before)
   })
+  it('does not turn the first legacy category display into an owner during migration', async () => {
+    const f = await fixture(), zoneId = topicContentZoneId(f.workspace, f.topic)
+    const directoryPath = join(f.root, 'second')
+    const second = { ...f.category, categoryId: '11111111-1111-4111-8111-111111111111', directoryPath,
+      spaceId: directoryIdentity('local', directoryPath) }
+    f.categories.push(f.category, second)
+    await f.owner.ensureCategory(f.category)
+    await f.owner.ensureCategory(second)
+    await f.state.bind({ kind: 'zone-space', zoneId, spaceId: f.category.spaceId }, false)
+    const before = await f.state.bind({ kind: 'zone-space', zoneId, spaceId: second.spaceId }, false)
+    expect(await f.owner.migratePreview()).toMatchObject({ topics: [], unavailable: [{ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }] })
+    await expect(f.owner.migrateApply(before.revision)).rejects.toMatchObject({ code: 'TOPIC_MIGRATION_UNCONFIRMED' })
+    expect(await f.state.read()).toEqual(before)
+    const fixed = await f.state.bind({ kind: 'zone-space', zoneId, spaceId: f.category.spaceId }, true)
+    expect((await f.owner.migratePreview()).topics).toMatchObject([{ topicId: f.topic.id, categorySpaceId: second.spaceId }])
+    await f.owner.migrateApply(fixed.revision)
+    expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: second.spaceId, projectSpaceIds: [second.spaceId] })
+  })
+
   it('transfers only the exact Topic classification while retaining legal Mote references and sibling Zones', async () => {
     const f = await fixture(); await f.owner.migrateApply(1)
     const directoryPath = join(scratchTopicStorageRoots(f.workspace.path).topics, 'category--11111111-1111-4111-8111-111111111111')
