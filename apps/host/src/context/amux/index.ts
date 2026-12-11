@@ -46,27 +46,34 @@ export class ContextMux implements UserContextPort {
       case 'context.query': return this.store.query(input as UserContextParamsMap['context.query'], this.adapters.nativeAccount)
       case 'context.around': return this.store.around(input as UserContextParamsMap['context.around'])
       case 'context.discover': {
-        const {adapterId,accountId,after,query} = input as UserContextParamsMap['context.discover']
+        const { adapterId, accountId, after, groupQuery } = input as UserContextParamsMap['context.discover']
         const channel = this.adapters.channel(adapterId)
-        if (!channel.discover || !channel.capabilities?.includes('discover'))
-          throw new AgentMuxError('Conversation discovery unavailable. Enter an exact conversation ID.', 'CONTROL_UNAVAILABLE')
-        let cursor:string|undefined
+        const scope = groupQuery === undefined ? [adapterId, accountId] : [adapterId, accountId, 'search-groups', groupQuery]
+        let cursor: string | undefined
         if (after) {
-          let saved:unknown
-          try { saved=JSON.parse(after) } catch { denied() }
-          if (!Array.isArray(saved) || saved[0]!==adapterId || saved[1]!==accountId ||
-            saved.length !== 3 && saved.length !== 4) denied()
-          if (saved.length === 4 && saved[2] !== query || saved.length === 3 && query !== undefined) denied()
-          const position = saved.length === 4 ? saved[3] : saved[2]
+          let saved: unknown
+          try { saved = JSON.parse(after) } catch { denied() }
+          if (!Array.isArray(saved) || saved.length !== scope.length + 1 ||
+              !scope.every((part, index) => saved[index] === part)) denied()
+          const position = saved.at(-1)
           if (typeof position !== 'string' || !position) denied()
-          cursor=position
+          cursor = position
         }
-        const page=await channel.discover(accountId,cursor,()=>caller.assertCurrent(),caller.signal,query)
-        await caller.assertCurrent()
-        if (page.next!==null && (!page.next || page.next===cursor)) denied()
-        return {adapterId,accountId,conversations:page.conversations,
-          next:page.next===null ? null : JSON.stringify(query === undefined
-            ? [adapterId,accountId,page.next] : [adapterId,accountId,query,page.next])}
+        const current = () => caller.assertCurrent()
+        let page
+        if (groupQuery !== undefined) {
+          if (!channel.searchGroups || !channel.capabilities?.includes('search-groups'))
+            throw new AgentMuxError('Group search unavailable. Browse conversations or enter an exact ID.', 'CONTROL_UNAVAILABLE')
+          page = await channel.searchGroups(accountId, groupQuery, cursor, current, caller.signal)
+        } else {
+          if (!channel.discover || !channel.capabilities?.includes('discover'))
+            throw new AgentMuxError('Conversation directory unavailable. Enter an exact conversation ID.', 'CONTROL_UNAVAILABLE')
+          page = await channel.discover(accountId, cursor, current, caller.signal)
+        }
+        await current()
+        if (page.next !== null && (!page.next || page.next === cursor)) denied()
+        return { adapterId, accountId, conversations: page.conversations,
+          next: page.next === null ? null : JSON.stringify([...scope, page.next]) }
       }
       case 'context.connectors': return this.adapters.connectors()
       case 'context.accounts': {

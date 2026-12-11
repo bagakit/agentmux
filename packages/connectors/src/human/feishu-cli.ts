@@ -1,6 +1,6 @@
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
-import { chatListPage, chatPage, chats, filterChatPage, messagePage, messagePageBytes, messages } from './feishu-history.js'
-import { discoverySize } from './discovery.js'
+import { chatPage, chats, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages } from './feishu-history.js'
+import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, unconfirmed } from './lark-cli.js'
 
@@ -82,47 +82,41 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
     if (cli.generation() !== initial) throw accountChanged()
     signal?.throwIfAborted()
   }
-  async function get(path: typeof identityPath | typeof chats | typeof messages, params: Record<string, string>) {
-    check()
-    // The CLI otherwise auto-saves non-JSON 2xx responses as local files.
-    // --jq . requires JSON and preserves the complete success envelope.
-    const args = ['api', 'GET', '/open-apis' + path, '--as', 'user', '--profile', self.profile, '--json', '--jq', '.', '--params', '-']
-    const reply = await cli.run(args, params, path === messages ? messagePageBytes : undefined)
-    check()
-    if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user' || !isRecord(reply.data)) throw unconfirmed()
-    return reply.data
+  const asUser = ['--as', 'user', '--profile', self.profile, '--json', '--jq', '.']
+  // --jq . requires JSON instead of letting the CLI save a binary response.
+  function get(path: typeof identityPath | typeof chats | typeof messages) {
+    return ['api', 'GET', '/open-apis' + path, ...asUser, '--params', '-']
   }
-  async function listSearch(after: string | undefined, assertCurrent: () => Promise<void>) {
-    await assertCurrent()
-    const args = ['im', '+chat-list', '--as', 'user', '--profile', self.profile, '--types', 'p2p,group',
-      '--page-size', String(discoverySize), '--format', 'json', '--jq', '.']
-    if (after !== undefined) args.push('--page-token', after)
-    const reply = await cli.run(args, undefined, 512 * 1024, 20_000)
+  async function read(args: string[], params: Record<string, string> | undefined, assertCurrent?: () => Promise<void>, limit?: number) {
+    if (assertCurrent) await assertCurrent()
+    check()
+    const reply = await cli.run(args, params, limit, 20_000)
     check()
     if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user' || !isRecord(reply.data)) throw unconfirmed()
-    if ((await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
+    if (assertCurrent && (await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
     check()
     return reply.data
   }
-  const identity = await get(identityPath, {})
+  const identity = await read(get(identityPath), {})
   if (identity.open_id !== self.openId) throw accountChanged()
   return {
     accountId: self.accountId,
-    async read(path: typeof chats | typeof messages, params: Record<string, string>, assertCurrent: () => Promise<void>) {
-      await assertCurrent()
-      const data = await get(path, params)
-      if ((await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
-      check()
-      return data
+    read(path: typeof chats | typeof messages, params: Record<string, string>, assertCurrent: () => Promise<void>) {
+      return read(get(path), params, assertCurrent, path === messages ? messagePageBytes : undefined)
     },
-    listSearch
+    searchGroups(query: string, after: string | undefined, assertCurrent: () => Promise<void>) {
+      const args = ['im', '+chat-search', ...asUser, '--query', query,
+        '--search-types', joinedGroupTypes.join(','), '--page-size', String(discoverySize)]
+      if (after !== undefined) args.push('--page-token', discoveryCursor(after))
+      return read(args, undefined, assertCurrent)
+    }
   }
 }
 
 export function createFeishuCliContextChannel(): UserContextChannel {
   return {
     adapterId,
-    capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'on-demand'],
+    capabilities: ['account', 'discover', 'search-groups', 'history', 'range', 'edits', 'deletions', 'on-demand'],
     nativeAccount(accountId) {
       const account = parseAccount(accountId)
       return account && { namespace: account.brand, accountId: account.openId }
@@ -133,11 +127,12 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     async account(signal, expected) {
       return (await verify(expected === undefined ? undefined : selection(expected), signal)).accountId
     },
-    async discover(accountId, after, assertCurrent, signal, query) {
+    async searchGroups(accountId, query, after, assertCurrent, signal) {
       const user = await verify(selection(accountId), signal)
-      if (query !== undefined) {
-        return filterChatPage(chatListPage(after).decode(await user.listSearch(after, assertCurrent)), query)
-      }
+      return groupSearchPage(await user.searchGroups(query, after, assertCurrent), after, 'cli')
+    },
+    async discover(accountId, after, assertCurrent, signal) {
+      const user = await verify(selection(accountId), signal)
       const page = chatPage(after)
       return page.decode(await user.read(chats, { ...page.params, types: 'p2p,group' }, assertCurrent))
     },

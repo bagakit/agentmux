@@ -101,7 +101,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
     drafts.set(key, form)
   }, [drafts, key, form])
   const action = useSettingsSave()
-  const picker = useConversationPicker(active ? account : undefined)
+  const picker = useConversationPicker(active ? account : undefined, connector?.capabilities.includes('search-groups'))
   const checking = active && !!saved
   const check = useContextRead(checking, 'context.sources', saved ? { source: saved.source } : {})
   // A draft survives leaving this Home. An observation must not survive leaving it.

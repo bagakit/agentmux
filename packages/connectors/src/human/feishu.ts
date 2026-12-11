@@ -1,22 +1,22 @@
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
-import { chatPage, chats, invalid, messagePage, messagePageBytes, messages, record } from './feishu-history.js'
+import { chatPage, chats, groupSearchPage, joinedGroupTypes, invalid, messagePage, messagePageBytes, messages, record } from './feishu-history.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuTextBody } from '../adapters/feishu/protocol.js'
 
 const origin = 'https://open.feishu.cn/open-apis'
-async function request(path: string, token: string, signal?: AbortSignal, body?: string): Promise<Record<string, unknown>> {
+async function request(path: string, token: string, signal?: AbortSignal, post?: { kind: 'send' | 'search'; body: string }): Promise<Record<string, unknown>> {
   const timeout = AbortSignal.timeout(20_000)
   try {
     const response = await fetch(origin + path, {
       redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      ...(body === undefined ? { method: 'GET' } : { method: 'POST', body })
+      ...(post ? { method: 'POST', body: post.body } : { method: 'GET' })
     })
     // Bound a single decoded page before buffering it. Allow for escaped bodies plus native metadata.
-    const limit = path.startsWith(messages) && !body ? messagePageBytes : 512 * 1024
+    const limit = path.startsWith(messages) && !post ? messagePageBytes : 512 * 1024
     const reply = record(await readPage(response, limit))
     if (!response.ok || reply.code !== 0) {
       switch (reply.code) {
@@ -31,7 +31,7 @@ async function request(path: string, token: string, signal?: AbortSignal, body?:
     }
     return record(reply.data)
   } catch (error) {
-    if (body !== undefined) throw new AgentMuxError('Feishu send unconfirmed. Inspect the original operation before any further action.', 'FEISHU_CONTEXT_SEND_UNCONFIRMED')
+    if (post?.kind === 'send') throw new AgentMuxError('Feishu send unconfirmed. Inspect the original operation before any further action.', 'FEISHU_CONTEXT_SEND_UNCONFIRMED')
     if (error instanceof ContextAccessError) throw error
     throw new AgentMuxError('Feishu read unconfirmed. Check the user token and permissions on this Host, then retry.', 'FEISHU_CONTEXT_READ_UNCONFIRMED')
   }
@@ -91,7 +91,7 @@ function matchesText(body: unknown, expected: string) {
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
   return {
     adapterId: 'feishu',
-    capabilities: ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
+    capabilities: ['account', 'discover', 'search-groups', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
     nativeAccount(accountId) {
       return isOpenId(accountId) ? { namespace: 'feishu', accountId } : undefined
     },
@@ -106,6 +106,17 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       await assertCurrent()
       signal?.throwIfAborted()
       return page.decode(await request(chats + '?' + new URLSearchParams(page.params), token, signal))
+    },
+    async searchGroups(accountId, query, after, assertCurrent, signal) {
+      const { params } = chatPage(after)
+      const { token } = await userIdentity(directory, signal, accountId)
+      // Match +chat-search's quoted hyphenated keywords.
+      const keyword = query.includes('-') && !/^".*"$/u.test(query) ? JSON.stringify(query) : query
+      const body = JSON.stringify({ query: keyword, filter: { search_types: joinedGroupTypes } })
+      await assertCurrent()
+      signal?.throwIfAborted()
+      const data = await request('/im/v2/chats/search?' + new URLSearchParams(params), token, signal, { kind: 'search', body })
+      return groupSearchPage(data, after, 'api')
     },
     openWindow: openHistoryWindow,
     openLiveWindow,
@@ -145,7 +156,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       const token = await authenticate(source, directory, signal)
       await assertCurrent()
       signal?.throwIfAborted()
-      const data = await request(messages + '?receive_id_type=chat_id', token, signal, body)
+      const data = await request(messages + '?receive_id_type=chat_id', token, signal, { kind: 'send', body })
       const sender = data.sender as Record<string, unknown> | undefined
       if (data.msg_type !== undefined && data.msg_type !== 'text' ||
           data.body !== undefined && !matchesText(data.body, text) ||

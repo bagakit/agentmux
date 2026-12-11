@@ -3,7 +3,7 @@ import { rpcRecord } from '../rpc-data.js'
 
 /** User-account channels have no bot binding, raw credentials or caller-selected API path. */
 export type ContextSource = { adapterId: string; accountId: string; channelId: string }
-export const contextCapabilities = ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
+export const contextCapabilities = ['account', 'discover', 'search-groups', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
 export type ContextCapability = typeof contextCapabilities[number]
 /** UTC epoch milliseconds. Includes from and excludes to. */
 export type ContextRange = { from: number; to: number }
@@ -17,6 +17,7 @@ export type ContextSignal = {
   automationEvent?: 'group' | 'mention' | 'direct'
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
 }
+type ConversationPage = { conversations: { channelId: string; name?: string }[]; next: string | null }
 export type UserContextChannel = {
   adapterId: string
   readonly capabilities?: readonly ContextCapability[]
@@ -29,8 +30,9 @@ export type UserContextChannel = {
   account(signal?: AbortSignal, accountId?: string): Promise<string>
   /** Verify this account and recheck authority before reading one native page of at most 50
    * conversations. Even an empty page may have a continuation. Discovery grants no access. */
-  discover?(accountId: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal, query?: string):
-    Promise<{ conversations: { channelId: string; name?: string }[]; next: string | null }>
+  discover?(accountId: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<ConversationPage>
+  /** Submit an explicit keyword to this account's platform for joined groups only. Preserve native rank. */
+  searchGroups?(accountId: string, query: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<ConversationPage>
   /** Build a durable first-page cursor, or reopen the same unfinished window without its page token. No I/O. */
   openWindow?(source: ContextSource, cursor: string | null, range?: ContextRange): string
   /** Freeze an initial live window from this inclusive UTC millisecond. Unlike a backfill,

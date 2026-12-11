@@ -24,7 +24,7 @@ type SourcePolicy = Pick<HumanSource, 'enabled' | 'retention'>
 export type HumanSourceParamsMap = {
   'context.query': ContextQuery
   'context.around': ContextAround
-  'context.discover': { adapterId:string; accountId:string; after?:string; query?:string }
+  'context.discover': { adapterId:string; accountId:string; after?:string; groupQuery?:string }
   'context.accounts': { adapterId: string }
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
@@ -57,7 +57,7 @@ export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod 
   typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
 
 const fields = {
-  'context.discover':['adapterId','accountId','after','query'],
+  'context.discover':['adapterId','accountId','after','groupQuery'],
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
@@ -83,9 +83,9 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       id(p.adapterId,code)
       id(p.accountId,code)
       if ('after' in p) discoveryPosition(p.after,code)
-      if ('query' in p) {
-        if (typeof p.query !== 'string' || !p.query.trim() || p.query.trim().length > 64 || /[\0-\x1f\x7f]/u.test(p.query)) invalid(code)
-        p.query = p.query.trim()
+      if ('groupQuery' in p) {
+        if (typeof p.groupQuery !== 'string' || !p.groupQuery.trim() || Array.from(p.groupQuery.trim()).length > 64 || /[\0-\x1f\x7f]/u.test(p.groupQuery)) invalid(code)
+        p.groupQuery = p.groupQuery.trim()
       }
       break
     case 'context.accounts':

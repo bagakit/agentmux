@@ -1,5 +1,4 @@
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource } from '@agentmux/core'
-import { humanConversationMatcher, type HumanConversation } from '@agentmux/core/context-discovery'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
 import { historyWindow } from './history.js'
@@ -67,24 +66,18 @@ export function chatPage(after?: string) {
   }
 }
 
-export function chatListPage(after?: string) {
-  return {
-    decode(data: Record<string, unknown>) {
-      const meta = data.meta === undefined ? {} : record(data.meta)
-      const pagination = meta.pagination === undefined ? {} : record(meta.pagination)
-      const complete = pagination.complete
-      const hasMore = typeof data.has_more === 'boolean' ? data.has_more :
-        typeof pagination.has_more === 'boolean' ? pagination.has_more :
-          typeof complete === 'boolean' ? !complete : invalidDiscovery()
-      const token = data.page_token ?? pagination.next_token
-      if (hasMore && typeof token !== 'string') invalidDiscovery()
-      return discoveryPage(data.chats, hasMore ? discoveryCursor(token) : null, after, 'chat_id', /^oc_[\w-]+$/u)
-    }
-  }
-}
-
-export function filterChatPage(page: { conversations: HumanConversation[]; next: string | null }, query: string) {
-  return { conversations: page.conversations.filter(humanConversationMatcher(query)), next: page.next }
+// Both transports restrict the platform search to membership. A native hit
+// may match a member name or pinyin, without matching the displayed label.
+export const joinedGroupTypes = ['private', 'public_joined', 'external'] as const
+export function groupSearchPage(data: Record<string, unknown>, after: string | undefined, transport: 'api' | 'cli') {
+  if (typeof data.has_more !== 'boolean' || data.notice) invalidDiscovery()
+  const next = data.has_more ? discoveryCursor(data.page_token || data.next_page_token) : null
+  const raw = transport === 'cli' ? data.chats : data.items
+  // +chat-search serializes its nil slice as null for zero matches.
+  if (raw === null && data.total === 0 && !data.has_more) return { conversations: [], next: null }
+  if (!Array.isArray(raw) || raw.length > discoverySize) invalidDiscovery()
+  const rows = transport === 'cli' ? raw : raw.map(item => item?.meta_data)
+  return discoveryPage(rows, next, after, 'chat_id', /^oc_[\w-]+$/u)
 }
 
 export function messagePage(source: ContextSource, cursor: string | null) {
