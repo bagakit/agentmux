@@ -10,7 +10,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { desktopProjectCatalog, openDirectoryTopic } from '../src/renderer/src/lib/project-topic-navigation'
 import { useAppStore } from '../src/renderer/src/store'
-import { directoryIdentity, originalTopicAddress, workspaceZoneId } from '../src/shared/space-addresses'
+import { directoryIdentity, originalTopicAddress, topicSpatialAddress, workspaceZoneId } from '../src/shared/space-addresses'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { qualityTopics, seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from './fixtures/topics-navigation-quality'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -35,6 +35,37 @@ beforeEach(() => {
     scratchTopicSnapshots: { [topicWorkspace.id]: { ...state.scratchTopicSnapshots[topicWorkspace.id]!, topics: [original] } } })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([original])
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+})
+
+it('restores the managed owner independently of a shared description and the original content identity', () => {
+  const state = useAppStore.getState()
+  const graph = desktopSpatialGraph(state, [original])
+  const origin = graph.resources['zone:' + home.zoneId] as Record<string, string>
+  origin.ownerSpaceId = spaceId
+  const bindings = desktopBindingsFromSpatial(graph, state.config)
+  const observed = { ...state, spaceZoneBindings: bindings }
+  const restored = desktopSpatialGraph(observed, [original])
+  expect(restored.resources['zone:' + home.zoneId]).toMatchObject({ spaceId: home.spaceId, ownerSpaceId: spaceId, topicId: original.id })
+  expect(desktopProjectCatalog(observed).byZone.get(home.zoneId)).toMatchObject({ ownerSpaceId: spaceId, source: 'managed' })
+  expect(topicSpatialAddress(state.config, original, bindings, state.topicCategories)).toEqual({ spaceId, zoneId: home.zoneId })
+  expect(topicSpatialAddress(state.config, original, bindings, state.topicCategories, topicCategory.spaceId))
+    .toEqual({ spaceId: topicCategory.spaceId, zoneId: home.zoneId })
+  expect(originalTopicAddress(topicWorkspace, original, bindings)).toEqual(home)
+  bindings[home.zoneId]!.relations![spaceId] = false
+  expect(topicSpatialAddress(state.config, original, bindings, state.topicCategories)).toBeNull()
+  expect(topicSpatialAddress(state.config, original, bindings, state.topicCategories, spaceId)).toBeNull()
+  expect(topicSpatialAddress(state.config, original, bindings, state.topicCategories, topicCategory.spaceId))
+    .toEqual({ spaceId: topicCategory.spaceId, zoneId: home.zoneId })
+})
+
+it('opens a shared managed Topic through the clicked folder membership and keeps the original owner', async () => {
+  const before = useAppStore.getState()
+  vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(original)
+  await dom.render(<WorkspaceTopicsPanel workspace={topicWorkspace} categorySpaceId={spaceId} onRevealDirectory={vi.fn()} />)
+  await dom.click('.workspace-topic-entry[data-topic-id]')
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: home.zoneId, topicId: original.id })
+  expect(desktopProjectCatalog(useAppStore.getState()).byZone.get(home.zoneId)?.ownerSpaceId).toBe(topicCategory.spaceId)
+  expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
 })
 
 it('keeps summary matches reachable when no project can display the Topic', async () => {

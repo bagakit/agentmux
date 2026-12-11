@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
+import { directoryIdentity } from '../src/shared/space-addresses'
 import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { api } from '../src/renderer/src/lib/api'
@@ -28,14 +29,17 @@ it('shows each original project once under its device and preserves member bindi
   const before = useAppStore.getState()
   await dom.render(<WorkspaceSidebar />)
   const entries = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
-  expect(entries.map(node=>node.dataset.projectEntrySpace).sort()).toEqual([topicCategory.spaceId,other.spaceId].sort())
+  const directoryId = directoryIdentity(folder.hostId, folder.path)
+  expect(entries.map(node=>node.dataset.projectEntrySpace).sort()).toEqual([topicCategory.spaceId,other.spaceId,directoryId].sort())
+  const folderOverview = entries.find(node => node.dataset.projectEntrySpace === directoryId)!
+  expect(folderOverview.getAttribute('aria-label')).toBe('Product research overview · 0 Topics')
   expect(dom.container.querySelectorAll('[data-folder-host="local"] [data-workspace-id="code"]')).toHaveLength(1)
   const row = entries.find(node=>node.dataset.projectEntrySpace===topicCategory.spaceId)!
   expect(row.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe('local')
   expect(row.querySelector('strong')?.textContent).toBe('Product research')
   expect(row.querySelector('small')?.textContent).toBe('7')
   expect(row.getAttribute('aria-label')).toBe('Product research overview · 7 Topics')
-  const remote = entries.find(node=>node!==row)!
+  const remote = entries.find(node=>node.dataset.projectEntrySpace===other.spaceId)!
   expect(remote.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe(other.hostId)
   expect(remote.querySelector('strong')?.textContent).toBe('Product research')
   expect(remote.querySelector('small')?.textContent).toBe('1')
@@ -45,6 +49,8 @@ it('shows each original project once under its device and preserves member bindi
   expect(dom.container.textContent).toContain('Project not confirmed for 1 Topic')
   expect(dom.container.querySelector('[aria-label="All Topics overview"] small')?.textContent).toBe(String(qualityTopics.length))
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selection)
+  await act(async () => folderOverview.click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: directoryId, zoneId: null, topicId: null })
   await act(async () => row.click())
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, zoneId: null, topicId: null })
   await act(async () => remote.click())

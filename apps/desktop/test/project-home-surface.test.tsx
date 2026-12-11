@@ -70,10 +70,10 @@ it('renders a Project home and routes actions through existing Topic and Workspa
   expect(dom.container.querySelector('[aria-label="Continue Design direction"]')).not.toBeNull()
 
   await dom.click('[aria-label="Open Design direction"]')
-  expect(open).toHaveBeenCalledWith(topic.id, scratch.id)
+  expect(open).toHaveBeenCalledWith(topic.id, scratch.id, { displaySpaceId: category.spaceId })
   const newTopic = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('New Topic'))!
   await act(async () => newTopic.click())
-  expect(create).toHaveBeenCalledWith(undefined, undefined, { categoryId: category.categoryId })
+  expect(create).toHaveBeenCalledWith(undefined, undefined, { spaceId: category.spaceId })
 
   const files = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Open Knowledge'))!
   await act(async () => files.click())
@@ -131,7 +131,7 @@ it('gives an empty Project one creation action without repeating the Topic entry
   expect(dom.container.querySelector('[aria-label="Create first Topic"]')).not.toBeNull()
   expect(dom.container.querySelector('[aria-label="Start a Topic"]')).toBeNull()
   await dom.click('[aria-label="Create first Topic"]')
-  expect(create).toHaveBeenCalledWith(undefined, undefined, { categoryId: category.categoryId })
+  expect(create).toHaveBeenCalledWith(undefined, undefined, { spaceId: category.spaceId })
 })
 
 it('does not create a Topic for a retained project from another device', async () => {
@@ -222,7 +222,7 @@ it('preserves existing Topics through a read failure and restores creation after
   const createButton = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create first Topic"]')!
   expect(createButton.disabled).toBe(false)
   await act(async () => createButton.click())
-  expect(create).toHaveBeenCalledWith(undefined, undefined, { categoryId: category.categoryId })
+  expect(create).toHaveBeenCalledWith(undefined, undefined, { spaceId: category.spaceId })
 })
 
 it('keeps the existing Open action focused while the real directory refresh is pending', async () => {
@@ -366,7 +366,7 @@ it('keeps a discovered Topic openable while its project count remains unconfirme
   const newTopic = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('New Topic'))
   expect(newTopic?.disabled).toBe(true)
   await dom.click('[aria-label="Open Design direction"]')
-  expect(open).toHaveBeenCalledWith(topic.id, scratch.id)
+  expect(open).toHaveBeenCalledWith(topic.id, scratch.id, { displaySpaceId: projectB.spaceId })
 })
 
 it('surfaces a Topic directory read error without discarding the project entry', async () => {
@@ -441,7 +441,7 @@ it('opens an existing Topic when there is no recent or recoverable session', asy
   expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
   expect([...dom.container.querySelectorAll('button')].filter(button => button.textContent?.includes('New Topic'))).toHaveLength(1)
   await dom.click('[aria-label="Open Design direction"]')
-  expect(open).toHaveBeenCalledWith(topic.id, scratch.id)
+  expect(open).toHaveBeenCalledWith(topic.id, scratch.id, { displaySpaceId: category.spaceId })
 })
 
 const original = { ...composerSession(), workspacePath: topic.physicalDirectoryPath }
