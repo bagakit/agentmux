@@ -49,7 +49,8 @@ subscription separately. Neither recording nor execution marks messages reviewed
 history access or authorizes sending.
 
 The local user can inspect `amux automation history --input FILE` with target and [from,to)
-in Unix milliseconds. Pass next as before. Inspect execution for count, status, saved
+in Unix milliseconds. For one grant include its exact subscriptionId. Pass next as before
+with the same target, window and subscriptionId. Inspect execution for count, status, saved
 destination and the receiving agentSessionId when known. Use execution.threadId or a
 threadId from amux schedule history for an existing Thread. For an Agent, use
 schedule.targetAgentId from amux schedule inspect when present. Accepted confirms input
