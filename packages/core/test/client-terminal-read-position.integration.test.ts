@@ -28,7 +28,7 @@ it.skipIf(!['darwin-arm64', 'linux-x64'].includes(platform))(
     let runtime: Awaited<ReturnType<typeof activateRuntime>> | undefined
     let native: CtxmuxClient | undefined
     const client = new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore() })
-    let run: Awaited<ReturnType<typeof native.start>> | undefined
+    let run: Awaited<ReturnType<CtxmuxClient['start']>> | undefined
     let hosted: Awaited<ReturnType<typeof hostedTestClient>> | undefined
     try {
       const stateDir = defaultCtxmuxStateDirectory()
@@ -47,6 +47,17 @@ it.skipIf(!['darwin-arm64', 'linux-x64'].includes(platform))(
       await client.connectRuntime()
       const events: AgentMuxClientEvent[] = []
       client.onEvent(event => events.push(event))
+      const waitForOutput = (expected: string) => vi.waitFor(() => {
+        const output = events.filter(event => event.type === 'terminal-output')
+        expect(Buffer.concat(output.map(event => event.dataBytes))).toEqual(Buffer.from(expected))
+        expect(output.map(event => event.data).join('')).toBe(expected)
+        let cursor = 10
+        for (const event of output) {
+          expect(event.run.runId).toBe(original.id)
+          expect(event.evidence.outputByteRange).toEqual({ startByte: cursor, endByte: cursor + event.dataBytes.length })
+          cursor += event.dataBytes.length
+        }
+      })
       const first = await client.attachTerminal(original.id, 0, { kind: 'terminal-read' })
       const atStart = position(first)
       expect(atStart.throughByte).toBe(10)
@@ -54,26 +65,49 @@ it.skipIf(!['darwin-arm64', 'linux-x64'].includes(platform))(
       await endpoint.resize(original.id, { cols: 76, rows: 26 })
       await endpoint.resize(original.id, { cols: 72, rows: 27 })
       const saved = { ...atStart, resizeRevision: atStart.resizeRevision + 1 }
-      await endpoint.input(original.id, 'TAIL\n')
-      await vi.waitFor(() => expect(events.filter(event => event.type === 'terminal-output').at(-1)?.data).toBe('TAIL\n'))
+      const runIdentity = { id: original.id, pid: original.pid }
+      expect(await endpoint.input(original.id, 'TAIL\n')).toMatchObject({
+        run: runIdentity, receipt: { type: 'input', range: { start_byte: 0, end_byte: 5 } }
+      })
+      await waitForOutput('TAIL\n')
 
       hosted = await hostedTestClient(client)
-      const reopened = await hosted.sdk.readRunReplay({ runId: original.id }, 0, { kind: 'terminal-read', position: saved })
-      expect(position(reopened)).toEqual(saved)
-      expect(reopened.run).toMatchObject({ runId: original.id, pid: original.pid, latestOutputBytes: 15 })
-      const steps = [...terminalContinuationSteps(reopened)]
-      expect(steps.map(step => step.type)).toEqual(['restore', 'resized', 'read-position', 'resized', 'data'])
-      expect(steps.filter(step => step.type === 'resized').map(step => [step.throughByte, step.resizeRevision]))
-        .toEqual([[10, saved.resizeRevision], [10, saved.resizeRevision + 1]])
+      const { sdk } = hosted
+      const reopen = async (requested: typeof saved, latestOutputBytes: number) => {
+        const snapshot = await sdk.readRunReplay({ runId: original.id }, 0, { kind: 'terminal-read', position: requested })
+        expect(snapshot.run).toMatchObject({ runId: original.id, pid: original.pid, latestOutputBytes })
+        expect(position(snapshot)).toEqual(requested)
+        expect(snapshot.gap).toBeNull()
+        expect(snapshot.replay[0]?.startByte).toBe(10)
+        // PTY packet boundaries may vary. Preserve each byte's order relative to resize and read-position.
+        const ordered = []
+        for (const step of terminalContinuationSteps(snapshot)) {
+          if (step.type === 'data') ordered.push(...step.dataBytes)
+          else ordered.push(step)
+        }
+        return ordered
+      }
+      const restore = { type: 'restore', checkpoint: { throughByte: 10, resizeRevision: atStart.resizeRevision } }
+      const firstResize = { type: 'resized', throughByte: 10, resizeRevision: saved.resizeRevision, size: { cols: 76, rows: 26 } }
+      const secondResize = { type: 'resized', throughByte: 10, resizeRevision: saved.resizeRevision + 1, size: { cols: 72, rows: 27 } }
+      const tail = Buffer.from('TAIL\n')
+      expect(await reopen(saved, 15)).toMatchObject([
+        restore, firstResize, { type: 'read-position', position: saved }, secondResize, ...tail
+      ])
 
-      await expect(hosted.sdk.readRunReplay({ runId: original.id }, 0, { kind: 'terminal-read',
+      // A reader at the head still needs the original bytes from its checkpoint to rebuild the screen.
+      const advanced = { ...saved, throughByte: 15, resizeRevision: secondResize.resizeRevision }
+      const throughPosition = [restore, firstResize, secondResize, ...tail, { type: 'read-position', position: advanced }]
+      expect(await reopen(advanced, 15)).toMatchObject(throughPosition)
+
+      await expect(sdk.readRunReplay({ runId: original.id }, 0, { kind: 'terminal-read',
         position: { ...saved, seedId: randomUUID() } }))
         .rejects.toMatchObject({ code: 'TERMINAL_READ_POSITION_UNAVAILABLE' })
-      const receipt = await endpoint.input(original.id, 'LIVE\n')
-      expect(receipt.receipt.range).toEqual({ start_byte: 5, end_byte: 10 })
-      await vi.waitFor(() => expect(events.filter(event => event.type === 'terminal-output').at(-1)).toMatchObject({
-        run: { runId: original.id }, data: 'LIVE\n', evidence: { outputByteRange: { startByte: 15, endByte: 20 } }
-      }))
+      expect(await endpoint.input(original.id, 'LIVE\n')).toMatchObject({
+        run: runIdentity, receipt: { type: 'input', range: { start_byte: 5, end_byte: 10 } }
+      })
+      await waitForOutput('TAIL\nLIVE\n')
+      expect(await reopen(advanced, 20)).toMatchObject([...throughPosition, ...Buffer.from('LIVE\n')])
       expect(await endpoint.status(original.id)).toMatchObject({ pid: original.pid, state: { type: 'running' } })
     } finally {
       try { await hosted?.dispose(); await client.dispose() }
