@@ -44,6 +44,7 @@ api.topics.call = async (method, params) => {
   }
   if (method === 'topic.category.ls') return { categories: [topicCategory], unavailable: [] }
   if (method === 'topic.inspect') return { topic: { topicId: params.topicId, title: qualityTopics.find(topic => topic.id === params.topicId)?.title,
+    hostId: topicWorkspace.hostId, ownerSpaceId: topicCategory.spaceId, projectSpaceIds: [topicCategory.spaceId],
     categorySpaceIds: [topicCategory.spaceId] }, unavailable: [] }
   if (method === 'topic.knowledge.ls' || method === 'topic.knowledge.search') return { entries: [], documents: [], unavailable: [], observation: { unavailable: [] } }
   throw new Error('Unconfigured private transport: ' + method)
@@ -84,6 +85,13 @@ window.topicsQuality = {
   unconfirmed() { useAppStore.setState(state=>({ workbenchSpaceSelection:originalSelection,
     scratchTopicSnapshots:{[topicWorkspace.id]:{...state.scratchTopicSnapshots[topicWorkspace.id],topics:qualityTopics}},
     topicCategories: [{ ...topicCategory, readError: 'Project description is temporarily unavailable.' }] })) },
+  reconnectFixture() {
+    useAppStore.setState({ refreshSpatialState: async () => {
+      const state = useAppStore.getState()
+      const graph = desktopSpatialGraph(state, await api.scratch.listTopics())
+      useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, state.config) })
+    } })
+  },
   registerProjectFolder() {
     const folder = { ...topicWorkspace, id: 'project-folder', path: topicCategory.directoryPath, name: 'Research folder' }
     const sibling = { ...folder, id: 'research-notes', name: topicCategory.title, path: fixturePath('private/notes') }

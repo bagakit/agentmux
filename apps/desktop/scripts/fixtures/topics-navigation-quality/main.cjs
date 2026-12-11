@@ -11,11 +11,11 @@ app.whenReady().then(async () => { try {
   const read = code => win.webContents.executeJavaScript(code)
   const until = async (label, code) => { const deadline = Date.now() + 12000; do { if (await read(code)) return; await new Promise(done => setTimeout(done, 40)) } while (Date.now() < deadline); throw new Error('Scene not ready: ' + label) }
   const paint = () => read('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
-  const click = async selector => {
+  const click = async (selector, button = 'left') => {
     const point = await read(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw Error('Missing actual control'); const r = node.getBoundingClientRect(); return { x:r.x+r.width/2, y:r.y+r.height/2 } })()`)
     assert.ok(point.x > 0 && point.y > 0)
-    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
-    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, clickCount: 1 })
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button, clickCount: 1 })
     await paint()
   }
   const hitTarget = async selector => {
@@ -221,8 +221,16 @@ app.whenReady().then(async () => { try {
   report.assertions.push({name:'mixed-topics-direct-navigation',zoneId})
   const projectId = await read('topicsQuality.registerProjectFolder()')
   await until('one original Project row', `document.querySelector('[data-workspace-id="project-folder"]')?.closest('[data-space-entry]')?.querySelector('[data-project-entry-space]')?.dataset.projectEntrySpace === ${JSON.stringify(projectId)}`)
-  assert.equal(await read('document.querySelectorAll("[data-project-entry-space]").length'), 1)
-  await click('[data-project-entry-space]')
+  const overviewFor = id => `[data-space-entry]:has([data-workspace-id="${id}"]) [data-project-entry-space]`
+  const projects = await read('[...document.querySelectorAll("[data-project-entry-space]")].map(row => row.dataset.projectEntrySpace)')
+  assert.equal(projects.length, 3)
+  assert.equal(new Set(projects).size, 3)
+  const searchId = await read(`document.querySelector('${overviewFor('search')}').dataset.projectEntrySpace`)
+  await click(overviewFor('search'))
+  await until('directory project home', `document.querySelector('[data-project-home-space]')?.dataset.projectHomeSpace === ${JSON.stringify(searchId)} && document.querySelector('.workspace-topic-index-header strong')?.textContent === 'Search engine'`)
+  assert.equal(await read('document.querySelectorAll(".workspace-topic-entry[data-zone-id]").length'), 1)
+  await captureAction('topics-directory-home', 'A registered directory offers a Topic overview and creation', '[aria-label="Create new Topic"]:enabled')
+  await click(overviewFor('project-folder'))
   await until('original project overview', `topicsQuality.facts().selection?.spaceId === ${JSON.stringify(projectId)} && document.querySelector('.workspace-topic-index-header strong')?.textContent === 'Product research'`)
   assert.match(await read(`document.querySelector('[data-workspace-id="project-folder"] small')?.textContent`), /product$/)
   assert.match(await read(`document.querySelector('[data-workspace-id="research-notes"] small')?.textContent`), /notes$/)
@@ -234,6 +242,21 @@ app.whenReady().then(async () => { try {
     assert.ok(readable, 'Show the distinguishing directory suffix for ' + id)
   }
   await capture('topics-registered-folder', 'A Project keeps both actions and a visible path beside its namesake', null)
+  await click('.workspace-topic-entry[data-topic-id]', 'right')
+  await until('move action', `[...document.querySelectorAll('[role="menuitem"]')].some(node => node.textContent.includes('Move to project'))`)
+  await read(`[...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent.includes('Move to project')).click()`)
+  await until('unavailable storage preserves work', `document.querySelector('[role="dialog"] [role="alert"]') && document.querySelector('[role="dialog"] button[type="submit"]:disabled') !== null`)
+  await read('topicsQuality.reconnectFixture()')
+  await click('[aria-label="Refresh Topic and projects"]')
+  await until('original project rechecked', `document.querySelector('[role="dialog"] [role="alert"]') === null && document.querySelector('select[aria-label="Destination project"]:enabled') !== null`)
+  await until('directory destination', `[...document.querySelectorAll('select[aria-label="Destination project"] option')].some(node => node.value === ${JSON.stringify(searchId)} && !node.disabled)`)
+  await read(`(() => {
+    const select = document.querySelector('select[aria-label="Destination project"]')
+    select.value = ${JSON.stringify(searchId)}
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await until('confirmed owner and exact destination', `document.querySelector('[role="dialog"] button[type="submit"]:enabled') !== null`)
+  await captureAction('topics-directory-destination', 'Choose a directory Project without relocating Topic files', 'select[aria-label="Destination project"]')
   const overview = await read('topicsQuality.facts()')
   assert.deepEqual(overview.drafts, report.before.drafts)
   assert.deepEqual(overview.controls, [])
