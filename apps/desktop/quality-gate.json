@@ -532,6 +532,34 @@
           "replies"
         ]
       }
+    },
+    "run-tool-usage": {
+      "config": "apps/desktop/test/toolkit-status-metrics.config.mts",
+      "scenario": "Track a burst of tool processes, change one RSS reading, then let the children exit while unrelated Runs stay open.",
+      "invariant": "Each sample reads one process table. Each descendant contributes once. After exit no member remains in the next sample.",
+      "adversary": "Hold tool count fixed while increasing unrelated roots. Distinguish repeated launch titles from different subcommands and break continuity on PID reuse.",
+      "samples": {
+        "tools-1": [
+          "idle",
+          "width",
+          "reads",
+          "pidReads",
+          "retained",
+          "afterExit",
+          "groups",
+          "changedRssKib"
+        ],
+        "tools-64": [
+          "idle",
+          "width",
+          "reads",
+          "pidReads",
+          "retained",
+          "afterExit",
+          "groups",
+          "changedRssKib"
+        ]
+      }
     }
   },
   "checks": {
@@ -925,7 +953,9 @@
     "toolkit-status-metrics": "apps/desktop/test/toolkit-status-metrics.test.tsx",
     "browser-profile-usage-cost": "apps/desktop/test/browser-profile-usage-cost.test.tsx",
     "focus-card-previews": "apps/desktop/test/focus-cards-viewport.test.tsx",
-    "terminal-live-pressure": "apps/desktop/test/terminal-webgl-visibility.test.tsx"
+    "terminal-live-pressure": "apps/desktop/test/terminal-webgl-visibility.test.tsx",
+    "run-tool-usage": "apps/desktop/test/run-tools.test.ts",
+    "run-tool-disclosure": "apps/desktop/test/performance-workbench.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1124,7 +1154,9 @@
       "project-icon-discovery",
       "focus-placement-update",
       "focus-card-previews",
-      "browser-profile-usage-cost"
+      "browser-profile-usage-cost",
+      "run-tool-usage",
+      "run-tool-disclosure"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1424,7 +1456,8 @@
       "settings-host-drafts",
       "reviewed-toolkit-package",
       "focus-placement-update",
-      "focus-card-previews"
+      "focus-card-previews",
+      "run-tool-disclosure"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1483,8 +1516,9 @@
       "session-history-reconnect",
       "project-icon-discovery",
       "native-mesh-space-workface",
-      "toolkit-status-metrics"
+      "toolkit-status-metrics",
+      "run-tool-usage"
     ]
   },
-  "revision": "c049bb55f5814f67e4e1e18bb907229f94c4f58d8a791ccd22b38a0a541ac17a"
+  "revision": "8091f5353c3e6613cc256c49c6d0d287b73c7648830b25b9c20c58eac5173ec9"
 }

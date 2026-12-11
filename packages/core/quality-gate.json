@@ -203,7 +203,8 @@
     "project-link-commit": "apps/host/test/project-continuity.test.ts",
     "raw-input-recovery-cost": "packages/core/test/session-resumed-interruption.test.ts",
     "goal-report-provenance": "packages/core/test/goal-plan-state.test.ts",
-    "hosted-replay-backpressure": "packages/core/test/terminal-attachment-transfer.test.ts"
+    "hosted-replay-backpressure": "packages/core/test/terminal-attachment-transfer.test.ts",
+    "run-tool-metrics": "packages/core/test/run-tool-metrics.test.ts"
   },
   "coverage": {
     "performance": [
@@ -383,8 +384,9 @@
       "focus-source-discovery",
       "human-sources",
       "retained-creation-branches",
-      "original-takeover-endpoints"
+      "original-takeover-endpoints",
+      "run-tool-metrics"
     ]
   },
-  "revision": "4b5ae0baad726ed52c03a358cc2d93bf57acdb48b9238f2621cc412ee6b3e734"
+  "revision": "80dd047cea5457262de3a188e49107f9adc53f90bf6f18d9b70292976906fe82"
 }
