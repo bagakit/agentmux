@@ -7,17 +7,12 @@ when: "Locate original project evidence, consolidate a change or review a candid
 # knowledge
 
 <!-- amux:content -->
-Start with the decision, then open the smallest relevant source. A short index points
-to the current rule. Follow its source only when verification, exceptions or conflicts
-matter. Keep existing project structure. No new directory, database or permission is needed.
+[Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
 
-For project files, follow applicable project instructions first. Make a short index
-entry name the decision and link directly to its current owner, for example
-“Calculate standard shipments → billing/shipments.md”. Use a topic index when several
-cases need different rules. Keep a single current answer with its scope, exceptions,
-check and links to dated evidence. Replace stale links after verifying the new target.
-If a link breaks, search that topic narrowly. A superseded draft cannot fill the gap.
-Avoid unrelated folders. Do not copy the project into Mote memory.
+For project files, follow the applicable project instructions. Name the decision and
+link directly to its current owner, for example “Calculate standard shipments →
+billing/shipments.md”. Keep the project original in place. Use a topic index when
+several cases need different rules.
 
 Read only the procedure named by the task. Reuse it in this context.
 - [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref") — maintain an authorized original or carry work into a Mote.

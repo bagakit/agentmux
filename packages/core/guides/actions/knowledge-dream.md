@@ -9,7 +9,10 @@ Compare only authorized episodes. Preserve the current method. If warranted, ver
 
 [Method](../../protocols/knowledge-consolidation.amux.prompt.md#method "amux:include")
 
-[Verify](../../protocols/knowledge-consolidation.amux.prompt.md#verify "amux:include")
+Trace the failure to missing evidence, a missed save, an incorrect overwrite, a stale link, a missed read
+or a wrong decision. Leave the cause open without evidence. Which decision would
+differ under the candidate? If none, finish without a draft. Where possible replay
+the original failure, a nearby exception and a later correction under both methods.
+Separate observed outcomes from predictions. Never change live notes for a trial.
 
-Where possible compare the old method and candidate on the same historical failure
-and a similar case outside its scope. Report only observed checks, later use or adoption.
+[Verify](../../protocols/knowledge-consolidation.amux.prompt.md#verify "amux:include")

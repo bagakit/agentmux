@@ -6,6 +6,8 @@
 Club is the product name for a Group. Use `amux --help space mote group`
 and the relevant command help for exact inputs and target discovery.
 Keep the original operation ID and request when checking an uncertain result.
+Permission to read Group history does not authorize disclosure of private notes
+or saving a member’s claim as a confirmed Mote preference.
 
 ### Find the Group and your authority
 

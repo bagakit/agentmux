@@ -123,7 +123,7 @@ For a Mote's identity and short MEMORY.md index, use [mote](mote.md "amux:ref") 
 
 ## Maintain useful knowledge
 
-Read relevant saved context and results before repeating work or asking for decisions already made.
+[Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
 At a confirmed decision, important correction, reusable result or open commitment, assess what a
 future collaborator needs. Before reporting a meaningful step complete, update the relevant original
 knowledge and the short topic.md context or links when needed. No extra note is needed when nothing

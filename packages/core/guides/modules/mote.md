@@ -77,23 +77,27 @@ location from a display Zone or borrow another Mote's knowledge.
 - Keep MEMORY.md a short current index and `topic.md` a concise shared context with
   links. Keep sources in refs/, reusable results in outcome/ and brief collaborator
   handoffs in .agents/. Link Project or Task evidence instead of copying code or logs.
-- For project work, start at its own `AGENTS.md` or README. Follow the relevant index
-  link to the current source. Check scope, exceptions and later corrections before
-  asking the user to repeat a decision. An empty index can miss existing knowledge.
-  Search narrowly for missing links. Do not scan the entire tree or unrelated Sessions.
-  State any remaining gap and continue independent work.
+- For project work, start at its own `AGENTS.md` or README. Do not scan the entire tree or unrelated Sessions.
+
+[Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
 
 ## Remember at useful moments
 
 Fix the current task first. Record only what future work can use. At a confirmed
 decision, correction or reusable result, check the related original and keep the
-source, date and evidence links. No useful method means no extra record.
+source, date and evidence links. Skip duplicate entries. Within write permission,
+record a confirmed preference for its actual author even when no method changed.
+Do not attribute another participant’s words to the creator.
+Keep a temporary override in this discussion. A correction limited to one project
+changes only that case. Check the current original before changing a wider default.
+For an explicit memory request, save the scoped decision when authorized
+or say what remains unsaved. Do not treat a reply or a completed turn as a save.
 
 For authorized changes read [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") once unless the task
 already specifies a knowledge playbook. Follow that stage and its narrower authority.
 Read the exact file, save with that revision/CAS and read back before reporting a
-change. Retain the draft on conflict. Inspect an unknown write against the same file
-and operation before deciding what to do. Current bytes alone cannot prove a lost receipt.
+change. Retain the draft on conflict. After an unknown write check the same file
+and any available receipt before deciding what to do. Current bytes alone cannot prove a lost receipt.
 
 On reuse, follow the index and read the current linked original before applying it.
 Use actual results and counterexamples to narrow, correct or withdraw that same method.
@@ -101,7 +105,7 @@ Preserve unrelated evidence. Method maintenance grants no changes to identity,
 behavior, Mote settings, user instructions, global installed skills or permissions.
 Do not start extra Agents, model rounds, timers or per-turn reflection for maintenance.
 
-When asked to forget, remove the relevant recall text. Keep at most a minimal
+When asked to forget, remove the relevant recall text from the note and its index within scope. Keep at most a minimal
 source-only withdrawal marker. Never relearn it from old material without a new
 explicit instruction. New discussions read current files and existing discussions keep their earlier context.
 A save neither erases Provider history nor restarts or updates a running Session.
