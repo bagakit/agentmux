@@ -19,7 +19,14 @@ function sourceKey({ source }: HumanSource) {
 
 type Saved = HumanSource & { existing?: true; name?: string }
 
-function SourceRow({ initial, receipt, visible, pinned, retain }: { initial: HumanSource; receipt: Saved | undefined; visible: boolean; pinned: boolean; retain(item: HumanSource, keep: boolean): void }) {
+function SourceRow({ initial, receipt, visible, pinned, retain, onGrant }: {
+  initial: HumanSource
+  receipt: Saved | undefined
+  visible: boolean
+  pinned: boolean
+  retain(item: HumanSource, keep: boolean): void
+  onGrant(item: HumanSource): void
+}) {
   const [item, update] = useState(initial)
   const { source, enabled, continuous = false, issue, more, range, retention } = item
   const [tool, setTool] = useState<'account' | 'policy' | 'history' | 'range' | 'cancel'>()
@@ -95,6 +102,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain }: { initial: Hum
           enabled && item.coverage !== 'partial' && <Button aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</Button>}
         <Button aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</Button>
         <Button aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</Button>
+        <Button onClick={() => onGrant(item)}>Grant this source to a Mote</Button>
       </div>
       {tool === 'account' && <div className="context-detail">
         <SourceAccount source={source} />
@@ -177,7 +185,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       {!active ? null : error ? <p role="alert" className="context-notice">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
         !visible.size && !adding && <p>{after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p>}
       <ul>{[...rows].map(([key, item]) =>
-        <SourceRow key={key} initial={item} receipt={saved && key === sourceKey(saved) ? saved : undefined} visible={visible.has(key)} pinned={retained.has(key)} retain={retain} />)}</ul>
+        <SourceRow key={key} initial={item} receipt={saved && key === sourceKey(saved) ? saved : undefined} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
+          onGrant={value => onNavigate({ section: 'context-access', humanSource: { source: value.source, retention: value.retention } })} />)}</ul>
       <div className="context-actions">
         {after && <Button onClick={() => changePage()}>First page</Button>}
         {page?.next && <Button onClick={() => changePage(page.next!)}>Next page</Button>}

@@ -1,5 +1,6 @@
 import type { ConnectionHostingTarget, HostConfig } from '../../../shared/contracts'
 import { createContext } from 'react'
+import type { HumanSource } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { ConnectionApplication, ConnectionConfig, ConnectionSetupEnrollmentSource } from '@agentmux/core/connections'
 import type { ChannelEntry, ChannelPresentation } from './settings/settings-catalog'
@@ -8,7 +9,20 @@ import type { SettingsPageId } from './SettingsPanel'
 export type BotSettingsOrigin = { hostingTarget: ConnectionHostingTarget; connection: Pick<ConnectionConfig, 'connectionId' | 'adapterId' | 'application'> }
 export type ChannelSettingsOrigin = { hostingTarget?: ConnectionHostingTarget | null; sessionId: string; hostId: string; agentSessionId: string; connection: Pick<ConnectionConfig, 'connectionId' | 'adapterId' | 'application'> }
 export type MoteConnectionSettingsOrigin = { hostingTarget?: ConnectionHostingTarget | null; target: MotePreferencesTarget | null; topicId: string; moteName: string; connection?: Pick<ConnectionConfig, 'connectionId' | 'adapterId' | 'application'> | undefined; section?: SettingsPageId | undefined; connect?: true | undefined; setup?: { connectionId: string; source: ConnectionSetupEnrollmentSource } | undefined }
-export type SettingsNavigationRequest = { section: SettingsPageId; field?: string | undefined; executorId?: string | undefined; toolId?: string | undefined; hostId?: string | undefined; publicSectionId?: 'hosts' | undefined; humanAccountId?: string | undefined; humanAccountFile?: true | undefined; botOrigin?: BotSettingsOrigin | undefined; channelOrigin?: ChannelSettingsOrigin | undefined; moteConnectionOrigin?: MoteConnectionSettingsOrigin | undefined }
+export type SettingsNavigationRequest = {
+  section: SettingsPageId
+  field?: string | undefined
+  executorId?: string | undefined
+  toolId?: string | undefined
+  hostId?: string | undefined
+  publicSectionId?: 'hosts' | undefined
+  humanAccountId?: string | undefined
+  humanAccountFile?: true | undefined
+  humanSource?: Pick<HumanSource, 'source' | 'retention'> | undefined
+  botOrigin?: BotSettingsOrigin | undefined
+  channelOrigin?: ChannelSettingsOrigin | undefined
+  moteConnectionOrigin?: MoteConnectionSettingsOrigin | undefined
+}
 export const separateNodePublicationPrefix = 'separate-node-publication:'
 export const separateGatewayPrefix = 'mesh-separate-gateway:'
 export const meshDomainSettingsPrefix = 'mesh-domain:'

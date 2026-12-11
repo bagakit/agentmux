@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Switch } from '@agentmux/client-ui/input'
 import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
@@ -39,15 +39,37 @@ function emptyGrant() {
     read: 'metadata' as ContextReadScope['read'], history: false, draft: { from: '', to: '' }, request: crypto.randomUUID() }
 }
 type Drafts = Map<string, ReturnType<typeof emptyGrant>>
+type SavedSelection = Pick<HumanSource, 'source' | 'retention'>
 
-function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, connectors }: {
+function savedSourceKey(source: ContextSource) {
+  return JSON.stringify([source.adapterId, source.accountId, source.channelId])
+}
+
+function sameSavedSource(left: SavedSelection['source'] | undefined, right: SavedSelection['source'] | undefined) {
+  return !!left && !!right && left.adapterId === right.adapterId && left.accountId === right.accountId && left.channelId === right.channelId
+}
+
+function latestSavedDraft(drafts: Drafts, homeId: string) {
+  const prefix = homeId + '/saved:'
+  return [...drafts].reverse().find(([key, value]) => key.startsWith(prefix) && !!value.saved)?.[1]
+}
+
+function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, connectors, initialSaved }: {
   connectors: ReturnType<typeof useHumanConnectors>['connectors']
   home: Home & { id: string }; active: boolean; savedMode: boolean; toggle(): void; drafts: Drafts
   onGranted(subscription: ContextSubscription): void
+  initialSaved: SavedSelection | undefined
 }) {
-  const key = home.id + (savedMode ? '/saved' : '/manual')
-  const [form, setForm] = useState(() => drafts.get(key) ?? emptyGrant())
+  const initialKey = home.id + (savedMode ? '/saved:' + (initialSaved ? savedSourceKey(initialSaved.source) : 'empty') : '/manual')
+  const [form, setForm] = useState(() => {
+    const draft = drafts.get(initialKey)
+    if (!initialSaved) return draft ?? emptyGrant()
+    if (draft?.saved && sameSavedSource(draft.saved.source, initialSaved.source))
+      return { ...draft, saved: initialSaved }
+    return { ...emptyGrant(), saved: initialSaved }
+  })
   const { saved, receiving, account, chat, read, draft, request } = form
+  const key = home.id + (savedMode ? '/saved:' + (saved ? savedSourceKey(saved.source) : 'empty') : '/manual')
   const adapterId = savedMode ? saved?.source.adapterId : account?.adapterId
   const connector = connectors?.find(item => item.adapterId === adapterId)
   const archiveOnly = connector?.capabilities.includes('on-demand')
@@ -55,7 +77,10 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const receivingHint = history ? 'Allow reading during the selected dates only.' :
     connector?.capabilities.includes('automation') ? 'Allow reading, subscription sync and enabled hooks.' :
       'Allow reading within this grant.'
-  useLayoutEffect(() => { drafts.set(key, form) }, [drafts, key, form])
+  useLayoutEffect(() => {
+    drafts.delete(key)
+    drafts.set(key, form)
+  }, [drafts, key, form])
   const action = useSettingsSave()
   const picker = useConversationPicker(active ? account : undefined)
   const checking = active && !!saved
@@ -163,7 +188,21 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   home: Home & { id: string }; drafts: Drafts; view: View; active: boolean; remember(ref: ReceiptRef): void
 }) {
   const access = view === 'access'
-  const [savedMode, chooseSaved] = useState(() => !!drafts.get(home.id + '/saved')?.saved && !drafts.get(home.id + '/manual')?.chat)
+  const requestedSaved = navigationRequest?.humanSource
+  const savedDraft = latestSavedDraft(drafts, home.id)
+  const sourceRequest = useRef(requestedSaved)
+  const sourceRequestToken = useRef(0)
+  if (sourceRequest.current !== requestedSaved) {
+    sourceRequest.current = requestedSaved
+    sourceRequestToken.current++
+  }
+  const [grantMode, setGrantMode] = useState(() => ({
+    saved: !!requestedSaved || !!savedDraft?.saved && !drafts.get(home.id + '/manual')?.chat,
+    sourceRequestToken: sourceRequestToken.current
+  }))
+  const explicitSavedRequest = !!requestedSaved && grantMode.sourceRequestToken !== sourceRequestToken.current
+  const savedMode = explicitSavedRequest || grantMode.saved
+  const initialSaved = savedMode ? requestedSaved ?? savedDraft?.saved : undefined
   const [after, move] = useState<string | null>(null)
   const [cleared, clear] = useState<SettingsPaneProps['navigationRequest']>()
   const focus = cleared === navigationRequest ? undefined : selectedSubscription(navigationRequest?.field, home.target)
@@ -178,6 +217,9 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
 
   const [changing, setChanging] = useState<Set<ContextSubscription>>(new Set())
   useLayoutEffect(() => { if (!active) setGrant(undefined) }, [active])
+  useLayoutEffect(() => {
+    if (explicitSavedRequest) setGrantMode({ saved: true, sourceRequestToken: sourceRequestToken.current })
+  }, [explicitSavedRequest])
   function go(cursor: string | null) {
     setGrant(undefined)
     setChanging(new Set())
@@ -207,8 +249,11 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   }
 
   return <>
-    {access && !home.archived && !focus && <GrantAccess connectors={discovery.connectors} key={String(savedMode)} home={home} active={active}
-      savedMode={savedMode} toggle={() => chooseSaved(!savedMode)} drafts={drafts} onGranted={item => { clear(navigationRequest); go(null); setGrant(item) }} />}
+    {access && !home.archived && !focus && <GrantAccess connectors={discovery.connectors}
+      key={String(savedMode) + ':' + sourceRequestToken.current + ':' + JSON.stringify(initialSaved?.source ?? null)} home={home} active={active}
+      savedMode={savedMode} toggle={() => setGrantMode({ saved: !savedMode, sourceRequestToken: sourceRequestToken.current })}
+      drafts={drafts} initialSaved={initialSaved}
+      onGranted={item => { clear(navigationRequest); go(null); setGrant(item) }} />}
     <section>
       <div className="context-line">
         <h3>{access ? 'Read access' : 'Subscribed conversations'}</h3>

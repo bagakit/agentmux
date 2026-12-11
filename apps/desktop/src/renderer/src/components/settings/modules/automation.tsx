@@ -19,7 +19,7 @@ export const schedulesSettingsModule = {
 
 export const hooksSettingsModule = {
   id: 'automation-hooks', archetype: 'console', group: 'automation', title: 'Hooks', icon: semanticIconComponent('object.workflow'),
-  description: 'Run a Mote on new chat events or record activity in Calendar.',
+  description: 'Configure event execution rules, Calendar activity records and Main hook management.',
   keywords: 'Mote event trigger heartbeat source subscription calendar mention group direct prompt thread 自动化 事件触发 消息触发 来源 订阅 日历 私聊 群聊 提示词',
   savedSummary: () => 'Chat events by Mote and source',
   Pane: AutomationHooksPane

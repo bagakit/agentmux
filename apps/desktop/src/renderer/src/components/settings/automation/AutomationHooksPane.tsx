@@ -71,7 +71,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
         <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
       </div>
     </div>
-    <p>Your own messages, edits and older history do not trigger runs. Switches and permissions save immediately. Save each event rule separately.</p>
+    <p>Your own messages, edits and older history do not trigger runs. Calendar records, Main’s management permission and event execution rules are separate controls. Calendar records do not run a Mote, and Main’s permission only changes who can edit event rules. Switches and permissions save immediately. Save each event rule separately.</p>
     {page && (reading || issue) && <p role="status">Last confirmed at {observed}. {reading ? 'Refreshing…' : 'Current rule status is unknown.'}</p>}
 
     {issue && <p role="alert">{issue}</p>}
@@ -102,15 +102,15 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             <Button onClick={() => onNavigate('context-access', route)}>Access &amp; Permissions</Button>
           </div>
           <div className="context-line">
-            <div>Record activity in Calendar<p>At a heartbeat, record new unread activity without message text. No extra run. Neither rules nor records mark messages as reviewed.</p></div>
-            <Switch aria-label={'Calendar entries for ' + chat}
+            <div><h4>Calendar records</h4><p>At a heartbeat, record new unread activity without message text. This does not run a Hook. Turning it off stops Calendar records only. Neither rules nor records mark messages as reviewed.</p></div>
+            <Switch aria-label={'Record activity in Calendar for ' + chat}
               checked={enabled} disabled={save.saving || (home.archived && !enabled)} onChange={() => void change(hook, { enabled: !enabled })} />
           </div>
           {(executable || delegated) && <div className="context-line">
-            <div>Allow Main to manage hooks
+            <div><h4>Allow Main to manage hooks</h4>
               <p>{delegated
-                ? 'Permission stays with this Mote when Main changes. Turning it off pauses hooks last saved by Main.'
-                : 'Turn this on to let this Mote’s current and future private Main choose events and prompts for this chat.'}</p>
+                ? 'Permission stays with this Mote when Main changes. Turning it off pauses hooks last saved by Main. It does not change Calendar records.'
+                : 'Turn this on to let this Mote’s current and future private Main choose events and prompts for this chat. It does not start event execution or enable Calendar records.'}</p>
             </div>
             <Switch aria-label={'Allow Main to manage hooks for ' + chat}
               checked={!!delegated} disabled={save.saving || (!available && !delegated)} onChange={() => void change(hook, { enabled, delegated: !delegated })} />
@@ -130,13 +130,17 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
           <details><summary>What can Main see?</summary>
             <p>This Mote’s private Main can see the subscription ID, account, chat and calendar setting. Managing hooks grants no message access to Main. Check Access &amp; Permissions for its separate reading limits.</p>
           </details>
-          {hookEvents.map(event => {
-            const rule = hook.rules?.find(item => item.event === event)
-            return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule}
-              drafts={drafts} draftKey={JSON.stringify([key, subscriptionId, event])}
-              receiving={hook.context?.receiving} executable={!!executable} available={available} saving={save.saving}
-              onSave={(enabled, input) => change(hook, { enabled, rule: input })} />
-          })}
+          <section aria-label="Event execution rules">
+            <h4>Event execution rules</h4>
+            <p>Enabled rules run the Mote when matching chat events arrive. Pausing a rule stops that rule’s event execution. Calendar records and Main’s management permission stay independent.</p>
+            {hookEvents.map(event => {
+              const rule = hook.rules?.find(item => item.event === event)
+              return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule}
+                drafts={drafts} draftKey={JSON.stringify([key, subscriptionId, event])}
+                receiving={hook.context?.receiving} executable={!!executable} available={available} saving={save.saving}
+                onSave={(enabled, input) => change(hook, { enabled, rule: input })} />
+            })}
+          </section>
         </li>
       })}</ul> : <p>{selected ? 'This subscription is unavailable. Check access for this Mote or show all chats.'
         : after ? 'No more chats.' : 'Share a chat with this Mote in Access & Permissions before setting up rules.'}</p>}
@@ -158,7 +162,7 @@ export function AutomationHooksPane({ active, onNavigate, navigationRequest }: S
     intro={<div className="automation-hook-guide"><h3>How hooks work</h3><AutomationFlow label="How chat hooks work" steps={[
       ['Subscribed chat', 'New messages'],
       ['Mote rule', 'Match an event'],
-      ['Action', 'Run or record in Calendar']
+      ['Outcome', 'Run an event rule or record activity']
     ]} /></div>}>
     {home => {
       const selected = selectedSubscription(navigationRequest?.field, home.target)

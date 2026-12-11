@@ -43,7 +43,13 @@ function unmatchedChannel(request: SettingsNavigationRequest | undefined): strin
 function sameNormalizedNavigationRequest(a: SettingsNavigationRequest | undefined, b: SettingsNavigationRequest | undefined): boolean {
   return a === b || Boolean(a && b && a.section === b.section && a.field === b.field && a.executorId === b.executorId
     && a.toolId === b.toolId && a.hostId === b.hostId && a.publicSectionId === b.publicSectionId && a.humanAccountId === b.humanAccountId
-    && a.humanAccountFile === b.humanAccountFile && a.botOrigin === b.botOrigin && a.channelOrigin === b.channelOrigin && a.moteConnectionOrigin === b.moteConnectionOrigin)
+    && a.humanAccountFile === b.humanAccountFile && sameHumanSource(a.humanSource, b.humanSource)
+    && a.botOrigin === b.botOrigin && a.channelOrigin === b.channelOrigin && a.moteConnectionOrigin === b.moteConnectionOrigin)
+}
+
+function sameHumanSource(a: SettingsNavigationRequest['humanSource'], b: SettingsNavigationRequest['humanSource']) {
+  return a === b || Boolean(a && b && a.retention === b.retention && a.source.adapterId === b.source.adapterId
+    && a.source.accountId === b.source.accountId && a.source.channelId === b.source.channelId)
 }
 
 function SettingsPanelView({ onClose, visible = true, initialSection = 'overview', executorId, toolId, navigationRequest, observationRef, inputPolicy = 'target' }: {
