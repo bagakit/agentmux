@@ -444,6 +444,9 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   const [playback, setPlayback] = useState<{ stream: MediaStream | null; phase: 'idle' | 'starting' | 'first-frame' | 'ready' | 'failed'; message?: string; retentionFailed?: true }>({ stream: null, phase: 'idle' })
   const nativeCovered = media.nativeCoverage !== null && media.nativeCoverage.captureId === media.captureId &&
     media.nativeCoverage.leaseId === lease.current?.leaseId
+  // Hiding a workface can also detach its host in the next commit. Both
+  // describe one receiver transition and must not silently retry a failed draw.
+  const receiveFrames = !nativeCovered && hostVisible && presentation.visible && !blocked
   useLayoutEffect(() => {
     const node = video.current, canvas = still.current, stream = media.stream
     return () => {
@@ -462,7 +465,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       setFrameSize(current => current?.stream === stream && current.width === node.videoWidth && current.height === node.videoHeight
         ? current : { stream, width: node.videoWidth, height: node.videoHeight })
     }
-    if (nativeCovered || !hostVisible || !presentation.visible || blocked) {
+    if (!receiveFrames) {
       // A paused MediaStream video can still receive and convert every frame.
       // Retain one local frame, then release only this redundant receiver.
       if (node.srcObject === stream && node.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && node.videoWidth > 0 && node.videoHeight > 0) {
@@ -517,7 +520,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     })
     return () => { cancelled = true; node.removeEventListener('loadeddata', frame); node.removeEventListener('playing', frame); node.removeEventListener('resize', sizeChanged)
       if (frameRequest !== null) node.cancelVideoFrameCallback(frameRequest) }
-  }, [media.stream, playbackRevision, nativeCovered, hostVisible, presentation.visible, blocked])
+  }, [media.stream, playbackRevision, receiveFrames])
   const point = (event: PointerEvent<HTMLDivElement>) => {
     const stage = element.current, frame = video.current
     if (!stage || !frame || !frame.videoWidth || !frame.videoHeight) return null
