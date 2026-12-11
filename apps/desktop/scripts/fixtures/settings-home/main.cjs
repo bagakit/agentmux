@@ -994,12 +994,34 @@ app.whenReady().then(async () => {
 
     result.original = await read('window.settingsHomeProbe.beginSurface()')
     assert.ok(result.original.tabs>0&&result.original.sessions>0&&result.original.layouts>0)
+    if (mode === 'domains') {
+      await until(`!!document.querySelector('.workspace-workbench-slot[data-visible=true] .pane-body__region[data-active=true] .xterm-screen')`)
+      await read(`window.originalScreen = document.querySelector('.workspace-workbench-slot[data-visible=true] .pane-body__region[data-active=true] .xterm-screen'); true`)
+      assert.equal(await read('window.originalScreen.checkVisibility({visibilityProperty:true})'), true)
+    }
     await click(node('.window-status-bar [aria-label="Settings"]'))
     await until('!!document.querySelector("[data-settings-overview]")')
     assert.equal(await title(),'Overview','Ordinary App Settings opens Overview')
     assert.equal(await read('document.querySelectorAll("[data-settings-pane]").length'),0,'Home does not mount configuration editors')
     assert.deepEqual(await read('Array.from(document.querySelectorAll("[data-settings-directory] [data-settings-section]")).map(n=>n.dataset.settingsSection)'),catalog.filter(item=>!item.library).map(item=>item.id))
     if (mode === 'domains') {
+      await settle()
+      // An overlay may suppress input and paint, but must not display-lock the
+      // original terminal during the WebGL → DOM renderer handoff.
+      const covered = await read(`(() => {
+        const screen = window.originalScreen
+        return { connected: screen.isConnected, layout: screen.checkVisibility(),
+          visible: screen.checkVisibility({visibilityProperty:true}), inert: !!screen.closest('[inert]'),
+          search: document.activeElement === document.querySelector('[aria-label="Search settings"]') }
+      })()`)
+      assert.deepEqual(covered, {connected:true,layout:true,visible:false,inert:true,search:true},
+        'The covered terminal keeps its layout without taking focus or painting through Settings')
+      await click(node('[aria-label="Close settings"]'))
+      await until('window.originalScreen.isConnected && !window.originalScreen.closest("[inert]") && window.originalScreen.checkVisibility({visibilityProperty:true})')
+      assert.equal(await read('window.settingsHomeProbe.surface().exact'), true)
+      result.coveredTerminal = covered
+      await click(node('.window-status-bar [aria-label="Settings"]'))
+      await until('!!document.querySelector("[data-settings-overview]")')
       await theme('dark')
       const singleRows = () => read(`['capsule','toolkit','mobile'].map(id => {
         const entry = document.querySelector('[data-settings-directory] [data-settings-section="' + id + '"]')
