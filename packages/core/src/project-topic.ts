@@ -1,7 +1,7 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId, isObjectId } from './object-id.js'
 import { legacyProjectLinksResourceKey, projectLinksResourceEquivalent, projectLinksResourceKey } from './public-rpc-project-links.js'
-import { isProjectDirectory, isProjectSpace, projectCatalog, projectZoneTopic } from './project-model.js'
+import { isProjectDirectory, isProjectSpace, originalTopicZone, projectCatalog, type ProjectTopicOrigin } from './project-model.js'
 import type { AgentMuxSpatialGraph } from './spatial-graph.js'
 
 /** A named work partition over existing project files. No Scratch directory or Session. */
@@ -64,27 +64,6 @@ export function addProjectTopic(graph: AgentMuxSpatialGraph, input: CreateProjec
     resources: { ...graph.resources, [key]: { spaceId, workspaceId: source.workspaceId, directoryPath: source.directoryPath } } }
 }
 
-type ProjectTopicOwner = {
-  zone: AgentMuxSpatialGraph['zones'][number]
-  space: AgentMuxSpatialGraph['spaces'][number]
-  spaceId: string
-  bindingIndex: number
-}
-
-function projectTopicOwner(graph: AgentMuxSpatialGraph, input: ProjectTopicMutationBase): ProjectTopicOwner {
-  if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
-    throw new AgentMuxError('Inspect the original project before changing this Topic.', 'INVALID_CONTROL_REQUEST')
-  if (!isObjectId(input.topicId) || !input.spaceId)
-    throw new AgentMuxError('Choose the exact original project Topic.', 'INVALID_CONTROL_REQUEST')
-  const zoneId = projectTopicZoneId(input.topicId)
-  const zone = graph.zones.find(value => value.zoneId === zoneId && value.projectTopic?.topicId === input.topicId)
-  const bindingIndex = graph.bindings.findIndex(value => value.zoneId === zoneId && value.spaceId === input.spaceId)
-  const space = graph.spaces.find(value => value.spaceId === input.spaceId)
-  if (!zone || !space || bindingIndex < 0 || projectZoneTopic(graph, zone)?.ownerSpaceId !== input.spaceId)
-    throw new AgentMuxError('Inspect the original Topic owner and binding. Its files and workface are kept.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
-  return { zone, space, spaceId: input.spaceId, bindingIndex }
-}
-
 function requireConfirmation(input: ProjectTopicMutation, expected: 'archive' | 'transfer' | 'delete'): void {
   if ('confirmation' in input && input.confirmation === expected) return
   throw new AgentMuxError(`Confirm the ${expected} of this Project Topic before changing it. Existing files and workfaces are kept.`, 'PROJECT_TOPIC_CONFIRMATION_REQUIRED')
@@ -97,15 +76,6 @@ function replaceProjectTopic(graph: AgentMuxSpatialGraph, zoneId: string, projec
     const { projectTopic: _projectTopic, ...withoutProjectTopic } = zone
     return withoutProjectTopic
   }) }
-}
-
-function withProjectTopicResource(graph: AgentMuxSpatialGraph, zone: ProjectTopicOwner['zone'], spaceId: string): AgentMuxSpatialGraph {
-  const key = 'zone:' + zone.zoneId
-  const value = graph.resources[key]
-  const resource = value && typeof value === 'object' && !Array.isArray(value)
-    ? { ...value, spaceId }
-    : { spaceId, workspaceId: zone.workspaceId, ...(zone.directoryPath ? { directoryPath: zone.directoryPath } : {}) }
-  return { ...graph, resources: { ...graph.resources, [key]: resource } }
 }
 
 function projectLinksRevision(value: unknown): number | null {
@@ -124,19 +94,80 @@ function projectLinksLegacyOrigin(value: unknown): { sourceSpaceId: string; sour
     ? { sourceSpaceId, sourceRevision: sourceRevision as number } : null
 }
 
+function checkTransferLinks(graph: AgentMuxSpatialGraph, zoneId: string, ownerSpaceId: string, targetSpaceId: string) {
+  const stableLinks = graph.resources[projectLinksResourceKey(zoneId)]
+  const sourceLinks = stableLinks ?? graph.resources[legacyProjectLinksResourceKey({ spaceId: ownerSpaceId, topicZoneId: zoneId })]
+  const targetLinks = graph.resources[legacyProjectLinksResourceKey({ spaceId: targetSpaceId, topicZoneId: zoneId })]
+  const targetRevision = projectLinksRevision(targetLinks)
+  const stableOrigin = projectLinksLegacyOrigin(stableLinks)
+  if (targetLinks !== undefined && sourceLinks !== undefined &&
+      (stableLinks === undefined
+        ? !projectLinksResourceEquivalent(sourceLinks, targetLinks)
+        : stableOrigin === null || targetRevision === null ||
+          (targetLinks && typeof targetLinks === 'object' && !Array.isArray(targetLinks) &&
+            (targetLinks as Record<string, unknown>).spaceId !== stableOrigin.sourceSpaceId) ||
+          targetRevision !== stableOrigin.sourceRevision))
+    throw new AgentMuxError('The destination Project already has owned links for this Topic. Refresh the destination before transferring.', 'PROJECT_TOPIC_TARGET_CHANGED')
+}
+
+/** Plan the owner binding and resource together. Commit against the same observed spatial revision. */
+export function planProjectTopicOwnership(graph: AgentMuxSpatialGraph, input: ProjectTopicOrigin & { targetSpaceId: string }): {
+  zone: AgentMuxSpatialGraph['zones'][number]
+  graph: AgentMuxSpatialGraph
+} {
+  const { zoneId, ownerSpaceId, targetSpaceId } = input
+  const zone = originalTopicZone(graph, input)
+  if (zone.hostId === null)
+    throw new AgentMuxError('Confirm the original Topic Host before changing its owner. Its files and workface are kept.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
+  const target = graph.spaces.find(value => value.spaceId === targetSpaceId)
+  if (!isProjectSpace(graph, target) || target.hostId !== zone.hostId)
+    throw new AgentMuxError('Choose a confirmed Project on the original Topic Host. Refresh the project list and retry with its exact Space.', 'PROJECT_TOPIC_TARGET_CHANGED')
+  const transfer = ownerSpaceId !== null && ownerSpaceId !== targetSpaceId
+  if (transfer) checkTransferLinks(graph, zoneId, ownerSpaceId, targetSpaceId)
+  const bindings = transfer
+    ? graph.bindings.filter(binding => binding.zoneId !== zoneId || binding.spaceId !== ownerSpaceId)
+    : [...graph.bindings]
+  if (!bindings.some(binding => binding.zoneId === zoneId && binding.spaceId === targetSpaceId))
+    bindings.push({ zoneId, spaceId: targetSpaceId })
+  const key = 'zone:' + zoneId
+  const value = graph.resources[key]
+  // The Home's spaceId identifies its original content. A directory Zone records its owner there.
+  const origin = value && typeof value === 'object' && !Array.isArray(value)
+    ? value : { workspaceId: zone.workspaceId, ...(zone.directoryPath ? { directoryPath: zone.directoryPath } : {}) }
+  const resource = input.source === 'managed' ? { ...origin, ownerSpaceId: targetSpaceId } : { ...origin, spaceId: targetSpaceId }
+  return { zone, graph: { ...graph, bindings, resources: { ...graph.resources, [key]: resource } } }
+}
+
 export function planProjectTopicMutation(graph: AgentMuxSpatialGraph, input: ProjectTopicMutation): {
   graph: AgentMuxSpatialGraph
   receipt: Omit<ProjectTopicMutationReceipt, 'revision'>
 } {
-  const owner = projectTopicOwner(graph, input)
-  const topic = owner.zone.projectTopic!
-  const zoneId = owner.zone.zoneId
+  const { topicId, spaceId } = input
+  if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
+    throw new AgentMuxError('Inspect the original project before changing this Topic.', 'INVALID_CONTROL_REQUEST')
+  if (!isObjectId(topicId) || !spaceId)
+    throw new AgentMuxError('Choose the exact original project Topic.', 'INVALID_CONTROL_REQUEST')
+  const zoneId = projectTopicZoneId(topicId)
+  const origin = { source: 'directory' as const, topicId, zoneId, ownerSpaceId: spaceId }
+  if ('targetSpaceId' in input) {
+    requireConfirmation(input, 'transfer')
+    if (input.targetSpaceId === spaceId)
+      throw new AgentMuxError('Choose another confirmed Project for this Topic.', 'PROJECT_TOPIC_TARGET_CHANGED')
+    const planned = planProjectTopicOwnership(graph, { ...origin, targetSpaceId: input.targetSpaceId })
+    const topic = planned.zone.projectTopic!
+    return {
+      graph: planned.graph,
+      receipt: { topicId, zoneId, title: topic.title, spaceId: input.targetSpaceId,
+        previousSpaceId: spaceId, state: topic.archived ? 'archived' : 'active', diskDurability: 'confirmed' }
+    }
+  }
+  const topic = originalTopicZone(graph, origin).projectTopic!
   if ('title' in input) {
     if (typeof input.title !== 'string' || !input.title.trim() || input.title !== input.title.trim() || /[\0\r\n]/.test(input.title))
       throw new AgentMuxError('Choose a single-line Project Topic title.', 'INVALID_CONTROL_REQUEST')
     return {
       graph: replaceProjectTopic(graph, zoneId, { ...topic, title: input.title }),
-      receipt: { topicId: topic.topicId, zoneId, title: input.title, spaceId: owner.spaceId,
+      receipt: { topicId: topic.topicId, zoneId, title: input.title, spaceId,
         state: topic.archived ? 'archived' : 'active', diskDurability: 'confirmed' }
     }
   }
@@ -148,47 +179,14 @@ export function planProjectTopicMutation(graph: AgentMuxSpatialGraph, input: Pro
     })()
     return {
       graph: replaceProjectTopic(graph, zoneId, nextTopic),
-      receipt: { topicId: topic.topicId, zoneId, title: topic.title, spaceId: owner.spaceId,
+      receipt: { topicId: topic.topicId, zoneId, title: topic.title, spaceId,
         state: input.archived ? 'archived' : 'active', diskDurability: 'confirmed' }
-    }
-  }
-  if ('targetSpaceId' in input) {
-    requireConfirmation(input, 'transfer')
-    if (owner.zone.hostId !== owner.space.hostId)
-      throw new AgentMuxError('The original Project Topic Zone and Space Host do not agree. Preserve its original owner and inspect the Topic.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
-    if (input.targetSpaceId === owner.spaceId)
-      throw new AgentMuxError('Choose another confirmed Project for this Topic.', 'PROJECT_TOPIC_TARGET_CHANGED')
-    const target = graph.spaces.find(value => value.spaceId === input.targetSpaceId)
-    if (!isProjectSpace(graph, target))
-      throw new AgentMuxError('Choose a confirmed Project as the new Topic owner.', 'PROJECT_TOPIC_TARGET_CHANGED')
-    if (target.hostId !== owner.space.hostId)
-      throw new AgentMuxError('Choose a confirmed Project Space on the same Host as the original Topic owner.', 'PROJECT_TOPIC_TARGET_CHANGED')
-    const stableLinks = graph.resources[projectLinksResourceKey(zoneId)]
-    const sourceLinks = stableLinks ?? graph.resources[legacyProjectLinksResourceKey({ spaceId: owner.spaceId, topicZoneId: zoneId })]
-    const targetLinks = graph.resources[legacyProjectLinksResourceKey({ spaceId: input.targetSpaceId, topicZoneId: zoneId })]
-    const targetRevision = projectLinksRevision(targetLinks)
-    const stableOrigin = projectLinksLegacyOrigin(stableLinks)
-    if (targetLinks !== undefined && sourceLinks !== undefined &&
-        (stableLinks === undefined
-          ? !projectLinksResourceEquivalent(sourceLinks, targetLinks)
-          : stableOrigin === null || targetRevision === null ||
-            (targetLinks && typeof targetLinks === 'object' && !Array.isArray(targetLinks) &&
-              (targetLinks as Record<string, unknown>).spaceId !== stableOrigin.sourceSpaceId) ||
-            targetRevision !== stableOrigin.sourceRevision))
-      throw new AgentMuxError('The destination Project already has owned links for this Topic. Refresh the destination before transferring.', 'PROJECT_TOPIC_TARGET_CHANGED')
-    const bindings = graph.bindings.filter((_, index) => index !== owner.bindingIndex)
-    if (!bindings.some(value => value.zoneId === zoneId && value.spaceId === input.targetSpaceId))
-      bindings.push({ zoneId, spaceId: input.targetSpaceId })
-    return {
-      graph: withProjectTopicResource({ ...graph, bindings }, owner.zone, input.targetSpaceId),
-      receipt: { topicId: topic.topicId, zoneId, title: topic.title, spaceId: input.targetSpaceId,
-        previousSpaceId: owner.spaceId, state: topic.archived ? 'archived' : 'active', diskDurability: 'confirmed' }
     }
   }
   requireConfirmation(input, 'delete')
   return {
     graph: replaceProjectTopic(graph, zoneId, undefined),
-    receipt: { topicId: topic.topicId, zoneId, title: topic.title, spaceId: owner.spaceId,
+    receipt: { topicId: topic.topicId, zoneId, title: topic.title, spaceId,
       state: 'deleted', diskDurability: 'confirmed' }
   }
 }

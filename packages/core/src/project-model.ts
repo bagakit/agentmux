@@ -117,6 +117,50 @@ export function isProjectDirectory(project: Pick<ProjectIdentity, 'hostId'>, zon
   return project.hostId === zone.hostId && !!zone.directoryPath && (zone.kind === 'directory' || zone.kind === 'worktree')
 }
 
+// Reads expose null for both an unclaimed Home and an unresolved claim. Only the former
+// can take its first owner. Resolve both cases from the same original descriptor and bindings.
+function resolveTopic(zone: AgentMuxZoneFact, bindings: string[], members: ProjectIdentity[],
+  spaces: Map<string, AgentMuxSpaceFact>, resources: ProjectGraph['resources'], metadata?: ProjectTopicMetadata) {
+  const { zoneId, workspaceId, hostId, directoryPath, projectTopic } = zone
+  const value = resources['zone:' + zoneId]
+  const origin = descriptor(value)
+  const original = typeof origin?.spaceId === 'string' ? spaces.get(origin.spaceId) : undefined
+  if (origin?.contentKind === 'mote' || original?.kind === 'mote') return
+  const resource = { zoneId, workspaceId, hostId, directoryPath }
+  const spaceIds = members.map(project => project.spaceId)
+  let topic: ProjectTopicFact
+  let unclaimed = false
+  if (projectTopic) {
+    // A legacy Zone without a descriptor used its sole binding. Never infer a replacement
+    // owner if the original record is inconsistent or other bindings are unresolved.
+    const ownerId = value === undefined && bindings.length === 1 ? bindings[0] : origin?.spaceId
+    const owner = members.find(item => item.spaceId === ownerId)
+    const confirmed = owner && (hostId === null || hostId === owner.hostId) && (value === undefined ||
+      origin?.workspaceId === workspaceId && origin.contentKind === undefined && origin.topicId === undefined &&
+      (origin.directoryPath === undefined || directoryPath === null || origin.directoryPath === directoryPath))
+    topic = { ...resource, source: 'directory', topicId: projectTopic.topicId, title: projectTopic.title,
+      archived: projectTopic.archived ?? false, spaceIds, ownerSpaceId: confirmed ? owner.spaceId : null }
+  } else {
+    if (zone.kind !== 'home' && zone.kind !== 'unknown' ||
+        origin?.contentKind !== 'topic' || typeof origin.spaceId !== 'string' || !origin.spaceId ||
+        origin.workspaceId !== workspaceId || homeZoneId(origin.spaceId) !== zoneId) return
+    const originalId = original?.kind === 'topic' ? original.topicId : undefined
+    const topicId = origin.topicId === undefined ? originalId : origin.topicId
+    if (!contentId(topicId) || originalId !== undefined && originalId !== topicId) return
+    // An explicit owner that is no longer bound never falls back to a display reference.
+    const explicit = Object.hasOwn(origin, 'ownerSpaceId')
+    const candidates = members.filter(project => project.hostId === hostId &&
+      (explicit ? project.spaceId === origin.ownerSpaceId : !!project.categoryId))
+    unclaimed = !explicit && candidates.length === 0 && hostId !== null
+    const content = metadata?.get(zoneId)
+    const verified = content?.topicId === topicId ? content : undefined
+    topic = { ...resource, source: 'managed', topicId, spaceIds,
+      ownerSpaceId: candidates.length === 1 ? candidates[0]!.spaceId : null,
+      title: verified?.title ?? null, archived: verified?.archived ?? null }
+  }
+  return { zone, topic, unclaimed }
+}
+
 /** Metadata from the Host is keyed by original Zone and verified against its content ID. */
 export function projectCatalog(graph: ProjectGraph, metadata?: ProjectTopicMetadata): ProjectCatalog {
   const projects = new Map<string, ProjectFact>()
@@ -134,47 +178,16 @@ export function projectCatalog(graph: ProjectGraph, metadata?: ProjectTopicMetad
   }
   const topics: ProjectTopicFact[] = []
   for (const zone of graph.zones) {
-    const { zoneId, workspaceId, hostId, directoryPath, projectTopic } = zone
+    const { zoneId } = zone
     const bindings = membership.get(zoneId) ?? []
     const members = bindings.flatMap(id => projects.get(id) ?? [])
     for (const project of members) {
       project.zoneIds.push(zoneId)
       if (isProjectDirectory(project, zone)) project.directoryZoneIds.push(zoneId)
     }
-    const value = graph.resources['zone:' + zoneId]
-    const origin = descriptor(value)
-    const original = typeof origin?.spaceId === 'string' ? spaces.get(origin.spaceId) : undefined
-    if (origin?.contentKind === 'mote' || original?.kind === 'mote') continue
-    const resource = { zoneId, workspaceId, hostId, directoryPath }
-    const spaceIds = members.map(project => project.spaceId)
-    let topic: ProjectTopicFact
-    if (projectTopic) {
-      // A legacy Zone without a descriptor used its sole binding. Never infer a replacement
-      // owner if the original record is inconsistent or other bindings are unresolved.
-      const ownerId = value === undefined && bindings.length === 1 ? bindings[0] : origin?.spaceId
-      const owner = members.find(item => item.spaceId === ownerId)
-      const confirmed = owner && (hostId === null || hostId === owner.hostId) && (value === undefined ||
-        origin?.workspaceId === workspaceId && origin.contentKind === undefined && origin.topicId === undefined &&
-        (origin.directoryPath === undefined || directoryPath === null || origin.directoryPath === directoryPath))
-      topic = { ...resource, source: 'directory', topicId: projectTopic.topicId, title: projectTopic.title,
-        archived: projectTopic.archived ?? false, spaceIds, ownerSpaceId: confirmed ? owner.spaceId : null }
-    } else {
-      if (zone.kind !== 'home' && zone.kind !== 'unknown' ||
-          origin?.contentKind !== 'topic' || typeof origin.spaceId !== 'string' || !origin.spaceId ||
-          origin.workspaceId !== workspaceId || homeZoneId(origin.spaceId) !== zoneId) continue
-      const originalId = original?.kind === 'topic' ? original.topicId : undefined
-      const topicId = origin.topicId === undefined ? originalId : origin.topicId
-      if (!contentId(topicId) || originalId !== undefined && originalId !== topicId) continue
-      // An explicit owner that is no longer bound never falls back to a display reference.
-      const explicit = Object.hasOwn(origin, 'ownerSpaceId')
-      const candidates = members.filter(project => project.hostId === hostId &&
-        (explicit ? project.spaceId === origin.ownerSpaceId : !!project.categoryId))
-      const content = metadata?.get(zoneId)
-      const verified = content?.topicId === topicId ? content : undefined
-      topic = { ...resource, source: 'managed', topicId, spaceIds,
-        ownerSpaceId: candidates.length === 1 ? candidates[0]!.spaceId : null,
-        title: verified?.title ?? null, archived: verified?.archived ?? null }
-    }
+    const resolved = resolveTopic(zone, bindings, members, spaces, graph.resources, metadata)
+    if (!resolved) continue
+    const { topic } = resolved
     topics.push(topic)
     for (const project of members) {
       project.topicZoneIds.push(zoneId)
@@ -184,9 +197,30 @@ export function projectCatalog(graph: ProjectGraph, metadata?: ProjectTopicMetad
   return { projects: [...projects.values()], topics }
 }
 
+function topicAtZone(graph: ProjectGraph, zoneId: string) {
+  const zone = graph.zones.find(value => value.zoneId === zoneId)
+  if (!zone) return
+  const spaces = new Map(graph.spaces.map(space => [space.spaceId, space]))
+  const bindings = graph.bindings.filter(binding => binding.zoneId === zoneId).map(binding => binding.spaceId)
+  const members = bindings.flatMap(id => projectSpace(graph, spaces.get(id)) ?? [])
+  return resolveTopic(zone, bindings, members, spaces, graph.resources)
+}
+
 /** Resolve one existing Zone. Bulk readers should reuse projectCatalog for the whole observation. */
 export function projectZoneTopic(graph: ProjectGraph, zone: AgentMuxZoneFact): ProjectTopicFact | undefined {
-  const current = graph.zones.find(value => value.zoneId === zone.zoneId)
-  if (!current) return
-  return projectCatalog({ spaces: graph.spaces, zones: [current], bindings: graph.bindings, resources: graph.resources }).topics[0]
+  return topicAtZone(graph, zone.zoneId)?.topic
+}
+
+export type ProjectTopicOrigin = { topicId: string; zoneId: string } & (
+  | { source: 'directory'; ownerSpaceId: string }
+  | { source: 'managed'; ownerSpaceId: string | null }
+)
+
+/** Check the caller's original Topic and owner against the graph that will be committed. */
+export function originalTopicZone(graph: ProjectGraph, input: ProjectTopicOrigin): AgentMuxZoneFact {
+  const current = topicAtZone(graph, input.zoneId)
+  if (!current || current.topic.source !== input.source || current.topic.topicId !== input.topicId ||
+      current.topic.ownerSpaceId !== input.ownerSpaceId || input.ownerSpaceId === null && !current.unclaimed)
+    throw new AgentMuxError('Inspect the original Topic owner and binding. Its files and workface are kept.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
+  return current.zone
 }
