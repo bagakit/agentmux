@@ -198,6 +198,12 @@ it('filters direct chat IDs from the same user chat list', async () => {
   ])
 })
 
+it('matches multiple query terms across the conversation name and ID', async () => {
+  listPage([{ chat_id: 'oc_room123', name: 'Design 评审' }, { chat_id: 'oc_other', name: '评审' }])
+  expect(await channel.discover!(accountId, undefined, current, undefined, '  评审   123 '))
+    .toEqual({ conversations: [{ channelId: 'oc_room123', name: 'Design 评审' }], next: null })
+})
+
 it('rejects an oversized chat-list page before returning search results', async () => {
   listPage(Array.from({ length: 51 }, (_, index) => ({ chat_id: 'oc_' + index, name: 'Room ' + index })))
   await expect(channel.discover!(accountId, undefined, current, undefined, 'Room')).rejects.toMatchObject({

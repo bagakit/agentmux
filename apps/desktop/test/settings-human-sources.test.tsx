@@ -61,6 +61,7 @@ function row(patch: Partial<HumanSource> = {}): HumanSource {
 beforeEach(() => {
   useAppStore.setState({ config: { ...moteConfig, workspaces: [] }, sessions: [], scratchTopicSnapshots: {} })
   calls.length = 0
+  navigate.mockClear()
   items = [row()]
   next = undefined
   vi.spyOn(api.userContext, 'call').mockImplementation(async <M extends DesktopContextMethod,>(
@@ -220,6 +221,15 @@ it('edits retention and turns collection off independently of access and saved h
   expect(calls.at(-1)).toEqual(['context.history', { source, limit: 10 }])
   await click('Access & Permissions')
   expect(navigate).toHaveBeenCalledWith('context-access')
+})
+
+it('opens Access & Permissions with the exact saved source from its row', async () => {
+  await render()
+  await click('Grant this source to a Mote')
+  expect(navigate).toHaveBeenCalledWith({
+    section: 'context-access',
+    humanSource: { source, retention: 'metadata' }
+  })
 })
 
 it('collects one page per click and recovers the exact unfinished window on a failed continuation', async () => {
@@ -533,6 +543,69 @@ it('stops advancing after clearing the query even if the last page arrives later
     expect(directory.mock.calls.filter(([method]) => method === 'context.discover')).toHaveLength(3)
     expect(options()).not.toContain('C1')
     expect(dom.container.textContent).toContain('Load more')
+  } finally { vi.useRealTimers() }
+})
+
+it('resets the same query after A to B to A and discards its late old page', async () => {
+  await openPicker()
+  const late = pendingContext<'context.discover'>()
+  const directory = vi.mocked(api.userContext.call)
+  const base = { ...directoryAccount, conversations: [], next: null }
+  directory.mockResolvedValueOnce(base)
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [{ name: 'A first', channelId: 'CA1' }], next: 'old-cursor' })
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [{ name: 'B result', channelId: 'CB1' }], next: null })
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [{ name: 'A again', channelId: 'CA2' }], next: null })
+  await click('Browse conversations')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    await change(searchBox(), 'A')
+    await advance()
+    await advance()
+    await dom.click('[aria-label="Clear search"]')
+    await change(searchBox(), 'B')
+    await advance()
+    await act(async () => late.resolve({ ...directoryAccount, conversations: [{ name: 'Cold result', channelId: 'COLD123' }], next: null }))
+    await advance()
+    await dom.click('[aria-label="Clear search"]')
+    await change(searchBox(), 'A')
+    await advance()
+    expect(directory.mock.calls.filter(([method]) => method === 'context.discover').map(([, input]) => input)).toEqual([
+      directoryAccount,
+      { ...directoryAccount, query: 'A' },
+      { ...directoryAccount, query: 'A', after: 'old-cursor' },
+      directoryAccount,
+      { ...directoryAccount, query: 'B' },
+      directoryAccount,
+      { ...directoryAccount, query: 'A' }
+    ])
+    expect(options()).not.toContain('Cold result · COLD123')
+  } finally { vi.useRealTimers() }
+})
+
+it('pauses automatic search after the first page plus twenty continuations', async () => {
+  await openPicker()
+  const directory = vi.mocked(api.userContext.call)
+  let page = 0
+  directory.mockImplementation(async (method, input) => {
+    if (method !== 'context.discover') throw new Error('Unexpected ' + method)
+    page++
+    return { ...directoryAccount, conversations: [], next: 'page-' + page } as UserContextResultMap['context.discover']
+  })
+  await click('Browse conversations')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    await change(searchBox(), 'Needle')
+    for (let index = 0; index < 30; index++) await advance()
+    const requests = directory.mock.calls.filter(([method, input]) => method === 'context.discover' && 'query' in input)
+    expect(requests).toHaveLength(21)
+    expect(dom.container.textContent).toContain('Search paused after 20 automatic continuations')
+    expect([...dom.container.querySelectorAll('button')].some(button => button.textContent === 'Load more')).toBe(true)
+    await click('Load more')
+    await advance()
+    expect(directory.mock.calls.filter(([method, input]) => method === 'context.discover' && 'query' in input)).toHaveLength(22)
   } finally { vi.useRealTimers() }
 })
 
