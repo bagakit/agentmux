@@ -53,8 +53,9 @@ function ports(initial = config()) {
 
 describe('Project resources are independent of Space placement', () => {
   it('uses the explicit Project Host for a directory even when the display Space is on another Host', async () => {
-    const owner = ports()
+    const owner = { ...ports(), topics: vi.fn(async () => { throw new Error('Scratch unavailable') }) }
     const result = await createSpaceZoneResource({ spaceId, resource: { kind: 'directory', projectId, path: _hygiene_fixturePath("new-dir") } }, owner)
+    expect(owner.topics).not.toHaveBeenCalled()
     expect(owner.host.mock.calls).toEqual([[repo.hostId]])
     expect(owner.run.mock.calls).toHaveLength(1)
     expect(owner.register).toHaveBeenCalledWith({ hostId: repo.hostId, path: _hygiene_fixturePath("new-dir") })
@@ -117,15 +118,16 @@ describe('Project resources are independent of Space placement', () => {
     await exec('git', ['init', '-b', 'main', gitRepo], { env: gitEnv })
     await writeFile(join(gitRepo, 'content.txt'), 'preserved\n')
     await exec('git', ['-C', gitRepo, 'add', 'content.txt'], { env: gitEnv })
-    await exec('git', ['-C', gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'test: create private repository'], { env: gitEnv })
+    await exec('git', ['-C', gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--no-verify', '-m', 'test: create private repository'], { env: gitEnv })
     let current = config([{ ...repo, hostId: 'local', path: gitRepo }, { ...display, path: landing }])
     const host = { run: async (command: string, args: string[], options: { env?: Record<string, string>; timeoutMs?: number; maxOutputBytes?: number } = {}) => {
       try { const value = await exec(command, args, { env: { ...gitEnv, ...options.env }, timeout: options.timeoutMs, maxBuffer: options.maxOutputBytes }); return { ...value, exitCode: 0 } }
       catch (error) { const value = error as { code?: number; stdout?: string; stderr?: string }; if (typeof value.code !== 'number') throw error; return { exitCode: value.code, stdout: value.stdout ?? '', stderr: value.stderr ?? '' } }
     } } as unknown as ExecutionHost
     const worktrees = new WorktreeService(() => host, { save: async next => { if (failSave) throw new Error('Private registration unavailable'); current = next; return next } })
-    const owner: SpaceZoneResourcePorts = { host: () => host, config: () => current, topics: async () => [], worktrees, register: async () => { throw new Error('Git uses the existing Worktree owner') } }
+    const owner: SpaceZoneResourcePorts = { host: () => host, config: () => current, topics: vi.fn(async () => { throw new Error('Scratch unavailable') }), worktrees, register: async () => { throw new Error('Git uses the existing Worktree owner') } }
     const result = await createSpaceZoneResource({ spaceId: directoryIdentity('local', landing), resource: { kind: 'worktree', projectId: directoryIdentity('local', gitRepo), path: target, branch: 'feat/task', createBranch: true } }, owner)
+    expect(owner.topics).not.toHaveBeenCalled()
     await expect(access(join(target, 'content.txt'))).resolves.toBeUndefined()
     expect(result.resource).toMatchObject({ projectId: directoryIdentity('local', gitRepo), sourceWorkspaceId: repo.id, path: target, kind: 'worktree', branch: 'feat/task' })
     if (failSave) { expect(result.workspace).toBeNull(); expect(result.issue).toEqual({ code: 'WORKTREE_REGISTRATION_UNCONFIRMED', message: expect.stringContaining('Private registration unavailable') }); expect(current.workspaces).toHaveLength(2) }
@@ -136,7 +138,7 @@ describe('Project resources are independent of Space placement', () => {
 
 describe('Topic and Mote placement retain the explicit execution resource', () => {
   it.each([
-    ['topic', 'directory'], ['topic', 'worktree'], ['mote', 'directory'], ['mote', 'worktree']
+    ['topic', 'directory'], ['topic', 'worktree'], ['mote', 'directory'], ['mote', 'worktree'], ['folder', 'worktree']
   ] as const)('launches the %s-bound %s in its Project resource and preserves the real Home', async (shape, kind) => {
     const scratch: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: repo.hostId, path: _hygiene_fixturePath("scratch"), kind: 'folder' }
     const directory = shape === 'mote' ? 'topic--launcher--leader' : 'topic--view--resource'
@@ -145,14 +147,16 @@ describe('Topic and Mote placement retain the explicit execution resource', () =
       topicPath: `${directory}/topic.md`, title: shape, summary: '', collaborators: [] }
     const topicPath = shape === 'mote' ? (_hygiene_fixturePath("motes/") + directory) : (_hygiene_fixturePath("scratch/") + (directory) + "")
     const context = spatialSources(config([repo, scratch]), [topic])
-    const space = context.spaces.find(item => item.topicId === topic.id)!
-    expect(space).toMatchObject({ kind: shape, directoryPath: topicPath, hostId: repo.hostId })
-    const home = context.zones.find(item => item.zoneId === homeZoneId(space.spaceId))!
-    expect(home).toEqual({ zoneId: homeZoneId(space.spaceId), workspaceId: SCRATCH_WORKSPACE_ID,
+    const content = context.spaces.find(item => item.topicId === topic.id)!
+    const space = shape === 'folder' ? context.spaces.find(item => item.spaceId === projectId)! : content
+    expect(space).toMatchObject({ kind: shape, directoryPath: shape === 'folder' ? repo.path : topicPath, hostId: repo.hostId })
+    const home = context.zones.find(item => item.zoneId === homeZoneId(content.spaceId))!
+    expect(home).toEqual({ zoneId: homeZoneId(content.spaceId), workspaceId: SCRATCH_WORKSPACE_ID,
       kind: 'home', hostId: repo.hostId, directoryPath: topicPath, branch: null })
     const initial = config([repo, scratch])
     initial.executors.fixture = { label: 'Fixture', providerId: 'codex', command: 'fixture', args: [], env: {}, injectAgentMuxGuide: false }
-    const resources = { ...ports(initial), topics: async () => [topic] }
+    const topics = vi.fn(async () => [topic])
+    const resources = { ...ports(initial), topics }
     const state: SpatialWorkbench = { config: resources.config(), sessions: [], tabs: {},
       layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('display-group', []) },
       spaceZoneBindings: {}, spatialRequests: {} }
@@ -179,7 +183,7 @@ describe('Topic and Mote placement retain the explicit execution resource', () =
       content: { kind: 'new-agent', executorId: 'fixture', prompt: 'exact first task' },
       destination: { spaceId: space.spaceId, displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'display-group', newZone: resource }, focus: false })
     if (request.operation !== 'agent.open') throw new Error('The strict parser must return the original Agent open tuple')
-    const control: SpatialControlPorts = { get: () => state, patch: patch => Object.assign(state, patch), topics: async () => [topic],
+    const control: SpatialControlPorts = { get: () => state, patch: patch => Object.assign(state, patch), topics,
       createResource, launch: launchAgent, creationSessionId: async (_hostId, operationId) => await deriveAgentSessionId(operationId),
       creation: async () => { throw new Error('No second creation reader is needed for the first launch') },
       attach: async (_regionId, created) => { state.sessions = [...state.sessions, created.session!] },
@@ -188,6 +192,7 @@ describe('Topic and Mote placement retain the explicit execution resource', () =
     const result = await executeSpatialControl(control, request)
     if (result.operation !== 'agent.open') throw new Error('The original owner must return an Agent open receipt')
     expect(result.outcome).toBe('opened')
+    if (shape === 'folder') expect(topics).not.toHaveBeenCalled()
     expect(createResource).toHaveBeenCalledExactlyOnceWith({ spaceId: space.spaceId, resource })
     expect(launchAgent).toHaveBeenCalledOnce()
     expect(launchAgent.mock.calls[0]![0]).toEqual({ executorId: 'fixture', hostId: repo.hostId, workspacePath: resource.path,
@@ -318,7 +323,7 @@ describe('durable last-region spatial moves', () => {
     await exec('git', ['init', '-b', 'main', gitRepo], { env: gitEnv })
     await writeFile(join(gitRepo, 'content.txt'), 'preserved\n')
     await exec('git', ['-C', gitRepo, 'add', 'content.txt'], { env: gitEnv })
-    await exec('git', ['-C', gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture'], { env: gitEnv })
+    await exec('git', ['-C', gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--no-verify', '-m', 'fixture'], { env: gitEnv })
     let current = config([{ ...repo, hostId: 'local', path: gitRepo }, { ...display, path: landing }])
     let allowSave = false
     const calls: { command: string; args: string[] }[] = []
@@ -345,7 +350,7 @@ describe('durable last-region spatial moves', () => {
     const owner: SpaceZoneResourcePorts = {
       host: () => host,
       config: () => current,
-      topics: async () => [],
+      topics: vi.fn(async () => { throw new Error('Scratch unavailable') }),
       worktrees,
       register: async () => { throw new Error('Git uses the existing Worktree owner') }
     }
@@ -357,6 +362,7 @@ describe('durable last-region spatial moves', () => {
     }, owner)
     expect(first.workspace).toBeNull()
     expect(first.issue).toEqual({ code: 'WORKTREE_REGISTRATION_UNCONFIRMED', message: expect.stringContaining('Private registration unavailable') })
+    expect(owner.topics).not.toHaveBeenCalled()
     await expect(access(join(target, 'content.txt'))).resolves.toBeUndefined()
     expect(current.workspaces).toHaveLength(2)
 

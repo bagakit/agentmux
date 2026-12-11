@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { TopicCategory } from '@agentmux/core/control'
 import type { AppConfig, ScratchTopicSnapshot } from '../src/shared/contracts'
-import { directoryIdentity, homeZoneId, observedSpatialSpaces, originalTopicAddress, spatialCategorySeeds, spatialSources, topicSpatialAddress, type SpaceZoneBindings } from '../src/shared/space-addresses'
+import { directoryIdentity, homeZoneId, observedSpatialSpaces, observedProjectTopic, originalTopicAddress, spatialCategorySeeds, spatialSources, topicSpatialAddress, type SpaceZoneBindings } from '../src/shared/space-addresses'
 import { desktopSpatialGraph, desktopBindingsFromSpatial, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
@@ -229,18 +229,18 @@ it('the shared source function copies supplied seeds before Topic overrides and 
   const alpha = topics[0]!, spaceId = directoryIdentity('local', alpha.identityDirectoryPath ?? alpha.directoryPath), zoneId = homeZoneId(spaceId)
   const bindings = { ...originalBindings, [zoneId]: { ...originalBindings[zoneId]!, relations: { [spaceId]: true } } }
   const seeds = spatialCategorySeeds(bindings, categories), original = [...seeds]
-  expect(seeds.has(spaceId)).toBe(false)
+  expect(seeds.get(zoneId)).toEqual([spaceId])
   const cached = spatialSources(config, topics, bindings, [], categories, seeds)
   expect(cached).toEqual(spatialSources(config, topics, bindings, [], categories))
   expect([...seeds]).toEqual(original)
   bindings[zoneId]!.relations = { [categories[0]!.spaceId]: true }
-  expect(spatialCategorySeeds(bindings, categories).get(spaceId)).toBe(categories[0]!.spaceId)
+  expect(spatialCategorySeeds(bindings, categories).get(zoneId)).toEqual([categories[0]!.spaceId])
   bindings[zoneId]!.relations = { [categories[1]!.spaceId]: true }
   const current = spatialSources(config, [], bindings, [], categories)
   expect(current.bindings.filter(binding => binding.zoneId === zoneId).map(binding => binding.spaceId)).toEqual([categories[1]!.spaceId])
 })
 
-it('original category order, duplicate IDs, last metadata, same-content overwrite, Mote and unknown seeds retain complete ordered facts', () => {
+it('original category order, duplicate IDs, last metadata, distinct Zones sharing content, Mote and unknown seeds retain complete ordered facts', () => {
   seed(0)
   const [a, b] = categories as [TopicCategory, TopicCategory]
   const duplicate = { ...a, title: 'Last original A metadata' }, remote = { ...a, hostId: 'remote', spaceId: directoryIdentity('remote', a.directoryPath), title: 'Same category ID on another Host' }
@@ -251,9 +251,10 @@ it('original category order, duplicate IDs, last metadata, same-content overwrit
     'original-later-zone': binding(content, { [remote.spaceId]: true }),
     'original-skipped-mote': binding(content, { [a.spaceId]: true }, 'mote'), 'original-unknown-zone': binding(unknown, {}) }
   const seeds = spatialCategorySeeds(bindings, values)
-  expect([...seeds]).toEqual([[content, remote.spaceId], [unknown, null]])
+  expect([...seeds]).toEqual([['original-first-zone', [a.spaceId, b.spaceId]],
+    ['original-later-zone', [remote.spaceId]], ['original-unknown-zone', []]])
   const firstOnly = { 'original-first-zone': bindings['original-first-zone']! }
-  expect(spatialCategorySeeds(firstOnly, values).get(content)).toBe(a.spaceId)
+  expect(spatialCategorySeeds(firstOnly, values).get('original-first-zone')).toEqual([a.spaceId, b.spaceId])
   const result = spatialSources(config, [], firstOnly, [], values, spatialCategorySeeds(firstOnly, values))
   expect(result).toEqual(spatialSources(config, [], firstOnly, [], values))
   expect(result.spaces.find(space => space.spaceId === a.spaceId)?.name).toBe(duplicate.title)
@@ -269,15 +270,17 @@ it('true, false and missing unclassified relationships and ambiguous original id
   const topic = topics[0]!, spaceId = directoryIdentity('local', topic.identityDirectoryPath ?? topic.directoryPath), zoneId = homeZoneId(spaceId)
   const fallback = { ...categories[0]!, categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID }
   const observed = { ...originalBindings[zoneId]!, relations: {} as Record<string, boolean> }
-  const { [observedSpatialSpaces]: _scope, ...original } = observed
-  expect(topicSpatialAddress(config, topic, { [zoneId]: original }, [fallback])).toEqual({ spaceId: fallback.spaceId, zoneId })
+  const { [observedSpatialSpaces]: _scope, [observedProjectTopic]: _project, ...original } = observed
+  expect(topicSpatialAddress(config, topic, { [zoneId]: original }, [fallback])).toBeNull()
+  const published = spatialSources(config, [topic], { [zoneId]: original }, [], [fallback])
+  expect(published.bindings.filter(item => item.zoneId === zoneId)).toEqual([])
   expect(topicSpatialAddress(config, topic, { [zoneId]: observed }, [fallback])).toBeNull()
   expect(topicSpatialAddress(config, topic, { [zoneId]: { ...observed, relations: { [fallback.spaceId]: true } } }, [fallback]))
     .toEqual({ spaceId: fallback.spaceId, zoneId })
   expect(topicSpatialAddress(config, topic, { [zoneId]: { ...original, relations: { [fallback.spaceId]: false } } }, [fallback])).toBeNull()
-  expect(topicSpatialAddress(config, topic, { [zoneId]: { ...original, topicId: 'another-original-topic' } }, [fallback])).toEqual({ spaceId, zoneId })
+  expect(topicSpatialAddress(config, topic, { [zoneId]: { ...original, topicId: 'another-original-topic' } }, [fallback])).toBeNull()
   expect(topicSpatialAddress(config, topic, { [zoneId]: { ...original, contentKind: 'mote' } }, [fallback])).toEqual({ spaceId, zoneId })
-  expect(topicSpatialAddress(config, topic, { [zoneId]: original }, [])).toEqual({ spaceId, zoneId })
+  expect(topicSpatialAddress(config, topic)).toEqual({ spaceId, zoneId })
   const { identityDirectoryPath: _identity, ...metadata } = topic
   const failed = { ...metadata, readError: 'Original metadata unavailable' }
   expect(originalTopicAddress(scratchWorkspace, failed, {})).toBeNull()

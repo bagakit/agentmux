@@ -1,16 +1,20 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { SpaceTopicsTree } from '../src/renderer/src/components/SpaceTopicsTree'
 import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
 import { WorkspaceZonesPanel } from '../src/renderer/src/components/WorkspaceZonesPanel'
 import { api } from '../src/renderer/src/lib/api'
+import { desktopSelection, resolveWorkbenchOccurrenceSelection, workbenchObjectLayout, workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
+import { createWorkspaceAgentListSelector } from '../src/renderer/src/lib/workspace-agent-scope'
+import { focusWorkfaceDirectory } from '../src/renderer/src/lib/focus-workfaces'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { desktopProjectCatalog, openDirectoryTopic } from '../src/renderer/src/lib/project-topic-navigation'
 import { useAppStore } from '../src/renderer/src/store'
-import { directoryIdentity, originalTopicAddress, topicSpatialAddress, workspaceZoneId } from '../src/shared/space-addresses'
+import { directoryIdentity, originalTopicAddress, spatialSources, topicSpatialAddress, workspaceZoneId } from '../src/shared/space-addresses'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { qualityTopics, seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from './fixtures/topics-navigation-quality'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -56,6 +60,79 @@ it('restores the managed owner independently of a shared description and the ori
   expect(topicSpatialAddress(state.config, original, bindings, state.topicCategories, spaceId)).toBeNull()
   expect(topicSpatialAddress(state.config, original, bindings, state.topicCategories, topicCategory.spaceId))
     .toEqual({ spaceId: topicCategory.spaceId, zoneId: home.zoneId })
+})
+
+it('restores the same Home from Focus and public selection even with other Project and Mote displays', () => {
+  const state = useAppStore.getState(), graph = desktopSpatialGraph(state, [original])
+  const origin = graph.resources['zone:' + home.zoneId] as Record<string, string>
+  origin.ownerSpaceId = spaceId
+  const observed = { ...state, spaceZoneBindings: desktopBindingsFromSpatial(graph, state.config), workbenchSpaceSelection: null }
+  const catalog = workbenchSelectionCatalog(observed)
+  const reference = { workspaceId: topicWorkspace.id, groupId: 'topic-group', tabId: 'topic-tab-0' }
+  const owner = { ...reference, zoneId: home.zoneId, topicId: original.id, spaceId }
+  expect(resolveWorkbenchOccurrenceSelection(observed, catalog, reference, 'navigation')).toMatchObject(owner)
+  expect(desktopSelection(observed, catalog).space).toMatchObject(owner)
+  const mote = { ...catalog.spaces.find(space => space.spaceId === spaceId)!, spaceId: 'extra', kind: 'mote' as const }
+  const extra = catalog.locations.filter(item => item.zoneId === home.zoneId && item.spaceId === spaceId)
+    .map(item => ({ ...item, spaceId: mote.spaceId }))
+  expect(extra).toHaveLength(1)
+  const directory = focusWorkfaceDirectory({ ...catalog, spaces: [...catalog.spaces, mote], locations: [...catalog.locations, ...extra] },
+    observed.config!.workspaces, observed.spaceZoneBindings)
+  expect(directory.projects.find(item => item.key === spaceId)?.rows.map(row => row.occurrence.tabId)).toEqual([reference.tabId])
+})
+
+it('keeps every original display and no inferred owner across category reordering, selection and save', async () => {
+  const state = useAppStore.getState()
+  const alias = { ...topicCategory, categoryId: '00000000-0000-4000-8000-000000000011', directoryPath: folder.path, spaceId, title: 'Index description' }
+  const graph = desktopSpatialGraph({ ...state, topicCategories: [alias, topicCategory] }, [original])
+  const bindings = desktopBindingsFromSpatial(graph, state.config)
+  for (const topicCategories of [[alias, topicCategory], [topicCategory, alias]]) {
+    const observed = { ...state, topicCategories, spaceZoneBindings: bindings, workbenchSpaceSelection: null }
+    expect(desktopProjectCatalog(observed).byZone.get(home.zoneId)?.ownerSpaceId).toBeNull()
+    expect(topicSpatialAddress(state.config, original, bindings, topicCategories)).toBeNull()
+    expect(workbenchSelectionCatalog(observed).tabs.find(tab => tab.tabId === 'topic-tab-0')?.zoneId).toBe(home.zoneId)
+    const restored = workbenchObjectLayout(observed, topicWorkspace.id)
+    expect(restored.confirmed).toBe(false)
+    expect(restored.layout?.groups[0]?.tabOrder).toEqual(['topic-tab-0'])
+  }
+  useAppStore.setState({ topicCategories: [topicCategory, alias], spaceZoneBindings: bindings, workbenchSpaceSelection: null })
+  vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(original)
+  await state.openScratchTopic(original.id, topicWorkspace.id, { displaySpaceId: spaceId })
+  await state.openScratchTopic(original.id, topicWorkspace.id)
+  const after = useAppStore.getState(), saved = desktopSpatialGraph(after, [original])
+  expect(after.workbenchSpaceSelection).toMatchObject({ spaceId, zoneId: home.zoneId, tabId: 'topic-tab-0' })
+  expect(after.agentComposerDrafts).toEqual(state.agentComposerDrafts)
+  const list = createWorkspaceAgentListSelector()
+  expect(list(after, topicWorkspace)).toMatchObject({ title: original.title, issue: null })
+  const directory = { ...after.workbenchSpaceSelection!, workspaceId: folder.id, zoneId, topicId: null }
+  expect(list({ ...after, workbenchSpaceSelection: directory }, folder).title).toBe(folder.name)
+  expect(saved.resources['zone:' + home.zoneId]).not.toHaveProperty('ownerSpaceId')
+  expect(saved.bindings.filter(item => item.zoneId === home.zoneId).map(item => item.spaceId).sort()).toEqual([spaceId, topicCategory.spaceId].sort())
+})
+
+it('reopens an original unbound Home without creating a category or a new draft', async () => {
+  const state = useAppStore.getState(), graph = desktopSpatialGraph(state, [original])
+  graph.bindings = graph.bindings.filter(binding => binding.zoneId !== home.zoneId)
+  useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, state.config), workbenchSpaceSelection: null })
+  vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(original)
+  await state.openScratchTopic(original.id, topicWorkspace.id)
+  const after = useAppStore.getState()
+  expect(after.workbenchSpaceSelection).toMatchObject({ spaceId: null, zoneId: home.zoneId, topicId: original.id, tabId: 'topic-tab-0' })
+  expect(after.tabs).toBe(state.tabs)
+  expect(after.agentComposerDrafts).toEqual(state.agentComposerDrafts)
+  expect(desktopSpatialGraph(after, [original]).bindings.filter(item => item.zoneId === home.zoneId)).toEqual([])
+})
+
+it('keeps the registered folder when discovery also sees a Home in the same directory', () => {
+  const state = useAppStore.getState(), graph = desktopSpatialGraph(state, [original])
+  graph.bindings.push({ spaceId: home.spaceId, zoneId: home.zoneId })
+  const dual = { ...folder, id: 'also-registered', path: original.identityDirectoryPath! }
+  graph.spaces.push(folderSpaceFacts(dual).space)
+  const config = { ...topicConfig, workspaces: [topicWorkspace, folder, dual] }
+  const sources = spatialSources(config, [original], desktopBindingsFromSpatial(graph, config), [], state.topicCategories)
+  expect(sources.bindings).toContainEqual({ spaceId: home.spaceId, zoneId: home.zoneId })
+  expect(sources.spaces.find(space => space.spaceId === home.spaceId)).toMatchObject({ kind: 'folder', projectId: home.spaceId })
+  expect(sources.zones.find(zone => zone.zoneId === home.zoneId)?.workspaceId).toBe(topicWorkspace.id)
 })
 
 it('opens a shared managed Topic through the clicked folder membership and keeps the original owner', async () => {

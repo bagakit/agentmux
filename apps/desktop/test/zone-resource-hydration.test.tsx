@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AgentMuxZoneFact } from '@agentmux/core/control'
 import type { SpaceZoneBindings } from '../src/shared/space-addresses'
@@ -10,6 +11,7 @@ import { openWorkspaceZoneFile, openWorkspaceZoneTerminal } from '../src/rendere
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import { composerConfig } from './helpers/composer-dom-fixture'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
@@ -45,7 +47,9 @@ describe('Core Zone resources through Desktop hydration and original consumers',
   }
 
   it.each(['folder', 'worktree'] as const)('keeps an explicit non-Home %s directory, public facts and Files target after hydration', async kind => {
-    useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [{ ...workspace, kind, branch: 'registered' }] } }))
+    const scratch = { ...workspace, id: SCRATCH_WORKSPACE_ID, path: fixturePath('zone-hydration/topics') }
+    const discovery = vi.spyOn(api.scratch, 'listTopics').mockRejectedValue(new Error('Scratch unavailable'))
+    useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [scratch, { ...workspace, kind, branch: 'registered' }] } }))
     const before = useAppStore.getState(), context = hydrate()
     expect(context.zones.find(zone => zone.zoneId === zoneId)).toMatchObject({ hostId: workspace.hostId, directoryPath,
       kind: kind === 'worktree' ? 'worktree' : 'directory' })
@@ -64,6 +68,9 @@ describe('Core Zone resources through Desktop hydration and original consumers',
     const read = vi.spyOn(api.files, 'read').mockResolvedValue({ status: 'read', document: { path: 'nested/note.md', content: 'Original source', revision: 'original' } })
     await openWorkspaceZoneFile(workspace, 'nested/note.md')
     expect(read).toHaveBeenCalledExactlyOnceWith(workspace.id, 'nested/note.md')
+    const created = await useAppStore.getState().createWorkbenchZone({ workspaceId: workspace.id, spaceIds: [spaceId] })
+    expect(created.zone).toMatchObject({ workspaceId: workspace.id, directoryPath: workspace.path })
+    expect(discovery).not.toHaveBeenCalled()
   })
 
   it('launches through the original Terminal consumer at the preserved directory', async () => {
@@ -161,9 +168,9 @@ describe('Core Zone resources through Desktop hydration and original consumers',
           'later-local-zone': { workspaceId: workspace.id, spaceId, directoryPath: `${workspace.path}/later` } } }))
         return startupConfig
       })
-      vi.spyOn(api.providers, 'list').mockResolvedValue({ catalog: [], warnings: [] })
+      vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
       vi.spyOn(api.demands, 'list').mockResolvedValue([])
-      vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+      vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
       vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.readForLayout())
       const commit = vi.spyOn(api.spatial, 'commit').mockImplementation(input => owner.commit(input))
       vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => owner.retainDisplayLabels(values))
