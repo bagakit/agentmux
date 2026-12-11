@@ -1,20 +1,23 @@
-import { describe, expect, it, afterEach, beforeAll } from 'vitest'
-import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises'
+import { describe, expect, it, afterEach, beforeAll, vi } from 'vitest'
+import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
-import { legacyProjectLinksResourceKey, projectLinksResourceKey } from '@agentmux/core'
+import { legacyProjectLinksResourceKey, mintObjectId, projectLinksResourceKey } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import type { TopicCategory } from '@agentmux/core/control'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph, desktopWorkbenchFromSpatial, desktopBindingsFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
+import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { OrdinaryWorkspaceFiles } from '@agentmux/host/ordinary-files'
+import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { SCRATCH_WORKSPACE_ID, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
 import { directoryIdentity, homeZoneId } from '../src/shared/space-addresses'
-import { categoriesFromSpatial, isKnowledgeTopicInBindings, topicContentZoneId, UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
+import { categoriesFromSpatial, isKnowledgeTopicInBindings, topicContentSpaceId, topicContentZoneId, UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from '../src/shared/contracts'
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
@@ -325,3 +328,80 @@ describe('Topic Category uses original Core identities through local migration',
     expect(after.graph.layouts).toEqual(before.graph.layouts)
   })
 })
+
+it('distinguishes a legacy promotion from a displayed Mote without reading a second graph or replacing the original files', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'topic-category-origin-')))
+  roots.push(root)
+  const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: join(root, 'scratch') }
+  await mkdir(workspace.path)
+  const state = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  const scratch = new ScratchTopics(), owner = new TopicKnowledgeOwner(scratch, new OrdinaryWorkspaceFiles(), () => workspace)
+  owner.setSpatialPort(new TopicSpatialOwner({ state, workspace: () => workspace, topics: () => owner.listTopicSnapshots(),
+    categories: () => owner.listCategories(), ensureDefaultCategory: () => owner.ensureDefaultCategoryContent() }))
+  const write = (topicId: string) => owner.call('topic.knowledge.write', { topicId, entryId: mintObjectId(), title: 'Signal',
+    content: 'Evidence', sources: [{ kind: 'topic', topicId }], form: 'derived', certainty: 'proposal', scope: 'Research', expectedRevision: null })
+  // Discovery walks IDs in lexical order. Leave the extra display behind a real hit.
+  const ids = [mintObjectId(), mintObjectId()].sort(), topicId = ids[0]!
+  const { topic } = await owner.call('topic.create', { topicId, title: 'Research' })
+  const { entry } = await write(topicId)
+  const original = (await state.read())!
+  // Former versions classified the Home by its binding before promotion.
+  delete (original.graph.resources['zone:' + topic.zoneId] as Record<string, unknown>).ownerSpaceId
+  await state.commit({ expectedRevision: original.revision, graph: original.graph })
+  const { promotion } = await owner.call('topic.promote.apply', { topicId, operationId: mintObjectId() })
+  expect(promotion).toMatchObject({ state: 'complete', topic: { zoneId: topic.zoneId, contentKind: 'mote' } })
+  const project = topic.categorySpaceIds[0]!
+  const plain = await scratch.ensureMote(workspace, ids[1]!)
+  const zoneId = topicContentZoneId(workspace, plain), spaceId = topicContentSpaceId(workspace, plain)
+  const { graph, revision } = (await state.read())!
+  graph.spaces.push({ kind: 'mote', hostId: workspace.hostId, spaceId, name: plain.title, topicId: plain.id,
+    directoryPath: plain.physicalDirectoryPath!, projectId: null })
+  graph.zones.push({ zoneId, workspaceId: workspace.id, kind: 'home', hostId: workspace.hostId, directoryPath: plain.physicalDirectoryPath!, branch: null })
+  graph.resources['zone:' + zoneId] = { spaceId, topicId: plain.id, workspaceId: workspace.id, contentKind: 'mote' }
+  graph.bindings.push({ zoneId, spaceId }, { zoneId, spaceId: project })
+  const before = await state.commit({ expectedRevision: revision, graph })
+  const { entry: privateEntry } = await write(plain.id)
+  const reads = vi.spyOn(state, 'read'), snapshots = vi.spyOn(scratch, 'read')
+  const search = () => owner.call('topic.knowledge.search', { spaceId: project, query: 'Evidence' })
+  const found = await search()
+  expect(found.entries).toEqual([entry])
+  expect(found.observation.record.counters.topicsVisited).toBe(1)
+  expect(reads).toHaveBeenCalledTimes(1)
+  expect(snapshots.mock.calls.map(([, id]) => id).sort()).toEqual([plain.id, topicId].sort())
+  const list = () => owner.call('topic.ls', { categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID })
+  const visible = await list()
+  expect(visible.topics.map(item => item.topicId)).toEqual([topicId])
+  expect(visible.unavailable).toEqual([])
+  expect((await owner.call('topic.knowledge.search', { query: 'Evidence', topicId: plain.id })).entries).toEqual([privateEntry])
+  const record = join(promotion.topic!.directoryPath, '.agentmux', 'topic-promotion.json')
+  const bytes = await readFile(record, 'utf8')
+  const receipt = JSON.parse(bytes)
+  await writeFile(record, JSON.stringify({ ...receipt, inode: 'other-directory' }))
+  const expired = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(AbortSignal.abort(new DOMException('Expired', 'TimeoutError')))
+  try {
+    const stopped = await search()
+    expect(stopped.observation.record).toMatchObject({ stopReason: 'deadline', counters: { topicsVisited: 0 } })
+    expect(stopped.unavailable).toMatchObject([{ code: 'TOPIC_KNOWLEDGE_PARTIAL' }])
+  } finally { expired.mockRestore() }
+  const disputed = await list()
+  expect(disputed.topics).toEqual([])
+  expect(disputed.unavailable).toMatchObject([{ code: 'TOPIC_PROMOTION_IDENTITY_CONFLICT', source: topicId }])
+  expect((await search()).entries).toEqual([])
+  expect((await owner.call('topic.knowledge.read', { topicId, entryId: entry.entryId })).entry).toEqual(entry)
+  // An interrupted final ACK still has a verified original operation.
+  await writeFile(record, JSON.stringify({ ...receipt, stage: 'spatial' }))
+  expect((await search()).entries).toEqual([entry])
+  await writeFile(record, bytes)
+  expect((await list()).topics.map(item => item.topicId)).toEqual([topicId])
+  // An invalid receipt makes any unnecessary look-up observable.
+  const extra = join(plain.physicalDirectoryPath!, '.agentmux', 'topic-promotion.json')
+  await writeFile(extra, '{}')
+  const limited = await owner.call('topic.knowledge.search', { spaceId: project, query: 'Evidence', limit: 1 })
+  expect(limited.entries).toEqual([entry])
+  expect(limited.observation.record).toMatchObject({ stopReason: 'result-limit', counters: { topicsVisited: 1 } })
+  expect(limited.unavailable).toMatchObject([{ code: 'TOPIC_KNOWLEDGE_PARTIAL' }])
+  expect((await list()).unavailable).toMatchObject([{ code: 'TOPIC_PROMOTION_RECORD_UNCONFIRMED', source: plain.id }])
+  expect(await state.read()).toEqual(before)
+  reads.mockRestore()
+  snapshots.mockRestore()
+}, 30000)
