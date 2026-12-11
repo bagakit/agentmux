@@ -182,7 +182,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     const terminal = { ...ordinaryAgent, id: 'identity-born-terminal', kind: 'terminal' as const, providerId: null,
       control: { kind: 'terminal' as const, hostId: 'local', runId: 'identity-born-run', run: { runId: 'identity-born-run' } } }
     vi.spyOn(api.sessions, 'launchTerminal').mockResolvedValue(terminal)
-    const born = await useAppStore.getState().createScratchTopic(undefined, undefined, { categoryId: f.category.categoryId })
+    const born = await useAppStore.getState().createScratchTopic(undefined, undefined, { spaceId: f.category.spaceId })
     await useAppStore.getState().refreshSpatialState()
     const original = Object.values(useAppStore.getState().tabs).find(tab => tab.topicId === born.id)!
     const regionId = original.layout.activeRegionId
@@ -194,7 +194,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     // A later hydration repair cannot certify what the original producer submitted.
     for (const metadata of submissions) expect(metadata).toMatchObject({ space: { spaceId: contentSpaceId, zoneId: original.space!.zoneId } })
     const destination = (await f.owner.call('topic.category.ls', {})).categories.find(category => category.spaceId === f.first.categorySpaceIds[0])!
-    await moveKnowledgeTopic((await f.owner.call('topic.inspect', { topicId: born.id })).topic!, destination.categoryId)
+    await moveKnowledgeTopic((await f.owner.call('topic.inspect', { topicId: born.id })).topic!, destination.spaceId)
     const state = useAppStore.getState(), choice = state.workbenchSpaceSelection!
     const result = await state.executeControl({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(), operation: 'open.file',
       path: 'topic.md', zoneId: choice.zoneId!, spaceId: destination.spaceId, displayWorkspaceId: f.workspace.id,
@@ -208,7 +208,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
   })
   it('opens a new discussion Tab with the original content identity while its navigation remains in the Category', async () => {
     const f = await fixture()
-    await moveKnowledgeTopic((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!, CATEGORY)
+    await moveKnowledgeTopic((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!, f.category.spaceId)
     const before = useAppStore.getState()
     const terminal = { ...ordinaryAgent, id: 'new-chat-terminal', workspacePath: f.first.directoryPath, kind: 'terminal' as const, providerId: null,
       control: { kind: 'terminal' as const, hostId: 'local', runId: 'new-chat-run', run: { runId: 'new-chat-run' } } }
@@ -231,7 +231,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     const terminal = { ...ordinaryAgent, id: 'canonical-born-terminal', kind: 'terminal' as const, providerId: null,
       control: { kind: 'terminal' as const, hostId: 'local', runId: 'canonical-born-run', run: { runId: 'canonical-born-run' } } }
     vi.spyOn(api.sessions, 'launchTerminal').mockResolvedValue(terminal)
-    await mount(createElement(WorkspaceTopicsPanel, { workspace: f.workspace, categorySpaceId: f.category.spaceId }))
+    await mount(createElement(WorkspaceTopicsPanel, { workspace: f.workspace, categorySpaceId: f.category.spaceId, onRevealDirectory: vi.fn() }))
     await click(button('Create new Topic'))
     await settle(() => vi.mocked(api.sessions.launchTerminal).mock.calls.length === 1)
     const facts = (await f.owner.call('topic.ls', { categoryId: f.category.categoryId })).topics
@@ -251,15 +251,17 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(state.agentComposerDrafts).toEqual(before.agentComposerDrafts)
     expect(api.sessions.stop).not.toHaveBeenCalled()
   })
-  it.each(['receipt-topic', 'receipt-zone', 'content-topic', 'content-read'] as const)('keeps the original request without binding or starting when %s is unconfirmed', async variant => {
+  it.each(['receipt-topic', 'receipt-zone', 'receipt-owner', 'receipt-member', 'content-topic', 'content-read'] as const)('keeps the original request without binding or starting when %s is unconfirmed', async variant => {
     const f = await fixture()
     const launch = vi.spyOn(api.sessions, 'launchTerminal')
     let createdId = ''
     vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
       if (method !== 'topic.create') return f.owner.call(method, params)
-      const result = await f.owner.call('topic.create', params as { topicId: string; title: string; categoryId?: string })
+      const result = await f.owner.call('topic.create', params as { topicId: string; title: string; spaceId?: string })
       createdId = result.topic.topicId
       return { ...result, topic: { ...result.topic,
+        ...(variant === 'receipt-owner' ? { ownerSpaceId: f.first.ownerSpaceId } : {}),
+        ...(variant === 'receipt-member' ? { projectSpaceIds: [] } : {}),
         ...(variant === 'receipt-topic' ? { topicId: f.first.topicId } : {}),
         ...(variant === 'receipt-zone' ? { zoneId: f.first.zoneId } : {}) } }
     }) as typeof api.topics.call)
@@ -267,7 +269,8 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
       const topic = await new ScratchTopics().read(f.workspace, id)
       return topic && { ...topic, ...(variant === 'content-topic' ? { id: f.first.topicId } : { readError: 'Original content temporarily unreadable' }) }
     })
-    await expect(useAppStore.getState().createScratchTopic(undefined, { prompt: 'Keep original unsent input' }, { categoryId: f.category.categoryId })).rejects.toThrow(/original identity is unconfirmed/)
+    await expect(useAppStore.getState().createScratchTopic(undefined, { prompt: 'Keep original unsent input' }, { spaceId: f.category.spaceId })).rejects.toThrow(
+      variant === 'receipt-owner' || variant === 'receipt-member' ? /belongs to the original Project/ : /original identity is unconfirmed/)
     expect(createdId).not.toBe('')
     const state = useAppStore.getState(), tabs = Object.values(state.tabs).filter(tab => tab.topicId === createdId)
     expect(tabs).toHaveLength(1)
@@ -283,7 +286,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     let release!: () => void
     const ready = new Promise<void>(resolve => { release = resolve })
     vi.mocked(api.scratch.readTopic).mockImplementation(async (_workspace, id) => { await ready; return scratch.read(f.workspace, id) })
-    const pending = useAppStore.getState().createScratchTopic(undefined, { prompt: 'Original request' }, { categoryId: f.category.categoryId })
+    const pending = useAppStore.getState().createScratchTopic(undefined, { prompt: 'Original request' }, { spaceId: f.category.spaceId })
     const tab = Object.values(useAppStore.getState().tabs).find(item => !f.tabs.some(old => old.id === item.id))!
     expect(tab).toBeDefined(); expect(tab.space).toBeUndefined()
     const regionId = tab.layout.activeRegionId
@@ -499,9 +502,9 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     const extra = (await f.owner.call('topic.create', { topicId: 'view:neighbor', title: '工作里的邻居' })).topic
     // Finish each arranged client's graph write before sampling the next exact revision.
     await useAppStore.getState().refreshSpatialState()
-    await moveKnowledgeTopic((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!, CATEGORY)
+    await moveKnowledgeTopic((await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!, f.category.spaceId)
     await useAppStore.getState().refreshSpatialState()
-    await moveKnowledgeTopic((await f.owner.call('topic.inspect', { topicId: extra.topicId })).topic!, CATEGORY)
+    await moveKnowledgeTopic((await f.owner.call('topic.inspect', { topicId: extra.topicId })).topic!, f.category.spaceId)
     await useAppStore.getState().refreshScratchTopics(f.workspace.id, true)
     useAppStore.setState({ pinnedItems: {}, scratchTopicOrder: [f.second.topicId, 'unshown-original-id', f.first.topicId, extra.topicId] })
     const original = useAppStore.getState()
@@ -556,7 +559,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
   })
   it('shows Categories in Space and their Topics in the directory while move keeps original Chat, Thread, pin and draft', async () => {
     const f = await fixture(), before = useAppStore.getState(), current = (await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!
-    await moveKnowledgeTopic(current, CATEGORY)
+    await moveKnowledgeTopic(current, f.category.spaceId)
     expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: f.category.spaceId, zoneId: f.first.zoneId, tabId: f.tabs[0]!.id, regionId: f.tabs[0]!.layout.activeRegionId })
     expect(useAppStore.getState().tabs).toEqual(before.tabs); expect(useAppStore.getState().layouts).toEqual(before.layouts)
     for (const tab of Object.values(before.tabs)) expect(useAppStore.getState().tabs[tab.id]).toBe(tab)
@@ -610,7 +613,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
   })
   it('retains the requested Category through a missing description without leaking the library or creating in a default Category', async () => {
     const f = await fixture(), fact = (await f.owner.call('topic.inspect', { topicId: f.first.topicId })).topic!
-    await moveKnowledgeTopic(fact, CATEGORY)
+    await moveKnowledgeTopic(fact, f.category.spaceId)
     useAppStore.setState({ topicCategories: [], workbenchSpaceSelection: { workspaceId: f.workspace.id, spaceId: f.category.spaceId, zoneId: null, topicId: null, tabId: null, groupId: null, regionId: null } })
     const create = vi.spyOn(useAppStore.getState(), 'createScratchTopic')
     useAppStore.setState({ explorerCollapsed: { [f.workspace.id]: true } })
@@ -662,7 +665,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(result.entries).toContainEqual(expect.objectContaining({ title: 'Original research', form: 'reference', sources, content: '' }))
     await input(document.querySelector<HTMLSelectElement>('select')!, '__new_topic__')
     await input(document.querySelector<HTMLInputElement>('[role="dialog"] input')!, 'Research methods')
-    await input(document.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')[1]!, CATEGORY)
+    await input(document.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')[1]!, f.category.spaceId)
     await click(button('Continue')); await settle(() => !!document.querySelector('textarea'))
     expect((await f.owner.call('topic.ls', {})).topics.some(topic => topic.title === 'Research methods')).toBe(false)
     await click(button('Save knowledge'))
@@ -817,7 +820,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
 
   it('the secondary Category directory persists through Topic clicks and knowledge toggles without duplicate Chats', async () => {
     const f = await fixture(), foreign = (await f.owner.call('topic.inspect', { topicId: f.second.topicId })).topic!
-    await moveKnowledgeTopic(foreign, CATEGORY)
+    await moveKnowledgeTopic(foreign, f.category.spaceId)
     useAppStore.setState({ explorerCollapsed: { [f.workspace.id]: true } })
     const original = await entry(f.owner, f.first.topicId, 'Original Topic conclusion')
     await entry(f.owner, f.second.topicId, 'Original other Topic conclusion')
@@ -839,7 +842,8 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', {
       topicId: f.first.topicId, categorySpaceId: f.first.categorySpaceIds[0], query: 'Original', limit: 100, includeEntryResources: true
     })
-    const searchIndex = vi.mocked(api.topics.call).mock.calls.findLastIndex(([method, params]) => method === 'topic.knowledge.search' && 'query' in params && params.query === 'Original')
+    const searchIndex = vi.mocked(api.topics.call).mock.calls.map(([method, params]) =>
+      method === 'topic.knowledge.search' && 'query' in params && params.query === 'Original').lastIndexOf(true)
     expect(searchIndex).toBeGreaterThanOrEqual(0)
     const receipt = await vi.mocked(api.topics.call).mock.results[searchIndex]!.value as Awaited<ReturnType<typeof f.owner.call<'topic.knowledge.search'>>>
     const resultCount = receipt.entries.length + receipt.documents.length
@@ -1450,7 +1454,8 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
     await click(button('Save knowledge'))
     await settle(() => alert()?.textContent?.includes('Save outcome is unknown') === true)
     const [sent] = writes() as { topicId: string; entryId: string }[]
-    const path = join(f.first.directoryPath, 'knowledge', sent!.entryId + '.json')
+    if (!sent) throw new Error('The original write must be observed before checking its receipt')
+    const path = join(f.first.directoryPath, 'knowledge', sent.entryId + '.json')
     const bytes = await readFile(path, 'utf8')
     await act(async () => field().focus())
     await escape(field())

@@ -83,6 +83,30 @@ it('adds one selected source at its observed revision, copies an exact reference
   expect(call.mock.calls[3]).toEqual(['topic.knowledge.source',{spaceId,expectedRevision:2,action:'remove',source}])
 })
 
+it.each([['directory', 'docs'], ['markdown', 'docs/search.md']] as const)('reselects a %s source only when its original membership has ended', async (kind, path) => {
+  setup()
+  const state = useAppStore.getState(), topicId = '23456789ABCD', zoneId = projectTopicZoneId(topicId)
+  const graph = addProjectTopic(desktopSpatialGraph(state, []), { spaceId, sourceZoneId: resource.zoneId, title: 'Search', topicId, expectedRevision: 1 })
+  const candidate = { resource, path, kind }
+  const stale = { ...candidate, resource: { ...resource, zoneId } }
+  const previous = { ...listing, documents: [], unavailable: ['Original source unavailable'], sources: [stale] }
+  const call = vi.spyOn(api.topics, 'call').mockResolvedValueOnce(previous)
+    .mockResolvedValueOnce({ spaceId, revision: 3, sources: [candidate], diskDurability: 'confirmed' }).mockResolvedValue({ ...previous, revision: 3, sources: [candidate] })
+  const add = () => dom.container.querySelector<HTMLButtonElement>('button.topic-knowledge-row')!
+  await dom.render(<ProjectKnowledgePanel {...{ workspace, spaceId, resource, candidate, onClear: vi.fn(), onClose: vi.fn() }} />)
+  expect(add().disabled).toBe(true)
+  const apply = async () => act(async () => { useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, state.config!) }) })
+  await apply()
+  expect(add().disabled).toBe(true)
+  graph.bindings.find(binding => binding.zoneId === zoneId)!.spaceId = otherSpaceId
+  await apply()
+  expect(add().disabled).toBe(false)
+  expect(call).toHaveBeenCalledTimes(1)
+  await dom.click('button.topic-knowledge-row')
+  expect(call.mock.calls[1]).toEqual(['topic.knowledge.source', { spaceId, expectedRevision: 2, action: 'add', source: candidate }])
+  expect(add().disabled).toBe(true)
+})
+
 it('opens the default Zone Markdown within a Topic backed by that same working directory',async()=>{
   setup()
   const state=useAppStore.getState()
