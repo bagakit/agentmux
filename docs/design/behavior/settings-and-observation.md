@@ -522,7 +522,7 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 | Attention Operations | Focus、Survey、Goals 与 Recall。Recall 直接打开阅读、找回笔记与存储设置。搜索和原字段链接仍可定位到 Daily、ThoughtCard 和 BiLink 的页内说明，保留未保存的编辑。 |
 | Infra | Space 并列提供 Project 与 [Topic](spaces-and-layout.md#统一概念与空间寻址)，分别保留 `space` 和 `topic` 身份。Project 说明工作树、分支与项目知识。Topic 依 Category 组织讨论与知识视图，不要求先选 Project。[Browser](#browser-use-与-agent-操作呈现) 管理浏览器、Profiles、Browser Use 和 Agent 接管反馈。[Automation](#automation-设置分组) 管理时间与事件触发、持续推进、恢复后续行与跟进。[Cluster](mesh.md#mesh-工作面与配置) 提供 Quick、Mesh、Devices 和 Node。 |
 
-Human Context 的 Sources 和 Access & Permissions 在核验账号后都可手填会话标识，或显式请求[会话目录](../../architecture/context/connectors/human.md#账号与会话发现)。搜索仅筛选本次已加载的名称和 ID。续页沿用原账号与游标，同一 ID 只保留一条。空页仍可续查，失败保留先前结果。离开页面收起目录，回来保留已选会话。本人添加来源时，账号核验成功即可调整保留内容和采集方式。会话选择和偏好设置没有先后顺序，同一账号改选会话时保留偏好。取消添加、重新核验或更换账号时清空该草稿。浏览、搜索和选择不读取消息、不保存来源、不授予访问权。
+Human Context 的 Sources 和 Access & Permissions 在核验账号后按[会话发现](../../architecture/context/connectors/human.md#账号与会话发现)选择会话。同一 ID 只保留一条。离开页面收起列表，回来保留已选会话。本人添加来源时，账号核验成功即可调整保留内容和采集方式。会话选择和偏好设置没有先后顺序，同一账号改选会话时保留偏好。取消添加、重新核验或更换账号时清空该草稿。浏览、搜索和选择不读取消息、不保存来源、不授予访问权。
 
 本人可选择按需、后台或停用采集。仅保留元数据限制同源的个人、共享和事件新写入，既有历史仍保留。Sharing Overview 汇总共享，Access & Permissions 按准确的 Mote Home 管理阅读范围、披露和单次代发批准。Agent Context 的 Subscriptions 查看该伙伴获准阅读的来源和各自进度。Agent Connectors 保留 Lark、Discord、Telegram 和 Slack 的应用与机器人接入。Human Connectors 下的 Lark 和 Slack 分别核验本机用户账号。
 
@@ -612,9 +612,9 @@ Agent Connectors 覆盖主流国内与国际对话渠道，持续补齐已有渠
 
 About Me 保存本机头像、称呼、个人介绍与文字共享选择。预览沿新 Agent 启动时生成介绍的规则读取当前草稿。保存后才生效，已有会话保留原上下文。开启共享时，接收中的已授权 Mote 也可经 `context.profile` 读取称呼和介绍。设置的独立读取权限、外部账号核验和会话访问授权分别管理。
 
-在 Sources 或 Access & Permissions 主动打开已核验账号的会话目录时请求一页。输入关键词后立即检索已到达的会话，输入停顿后沿同一账号的 `context.discover` 游标逐页查找。关键词留在本机。输入期间改回原词复用已确认结果，提交不同的词从第一页开始。空页、部分命中均不代表查完。失败时保留已知命中，可重试原页。查完后移除本轮未找到的预览项。
+在 Sources 和 Access & Permissions 核验本人账号后，可以搜索已加入的群、浏览目录或直接填写会话 ID。只在原连接器声明支持时提供平台群搜索。用户明确提交后，才把关键词交给所选账号所在的平台。按平台返回的顺序显示结果，保留拼音、成员名等命中。搜索不依赖先列目录。浏览只在打开时读一页，按名称或 ID 筛选已加载会话不会请求平台。
 
-搜索首屏后最多自动续查 20 页，仍有下一页时暂停并允许手动继续。清空关键词、选定会话、关闭列表、换账号或离开页面即停止自动续查。重复游标停止续查并提示。发现结果不能自行选定会话、创建来源或授予访问。
+两条路径都只在用户要求时读取下一页。空页可能还有后续。失败时保留已确认的同一请求结果并可重试原页，重复游标停止续查并提示。修改关键词后不能误选旧结果。关闭、切换账号或离开后不接纳旧响应。平台搜索不可用不影响浏览、筛选和手填。选择只确定原账号下的会话 ID，保存来源、采集、授权和代发各自独立。
 
 Human Context 添加来源时以账号和会话的原身份请求 `context.source` 并指定 `createOnly: true`。Host 原子核对是否存在，重复添加返回 `existing: true` 与既有来源，不重启采集或覆盖保留策略。仅对实际写入检查请求所需的采集能力，重复添加不要求既有来源支持本次未采用的采集方式。更改既有来源需要明确核对并带上原修订。CLI 通过同一命令的输入对象使用该选项，未指定时沿用原协议。
 

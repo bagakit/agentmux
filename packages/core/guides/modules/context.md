@@ -244,11 +244,13 @@ erase history, retract a sent message or resolve an in-flight operation.
 <!-- amux:generated command:context.query -->
 <!-- amux:generated command:context.around -->
 
-Check the account first. Discovery uses adapterId and accountId. An optional query accepts up to
-64 characters. The Lark CLI connector filters each page locally. Each word must occur in the
-name or conversation ID, ignoring case. For Lark OpenAPI and Slack, filter the returned list
-locally. Keep the account and query unchanged and pass next as after even on empty pages.
-Stop when next is null. You can also enter a known conversation ID directly.
+Check the human account first. Use {adapterId,accountId} to browse one page.
+Filter loaded conversations on your device or enter an exact conversation ID.
+If the human connector lists search-groups, add "groupQuery":"design" to send
+a keyword of up to 64 characters to that platform and search joined groups.
+This excludes direct conversations. The old local-only query field is rejected.
+Keep the account and groupQuery unchanged and pass next as after for another
+page, even if this page was empty. Stop when next is null.
 
 A source with continuous true opts in to background checks on the running Host. Without it
 collection is manual. Metadata retention limits future writes for that source including shared
