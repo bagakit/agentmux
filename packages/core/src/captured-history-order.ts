@@ -13,15 +13,17 @@ type IndexCut = { baseline: number; indexed_through: number }
 type OrderFact = { lane: string; position: number; recordedAt: number | null }
 type Version = { sequence: number; revision: string; firstSequence: number; item: AgentTimelineItem }
 export const CAPTURE_ORDER_UNAVAILABLE = 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE'
+// Compact rows addressed only by the composite key. Unlike the record
+// directory, no secondary index has to repeat the key for each entry.
 const orderingSchema = `
  CREATE TABLE IF NOT EXISTS captured_order_cuts (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, baseline INTEGER NOT NULL, indexed_through INTEGER NOT NULL,
   PRIMARY KEY(session_id,epoch,baseline),
-  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE);
+  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS captured_order_roots (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, through_sequence INTEGER NOT NULL, root_id INTEGER,
   PRIMARY KEY(session_id,epoch,through_sequence),
-  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE);
+  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS captured_order_witnesses (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
   record_id TEXT NOT NULL, revision TEXT NOT NULL, lane TEXT NOT NULL, position INTEGER NOT NULL, recorded_at REAL,
