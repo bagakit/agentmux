@@ -1,7 +1,6 @@
 import { TextInput } from '@agentmux/client-ui/input'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type Ref } from 'react'
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { BrowserInputHistorySnapshot, BrowserInputHistoryTarget } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { composerCompositionHandlers, composerRenderValue, type ComposerCompositionState } from '@agentmux/client-ui/composer-composition'
@@ -9,16 +8,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { WindowOverlayPortal } from './WindowOverlayHost'
 import { browserAddressSuggestions, retainSelectedAddress, type BrowserAddressSuggestion } from '../lib/browser-address-suggestions'
 import { observeInputHistory, publishInputHistory } from '../lib/browser-input-history-changes'
-
-const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
-const SearchIcon = semanticIconComponent('action.search')
-const HistoryIcon = semanticIconComponent('object.history')
-const BrowserIcon = semanticIconComponent('object.browser')
-
-function revealSelectedAddress(panel: HTMLElement) {
-  // aria-activedescendant keeps focus in the input, so Chromium won't scroll the option.
-  panel.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
-}
+import { BrowserAddressList, pageOptionIndex } from './BrowserAddressList'
 
 export type BrowserAddressInputHandle = { submit(text?: string): void; focus(): void }
 type Props = Omit<ComponentPropsWithoutRef<typeof TextInput>, 'value' | 'onChange' | 'onSubmit' | 'onCompositionStart' | 'onCompositionUpdate' | 'onCompositionEnd'> & {
@@ -40,6 +30,7 @@ type Props = Omit<ComponentPropsWithoutRef<typeof TextInput>, 'value' | 'onChang
 export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmit, onHistoryNotice, onDeferredHistoryFailure, onHistoryChange, historyTarget, submitDisabled = false, ref, onFocus, onBlur, onKeyDown, onContextMenu, onClick, onMouseDown, onSelect, ...props }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
   const request = useRef(0)
   const currentTarget = historyTarget?.kind === 'browser' ? `browser:${historyTarget.browserId}:${historyTarget.profileId}` : historyTarget ? `workspace:${historyTarget.workspaceId}` : ''
   const targetKey = useRef(currentTarget)
@@ -162,32 +153,52 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
     void reload()
   }
 
+  // A new query or keyboard action owns the scroll. Repositioning and late artwork do not.
   useLayoutEffect(() => {
-    const floating = panel.current
-    if (!open || !floating) return
-    if (selected < 0) floating.scrollTop = 0
-    else revealSelectedAddress(floating)
-  }, [open, selected, entries])
+    if (open && list.current) list.current.scrollTop = 0
+  }, [open, value])
+  useLayoutEffect(() => {
+    list.current?.toggleAttribute('data-keyboard', !!choice)
+    if (open && choice) list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [open, choice])
 
   useLayoutEffect(() => {
     const anchor = input.current, floating = panel.current
     if (!open || !anchor || !floating) return
+    // Align with the address field, but clear every row of a wrapped toolbar.
+    const toolbar = anchor.closest('.browser-toolbar')
+    const field = anchor.closest('label') ?? anchor
+    const reference = toolbar ? {
+      contextElement: toolbar,
+      getBoundingClientRect() {
+        const bar = toolbar.getBoundingClientRect(), box = field.getBoundingClientRect()
+        return new DOMRect(box.x, bar.y, box.width, bar.height)
+      },
+    } : anchor
     let disposed = false
     const position = async () => {
-      const result = await computePosition(anchor, floating, { strategy: 'fixed', placement: 'bottom-start', middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 }), size({ padding: 8, apply({ availableWidth, availableHeight }) {
-        Object.assign(floating.style, { width: `${Math.min(Math.max(anchor.getBoundingClientRect().width, 240), availableWidth)}px`, maxHeight: `${Math.min(280, availableHeight)}px` })
+      const result = await computePosition(reference, floating, { strategy: 'fixed', placement: 'bottom-start', middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 }), size({ padding: 8, apply({ availableWidth, availableHeight, rects }) {
+        Object.assign(floating.style, { width: `${Math.min(Math.max(rects.reference.width, 320), availableWidth)}px`, maxHeight: `${Math.min(380, availableHeight)}px` })
       } })] })
       if (disposed) return
       Object.assign(floating.style, { left: `${result.x}px`, top: `${result.y}px`, visibility: 'visible' })
-      revealSelectedAddress(floating)
     }
-    const stop = autoUpdate(anchor, floating, () => { void position() })
+    const stop = autoUpdate(reference, floating, () => { void position() })
     const outside = (event: Event) => { if (!anchor.contains(event.target as Node) && !floating.contains(event.target as Node)) dismiss() }
     const document = anchor.ownerDocument
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
     return () => { disposed = true; stop(); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('focusin', outside, true) }
   }, [open])
+
+  function edit(text: string) {
+    dismiss()
+    draftSelection.current = null
+    setFiltering(true)
+    onValueChange(text)
+    input.current?.focus()
+    input.current?.setSelectionRange(text.length, text.length)
+  }
 
   async function remove(text?: string): Promise<void> {
     const target = historyTarget, snapshot = history, key = currentTarget, token = ++request.current
@@ -204,7 +215,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   }
 
   return <>
-    <TextInput {...props} ref={input} role="combobox" aria-autocomplete="both" aria-description={open ? "Use arrow keys to choose. Shift+Delete removes the selected recent input." : undefined} aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && selected >= 0 && entries[selected] ? `${id}-${selected}` : undefined}
+    <TextInput {...props} ref={input} role="combobox" aria-autocomplete="both" aria-description={open ? "Use arrows or Page Up and Page Down to choose. F2 edits a recent input. Shift+Delete removes it." : undefined} aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && selected >= 0 && entries[selected] ? `${id}-${selected}` : undefined}
       value={composerRenderValue(!editing && pageAddress ? pageAddress : preview?.text ?? value, composition)} autoComplete="off"
       onChange={event => {
         setEditing(true)
@@ -268,6 +279,17 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
           dismiss(); return
         }
         if (event.key === 'Tab') { dismiss(); return }
+        if (open && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          if (event.key === 'F2' && entries[selected]?.source === 'history') {
+            event.preventDefault(); edit(entries[selected]!.text); return
+          }
+          if ((event.key === 'PageDown' || event.key === 'PageUp') && list.current && entries.length) {
+            event.preventDefault()
+            setCompletion(null)
+            setChoice(entries[pageOptionIndex(list.current, selected, event.key === 'PageDown' ? 1 : -1)]!)
+            return
+          }
+        }
         if (event.key === 'Delete' && event.shiftKey && open && selected >= 0 && entries[selected]?.source === 'history') {
           event.preventDefault(); void remove(entries[selected]!.text); return
         }
@@ -289,23 +311,13 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
         }
       }} />
     {open ? <WindowOverlayPortal><div ref={panel} className="browser-address-history" role="dialog" aria-label="Browser input history" style={{ visibility: 'hidden' }}>
-      <header><span>Addresses &amp; searches</span><button type="button" disabled={!history?.entries.length} onPointerDown={event => event.preventDefault()} onClick={() => void remove()}>Clear history</button></header>
+      <header><span>Addresses &amp; searches</span>{entries.length > 0 && <span className="browser-address-history__count">{entries.length}</span>}
+        <button type="button" disabled={!history?.entries.length} onPointerDown={event => event.preventDefault()} onClick={() => void remove()}>Clear history</button></header>
       {notice ? <p role="status">{notice}<button type="button" onPointerDown={event => event.preventDefault()} onClick={() => { input.current?.focus(); void reload() }}>Retry history</button></p> : null}
-      <ul id={id} role="listbox" aria-label="Recent addresses and searches">{entries.map((entry, index) => <li id={`${id}-${index}`} role="option" aria-selected={selected === index} key={entry.text}>
-        <button type="button" className="browser-address-history__choose" aria-label={`${entry.source === 'history' ? 'Open recent input' : entry.kind === 'search' ? 'Search' : 'Open'} ${entry.text}`} title={entry.text}
-          onPointerDown={event => event.preventDefault()} onClick={() => submit(entry.text)}>
-          <span className="browser-address-history__icon" aria-hidden="true">{entry.faviconDataUrl ? <><BrowserIcon size={15} /><img key={entry.faviconDataUrl} src={entry.faviconDataUrl} alt="" onError={event => { event.currentTarget.hidden = true }} /></> : entry.kind === 'search' ? <SearchIcon size={15} /> : entry.kind === 'address' ? <BrowserIcon size={15} /> : <HistoryIcon size={15} />}</span>
-          <span className="browser-address-history__text"><span><Matched text={entry.title} query={filtering ? value.trim() : ''} /></span><small><Matched text={entry.detail} query={filtering ? value.trim() : ''} /></small></span>
-        </button>
-        {entry.source === 'history' ? <button type="button" className="browser-address-history__delete" aria-label={`Remove input ${entry.text}`} onPointerDown={event => event.preventDefault()} onClick={() => void remove(entry.text)}><ThemeActionRemoveIcon size={12} /></button> : <span className="browser-address-history__action-space" />}
-      </li>)}</ul>
+      <BrowserAddressList ref={list} id={id} entries={entries} selected={selected} query={filtering ? value.trim() : ''}
+        onOpen={submit} onEdit={edit} onRemove={remove} onCopyError={onDeferredHistoryFailure} />
       {loading && !entries.length ? <p>Reading input history…</p> : null}
       {!loading && !notice && (!history || !history.entries.length || !entries.length) ? <p>{!history ? 'Input history is not loaded.' : history.entries.length ? 'No matching recent input.' : 'No saved input yet.'}</p> : null}
     </div></WindowOverlayPortal> : null}
   </>
-}
-
-function Matched({ text, query }: { text: string; query: string }) {
-  const index = query ? text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1
-  return index < 0 ? <>{text}</> : <>{text.slice(0, index)}<mark>{text.slice(index, index + query.length)}</mark>{text.slice(index + query.length)}</>
 }
