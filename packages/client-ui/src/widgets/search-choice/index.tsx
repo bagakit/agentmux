@@ -7,7 +7,7 @@ import { isImeOwnedKeyboardEvent } from '../../lib/ime-keyboard-event.js'
 
 /** A query and explicit actions in a named panel. The caller owns candidates and results. */
 export function SearchChoiceDialog({ open: controlled, onOpenChange, label, searchLabel, clearLabel, trigger,
-  className = "", boundary, anchorGap, previewOnHover = false, presented = true, children }: {
+  className = "", grid = false, boundary, anchorGap, previewOnHover = false, presented = true, children }: {
   open?: boolean | undefined
   onOpenChange?(open: boolean): void
   label: string
@@ -15,6 +15,7 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
   clearLabel: string
   trigger: ReactElement<ComponentPropsWithoutRef<'button'>>
   className?: string
+  grid?: boolean
   anchorGap?: ChoiceAnchorGap
   boundary?: (trigger: HTMLButtonElement) => Element | null
   /** A retained owner can hide its portal while keeping the current search. */
@@ -110,7 +111,7 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
       const choices = () => [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-choice]:not(:disabled)')]
       if (event.key === 'Enter' && choices().includes(target as HTMLButtonElement)) {
         event.preventDefault(); (target as HTMLButtonElement).click()
-      } else if (focusChoice(event.nativeEvent, choices, input.current)) event.preventDefault()
+      } else if (focusChoice(event.nativeEvent, choices, input.current, grid)) event.preventDefault()
     }
   }}>
     <div className="search-choice__search">

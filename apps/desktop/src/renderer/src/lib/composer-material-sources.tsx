@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactElement } from 'react'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { encodeSemanticReference } from '@agentmux/client-ui/composer-semantic-reference'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
@@ -11,6 +11,8 @@ import { noteContentInCatalogScope } from '@agentmux/core/notebook-observation'
 import { zoneFileResource } from '@agentmux/host/file-resource-model'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { WorkspaceRecord } from '../../../shared/contracts'
+import { ComposerBrowserPreview } from '../components/ComposerBrowserPreview'
+import { materialGroupLimit, type MaterialFilter } from './composer-material-filter'
 import { api } from './api'
 import { desktopProjectCatalog } from './project-topic-navigation'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
@@ -22,19 +24,22 @@ import { useBrowserDirectory } from './use-browser-directory'
 type Input = {
   active: boolean
   query: string
+  filter?: MaterialFilter
+  page?: number
   scope: string
   workspace: WorkspaceRecord | undefined
   recipientHostId?: string | undefined
 }
 
-type Group = 'Browser' | 'Capsule' | 'Recall' | 'Knowledge'
+type Group = Exclude<MaterialFilter, 'All' | 'Files / Folders'>
 type Material = {
   group: Group
   id: string
   label: string
   description: string
-  icon: SemanticIconId
+  icon: SemanticIconId | ReactElement
   reference: string
+  updatedAt?: number
   search?: string
   unavailable?: string | undefined
   resolve?: () => Promise<string>
@@ -100,7 +105,7 @@ async function recallDirectory(): Promise<Directory> {
     return {
       group: 'Recall', id: link, label: title || noteId, icon: 'object.notebook',
       description: [state.notebooks[notebookId]?.name || notebookId, resource.hostId, resource.path].join(' · '),
-      search: libraryId + ' ' + noteId, reference: link,
+      search: libraryId + ' ' + noteId, reference: link, updatedAt: page.updatedAt,
       // Never fetch the text of every matching Note. Only the chosen saved Note has a content revision.
       resolve: async () => {
         const result = await api.notebooks.content(noteId, { libraryId })
@@ -138,13 +143,14 @@ function browserSite(address: string) {
   try { return new URL(address).host } catch { return '' }
 }
 
-export const materialGroupLimit = 30
-function match(groups: Material[][], query: string) {
+const noteDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+function match(groups: Material[][], query: string, filter: MaterialFilter, page: number) {
+  const offset = page * materialGroupLimit, end = offset + materialGroupLimit
   const items: ComposerSuggestion[] = [], counts = new Map<Group, number>(), seen = new Set<string>()
   const word = query.toLocaleLowerCase()
   for (const rows of groups) for (const row of rows) {
     const { label, group, id, description, reference, resolve } = row
-    if ((counts.get(group) ?? 0) > materialGroupLimit) continue
+    if (filter !== 'All' && group !== filter || (counts.get(group) ?? 0) > end) continue
     const searchText = [group, label, description, id, row.search].join(' ')
     if (word && !searchText.toLocaleLowerCase().includes(word)) continue
     const key = group + ':' + id
@@ -152,19 +158,20 @@ function match(groups: Material[][], query: string) {
     seen.add(key)
     const count = (counts.get(group) ?? 0) + 1
     counts.set(group, count)
-    if (count > materialGroupLimit) continue
+    if (count <= offset || count > end) continue
     const text = '&' + label
     const encode = (value: string) => encodeSemanticReference({ kind: 'material', token: text, label, reference: value })
-    items.push({ id: key, group, text, label, description, searchText,
-      icon: <SemanticIcon name={row.icon} size={15} />,
+    items.push({ id: key, group, text, label, searchText,
+      description: row.updatedAt ? noteDate.format(row.updatedAt) + ' · ' + description : description,
+      icon: typeof row.icon === 'string' ? <SemanticIcon name={row.icon} size={15} /> : row.icon,
       ...(row.unavailable ? { unavailableReason: row.unavailable } : { insertText: encode(reference),
         ...(resolve ? { resolveInsertText: async () => encode(await resolve()) } : {}) }) })
   }
-  return { items, more: [...counts].filter(([, count]) => count > materialGroupLimit).map(([name]) => name) }
+  return { items, more: [...counts].filter(([, count]) => count > end).map(([name]) => name) }
 }
 
 /** Only read metadata while the shared References surface is open. These are locators, never credentials. */
-export function useComposerMaterialSources({ active, query, scope, workspace, recipientHostId }: Input): { items: ComposerSuggestion[]; feedback: ReactNode } {
+export function useComposerMaterialSources({ active, query, scope, workspace, recipientHostId, filter = 'All', page = 0 }: Input) {
   const config = useAppStoreWhen(active, state => active ? state.config : null)
   const local = config?.hosts.find(host => host.kind === 'local')
   const observed = useAppStoreWhen(active, state => {
@@ -190,8 +197,8 @@ export function useComposerMaterialSources({ active, query, scope, workspace, re
       if (target.objectLink) return originalCapsuleLink(target.objectLink, target.id, target.title)
       const { id, navigationId, title } = target
       const site = browserSite(target.url)
-      return [{ group: 'Browser', id: JSON.stringify([id, navigationId]), label: title || site || id, icon: 'object.browser',
-        description: [site, target.source, id].filter(Boolean).join(' · '),
+      return [{ group: 'Browser', id: JSON.stringify([id, navigationId]), label: title || site || id, icon: <ComposerBrowserPreview target={target} />,
+        description: [site, target.profile?.label ?? target.source, id].filter(Boolean).join(' · '),
         // The title, URL (which may carry credentials) and current focus are not part of the read identity.
         reference: locator('Browser', 'browser.targets', {}, { ...original, browserId: id, navigationId }),
         unavailable: unbound || (target.status !== 'ready' || !navigationId ? 'The original document is not confirmed.' : undefined) }]
@@ -203,7 +210,7 @@ export function useComposerMaterialSources({ active, query, scope, workspace, re
     const { capsuleId, title, revision, entry } = record
     const link = formatAmuxObjectLink({ kind: 'capsule', capsuleId })
     return { group: 'Capsule', id: capsuleId, label: title || capsuleId, icon: 'object.capsule',
-      description: 'Revision ' + revision + ' · ' + capsuleId, search: entry,
+      description: ['Revision ' + revision, entry, capsuleId].filter(Boolean).join(' · '),
       reference: capsuleReference(link, observation, original),
       unavailable: unbound || (content.status === 'unavailable' ? content.issue.message : undefined) }
   }) ?? EMPTY, [capsules.result?.rows, original, unbound])
@@ -219,6 +226,7 @@ export function useComposerMaterialSources({ active, query, scope, workspace, re
         description: ['Project', hostId, directoryPath].join(' · '),
         reference: locator(link, 'topic.knowledge.project', { spaceId }, { ...original, hostId, spaceId }), unavailable: unbound })
     }
+    const projectNames = new Map(catalog.projects.map(project => [project.spaceId, project.name]))
     const workspaces = new Map(config?.workspaces.map(item => [item.id, item]))
     const zones = new Map(sources.zones.map(zone => [zone.zoneId, zone]))
     for (const topic of catalog.topics) {
@@ -227,25 +235,30 @@ export function useComposerMaterialSources({ active, query, scope, workspace, re
       const link = formatAmuxObjectLink({ kind: 'zone', zoneId })
       const target = topicReference(link, topic, original, workspaces.get(workspaceId), zones.get(zoneId))
       rows.push({ group: 'Knowledge', id: link, label: title || topicId, icon: 'object.topic', search: topicId,
-        description: ['Topic', hostId, directoryPath || workspaceId, topicId].filter(Boolean).join(' · '),
+        description: ['Topic', topic.ownerSpaceId && projectNames.get(topic.ownerSpaceId), hostId, directoryPath || workspaceId, topicId].filter(Boolean).join(' · '),
         reference: target.reference, unavailable: target.unavailable || unbound })
     }
     return rows
   }, [catalog, sources, config, original, unbound])
-  const { items, more } = useMemo(() => match([pages, localCapsules, notes.result?.rows ?? EMPTY, knowledge], query),
-    [pages, localCapsules, notes.result?.rows, knowledge, query])
-  if (!active) return { items, feedback: null }
-  const pending = browser.pending || !capsules.result || capsules.result.pending || !notes.result || notes.result.pending ||
-    (needsRuntime && (!desktop.result || desktop.result.pending))
+  const { items, more } = useMemo(() => match([pages, localCapsules, notes.result?.rows ?? EMPTY, knowledge], query, filter, page),
+    [pages, localCapsules, notes.result?.rows, knowledge, query, filter, page])
+  if (!active) return { items, more: false, feedback: null }
+  const show = (name: Group) => filter === 'All' || filter === name
+  const needsDesktop = show('Browser') || show('Capsule') || show('Knowledge')
+  const pending = ((show('Browser') || show('Capsule')) && browser.pending) ||
+    (show('Capsule') && (!capsules.result || capsules.result.pending)) ||
+    (show('Recall') && (!notes.result || notes.result.pending)) ||
+    (needsDesktop && needsRuntime && (!desktop.result || desktop.result.pending))
   const failures = [
-    { label: 'Desktop', issue: desktop.result?.issue, retry: desktop.retry },
-    { label: 'Browser', issue: browser.notice, retry: browser.refresh },
-    { label: 'Capsule', issue: capsules.result?.issue, retry: capsules.retry },
-    { label: 'Recall', issue: notes.result?.issue, retry: notes.retry }
+    { label: 'Desktop', issue: needsDesktop && desktop.result?.issue, retry: desktop.retry },
+    { label: 'Browser', issue: (show('Browser') || show('Capsule')) && browser.notice, retry: browser.refresh },
+    { label: 'Capsule', issue: show('Capsule') && capsules.result?.issue, retry: capsules.retry },
+    { label: 'Recall', issue: show('Recall') && notes.result?.issue, retry: notes.retry }
   ].filter(source => source.issue)
-  return { items, feedback: pending || failures.length || more.length ? <>
+  const overflow = filter === 'All' && more.length > 0
+  return { items, more: more.length > 0, feedback: pending || failures.length || overflow ? <>
     {pending ? <span role="status">Reading references…</span> : null}
     {failures.map(({ label, issue, retry }) => <span role="status" key={label}>{label}: {issue} <button type="button" onClick={retry}>Retry</button></span>)}
-    {more.length ? <span role="status">Showing the first {materialGroupLimit} in {more.join(', ')}. Type more to narrow results.</span> : null}
+    {overflow ? <span role="status">More in {more.join(', ')}. Type more or select a type to browse.</span> : null}
   </> : null }
 }

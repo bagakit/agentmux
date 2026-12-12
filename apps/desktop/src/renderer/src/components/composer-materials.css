@@ -1,0 +1,105 @@
+/* Only the reference surface expands. Its anchor still owns the available space. */
+.composer-completion-popover[data-kind="material"] {
+  max-height: min(460px, 60vh, var(--composer-completion-available-height, 100vh));
+}
+.search-choice.composer-material-picker {
+  width: 640px;
+  max-height: min(500px, 66vh, var(--choice-available-height, 66vh));
+}
+.composer-material-picker .search-choice__results { display: flex; flex-direction: column; overflow: hidden; }
+.composer-material-results { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--sp-1); }
+.composer-material-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  flex: none;
+  padding: var(--sp-1);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+}
+.composer-material-filters > div { display: flex; gap: 2px; align-items: center; }
+.composer-material-filters [role="group"] { flex: auto; overflow-x: auto; scrollbar-width: thin; }
+.composer-material-filters button {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 0 var(--sp-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.composer-material-filters button:hover:not([aria-disabled="true"]) { background: var(--surface-3); color: var(--text); }
+.composer-material-filters button[aria-pressed="true"] { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); font-weight: 600; }
+.composer-material-filters button:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+.composer-material-filters button[aria-disabled="true"] { cursor: default; opacity: .4; }
+.composer-material-pages { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.composer-material-pages button { min-width: 28px; }
+
+.composer-material-picker .composer__suggestion-group,
+.composer-completion-popover[data-kind="material"] .composer__suggestion-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 208px), 1fr));
+  gap: 2px var(--sp-1);
+}
+.composer-material-picker .composer__suggestion-group h4,
+.composer-completion-popover[data-kind="material"] .composer__suggestion-group h4 {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-block: 2px;
+  background: inherit;
+  position: static;
+}
+.composer-material-picker .search-choice__item,
+.composer-completion-popover[data-kind="material"] .composer__suggestions button {
+  min-width: 0;
+  min-height: var(--reference-row-height, 34px);
+  gap: 1px var(--sp-2);
+  padding: 1px var(--sp-2);
+  align-content: center;
+}
+.composer-material-picker .search-choice__item > .composer-browser-preview,
+.composer-browser-preview {
+  display: inline-flex;
+  flex: 0 0 48px;
+  width: 48px;
+  align-items: center;
+  justify-content: center;
+}
+.composer-browser-preview img {
+  width: 48px;
+  height: 29px;
+  object-fit: cover;
+  object-position: top;
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+.composer-material-picker .search-choice__hint, .composer-completion-popover[data-kind="material"] .composer__suggestion-feedback {
+  overflow-wrap: anywhere;
+  max-height: 24vh;
+  overflow-y: auto;
+}
+@media (pointer: coarse) {
+  .composer-material-filters button { min-height: 44px; }
+  .composer-material-picker, .composer-completion-popover[data-kind="material"] { --reference-row-height: 44px; }
+}
+.composer-material-picker .search-choice__item:not(:has(small)),
+.composer-completion-popover[data-kind="material"] .composer__suggestions button:not(:has(small)) {
+  min-height: var(--reference-row-height, 27px);
+  align-items: center;
+}
+.composer-completion-popover[data-kind="material"] .composer__suggestions button:not(:has(small)) .composer__suggestion-icon {
+  grid-row: 1;
+}
+.composer-completion-popover[data-kind="material"] .composer__suggestion-feedback {
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding-block-start: var(--sp-1);
+}

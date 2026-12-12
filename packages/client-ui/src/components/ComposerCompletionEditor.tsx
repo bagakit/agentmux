@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { DismissableLayer } from '@radix-ui/react-dismissable-layer'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
@@ -11,6 +11,7 @@ import { useComposerChoice } from '../lib/use-composer-choice.js'
 import { composerKeywordAtCaret } from '../lib/composer-keywords.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
+import { choiceIndex } from '../lib/choice-focus.js'
 import { composerChoiceReadingProps } from '../lib/composer-choice-reading.js'
 import { useModalOverlayContainer } from './Modal.js'
 
@@ -21,7 +22,13 @@ export type ComposerCompletionProps = {
   commands?: ComposerSuggestion[]
   skills?: ComposerSuggestion[]
   references?: readonly ComposerSuggestion[]
-  materials?: readonly ComposerSuggestion[]
+  /** Hosts with paged results own filtering. A page is valid only for its original query. */
+  materials?: readonly ComposerSuggestion[] | {
+    query: string | null
+    items: readonly ComposerSuggestion[]
+    controls: ReactNode
+    listKey: string
+  }
   promptKeywords?: ComposerSuggestion[]
   onCompletionQuery?: (query: ComposerCompletionQuery | null) => void
   completionFeedback?: ReactNode
@@ -30,13 +37,15 @@ export type ComposerCompletionProps = {
   onSuggestionApplied?: (selected: ComposerSuggestion, replaced: boolean) => void
 }
 export type ComposerCompletionEditorProps = Omit<InlineComposerProps, 'onKeyDown' | 'keywords'> & ComposerCompletionProps & {
+  /** An adjacent action row belongs to the input even when rendered outside its border. */
+  completionFooter?: RefObject<HTMLElement | null>
   onKeyDown(event: KeyboardEvent, caret: number, selectionEmpty: boolean, suggestionsOpen: boolean): void
 }
 
 const noSuggestions: ComposerSuggestion[] = []
 
 /** Shared editor completion; clients own discovery, the original editor owns selection and Undo. */
-export function ComposerCompletionEditor({ completionConfig, completionScope, onChoiceBlockedChange, commands = noSuggestions, skills = noSuggestions, references = noSuggestions, materials = noSuggestions, promptKeywords = noSuggestions,
+export function ComposerCompletionEditor({ completionFooter, completionConfig, completionScope, onChoiceBlockedChange, commands = noSuggestions, skills = noSuggestions, references = noSuggestions, materials = noSuggestions, promptKeywords = noSuggestions,
   onCompletionQuery, completionFeedback, suggestionListLabel, onSelectSuggestion, onSuggestionApplied, insertionRef, onKeyDown, onSelectionChange, ...editorProps }: ComposerCompletionEditorProps) {
   const platform = useClientUiPlatform()
   const overlayContainer = useModalOverlayContainer(platform.overlayContainer())
@@ -47,13 +56,17 @@ export function ComposerCompletionEditor({ completionConfig, completionScope, on
   const panel = useRef<HTMLDivElement>(null)
   const insertion = useRef<ComposerInsertionHandle | null>(null)
   const range = completionAtCaret(caret, config)
-  const sources = { command: commands, skill: skills, reference: references, material: materials, keyword: promptKeywords }
+  const sources = { command: commands, skill: skills, reference: references, material: 'items' in materials ? noSuggestions : materials, keyword: promptKeywords }
   const source = range ? sources[range.kind] : noSuggestions
   const queryKey = range ? `${range.kind}:${range.from}:${range.to}:${range.expected}` : ''
   const enabled = !editorProps.disabled && editorProps.active !== false && dismissed !== queryKey
   const kind = enabled ? range?.kind : undefined
   const query = range?.query ?? ''
-  const suggestions = useMemo(() => kind ? matchingComposerSuggestions(source, { kind, query }) : noSuggestions, [source, kind, query])
+  const page = kind === 'material' && 'items' in materials ? materials : null
+  // Retain matching row instances during a query change, but never accept a choice from the old page.
+  const refreshing = !!page && page.query !== query
+  const suggestions = useMemo(() => page?.items ?? (kind ? matchingComposerSuggestions(source, { kind, query }) : noSuggestions),
+    [page?.items, source, kind, query])
   const choice = useComposerChoice({
     insertion, focusEditor, scope: completionScope, active: editorProps.active !== false && !editorProps.disabled,
     value: editorProps.value, caret, suggestions, onSelectSuggestion, onSuggestionApplied, onChoiceBlockedChange
@@ -69,22 +82,31 @@ export function ComposerCompletionEditor({ completionConfig, completionScope, on
   const keywordNames = useMemo(() => config.keywords ? promptKeywords.map(item => item.text) : [], [config.keywords, promptKeywords])
   const queryKind = kind && (kind !== 'keyword' || suggestions.length) ? kind : null
   const queryText = queryKind ? query : ''
-  const open = Boolean(choice.feedback || queryKind && (suggestions.length || completionFeedback))
+  const open = Boolean(choice.feedback || queryKind && (page || suggestions.length || completionFeedback))
+  const maxWidth = kind === 'material' ? 680 : 560
   useLayoutEffect(() => {
     const anchor = shell.current?.closest<HTMLElement>('.composer, [data-completion-anchor]') ?? shell.current, floating = panel.current
     if (!open || !anchor || !floating) return
     let current = true
     const update = async () => {
       const result = await computePosition(anchor, floating, { strategy: 'fixed', placement: 'top-start',
-        middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 }), size({ padding: 8, apply({ availableHeight, availableWidth, rects }) {
+        middleware: [offset(({ placement }) => {
+          const footer = completionFooter?.current
+          return footer && placement.startsWith('bottom')
+            ? 6 + Math.max(0, footer.getBoundingClientRect().bottom - anchor.getBoundingClientRect().bottom) : 6
+        }), flip({ padding: 8 }), shift({ padding: 8 }), size({ padding: 8, apply({ availableHeight, availableWidth, rects }) {
           floating.style.setProperty('--composer-completion-available-height', `${Math.max(0, availableHeight)}px`)
-          Object.assign(floating.style, { maxWidth: `${Math.max(0, availableWidth)}px`, width: `${Math.min(560, rects.reference.width, Math.max(0, availableWidth))}px` })
+          Object.assign(floating.style, { maxWidth: `${Math.max(0, availableWidth)}px`, width: `${Math.min(maxWidth, rects.reference.width, Math.max(0, availableWidth))}px` })
         } })] })
       if (current) Object.assign(floating.style, { left: `${result.x}px`, top: `${result.y}px`, visibility: 'visible' })
     }
     const stop = autoUpdate(anchor, floating, () => { void update() })
     return () => { current = false; stop() }
-  }, [open, platform.ownerDocument, overlayContainer])
+  }, [open, platform.ownerDocument, overlayContainer, maxWidth, completionFooter])
+  useLayoutEffect(() => {
+    const list = panel.current?.querySelector<HTMLElement>('.composer__suggestions')
+    if (list) list.scrollTop = 0
+  }, [page?.listKey, query])
   useEffect(() => { onCompletionQuery?.(queryKind ? { kind: queryKind, query: queryText } : null) }, [onCompletionQuery, queryKind, queryText])
   function selectionChanged(next: ComposerCaret): void {
     setCaret(previous => previous && previous.from === next.from && previous.to === next.to && previous.before === next.before && previous.after === next.after && previous.composing === next.composing ? previous : next)
@@ -109,8 +131,12 @@ export function ComposerCompletionEditor({ completionConfig, completionScope, on
     const horizontalKey = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
     if (shortcut !== 'message-tool.next' && shortcut !== 'message-tool.previous' && shortcut !== 'message-tool.send' && !horizontalKey && !referenceTab) return false
     const buttons = [...(panel.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])]
-    if (!buttons.length) return false
     const current = buttons.indexOf(panel.current?.ownerDocument.activeElement as HTMLButtonElement)
+    if (page && shortcut === 'message-tool.previous' && (current === 0 || !buttons.length)) {
+      const filter = panel.current?.querySelector<HTMLElement>('[aria-pressed="true"]')
+      if (filter) { event.preventDefault(); filter.focus({ preventScroll: true }); return true }
+    }
+    if (!buttons.length) return false
     const horizontal = current >= 0 && horizontalKey
     if (horizontalKey && !horizontal) return false
     if (shortcut === 'message-tool.send') {
@@ -123,20 +149,7 @@ export function ComposerCompletionEditor({ completionConfig, completionScope, on
       return true
     }
     const forward = referenceTab ? !event.shiftKey : horizontal ? event.key === 'ArrowRight' : shortcut === 'message-tool.next'
-    let next = current < 0 ? (forward ? 0 : buttons.length - 1)
-      : (current + (forward ? 1 : -1) + buttons.length) % buttons.length
-    if (current >= 0 && !horizontal && !referenceTab) {
-      // Follow rendered rows across groups; CSS alone owns the column count.
-      const rects = buttons.map(button => button.getBoundingClientRect()), origin = rects[current]!
-      const rows = rects.map((rect, index) => ({ rect, index })).filter(({ rect }) =>
-        forward ? rect.top > origin.top + 1 : rect.top < origin.top - 1)
-      if (rows.length) {
-        const row = forward ? Math.min(...rows.map(({ rect }) => rect.top)) : Math.max(...rows.map(({ rect }) => rect.top))
-        const column = origin.left + origin.width / 2
-        next = rows.filter(({ rect }) => Math.abs(rect.top - row) < 1)
-          .sort((a, b) => Math.abs(a.rect.left + a.rect.width / 2 - column) - Math.abs(b.rect.left + b.rect.width / 2 - column))[0]!.index
-      } else if (origin.height > 0) next = current
-    }
+    const next = choiceIndex(buttons, current, forward, !horizontal && !referenceTab)
     buttons[next]!.focus({ preventScroll: true })
     const list = panel.current?.querySelector<HTMLElement>('.composer__suggestions')
     if (list) {
@@ -165,7 +178,7 @@ export function ComposerCompletionEditor({ completionConfig, completionScope, on
           const keywordRange = keyword ? { kind: 'keyword' as const, query: keyword, expected: keyword, from: caret.from - keyword.length, to: caret.to } : null
           if (original && choose(original, keywordRange)) { event.preventDefault(); return }
         }
-        onKeyDown(event, position, empty, suggestions.length > 0)
+        onKeyDown(event, position, empty, !!page || suggestions.length > 0)
       }} />
     {open && overlayContainer ? createPortal(<DismissableLayer asChild
       onFocusOutside={event => event.preventDefault()}
@@ -174,11 +187,13 @@ export function ComposerCompletionEditor({ completionConfig, completionScope, on
         if (shell.current?.contains(target) || choice.blocked && target.closest(':disabled')) event.preventDefault()
       }}
       onEscapeKeyDown={event => { event.preventDefault(); if (!isImeOwnedKeyboardEvent(event)) { dismiss(); focusEditor() } }}
-      onDismiss={dismiss}><div ref={panel} data-state="open" className="composer-completion-popover" style={{ position: 'fixed', visibility: 'hidden' }}>
+      onDismiss={dismiss}><div ref={panel} data-state="open" data-kind={kind} className="composer-completion-popover" style={{ position: 'fixed', visibility: 'hidden' }}>
+    {!choice.pending && page?.controls ? <div className="composer__result-controls"
+      onKeyDown={event => { if (event.key === 'ArrowDown') suggestionKeyDown(event) }}>{page.controls}</div> : null}
     {!choice.pending && suggestions.length ? <div className="composer__suggestions" role="listbox" aria-label={suggestionListLabel ?? `Agent ${range!.kind}`} onKeyDown={suggestionKeyDown}>
       {[...groups].map(([group, items]) => {
         const options = items.map((item, index) => <button type="button" role="option" aria-selected="false" key={item.id ?? `${group}:${index}:${item.text}`}
-          disabled={Boolean(item.unavailableReason)} data-accessory={item.accessory ? '' : undefined}
+          disabled={refreshing || Boolean(item.unavailableReason)} data-accessory={item.accessory ? '' : undefined}
           {...composerChoiceReadingProps([item.label ?? item.text, item.contextLabel, item.unavailableReason ?? item.description].filter(Boolean).join('\n'))}
           onClick={() => choose(item)}>{item.icon ? <span className="composer__suggestion-icon">{item.icon}</span> : null}
           <span className="composer__suggestion-label" data-choice-reading=""><span>{item.label ?? item.text}{item.contextLabel

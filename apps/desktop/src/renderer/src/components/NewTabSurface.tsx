@@ -118,6 +118,7 @@ export function NewTabSurface({
   const projectScopedLauncher = focusProject !== undefined || ordinaryEmptyGroup
   const settings = useContext(SettingsNavigation)
   const surfaceRef = useRef<HTMLDivElement>(null)
+  const launcherActions = useRef<HTMLDivElement>(null)
   const operationHosts = useAppStore(useShallow(useMemo(() => {
     let references: ReturnType<typeof useAppStore.getState>['agentOperations'] | undefined
     let hosts: string[] = []
@@ -745,7 +746,7 @@ export function NewTabSurface({
 
         {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
           checking={sourceLauncher.checking} alternatives={sourceLauncher.hasAlternative} onCheck={sourceLauncher.checkAgain} /> : null}
-        <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor onChoiceBlockedChange={setChoosing} completionScope={completion.scope} completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
+        <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionFooter={launcherActions} onChoiceBlockedChange={setChoosing} completionScope={completion.scope} completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
           references={completion.references} materials={completion.materials} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
@@ -770,7 +771,7 @@ export function NewTabSurface({
           onSelect={(optionId, choiceId) => { if (selectedProviderId) selectOption(selectedProviderId, optionId, choiceId) }} /></div>
         <ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />
       </> : null}
-      {sections.agents === 'expanded' ? <div className="launch-surface__footer">
+      {sections.agents === 'expanded' ? <div ref={launcherActions} className="launch-surface__footer">
         {!projectTools.mote ? <div className="launcher-mote launcher-mote--unavailable">
           <button className="launcher-mote__create" type="button" disabled>Mote</button>
           <small>Open on the project device</small>

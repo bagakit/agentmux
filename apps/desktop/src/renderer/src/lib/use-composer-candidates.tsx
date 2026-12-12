@@ -152,6 +152,6 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
     : kind !== 'skill' ? null : skillState?.loading ? <span role="status">Reading skills…</span>
     : skillState?.error ? <span role="status">Skills: {skillState.error} <button type="button" onClick={() => retry(value => value + 1)}>Retry</button></span> : null
   return { scope, completionConfig: inputConfig, ...candidates,
-    skills: skillCandidates, references, materials: materials.items, materialContext, onCompletionQuery, completionFeedback,
+    skills: skillCandidates, references, materials, materialContext, onCompletionQuery, completionFeedback,
     skillDirectory: skillState, loadSkills, insertCandidate }
 }
