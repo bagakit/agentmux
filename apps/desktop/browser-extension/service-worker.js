@@ -9,6 +9,7 @@ export class SharedTabWorker {
     this.instanceId = ''; this.generation = 0; this.completed = new Set()
     this.shareWaiters = new Map(); this.attachOwners = new Map()
     this.requestTails = new Map()
+    this.popupPorts = new Set()
     this.ready = this.load()
   }
   async load() {
@@ -28,6 +29,14 @@ export class SharedTabWorker {
       grants: [...this.grants.values()].map(({ frames, attached, ...grant }) => grant) })
   }
   start() {
+    this.api.runtime.onConnect.addListener(port => {
+      if (port.name !== 'popup-status' || port.sender?.tab || port.sender?.url !== this.api.runtime.getURL('popup.html')) return
+      this.popupPorts.add(port)
+      port.onDisconnect.addListener(() => this.popupPorts.delete(port))
+      void this.ready.then(() => {
+        if (this.popupPorts.has(port)) this.publishStatus()
+      }, () => port.disconnect())
+    })
     this.api.runtime.onMessage.addListener((message, sender, reply) => {
       if (sender.tab || sender.url !== this.api.runtime.getURL('popup.html')) return false
       void this.popup(message).then(value => reply({ ok: true, value }), error => reply({ ok: false, error: error.message }))
@@ -39,7 +48,10 @@ export class SharedTabWorker {
       if (!grant) return
       if (change.url && !isShareUrl(change.url)) { void this.revoke(tabId, 'unavailable'); return }
       if (typeof change.title === 'string') {
-        grant.title = sharedTabTitle(change.title)
+        const title = sharedTabTitle(change.title)
+        if (title === grant.title) return
+        grant.title = title
+        this.publishStatus()
         this.send({ type: 'metadata', ...this.describe(grant) })
       }
     })
@@ -49,10 +61,20 @@ export class SharedTabWorker {
     })
     this.api.debugger.onEvent.addListener((source, method, params) => this.event(source, method, params))
   }
+  status() {
+    return { connected: this.connectionId !== null,
+      tabs: [...this.grants.values()].map(({ tabId, title, bindingId }) => ({ tabId, title, bindingId })) }
+  }
+  publishStatus() {
+    if (!this.popupPorts.size) return
+    const state = this.status()
+    for (const port of this.popupPorts) {
+      try { port.postMessage(state) } catch { this.popupPorts.delete(port) }
+    }
+  }
   async popup(message) {
     await this.ready
-    if (message.type === 'status') return { connected: this.connectionId !== null,
-      tabs: [...this.grants.values()].map(({ tabId, title, bindingId }) => ({ tabId, title, bindingId })) }
+    if (message.type === 'status') return this.status()
     if (message.type === 'connect') return await this.connect(message.link)
     if (message.type === 'unshare') { await this.revoke(message.tabId, 'revoked'); return {} }
     if (message.type !== 'share' || !this.connectionId || !Number.isInteger(message.tabId)) throw new Error('Connect before sharing a selected tab.')
@@ -66,6 +88,7 @@ export class SharedTabWorker {
     const grant = { tabId: tab.id, grantId: mintObjectId(), navigationId: mintObjectId(),
       url: tab.url, title: sharedTabTitle(tab.title || ''), attached: false, frames: new Map() }
     this.grants.set(tab.id, grant)
+    this.publishStatus()
     await this.persist()
     if (this.grants.get(tab.id) !== grant) throw new Error('The selected tab is no longer shared.')
     return await new Promise((resolve, reject) => {
@@ -115,10 +138,11 @@ export class SharedTabWorker {
             const grant = [...this.grants.values()].find(item => item.grantId === grantId)
             if (grant) void this.revoke(grant.tabId, 'revoked')
           }
+          this.publishStatus()
           finish(); return
         }
         if (message.connectionId !== this.connectionId || !this.connectionId) return
-        if (message.type === 'bound') this.bound(message)
+        if (message.type === 'bound') { this.bound(message); this.publishStatus() }
         else if (message.type === 'rejected') {
           const waiter = this.shareWaiters.get(message.grantId)
           if (waiter) { this.shareWaiters.delete(message.grantId); clearTimeout(waiter.timer); waiter.reject(new Error(message.reason || 'The original tab could not be shared.')) }
@@ -149,6 +173,7 @@ export class SharedTabWorker {
   disconnect(_reason) {
     const socket = this.socket
     this.socket = null; this.connectionId = null; this.generation++
+    this.publishStatus()
     socket?.close()
     for (const waiter of this.shareWaiters.values()) { clearTimeout(waiter.timer); waiter.reject(new Error('AgentMux disconnected before sharing was confirmed.')) }
     this.shareWaiters.clear()
@@ -164,6 +189,7 @@ export class SharedTabWorker {
     const grant = this.grants.get(tabId)
     if (!grant) return
     this.grants.delete(tabId) // Revoke before the first await, including a racing debugger attach.
+    this.publishStatus()
     const lease = this.attachOwners.get(tabId)
     if (lease?.grant === grant) lease.cancelled = true
     const waiter = this.shareWaiters.get(grant.grantId)
@@ -221,7 +247,7 @@ export class SharedTabWorker {
       if (method === 'Page.frameNavigated') grant.navigationId = params.frame?.loaderId || mintObjectId()
       grant.url = params.frame?.url || params.url || grant.url
       if (!isShareUrl(grant.url)) { void this.revoke(grant.tabId, 'unavailable'); return }
-      if (method === 'Page.frameNavigated') grant.frames.clear()
+      if (method === 'Page.frameNavigated') { grant.rootFrameId = params.frame?.id; grant.frames.clear() }
     }
     this.send({ type: 'event', tabId: grant.tabId, grantId: grant.grantId, navigationId: grant.navigationId,
       ...(source.sessionId ? { sessionId: source.sessionId } : {}), mainDocumentNavigation, method, params, url: grant.url, title: grant.title })
@@ -268,7 +294,10 @@ export class SharedTabWorker {
         grant.navigationId = tree.frameTree?.frame?.loaderId || grant.navigationId
         grant.url = address
         grant.rootFrameId = tree.frameTree?.frame?.id
-        grant.title = typeof tab.title === 'string' ? sharedTabTitle(tab.title) : grant.title
+        if (typeof tab.title === 'string' && sharedTabTitle(tab.title) !== grant.title) {
+          grant.title = sharedTabTitle(tab.title)
+          this.publishStatus()
+        }
         value = this.describe(grant)
       } else if (message.action === 'detach') {
         const lease = this.attachOwners.get(grant.tabId)

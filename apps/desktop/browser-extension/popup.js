@@ -6,8 +6,7 @@ const send = async message => {
   if (!reply?.ok) throw new Error(reply?.error || 'AgentMux connection is unavailable.')
   return reply.value
 }
-async function refresh() {
-  const state = await send({ type: 'status' })
+function render(state) {
   status.textContent = state.connected ? 'Connected · only shared tabs are available' : 'Disconnected · no Agent control'
   share.disabled = !state.connected
   tabs.replaceChildren()
@@ -25,7 +24,7 @@ async function refresh() {
   }
 }
 async function perform(action) {
-  try { await action(); await refresh() } catch (error) { status.textContent = error.message }
+  try { await action() } catch (error) { status.textContent = error.message }
 }
 document.querySelector('#pair').addEventListener('submit', event => {
   event.preventDefault()
@@ -37,4 +36,10 @@ share.addEventListener('click', () => perform(async () => {
   if (!Number.isInteger(tab?.id)) throw new Error('Choose a tab before sharing it.')
   await send({ type: 'share', tabId: tab.id })
 }))
-void perform(async () => {})
+const connection = chrome.runtime.connect({ name: 'popup-status' })
+connection.onMessage.addListener(render)
+connection.onDisconnect.addListener(() => {
+  share.disabled = true
+  status.textContent = 'Connection status unavailable · reopen this popup to check sharing'
+})
+window.addEventListener('pagehide', () => connection.disconnect(), { once: true })

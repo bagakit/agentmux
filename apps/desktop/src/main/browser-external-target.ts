@@ -61,7 +61,7 @@ export class ExternalBrowserTargetSession implements BrowserPageTransport {
   private event(event: ExternalBrowserEvent): void {
     if (this.closed || this.gone || event.navigationId !== this.binding.navigationId ||
       (event.sessionId && !this.frames.has(event.sessionId))) return
-    if (event.mainDocumentNavigation) {
+    if (event.mainDocumentNavigation && event.method === 'Page.frameNavigated') {
       this.frames.clear(); this.parents.clear()
     } else if (event.method === 'Target.attachedToTarget') {
       const params = event.params as { sessionId?: string; targetInfo?: { type?: string } }
