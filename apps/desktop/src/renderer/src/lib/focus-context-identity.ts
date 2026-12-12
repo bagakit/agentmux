@@ -135,9 +135,14 @@ function presentationChange(before: FocusRows, next: FocusRows, displayed: Reado
   return changed ? 'preview' : 'same'
 }
 
+type PreviousLocations = {
+  placements: ReadonlyMap<string, FocusPlacement>
+  positions: ReadonlyMap<string, ReadonlyMap<string, Position>>
+  displayed: ReadonlySet<number>
+}
 function indexLocations(catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigationTabs, source: FocusRows,
   config: AppConfig | null, layouts: Readonly<Record<string, WorkspaceLayout>>, executionFor: FocusRegionExecution,
-  locationsKnown: boolean, originalGraph: AgentMuxSpatialGraph | null | undefined, previous?: ReadonlyMap<string, FocusPlacement>) {
+  locationsKnown: boolean, originalGraph: AgentMuxSpatialGraph | null | undefined, previous?: PreviousLocations) {
   const contexts = allRows(source)
   const slots = new Map(contexts.map((context, index) => [focusContextIdentityKey(context.hostId, context.id), index]))
   const regions = new Map(catalog.regions.map(region => [JSON.stringify([region.tabId, region.regionId]), region]))
@@ -153,6 +158,7 @@ function indexLocations(catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigation
   const workspaces = new Map(config?.workspaces.map(workspace => [workspace.id, workspace]))
   const displayNames = new Map(config?.workspaces.map(workspace => [workspace.id, workspace.name]))
   const groupOrders = new Map<string, string[]>()
+  let samePreviews = true
   // Locations prove actual membership. A retained, detached Tab object is not a position.
   for (const location of catalog.locations) {
     const key = JSON.stringify([location.tabId, location.regionId])
@@ -190,12 +196,20 @@ function indexLocations(catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigation
     const locationLabel = displayName && groupIndex >= 0 ? `${displayName} · Group ${groupIndex + 1}` : undefined
     const subjectPositions = positions.get(subject) ?? new Map<string, Position>()
     const position = subjectPositions.get(occurrenceKey) ?? { tab: tabs[location.tabId]!, regionIds: new Set<string>(), ...(locationLabel ? { locationLabel } : {}) }
+    // The split preview is independent of the active Region. Missing prior positions
+    // include ambiguous Agents whose matched cells still appear on a neighbour's card.
+    if (samePreviews) {
+      const prior = previous?.positions.get(subject)?.get(occurrenceKey)
+      const { tab } = position
+      samePreviews = !!prior && prior.locationLabel === locationLabel && prior.tab.id === tab.id &&
+        prior.tab.name === tab.name && prior.tab.layout.root === tab.layout.root && prior.tab.regions === tab.regions
+    }
     position.regionIds.add(location.regionId); subjectPositions.set(occurrenceKey, position); positions.set(subject, subjectPositions)
   }
   const placements = new Map<string, FocusPlacement>()
   // Other Tabs can change the navigation catalog without moving a Session.
   // Compare just the placement being published. Card previews still use the new Tab contents.
-  let unchanged = previous?.size === slots.size ? previous : undefined
+  let unchanged = previous?.placements.size === slots.size ? previous.placements : undefined
   function place(subject: string, value: FocusPlacement) {
     if (unchanged && !dequal(unchanged.get(subject), value)) unchanged = undefined
     placements.set(subject, value)
@@ -209,13 +223,15 @@ function indexLocations(catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigation
     }
     positions.delete(subject)
     const status = locationsKnown && !unconfirmed.has(subject) ? 'confirmed' : 'unconfirmed'
-    const held = status === 'unconfirmed' ? previous?.get(subject)?.locations.occurrences ?? NO_OCCURRENCES : NO_OCCURRENCES
+    const held = status === 'unconfirmed' ? previous?.placements.get(subject)?.locations.occurrences ?? NO_OCCURRENCES : NO_OCCURRENCES
     const context = contexts[index]!
     const resources = held.length || context.kind !== 'agent' ? undefined : folders.get(
       focusContextIdentityKey(context.control?.hostId ?? context.hostId, context.control?.agentSessionId ?? context.id))
     place(subject, { occurrenceCount: 0, locations: { status, occurrences: held }, ...(resources ? { resources } : {}) })
   }
-  return { unique: slots.size === contexts.length, placements: unchanged ?? placements, positions, slotsByTab, displayed }
+  // Losing the final matched cell skips the comparison above even if the Agent stays unconfirmed.
+  return { unique: slots.size === contexts.length, placements: unchanged ?? placements, positions, slotsByTab, displayed,
+    samePreviews: samePreviews && previous?.displayed.size === displayed.size }
 }
 
 function withSources(local: ReadonlyMap<string, FocusPlacement>, sources?: ReadonlyMap<string, FocusContextIdentity>) {
@@ -299,10 +315,14 @@ export function createFocusContextIdentitySelector() {
     const change = held && same(held.inputs, inputs) && (held.source === source || held.index.unique)
       ? presentationChange(held.source, source, held.index.displayed) : 'membership'
     if (!held || change === 'membership') {
-      const index = indexLocations(catalog, tabs, source, config, layouts, executionFor, locationsKnown, originalGraph, held?.index.placements)
+      const index = indexLocations(catalog, tabs, source, config, layouts, executionFor, locationsKnown, originalGraph, held?.index)
+      const retained = held?.index.placements === index.placements && held.sources === sources ? held : undefined
+      if (retained && index.samePreviews && retained.source === source && same(retained.appearance, appearance)) {
+        retained.inputs = inputs
+        return retained.result
+      }
+      const placements = retained?.result.placements ?? withSources(index.placements, sources)
       const read = cardReader(index)
-      const placements = held?.index.placements === index.placements && held.sources === sources
-        ? held.result.placements : withSources(index.placements, sources)
       held = { inputs, appearance, source, sources, index, read, result: read(placements, source, config, sources) }
     } else {
       held.source = source
