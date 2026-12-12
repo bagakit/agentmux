@@ -174,6 +174,58 @@ describe('actual Space cross-device group interaction', () => {
     await search('No such member')
     expect(container.querySelector('.project-groups')).toBeNull()
   })
+  it('opens a pinned branch only at a unique Project checkout and keeps the pin recoverable otherwise', async () => {
+    await mount()
+    const local = ids[0]!
+    const root = _hygiene_fixturePath('local/shared')
+    const review = { id: 'review-tree', name: 'Review', hostId: 'local', repoPath: root, path: _hygiene_fixturePath('local/review'),
+      branch: 'review', kind: 'worktree' as const }
+    const other = { ...review, id: 'other-tree', path: _hygiene_fixturePath('local/other') }
+    const foreign = { ...review, id: 'foreign-tree', path: _hygiene_fixturePath('remote/review'),
+      hostId: 'farm', repoPath: _hygiene_fixturePath('remote/shared') }
+    const original = useAppStore.getState().config!
+    const select = vi.spyOn(useAppStore.getState(), 'selectWorkspace')
+    const pin = () => button('review')
+    async function openChoices() {
+      const row = pin()
+      row.focus()
+      await act(async () => { row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeTruthy())
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    }
+    await act(async () => useAppStore.setState({
+      config: { ...original, workspaces: [...original.workspaces, foreign] }, activeWorkspaceId: 'remote-project',
+      pinnedItems: { [local]: ['review', 'next'] }, workspaceTool: 'files-branches', toolsOpen: false
+    }))
+    expect(pin().getAttribute('aria-description')).toContain('No registered worktree')
+    pin().focus()
+    await act(async () => { pin().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+    expect(document.activeElement).toBe(button('next'))
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    const lookup = await openChoices()
+    expect(select).not.toHaveBeenCalled()
+    expect(useAppStore.getState().activeWorkspaceId).toBe('remote-project')
+    expect(lookup.map(item => item.textContent)).toEqual(['Open Branches in Shared project'])
+    await click(lookup[0]!)
+    await vi.waitFor(() => expect(useAppStore.getState()).toMatchObject({ activeWorkspaceId: 'local-project',
+      workspaceGitView: 'branches', workspaceTool: 'git', toolsOpen: true }))
+    await act(async () => useAppStore.setState({ config: { ...original, workspaces: [...original.workspaces, foreign, review, other] } }))
+    expect(pin().getAttribute('aria-description')).toContain('Choose a worktree')
+    const choices = await openChoices()
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(choices.map(item => item.textContent)).toEqual([review.path, other.path, 'Open Branches in Shared project'])
+    await click(choices[1]!)
+    expect(useAppStore.getState().activeWorkspaceId).toBe(other.id)
+    await act(async () => useAppStore.setState({ config: { ...original, workspaces: [...original.workspaces, foreign, review] } }))
+    expect(pin().getAttribute('aria-description')).toBe(review.path)
+    await click(pin())
+    expect(useAppStore.getState().activeWorkspaceId).toBe(review.id)
+    expect(select.mock.calls.map(([id]) => id)).toEqual(['local-project', other.id, review.id])
+    await click(button('Unpin next'))
+    expect(useAppStore.getState().pinnedItems[local]).toEqual(['review'])
+    expect(document.activeElement?.getAttribute('data-space-nav')).toBe(local)
+    expect(useAppStore.getState().activeWorkspaceId).toBe(review.id)
+  })
   it('keeps the existing remote worktree selected when its group is renamed or its member is selected again', async () => {
     await mount()
     await act(async () => {
