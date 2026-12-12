@@ -1189,3 +1189,31 @@ it('creates a separate verified source only after reviewing the exact saved revi
   expect(dom.container.querySelectorAll('[data-personal-source=oc_team]')).toHaveLength(2)
   expect(call.mock.calls.some(([method]) => method === 'context.subscribe' || method === 'context.delivery')).toBe(false)
 })
+
+it('keeps the original source draft when a fresh account editor opens before the first response', async () => {
+  const original = { revision: 'held', draft: { adding: { ...groupsAccount, fromFile: true,
+    chats: [{ channelId: 'oc_old', name: 'Old group' }], manual: 'oc_next',
+    policy: { enabled: true, continuous: false, retention: 'metadata' as const } }, selected: [] } }
+  await api.ui.writeSourceSetupDraft(null, original)
+  let release!: () => void
+  const paused = new Promise<void>(resolve => { release = resolve })
+  vi.spyOn(api.ui, 'readSourceSetupDraft').mockImplementationOnce(async () => { await paused; return original })
+  const writes = vi.spyOn(api.ui, 'writeSourceSetupDraft')
+  await render()
+  await click('Add source')
+  await dom.click('[data-connector-instance="slack:file"]')
+  await click('Check account')
+  await act(async () => release())
+  expect(dom.container.textContent).toContain('Another saved draft')
+  expect(dom.container.textContent).not.toContain('Old group')
+  await click('Enter ID')
+  await change(dom.container.querySelector('[aria-label="Conversation ID"]')!, 'CFRESH')
+  await click('Cancel')
+  await checkpointSourceSetupDrafts()
+  expect(writes).not.toHaveBeenCalled()
+  expect(await api.ui.readSourceSetupDraft()).toEqual(original)
+  await click('Resume adding sources')
+  await click('Check account')
+  expect(dom.container.querySelector('.source-selection')?.textContent).toContain('Old group')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe('oc_next')
+})
