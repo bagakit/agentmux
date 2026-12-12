@@ -6,6 +6,7 @@ import { dirname } from 'node:path'
 vi.mock('react-resizable-panels', async () => { const { createRequire } = await import('node:module'); return createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js') })
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div>Controlled terminal rendering</div> }))
 vi.mock('electron', () => ({ app: {}, nativeImage: {} }))
+import { ApplicationAccessHost } from '../../../packages/connectors/src/application-access'
 import { connectorJourneyFixture } from './fixtures/connector-journey'
 import type { ConnectionParamsMap } from '@agentmux/core/connections'
 import { api } from '../src/renderer/src/lib/api'
@@ -20,8 +21,8 @@ afterEach(async () => {
 })
 const wait = (assert: () => void) => vi.waitFor(async () => { await act(async () => {}); assert() }, { timeout: 8000 })
 const row = (id: string) => [...document.querySelectorAll<HTMLElement>('[data-member-row]')].find(node => node.dataset.memberRow === JSON.stringify(['open_id', id]))!
-const checkbox = (id: string, permission: 'Send requests' | 'Answer questions') => [...row(id).querySelectorAll<HTMLLabelElement>('label')].find(node => node.textContent === permission)!.querySelector<HTMLInputElement>('input')!
-async function toggle(id: string, permission: 'Send requests' | 'Answer questions') {
+const checkbox = (id: string, permission: 'Send requests' | 'Answer questions' | 'Permission decisions') => [...row(id).querySelectorAll<HTMLLabelElement>('label')].find(node => node.textContent === permission)!.querySelector<HTMLInputElement>('input')!
+async function toggle(id: string, permission: 'Send requests' | 'Answer questions' | 'Permission decisions') {
   if (!row(id).querySelector('[data-member-editor]')) await act(async () => { row(id).querySelector<HTMLButtonElement>('[data-member-edit]')!.click() })
   const source = row(id).querySelector<HTMLSelectElement>('select')
   if (source && source.value !== 'room') await act(async () => { source.value = 'room'; source.dispatchEvent(new Event('change', { bubbles: true })) })
@@ -169,4 +170,41 @@ it('revokes saved room access without resuming paused sharing', async () => {
   const saved = await f.services.connections.bindings!.inspect({ bindingId: binding.bindingId })
   expect(saved.current?.state).toBe('paused')
   expect(saved.grants).toMatchObject([{ state: 'revoked', capabilities: [] }])
+})
+
+it('removes one capability from the current paused member without enabling new rights', async () => {
+  const binding = await bind()
+  await f.forward('connection.grant', { operationId: 'allow-two', grantId: 'two',
+    bindingId: binding.bindingId, expectedBindingRevision: binding.revision, expectedRevision: null,
+    actor: { application: binding.application, idType: 'open_id', userId: 'ou_ada' }, state: 'active', capabilities: ['input', 'answer'] }, f.hostingTarget)
+  await open(); await ready()
+  await f.button('Pause sync')
+  await wait(() => expect(row('ou_ada').dataset.memberState).toBe('paused'))
+  await toggle('ou_ada', 'Answer questions')
+  await click('ou_ada', '[data-member-save]')
+  await wait(() => expect(row('ou_ada').querySelector('[data-member-save]')).toBeNull())
+  const saved = await f.services.connections.bindings!.inspect({ bindingId: binding.bindingId })
+  expect(saved.current?.state).toBe('paused')
+  expect(saved.grants).toMatchObject([{ state: 'active', capabilities: ['input'] }])
+  await toggle('ou_ada', 'Permission decisions')
+  expect(row('ou_ada').querySelector('[data-member-save]')).toBeNull()
+})
+
+it('retains confirmed local access and refreshes unavailable defaults without a write through the original Host', async () => {
+  const binding = await bind()
+  await f.forward('connection.grant', { operationId: 'local-only', grantId: 'local-only',
+    bindingId: binding.bindingId, expectedBindingRevision: binding.revision, expectedRevision: null,
+    actor: { application: binding.application, idType: 'open_id', userId: 'ou_ada' }, state: 'active', capabilities: ['input'] }, f.hostingTarget)
+  const before = grantCalls().length
+  const defaults = vi.spyOn(ApplicationAccessHost.prototype, 'grants').mockImplementation(() => { throw Error('defaults unavailable') })
+  try {
+    await open()
+    await wait(() => expect(row('ou_ben').textContent).toContain('Inherited access unconfirmed'))
+    expect(row('ou_ada').textContent).toContain('Send requests')
+    expect(row('ou_ben').textContent).not.toContain('No Agent access')
+    expect(row('ou_ben').dataset.memberState).toBe('unconfirmed')
+  } finally { defaults.mockRestore() }
+  await f.button('Refresh members')
+  await wait(() => expect(row('ou_ben').textContent).toContain('No Agent access'))
+  expect(grantCalls()).toHaveLength(before)
 })

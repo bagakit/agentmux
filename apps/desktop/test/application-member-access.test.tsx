@@ -279,7 +279,12 @@ it('uses the original effective source, saves an empty local override and explic
   expect(choices(groupRow()).map(input => input.checked)).toEqual([false, true, false])
   expect(f.calls.some(call => call.method === 'connection.binding.member.inherit')).toBe(false)
   await click(groupRow().querySelector<HTMLElement>('[data-member-save]')!)
-  await wait(() => expect(groupRow().textContent).toContain('Inherited from this bot'))
+  await wait(() => {
+    expect(groupRow().dataset.memberState).toBe('saved')
+    expect(groupRow().querySelector('select')?.value).toBe('application')
+    expect(choices(groupRow()).map(input => input.checked)).toEqual([false, true, false])
+    expect(groupRow().querySelector('[data-member-save]')).toBeNull()
+  })
   const inherited = await f.forward('connection.binding.inspect', { bindingId: binding.bindingId }, f.hostingTarget)
   expect(inherited.access?.find(item => item.actor.userId === creatorId)).toMatchObject({ local: { kind: 'none', previousDecision: true }, effective: { capabilities: ['answer'], source: { kind: 'application' } } })
   expect(applicationWrites()).toHaveLength(2)

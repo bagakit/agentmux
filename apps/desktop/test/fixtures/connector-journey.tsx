@@ -28,6 +28,13 @@ import type { AgentExternalConversationAuthorityPort } from '@agentmux/core'
 /** Original Renderer/IPC and Unix Core owners; hosting route, adapter and terminal I/O leaves are controlled. */
 export function connectorJourneyFixture(options: { platform?: (request: RoomReadWire) => Promise<unknown>; publication?: boolean; ingress?: boolean; retired?: boolean; conversationAuthority?: AgentExternalConversationAuthorityPort; connection?: ConnectionConfig; adapter?(): ConnectionAdapter; additionalAdapters?(): ConnectionAdapter[] } = {}) {
   const dom = composerDOM(), settings = vi.fn()
+  // Unmount can leave an original diagnosis or history read in flight. Keep its owner alive
+  // until that request settles, before removing the private Session database.
+  const pending = new Set<Promise<unknown>>()
+  async function tracked<T>(request: Promise<T>): Promise<T> {
+    pending.add(request)
+    try { return await request } finally { pending.delete(request) }
+  }
   let original: Awaited<ReturnType<typeof roomProvisioningFixture>>, services: Awaited<ReturnType<typeof createConnectionServices>>
   let server: InstanceType<typeof core.AgentMuxControlServer>, calls: { method: ConnectionMethod; input: unknown; result?: unknown }[]
   let forward: <M extends ConnectionMethod>(method: M, params: ConnectionParamsMap[M], target?: ConnectionHostingTarget) => Promise<ConnectionResultMap[M]>
@@ -94,7 +101,7 @@ export function connectorJourneyFixture(options: { platform?: (request: RoomRead
     calls = []; settings.mockReset()
     forward = async (method, params, target) => {
       const call: typeof calls[number] = { method, input: structuredClone(params) }; calls.push(call)
-      const envelope = structuredClone(await handlers.get('connections:call')!({}, method, params, target)) as SessionInputOperationResult<ConnectionResultMap[typeof method]>
+      const envelope = structuredClone(await tracked(handlers.get('connections:call')!({}, method, params, target))) as SessionInputOperationResult<ConnectionResultMap[typeof method]>
       const result = unwrapSessionInputOperationResult(envelope)
       call.result = result; return result
     }
@@ -106,7 +113,7 @@ export function connectorJourneyFixture(options: { platform?: (request: RoomRead
     useAppStore.setState({ loading: false, config: { ...composerConfig, workspaces: [{ ...composerConfig.workspaces[0]!, path: original.root }] }, sessions: [session],
       tabs: { [tab.id]: tab }, layouts: { workspace: createWorkspaceLayout('ui-group', [tab.id]) }, activeWorkspaceId: 'workspace', mainSurface: 'workbench', viewModes: { [session.id]: 'terminal' },
       agentComposerDrafts: { [session.id]: 'Keep the original draft 中' }, connectorRoomIntents: {}, connectorRoomDrafts: {}, agentNames: {}, agentSteerQueues: {}, agentSteerInFlight: {}, timelines: {} })
-    vi.spyOn(api.sessions, 'historyPage').mockImplementation(async (reference, options) => original.client.sessionHistoryPage(reference.agentSessionId, options))
+    vi.spyOn(api.sessions, 'historyPage').mockImplementation(async (reference, options) => tracked(original.client.sessionHistoryPage(reference.agentSessionId, options)))
     vi.spyOn(api.sessions, 'notifyInputOccupation').mockResolvedValue(undefined)
   })
   afterEach(async () => {
@@ -120,7 +127,13 @@ export function connectorJourneyFixture(options: { platform?: (request: RoomRead
         retainedClientIntents: useAppStore.getState().connectorRoomIntents, originalDraft: useAppStore.getState().agentComposerDrafts['original-agent']
       }, null, 2) + '\n')
     }
-    await dom.render(null); await rpc?.dispose(); await server?.stop(); services?.close(); await original?.close(); vi.unstubAllEnvs()
+    await dom.render(null)
+    while (pending.size) await Promise.allSettled([...pending])
+    await rpc?.dispose()
+    await server?.stop()
+    await services?.close()
+    await original?.close()
+    vi.unstubAllEnvs()
   })
   async function mount() { await dom.render(<SettingsNavigation.Provider value={{ open: settings, openToolkit: () => {}, openHost: () => {}, openChannel: settings, channelPresentation: settingsCatalog.channelPresentation, channelEntries: settingsCatalog.channelEntries, openMoteConnection: settings, chooseAgent: () => {} }}><WorkspaceWorkbench workspaceId="workspace" /></SettingsNavigation.Provider>) }
   async function journey(mode: 'create' | 'existing' | 'details', regionId = 'original-region', context = false) {
