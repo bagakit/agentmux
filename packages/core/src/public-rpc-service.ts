@@ -2222,6 +2222,7 @@ export class AgentMuxRpcService {
       await administration.assertCurrent()
       const result = method === 'space.mote.chat.group-policy' ? await owner.groupPolicy(parseMoteChatParams(method, params), administration)
         : method === 'space.mote.chat.reply' ? await owner.reply(parseMoteChatParams(method, params), administration)
+        : method === 'space.mote.chat.replies' ? await owner.replies(parseMoteChatParams(method, params), administration)
         : method === 'space.mote.chat.configure' ? await owner.configure(parseMoteChatParams(method, params), administration)
         : method === 'space.mote.chat.inspect' ? await owner.inspect(parseMoteChatParams(method, params), administration)
         : method === 'space.mote.chat.history' ? await owner.history(parseMoteChatParams(method, params), administration)

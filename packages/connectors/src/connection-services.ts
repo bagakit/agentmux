@@ -212,6 +212,11 @@ export async function createConnectionServices(options: { directory: string | un
       moteChat: {
       groupPolicy: async (input, context) => (await ensure()).moteChat!.groupPolicy(input, context),
       reply: async (input, context) => (await ensure()).moteChat!.reply(input, context),
+      replies: async (input, context) => {
+        const owner = live?.moteChat
+        if (!owner) throw new AgentMuxError('The original Mote chat owner is unavailable. Reading replies does not restart it.', 'CONTROL_UNAVAILABLE')
+        return await owner.replies(input, context)
+      },
       configure: async (input, context) => {
         const owner = (await ensure()).moteChat!
         if ((input.values.enabled || moteChatGroupsEnabled(input.values)) && !(await owner.inspect({ operationId: input.operationId }, context)).operation) await options.moteChat!.assertReady?.(input.target)

@@ -5,7 +5,7 @@ import { parseConnectionGrant, parseRoomBinding, type ConnectionActor, type Conn
 import type { MoteDialogueIdentity } from '@agentmux/core/mote-dialogue'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import type { DatabaseSync } from 'node:sqlite'
-import type { MoteGroupPolicy } from '@agentmux/core/mote-chat'
+import type { MoteChatRepliesInput, MoteGroupPolicy } from '@agentmux/core/mote-chat'
 
 /** Prior frozen full launches retain their exact operation. New Host launches use its saved Executor. */
 export type MoteChatPreparedLaunch =
@@ -33,6 +33,10 @@ type MoteChatAdmissionSource = { ingressId: string; application: ConnectionAppli
 export type MoteChatMainAdmission = MoteChatAdmissionSource & { kind: 'main'; target: MoteChatConfiguration['target']; identity: MoteDialogueIdentity; roleRevision: string; reference: MoteDefaultConversation; binding: RoomBinding; grant: ConnectionGrant }
 export type MoteChatAdmission = (MoteChatAdmissionSource & { kind?: never; generationId: string }) | MoteChatMainAdmission
 const json = JSON.stringify
+// Keep the indexed equality prefix and the keyset query identical. The implicit rowid is the append order.
+const replyKeys = ['target.spaceId', 'target.zoneId', 'target.expectedResource.hostId', 'target.expectedResource.workspaceId',
+  'target.expectedResource.workspacePath', 'binding.executionHostId', 'binding.agentSessionId'].map(path => `json_extract(result_json,'$.${path}')`)
+const replyFilter = "json_extract(result_json,'$.action')='reply'"
 function assertPrepared(value: MoteChatPreparedLaunch | null): void {
   if (value === null) return
   const fail = (): never => { throw new AgentMuxError('The original prepared Mote creation is unconfirmed. Retain its record and inspect the same creation.', 'MOTE_CHAT_STORAGE_UNCONFIRMED') }
@@ -78,6 +82,9 @@ export class MoteChatStore {
       CREATE TABLE IF NOT EXISTS mote_chat_review (space_id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS mote_chat_group_policy (lane_key TEXT NOT NULL, revision INTEGER NOT NULL, operation_id TEXT NOT NULL UNIQUE, intent_json TEXT NOT NULL, snapshot_json TEXT NOT NULL, PRIMARY KEY(lane_key,revision));
     `))
+    // Optional history lookup must not disable intake, sending or diagnosis. Its reader requires the index.
+    try { database.exec(`CREATE INDEX IF NOT EXISTS mote_chat_reply_session ON mote_chat_operation(${replyKeys.join(',')}) WHERE ${replyFilter}`) }
+    catch { /* A missing index fails only the bounded history query. The next owner open retries installation. */ }
   }
   groupPolicy(key: string): MoteGroupPolicy | null {
     return this.safe(() => {
@@ -137,6 +144,15 @@ export class MoteChatStore {
   }
   reply(operationId: string): MoteChatReplyRecord | null {
     return this.safe(() => { const row = this.database.prepare('SELECT snapshot_json FROM mote_chat_reply WHERE operation_id=?').get(operationId); return row ? JSON.parse(String(row.snapshot_json)) : null })
+  }
+  replies({ target, executionHostId, agentSessionId, limit = 20 }: MoteChatRepliesInput, before: number) {
+    return this.safe(() => {
+      const resource = target.expectedResource
+      const rows = this.database.prepare(`SELECT rowid, operation_id FROM mote_chat_operation INDEXED BY mote_chat_reply_session
+        WHERE ${replyFilter} AND ${replyKeys.join('=? AND ')}=? AND rowid<? ORDER BY rowid DESC LIMIT ?`)
+        .all(target.spaceId, target.zoneId, resource.hostId, resource.workspaceId, resource.workspacePath, executionHostId, agentSessionId, before, limit + 1)
+      return { operations: rows.slice(0, limit).map(row => String(row.operation_id)), next: rows.length > limit ? Number(rows[limit - 1]!.rowid) : null }
+    })
   }
   latestReplyOperation(ingressId: string): Extract<MoteChatOperation, { action: 'reply' }> | null {
     return this.safe(() => {

@@ -1229,6 +1229,10 @@ Keep the event sequence for review.`],
     ['review', 'Advance the reviewed mark through one received event sequence.',
       `JSON {target,through}. ${MOTE_CHAT_TARGET} ${MOTE_CHAT_REVIEW_ACCESS}
 Use the positive sequence of an event you reviewed. The mark can only move forward, at most to the newest event. It uses this Host’s receive order and persists across application changes. Check reviewed in events after an uncertain result.`],
+    ['replies', 'Read explicit private replies saved for one original Host and Session.',
+      `JSON {target,executionHostId,agentSessionId,cursor?,limit?}. Requires a trusted person or connected device. ${MOTE_CHAT_TARGET} ${MOTE_CHAT_PAGE}
+Newest saved operations first. Each body is the original reply to messageId (the Core input). observedAt is the first known confirmation time, or null. Only confirmed means all fragments were confirmed. Keep operationId to inspect an uncertain result without resending.
+unavailable counts saved replies that could not be verified on this page. Continue with next even when the page shows no bodies.`],
     ['reply', 'Send an explicit private reply to one original delivered message.',
       `JSON {operationId,ingressId,body,sourceMessageId?,mention?}. Only the original recipient Agent or its confirmed native recovery may reply, with proof of original Core delivery. A claim alone is insufficient. From another execution Core include sourceMessageId from the original admitted AMUX message in both reply and inspect. Core verifies the saved message and original Connector Runtime.
 The original Host determines the person, application and conversation. Only the requester may be mentioned, as {kind:"requester"} or {kind:"user",userId} with that same ID if supported. This sends only the supplied body, creates no ordinary Main publication and grants no settings or approval authority.

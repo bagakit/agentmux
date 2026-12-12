@@ -76,6 +76,31 @@ export type MoteChatReplyReference = { ingressId: string; route: 'original-owner
 export type MoteChatReplyInput = Pick<MoteChatReplyReference, 'ingressId'> & { operationId: string; body: string; sourceMessageId?: string; mention?: import('../connection-reply.js').ConnectionReplyMention }
 export type MoteChatReplyOperation = { operationId: string; action: 'reply'; target: MoteChatTarget; ingressId: string; deliveryOperationIds: string[]; binding: import('../room-binding-contract.js').RoomBinding }
 export type MoteChatReplyResult = { operation: MoteChatReplyOperation; deliveries: ConnectionDelivery[] }
+/** Shared by explicit reply history and the body-free intake diagnosis. */
+export type MoteChatReplyStatus = { state: 'saved' | 'confirmed' | 'unconfirmed' | 'not-applied'; confirmed: number; total: number }
+export function isMoteChatReplyStatus<T extends Record<string, unknown>>(value: T): value is T & MoteChatReplyStatus {
+  const { state, confirmed, total } = value
+  return (state === 'confirmed' || state === 'unconfirmed' || state === 'saved' || state === 'not-applied') &&
+    typeof confirmed === 'number' && Number.isSafeInteger(confirmed) && confirmed >= 0 &&
+    typeof total === 'number' && Number.isSafeInteger(total) && total > 0 && confirmed <= total && (state === 'confirmed') === (confirmed === total)
+}
+/** One explicit private reply. messageId names the original Core input, never a platform message or an Outbox fragment. */
+export type MoteChatReplyEntry = MoteChatReplyStatus & {
+  operationId: string
+  ingressId: string
+  messageId: string
+  body: string
+  /** Earliest observed confirmation of an original fragment, or null when no such time is known. */
+  observedAt: number | null
+}
+export type MoteChatRepliesInput = { target: MoteChatTarget; executionHostId: string; agentSessionId: string; cursor?: string; limit?: number }
+/** Newest saved operations first, including those without a confirmed outcome. */
+export type MoteChatRepliesPage = Pick<MoteChatRepliesInput, 'target' | 'executionHostId' | 'agentSessionId'> & {
+  replies: MoteChatReplyEntry[]
+  /** Saved operations on this page whose original facts could not be verified. Their bodies are withheld. */
+  unavailable?: number
+  next: string | null
+}
 export type MoteChatOperation =
   | MoteChatReplyOperation
   | { operationId: string; action: 'configure'; configuration: MoteChatConfiguration }
@@ -147,6 +172,7 @@ export type MoteChatReviewResult = { reviewed: MoteChatReviewMark }
 export type MoteChatParamsMap = {
   'space.mote.chat.group-policy': MoteGroupPolicyInput
   'space.mote.chat.reply': MoteChatReplyInput
+  'space.mote.chat.replies': MoteChatRepliesInput
   'space.mote.chat.configure': MoteChatConfigure
   'space.mote.chat.inspect': MoteChatInspect
   'space.mote.chat.history': MoteChatHistoryInput
@@ -159,6 +185,7 @@ export type MoteChatParamsMap = {
 export type MoteChatResultMap = {
   'space.mote.chat.group-policy': MoteGroupPolicy
   'space.mote.chat.reply': MoteChatReplyResult
+  'space.mote.chat.replies': MoteChatRepliesPage
   'space.mote.chat.configure': Extract<MoteChatOperation, { action: 'configure' }>
   'space.mote.chat.inspect': MoteChatInspection
   'space.mote.chat.history': MoteChatHistoryPage
@@ -179,6 +206,8 @@ export type MoteChatCallContext = ConnectionEnrollmentCallContext & {
 export interface MoteChatPort {
   groupPolicy(input: MoteGroupPolicyInput, context: MoteChatCallContext): Promise<MoteGroupPolicy>
   reply(input: MoteChatReplyInput, context: MoteChatCallContext): Promise<MoteChatReplyResult>
+  /** Current trusted user or device only, including when the original Agent is still active. */
+  replies(input: MoteChatRepliesInput, context: MoteChatCallContext): Promise<MoteChatRepliesPage>
   configure(input: MoteChatConfigure, context: MoteChatCallContext): Promise<MoteChatResultMap['space.mote.chat.configure']>
   inspect(input: MoteChatInspect, context?: MoteChatCallContext): Promise<MoteChatInspection>
   history(input: MoteChatHistoryInput, context?: MoteChatCallContext): Promise<MoteChatHistoryPage>

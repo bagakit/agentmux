@@ -11,7 +11,7 @@ import { sameConnectionApplication, type ConnectionObservation } from '../connec
 import type { ConnectionIngressMessage } from '../ingress-contract.js'
 import { parseConnectionActor } from '../room-binding-codec.js'
 import { AgentMuxError } from '../errors.js'
-import type { MoteChatTarget } from './chat-contract.js'
+import { isMoteChatReplyStatus, type MoteChatReplyStatus, type MoteChatTarget } from './chat-contract.js'
 import type { ConnectionDelivery, ConnectionDeliveryCoverage, ConnectionDeliveryObservation, ConnectionDeliveryReceiptReason } from '../connection-delivery-contract.js'
 import type { ConnectionDeliverySourceObservation } from '../connection-diagnosis-source.js'
 import { CONNECTION_DELIVERY_GAP_REASONS, CONNECTION_DELIVERY_RECEIPT_REASONS, CONNECTION_DELIVERY_STATES,
@@ -56,7 +56,7 @@ export type MoteChatInputWaitObservation = {
   initialization: AgentProviderInputInitialization | null
 }
 /** A bounded observation of the explicit reply lane for this intake. */
-export type MoteChatDiagnosisReply = { state: 'saved' | 'confirmed' | 'unconfirmed' | 'not-applied'; confirmed: number; total: number }
+export type MoteChatDiagnosisReply = MoteChatReplyStatus
   | { state: 'not-started' }
   | { state: 'unavailable' }
 /** Exact original identifiers for an authorized group refusal read. */
@@ -241,10 +241,8 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
         if (candidate.state === 'unavailable' || candidate.state === 'not-started') {
           fields(row.reply, ['state']); reply = { state: candidate.state }
         } else {
-          const state = member(candidate.state, ['saved', 'confirmed', 'unconfirmed', 'not-applied'] as const)
-          const confirmed = count(candidate.confirmed, 0), total = count(candidate.total, 1)
-          if (confirmed > total || (state === 'confirmed') !== (confirmed === total)) fail()
-          reply = { state, confirmed, total }
+          if (!isMoteChatReplyStatus(candidate)) return fail()
+          reply = candidate
         }
       }
       const observation = member(i.observation, ['not-started', 'observed', 'unavailable'] as const)

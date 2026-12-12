@@ -5,13 +5,13 @@ import { parseConnectionDelivery } from '../connection-delivery-codec.js'
 import { parseConnectionReplyMention } from '../connection-reply.js'
 import { parseConnectionActor, parseRoomBinding } from '../room-binding-codec.js'
 import { parseMoteChatDiagnosis } from './chat-diagnosis.js'
-import { MOTE_GROUP_REPLY_MODES, moteChatGroupLaneKey, type MoteChatConfiguration, type MoteChatEvent, type MoteChatGeneration, type MoteChatMethod, type MoteChatOperation, type MoteChatParamsMap, type MoteChatPerson, type MoteChatResultMap, type MoteChatReviewMark, type MoteChatValues, type MoteGroupReplyMode, type MoteGroupPolicyScope } from './chat-contract.js'
+import { MOTE_GROUP_REPLY_MODES, isMoteChatReplyStatus, moteChatGroupLaneKey, type MoteChatConfiguration, type MoteChatEvent, type MoteChatGeneration, type MoteChatMethod, type MoteChatOperation, type MoteChatParamsMap, type MoteChatPerson, type MoteChatReplyEntry, type MoteChatResultMap, type MoteChatReviewMark, type MoteChatValues, type MoteGroupReplyMode, type MoteGroupPolicyScope } from './chat-contract.js'
 
 export const MOTE_CHAT_RPC_METHODS = {
   'space.mote.chat.group-policy': 'short',
   'space.mote.chat.configure': 'long', 'space.mote.chat.inspect': 'short', 'space.mote.chat.history': 'short',
   'space.mote.chat.audience': 'short', 'space.mote.chat.allocate': 'short', 'space.mote.chat.diagnose': 'short',
-  'space.mote.chat.reply': 'long', 'space.mote.chat.events': 'short', 'space.mote.chat.review': 'short'
+  'space.mote.chat.reply': 'long', 'space.mote.chat.replies': 'short', 'space.mote.chat.events': 'short', 'space.mote.chat.review': 'short'
 } as const
 /** Unreviewed events are counted only this far, so the count costs the same however large the backlog is. */
 export const MOTE_CHAT_UNREVIEWED_BOUND = 99
@@ -100,6 +100,20 @@ function list(v: unknown, code: Code): unknown[] {
   })
 }
 const page = (v: unknown, code: Code) => v === null || typeof v === 'string' && !!v.trim() ? v as string | null : fail(code)
+const replyScopeKeys = ['target', 'executionHostId', 'agentSessionId']
+function replyScope(p: Record<string, unknown>, code: Code) {
+  return { target: target(p.target, code), executionHostId: text(p.executionHostId, code), agentSessionId: text(p.agentSessionId, code) }
+}
+function replyEntry(value: unknown): MoteChatReplyEntry {
+  const code = 'CONTROL_PROTOCOL_ERROR'
+  const keys = ['operationId', 'ingressId', 'messageId', 'body', 'observedAt', 'state', 'confirmed', 'total']
+  const row = fields(value, keys, keys, code)
+  const observedAt = nullable(row.observedAt, value => count(value, code))
+  if (!isMoteChatReplyStatus(row) || observedAt !== null && row.confirmed === 0 ||
+    typeof row.body !== 'string' || !row.body.trim()) return fail(code)
+  return { operationId: text(row.operationId, code), ingressId: text(row.ingressId, code), messageId: text(row.messageId, code),
+    body: row.body, state: row.state, confirmed: row.confirmed, total: row.total, observedAt }
+}
 function reviewMark(v: unknown, code: Code): MoteChatReviewMark {
   const p = fields(v, ['through', 'revision', 'reviewedAt', 'actor'], ['through', 'revision', 'reviewedAt', 'actor'], code)
   const a = fields(p.actor, ['kind', 'id'], ['kind', 'id'], code)
@@ -192,9 +206,11 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
     return { target: target(p.target, code), through: count(p.through, code, 1) } as MoteChatParamsMap[M]
   }
   const events = method === 'space.mote.chat.events'
-  const p = fields(value, ['target', ...(method === 'space.mote.chat.history' ? ['actor', 'conversationKind', 'group'] : []), ...(events ? ['order'] : []), 'cursor', 'limit'], ['target'], code)
+  const required = method === 'space.mote.chat.replies' ? replyScopeKeys : ['target']
+  const p = fields(value, [...required, ...(method === 'space.mote.chat.history' ? ['actor', 'conversationKind', 'group'] : []), ...(events ? ['order'] : []), 'cursor', 'limit'], required, code)
   const limit = p.limit === undefined ? 20 : count(p.limit, code, 1)
   if (limit > 100) fail(code) // One RPC page, not a limit on durable history or audience size.
+  if (method === 'space.mote.chat.replies') return { ...replyScope(p, code), limit, ...(p.cursor === undefined ? {} : { cursor: text(p.cursor, code) }) } as MoteChatParamsMap[M]
   if (events && p.order !== undefined && p.order !== 'unreviewed' && p.order !== 'recent') fail(code)
   if (p.conversationKind !== undefined && (p.conversationKind !== 'group' || p.actor !== undefined)) fail(code)
   const group = p.group === undefined ? undefined : fields(p.group, ['application', 'externalConversationId'], ['application', 'externalConversationId'], code)
@@ -214,6 +230,17 @@ export function parseMoteChatResult<M extends MoteChatMethod>(method: M, value: 
     return { ...scope, mode, revision: rev, operationId } as MoteChatResultMap[M]
   }
   if (method === 'space.mote.chat.diagnose') return parseMoteChatDiagnosis(value, input as MoteChatParamsMap['space.mote.chat.diagnose'] | undefined) as MoteChatResultMap[M]
+  if (method === 'space.mote.chat.replies') {
+    const keys = [...replyScopeKeys, 'replies', 'next'], p = fields(value, [...keys, 'unavailable'], keys, code), scope = replyScope(p, code)
+    const i = input as MoteChatParamsMap['space.mote.chat.replies'] | undefined
+    const replies = list(p.replies, code).map(replyEntry), next = page(p.next, code)
+    const unavailable = p.unavailable === undefined ? 0 : count(p.unavailable, code, 1)
+    const visited = replies.length + unavailable
+    if (i && (!sameMotePreferencesTarget(i.target, scope.target) || i.executionHostId !== scope.executionHostId || i.agentSessionId !== scope.agentSessionId) ||
+      visited > (i ? i.limit ?? 20 : 100) || new Set(replies.map(row => row.operationId)).size !== replies.length ||
+      next !== null && (!visited || next === i?.cursor)) fail(code)
+    return { ...scope, replies, next, ...(unavailable ? { unavailable } : {}) } as MoteChatResultMap[M]
+  }
   if (method === 'space.mote.chat.reply') {
     const p = fields(value, ['operation', 'deliveries'], ['operation', 'deliveries'], code), o = operation(p.operation, code)
     if (o.action !== 'reply') return fail(code)

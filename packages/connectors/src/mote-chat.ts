@@ -1,4 +1,4 @@
-import { publicationSpeechFragments } from './publication-store.js'
+import { publicationFragmentAddress, publicationSpeechFragments } from './publication-store.js'
 import type { PublicationHost, PublicationBindingsPort, MoteReplyPublication } from './publication-host.js'
 import { connectionApplicationScope } from '@agentmux/core/connections'
 import { effectiveRoomGrant } from './effective-grant.js'
@@ -17,9 +17,9 @@ import { parseConnectionActor, parseConnectionGrant, parseRoomBinding, type Conn
   type RoomBinding, type RoomBindingListInput, type RoomBindingReadPort } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
 import type { DurableIngressHost, IngressApplicationMessage } from './durable-ingress.js'
-import { MoteChatStore, type MoteChatGenerationRow, type MoteChatPersonRow, type MoteChatPreparedLaunch, type MoteChatMainAdmission, type MoteChatReplySource } from './mote-chat-store.js'
+import { MoteChatStore, type MoteChatGenerationRow, type MoteChatPersonRow, type MoteChatPreparedLaunch, type MoteChatMainAdmission, type MoteChatReplySource, type MoteChatReplyRecord } from './mote-chat-store.js'
 import { readMoteChatDiagnosis, type MoteChatDiagnosisOwner } from './mote-chat-diagnosis.js'
-import type { MoteGroupInputGuidance, MoteGroupPolicy, MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
+import type { MoteChatRepliesInput, MoteChatReplyEntry, MoteGroupInputGuidance, MoteGroupPolicy, MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
 
 const quietIngressSlot = '\0'
 const [quietFrameStart, quietFrameEnd] = renderAmuxProtocol('channel-input', 'mote-group-quiet', { ingress: quietIngressSlot }).split(quietIngressSlot)
@@ -171,16 +171,23 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     return parseMoteChatResult('space.mote.chat.inspect', { configuration, operation, ...(operation?.action === 'reply'
       ? { deliveries: this.replyDeliveries(operation, 'includePresentation' in input && input.includePresentation === true) } : {}) }, input)
   }
-  private replySource(record: ConnectionIngressMessage | null): MoteChatReplySource {
+  /** Immutable intake facts. Current sending authority is checked separately, never inferred from a historical reply. */
+  private originalReplySource(record: ConnectionIngressMessage | null) {
     const input = record?.input, admission = record && this.store.admissionByIngress(record.ingressId)
-    if (!record || record.state !== 'claimed' || record.conversationKind !== 'direct' || !input || admission?.kind !== 'main' || !this.intake().queryAuthorized(record) ||
-      input.author.bindingId !== admission.binding.bindingId || !same(input.author.actor, admission.actor) || input.author.externalMessageId !== record.externalMessageId ||
-      input.author.connectionId !== admission.binding.connectionId || input.agentSessionId !== admission.reference.sessionId || input.hostId !== admission.reference.hostId ||
+    if (!record || record.state !== 'claimed' || record.conversationKind !== 'direct' || !input || admission?.kind !== 'main' ||
+      input.author.bindingId !== admission.binding?.bindingId || !same(input.author.actor, admission.actor) || input.author.externalMessageId !== record.externalMessageId ||
+      input.author.connectionId !== admission.binding.connectionId || input.agentSessionId !== admission.reference?.sessionId || input.hostId !== admission.reference.hostId ||
       !same(record.application, admission.application) || !same(record.actor, admission.actor) || record.externalConversationId !== admission.externalConversationId ||
-      input.author.externalConversationId !== record.externalConversationId || !this.mainActive(admission))
+      input.author.externalConversationId !== record.externalConversationId)
+      return fail('MOTE_CHAT_REPLY_SOURCE_UNCONFIRMED', 'The original private input and its admission could not be verified. Keep their exact references.')
+    return { record, admission, source: { ingressId: record.ingressId, application: record.application, actor: record.actor, externalConversationId: record.externalConversationId,
+      externalMessageId: record.externalMessageId, input } }
+  }
+  private replySource(message: ConnectionIngressMessage | null): MoteChatReplySource {
+    const { record, admission, source } = this.originalReplySource(message)
+    if (!this.intake().queryAuthorized(record) || !this.mainActive(admission))
       return fail('MOTE_CHAT_REPLY_SOURCE_UNCONFIRMED', 'This original admitted private input is unconfirmed or paused. Keep its exact reference; no reply was sent.')
-    return { ingressId: record.ingressId, application: record.application, actor: record.actor, externalConversationId: record.externalConversationId,
-      externalMessageId: record.externalMessageId, input }
+    return source
   }
   private replyProof(source: MoteChatReplySource, proof: Pick<import('@agentmux/core').AgentInputSubmissionReceipt, 'key' | 'status'> | null | undefined): void {
     if (!proof || !['admitted', 'terminal-confirmed', 'launch-carried'].includes(proof.status) || !same(proof.key,
@@ -192,16 +199,26 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       sending && !context.agentSourceRuns?.includes(source.input.expectedRun.runId))
       fail('CONTROL_PERMISSION_DENIED', 'Only the original recipient Session or its confirmed native recovery may reply to this exact private input. Other work remains available.')
   }
-  private replyDeliveries(operation: MoteChatReplyOperation, includePresentation = false) {
+  private replyDeliveries(operation: MoteChatReplyOperation, includePresentation = false, original?: MoteChatReplyRecord) {
     const outbox = this.options.publication?.()?.store
-    return operation.deliveryOperationIds.flatMap(id => { const effect = outbox?.inspect(id); return effect ? [outbox!.delivery(effect, includePresentation)] : [] })
+    return operation.deliveryOperationIds.flatMap((id, ordinal) => {
+      const effect = outbox?.inspect(id)
+      if (!effect) return []
+      if (original && (effect.effect !== 'upsert' || effect.operationId !== id || !same(effect.payload, original.payloads[ordinal]) ||
+        !same(effect.address, publicationFragmentAddress(original.address, ordinal === 0))))
+        return fail('MOTE_CHAT_STORAGE_UNCONFIRMED', 'A delivery does not match its saved private reply. Inspect the original operation.')
+      return [outbox!.delivery(effect, includePresentation)]
+    })
   }
   private replyStatus(target: MoteChatTarget, ingressId: string): MoteChatDiagnosisReply {
     const operation = this.store.latestReplyOperation(ingressId)
     if (!operation) return { state: 'not-started' }
     if (!sameMotePreferencesTarget(operation.target, target)) return { state: 'unavailable' }
+    return this.replyObservation(operation).status
+  }
+  private replyObservation(operation: MoteChatReplyOperation, original?: MoteChatReplyRecord) {
     const deliveries = parseMoteChatResult('space.mote.chat.inspect', {
-      configuration: null, operation, deliveries: this.replyDeliveries(operation)
+      configuration: null, operation, deliveries: this.replyDeliveries(operation, false, original)
     }, { operationId: operation.operationId }).deliveries ?? []
     const total = operation.deliveryOperationIds.length
     const confirmed = deliveries.filter(item => item.receipt?.state === 'confirmed').length
@@ -209,7 +226,60 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       : deliveries.length !== total || deliveries.some(item => item.state === 'unknown' || item.state === 'confirmed' && item.receipt?.state !== 'confirmed') ? 'unconfirmed'
         : deliveries.some(item => item.state === 'not-applied' || item.state === 'cancelled' || item.state === 'superseded') ? 'not-applied'
           : 'saved'
-    return { state, confirmed, total }
+    const observedAt = deliveries.reduce<number | null>((first, d) => d.receiptObservedAt === undefined ? first
+      : first === null ? d.receiptObservedAt : Math.min(first, d.receiptObservedAt), null)
+    return { status: { state, confirmed, total } as const, observedAt }
+  }
+  private readReplyEntry(scope: MoteChatRepliesInput, operationId: string): MoteChatReplyEntry {
+    const saved = this.store.operation(operationId), original = this.store.reply(operationId)
+    const mismatch = () => fail('MOTE_CHAT_STORAGE_UNCONFIRMED', 'The original private reply, recipient and source could not be verified.')
+    if (!original || !Array.isArray(original.payloads) || saved?.operation?.action !== 'reply') return mismatch()
+    const { operation } = saved, { ingressId, binding } = operation
+    const { source, admission } = this.originalReplySource(this.intake().readMessage(ingressId))
+    const { executionHostId, agentSessionId, target } = scope
+    if (operation.operationId !== operationId || !sameMotePreferencesTarget(operation.target, target) || !same(admission.target, operation.target) ||
+      admission.ingressId !== ingressId || admission.externalMessageId !== source.externalMessageId ||
+      binding.executionHostId !== executionHostId || binding.agentSessionId !== agentSessionId || !same(binding, admission.binding) ||
+      source.ingressId !== ingressId || source.input.hostId !== executionHostId || source.input.agentSessionId !== agentSessionId || !same(source, original.source)) return mismatch()
+    this.replyProof(source, original.proof)
+    let input: MoteChatReplyInput
+    try {
+      const intent = JSON.parse(saved.intent)
+      if (intent.method !== 'reply' || intent.actor?.kind !== 'agent' || intent.actor.id !== agentSessionId || intent.hostId !== executionHostId) return mismatch()
+      input = parseMoteChatParams('space.mote.chat.reply', intent.input)
+    } catch { return mismatch() }
+    const messageId = source.input.messageId
+    if (input.operationId !== operationId || input.ingressId !== ingressId || input.sourceMessageId !== undefined && input.sourceMessageId !== messageId ||
+      original.payloads.length !== operation.deliveryOperationIds.length || original.payloads.some(part => part?.kind !== 'speech' || typeof part.text !== 'string') ||
+      original.payloads.map(part => part.text).join('') !== input.body) return mismatch()
+    const { status, observedAt } = this.replyObservation(operation, original)
+    return { operationId, ingressId, messageId, body: input.body, ...status, observedAt }
+  }
+  async replies(value: MoteChatRepliesInput, context: MoteChatCallContext) {
+    if (context?.actor.kind !== 'user' && context?.actor.kind !== 'device')
+      return fail('CONTROL_PERMISSION_DENIED', 'Reading explicit private replies requires an authenticated person or device.')
+    const input = parseMoteChatParams('space.mote.chat.replies', value)
+    const { target, executionHostId, agentSessionId } = input
+    await context.assertCurrent?.()
+    await this.options.assertTarget(target)
+    await context.assertCurrent?.()
+    this.exact(target)
+    const { hostId, workspaceId, workspacePath } = target.expectedResource
+    const scope = ['replies', target.spaceId, target.zoneId, hostId, workspaceId, workspacePath, executionHostId, agentSessionId]
+    const page = this.store.replies(input, position(scope, input.cursor, Number.MAX_SAFE_INTEGER) as number)
+    const replies: MoteChatReplyEntry[] = []
+    for (const id of page.operations) {
+      try { replies.push(this.readReplyEntry(input, id)) }
+      catch (error) {
+        // Only malformed original facts are local to a row. Never downgrade authority, target or owner failures.
+        if (!(error instanceof AgentMuxError && ['MOTE_CHAT_STORAGE_UNCONFIRMED', 'MOTE_CHAT_REPLY_INPUT_UNDELIVERED',
+          'MOTE_CHAT_REPLY_SOURCE_UNCONFIRMED', 'INGRESS_STORAGE_UNCONFIRMED', 'PUBLICATION_RETRY_UNCONFIRMED',
+          'CONTROL_PROTOCOL_ERROR', 'INVALID_CONTROL_REQUEST'].includes(error.code)) && !(error instanceof SyntaxError)) throw error
+      }
+    }
+    const unavailable = page.operations.length - replies.length
+    return parseMoteChatResult('space.mote.chat.replies', { target, executionHostId, agentSessionId, replies, ...(unavailable ? { unavailable } : {}),
+      next: page.next === null ? null : cursor(scope, page.next) }, input)
   }
   /** Synchronous exact provenance used at every original Outbox preparation/dispatch boundary. */
   readMoteReply(operationId: string): MoteReplyPublication | null {
