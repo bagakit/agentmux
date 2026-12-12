@@ -1,5 +1,5 @@
 import type { AgentMuxSurveyPageAdmission, AgentMuxSurveyPageReference } from '@agentmux/core/control'
-import type { BrowserSnapshot } from '../../../shared/contracts'
+import type { BrowserProfileBinding, BrowserSnapshot } from '../../../shared/contracts'
 import type { AppState } from '../store'
 import { api } from './api'
 import { surveyPageOwner } from './survey-page-references'
@@ -7,7 +7,6 @@ import { surveyPageOwner } from './survey-page-references'
 export type SurveyMembershipGeneration = AppState['surveyPageReferences']
 export type SurveyPageAdmissionState = Pick<AppState,
   'tabs' | 'surveyPageReferences' | 'registerSurveyBrowserPage' | 'setSurveyPageCollected'>
-type SurveyProfileBindingState = SurveyPageAdmissionState & Pick<AppState, 'applyBrowserEvent'>
 export type SurveyProfileBindingReceipt = {
   reference: AgentMuxSurveyPageReference
   profileId: string
@@ -59,11 +58,11 @@ export async function admitPreparedSurveyPage(get: () => SurveyPageAdmissionStat
   }
 }
 
-export async function switchBrowserProfileForSurvey(get: () => SurveyProfileBindingState, reference: AgentMuxSurveyPageReference, profileId: string): Promise<SurveyProfileBindingReceipt> {
+export async function switchBrowserProfileForSurvey(get: () => SurveyPageAdmissionState, reference: AgentMuxSurveyPageReference, profileId: string): Promise<SurveyProfileBindingReceipt> {
   const before = get(), owner = surveyPageOwner(before.tabs, reference)
   if (!owner || owner.surface.kind !== 'browser') throw new Error('The exact original Browser Region is unavailable. Its current work is kept; inspect that same reference.')
   const originalNavigation = owner.surface.navigationId, membership = before.surveyPageReferences
-  let browser: BrowserSnapshot
+  let browser: BrowserProfileBinding
   try { browser = await api.browser.switchProfile(reference.browserId, profileId) }
   catch (error) {
     // Main's original human-input refusal is a typed, uncommitted result. An
@@ -82,8 +81,7 @@ export async function switchBrowserProfileForSurvey(get: () => SurveyProfileBind
     throw Object.assign(new Error('Main did not confirm this original Browser and requested Profile. Keep its current page and inspect the original binding.'),
       { code: 'BROWSER_PROFILE_BINDING_UNCONFIRMED', details: { reference, requestedProfileId: profileId, returnedBrowserId: browser.id, returnedProfileId: browser.profileId } })
   }
-  // The original reducer guards a late result against a newer native document.
-  get().applyBrowserEvent({ type: 'updated', browser }, originalNavigation)
+  // The receipt confirms this switch. Admission reads the live page published by Main.
   const attempt = await admitPreparedSurveyPage(get, reference, browser, membership)
   return { reference: { ...reference }, profileId, navigationId: browser.navigationId, switchOutcome: 'confirmed', ...attempt }
 }

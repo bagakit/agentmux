@@ -7,6 +7,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { BrowserSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
+import { acquiredBrowser } from '../lib/browser-state'
 import { useWorkbenchBrowserPresentation, type WorkbenchPresentation } from '../lib/workbench-presentation'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { BrowserPresentationStage, useBrowserPresentationCapture, type BrowserStagePresentation } from './BrowserPresentationStage'
@@ -54,7 +55,7 @@ function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: Capsu
   const [waiting, setWaiting] = useState(0)
   const [answerRequest, setAnswerRequest] = useState(0)
   const attention = useCallback((state: CapsuleAttention, pending: number | undefined) => setWaiting(state === 'pending' ? pending ?? 0 : 0), [])
-  const current = useRef<BrowserSnapshot | null>(null)
+  const current = useRef<BrowserSnapshot | null | undefined>(undefined)
   const alive = useRef(true)
   const active = visible && !collapsed
   const currentActivity = useRef(active)
@@ -70,10 +71,30 @@ function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: Capsu
     }).catch(error => { if (alive.current) setNotice(`Page resources are retained. ${presentError(error)}`) })
   }, [])
   useEffect(() => { alive.current = true; return () => { alive.current = false; release() } }, [release])
+  useEffect(() => api.browser.onEvent(event => {
+    if (event.type === 'updated' && event.browser.id === browserId && event.browser.capsuleId === capsuleId) {
+      current.current = event.browser; setBrowser(event.browser)
+    } else if (event.type === 'unavailable' && event.id === browserId) setNotice(event.error)
+    else if (event.type === 'closed' && event.id === browserId) {
+      current.current = null; setBrowser(null); setNotice('This page presentation was closed. The saved Capsule and original reference remain; retry here to display it.')
+    }
+  }), [browserId, capsuleId])
   useEffect(() => {
     if (!active) return
     let cancelled = false
     let restoredDocument = false
+    // Only an event during this acquisition supersedes its reply. A fresh retry
+    // after closure has no native page yet.
+    const before = current.current ?? undefined
+    current.current = before
+    const accept = (reply: BrowserSnapshot) => {
+      if (reply.id !== browserId || reply.capsuleId !== capsuleId) throw new Error('The original Browser returned another page. Its original document is kept.')
+      if (current.current === null) return
+      if (cancelled && alive.current && currentActivity.current) return
+      current.current = acquiredBrowser(reply, current.current === before ? undefined : current.current)
+      if (cancelled) release()
+      else setBrowser(current.current)
+    }
     setLoading(true); setNotice('')
     void (async () => {
       // The native owner's exact existing/released document wins over service observation.
@@ -81,11 +102,8 @@ function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: Capsu
       let retained: BrowserSnapshot | null = null
       try { retained = await api.browser.restore(browserId, { workspaceId: null, profileId: null, mode: 'normal', viewport: 'responsive' }) } catch { /* Acquisition below still addresses this same native identity. */ }
       if (retained) {
-        if (retained.id !== browserId || retained.capsuleId !== capsuleId) throw new Error('The retained Browser belongs to another page. Its original document is kept.')
+        accept(retained)
         restoredDocument = true
-        current.current = retained
-        if (cancelled) { release(); return }
-        setBrowser(retained)
       }
       if (cancelled) return
       const original = await api.capsules.call('capsule.inspect', { capsuleId })
@@ -93,25 +111,14 @@ function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: Capsu
       if (original.record.capsuleId !== capsuleId) throw new Error('The original Capsule owner returned a different page. The reference is kept.')
       setPage(original)
       if (original.endpoint.status !== 'available') { setNotice(original.endpoint.issue.message); return }
-      if (retained) return
+      if (retained || current.current !== before) return
       // Reuse the retained native identity after hidden/released/unknown outcomes. Never Close or mint a replacement.
       const result = await api.browser.create(browserId, original.endpoint.url, null, undefined, 'normal', 'responsive', capsuleId)
-      if (result.id !== browserId || result.capsuleId !== capsuleId) throw new Error('The original Browser returned another page. The reference is kept.')
-      current.current = result
-      if (cancelled) { release(); return }
-      setBrowser(result)
+      accept(result)
     })().catch(error => { if (!cancelled) setNotice(`${restoredDocument ? 'Page information refresh failed. The original page remains available.' : 'Page preview is unavailable.'} ${presentError(error)}`) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [active, capsuleId, browserId, retry, release])
-  useEffect(() => api.browser.onEvent(event => {
-    if (event.type === 'updated' && event.browser.id === browserId) {
-      current.current = event.browser; setBrowser(event.browser)
-    } else if (event.type === 'unavailable' && event.id === browserId) setNotice(event.error)
-    else if (event.type === 'closed' && event.id === browserId) {
-      current.current = null; setBrowser(null); setNotice('This page presentation was closed. The saved Capsule and original reference remain; retry here to display it.')
-    }
-  }), [browserId])
   // The containing workface supplies its exact occurrence. Gallery cards belong to the original Renderer document,
   // not to a guessed focused Region or the Agent's execution cwd. This card owns its page, so its page area is the
   // page's layout: the page fills it 1:1 and relays out on Expand, Compact and window changes.
