@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -11,7 +11,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { beginCapturedStream, readyCapturedStream, commitCapturedMutation } from '../src/captured-history.js'
 import { consumeConversationWindowPage, type ConversationTimelineReadInput } from '../src/conversation.js'
-import { capturedStorageSession } from './helpers/captured-history-fixture.js'
+import { capturedStorageSession, capturedStorageSourcePath } from './helpers/captured-history-fixture.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 
 const closes: Array<() => void | Promise<void>> = [], facts: unknown[] = []
@@ -22,13 +22,19 @@ afterEach(async () => {
   if (failures.length) throw new AggregateError(failures, 'Captured read fixture cleanup failed')
 })
 afterAll(async () => { if (process.env.CAPTURED_READ_FACTS) await writeFile(process.env.CAPTURED_READ_FACTS, JSON.stringify(facts, null, 2) + '\n') })
-async function fixture() {
+async function fixture(source: 'append' | 'retained' = 'append') {
   const root = await mkdtemp(join(tmpdir(), 'amx-cr-')); closes.push(() => rm(root, { recursive: true, force: true }))
   const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json')), session = capturedStorageSession(root)
   await store.compareAndSwap(null, session)
   const item = { id: 'original-record', agentSessionId: session.agentSessionId, kind: 'user_message' as const, source: 'user' as const,
     status: 'complete' as const, title: 'Original input', content: 'Original A', createdAt: 1, updatedAt: 1, authorHuman: true }
-  await store.applyTimelineMutation({ type: 'append', agentSessionId: session.agentSessionId, item })
+  if (source === 'retained') {
+    // An imported original precedes the retirement cut. A new append would
+    // correctly lose its body on replacement and only measure the gap path.
+    const file = capturedStorageSourcePath(store.path)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, JSON.stringify({ version: 3, agentSessionId: session.agentSessionId, revision: 1, items: [item] }) + '\n')
+  } else await store.applyTimelineMutation({ type: 'append', agentSessionId: session.agentSessionId, item })
   const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
   const controls = ['connect', 'startAgentSession', 'resumeAgentSession', 'stopAgentSession', 'sendAgentMessage']
     .filter(key => typeof (client as unknown as Record<string, unknown>)[key] === 'function').map(key => vi.spyOn(client, key as 'connect'))
@@ -66,7 +72,7 @@ it('exact captured versions preserve original cut, recurrence and subject bounda
 })
 
 it('public conversation anchors seek exact captured versions with bounded work as later revisions grow', async () => {
-  const f = await fixture(), sid = f.session.agentSessionId
+  const f = await fixture('retained'), sid = f.session.agentSessionId
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
   await server.start(); closes.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
