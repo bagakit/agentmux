@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getEventListeners } from 'node:events'
+import { createContext, runInContext, type Context } from 'node:vm'
 const { fixtureFileUrl: _hygiene_fixtureFileUrl, fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import('../scripts/lib/fixture-values.mjs'))
 // The actual Main manager owns navigation and dispatch. Electron/CDP transport is isolated;
 // private product Native qualification supplies the real delayed document and public chain.
@@ -40,7 +41,16 @@ const native = vi.hoisted(() => {
     enableDeviceEmulation = vi.fn()
     getBackgroundThrottling = () => true
     setBackgroundThrottling = vi.fn()
-    executeJavaScriptInIsolatedWorld = vi.fn(async (_worldId: number, _scripts: { code: string }[]) => ({width:768,height:1024,deviceScaleFactor:1}) as unknown)
+    // Each world keeps its own feedback suppression tokens until restoration or document replacement.
+    private readonly worlds = new Map<number, Context>()
+    executeJavaScriptInIsolatedWorld = vi.fn(async (worldId: number, scripts: { code: string }[]): Promise<unknown> => {
+      let world = this.worlds.get(worldId)
+      if (!world) {
+        world = createContext({ innerWidth: 768, innerHeight: 1024, devicePixelRatio: 1 })
+        this.worlds.set(worldId, world)
+      }
+      return runInContext(scripts[0]!.code, world)
+    })
     capturePage = vi.fn(async () => ({isEmpty:()=>false,getSize:()=>({width:1,height:1}),toPNG:()=>Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCq8AAAAASUVORK5CYII=','base64')}))
     getURL = () => this.url
     getTitle = () => 'Original Browser'
@@ -66,6 +76,7 @@ const native = vi.hoisted(() => {
     private loadSequence = 0
     private committedSequence = 0
     commitDocument(url: string) {
+      this.worlds.clear()
       this.committedSequence = this.loadSequence
       this.url = url; this.mainFrame.url = url
       this.emit('did-navigate', {}, url)
@@ -312,11 +323,11 @@ describe('the original initial Browser document',()=>{
   it('does not let an unowned old native failure reject a replacement initial document',async()=>{
     const f=fixture(),old=deferred(),next=deferred();native.Contents.beforeLoad=(_c,u)=>u===url?old.promise:next.promise
     await f.manager.create('original-browser',url,'workspace')
-    const capture=f.manager.captureScreenshot('original-browser').catch(error=>error),replacement='https://fixture.invalid/replacement'
+    const capture=f.manager.captureScreenshot('original-browser'),replacement='https://fixture.invalid/replacement'
     await f.manager.navigate('original-browser',replacement)
     f.views[0]!.webContents.emit('did-fail-load',{},-2,'Old request failed',url,true)
     f.views[0]!.webContents.commitDocument(replacement)
-    expect((await capture).source?.url).toBe(replacement)
+    expect((await capture).source.url).toBe(replacement)
     next.resolve();old.reject(new Error('Old request failed'));await Promise.resolve()
     expect(f.entry().error).toBeNull()
   })
@@ -333,7 +344,7 @@ describe('the original initial Browser document',()=>{
     expect(view.getBounds()).toEqual({x:0,y:0,width,height})
     expect(view.getVisible()).toBe(false);expect(entry.bounds).toBeNull();expect(entry.inputLeaseId).toBeNull();expect(entry.visible).toBe(false)
     expect(Reflect.get(f.manager,'window').contentView.children).toEqual(originalParent)
-    expect(view.webContents.capturePage).toHaveBeenCalledWith()
+    expect(view.webContents.capturePage).toHaveBeenCalledExactlyOnceWith(undefined, { stayHidden: true })
     view.setBounds({x:10,y:20,width:400,height:300})
     await f.manager.captureScreenshot('original-browser');expect(view.getBounds()).toEqual({x:10,y:20,width:400,height:300})
   })
@@ -370,7 +381,9 @@ describe('the original initial Browser document',()=>{
       const replacement=f.entry().view,nav=f.entry().navigationId
       expect(replacement).not.toBe(original);expect(BrowserCdpSession.attach).toHaveBeenCalledExactlyOnceWith(original.webContents)
       held.resolve();const result=await pending
-      expect(result.outcome).toMatchObject({kind:'script-failed',message:expect.stringContaining('original Browser operation changed')})
+      expect(result.outcome).toMatchObject({ kind: 'stopped', message: expect.stringContaining('stopped before dispatch') })
+      expect(result.runOperation.control).toMatchObject({ owner: 'unknown', activeOperationId: null })
+      expect((await f.manager.getOperation(result.runOperation.id))?.phase).toBe('stopped')
       expect(result.result).toBeUndefined();expect(f.sendCommand).not.toHaveBeenCalled();expect(replacement.webContents.capturePage).not.toHaveBeenCalled()
       expect(f.entry().view).toBe(replacement);expect(f.entry().navigationId).toBe(nav);expect(replacement.webContents.dead).toBe(false)
       expect(f.session.detach).toHaveBeenCalledOnce()
@@ -481,12 +494,20 @@ describe('the original initial Browser document',()=>{
   })
   it('does not dispatch a readonly observation after its worker already ended',async()=>{
     const f=fixture(),load=deferred();native.Contents.beforeLoad=()=>load.promise;await f.manager.create('original-browser',url,'workspace');let late:Promise<unknown>|undefined
-    vi.spyOn(scriptRunner,'runBrowserScript').mockImplementation(async input=>{late=input.onPageCall!('pageInfo',[]).catch(error=>error);return{completed:false,failure:{kind:'timeout',timeoutMs:1},logs:[]}})
+    vi.spyOn(scriptRunner, 'runBrowserScript').mockImplementation(async input => {
+      const timeoutMs = 1
+      late = input.onPageCall!('pageInfo', [], { remainingMillis: () => timeoutMs }).catch(error => error)
+      return { completed: false, failure: { kind: 'timeout', timeoutMs }, logs: [] }
+    })
     const dispatch=f.manager.runScript('original-browser','return await pageInfo()');expect((await dispatch).outcome.kind).toBe('stopped');load.resolve();expect(await late).toBeInstanceOf(Error);expect(f.sendCommand).not.toHaveBeenCalled()
   })
   it('keeps readonly observation available after human control changes during the initial wait',async()=>{
     const f=fixture(),load=deferred();native.Contents.beforeLoad=()=>load.promise;await f.manager.create('original-browser',url,'workspace')
-    const pending=f.manager.runScript('original-browser','return await pageInfo()');await started(f);f.entry().humanControl=true;load.resolve()
+    // pageInfo observes the current native document immediately, including the initial empty one.
+    const pending = f.manager.runScript('original-browser', `await waitForUrl(${JSON.stringify(url)}); return await pageInfo()`)
+    await started(f)
+    f.entry().humanControl = true
+    load.resolve()
     const result=await pending;expect(result.outcome.kind).toBe('completed');expect(result.result).toMatchObject({url});expect(f.sendCommand).not.toHaveBeenCalled()
   })
   it('rechecks the original view and finite run deadline before any document dispatch',async()=>{
@@ -500,7 +521,8 @@ describe('the original initial Browser document',()=>{
   })
   it('binds a real retained large result to the document identity present at artifact import',async()=>{
     const f=fixture(),load=deferred();native.Contents.beforeLoad=()=>load.promise;await f.manager.create('original-browser',url,'workspace')
-    const originalNavigation=f.entry().navigationId,pending=f.manager.runScript('original-browser','await pageInfo();return "x".repeat(150000)')
+    const originalNavigation = f.entry().navigationId
+    const pending = f.manager.runScript('original-browser', `await waitForUrl(${JSON.stringify(url)}); return "x".repeat(150000)`)
     await started(f);f.views[0]!.webContents.emit('did-start-navigation',{isMainFrame:true,isSameDocument:false,url});const actualNavigation=f.entry().navigationId
     expect(actualNavigation).not.toBe(originalNavigation);load.resolve();const report=await pending
     expect(report.outcome.kind).toBe('completed');expect(report.result).toMatchObject({kind:'browser-result-artifact',navigationId:actualNavigation,browserId:'original-browser'})
@@ -711,11 +733,13 @@ describe('safe native Browser release', () => {
     expect(switched.retention?.reasons).not.toContain('close-unconfirmed')
     f.contents.emit('will-prevent-unload')
     expect([...entry.resourceRisk]).toEqual(risk)
-    expect(attempt.receipt).toMatchObject({ navigationId: nav, status: 'retained', reasons: ['beforeunload'] })
+    const veto = { navigationId: nav, status: 'retained', reasons: ['beforeunload'] }
+    expect(attempt.receipt).toMatchObject(veto)
     expect(await f.manager.release('original-browser', switched.navigationId)).toMatchObject({ navigationId: switched.navigationId, status: 'unknown', reasons: ['document-unconfirmed'] })
     expect(current.webContents.close).not.toHaveBeenCalled()
     f.contents.dead = true; f.contents.emit('destroyed')
-    expect(attempt.receipt.status).toBe('released'); expect(attempt.pending).toBe(false)
+    // The veto settled this release. Retiring the old Profile later cannot rewrite that receipt.
+    expect(attempt.receipt).toMatchObject(veto); expect(attempt.pending).toBe(false)
     expect(f.entry()).toBe(entry); expect(entry.view).toBe(current); expect(current.webContents.isDestroyed()).toBe(false)
     expect(f.manager.resourceOwnerCounts()).toEqual({ browserViews: 1, releasedBrowserViews: 0 })
     expect(unknown).toMatchObject({ navigationId: nav, status: 'unknown' })
@@ -769,8 +793,10 @@ describe('Browser native close ownership', () => {
     identify(old, 141)
     const failure = new Error('Original close failed')
     old.webContents.close.mockImplementation(() => { if (mode === 'throw') throw failure })
-    if (mode === 'throw') await expect(f.manager.switchProfile('original-browser', 'replacement-profile')).rejects.toBe(failure)
-    else await f.manager.switchProfile('original-browser', 'replacement-profile')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const switched = await f.manager.switchProfile('original-browser', 'replacement-profile')
+    expect(switched).toMatchObject({ profileId: 'replacement-profile', activity: { warning: expect.stringContaining('cleanup is unconfirmed') } })
+    if (mode === 'throw') expect(warn).toHaveBeenCalledWith(expect.any(String), failure)
     const current = f.entry().view as InstanceType<typeof native.View>
     identify(current, 142)
     expect(current).not.toBe(old)
