@@ -819,11 +819,20 @@ it('[drag-composition] explicit selection narrows overlapping whole Tab into an 
 
 it('[drag-composition] keyboard direct movement and Escape use the same valid-target predicate', async () => {
   const { from } = await dragPagePair()
-  const key = async (value: string, code = value) => { await act(async () => from.dispatchEvent(new KeyboardEvent('keydown', { key: value, code, bubbles: true }))); await new Promise(resolve => setTimeout(resolve, 30)) }
+  const key = async (value: string, code = value, shiftKey = false) => {
+    const event = new KeyboardEvent('keydown', { key: value, code, shiftKey, bubbles: true, cancelable: true })
+    await act(async () => { from.dispatchEvent(event) })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    return event.defaultPrevented
+  }
   await act(async () => from.focus()); vi.mocked(api.spatial.commit).mockClear()
-  await key(' ', 'Space'); await key('ArrowDown'); await key('Escape')
+  expect(await key('Enter')).toBe(false)
+  expect(await key(' ', 'Space')).toBe(false)
+  expect(from.closest('[data-content-dragging]')).toBeNull()
+  expect(await key(' ', 'Space', true)).toBe(true)
+  await key('ArrowDown'); await key('Escape')
   expect(vi.mocked(api.spatial.commit)).not.toHaveBeenCalled()
-  await key(' ', 'Space'); await key('ArrowDown'); await key(' ', 'Space')
+  await key(' ', 'Space', true); await key('ArrowDown'); await key(' ', 'Space')
   await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences).toEqual([]))
   expect(vi.mocked(api.spatial.commit)).toHaveBeenCalledOnce()
 })
