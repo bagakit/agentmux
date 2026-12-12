@@ -250,6 +250,8 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
 
   return <>
     {access && !home.archived && !focus && (selection.sources.length ? active && <BatchGrant
+      inspect={(subscriptionId, receiving) => onNavigate(receiving ? 'automation-hooks' : 'context-subscriptions',
+        JSON.stringify({ target: home.target, subscriptionId }))}
       key={selection.visit} selection={selection.sources} home={home} drafts={batches} connectors={discovery.connectors}
       subscriptions={page?.subscriptions} inventoryError={error}
       onSaved={item => {

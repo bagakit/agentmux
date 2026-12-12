@@ -19,3 +19,7 @@ export const threadLabels = {
   reuse: 'Dedicated Thread',
   'per-occurrence': 'New Thread each time'
 } satisfies Record<MoteScheduleThreadPolicy, string>
+
+export function hookTiming(event: HookRule['event']) {
+  return event === 'group' ? { debounceMs: 30000, maxWaitMs: 120000 } : { debounceMs: 1000, maxWaitMs: 10000 }
+}

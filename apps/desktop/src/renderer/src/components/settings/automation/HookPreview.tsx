@@ -12,10 +12,10 @@ function reading(scope: Scope, rule: HookRule, event: Event) {
   if (rule.destination?.kind === 'mote') return 'Event and count only. Main can check activity separately within its subscription.'
   if (!rule.access || rule.thread !== 'reuse') return 'Event and count only. This rule gives no access to source records.'
   if (event === 'document') return 'Editor and modification time only. Document contents are never collected.'
-  const match = scope.read === 'metadata' ? 'Message details only. This Mote cannot read text.'
-    : scope.retention === 'metadata' ? 'Message details only. This source keeps no text for new messages.'
+  const match = scope.read === 'metadata' ? 'Match status only. This Mote cannot read text.'
+    : scope.retention === 'metadata' ? 'Match status only. This source keeps no text for new messages.'
     : scope.read === 'full' ? 'Full text of the matched message.'
-    : event === 'mention' ? 'Message details only. Previews hide mentions.'
+    : event === 'mention' ? 'Match status only. Previews hide mentions.'
     : 'Up to 240 characters of plain text. Mentions, attachments and structured messages have no preview.'
   if (rule.access === 'hits') return match
   const nearby = scope.read === 'metadata' ? 'details' : 'previews'

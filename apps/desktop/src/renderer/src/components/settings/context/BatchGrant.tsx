@@ -2,6 +2,8 @@ import { useLayoutEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextSubscription, HumanSource } from '@agentmux/core'
+import { BatchHooks } from '../automation/BatchHooks'
+import { forSelected } from './selected-sources'
 import { api } from '../../../lib/api'
 import { GrantLimits, GrantPolicy, levels, ReadingScope, subscribe } from './BatchGrantPolicy'
 import { ConversationTitle, sourceKey } from './ContextConversation'
@@ -10,13 +12,13 @@ import { parseRange } from './ContextRange'
 import type { useHumanConnectors } from './HumanConnectors'
 import type { Home } from './LocalMotePane'
 import {
-  forSelected, remember, restore, startBatch, useExistingGrants,
+  remember, restore, startBatch, useExistingGrants,
   type BatchDrafts, type Draft, type Entry, type SavedSelection
 } from './batchGrantState'
 
 type Check = { current: HumanSource } | { error: string }
 
-export function BatchGrant({ home, selection, drafts, connectors, subscriptions, inventoryError, onSaved, paginated, retryConnectors, reload, change, close }: {
+export function BatchGrant({ home, selection, drafts, connectors, subscriptions, inventoryError, onSaved, paginated, retryConnectors, reload, change, close, inspect }: {
   home: Home & { id: string }
   selection: readonly SavedSelection[]
   drafts: BatchDrafts
@@ -29,6 +31,7 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
   reload(): void
   change(): void
   close(): void
+  inspect(subscriptionId: string, receiving: boolean): void
 }) {
   const [{ key, draft: initial }] = useState(() => restore(drafts, home.id, selection))
   const [draft, show] = useState<Draft>(initial)
@@ -41,20 +44,21 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
   const saved = entries.filter(entry => entry.result?.item)
   const access = useExistingGrants(home, entries, subscriptions, paginated, inventoryError)
   const capabilities = new Map(connectors?.map(item => [item.adapterId, item.capabilities]))
-  const documents = entries.every(({ saved }) => saved.source.adapterId === larkDocument.id)
-  const hasDocuments = entries.some(({ saved }) => saved.source.adapterId === larkDocument.id)
-  const archiveOnly = entries.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('on-demand'))
-  const automation = entries.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('automation'))
-  const available = entries.some(({ saved }) => capabilities.has(saved.source.adapterId))
+  const remaining = entries.filter(entry => {
+    const observed = access(entry.key)
+    return !entry.result?.item && !previouslyShared.has(entry.key) && !(observed && 'item' in observed && observed.item)
+  })
+  const documents = remaining.every(({ saved }) => saved.source.adapterId === larkDocument.id)
+  const hasDocuments = remaining.some(({ saved }) => saved.source.adapterId === larkDocument.id)
+  const archiveOnly = remaining.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('on-demand'))
+  const automation = remaining.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('automation'))
+  const available = remaining.some(({ saved }) => capabilities.has(saved.source.adapterId))
   const history = archiveOnly || policy.history
   const range = history ? parseRange(policy.draft) : undefined
 
-  // A dated draft must stay dated if connector discovery changes on a subsequent visit.
   useLayoutEffect(() => {
-    if (pending) return
-    if (archiveOnly && !policy.history) show({ ...draft, policy: { ...policy, history: true } })
-    else remember(drafts, key, draft)
-  }, [draft, archiveOnly])
+    if (!pending) remember(drafts, key, draft)
+  }, [draft])
 
   // Review the specific sources again on entry or after a failed grant. Never reuse a prior Home's observation.
   useLayoutEffect(() => {
@@ -119,6 +123,8 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
   const confirmed = rows.filter(row => row.shared).length
   const added = rows.filter(row => row.granted).length
   const complete = confirmed === entries.length && !pending
+  const subscriptionsToReview = rows.flatMap(({ shared, entry }) => shared
+    ? [{ subscriptionId: shared.subscriptionId, source: shared.source, displayName: entry.saved.displayName }] : [])
   const disabled = !!pending || (history && !range)
 
   // A complete selection can include grants that predate this visit.
@@ -128,7 +134,7 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
 
   function submit(group: Entry[]) {
     if (disabled || !group.length || drafts.get(key)?.pending) return
-    show(startBatch(drafts, key, draft, group, subscriptions, async (entry, request) => {
+    show(startBatch(drafts, key, { ...draft, policy: { ...policy, history } }, group, subscriptions, async (entry, request) => {
       const { source, retention } = entry.saved
       const result = await subscribe({
         subscriptionId: request, target: home.target, userId: 'local', source, expectedRetention: retention,
@@ -166,9 +172,14 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
         </div>
         <p>Account <code>{saved.source.accountId}</code>{retention && <> · {shared ? 'Source retention' : 'New records'} · {levels[retention]}</>}</p>
         {issue && <p role="alert">{issue}</p>}
-        {shared ? <><ReadingScope item={shared} label="Read access" /><p>{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</p></>
+        {shared ? <>
+          <ReadingScope item={shared} label="Read access" />
+          <p>{shared.scope?.range && 'Archive access only · '}{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</p>
+          {shared.receiving === false && <Button onClick={() => inspect(shared.subscriptionId, false)}>Manage receiving</Button>}
+        </>
           : removed ? <p>Choose this source again to grant new access.</p>
           : wasShared ? <p>Previously shared. Current access is unconfirmed.</p> : <>
+          {capabilities.get(saved.source.adapterId)?.includes('on-demand') && <p>Archive only · Select dates or remove this source for live access.</p>}
           {!supported && connectors && <p role="alert">Connector unavailable. <Button onClick={retryConnectors}>Retry connectors</Button></p>}
           {!check ? <p role="status">{pending ? 'Waiting for the Host…' : 'Checking saved source…'}</p> : 'error' in check ?
             <p role="alert">{check.error} <Button disabled={!!pending} onClick={() => refresh(n => n + 1)}>Retry source</Button></p> :
@@ -182,10 +193,12 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
       </li>
     })}</ul>
     {!!confirmed && <p role="status">{confirmed} of {entries.length} grants confirmed for {home.name}. {added} new · {confirmed - added} already shared</p>}
+    {complete && subscriptionsToReview.some(row => capabilities.get(row.source.adapterId)?.includes('automation')) &&
+      <BatchHooks home={home} sources={subscriptionsToReview} onInspect={inspect} />}
     {!complete && rows.some(row => !row.shared && !row.wasShared) && <>
       <fieldset disabled={!!pending || !!saved.length}>
         <GrantPolicy documents={documents} form={policy} available={available} archiveOnly={archiveOnly} automation={automation}
-          edit={next => show({ ...draft, policy: { ...policy, ...next }, entries: entries.map(entry => entry.result?.item ? entry : { key: entry.key, saved: entry.saved }) })} />
+          edit={next => show({ ...draft, policy: { ...policy, ...(archiveOnly && { history: true }), ...next }, entries: entries.map(entry => entry.result?.item ? entry : { key: entry.key, saved: entry.saved }) })} />
         <p className="context-policy-note">{!documents && 'Each chat keeps its own retention policy. Saved history may include text even when new records contain only metadata.'}
           {hasDocuments && (documents ? 'No document titles or text are shared.' : ' Documents share only the editor and time, regardless of the chat reading level.')}</p>
       </fieldset>

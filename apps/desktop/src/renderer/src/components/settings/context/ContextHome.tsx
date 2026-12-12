@@ -1,10 +1,19 @@
 import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import type { BatchHookDraft } from '../automation/BatchHooks'
 import { createContext, useState, type ReactNode } from 'react'
 
 /** Related views in one Settings window share an exact Home, never a global preference. */
 export const ContextHome = createContext<readonly [string, (key: string) => void] | null>(null)
+// Drafts and in-flight writes survive a Settings route change, never a new window.
+export const HookSetupSession = createContext<{
+  drafts: Map<string, BatchHookDraft>
+  pending: Map<string, Promise<void>>
+} | null>(null)
 export function ContextHomeProvider({ children }: { children: ReactNode }) {
-  return <ContextHome.Provider value={useState('')}>{children}</ContextHome.Provider>
+  const [setup] = useState(() => ({ drafts: new Map<string, BatchHookDraft>(), pending: new Map<string, Promise<void>>() }))
+  return <ContextHome.Provider value={useState('')}>
+    <HookSetupSession.Provider value={setup}>{children}</HookSetupSession.Provider>
+  </ContextHome.Provider>
 }
 
 export function contextRoute(field: string | undefined) {

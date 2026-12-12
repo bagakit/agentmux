@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
 import type { AutomationHook, AutomationHookParamsMap, AutomationConversationChoice, AutomationConversationTarget } from '@agentmux/core'
-import { hookLabels, threadLabels, type HookRule } from '../../../lib/mote-automation'
+import { hookLabels, hookTiming, threadLabels, type HookRule } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
 import { HookDestinationPicker } from './HookDestinationPicker'
 
@@ -53,8 +53,8 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
   const revision = rule?.revision ?? 0
   const open = () => setDraft({
     revision, place: place(rule), id: address(rule?.destination), access: rule?.access, prompt: rule?.prompt ?? '',
-    quiet: String(rule ? rule.debounceMs / 1000 : event === 'group' ? 30 : 1),
-    limit: String(rule ? rule.maxWaitMs / 1000 : event === 'group' ? 120 : 10)
+    quiet: String((rule ?? hookTiming(event)).debounceMs / 1000),
+    limit: String((rule ?? hookTiming(event)).maxWaitMs / 1000)
   })
   const debounceMs = milliseconds(draft?.quiet ?? '')
   const maxWaitMs = milliseconds(draft?.limit ?? '')

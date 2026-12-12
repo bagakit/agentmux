@@ -30,3 +30,22 @@
 .hook-preview dd { margin: 0; overflow-wrap: anywhere; }
 .hook-preview details, .hook-preview p + dl { margin-top: var(--sp-3); }
 .hook-preview details p { white-space: pre-wrap; max-height: 12rem; overflow: auto; }
+
+.context-settings .hook-batch { display: grid; gap: var(--sp-3); margin-top: var(--sp-3); }
+.context-settings .hook-batch ul { margin: 0; max-height: 22rem; overflow: auto; }
+.context-settings .hook-batch li label { display: flex; align-items: center; overflow-wrap: anywhere; }
+.context-settings .hook-batch li label input[type="checkbox"] {
+  flex: 0 0 16px;
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.context-settings .hook-batch li label { min-height: 26px; }
+.context-settings .hook-batch li label span { width: auto; }
+.hook-batch li:has(input:checked) { background: var(--green-bg); }
+.context-settings .hook-batch-limit { padding: var(--sp-3); background: var(--surface-2); color: var(--text); border-radius: var(--radius); }
+.hook-batch small { display: block; margin-top: var(--sp-1); color: var(--text-2); overflow-wrap: anywhere; }
+.hook-batch textarea { resize: vertical; min-height: 4.8rem; }
+.hook-controls { padding-top: var(--sp-2); border-top: 1px solid var(--line-soft); }
+.hook-controls[open] > * + * { margin-top: var(--sp-3); }

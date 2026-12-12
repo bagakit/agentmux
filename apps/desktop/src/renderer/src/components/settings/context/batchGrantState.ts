@@ -1,3 +1,4 @@
+import { forSelected } from './selected-sources'
 import { useLayoutEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextSubscription, HumanSource, UserContextResultMap } from '@agentmux/core'
@@ -50,14 +51,6 @@ export function clearUnsubmittedDrafts(drafts: BatchDrafts) {
   for (const [key, draft] of drafts) {
     if (!draft.pending && !draft.entries.some(entry => entry.request)) drafts.delete(key)
   }
-}
-
-// Bound concurrent IPC calls without limiting the number of sources.
-export async function forSelected(entries: Entry[], run: (entry: Entry) => Promise<void>) {
-  const queue = entries.values()
-  await Promise.all(Array.from({ length: Math.min(4, entries.length) }, async () => {
-    for (const entry of queue) await run(entry)
-  }))
 }
 
 // A Home may be hidden while a write settles. Publish to the exact batch and
