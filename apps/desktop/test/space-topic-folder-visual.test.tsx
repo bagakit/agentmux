@@ -41,6 +41,8 @@ it('makes nonempty Topic and Folder rows recognizable without changing their nav
   try {
     const overview = container.querySelector<HTMLButtonElement>('[data-folder-host="local"] .project-topic-overview')!
     expect(overview.textContent).toBe('')
+    expect(overview.dataset.empty).toBe('true')
+    expect(overview.title).toContain('Open Topics and Knowledge')
     for (const density of ['dense', 'compact', 'default'] as const) {
       await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, projectRailDensity: density } })))
       const css = getComputedStyle(overview)
