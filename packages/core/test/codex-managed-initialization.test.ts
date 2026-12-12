@@ -75,7 +75,7 @@ afterEach(async () => {
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }) })
 async function rows(path: string): Promise<any[]> { return await readFile(path, 'utf8').then(text => text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)), () => []) }
 
-async function fixture(options: { holdListener?: boolean; worker?: string; launcher?: boolean; accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
+async function fixture(options: { steer?: false; holdListener?: boolean; worker?: string; launcher?: boolean; accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
   settledError?: -32600 | -32602; extraListener?: boolean; postLoad?: boolean; transportClose?: boolean; wrongPolicy?: boolean; wrongTarget?: boolean; malformed?: boolean; resume?: boolean } = {}) {
   const directory = await realpath(await mkdtemp(join(root, 'case-')))
   const executable = join(directory, 'native'), log = join(directory, 'rpc.jsonl'), events = join(directory, 'frontends.jsonl'), heartbeat = join(directory, 'heartbeat.json')
@@ -139,7 +139,7 @@ if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--
 }else{appendFileSync(${JSON.stringify(events)},JSON.stringify({pid:process.pid,args})+String.fromCharCode(10));process.exitCode=1;}
 `, { mode: 0o700 })
   const token = randomBytes(32).toString('hex'), lifecycleOperationId = 'original-lifecycle', actorId = 'original-actor'
-  const plan: CodexManagedRunPlan = { command: executable, serverConfig: [], frontendArgs: ['--no-alt-screen'],
+  const plan: CodexManagedRunPlan = { command: executable, serverConfig: [], frontendArgs: ['--no-alt-screen'], ...(options.steer === false ? { steer: false } : {}),
     ...(options.resume ? { resume: { threadId: sid, sandbox: 'read-only', approvalPolicy: 'never', model: 'private-model', cwd: directory } as const }
       : { create: { sandbox: 'read-only', approvalPolicy: 'never', model: 'private-model', cwd: directory } as const }) }
   const child = spawn(process.execPath, [options.worker ?? worker, JSON.stringify(plan)], { cwd: directory, detached: true,
@@ -176,6 +176,20 @@ if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--
   return { child, ended, context, plan, log, events, heartbeat, fail, gate, readGate, connectionGate, rejected, loaded, directory, executable, wait,
     current: () => latest!, stderr: () => stderr, methods: async () => (await rows(log)).map(row => row.method) }
 }
+
+it.runIf(process.platform === 'darwin')('keeps ordinary input on an original actor without targeted steer', async () => {
+  const f = await fixture({ steer: false })
+  await f.wait(value => value.initialization?.phase === 'ready')
+  const target = { providerId: 'codex', nativeSessionId: sid }
+  await expect(prepareCodexNativeInput(f.context, { ...target, expectedTurnId: 'target' }))
+    .rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+  const input = await prepareCodexNativeInput(f.context, target)
+  try {
+    await expect(input.send('one question', { ...input.plan, clientCorrelation: 'original' }))
+      .resolves.toMatchObject({ outcome: 'admitted', turnId: 'accepted-on-original' })
+  } finally { await input.dispose() }
+  expect((await f.methods()).filter(method => method.startsWith('turn/'))).toEqual(['turn/start'])
+})
 
 it.runIf(process.platform === 'darwin')('keeps the original startup pending until its late listener appears without a manual retry', async () => {
   const f = await fixture({ holdListener: true })
