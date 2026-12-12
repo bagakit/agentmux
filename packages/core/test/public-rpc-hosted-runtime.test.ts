@@ -257,7 +257,7 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     expect(f.inputs).toEqual([])
     expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   }, 15_000)
-  it.each(['unix', 'http'] as const)('reads only the fixed original byte interval through %s Hosted RPC', async transport => {
+  it.for(['unix', 'http'] as const)('reads only the fixed original byte interval through %s Hosted RPC', async (transport, { task }) => {
     const f = await hostedFixture(), runId = 'run-recipient-agent'
     const h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted,
       http: { host: '127.0.0.1', port: 0, token: 'original-byte-range' } })
@@ -297,22 +297,26 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
         return emit(event)
       }, context)
     })
-    const sizes: number[] = []
-    for (const suffix of [0, 8 * 1024 * 1024]) {
+    const samples = []
+    for (const suffix of [1024 * 1024, 8 * 1024 * 1024]) {
       head = source.length + suffix
       const first = await reader.readRunReplay({ runId }, 3, 'raw', 6)
       const second = await reader.readRunReplay({ runId }, first.replay[0]!.endByte, 'raw', 6)
       expect([first.gap, second.gap]).toEqual([null, null])
-      expect(Buffer.concat([...first.replay, ...second.replay].map(item => item.dataBytes))).toEqual(Buffer.from('中'))
+      expect([first.source, second.source]).toEqual(['output-page', 'output-page'])
+      const body = Buffer.concat([...first.replay, ...second.replay].map(item => item.dataBytes))
+      expect(body).toEqual(Buffer.from('中'))
       expect(watches.mock.calls.map(([method]) => method)).toEqual(['runtime.replay-watch', 'runtime.replay-watch'])
-      sizes.push(wireBytes)
+      samples.push({ suffixBytes: suffix, pages: watches.mock.calls.length, deliveredBytes: body.length, snapshotBytes: wireBytes })
       expect(f.inner.kernel.replay).not.toHaveBeenCalled()
       watches.mockClear()
       wireBytes = 0
     }
-    expect(sizes[0]).toBeGreaterThan(0)
-    expect(sizes[0]).toBeLessThan(1024)
-    expect(sizes[1]).toBe(sizes[0])
+    const [small, large] = samples
+    expect(small!.snapshotBytes).toBeGreaterThan(0)
+    expect(small!.snapshotBytes).toBeLessThan(1024)
+    expect(large!.snapshotBytes).toBe(small!.snapshotBytes)
+    Object.assign(task.meta, { benchmark: { [transport + '-small']: small, [transport + '-large']: large } })
     expect(readOutputRange.mock.calls).toEqual([[runId, 3, 6], [runId, 4, 6], [runId, 3, 6], [runId, 4, 6]])
     readOutputRange.mockRejectedValueOnce(new Error('range unavailable'))
     await expect(reader.readRunReplay({ runId }, 3, 'raw', 6)).rejects.toThrow('range unavailable')

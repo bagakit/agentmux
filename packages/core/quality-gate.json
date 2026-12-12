@@ -1,5 +1,37 @@
 {
   "benchmarks": {
+    "local-input-reader-isolation": {
+      "config": "packages/core/test/native-writer-retirement.vitest.config.mts",
+      "scenario": "Read a split UTF-8 character over Unix and HTTP with only the original replay grant.",
+      "invariant": "Snapshot bytes and page count depend on the requested interval. No new live reader or whole replay is opened.",
+      "adversary": "Grow the simulated trailing output between pages, then reject a read and deny the original permission.",
+      "samples": {
+        "unix-small": [
+          "suffixBytes",
+          "pages",
+          "deliveredBytes",
+          "snapshotBytes"
+        ],
+        "unix-large": [
+          "suffixBytes",
+          "pages",
+          "deliveredBytes",
+          "snapshotBytes"
+        ],
+        "http-small": [
+          "suffixBytes",
+          "pages",
+          "deliveredBytes",
+          "snapshotBytes"
+        ],
+        "http-large": [
+          "suffixBytes",
+          "pages",
+          "deliveredBytes",
+          "snapshotBytes"
+        ]
+      }
+    },
     "backup-integrity-and-incremental-cost": {
       "config": "packages/core/test/storage-recovery-capture.config.mts",
       "scenario": "Capture large native history while unrelated drafts change and a source watch fails.",
@@ -399,5 +431,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "68d68e897a44606c4343bea0eb55f5dfbfcf3f8977b2493d07accb2f11c57e85"
+  "revision": "732930bd87eba03419733695e9b3aec30057c8e9b5c95b78ec848150b346c59b"
 }
