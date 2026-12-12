@@ -244,9 +244,9 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
     const label = 'All Topics', key = 'space:topics', heading = label
     const expanded = filtering || collapsedGroups[key] !== true
     const count = entries.length + catalog.directories.length
-    const countLabel = directoryStatus ?? (filtering
-      ? `${results.length} ${results.length === 1 ? 'match' : 'matches'}`
-      : count > 0 ? String(count) : null)
+    // Project rows can match Topic metadata without adding a second row here.
+    const shownCount = filtering ? results.length : count
+    const countLabel = directoryStatus ?? (shownCount > 0 ? `${shownCount}${filtering ? ' shown' : ''}` : null)
     return <nav className="space-section space-topics-section" aria-label={heading}>
       <div className="space-category-heading"><SpaceSectionHeader label={heading} count={count} countLabel={countLabel} icon={<ThemeObjectTopicIcon size={14} />}
         actions={discoveryError ? <IconButton type="button" aria-label="Retry Topic discovery" title={`Retry Topic discovery\n${discoveryError}`}

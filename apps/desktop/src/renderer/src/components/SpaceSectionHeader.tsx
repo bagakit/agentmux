@@ -34,6 +34,8 @@ export function SpaceSectionHeader({ label, count, countLabel, icon, expanded, f
   // A search label or an incomplete directory cannot decide whether children are reachable.
   const canCollapse = collapsible && count > 0
   const shownCount = countLabel === undefined ? count : countLabel
+  // Filtered parents stay in the arrow-key path, even when collapse is unavailable.
+  const searchHint = filtering && canCollapse && !onOpen ? 'Clear search to collapse' : undefined
   async function create(invoker: HTMLButtonElement): Promise<void> {
     setBusy(true)
     try { await onCreate?.(invoker) } catch (error) { reportError(error) } finally { setBusy(false) }
@@ -44,10 +46,11 @@ export function SpaceSectionHeader({ label, count, countLabel, icon, expanded, f
     <button type="button" className={`space-section-label space-${slug}-row`}
       {...hint.props}
       aria-label={openLabel ?? (onOpen ? `${label} overview` : label)} aria-busy={opening || undefined} aria-current={selected ? 'page' : undefined}
-      aria-description={countLabel ?? undefined}
+      aria-expanded={canCollapse && !onOpen ? expanded : undefined} aria-disabled={searchHint ? true : undefined}
+      title={searchHint} aria-description={searchHint ? [shownCount, searchHint].filter(Boolean).join(' · ') : countLabel ?? undefined}
       data-space-nav={navigationId ?? `space:${slug}`} data-space-expanded={canCollapse && !filtering ? expanded : undefined}
       data-space-parent={parentNavigationId} data-space-icon-target={iconTargetKey}
-      disabled={opening || (!canCollapse && !onOpen)} onClick={onOpen ?? (() => { if (!filtering) onToggle() })}>
+      disabled={opening || (!canCollapse && !onOpen)} onClick={onOpen ?? (filtering ? undefined : onToggle)}>
       <strong>{label}</strong>{labelSuffix}{shownCount !== null ? <small>{shownCount}</small> : null}
     </button>
     {activity}
