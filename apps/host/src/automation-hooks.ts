@@ -75,14 +75,15 @@ export class AutomationHooks implements AutomationHookPort {
     return this.role.withHookRole(params.target, caller, mote => {
       if ('enabled' in params) {
         if (!this.context.exists) denied()
-        const { subscription } = this.context.get(params.subscriptionId)
-        const executable = !subscription.scope?.range && this.supported(subscription.source.adapterId)
-        if (params.enabled && params.rule && executable) {
-          const events = this.eventTypes?.(subscription.source.adapterId)
-          if (events ? !events.includes(params.rule.event) : params.rule.event === 'document') denied()
-        }
-        const result = this.context.hooks.set(params, mote, executable, !!caller.agent,subscription)
-        if (subscription.receiving && params.rule && params.enabled) this.runner?.wake()
+        const result = this.context.hooks.set(params, mote, ({ scope, source }) => {
+          if (scope?.range || !this.supported(source.adapterId)) return false
+          if (params.enabled && params.rule) {
+            const events = this.eventTypes?.(source.adapterId)
+            if (events ? !events.includes(params.rule.event) : params.rule.event === 'document') denied()
+          }
+          return true
+        }, !!caller.agent)
+        if (result.context?.receiving !== false && params.rule && params.enabled) this.runner?.wake()
         return this.describe(result) as AutomationHookResultMap[M]
       }
       const page = this.context.exists ? this.context.list(params.target, mote, params.after,params.subscriptionId,!!caller.agent) : { subscriptions: [], next: null }

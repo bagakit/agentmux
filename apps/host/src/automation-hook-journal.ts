@@ -1,11 +1,11 @@
 import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
 import { denied, type ContextPageRunner } from './context/store.js'
-import type { UserContextCaller } from '@agentmux/core'
+import { AgentMuxError, sameAutomationHookContext, type UserContextCaller } from '@agentmux/core'
 import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap,
-  ContextSignal, ContextSource, ContextSubscription } from '@agentmux/core'
+  ContextSignal, ContextSubscription } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey } from './mote-main-observation.js'
 import type { HookOccurrence } from './automation-hooks.js'
@@ -35,7 +35,7 @@ export class AutomationJournal {
   constructor(private readonly db: DatabaseSync,
     private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
     private readonly position: (target: MotePreferencesTarget, mote: string, id: string) =>
-      { source: ContextSource; reviewed: number; through: number },
+      { subscription: ContextSubscription; through: number },
     private readonly quotaAdmission?: ContextPageRunner) {
     // Existing journals can be read before the next rule change.
     if (this.installed()) db.exec(latestIndex)
@@ -110,14 +110,19 @@ export class AutomationJournal {
     this.rules?.revoke(subscriptionId)
   }
 
-  set(params: AutomationHookParamsMap['automation.hook'], mote: string, executable=false, agent=false, subscription?:ContextSubscription) {
+  set(params: AutomationHookParamsMap['automation.hook'], mote: string,
+    canExecute: (subscription: ContextSubscription) => boolean, agent=false) {
     const { target,subscriptionId,enabled } = params
     return this.transaction(db => {
-      const { source, through } = this.position(target, mote, subscriptionId)
-      if (agent && subscription?.receiving === false) denied()
+      const { subscription, through } = this.position(target, mote, subscriptionId)
+      if (agent && (!subscription.receiving || params.expectedContext)) denied()
+      const context = agent ? undefined : this.limits(subscription)
+      if (params.expectedContext && !sameAutomationHookContext(params.expectedContext, context))
+        throw new AgentMuxError('Review the subscription. Its receiving or access settings changed.', 'INVALID_CONTROL_REQUEST')
+      const executable = canExecute(subscription)
       if (params.rule || params.delegated !== undefined) {
         db.exec(schema + (this.installed() ? '' : subscriptionWindow + ';') + ruleSchema)
-        this.rules!.configure(params,executable,agent,subscription?.receiving !== false)
+        this.rules!.configure(params,executable,agent,subscription.receiving)
       }
       if (!params.rule && params.delegated === undefined) {
         if (enabled) {
@@ -126,7 +131,7 @@ export class AutomationJournal {
         } else if (this.installed()) db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId)
       }
       const recording = this.installed() && !!db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?').get(subscriptionId)
-      return { subscriptionId, source, enabled: recording, ...(!agent && subscription && {context:this.limits(subscription)}),
+      return { subscriptionId, source: subscription.source, enabled: recording, ...(context && {context}),
         ...this.rules?.describe(subscriptionId,executable) ?? (executable ? {executable,delegated:false,rules:[]} : {}) }
     })
   }
@@ -138,8 +143,8 @@ export class AutomationJournal {
       if (gate && (!gate.receiving || gate.revision !== deliveryRevision)) return
       const hook = db.prepare('SELECT through FROM context_hooks WHERE subscription=?').get(subscriptionId)
       if (!hook) return
-      const { through, reviewed } = this.position(target, mote, subscriptionId)
-      if (through <= reviewed || through <= Number(hook.through)) return
+      const { through, subscription } = this.position(target, mote, subscriptionId)
+      if (through <= subscription.reviewed || through <= Number(hook.through)) return
       const inserted = db.prepare(`INSERT INTO context_ready(scope,at,subscription,schedule,submission,through)
         VALUES (?,?,?,?,?,?) ON CONFLICT(subscription,schedule,submission) DO NOTHING`)
         .run(scopeKey(target, mote), Date.now(), subscriptionId, tick.scheduleId, tick.submissionId, through)

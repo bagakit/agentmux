@@ -352,7 +352,7 @@ export class ContextStore {
     const { table,condition,args } = visibility(subscription.scope)
     const row = this.db.prepare(`SELECT seq AS last FROM ${table} WHERE source=?${condition} ORDER BY seq DESC LIMIT 1`)
       .get(sourceKey(subscription.source),...args)
-    return { source: subscription.source, reviewed: subscription.reviewed, through: Number(row?.last ?? 0) }
+    return { subscription, through: Number(row?.last ?? 0) }
   }
   list(target: MotePreferencesTarget, mote: string, after = '', exact?: string, receivingOnly = false) {
     // A paused grant can still have pending data through another consumer of the same source.

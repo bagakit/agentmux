@@ -25,9 +25,10 @@ export type AutomationHookExecution = {
 }
 /** The original enabled flag controls only calendar recording. Executions require explicit rules. */
 type Home = { target: MotePreferencesTarget }
+type HookContext = { receiving: boolean; read: 'full' | 'summary' | 'metadata'; retention: 'full' | 'metadata'; archive: boolean }
 export type AutomationHook = {
   /** The local user's current limits on future arrivals. Saved rules alone do not start delivery. */
-  context?: { receiving: boolean; read: 'full' | 'summary' | 'metadata'; retention: 'full' | 'metadata'; archive: boolean }
+  context?: HookContext
   subscriptionId: string; source: ContextSource; enabled: boolean
   /** If omitted, this source uses the standard chat events. */
   eventTypes?: AutomationHookEvent[]
@@ -43,7 +44,11 @@ export type AutomationHookParamsMap = {
   'automation.hits': HitAddress & { after?:number; limit?:number }
   'automation.hit': HitAddress & { sequence:number; before?:number; after?:number }
   'automation.hooks': Home & { after?: string; subscriptionId?: string }
-  'automation.hook': Home & { subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean; delegatedObservation?: DelegatedHookObservation }
+  'automation.hook': Home & {
+    subscriptionId: string; enabled: boolean; rule?: AutomationHookRule; delegated?: boolean; delegatedObservation?: DelegatedHookObservation
+    /** A local user can require a new live rule to match the reviewed subscription limits at commit. */
+    expectedContext?: HookContext
+  }
   'automation.history': Home & { from: number; to: number; bucketStarts?: number[]; before?: number; limit?: number; subscriptionId?: string }
 }
 export type AutomationHookResultMap = {
@@ -81,7 +86,7 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
     'automation.hits':['target','receiptId','after','limit'],
     'automation.hit':['target','receiptId','sequence','before','after'],
     'automation.hooks': ['target', 'after', 'subscriptionId'],
-    'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated', 'delegatedObservation'],
+    'automation.hook': ['target', 'subscriptionId', 'enabled', 'rule', 'delegated', 'delegatedObservation', 'expectedContext'],
     'automation.history': ['target', 'from', 'to', 'bucketStarts', 'before', 'limit', 'subscriptionId']
   }
   if (!isAutomationHookMethod(method)) invalid(request)
@@ -101,6 +106,11 @@ export function parseAutomationHookParams<M extends AutomationHookMethod>(method
     checkDelegation(p, request)
     if (typeof p.enabled !== 'boolean' || 'delegated' in p && 'rule' in p) invalid(request)
     if ('rule' in p) checkRule(p.rule, request)
+    if ('expectedContext' in p) {
+      const expected = checkContext(p.expectedContext, request)
+      if (!p.enabled || (p.rule as AutomationHookRule | undefined)?.revision !== 0 ||
+          !expected.receiving || expected.archive) invalid(request)
+    }
   } else if (method === 'automation.hooks') {
     if ('subscriptionId' in p) {
       if ('after' in p) invalid(request)
@@ -149,14 +159,22 @@ function checkRule(value: unknown, code: typeof request | typeof response) {
   return item.event
 }
 
+function checkContext(value: unknown, code: typeof request | typeof response): HookContext {
+  const view = rpcRecord(value, ['receiving','read','retention','archive'], code)
+  if (typeof view.receiving !== 'boolean' || typeof view.archive !== 'boolean' ||
+      !['metadata','summary','full'].includes(id(view.read, code)) ||
+      view.retention !== 'full' && view.retention !== 'metadata') invalid(code)
+  return view as HookContext
+}
+
+export function sameAutomationHookContext(expected: HookContext, current: HookContext | undefined) {
+  return current?.receiving === expected.receiving && current.read === expected.read &&
+    current.retention === expected.retention && current.archive === expected.archive
+}
+
 function hook(value: unknown): AutomationHook {
   const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','delegatedObservation','executable','eventTypes','rules','context'], response)
-  if ('context' in item) {
-    const view = rpcRecord(item.context, ['receiving','read','retention','archive'], response)
-    if (typeof view.receiving !== 'boolean' || typeof view.archive !== 'boolean' ||
-      !['metadata','summary','full'].includes(id(view.read)) ||
-      view.retention !== 'full' && view.retention !== 'metadata') invalid(response)
-  }
+  if ('context' in item) checkContext(item.context, response)
   checkDelegation(item, response)
   if (typeof item.enabled !== 'boolean' ||
       ('executable' in item && typeof item.executable !== 'boolean')) invalid(response)
@@ -269,6 +287,7 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
     return history(value, input) as AutomationHookResultMap[M]
   if (method === 'automation.hook' && 'enabled' in input) {
     const result = hook(value)
+    if (input.expectedContext && !sameAutomationHookContext(input.expectedContext, result.context)) invalid(response)
     if (result.subscriptionId !== input.subscriptionId || input.delegated !== undefined &&
         (!!result.delegated !== input.delegated || result.delegatedObservation !== input.delegatedObservation)) invalid(response)
     if (input.rule) {
