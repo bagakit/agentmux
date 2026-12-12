@@ -442,6 +442,35 @@ it('recovers one submitted group hook across Settings Host restarts and cancels 
   } finally { await desktop.dispose() }
 }, 60000)
 
+it('round trips only private source setup through the original settings document without any Host calls', async () => {
+  const desktop = await owningBridge()
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+  try {
+    const route = vi.spyOn(desktop.runtime, 'callOriginalCore')
+    const { api } = await import('../src/renderer/src/lib/api')
+    const record = { revision: 'original', draft: { selected: [], adding: {
+      adapterId: 'slack', accountId: 'TTEST:UTEST', fromFile: true, manual: 'CDRAFT',
+      chats: [{ channelId: 'CNEAR', name: 'Design' }], policy: { continuous: true, enabled: true, retention: 'metadata' as const }
+    } } }
+    const { sender } = desktop
+    for (const name of ['ui:readSourceSetupDraft', 'ui:writeSourceSetupDraft']) {
+      expect(() => bridge.handlers.get(name)!({ sender, senderFrame: {} }, null, record)).toThrow('Untrusted application')
+    }
+    expect(await api.ui.readSourceSetupDraft()).toBeNull()
+    expect(await api.ui.writeSourceSetupDraft(null, record)).toBe('original')
+    expect(await api.ui.readSourceSetupDraft()).toEqual(record)
+    await expect(api.ui.writeSourceSetupDraft(null, null)).rejects.toThrow('changed')
+    for (const extra of [{ token: 'private' }, { verified: true }, { request: 'grant' }]) {
+      const next = { revision: 'new', draft: { ...record.draft, adding: { ...record.draft.adding, ...extra } } }
+      await expect(api.ui.writeSourceSetupDraft('original', next)).rejects.toThrow('could not be verified')
+    }
+    expect(await desktop.workbenchUserState.readSourceSetupDraft()).toEqual(record)
+    expect(await api.ui.writeSourceSetupDraft('original', null)).toBeNull()
+    expect(await api.ui.readSourceSetupDraft()).toBeNull()
+    expect(route).not.toHaveBeenCalled()
+  } finally { await desktop.dispose() }
+}, 30_000)
+
 it('rejects foreign frames, extra credentials and non-settings methods before routing to the original Host', async () => {
   const desktop = await owningBridge()
   try {

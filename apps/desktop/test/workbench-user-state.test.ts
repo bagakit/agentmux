@@ -11,6 +11,7 @@ import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
 import { terminalRegionReadingRecord, type WorkbenchInputQueueChange } from '../src/shared/workbench-user-state'
 import { knowledgeDraftKey, type SavedKnowledgeDraft } from '../src/shared/topic-knowledge-draft'
+import type { SavedSourceSetupDraft } from '../src/shared/source-setup-draft'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../src/shared/side-question-draft'
 import { attentionQuestionDraftAddress, type AttentionQuestionDraftOwner } from '../src/shared/attention-question-draft'
 import { createHash } from 'node:crypto'
@@ -240,6 +241,13 @@ const sideRecord: SavedSideQuestionDraft = { revision: 'draft-first', draft: { o
   expectedNativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'native-session', transcriptPath: join(tmpdir(), 'amux-private-side.jsonl') }
 }, messageId: 'original-message', quote: 'Original quotation\nSecond line', question: '  Keep my actual question.  ', started: false } }
 
+const setupRecord: SavedSourceSetupDraft = { revision: 'first', draft: {
+  adding: { adapterId: 'slack', accountId: 'TTEST:UTEST', fromFile: true,
+    chats: [{ channelId: 'C1', name: 'One' }, { channelId: 'C2', name: 'One' }], manual: ' D3 ',
+    policy: { enabled: true, continuous: true, retention: 'metadata' } },
+  selected: [{ source: { adapterId: 'feishu', accountId: 'ou_one', channelId: 'oc_four' }, retention: 'full' }]
+} }
+
 function draftProcess(path: string, input: unknown, record: unknown) {
   const source = pathToFileURL(resolve('apps/desktop/src/main/workbench-user-state.ts')).href
   const loader = resolve('packages/core/scripts/helpers/core-source-loader.mjs')
@@ -275,6 +283,36 @@ function knowledgeRecord(root: string): SavedKnowledgeDraft {
     topicId: target.topicId, expectedResource: target.expectedResource, entryId: 'draft-id', ...fields,
     content: 'Frozen submission', sources: [], expectedRevision: null } } }
 }
+
+it('reopens the latest source setup in a second process, protects its revision and never resurrects a cancelled draft', async () => {
+  const { path } = await fixture()
+  const run = draftProcess(path, null, setupRecord)
+  const open = `const { sourceSetupDraftSession, checkpointSourceSetupDrafts } = await import(${JSON.stringify(
+    pathToFileURL(resolve('apps/desktop/src/renderer/src/lib/source-setup-draft.ts')).href)})
+    const session = sourceSetupDraftSession(store)
+    await session.load()`
+  await run(`await store.write(parent)
+    ${open}
+    session.edit({ ...draft.draft, selected: [] })
+    session.edit(draft.draft)
+    await checkpointSourceSetupDrafts()
+    process.stdout.write('committed', () => process.kill(process.pid, 'SIGKILL'))`, true)
+  const restored = JSON.parse(await run(`${open}
+    process.stdout.write(JSON.stringify({ content: session.get().draft, record: await store.readSourceSetupDraft(), parent: await store.read() }))`))
+  expect(restored.content).toEqual(setupRecord.draft)
+  expect(restored.record.draft).toEqual(setupRecord.draft)
+  expect(JSON.parse(restored.parent).state.agentComposerDrafts).toEqual({ 'original-region': 'Original parent reply draft' })
+  expect(restored.parent).not.toContain('ou_one')
+  const store = new WorkbenchUserStateStore(path)
+  await expect(store.writeSourceSetupDraft('stale', null)).rejects.toMatchObject({ code: 'SOURCE_SETUP_DRAFT_CONFLICT' })
+  expect(await store.readSourceSetupDraft()).toEqual(restored.record)
+  await run(`${open}
+    session.edit(null)
+    await session.checkpoint()
+    process.stdout.write('committed', () => process.kill(process.pid, 'SIGKILL'))`, true)
+  expect(await run(`${open}
+    process.stdout.write(JSON.stringify(session.get().draft))`)).toBe('null')
+}, 30_000)
 
 it('recovers a knowledge draft and its distinct frozen submission in another process after abrupt writer exit', async () => {
   const { path, root } = await fixture(), record = knowledgeRecord(root)
@@ -330,34 +368,53 @@ it('uses the exact original side-question Host, Session and occurrence and rejec
   expect((await readDocument(first)).state.agentComposerDrafts).toEqual({ 'original-region': 'Untouched parent' })
 })
 
-it.each(['side-question', 'knowledge'])('reads and writes a single %s row at either history size', async kind => {
+function observeDraftRows() {
+  const cost = { reads: 0, bytesRead: 0, writes: 0, bytesWritten: 0 }
+  const prepare = DatabaseSync.prototype.prepare
+  const observer = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
+    const statement = prepare.call(this, sql)
+    if (!sql.includes('document_rows')) return statement
+    function count(row: unknown) {
+      cost.reads++
+      cost.bytesRead += Buffer.byteLength(JSON.stringify(row))
+    }
+    // Preserve both SQLite signatures, including direct positional parameters.
+    statement.get = new Proxy(statement.get, { apply(target, self, args) {
+      const row = Reflect.apply(target, self, args)
+      if (row) count(row)
+      return row
+    } })
+    statement.all = new Proxy(statement.all, { apply(target, self, args) {
+      const rows = Reflect.apply(target, self, args)
+      rows.forEach(count)
+      return rows
+    } })
+    statement.run = new Proxy(statement.run, { apply(target, self, args) {
+      const result = Reflect.apply(target, self, args)
+      cost.writes += Number(result.changes)
+      if (result.changes) cost.bytesWritten += Buffer.byteLength(JSON.stringify(args))
+      return result
+    } })
+    return statement
+  })
+  return { cost, observer }
+}
+
+it.each(['side-question', 'knowledge', 'source setup'])('reads and writes a single %s row at either history size', async kind => {
   const { path } = await fixture(), owner = new WorkbenchUserStateStore(path)
   await owner.write(value('Original parent reply draft'))
   const record = knowledgeRecord(path), address = knowledgeDraftKey(record.draft.target)
-  const scope = kind === 'knowledge' ? 'topicKnowledgeDraft' : 'sideQuestionDraft'
-  const key = kind === 'knowledge' ? createHash('sha256').update(address).digest('hex') : sideQuestionDraftKey(sideOwner)
+  const scope = kind === 'source setup' ? 'sourceSetupDraft' : kind === 'knowledge' ? 'topicKnowledgeDraft' : 'sideQuestionDraft'
+  const initial = kind === 'source setup' ? setupRecord : kind === 'knowledge' ? record : sideRecord
+  const key = kind === 'source setup' ? 'local-main' : kind === 'knowledge' ? createHash('sha256').update(address).digest('hex') : sideQuestionDraftKey(sideOwner)
   const sample = async () => {
-    const receipt = { reads: 0, bytesRead: 0, writes: 0, bytesWritten: 0 }
-    const prepare = DatabaseSync.prototype.prepare
-    const measure = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
-      const statement = prepare.call(this, sql)
-      if (!sql.includes('document_rows')) return statement
-      const { get, all, run } = statement
-      const read = (rows: NonNullable<ReturnType<typeof get>>[]) => {
-        receipt.reads += rows.length
-        for (const row of rows) receipt.bytesRead += Buffer.byteLength(JSON.stringify(row))
-      }
-      statement.get = (...params: Parameters<typeof get>) => { const row = get.call(statement, ...params); if (row) read([row]); return row }
-      statement.all = (...params: Parameters<typeof all>) => { const rows = all.call(statement, ...params); read(rows); return rows }
-      statement.run = (...params: Parameters<typeof run>) => {
-        const result = run.call(statement, ...params); receipt.writes += Number(result.changes)
-        if (result.changes) receipt.bytesWritten += Buffer.byteLength(JSON.stringify(params))
-        return result
-      }
-      return statement
-    })
+    const { cost, observer } = observeDraftRows()
     try {
-      if (kind === 'knowledge') {
+      if (kind === 'source setup') {
+        expect(await owner.readSourceSetupDraft()).toEqual(setupRecord)
+        await owner.writeSourceSetupDraft(setupRecord.revision, { ...setupRecord, revision: 'changed',
+          draft: { ...setupRecord.draft, selected: [] } })
+      } else if (kind === 'knowledge') {
         expect(await owner.readKnowledgeDraft(address)).toEqual(record)
         await owner.writeKnowledgeDraft(address, record.revision, { ...record, revision: 'changed',
           draft: { ...record.draft, fields: { ...record.draft.fields, content: 'Updated' } } })
@@ -365,17 +422,17 @@ it.each(['side-question', 'knowledge'])('reads and writes a single %s row at eit
         expect(await owner.readSideQuestionDraft(sideOwner)).toEqual(sideRecord)
         await owner.writeSideQuestionDraft(sideOwner, sideRecord.revision, { ...sideRecord, revision: 'changed', draft: { ...sideRecord.draft, question: 'Updated' } })
       }
-      return receipt
-    } finally { measure.mockRestore() }
+      return cost
+    } finally { observer.mockRestore() }
   }
   const database = new DatabaseSync(owner.databasePath)
   try {
     const put = database.prepare("INSERT OR REPLACE INTO document_rows VALUES (?, ?, ?)")
-    put.run(scope, key, JSON.stringify(kind === 'knowledge' ? record : sideRecord))
+    put.run(scope, key, JSON.stringify(initial))
     const baseline = await sample()
     database.exec('BEGIN')
     for (let index = 0; index < 1_000; index++) put.run(scope, `unrelated-${index}`, 'x'.repeat(1024))
-    put.run(scope, key, JSON.stringify(kind === 'knowledge' ? record : sideRecord))
+    put.run(scope, key, JSON.stringify(initial))
     database.exec('COMMIT')
     expect(await sample()).toEqual(baseline)
     expect(baseline).toMatchObject({ reads: 2, writes: 2 })
@@ -384,7 +441,7 @@ it.each(['side-question', 'knowledge'])('reads and writes a single %s row at eit
   } finally { database.close() }
 })
 
-it('changes the SQLite backup member revision only when its side-question data changes', async () => {
+it.each(['side-question', 'source setup'])('changes the SQLite backup member revision only when its %s data changes', async kind => {
   const { root, path } = await fixture(), store = new WorkbenchUserStateStore(path)
   await store.write(value('Original parent reply draft'))
   const capture = async (name: string) => {
@@ -396,14 +453,16 @@ it('changes the SQLite backup member revision only when its side-question data c
     return result.members[0]!
   }
   const before = await capture('before')
-  await store.writeSideQuestionDraft(sideOwner, null, sideRecord)
+  if (kind === 'side-question') await store.writeSideQuestionDraft(sideOwner, null, sideRecord)
+  else await store.writeSourceSetupDraft(null, setupRecord)
   const after = await capture('after')
   expect(after.revision).not.toBe(before.revision)
   expect((await capture('unchanged')).revision).toBe(after.revision)
   const snapshot = new DatabaseSync(after.file, { readOnly: true })
   try {
-    const row = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").get(sideQuestionDraftKey(sideOwner))
-    expect(JSON.parse(String(row?.body))).toEqual(sideRecord)
+    const row = snapshot.prepare("SELECT body FROM document_rows WHERE scope = ? AND name = ?")
+      .get(...(kind === 'side-question' ? ['sideQuestionDraft', sideQuestionDraftKey(sideOwner)] : ['sourceSetupDraft', 'local-main']))
+    expect(JSON.parse(String(row?.body))).toEqual(kind === 'side-question' ? sideRecord : setupRecord)
   } finally { snapshot.close() }
 })
 
@@ -437,26 +496,7 @@ it('keeps exact native answer versions and bounds database work when unrelated d
   expect(await store.readAttentionQuestionDraft({ ...target, request: { ...target.request, nativeToolCallId: 'another-call' } })).toEqual(foreign)
 
   const sample = async () => {
-    const cost = { readRows: 0, returnedBytes: 0, wroteRows: 0, writtenBytes: 0 }
-    const prepare = DatabaseSync.prototype.prepare
-    const observer = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
-      const statement = prepare.call(this, sql)
-      if (!sql.includes('document_rows')) return statement
-      const { get, all, run } = statement
-      const read = (rows: NonNullable<ReturnType<typeof get>>[]) => {
-        cost.readRows += rows.length
-        for (const row of rows) cost.returnedBytes += Buffer.byteLength(JSON.stringify(row))
-      }
-      statement.get = (...args: Parameters<typeof get>) => { const row = get.call(statement, ...args); if (row) read([row]); return row }
-      statement.all = (...args: Parameters<typeof all>) => { const rows = all.call(statement, ...args); read(rows); return rows }
-      statement.run = (...args: Parameters<typeof run>) => {
-        const result = run.call(statement, ...args)
-        cost.wroteRows += Number(result.changes)
-        if (result.changes) cost.writtenBytes += Buffer.byteLength(JSON.stringify(args))
-        return result
-      }
-      return statement
-    })
+    const { cost, observer } = observeDraftRows()
     try {
       expect(await store.readAttentionQuestionDraft(target)).toEqual(original)
       expect(await store.readAttentionQuestionDraft(changed)).toEqual({ answers: [], changedVersion: true })
@@ -465,7 +505,7 @@ it('keeps exact native answer versions and bounds database work when unrelated d
     } finally { observer.mockRestore() }
   }
   const baseline = await sample()
-  expect(baseline).toMatchObject({ readRows: 3, wroteRows: 2 })
+  expect(baseline).toMatchObject({ reads: 3, writes: 2 })
   await store.editAttentionQuestionDraft(target, [notes])
   const db = new DatabaseSync(store.databasePath)
   try {
