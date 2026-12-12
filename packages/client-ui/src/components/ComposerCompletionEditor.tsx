@@ -50,7 +50,10 @@ export function ComposerCompletionEditor({ completionFooter, completionConfig, c
   const platform = useClientUiPlatform()
   const overlayContainer = useModalOverlayContainer(platform.overlayContainer())
   const config = resolveComposerInputConfig(completionConfig)
-  const [caret, setCaret] = useState<ComposerCaret | null>(null)
+  const browsing = editorProps.historyNavigation === 'browsing'
+  const [selection, setSelection] = useState<(ComposerCaret & { preview: boolean }) | null>(null)
+  // The host leaves history before the editor restores its selection. Never query the outgoing preview.
+  const caret = browsing || selection?.preview ? null : selection
   const [dismissed, setDismissed] = useState<string | null>(null)
   const shell = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -69,7 +72,7 @@ export function ComposerCompletionEditor({ completionFooter, completionConfig, c
     [page?.items, source, kind, query])
   const choice = useComposerChoice({
     insertion, focusEditor, scope: completionScope, active: editorProps.active !== false && !editorProps.disabled,
-    value: editorProps.value, caret, suggestions, onSelectSuggestion, onSuggestionApplied, onChoiceBlockedChange
+    value: editorProps.value, caret: selection, suggestions, onSelectSuggestion, onSuggestionApplied, onChoiceBlockedChange
   })
   const pick = useRef(choice.choose)
   useLayoutEffect(() => { pick.current = choice.choose })
@@ -79,7 +82,7 @@ export function ComposerCompletionEditor({ completionFooter, completionConfig, c
     if (typeof insertionRef === 'function') insertionRef(exposed)
     else if (insertionRef) insertionRef.current = exposed
   }, [insertionRef])
-  const keywordNames = useMemo(() => config.keywords ? promptKeywords.map(item => item.text) : [], [config.keywords, promptKeywords])
+  const keywordNames = useMemo(() => config.keywords && !browsing ? promptKeywords.map(item => item.text) : [], [config.keywords, browsing, promptKeywords])
   const queryKind = kind && (kind !== 'keyword' || suggestions.length) ? kind : null
   const queryText = queryKind ? query : ''
   const open = Boolean(choice.feedback || queryKind && (page || suggestions.length || completionFeedback))
@@ -109,7 +112,9 @@ export function ComposerCompletionEditor({ completionFooter, completionConfig, c
   }, [page?.listKey, query])
   useEffect(() => { onCompletionQuery?.(queryKind ? { kind: queryKind, query: queryText } : null) }, [onCompletionQuery, queryKind, queryText])
   function selectionChanged(next: ComposerCaret): void {
-    setCaret(previous => previous && previous.from === next.from && previous.to === next.to && previous.before === next.before && previous.after === next.after && previous.composing === next.composing ? previous : next)
+    setSelection(previous => previous && previous.preview === browsing &&
+      previous.from === next.from && previous.to === next.to && previous.before === next.before &&
+      previous.after === next.after && previous.composing === next.composing ? previous : { ...next, preview: browsing })
     onSelectionChange?.(next)
   }
   function focusEditor(): void { shell.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus() }
@@ -178,7 +183,7 @@ export function ComposerCompletionEditor({ completionFooter, completionConfig, c
           const keywordRange = keyword ? { kind: 'keyword' as const, query: keyword, expected: keyword, from: caret.from - keyword.length, to: caret.to } : null
           if (original && choose(original, keywordRange)) { event.preventDefault(); return }
         }
-        onKeyDown(event, position, empty, !!page || suggestions.length > 0)
+        onKeyDown(event, position, empty, open)
       }} />
     {open && overlayContainer ? createPortal(<DismissableLayer asChild
       onFocusOutside={event => event.preventDefault()}

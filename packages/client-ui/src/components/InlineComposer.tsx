@@ -428,6 +428,9 @@ function PresentedInlineComposer(props: InlineComposerProps) {
           if (editor.view.hasFocus()) tr.scrollIntoView()
           return true
         }).run()
+    } else if (origin) {
+      // The first edit already changed the document while the host was still browsing.
+      reportSelection(editor)
     }
   }
   useEffect(() => {
