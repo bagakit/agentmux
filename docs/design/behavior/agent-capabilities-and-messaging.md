@@ -693,7 +693,7 @@ Focus 与 Space、Goals 位于同一组全局工作面。Focus 打开时 Project
 停止等待不打断、停止或恢复 Agent，保留健康终端。新等待重验原作者与目标。重启不从旧信封、标签或新 Run capability 恢复旧自动授权。
 
 - **确保接收。** 先查同 operation 的持久意图。当前授权观察失败或 Run 变化不能抹掉合法可读的旧结果。SDK `submitAgentMessage` 的 `scope: ensure-custody` 仅涉及首次等待代次，普通明确重新提交可请求唤醒当前已启用代次。该范围随原动作续做，不是正文或新的持久授权。
-- **仅唤醒。** 可继续同一已获资格 gate 的首次效果。不能重新启用 stopped、给后来未应用的操作建后继或跟随新代次执行控制。该限制贯穿授权、接收方恢复和原等待写入。停止先胜时后台仅能核对原结果。
+- **仅唤醒。** SDK、JSON-RPC 和 CLI 的 `agent.input.rejoin` 可传 `scope: "wake-only"`，配合原 `ref` 接回仍启用的等待或继续同一已获资格 gate 的首次效果。不能重新启用 stopped、给后来未应用的操作建后继或跟随新代次执行控制。该限制贯穿授权、接收方恢复和原等待写入。停止先胜时后台仅能核对原结果。
 - **明确 retry 或重新启用。** 原输入 owner 按准确 ref 和原 CAS 接受。调用方不能重读最新 ref 把一次丢回执动作变成另一动作。
 - **原输入恢复按准确对象查证。** 原 owner、输入 key/ref 与权限能够精确核实时，inspect、停止等待及持久 Inbox 消费不以无关 Session 全目录投影、活跃展示或 Native 输送连接正常为前提。真实缺记录、未知 owner、错误作者与过期代次仍拒绝；停止旧等待不发送、不重建 Session。持久 Inbox 继续由原 journal 在短事务中核对当前作者、readerRun、generation 与消费游标。
 
