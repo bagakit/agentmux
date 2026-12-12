@@ -62,7 +62,7 @@ export async function automationMainFixture() {
   const moteDialogue = createHostMoteDialogue({main,spatial,store:new MoteDialogueStore(join(f.root,'main.sqlite')),
     clientForHost:host=>host==='local' ? f.client : unexpected()})
   const server = new AgentMuxControlServer({socketPath:join(f.root,'work.sock'),coreClients:f.coreClients,
-    files:content.files!,spatialState:spatial,moteDialogue,
+    files:content.files!,spatialState:f.spatial,moteDialogue,
     userContext:context.owner,automationHooks:context.automationHooks})
   await server.start()
   onTestFinished(()=>server.stop())
