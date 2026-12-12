@@ -49,7 +49,7 @@ const outputs = {
   'context.source': status,
   'context.background-source': { ...status, source: backgroundSource, continuous: true },
   'context.sources': { sources: [status], next: source },
-  'context.collect': { ...status, range, more: true, coverage: 'partial' },
+  'context.collect': { ...status, range, more: true, coverage: 'partial', collectedAt: 3000, page: { received: 2, written: 1 } },
   'context.history': history,
   'context.item': { source, sequence: 3, event }
 } satisfies HumanSourceResultMap
@@ -100,6 +100,10 @@ it('discovers each local-only source method in the group, offline help and modul
   expect(agentMuxCommandHelp('context.subscribe', 'full')).toContain('expectedRetention')
   expect(guide).toContain('expectedRetention')
   expect(guide).toContain('expectedPolicy')
+  for (const field of ['page.received', 'page.written']) {
+    expect(guide).toContain(field)
+    expect(agentMuxCommandHelp('context.collect', 'full')).toContain(field)
+  }
   for (const method of methods) {
     const command = method.replace('.', ' ')
     expect(group).toContain(command)
@@ -254,6 +258,21 @@ it('matches conversation terms across names and IDs with one shared local rule',
   expect(humanConversationMatcher('design missing')(item)).toBeUndefined()
   expect(humanConversationMatcher('room')({ channelId: 'oc_room123' })).toBe('contains')
   expect([item].filter(humanConversationMatcher('   '))).toEqual([item])
+})
+
+it('binds bounded page counts to the committed personal collect response only', () => {
+  const response = outputs['context.collect']
+  const parse = (value: unknown) => result('context.collect', value, inputs['context.collect'])
+  for (const page of [{received:0,written:0}, {received:50,written:0}, {received:50,written:50}])
+    expect(parse({ ...response, page }).page).toEqual(page)
+  expect(parse({ ...status, range })).not.toHaveProperty('page')
+  for (const page of [null, undefined, {}, {received:1}, {received:0,written:1}, {received:51,written:1},
+    {received:1.5,written:0}, {received:1,written:-1}, {received:1,written:0,cursor:'private'}])
+    expect(() => parse({ ...response, page })).toThrow()
+  for (const changed of [{ enabled:false }, { collectedAt:null }, { issue:'retry' }, {source:other}])
+    expect(() => parse({ ...response, ...changed })).toThrow()
+  expect(() => result('context.source', response, policy)).toThrow()
+  expect(() => result('context.sources', { sources:[response],next:null }, {})).toThrow()
 })
 
 it('keeps both connector identities distinct and verifies source, policy and paging receipts', () => {
