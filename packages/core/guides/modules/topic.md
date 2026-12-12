@@ -22,6 +22,21 @@ returned original identity and follow `amux --help --full agent open` for Promot
 A Mote display location is not its knowledge directory. Missing/unavailable sources stay
 explicit; do not replace a user's SOUL/Wiki or invent a parallel registry.
 
+## Existing Topic storage
+
+The local Host saves an unambiguous original Home owner on startup, after
+checking the original content and project. It leaves standalone Space conversion
+to explicit approval. Use `topic migrate preview` to inspect outstanding spatial
+changes, including legacy ownership. Apply only the reviewed revision with
+`topic migrate apply --revision N`. Preserve the returned backup and re-read
+the original objects if the outcome is unconfirmed.
+
+A managed project's `.amux/topics/README.md` links to original Topic files.
+The Host rebuilds its own unchanged index on maintenance and updates affected
+projects after Topic mutations. Keep a manually edited index intact. The index
+does not grant access or determine membership. Use `project ls` and `topic inspect`
+to check the current original owner.
+
 ## Project topics and existing Markdown
 
 Use `project ls --space SPACE` to distinguish managed and directory Topics.
