@@ -256,7 +256,7 @@ api.connections.call = (async (method: string, input: any, owner?: ConnectionHos
     composerReads.push({ kind: 'metadata', scenario: composerScenario, connectionId: sourceConnection.config.connectionId, state: composerScenario === 'unavailable' ? 'unavailable' : 'observed-stale' })
     if (composerScenario === 'unavailable') throw Error('Controlled original cached group name read unavailable')
   }
-  if (method === 'connection.metadata.get' || conversationSharing && method === 'connection.metadata.refresh') return input.subject.kind === 'actor' ? { connectionId: connection.config.connectionId, connectionRevision: 1, application: connection.config.application, entry: actorMetadata.find(entry => entry.subject.actor.userId === input.subject.actor.userId && entry.subject.actor.idType === input.subject.actor.idType)! } : meta
+  if (method === 'connection.metadata.get' || (conversationSharing || applicationAccess) && method === 'connection.metadata.refresh') return input.subject.kind === 'actor' ? { connectionId: connection.config.connectionId, connectionRevision: 1, application: connection.config.application, entry: actorMetadata.find(entry => entry.subject.actor.userId === input.subject.actor.userId && entry.subject.actor.idType === input.subject.actor.idType)! } : meta
   if (method === 'connection.metadata.ls') return { connectionId: connection.config.connectionId, connectionRevision: 1, application: connection.config.application, entries: applicationAccess && input.kind === 'actor' ? actorMetadata : [], next: null }
   if (method === 'connection.bind') {
     bindings = [{ ...input, revision: 1, state: 'active', application: connection.config.application, sourceCheckpoints: [], authorizedBy: { kind: 'user', id: 'preview-person' } }]

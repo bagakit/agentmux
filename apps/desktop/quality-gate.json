@@ -695,6 +695,7 @@
     "knowledge-draft-storage": "apps/desktop/test/workbench-user-state.test.ts",
     "launcher-render-scope": "apps/desktop/test/launcher-secondary-surfaces.test.tsx",
     "launcher-creation-target": "apps/desktop/test/launcher-mote-create.test.tsx",
+    "member-effective-access": "apps/desktop/test/application-member-access.test.tsx",
     "group-inheritance": "apps/desktop/test/application-member-access.test.tsx",
     "browser-task-handoff": "apps/desktop/test/browser-run-script-wiring.test.ts",
     "browser-control": "apps/desktop/test/browser-operation-surface.test.tsx",
@@ -1593,5 +1594,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "3aee036beca2830724cdf75a9a4d7acf72bd17fdc1b13c6bff53b8519021b6f8"
+  "revision": "b8469c7e60266dc39edd2621549d812e1f5b82e766003f54edc5f6f92acb11d8"
 }

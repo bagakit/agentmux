@@ -20,7 +20,7 @@ app.whenReady().then(async () => {
     const named = (label, selector = '.agent-connector-dialog button') => 'js:[...document.querySelectorAll(' + JSON.stringify(selector) + ')].find(node=>node.textContent.trim()===' + JSON.stringify(label) + ')'
     async function showMembers() {
       const panel = '[data-connection-panel="members"]'
-      if (!await read('document.querySelector(' + JSON.stringify(panel) + ')?.open')) await click(panel + ' > summary')
+      if (await read('document.querySelector(' + JSON.stringify(panel) + ')?.hidden')) await click('[role="tab"][aria-controls$="-members-panel"]')
       if (!await read(exists(groupRow + ' select'))) await click(groupRow + ' [data-member-edit]')
     }
     const choices = selector => read('[...document.querySelectorAll(' + JSON.stringify(selector + ' input[type="checkbox"]') + ')].map(input=>({label:input.getAttribute("aria-label"),checked:input.checked,disabled:input.matches(":disabled")}))')
@@ -32,6 +32,7 @@ app.whenReady().then(async () => {
     async function openGroup() {
       await click(entry); await until(exists('.connector-header-menu__item'))
       await click('js:[...document.querySelectorAll(".connector-header-menu__item")].find(node=>node.getAttribute("aria-label")?.includes("345678901234567890"))')
+      if (!await read(exists('[data-member-access]'))) await click('[data-connection-action="overview"]')
       await until(exists('[data-member-access]'))
     }
     async function capture(name, focus) {
@@ -44,19 +45,24 @@ app.whenReady().then(async () => {
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input","change"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     win.showInactive(); win.focus(); win.webContents.focus(); await until('document.hasFocus()')
     await openGroup()
-    await click(named('Connection details', '.agent-connector-dialog summary'))
+    await click('[role="tab"][aria-controls$="-diagnostics-panel"]')
+    await click(named('Connection identity and settings', '.agent-connector-dialog summary'))
     await click(named('Application settings')); await until(exists('[data-application-access-settings] > summary'))
     await click('[data-application-access-settings] > summary'); await until(exists(appRow + ' [data-application-member-save]'))
     assert.deepEqual((await choices(appRow)).map(item => item.checked), [true, true, true], 'The exact confirmed absent creator is a proposal, not a saved grant')
     assert.equal((await facts()).requests.filter(item => item.method === 'connection.application.access.configure').length, 0)
     await capture('application-member-wide-proposal', '[data-application-access-settings]')
     await click(appRow + ' [data-application-member-save]')
-    await until('document.querySelector(' + JSON.stringify(appRow) + ')?.textContent.includes("Saved · all groups")')
+    await until('document.querySelector(' + JSON.stringify(appRow) + ')?.dataset.memberState==="saved"')
+    assert.equal(await read(exists(appRow + ' [data-member-editor]')), false)
+    assert.ok(await read('document.querySelector(' + JSON.stringify(appRow + ' .connector-member-row__saved') + ').textContent.includes("Send requests · Answer questions · Permission decisions")'))
     assert.equal((await facts()).requests.filter(item => item.method === 'connection.application.access.configure').length, 1, 'Only the explicit all-groups Save dispatches')
+    await read('window.channelEntryProof.setTheme("light")')
     win.setContentSize(520, 980); await until('innerWidth===520&&innerHeight===980')
     await capture('application-member-narrow-saved', '[data-application-access-settings]')
     await click('[aria-label="Close settings"]'); await until('!' + exists('[aria-label="Close settings"]'))
     win.setContentSize(1380, 1100); await until('innerWidth===1380&&innerHeight===1100')
+    await read('window.channelEntryProof.setTheme("dark")')
     await openGroup(); await showMembers()
     await until(exists(groupRow + ' select'))
     if (await read('document.querySelector(' + JSON.stringify(groupRow + ' select') + ').value==="room"')) {
@@ -67,8 +73,13 @@ app.whenReady().then(async () => {
     }
     await until('document.querySelector(' + JSON.stringify(groupRow + ' select') + ')?.value==="application"')
     assert.deepEqual((await choices(groupRow)).map(item => item.checked), [true, true, true])
-    assert.ok((await choices(groupRow)).every(item => item.disabled), 'Inherited choices are observations, not an implicit group save')
+    assert.ok((await choices(groupRow)).every(item => !item.disabled), 'Inherited choices can be edited directly for this group')
     await capture('group-member-wide-inherited', '[data-member-access]')
+    await click(groupRow + ' input[aria-label="Allow permission decisions for Ava Chen"]')
+    await until(exists(groupRow + ' [data-member-save]'))
+    assert.deepEqual((await choices(groupRow)).map(item => item.checked), [true, true, false])
+    await click(named('Discard changes', groupRow + ' button'))
+    assert.deepEqual((await choices(groupRow)).map(item => item.checked), [true, true, true])
     const beforeSelection = await read('window.__connectionsTrustedEvents.length')
     // The original closed select supports native type-ahead; its system popup
     // is outside WebContents input. Reach it with Tab without opening that popup.
@@ -87,6 +98,7 @@ app.whenReady().then(async () => {
     await until(exists(groupRow + ' [data-member-save]'))
     const edited = await facts()
     assert.equal(edited.requests.filter(item => item.method === 'connection.grant' || item.method === 'connection.binding.member.inherit').length, 0, 'Selecting group-only access and editing remains an unsaved draft')
+    await read('window.channelEntryProof.setTheme("light")')
     win.setContentSize(520, 980); await until('innerWidth===520&&innerHeight===980'); await showMembers()
     await capture('group-member-narrow-local-draft', '[data-member-access]')
     await click('[aria-label="Close group setup"]'); await until('!' + exists('.agent-connector-dialog'))
@@ -95,9 +107,13 @@ app.whenReady().then(async () => {
     assert.deepEqual((await choices(groupRow)).map(item => item.checked), [true, true, false], 'The exact group draft survives reopening without changing the application rule')
     await click('[aria-label="Close group setup"]'); await until('!' + exists('.agent-connector-dialog'))
     await read('window.channelEntryProof.application.unavailable()')
-    win.setContentSize(1380, 1100); await until('innerWidth===1380&&innerHeight===1100'); await click(entry)
-    await until(exists('[data-problem-kind="access-unconfirmed"]'))
-    await capture('group-member-access-check-unavailable')
+    win.setContentSize(1380, 1100); await until('innerWidth===1380&&innerHeight===1100')
+    await openGroup()
+    await click('[role="tab"][aria-controls$="-diagnostics-panel"]')
+    await click('.connector-delivery-details__originals > summary')
+    const observation = '.connector-delivery-details__originals [aria-label="Connection observation"]'
+    await until('document.querySelector(' + JSON.stringify(observation) + ')?.textContent.includes("Member access check unavailable")')
+    await capture('group-member-access-check-unavailable', observation)
     const final = await facts(), writes = final.requests.filter(item => /configure$|\.grant$|\.inherit$|\.bind$|\.create$/.test(item.method))
     assert.equal(writes.length, 1); assert.equal(writes[0].method, 'connection.application.access.configure')
     assert.deepEqual(writes[0].owner, { hostId: 'preview-bot-host', runtimeId: 'preview-original-runtime' })
