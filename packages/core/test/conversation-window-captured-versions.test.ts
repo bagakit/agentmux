@@ -66,7 +66,8 @@ async function publicCapturedOpening() {
   const write = (id: string, at: number, content = id) => f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: ref.agentSessionId,
     item: { id, agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content, createdAt: at, updatedAt: at } })
   const inspect = (cursor?: string) => complete(value => settledConversationOpening(query => rpc.call('agent.conversation.inspect', query), value), { ...input, ...(cursor ? { cursor } : {}) })
-  const items = (snapshot: ConversationWindowSnapshot) => snapshot.units.flatMap(unit => unit.records.map(record => record.original.item))
+  const items = (snapshot: ConversationWindowSnapshot) => snapshot.units.flatMap(unit => unit.records.map(({ original }) =>
+    original.kind === 'deferred' ? original.item.item : original.item))
   return { ...f, rpc, ref, input, write, inspect, items }
 }
 
@@ -76,8 +77,10 @@ it('opens one captured SQLite snapshot whose originals precede a late append and
   const { stream } = await f.write('updated-later', 2, 'Original captured version')
   const opening = vi.spyOn(f.store, readCapturedHistoryOpening)
   const captured = vi.spyOn(f.store, 'readCapturedHistory')
-  const provider = f.client.providers.get('claude'), readNative = provider.readSessionHistoryPage!.bind(provider)
-  const native = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => {
+  const provider = f.client.providers.get('claude')
+  if (!provider.readSessionHistoryPage) throw Error('Expected native history')
+  const readNative = provider.readSessionHistoryPage.bind(provider)
+  const native = vi.spyOn(provider as Required<Pick<typeof provider, 'readSessionHistoryPage'>>, 'readSessionHistoryPage').mockImplementationOnce(async input => {
     await f.write('late-captured', 3)
     await f.write('updated-later', 4, 'Later captured version')
     return await readNative(input)
