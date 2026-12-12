@@ -101,7 +101,8 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
     <div className="topic-project-entry__content">
       {folder ? folder.render(
         <button type="button" className="project-topic-overview" data-project-entry-space={category.spaceId}
-          title={count === 0 ? `${category.title} overview` : overviewLabel} aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
+          data-empty={count === 0 || undefined} title={count === 0 ? `Open Topics and Knowledge in ${category.title}` : overviewLabel}
+          aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
           onClick={openOverview}>
           <ThemeObjectTopicIcon size={13} aria-hidden="true" />{visibleCount}
         </button>, category.categoryId === undefined ? undefined : target

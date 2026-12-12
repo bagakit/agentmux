@@ -7,6 +7,12 @@ button.project-topic-overview {
   padding-inline: var(--sp-1); border-radius: var(--radius-sm);
   color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums;
 }
+@media (hover: hover) and (pointer: fine) {
+  .project-rail-row-shell:not(:hover, :focus-within) > button.project-topic-overview[data-empty]:not([aria-current="page"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .project-topic-overview:focus:not(:focus-visible) { outline: none; }
 .project-topic-overview:is(:hover, :focus-visible, [aria-current="page"]) { color: var(--text); background: var(--surface-2); }
 .topic-project-entry__content .project-rail-row__identity > small.project-rail-row__path {
