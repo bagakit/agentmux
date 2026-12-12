@@ -33,7 +33,7 @@ const localHour = (month: number, day: number, hour: number) => {
 const draft = { from: localHour(1, 1, 10), to: localHour(1, 1, 11) }
 const range = { from: Date.parse(draft.from), to: Date.parse(draft.to) }
 const calls: [string, unknown][] = []
-let items: HumanSource[], next: HumanSource | undefined
+let items: HumanSource[], next: UserContextResultMap['context.collect'] | undefined
 const render = (active = true) => dom.render(<Pane config={moteConfig} active={active} onClose={() => {}} onNavigate={navigate} />)
 async function click(text: string) {
   const node = [...dom.container.querySelectorAll('button')].find(it => it.textContent === text)
@@ -106,7 +106,7 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(dom.container.querySelector('[data-settings-pane=context-sources]')).not.toBeNull()
   expect(calls).toEqual([['context.sources', {}]])
   await click('Add source')
-  expect(dom.container.textContent).not.toContain('Add a conversation from a personal account to get started.')
+  expect(dom.container.textContent).not.toContain('Add a source from a personal account to get started.')
   await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
   expect(calls.slice(-2)).toEqual([['context.account', { adapterId: 'slack' }], ['context.connectors', {}]])
@@ -120,7 +120,8 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(calls.filter(([name]) => name === 'context.source')).toEqual([['context.source', { source, createOnly: true, enabled: true, continuous: false, retention: 'metadata' }]])
   expect(calls.some(([name]) => ['context.collect', 'context.ls', 'context.subscribe'].includes(name))).toBe(false)
   expect(dom.container.textContent).toContain(source.channelId)
-  expect(dom.container.textContent).toContain('Coverage unconfirmed')
+  expect(dom.container.textContent).toContain('No successful check yet')
+  expect(dom.container.textContent).not.toContain('Coverage unconfirmed')
   expect(dom.container.querySelector('[data-just-saved]')?.textContent).toContain('Details only')
 })
 
@@ -238,11 +239,79 @@ it('opens Access & Permissions with the exact saved source from its row', async 
   })
 })
 
+it('distinguishes a confirmed page, repeats, an empty page, and an unavailable check without replaying counts', async () => {
+  await render()
+  const status = () => dom.container.querySelector('[data-collection-status]')?.textContent
+  const page = () => dom.container.querySelector('[data-collection-page]')?.textContent
+  next = { ...row({ revision: 'new', collectedAt: 900, more: true, coverage: 'partial' }), page: { received: 3, written: 1 } }
+  await click('Collect now')
+  expect(page()).toBe('3 received · 1 new or updated')
+  expect(status()).toContain('More available')
+  next = { ...row({ revision: 'repeat', collectedAt: 950 }), page: { received: 3, written: 0 } }
+  await click('Collect next page')
+  expect(page()).toBe('3 received · No changes')
+  expect(status()).not.toContain('More available')
+  next = { ...row({ revision: 'empty', collectedAt: 1000 }), page: { received: 0, written: 0 } }
+  await click('Collect now')
+  expect(page()).toBe('No records returned')
+  expect(status()).toContain('Last successful check')
+  expect(dom.container.textContent).not.toContain('Updated on this Host.')
+  next = row({ revision: 'retry', issue: 'Source unreachable', coverage: 'partial', collectedAt: 1000 })
+  await click('Collect now')
+  expect(page()).toBeUndefined()
+  expect(status()).toContain(new Date(1000).toLocaleString())
+  expect(dom.container.textContent).toContain('Source unreachable')
+  next = row({ revision: 'joined', collectedAt: 3020 })
+  await click('Retry page')
+  expect(page()).toBeUndefined()
+  expect(status()).toContain(new Date(3020).toLocaleString())
+  expect(dom.container.textContent).not.toContain('Updated on this Host.')
+  expect(calls.map(([method]) => method)).toEqual(['context.sources', ...Array(5).fill('context.collect')])
+})
+
+it('keeps source edits during Collect and uses the new confirmed revision when saving', async () => {
+  await render()
+  await click('Edit source')
+  await change(dom.container.querySelector('[data-personal-source] .context-detail input')!, 'My draft')
+  await dom.click('[data-option=full]')
+  next = { ...row({ revision: 'page', collectedAt: 1000 }), page: { received: 1, written: 1 } }
+  await click('Collect now')
+  expect(dom.container.querySelector<HTMLInputElement>('[data-personal-source] .context-detail input')?.value).toBe('My draft')
+  expect(dom.container.querySelector('[data-option=full]')?.getAttribute('aria-checked')).toBe('true')
+  await click('Save changes')
+  expect(calls.at(-1)).toEqual(['context.source', { source, expectedRevision: 'page', displayName: 'My draft',
+    enabled: true, continuous: false, retention: 'full' }])
+})
+
+it.each(['collect','edit'])('keeps the current grant selection after a late %s receipt for a deselected source', async kind => {
+  const other = { ...source, channelId: 'DOTHER' }
+  items = [row(),row({ source: other })]
+  await render()
+  const first = '[data-personal-source=CROOM123] [role=checkbox]'
+  await dom.click(first)
+  if (kind === 'edit') {
+    await click('Edit source')
+    await dom.click('[data-option=full]')
+  }
+  const late = pendingContext<'context.collect'>()
+  vi.mocked(api.userContext.call).mockReturnValueOnce(late.promise)
+  await click(kind === 'collect' ? 'Collect now' : 'Save changes')
+  await dom.click(first)
+  await dom.click('[data-personal-source=DOTHER] [role=checkbox]')
+  await act(async () => late.resolve(row({ revision: 'late', retention: kind === 'edit' ? 'full' : 'metadata' })))
+  await checkpointSourceSetupDrafts()
+  expect((await api.ui.readSourceSetupDraft())?.draft.selected).toEqual([{ source: other, retention: 'metadata' }])
+  await click('Grant selected source to a Mote')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSource: { source: other, retention: 'metadata' } })
+})
+
 it('collects one page per click and recovers the exact unfinished window on a failed continuation', async () => {
   await render()
   await click('Collect now')
   expect(calls).toEqual([['context.sources', {}], ['context.collect', { source, expectedRevision: 'initial' }]])
-  expect(dom.container.textContent).toContain('Partial coverage')
+  expect(dom.container.textContent).toContain('More available')
+  expect(dom.container.textContent).toContain('Last successful check')
+  expect(dom.container.querySelector('[data-collection-page]')).toBeNull()
   next = row({ revision: 'failed', issue: 'Page unavailable', coverage: 'partial', more: true })
   await click('Collect next page')
   expect(dom.container.textContent).toContain('Page unavailable')
@@ -1054,6 +1123,29 @@ it('preserves the policy and retries only the unresolved source after a partial 
   expect(writes[2]?.[1]).toMatchObject({ source: { ...source, channelId: 'DSECOND' }, retention: 'full', createOnly: true })
   expect(dom.container.querySelector('[data-personal-source=CROOM123]')?.textContent).toContain('Already saved')
   expect(dom.container.querySelector('[data-personal-source=DSECOND]')?.textContent).toContain('Full message')
+})
+
+it('offers only the newly saved batch for review without granting or replacing a separate selection', async () => {
+  await render()
+  await dom.click('[data-personal-source=CROOM123] [role=checkbox]')
+  await click('Add source')
+  await dom.click('[data-connector-instance="slack:file"]')
+  await click('Check account')
+  await click('Enter ID')
+  const id = dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')!
+  await change(id, 'DNEWONE')
+  await click('Add ID')
+  await change(id, 'DNEWTWO')
+  await click('Save 2 sources')
+  expect(navigate).not.toHaveBeenCalled()
+  await click('Grant 2 saved sources to a Mote')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: ['DNEWONE','DNEWTWO'].map(channelId =>
+    ({ source: { ...source, channelId }, retention: 'metadata' })) })
+  expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
+  await click('Grant selected source to a Mote')
+  expect(navigate).toHaveBeenLastCalledWith({ section: 'context-access', humanSource: { source, retention: 'metadata' } })
+  await click('Refresh')
+  expect(dom.container.querySelector('[data-saved-batch]')).toBeNull()
 })
 
 it('allows a private label on an older source without changing its identity or reading the provider', async () => {
