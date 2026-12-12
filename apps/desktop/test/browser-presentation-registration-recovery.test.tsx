@@ -545,6 +545,31 @@ it.each([2, 5])('follows the actual Region focus ring (%ipx) on the same native 
   expect(container.querySelector('[data-native-browser-stage]')).toBe(original)
 })
 
+it.each(['switch', 'cover'] as const)('keeps the last measured page through a zero size but yields immediately on %s', async cause => {
+  stageWidth = 0
+  await render()
+  expect(bridge.registerPresentation).not.toHaveBeenCalled()
+  const resize = async (width: number, yieldToFocusRing: boolean) => {
+    stageWidth = width
+    await render({ presentation: { ...presentation, yieldToFocusRing } })
+  }
+  await resize(640, true)
+  expect(bridge.activatePresentation).toHaveBeenCalledTimes(1)
+  bridge.updatePresentation.mockClear()
+  await resize(0, false)
+  await resize(720, true)
+  await resize(0, false)
+  expect(bridge.updatePresentation.mock.calls).toEqual([['actual-lease', {
+    visible: true, bounds: { x: 10, y: 40, width: 720, height: 320 }
+  }]])
+  expect(bridge.armPresentationCapture).toHaveBeenCalledTimes(1)
+  expect(stopped).not.toHaveBeenCalled()
+  await render(cause === 'switch' ? { presentation: { ...presentation, visible: false } } : { blocked: true })
+  expect(bridge.updatePresentation).toHaveBeenLastCalledWith('actual-lease', { visible: false })
+  expect(bridge.updatePresentation).toHaveBeenCalledTimes(2)
+  expect(bridge.removePresentation).not.toHaveBeenCalled()
+})
+
 it.each(['switch', 'cover'] as const)('workface exit hides the original native lease before a late position reply (%s)', async cause => {
   const first = deferred<void>()
   bridge.updatePresentation.mockImplementationOnce(() => first.promise)
