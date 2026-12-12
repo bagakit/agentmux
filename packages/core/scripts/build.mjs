@@ -1,7 +1,7 @@
 import { matchesArtifactPermissions } from '../src/ctxmux-artifact-permissions.ts'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -94,6 +94,10 @@ try {
     cwd: packageRoot,
     maxBuffer: 4 * 1024 * 1024
   })
+  // Node resolves the nearest package scope for every relative JS import. Internal
+  // files need only the module kind. Keep the public exports map at the package root.
+  const { type } = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
+  await writeFile(join(candidate, 'package.json'), JSON.stringify({ type }))
   await buildHookWorker(packageRoot, candidate)
   await execFileAsync(process.execPath, [join(packageRoot, 'scripts/check-guides.mjs'), '--dist', candidate], {
     cwd: packageRoot,

@@ -88,7 +88,9 @@ export class ControlEndpointPublication {
     }
     let path: string
     do { path = join(dirname(this.path), mintObjectId().slice(0, Math.min(12, Buffer.byteLength(basename(this.path))))) } while (path === this.path)
-    const packagePath = findPackageJSON('@agentmux/core', import.meta.url)
+    // Resolve the public package above the internal JS scope. The listener belongs to
+    // that package in both a workspace checkout and an installed consumer.
+    const packagePath = findPackageJSON('@agentmux/core', new URL('../package.json', import.meta.url))
     if (!packagePath) throw new AgentMuxError('The installed Core listener asset is unavailable.', 'CONTROL_UNAVAILABLE')
     const worker = join(dirname(packagePath), 'dist/control-endpoint-listener-worker.js')
     return await new Promise<Listener>((resolve, reject) => {
