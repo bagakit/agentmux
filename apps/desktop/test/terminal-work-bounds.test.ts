@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
+import { TerminalLiveDelivery } from '../src/renderer/src/lib/terminal-live-delivery'
 import { TerminalOscFraming } from '../src/renderer/src/lib/terminal-osc-framing'
 import type { AgentMuxRunAttachment } from '@agentmux/core'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
@@ -24,12 +25,12 @@ function arrow(name: string): string {
 }
 function owner(onYield?: (count: number) => void) {
   const writes: Uint8Array[] = [], sizes: number[] = [], yields: number[] = []
-  const queue = new TerminalLiveOutputQueue()
+  const delivery = new TerminalLiveDelivery()
   const yieldWork = async () => { yields.push(sizes.length); onYield?.(sizes.length); await yieldTerminalWork() }
   const terminal = {
     cols: 80, rows: 24,
     options: { scrollback: 5000 },
-    buffer: { normal: { length: 24 } },
+    buffer: { normal: { length: 24 }, active: { type: 'normal', baseY: 0 } },
     resize(cols: number, rows: number) {
       this.cols = cols
       this.rows = rows
@@ -48,7 +49,7 @@ function owner(onYield?: (count: number) => void) {
     terminal,
     writeTerminal: async (bytes: Uint8Array) => { writes.push(bytes.slice()) },
     writeOutput: async (bytes: Uint8Array) => { writes.push(bytes.slice()) },
-    liveOutputQueue: queue,
+    delivery, liveOutputQueue: delivery.queue,
     backfillRetainedOutput: async () => { throw new Error('unexpected backfill') },
     setContinuationAbsence: () => {}, setHistoryPolicyFailure: () => {}, setParserIssue: () => {},
     canControlRunRef: { current: false }
@@ -59,7 +60,8 @@ function owner(onYield?: (count: number) => void) {
     let disposed = false, continuationKnown = true, replayingContinuation = false, historyPolicyPending = false;
     const readyForLiveOutput = true;
     let droppedPendingThrough = 0, liveGapRedrawPending = false;
-    let hiddenReplay, historicalSelection, liveDrainBoundary = null, pendingLiveRepair = null;
+    let historyMarker, historicalSelection, liveDrainBoundary = null, pendingLiveRepair = null;
+    const guardLiveReplies = ${arrow('guardLiveReplies')};
     const liveDrainAtBoundary = ${arrow('liveDrainAtBoundary')};
     const liveOutputCanDrain = ${arrow('liveOutputCanDrain')};
     const acceptUncontinuedSnapshot = () => { throw new Error('unexpected discontinuity') };
@@ -68,7 +70,7 @@ function owner(onYield?: (count: number) => void) {
     const drainLiveOutput = ${arrow('drainLiveOutput')};
     return { applyContinuation, drainLiveOutput, dispose: () => { disposed = true; observationLifetime.abort() }, state: () => ({ cursor, resizeRevision }) };
   `)
-  return { ...create(...Object.values(bindings)) as { applyContinuation(snapshot: unknown, preserve?: boolean): Promise<void>; drainLiveOutput(): Promise<void>; dispose(): void; state(): { cursor: number; resizeRevision: number } }, writes, sizes, yields, queue }
+  return { ...create(...Object.values(bindings)) as { applyContinuation(snapshot: unknown, preserve?: boolean): Promise<void>; drainLiveOutput(): Promise<void>; dispose(): void; state(): { cursor: number; resizeRevision: number } }, writes, sizes, yields, delivery }
 }
 const enc = new TextEncoder()
 function attachment(data: Uint8Array, resizes: Array<{ throughByte: number; resizeRevision: number; size: { cols: number; rows: number } }> = []) {
@@ -100,6 +102,20 @@ describe('Terminal protocol and production work bounds', () => {
     queue.admitSnapshot({ run: { latestOutputBytes: 100 }, resizeRevision: 0, terminal: { type: 'unknown', reason: 'origin_unknown' }, replay: [] } as unknown as AgentMuxRunAttachment)
     expect([...queue][0]).toEqual(pending)
     expect(queue.take(23).batch[0]!.startByte).toBe(100)
+  })
+
+  it('drains one oversized live event in bounded writes and accounts for its wait and both batches', async () => {
+    const view = owner()
+    const dataBytes = enc.encode('x'.repeat(65535) + '中')
+    view.delivery.admit({ startByte: 0, endByte: dataBytes.length, dataBytes }, false)
+    await view.drainLiveOutput()
+    expect(view.writes.map(bytes => bytes.length)).toEqual([65536, 2])
+    expect(Buffer.concat(view.writes).equals(dataBytes)).toBe(true)
+    expect(view.state().cursor).toBe(dataBytes.length)
+    expect(view.delivery.queue.byteLength).toBe(0)
+    expect(view.delivery.snapshot()).toMatchObject({
+      events: 1, bytes: dataBytes.length, queueWait: { count: 1 }, compose: { count: 2 }
+    })
   })
 
   it('actual continuation coalesces only contiguous data while keeping resize barriers and raw cursors', async () => {
@@ -147,11 +163,11 @@ describe('Terminal protocol and production work bounds', () => {
     const view = owner(); await view.applyContinuation(attachment(new Uint8Array(), resizes))
     expect(view.yields.some(count => count > 1 && count < 41)).toBe(true)
     expect(view.sizes).toEqual([80, ...resizes.map(resize => resize.size.cols)])
-    const live = owner(); resizes.forEach(resize => live.queue.admit(resize))
+    const live = owner(); resizes.forEach(resize => live.delivery.admit(resize, false))
     await live.drainLiveOutput()
     expect(live.yields.some(count => count > 0 && count < 40)).toBe(true)
     expect(live.sizes).toEqual(resizes.map(resize => resize.size.cols))
     expect(live.state().resizeRevision).toBe(40)
-    expect(live.queue.length).toBe(0)
+    expect(live.delivery.queue.length).toBe(0)
   })
 })

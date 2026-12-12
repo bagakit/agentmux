@@ -7,18 +7,21 @@ import { join, resolve } from 'node:path'
 // Bind to this actual tree, never invocation cwd or the old Feature evidence workspace.
 const root = resolve(import.meta.dirname, '../../..')
 const terminalView = 'apps/desktop/src/renderer/src/components/TerminalView.tsx'
+const liveDelivery = 'apps/desktop/src/renderer/src/lib/terminal-live-delivery.ts'
 const liveOutput = 'packages/client-ui/src/terminal/live-output.ts'
 const replay = 'packages/client-ui/src/terminal/replay.ts'
 const spec = {
-  owners: [terminalView, liveOutput, replay],
+  owners: [terminalView, liveDelivery, liveOutput, replay],
   tests: ['apps/desktop/test/terminal-work-bounds.test.ts'],
   regressions: [
     'apps/desktop/test/terminal-live-output.test.ts',
     'apps/desktop/test/terminal-shortcuts.test.ts',
     'apps/desktop/test/terminal-replay.test.ts'
   ],
-  count: 6,
+  count: 7,
   mutants: [
+    ['live-drain-bypasses-delivery', terminalView, 'delivery.take()', 'liveOutputQueue.take()'],
+    ['live-delivery-unbounded', liveDelivery, 'this.queue.take()', 'this.queue.take(Infinity)'],
     ['live-first-chunk-bound-removed', liveOutput, 'if (node.bytes > remaining) {', 'if (false) {'],
     ['live-byte-cursor-corrupt', liveOutput, 'const endByte = item.startByte + remaining', 'const endByte = item.startByte + remaining + 1'],
     ['continuation-geometry-yield-removed', terminalView,
@@ -34,7 +37,6 @@ const spec = {
       'const step = steps[index]!\n          if (disposed) return false', 'const step = steps[index]!']
   ],
   callers: [
-    [terminalView, 'liveOutputQueue.take()', 1],
     [terminalView, 'batchTerminalReplay(terminalContinuationSteps(snapshot))', 1],
     // applyContinuation now shares one writer across history and live repair.
     // The behavior tests exercise chunk order, disposal and both preserve modes.
@@ -52,7 +54,7 @@ mkdirSync(evidence, { recursive: true })
 const receipt = { passed: false, root, invocationCwd: process.cwd(), sourceHead: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
  verifierSHA256: hash(readFileSync(import.meta.filename)), sourceSHA256: Object.fromEntries([...owners].map(([path, text]) => [path, hash(text)])),
  testSHA256: Object.fromEntries([...spec.tests, ...spec.regressions].map(path => [path, hash(readFileSync(join(root, path)))])), callers: [], runs: [], sourceWritten: false, userRunTouched: false,
- limitation: 'The live queue is an actual module; continuation/drain/directory exercise exact production AST declarations with controlled dependencies. Parking uses mounted React+Zustand production hook. No native PTY/installed/15s attribution is claimed.' }
+ limitation: 'TerminalLiveDelivery and the live queue run from source. Continuation and drain use production declarations with controlled parser and viewport dependencies. No mounted Renderer, native PTY or installed performance is measured.' }
 function command(label, args) {
  const child = spawnSync('pnpm', args, { cwd: root, encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024 })
  writeFileSync(join(evidence, label + '.log'), (child.stdout ?? '') + (child.stderr ?? ''))
@@ -69,6 +71,7 @@ import { createHash } from 'node:crypto'
 import base from ${JSON.stringify(join(root, 'vitest.config.ts'))}
 const sources = ${JSON.stringify(sources)}, loaded = {}
 const config = mergeConfig(base, { root: ${JSON.stringify(root)}, define: { __AGENTMUX_TERMINAL_VIEW_SOURCE__: ${JSON.stringify(JSON.stringify(astSource))} },
+ resolve: { alias: { '@agentmux/client-ui/terminal/live-output': ${JSON.stringify(join(root, liveOutput))} } },
  plugins: [{ name: 'actual-terminal-owner-source', enforce: 'pre', transform(code, id) {
  const path = id.split('?')[0]; if (!(path in sources)) return
  const source = sources[path]; loaded[path] = createHash('sha256').update(source).digest('hex')
