@@ -100,8 +100,8 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     let groups: Map<string, string[]> | null = null
     let needed: ReturnType<typeof uncoveredGroups> | undefined
     for (const source of manifest.sources) {
-      // Reused bytes in a pending cut cannot witness the original Session binding.
-      if (source.id === providerSource && manifest.gaps.some(gap => gap.sourceId === source.id && gap.code === pendingCapture)) continue
+      // Reused bytes in a pending cut cannot supersede a real capture.
+      if (manifest.gaps.some(gap => gap.sourceId === source.id && gap.code === pendingCapture)) continue
       const latestComplete = source.members.length > 0 && !covered.has(source.id) && !manifest.gaps.some(gap => gap.sourceId === source.id)
       const incomplete = incompleteSources.has(source.id)
       if (source.id === providerSource && (incomplete || latestComplete)) groups = providerFileGroups(source.members, owners)
