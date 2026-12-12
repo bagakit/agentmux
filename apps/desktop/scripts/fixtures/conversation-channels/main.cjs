@@ -72,14 +72,19 @@ app.whenReady().then(async () => {
           const control = '[data-settings-pane=automation-hooks] [role=switch]'
           await until('document.querySelector("' + control + '")')
           const reads = 'window.conversationChannelsProof.calls.filter(c=>/^(automation|context)\\./.test(c.method)).length'
-          await click(button(page, 'Set up multiple hooks'))
+          await click(button(page, narrow ? 'Continue hook setup' : 'Set up multiple hooks'))
           const field = '.hook-batch select[aria-label="Batch event"]'
           await until('document.querySelector(`' + field + '`)?.options.length === 5')
-          await read('document.querySelector(`' + field + '`).focus()')
-          for (const type of ['keyDown','char','keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? 'g' : 'G' })
-          await until('document.querySelector(".hook-batch textarea")')
-          await click('.hook-batch textarea')
-          await win.webContents.insertText('Tell me privately when the release date changes. Skip routine discussion.')
+          const prompt = 'Tell me privately when the release date changes. Skip routine discussion.'
+          if (narrow) {
+            assert.equal(await read('document.querySelector(".hook-batch textarea")?.value'), prompt)
+          } else {
+            await read('document.querySelector(`' + field + '`).focus()')
+            for (const type of ['keyDown','char','keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? 'g' : 'G' })
+            await until('document.querySelector(".hook-batch textarea")')
+            await click('.hook-batch textarea')
+            await win.webContents.insertText(prompt)
+          }
           await until('document.querySelector(".hook-batch .primary-button")?.textContent === "Enable 2 hooks"')
           const checked = '.hook-batch input[type=checkbox]:checked'
           assert.equal(await read('document.querySelectorAll("' + checked + '").length'), 2)
