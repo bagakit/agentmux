@@ -3,7 +3,8 @@ import { act, Profiler } from 'react'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { FocusTimelineOrderSubject, FocusTimelineTrack } from '../src/renderer/src/lib/focus-history-timeline'
-import { groupFocusTimeline, type FocusInputTrack } from '../src/renderer/src/lib/focus-history-timeline'
+import { groupFocusTimeline, replaceFocusTimelineContext, type FocusInputTrack } from '../src/renderer/src/lib/focus-history-timeline'
+import { focusTimeSegments, focusTimeWindow } from '../src/renderer/src/lib/focus-time-window'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
@@ -68,6 +69,27 @@ it('keeps a changed original input route fresh while sharing the unchanged retai
   expect(current[0]!.tracks[0]!.key).toBe(first[0]!.tracks[0]!.key)
   expect(current[0]!.tracks[0]).not.toBe(first[0]!.tracks[0])
   expect(current[0]!.tracks[0]!.inputReference).toEqual({hostId:'current-route',agentSessionId:'original-agent'})
+})
+
+it('refreshes only the addressed current identity and keeps the recorded visit on its original Host', () => {
+  const session = composerSession('shared')
+  const local = createFocusProjectionSelector()({ ...initial, config: composerConfig, sessions: [session] }).contexts[0]!
+  const remote = { ...local, hostId: 'remote' }
+  const contexts = [local, remote]
+  const now = Date.now()
+  const visits = focusTimeSegments([{ sessionId: local.id, focusedAt: now - 1000, identity: {
+    name: 'Recorded', hostId: local.hostId, kind: local.kind, providerId: local.providerId, workspacePath: local.workspacePath
+  } }], focusTimeWindow(now, 1), now)
+  const original = groupFocusTimeline(contexts, [], visits)
+  for (const subject of contexts) {
+    const next = contexts.map(row => row === subject ? { ...row, name: 'Updated', topicId: 'new-topic' } : row)
+    const updated = replaceFocusTimelineContext(original, contexts, next)
+    expect(updated).toEqual(groupFocusTimeline(next, [], visits))
+    expect(updated?.find(project => project.tracks[0]?.current === subject)).toBeUndefined()
+    expect(updated?.[0]?.tracks[0]?.identity?.name).toBe('Recorded')
+  }
+  expect(replaceFocusTimelineContext(original, contexts, [local, { ...remote, hostId: 'another' }])).toBeUndefined()
+  expect(replaceFocusTimelineContext(original, contexts, [local])).toBeUndefined()
 })
 
 it.each([4,40])('isolates actual Focus timeline consumers with %i confirmed current tracks',async size=>{
@@ -215,12 +237,16 @@ it.each([4, 40])('updates a working detail without rebuilding directories for %i
     evidence: { run: control.run, source: 'native-hook', observedAt: Date.now() + index + 1 }
   } }), 3, index => expect(row.querySelector('.focus-task-list__summary')?.textContent).toBe(detail(index)))
   expect.soft(renders.FocusContextCardBody).toBe(3)
+  expect(renderedTracks).toEqual([id, id, id])
+  expect([...tracks.values()].find(track => track.current?.id === id)?.current?.detail).toBe(detail(2))
+  expect.soft(renders.groupFocusTimeline ?? 0).toBe(0)
   expect.soft(renders.focusTimelineOrderCandidates ?? 0).toBe(0)
   expect.soft(renders.focusCreationDirectory ?? 0).toBe(0)
   expect.soft(renders.filterFocusScanLanes ?? 0).toBe(0)
 
   const child = composerSession('new-child')
   await updates(() => useAppStore.setState(state => ({ sessions: [...state.sessions, child] })), 1)
+  expect(renders.groupFocusTimeline).toBeGreaterThan(0)
   expect(renders.focusTimelineOrderCandidates).toBeGreaterThan(0)
   expect(renders.filterFocusScanLanes).toBeGreaterThan(0)
   expect(host.querySelector('[data-focus-timeline-id="new-child"]')).not.toBeNull()

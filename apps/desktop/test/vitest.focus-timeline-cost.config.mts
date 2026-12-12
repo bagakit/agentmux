@@ -15,6 +15,7 @@ const observed = new Map([
   ['focus-history-timeline.ts', ['groupFocusTimeline', 'focusTimelineOrderCandidates']]
 ])
 const mutants = {
+  'regroup-current-detail': ['RecentFocusTimeline.tsx', 'previous?.grouping === grouping ?', 'false ?'],
   'retain-prior-heartbeat': ['RecentFocusTimeline.tsx', 'localIdentity ? createTrackAgentSelector(sessionId, observedAt) : () => undefined',
     'useMemo(() => localIdentity ? createTrackAgentSelector(sessionId, now) : () => undefined, [localIdentity, sessionId, now])'],
   'whole-track-session': ['RecentFocusTimeline.tsx', 'const next = trackAgentFacts(agent, now)',
