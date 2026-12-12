@@ -22,6 +22,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { projectBrowserControlResult } from '../src/main/browser-completion-control'
 import { AgentMuxControlServer } from '../../../packages/core/src/control-host'
 import { objectCliReceipt } from '../../../packages/core/test/helpers/object-cli-receipt'
+import { registerBrowserResourceIpc } from '../src/main/browser-resource-ipc'
 import { BrowserViewManager } from '../src/main/browser-view-manager'
 import { BrowserOperationJournal, BrowserOperationFileStore, BrowserRefLedgerStore } from '@agentmux/browser/operations'
 import { serveStandaloneBrowser } from '../../../packages/browser/src/standalone'
@@ -117,6 +118,29 @@ it('reads each saved Browser occurrence and tab once, preserving ambiguous owner
       warning: expect.stringContaining('ambiguous') })
     expect(reads).toEqual({ regions: graph.regions.length, tabs: graph.tabs.length })
   }
+})
+
+it('reads only the requested existing resource through Desktop IPC without acquiring another page', async () => {
+  const f = await fixture()
+  await f.manager.create('healthy', 'https://example.invalid/healthy', 'workspace', 'original')
+  const original = await f.manager.create('page', 'https://example.invalid/page', 'workspace', 'original')
+  const list = vi.spyOn(f.manager, 'targets'), create = vi.spyOn(f.manager, 'create')
+  const unrelated = vi.spyOn(f.views[0]!.webContents, 'getURL')
+  const handlers = new Map<string, (...args: any[]) => unknown>()
+  registerBrowserResourceIpc({ handle: (name, listener) => handlers.set(name, listener), workspace: () => 'workspace',
+    browsers: f.manager, processes: () => new Map(f.app.getAppMetrics().map(process => [process.pid, process.creationTime])) })
+  wire.invoke.mockImplementation(async (name: string, ...args: unknown[]) => handlers.get(name)!(...args))
+  const browser = wire.api!.browser
+  await expect(browser.inspectResource('page')).resolves.toMatchObject({ id: 'page', resource: { state: 'live',
+    processes: [{ pid: f.views[1]!.webContents.id, creationTime: 100 }] } })
+  await expect(browser.inspectResource('absent')).resolves.toBeNull()
+  expect((await browser.release('page', original.navigationId)).status).toBe('released')
+  await expect(browser.inspectResource('page')).resolves.toMatchObject({ id: 'page', resource: { state: 'released', processes: [] } })
+  expect(f.app.getAppMetrics).toHaveBeenCalledOnce()
+  expect(list).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  expect(unrelated).not.toHaveBeenCalled()
+  expect(f.spatialState.read).not.toHaveBeenCalled()
 })
 
 it('reads every original target and location beyond 256 through the registered Main owner and strict codec without acquisition', async () => {

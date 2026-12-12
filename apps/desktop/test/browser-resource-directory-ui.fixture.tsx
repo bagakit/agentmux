@@ -38,6 +38,7 @@ const deferred = <T,>() => { let resolve!: (value: T) => void, reject!: (error: 
 let root: Root, container: HTMLDivElement, initial: ReturnType<typeof useAppStore.getState>
 let read: ReturnType<typeof vi.fn>, current: AgentMuxBrowserTargetsResult
 let uploadRead: ReturnType<typeof vi.fn>
+let inspect: ReturnType<typeof vi.fn>
 let release: ReturnType<typeof vi.fn>, restore: ReturnType<typeof vi.fn>
 let saveConfig: ReturnType<typeof vi.fn>
 let metricSnapshot = performanceAttributionSnapshots.fresh
@@ -85,6 +86,7 @@ beforeEach(async () => {
   current = result(['a', 'b']); read = vi.fn(async () => current); wire.listeners.clear(); metricIds.clear()
   uploadRead = vi.fn(async () => ({ selections: [] }))
   metricSnapshot = structuredClone(performanceAttributionSnapshots.fresh)
+  inspect = vi.fn(async () => null)
   release = vi.fn(async (id: string, navigationId: string) => ({ browserId: id, navigationId, status: 'released', reasons: [] }))
   restore = vi.fn(async (id: string) => { const { resource: _resource, ...restored } = embedded(id); return restored })
   saveConfig = vi.fn(async (next: AppConfig) => next)
@@ -95,6 +97,7 @@ beforeEach(async () => {
       return
     }
     if (channel === 'toolkit:release') { metricIds.delete(args[0] as string); return }
+    if (channel === 'browser:inspectResource') return await inspect(...args)
     if (channel === 'browser:release') return await release(...args)
     if (channel === 'browser:restoreResource') return await restore(...args)
     if (channel === 'config:save') return sessionInputOperationResult(() => saveConfig(...args))
@@ -107,6 +110,7 @@ beforeEach(async () => {
   vi.spyOn(api.browser, 'listRetainedUploads').mockImplementation(() => wire.api!.browser.listRetainedUploads())
   vi.spyOn(api.browser, 'createExternalPairing').mockImplementation(id => wire.api!.browser.createExternalPairing(id))
   vi.spyOn(api.browser, 'release').mockImplementation((id, navigationId) => wire.api!.browser.release(id, navigationId))
+  vi.spyOn(api.browser, 'inspectResource').mockImplementation(id => wire.api!.browser.inspectResource(id))
   vi.spyOn(api.browser, 'restoreResource').mockImplementation(id => wire.api!.browser.restoreResource(id))
   vi.spyOn(api.toolkit, 'observe').mockImplementation((...args) => wire.api!.toolkit.observe(...args))
   vi.spyOn(api.config, 'save').mockImplementation((...args) => wire.api!.config.save(...args))
@@ -119,7 +123,7 @@ it('keeps prior external rows on partial/failure and removes only after a comple
   expect(text()).toContain('Original b'); expect(text()).toContain('2 ready in latest query')
   current = result(['a'], 'partial'); await change()
   expect(text()).toContain('Original b'); expect(text()).toContain('Previously observed')
-  expect(text()).toContain('1 ready in latest query'); expect(text()).toContain('This query is partial')
+  expect(section().textContent).toContain('Partial results · 1 confirmed ready'); expect(text()).toContain('This query is partial')
   read.mockRejectedValueOnce(new Error('Original membership unavailable')); await change()
   expect(text()).toContain('Original b'); expect(text()).toContain('Original membership unavailable')
   current = result(['a']); await change(); expect(text()).not.toContain('Original b')
@@ -295,6 +299,61 @@ it('keeps explicit comparison order and keyboard target while original process r
   expect(document.activeElement).toBe(originalButton)
   expect(preferenceRenders).not.toHaveBeenCalled()
   expect(release).not.toHaveBeenCalled(); expect(restore).not.toHaveBeenCalled()
+})
+
+it('checks only the original resource after release and restore, leaving unrelated observations intact', async () => {
+  current = { targets: [embedded('a'), embedded('healthy')], coverage: 'complete' }
+  await render(true)
+  const reads = read.mock.calls.length, uploads = uploadRead.mock.calls.length
+  const released = embedded('a', 'released'), restored = embedded('a')
+  released.resource!.locations = []
+  restored.resource!.locations = []
+  inspect.mockResolvedValueOnce(released).mockResolvedValueOnce(restored)
+  await resourceClick('Release memory', 'a')
+  expect(row('a').querySelector('.browser-resources__state')?.textContent).toContain('Released')
+  expect(row('a').textContent).toContain('Previous positions')
+  expect(row('a').textContent).toContain('region-a')
+  expect(row('healthy').textContent).toContain('Running')
+  await resourceClick('Restore', 'a')
+  expect(row('a').querySelector('.browser-resources__state')?.textContent).toContain('Running')
+  expect(row('a').textContent).toContain('region-a')
+  expect(inspect.mock.calls).toEqual([['a'], ['a']])
+  expect(read).toHaveBeenCalledTimes(reads)
+  expect(uploadRead).toHaveBeenCalledTimes(uploads)
+})
+
+it('offers an exact read after an unconfirmed release without replaying it or accepting another owner', async () => {
+  current = { targets: [embedded('a'), embedded('healthy')], coverage: 'complete' }
+  await render(true)
+  const reads = read.mock.calls.length
+  release.mockRejectedValueOnce(new Error('Delivery unconfirmed'))
+  await resourceClick('Release memory', 'a')
+  expect(inspect).not.toHaveBeenCalled()
+  expect(row('a').textContent).toContain('Delivery unconfirmed')
+  inspect.mockResolvedValueOnce(embedded('healthy')).mockResolvedValueOnce(embedded('a', 'released'))
+  await resourceClick('Check page', 'a')
+  expect(row('a').textContent).toContain('Previously observed')
+  await resourceClick('Check page', 'a')
+  expect(row('a').textContent).toContain('Released')
+  expect(row('a').textContent).toContain('Delivery unconfirmed')
+  expect(release).toHaveBeenCalledOnce()
+  expect(inspect.mock.calls).toEqual([['a'], ['a']])
+  expect(read).toHaveBeenCalledTimes(reads)
+})
+
+it('discards late single-page observations when a newer directory was read', async () => {
+  current = { targets: [embedded('a')], coverage: 'complete' }
+  await render(true)
+  const pending = deferred<AgentMuxBrowserTarget>()
+  inspect.mockReturnValueOnce(pending.promise)
+  await resourceClick('Release memory', 'a')
+  expect(inspect).toHaveBeenCalledExactlyOnceWith('a')
+  current = { targets: [{ ...embedded('a'), navigationId: 'new-document' }], coverage: 'complete' }
+  await change()
+  await act(async () => pending.resolve(embedded('a', 'released'))); await settle()
+  expect(row('a').textContent).toContain('Running')
+  expect(row('a').textContent).toContain('new-document')
+  expect(row('a').textContent).toContain('Previous document')
 })
 
 it('restores a known identity without catalog fanout or treating missing resource as fresh released/process facts', async () => {
