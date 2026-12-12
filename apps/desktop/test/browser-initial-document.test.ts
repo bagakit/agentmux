@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { getEventListeners } from 'node:events'
+import { EventEmitter, getEventListeners } from 'node:events'
 import { createContext, runInContext, type Context } from 'node:vm'
 const { fixtureFileUrl: _hygiene_fixtureFileUrl, fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import('../scripts/lib/fixture-values.mjs'))
 // The actual Main manager owns navigation and dispatch. Electron/CDP transport is isolated;
@@ -647,13 +647,34 @@ describe('safe native Browser release', () => {
     expect(original.webContents.isDestroyed()).toBe(true); expect(f.entry()).toBeUndefined()
     expect(f.manager.resourceOwnerCounts()).toEqual({ browserViews: 0, releasedBrowserViews: 1 })
   })
-  it.each(['media','download'])('uses native %s source and retains it after activity ends',async kind=>{
+  it.each(['media','download'])('retains native %s without an authoritative end',async kind=>{
     const f=await quiet()
     if(kind==='media')f.contents.emit('media-started-playing')
     else f.contents.session.emit('will-download',{}, {},f.contents)
     expect(await f.manager.release('original-browser',f.nav())).toMatchObject({status:'retained',reasons:[kind]})
     expect(f.contents.close).not.toHaveBeenCalled()
   })
+  it.each(['completed', 'interrupted'] as const)('releases only the original download reason when the last item is %s', async state => {
+    const f = await quiet(), first = new EventEmitter(), last = new EventEmitter()
+    const download = (item: EventEmitter) => f.contents.session.emit('will-download', {}, item, f.contents)
+    const release = () => f.manager.release('original-browser', f.nav())
+    const entries = Reflect.get(f.manager, 'entries')
+    const scans = vi.spyOn(entries, 'values')
+    try {
+      download(first)
+      download(last)
+      expect.soft(scans).not.toHaveBeenCalled()
+    } finally { scans.mockRestore() }
+    first.emit('done', {}, 'cancelled')
+    last.emit('updated', {}, 'interrupted')
+    expect(await release()).toMatchObject({ status: 'retained', reasons: ['download'] })
+    if (state === 'interrupted') f.contents.emit('input-event', {}, { type: 'keyDown' })
+    last.emit('done', {}, state)
+    expect(first.listenerCount('done') + last.listenerCount('done')).toBe(0)
+    expect(await release()).toMatchObject(state === 'completed'
+      ? { status: 'released', reasons: [] } : { status: 'retained', reasons: ['document-used'] })
+  })
+
   it('preserves a vetoed owner and does not reissue an unknown native close',async()=>{
     vi.useFakeTimers();const f=await quiet(),nav=f.nav()
     f.contents.close.mockImplementation(()=>f.contents.emit('will-prevent-unload'))
