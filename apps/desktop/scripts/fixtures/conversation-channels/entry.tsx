@@ -37,12 +37,15 @@ const conversation = { ...account, channelId: 'oc_222222222222222222222222222222
 const slack = { adapterId: 'slack', accountId: 'T2G6K170S:U8R752A01', channelId: 'C0821RTL6W' }
 const note = { id: 'memo-516', senderId: 'U95384', kind: 'text' as const, text: 'Please keep the release notes in the project folder. I’ll review the screenshots this afternoon.', at: Date.now() - 5400000 }
 const range = { from: note.at - 86400000, to: note.at + 3600000 }
-const archive = { subscriptionId: 'archive-preview', userId: 'local' as const, active: true, source: slack,
+const archive = { subscriptionId: 'archive-preview', userId: 'local' as const, active: true, source: { ...slack, channelId: 'C0821ARCHIVE' },
   more: false, issue: null, collectedAt: null, reviewed: 0, pending: true, scope: { read: 'full' as const, range } }
 const pausedSource = { ...account, channelId: 'oc_research_design_reviews' }
+const activity = { at: note.at, id: 5, subscriptionId: 'preview-subscription', scheduleId: 'design', submissionId: 'design-mention', through: 8,
+  execution: { event: 'mention', status: 'completed', count: 2, revision: 1, agentSessionId: 'private-main', destination: { kind: 'mote' } } } as const
 let archiveSubscription: ContextSubscription | undefined
 let live: ContextSubscription | undefined
 let paused: ContextSubscription | undefined
+let watch: ContextSubscription | undefined
 let missingCli = false
 let missingToken: 'default' | 'custom' | undefined
 api.userContext.configureAccount = async ({ adapterId, token }) => {
@@ -114,6 +117,25 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   }
   if (method === 'context.history') return { source: slack, events: [{ ...note, sequence: 8, truncated: false }], next: null } as UserContextResultMap[M]
   if (method === 'context.item') return { source: slack, event: note, sequence: 8 } as UserContextResultMap[M]
+  if (method === 'context.subscribe' && 'userId' in input) {
+    const { target, subscriptionId, source, userId, scope, receiving } = input
+    if (watch || !receiving || scope?.read !== 'metadata' || scope.range || input.expectedRetention !== 'full' ||
+        JSON.stringify(source) !== JSON.stringify(slack)) throw new Error('Unexpected grant')
+    watch = { target, subscriptionId, source, userId, scope, receiving, active: true, deliveryRevision: 0,
+      more: false, pending: false, issue: null, collectedAt: null, reviewed: 0 }
+    return watch as UserContextResultMap[M]
+  }
+  if (watch && 'subscriptionId' in input && input.subscriptionId === watch.subscriptionId) {
+    if (method === 'context.delivery' && 'expectedRevision' in input && 'receiving' in input && !input.receiving && input.expectedRevision === 0) {
+      watch = { ...watch, receiving: false, deliveryRevision: 1 }
+      return watch as UserContextResultMap[M]
+    }
+    if (method === 'context.revoke' && !watch.receiving) {
+      const revoked = { ...watch, active: false }
+      watch = undefined
+      return revoked as UserContextResultMap[M]
+    }
+  }
   if (method === 'context.ls' && 'target' in input) {
     archiveSubscription = { ...archive, target: input.target, receiving: true, deliveryRevision: 0 }
     live = { subscriptionId: 'preview-subscription', userId: 'local', active: true, source: conversation,
@@ -121,15 +143,13 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
       target: input.target, more: true, issue: null, collectedAt: Date.now(), reviewed: 7, pending: true }
     paused = { ...live, source: pausedSource, subscriptionId: 'paused-preview', scope: { read: 'full' },
       receiving: false, reviewed: 0, more: false, pending: false, collectedAt: null }
-    return { subscriptions: [live, archiveSubscription, paused].filter(row =>
+    return { subscriptions: [live, archiveSubscription, paused, ...(watch ? [watch] : [])].filter(row =>
       !('subscriptionId' in input) || row.subscriptionId === input.subscriptionId), next: null } as UserContextResultMap[M]
   }
   if (method === 'context.sharing' && live && paused) {
     const rule = previewRule()
     const page: UserContextResultMap['context.sharing'] = { items: [
-      { subscription: live, hook: rule, latest: { at: note.at, id: 5, subscriptionId: live.subscriptionId,
-        scheduleId: 'design', submissionId: 'mock', through: 8,
-        execution: { event: 'mention', status: 'completed', count: 2, revision: 1 } } },
+      { subscription: live, hook: rule, latest: activity },
       { subscription: paused, hook: { ...rule, subscriptionId: paused.subscriptionId, source: pausedSource,
         context: { receiving: false, read: 'full', retention: 'metadata', archive: false } },
         personal: { source: pausedSource, revision: 'demo-backfill', enabled: true, retention: 'metadata',
@@ -139,7 +159,7 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   }
   if (archiveSubscription && 'subscriptionId' in input && input.subscriptionId === archive.subscriptionId) {
     if (method === 'context.events') return { subscription: archiveSubscription, events: [{ ...note, sequence: 8, truncated: false }], next: null } as UserContextResultMap[M]
-    if (method === 'context.read') return { source: slack, subscriptionId: archive.subscriptionId, sequence: 8, event: note } as UserContextResultMap[M]
+    if (method === 'context.read') return { source: archive.source, subscriptionId: archive.subscriptionId, sequence: 8, event: note } as UserContextResultMap[M]
   }
   if (method === 'context.disclose' && 'origin' in input && input.origin?.subscriptionId === archive.subscriptionId &&
     input.origin.sequence === 8 && input.subscriptionId === 'preview-subscription' && input.source.channelId === conversation.channelId)
@@ -165,7 +185,19 @@ function previewRule() {
 api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M, input: AutomationHookParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   const rule = previewRule()
+  if (method === 'automation.history' && 'from' in input) {
+    const events = [activity, { ...activity, id: 4, submissionId: 'design-direct', through: 7, at: note.at - 60000,
+      execution: { event: 'direct', status: 'accepted', count: 1, revision: 1, agentSessionId: 'private-member', threadId: 'internal-design',
+        destination: { kind: 'thread', threadId: 'internal-design' } } } as const]
+    return { events: events.filter(event => !input.subscriptionId || event.subscriptionId === input.subscriptionId),
+      next: null, buckets: [] } as AutomationHookResultMap[M]
+  }
   if (method === 'automation.hooks') {
+    if (watch && 'subscriptionId' in input && input.subscriptionId === watch.subscriptionId) {
+      const hook: AutomationHook = { subscriptionId: watch.subscriptionId, source: watch.source, enabled: false,
+        executable: true, delegated: false, rules: [], context: { receiving: !!watch.receiving, read: 'metadata', retention: 'full', archive: false } }
+      return { hooks: [hook], next: null } as AutomationHookResultMap[M]
+    }
     const paused = { ...rule, subscriptionId: 'paused-preview', source: pausedSource,
       context: { receiving: false, read: 'full', retention: 'metadata', archive: false } }
     return { hooks: [rule, paused].filter(row => !('subscriptionId' in input) || row.subscriptionId === input.subscriptionId),

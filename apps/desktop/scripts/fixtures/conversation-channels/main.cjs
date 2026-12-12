@@ -51,6 +51,18 @@ app.whenReady().then(async () => {
       await read('document.querySelector("[data-settings-pane=inapp-conversation] .conversation-settings").scrollIntoView({block:"start"})')
       await capture('conversation-' + (narrow ? 'narrow' : 'wide'))
       const suffix = narrow ? 'narrow' : 'wide'
+      const button = (pane, text) => 'js:[...document.querySelectorAll("[data-settings-pane=' + pane + '] button")].find(b => b.textContent === "' + text + '")'
+      const theme = mode => read('window.conversationChannelsProof.theme("' + mode + '")')
+      async function bothThemes(name, selector) {
+        await read('document.querySelector(' + JSON.stringify(selector) + ').scrollIntoView({block:"center"})')
+        await capture(name + '-' + suffix)
+        await theme('light')
+        await capture(name + '-light-' + suffix)
+        await theme('dark')
+      }
+      await navigate('profile', narrow)
+      await until('document.querySelector("#profile-sharing-hint")')
+      await bothThemes('profile-sharing', '.settings-profile__distribution')
       for (const page of ['automation', 'automation-hooks', 'automation-progress', 'automation-continuation', 'automation-check-in']) {
         await navigate(page, narrow)
         if (page === 'automation-hooks') {
@@ -87,21 +99,32 @@ app.whenReady().then(async () => {
             await click(manage)
           }
           await until('document.querySelector(`' + manage + '`)?.checked')
+          await click(button(page, 'View activity'))
+          await until('document.querySelector(".hook-activity details")')
+          await click('.hook-activity details summary')
+          assert.equal(await read('document.querySelector(".hook-activity").textContent.includes("design-mention")'), true)
+          await bothThemes('hook-activity', '.hook-activity')
+          await click(button(page, 'Hide activity'))
           const direct = '[aria-label="Edit Direct messages"]'
           const address = '[aria-label="Hook destination ID"]'
-          if (!await read('!!document.querySelector(`' + address + '`)')) await click(direct)
+          await click(direct)
           await read('document.querySelector(`' + address + '`).scrollIntoView({block:"center"})')
           await capture('automation-target-' + suffix)
+          await click(button(page, 'From hooks'))
+          await until('document.querySelector(".hook-destination__rows button")')
+          await bothThemes('hook-choices', '.hook-destination')
+          await click('.hook-destination__rows button')
+          assert.equal(await read('document.querySelector(`' + address + '`).value'), 'internal-design')
           await click('js:[...document.querySelector(`' + address + '`).closest("fieldset").querySelectorAll("button")].find(b=>b.textContent==="Cancel")')
           const edit = '[aria-label="Edit Group messages"]'
-          if (!await read('!!document.querySelector(".hook-rule fieldset")')) await click(edit)
+          await click(edit)
           await until('document.querySelector(".hook-rule textarea")?.value.includes("Summarize")')
-          await read('document.querySelector(".hook-rule fieldset").scrollIntoView({block:"center"})')
+          await bothThemes('hook-save', '[data-hook-edit-context-save]')
+          await read('document.querySelector("[data-hook-edit-context]").scrollIntoView({block:"center"})')
         }
         await capture(page + '-' + suffix)
+        if (page === 'automation-hooks') await click(button(page, 'Cancel'))
       }
-      const button = (pane, text) => 'js:[...document.querySelectorAll("[data-settings-pane=' + pane + '] button")].find(b => b.textContent === "' + text + '")'
-      const theme = mode => read('window.conversationChannelsProof.theme("' + mode + '")')
       for (const page of ['human-lark', 'human-lark-cli', 'human-slack', 'context-sources', 'context-access', 'context-subscriptions', 'context-sharing']) {
         const checks = await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length')
         if (page.startsWith('human-')) {
@@ -155,15 +178,13 @@ app.whenReady().then(async () => {
         } else {
           await until('document.querySelector("' + panel + ' .context-settings li")')
           if (page === 'context-access') {
-            if (!await read('!!document.querySelector("' + panel + ' [role=status] code")')) {
-              const newAccount = 'js:[...document.querySelectorAll("' + panel + ' button")].find(b=>b.textContent==="Check a new account")'
-              if (await read('!!(' + newAccount.slice(3) + ')')) await click(newAccount)
-              const connector = panel + ' [data-connector-instance^=slack]'
-              if (await read('!!document.querySelector("' + connector + '")')) {
-                await click(connector)
-                await click(button(page, 'Check account'))
-              }
+            await click(button(page, 'Check a new account'))
+            if (!narrow) {
+              await until('document.querySelector("' + panel + ' [data-connector-instance^=slack]")')
+              await click(panel + ' [data-connector-instance^=slack]')
+              await click(button(page, 'Check account'))
             }
+            await until('document.querySelector("' + panel + ' [role=status] code")?.textContent === "T2G6K170S:U8R752A01"')
             await until('document.querySelector("' + panel + ' fieldset input")')
           }
         }
@@ -174,7 +195,7 @@ app.whenReady().then(async () => {
         await capture(page + '-light-' + suffix)
         await theme('dark')
         if (page === 'context-sources') {
-          const sourceRow = panel + ' [data-personal-source=oc_design_history]'
+          const sourceRow = panel + ' [data-personal-source=C0821RTL6W]'
           const subscribeCalls = 'window.conversationChannelsProof.calls.filter(call=>call.method==="context.subscribe").length'
           const deliveryCalls = 'window.conversationChannelsProof.calls.filter(call=>call.method==="context.delivery").length'
           const beforeSubscribe = await read(subscribeCalls)
@@ -183,17 +204,17 @@ app.whenReady().then(async () => {
           await click('js:[...document.querySelectorAll("' + sourceRow + ' button")].find(b=>b.textContent==="Grant this source to a Mote")')
           await until('document.querySelector("[data-settings-pane=context-access]:not([hidden])")')
           const access = '[data-settings-pane=context-access]:not([hidden])'
-          await until('document.querySelector("' + access + '").textContent.includes("oc_design_history")')
-          assert.equal(await read('document.querySelector("' + access + '").textContent.includes("feishu:work:cli_demo:ou_11111111111111111111111111111111")'), true)
-          assert.equal(await read('document.querySelector("' + access + '").textContent.includes("Retention changed")'), true)
-          assert.equal(await read('document.querySelector("' + access + '").textContent.includes("Current source retention is full messages")'), true)
-          assert.equal(await read('document.querySelector("' + access + ' select")?.selectedOptions[0]?.textContent.includes("Mote")'), true)
+          const review = access + ' .context-grant-target'
+          await until('document.querySelector("' + access + ' fieldset .primary-button")?.disabled === false')
+          assert.deepEqual(await read('[...document.querySelectorAll("' + review + ' code")].map(node=>node.textContent)'), ['C0821RTL6W', 'T2G6K170S:U8R752A01'])
+          assert.equal(await read('document.querySelector("' + review + ' strong").textContent'), 'Mote')
+          assert.equal(await read('document.querySelector("' + access + ' select").selectedOptions[0].textContent'), 'Mote · topic--launcher--leader')
+          assert.equal(await read('document.querySelector("' + access + ' .context-policy-note").textContent.includes("allows full messages")'), true)
+          assert.deepEqual(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.sources"&&call.input.source).at(-1).input.source'),
+            { adapterId: 'slack', accountId: 'T2G6K170S:U8R752A01', channelId: 'C0821RTL6W' })
           assert.equal(await read(subscribeCalls), beforeSubscribe)
           assert.equal(await read(deliveryCalls), beforeDelivery)
-          await capture('source-grant-' + suffix)
-          await theme('light')
-          await capture('source-grant-light-' + suffix)
-          await theme('dark')
+          await bothThemes('source-grant', review)
           await navigate('context-sources', narrow)
           await until('!!document.querySelector("' + sourceRow + '")')
           await click(button(page, 'Add source'))
@@ -262,16 +283,10 @@ app.whenReady().then(async () => {
         }
         if (page === 'context-access') {
           const picker = panel + ' select[aria-label="Saved source"]'
-          const useSavedExpression = '[...document.querySelectorAll("' + panel + ' button")].find(b => b.textContent === "Use a saved source")'
-          const changeSourceExpression = '[...document.querySelectorAll("' + panel + ' button")].find(b => b.textContent === "Change source")'
-          const useSaved = 'js:' + useSavedExpression
-          const changeSource = 'js:' + changeSourceExpression
-          if (await read('!!(' + useSavedExpression + ')')) await click(useSaved)
+          await click(button(page, 'Use a saved source'))
+          await until('document.querySelector("' + panel + ' .context-grant-target code")?.textContent === "C0821RTL6W"')
+          await click(button(page, 'Change source'))
           const selectSource = async key => {
-            if (!await read('!!document.querySelector(`' + picker + '`)')) {
-              if (await read('!!(' + changeSourceExpression + ')')) await click(changeSource)
-              if (await read('!!(' + useSavedExpression + ')')) await click(useSaved)
-            }
             await until('!!document.querySelector(`' + picker + '`)')
             await read('document.querySelector(`' + picker + '`).focus()')
             for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? key : key.toUpperCase() })
@@ -281,7 +296,9 @@ app.whenReady().then(async () => {
           await selectSource('l')
           await until('document.querySelector("' + panel + ' fieldset").textContent.includes("oc_design_history")')
           assert.equal(await read('document.querySelectorAll("' + panel + ' fieldset input[type=datetime-local]").length'), 2)
-          await until('document.querySelector("' + panel + ' fieldset").textContent.includes("Retention changed")')
+          await until('document.querySelector("' + panel + ' fieldset").textContent.includes("Retention changed from metadata only to full messages")')
+          assert.equal(await read('document.querySelector("' + panel + ' fieldset .primary-button").disabled'), true)
+          assert.equal(await read('document.querySelector("' + panel + ' .context-grant-target").textContent.includes("oc_design_history")'), true)
           await capture('context-retention-' + suffix)
           await theme('light')
           await capture('context-retention-light-' + suffix)
@@ -332,6 +349,40 @@ app.whenReady().then(async () => {
           await capture('context-revoke-' + suffix)
           await click(button(page, 'Cancel'))
         }
+        if (page === 'context-sharing') {
+          await click(button(page, 'Sources'))
+          const row = '[data-settings-pane=context-sources] [data-personal-source=C0821RTL6W]'
+          await until('document.querySelector("' + row + '")')
+          await click('js:[...document.querySelectorAll("' + row + ' button")].find(node=>node.textContent==="Grant this source to a Mote")')
+          const access = '[data-settings-pane=context-access]:not([hidden])'
+          await until('document.querySelector("' + access + ' fieldset .primary-button")?.disabled === false')
+          assert.equal(await read('document.querySelector("' + access + ' fieldset [role=switch]").checked'), true)
+          const last = method => read(`window.conversationChannelsProof.calls.filter(call=>call.method===${JSON.stringify(method)}).at(-1).input`)
+          await click(button('context-access', 'Grant read access'))
+          await until('document.querySelector("' + access + ' .context-detail [role=status]")?.textContent.includes("Grant saved")')
+          const grant = await last('context.subscribe')
+          const original = { target: grant.target, subscriptionId: grant.subscriptionId }
+          await bothThemes('grant-saved', access + ' .context-detail')
+          await click(button('context-access', 'Set up hooks'))
+          await until('document.querySelector("[data-settings-pane=automation-hooks]:not([hidden]) .hook-source")')
+          assert.deepEqual(await last('automation.hooks'), original)
+          assert.equal(await read('document.querySelector(".hook-source h3 code").textContent'), grant.source.channelId)
+          await click(button('automation-hooks', 'Subscriptions'))
+          const selected = '[data-settings-pane=context-subscriptions]:not([hidden]) [data-subscription="' + grant.subscriptionId + '"]'
+          await until('document.querySelector(`' + selected + ' [role=switch]`)?.checked')
+          assert.deepEqual(await last('context.ls'), original)
+          await click(selected + ' [role=switch]')
+          await until('document.querySelector(`' + selected + ' [role=switch]`)?.checked === false')
+          assert.deepEqual(await last('context.delivery'), { ...original, expectedRevision: 0, receiving: false })
+          await bothThemes('grant-paused', selected)
+          await click(button('context-subscriptions', 'Permissions'))
+          await until('document.querySelector(`' + access + ' [data-subscription="' + grant.subscriptionId + '"]`)')
+          assert.deepEqual(await last('context.ls'), original)
+          await click(button('context-access', 'Revoke…'))
+          await click(button('context-access', 'Revoke access'))
+          await until('document.querySelector("' + access + '").textContent.includes("This grant is no longer available")')
+          assert.deepEqual(await last('context.revoke'), { subscriptionId: grant.subscriptionId })
+        }
       }
       if (narrow) {
         await click('[aria-label="Settings section"]')
@@ -373,14 +424,18 @@ app.whenReady().then(async () => {
     assert.equal(facts.calls.filter(call => call.method === 'fixture.connected').length, 2)
     assert.equal(JSON.stringify(facts).includes('illustration-only'), false)
     assert.equal(facts.calls.filter(call => call.method === 'context.source').length, 2)
+    assert.deepEqual(facts.calls.filter(call => call.method === 'automation.history').map(call => call.input.subscriptionId),
+      ['preview-subscription', undefined, 'preview-subscription', undefined])
     assert.deepEqual([...new Set(facts.calls.map(call => call.method).filter(name => name.startsWith('context.')))].sort(),
-      ['context.account', 'context.accounts', 'context.connectors', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.inspect', 'context.item', 'context.ls', 'context.read', 'context.sharing', 'context.source', 'context.sources'])
+      ['context.account', 'context.accounts', 'context.connectors', 'context.delivery', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.inspect', 'context.item', 'context.ls', 'context.read', 'context.revoke', 'context.sharing', 'context.source', 'context.sources', 'context.subscribe'])
     assert.deepEqual(facts.calls.filter(call => call.method === 'context.inspect').map(call => call.input),
       ['unknown-op', 'revoked-op', 'unknown-op', 'revoked-op'].map(operationId => ({ subscriptionId: 'preview-subscription', operationId })))
     assert.deepEqual(facts.calls.filter(call => call.method === 'automation.hook').map(call => call.input.delegated),
       [undefined, false, true, false, true])
     assert.equal(facts.calls.filter(call => call.method === 'device.link').length, 1)
-    assert.equal(facts.calls.some(call => /(?:begin|advance|configure|revoke)$/u.test(call.method)), false, 'Navigation and original inspection create no new side effects')
+    for (const method of ['context.subscribe', 'context.delivery', 'context.revoke'])
+      assert.equal(facts.calls.filter(call => call.method === method).length, 2)
+    assert.equal(facts.calls.some(call => call.method !== 'context.revoke' && /(?:begin|advance|configure|revoke)$/u.test(call.method)), false, 'No platform change')
     result.facts = facts; result.passed = true
   } catch (error) {
     result.failure = { name: error.name, message: error.message, stack: error.stack }
