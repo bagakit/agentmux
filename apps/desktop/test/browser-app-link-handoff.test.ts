@@ -64,6 +64,7 @@ const fakeElectron = vi.hoisted(() => {
     getURL(): string { return this.url }
     getTitle(): string { return this.title }
     isLoading(): boolean { return this.loading }
+    isLoadingMainFrame(): boolean { return this.loading }
     getZoomFactor() { return 1 }
     async loadURL(next: string): Promise<void> {
       this.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: next })

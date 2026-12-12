@@ -75,6 +75,7 @@ const native = vi.hoisted(() => {
     getURL() { return this.url }
     getTitle() { return this.title }
     isLoading() { return this.loading }
+    isLoadingMainFrame() { return this.loading }
     isDestroyed() { return this.destroyed }
     isBeingCaptured() { return false }
     isCurrentlyAudible() { return false }

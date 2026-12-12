@@ -142,6 +142,7 @@ const fakeElectron = vi.hoisted(() => {
     getURL() { return this.url }
     getTitle() { return this.title }
     isLoading() { return this.loading }
+    isLoadingMainFrame() { return this.loading }
     stop = vi.fn(() => { this.loading = false; this.emit('did-stop-loading') })
     isDestroyed() { return this.destroyed }
     isBeingCaptured() { return false }
@@ -284,6 +285,31 @@ describe('Browser public navigation observation', () => {
       expect(manager.target('original')).toEqual(original)
       expect(f.children[0]!.webContents.isDestroyed()).toBe(false)
     } finally { await rpc.dispose(); await server.stop(); manager.dispose() }
+  })
+
+  it.each(['commit', 'stop', 'failure'] as const)('keeps an unscoped native failure off a pending page until %s', async outcome => {
+    const f = fakeWindow(), manager = browserManager(f.window)
+    const id = 'pending-page', url = 'https://page.example.test/request', failed = 'https://redirect.example.test/target'
+    try {
+      await manager.create(id, url, 'workspace-a')
+      const contents = f.children[0]!.webContents
+      contents.loading = true
+      contents.emitDetails('did-start-navigation', { url, isMainFrame: true, isSameDocument: false })
+      const navigationId = manager.target(id)!.navigationId
+      const before = f.sent.length
+      contents.emit('did-fail-load', -105, 'Main frame failed', failed, true)
+      expect(manager.target(id)!.navigation).toMatchObject({ requestedUrl: url, error: null })
+      expect(f.sent.slice(before).some(event => event.type === 'updated' && event.browser.error)).toBe(false)
+      if (outcome === 'stop') manager.stopLoading(id, navigationId)
+      else {
+        if (outcome === 'commit') contents.emit('did-navigate', url)
+        contents.loading = false
+        contents.emit('did-stop-loading')
+      }
+      const error = outcome === 'failure' ? 'Main frame failed (-105)' : null
+      expect(manager.target(id)!.navigation).toMatchObject({ navigationId, requestedUrl: error ? failed : url, error, loading: false })
+      expect(f.sent.findLast(event => event.type === 'updated')?.browser.error).toBe(error)
+    } finally { manager.dispose() }
   })
 
   it.each(['main-frame-event', 'provisional-rejection'] as const)('keeps original navigation facts through RPC CLI and pageInfo after %s', async trigger => {
