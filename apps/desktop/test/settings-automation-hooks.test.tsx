@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
-import type { AutomationHook } from '@agentmux/core'
+import type { AutomationHook, AutomationHookExecution, AutomationHookReceipt } from '@agentmux/core'
+import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { moteScheduleInputOperationId, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
@@ -322,6 +325,213 @@ const mention = { ...saved.rules[0]!, event: 'mention' as const, debounceMs: 125
 const direct = { ...dedicated, event: 'direct' as const, access: 'hits' as const, debounceMs: 0 }
 const preview = () => pane().querySelector('[aria-label="Preview the next message"] [role="status"]')!.textContent
 const configured = { ...source, rules: [dedicated, mention, direct], context: live }
+
+const destinationField = () => pane().querySelector<HTMLTextAreaElement>('[aria-label="Hook destination ID"]')!
+const destinationIds = () => [...pane().querySelectorAll('[aria-label="Hook destinations"] code')].map(node => node.textContent)
+async function pickDestination(id: string) {
+  const row = [...pane().querySelectorAll('[aria-label="Hook destinations"] code')].find(node => node.textContent === id)!
+  await act(async () => row.closest('button')!.click())
+}
+const scheduleScope = { status: 'confirmed' as const, moteId: moteTopics[0]!.id, directoryPaths: [moteTopics[0]!.directoryPath] }
+function arrangement(loopId: string, changes: Partial<ContinuousProgressLoop> = {}): ContinuousProgressLoop {
+  return { loopId, hostId: 'local', workspacePath: scheduleScope.directoryPaths[0]!, agentSessionId: 'unrelated-session', providerId: 'fixture',
+    intervalMs: 1000, nextCheckAt: 100000, afterMs: 90000, status: 'active', revision: 1, creationOperationId: 'create-' + loopId,
+    prompt: 'Sensitive schedule instructions', ...(!changes.moteWork && !changes.threadSpace && { futureIntentId: 'intent-' + loopId }), ...changes }
+}
+function internalSchedule(mote: MotePreferencesTarget, loopId: string, conversationId: string, thread: 'shared' | 'reuse' | 'per-occurrence') {
+  return arrangement(loopId, { agentSessionId: '', providerId: '', moteWork: { kind: 'internal', mote, thread }, lastOccurrenceAt: 1000,
+    lastMotePublication: { conversationId, agentSessionId: 'private-session', runId: 'private-run', occurrenceAt: 1000,
+      operationId: `scheduled/${loopId}/1000`, messageId: moteScheduleInputOperationId(loopId, 1000) } })
+}
+
+it.each(['thread', 'agent'] as const)('chooses the first %s destination from this Home’s schedules without any existing hook', async kind => {
+  const context = vi.spyOn(api.userContext, 'call')
+  const inspect = vi.spyOn(api.schedule, 'inspect')
+  const history = vi.spyOn(api.schedule, 'history')
+  const list = vi.spyOn(api.schedule, 'list')
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [source], next: null })
+    .mockRejectedValueOnce(new Error('Host could not confirm this destination'))
+  await open()
+  const { target } = call.mock.calls[0]![1]
+  const threadSpace = { ...target, expectedResource: { ...target.expectedResource, workspacePath: scheduleScope.directoryPaths[0]! } }
+  const schedules = [
+    internalSchedule(target, 'first', 'internal-thread', 'reuse'), internalSchedule(target, 'single', 'one-off', 'per-occurrence'),
+    internalSchedule(target, 'second', 'shared-thread', 'shared'), internalSchedule(target, 'third', 'shared-thread', 'shared'),
+    arrangement('member', { targetAgentId: 'persistent-member', threadSpace }),
+    arrangement('other', { targetAgentId: 'another-member' }), arrangement('duplicate', { targetAgentId: 'persistent-member' }),
+    arrangement('no-binding'), arrangement('other-space', { targetAgentId: 'foreign-member', threadSpace: { ...threadSpace, spaceId: 'other' } })
+  ]
+  list.mockImplementationOnce(async request => validateScheduleRpcResult('schedule.list', {
+    executionScope: 'connected-host', moteScope: scheduleScope, schedules
+  }, request))
+  await action('Set up Group messages')
+  await field('Hook prompt', group.prompt)
+  await field('Hook message access', 'around')
+  await field('Hook Thread', kind)
+  expect(list).not.toHaveBeenCalled()
+  await click('From schedules')
+  expect(list.mock.calls).toEqual([[{ mote: target, limit: 20 }]])
+  expect(destinationField().value).toBe('')
+  expect(destinationIds()).toEqual(kind === 'thread' ? ['internal-thread', 'shared-thread'] : ['persistent-member', 'another-member'])
+  expect(pane().textContent).not.toMatch(/Sensitive schedule|private-session|private-run|unrelated-session|foreign-member/)
+  expect(pane().textContent).toContain('Host checks eligibility')
+  expect(pane().textContent).toContain('Current access is unconfirmed')
+  const id = kind === 'thread' ? 'shared-thread' : 'persistent-member'
+  await field('Filter destination IDs', id.toUpperCase())
+  expect(destinationIds()).toEqual([id])
+  await pickDestination(id)
+  expect(document.activeElement).toBe(destinationField())
+  expect(destinationField().value).toBe(id)
+  expect(call).toHaveBeenCalledOnce()
+  await click('Enable hook')
+  const { thread: _, ...input } = group
+  const destination = kind === 'thread' ? { kind, threadId: id } : { kind, agentId: id }
+  expect(call.mock.calls[1]).toEqual(['automation.hook', { target, subscriptionId: source.subscriptionId, enabled: true, rule: { ...input, destination } }])
+  expect(pane().textContent).toContain('Host could not confirm this destination')
+  expect(destinationField().value).toBe(id)
+  expect(list).toHaveBeenCalledOnce()
+  expect(context).not.toHaveBeenCalled()
+  expect(inspect).not.toHaveBeenCalled()
+  expect(history).not.toHaveBeenCalled()
+})
+
+it('retries the exact schedule page without replacing the manual draft or exposing a failed read', async () => {
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [source], next: null })
+  const cursor = 'a'.repeat(64) + ':0:2'
+  const result = { executionScope: 'connected-host' as const, moteScope: scheduleScope }
+  const list = vi.spyOn(api.schedule, 'list')
+    .mockResolvedValueOnce({ ...result, schedules: [arrangement('unbound')], nextCursor: cursor })
+    .mockRejectedValueOnce(new Error('Private server response'))
+    .mockResolvedValueOnce({ ...result, schedules: [arrangement('found', { targetAgentId: 'second-page' })] })
+    .mockResolvedValueOnce({ ...result, schedules: [], moteScope: { status: 'unconfirmed', reason: 'Private directory' } })
+  await open()
+  const { target } = call.mock.calls[0]![1]
+  await action('Set up Group messages')
+  await field('Hook Thread', 'agent')
+  await field('Hook destination ID', 'manual')
+  await click('From schedules')
+  expect(pane().textContent).toContain('No Agent IDs on this page')
+  expect(list).toHaveBeenCalledOnce()
+  await click('Next schedules')
+  expect(pane().textContent).toContain('You can still enter an ID')
+  expect(pane().textContent).not.toContain('Private server response')
+  await click('Retry')
+  expect(list.mock.calls.slice(1)).toEqual(Array(2).fill([{ mote: target, limit: 20, cursor }]))
+  expect(destinationIds()).toEqual(['second-page'])
+  await click('Back to first page')
+  expect(list.mock.calls.at(-1)).toEqual([{ mote: target, limit: 20 }])
+  expect(pane().textContent).toContain('Some schedule locations are unconfirmed')
+  expect(pane().textContent).not.toMatch(/Private directory|Private server response/)
+  expect(destinationIds()).toEqual([])
+  expect(destinationField().value).toBe('manual')
+  expect(call).toHaveBeenCalledOnce()
+})
+
+function hookRun(id: number, changes?: Partial<AutomationHookExecution>): AutomationHookReceipt {
+  return { id, subscriptionId: source.subscriptionId, at: id, scheduleId: 'schedule', submissionId: 'submission', through: id,
+    ...(changes && { execution: { event: 'group', count: 1, revision: 1, status: 'accepted', agentSessionId: 'private-session', ...changes } }) }
+}
+
+it('uses original hook destinations and exact count-only Thread revisions, replacing each history page', async () => {
+  const list = vi.spyOn(api.schedule, 'list')
+  const events = [
+    hookRun(25, { event: 'mention', threadId: 'reusable' }), hookRun(24, { threadId: 'reads-messages' }),
+    hookRun(23, { event: 'mention', revision: 2, threadId: 'different-revision' }),
+    hookRun(22, { destination: { kind: 'agent', agentId: 'persistent-id' }, issue: 'Private details' }),
+    hookRun(21, { status: 'unknown', destination: { kind: 'agent', agentId: 'unknown-agent' } }),
+    hookRun(20, { status: 'completed', threadId: 'explicit', destination: { kind: 'thread', threadId: 'explicit' } }),
+    ...Array.from({ length: 14 }, (_, index) => hookRun(19 - index))
+  ]
+  const first = { events, buckets: [], next: 6 }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [configured], next: null })
+    .mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('Private failure')).mockResolvedValueOnce({
+      events: [hookRun(5, { event: 'mention', threadId: 'older' })], buckets: [], next: null
+    }).mockResolvedValueOnce(first)
+  await open()
+  const { target } = call.mock.calls[0]![1]
+  const request = { target, from: 0, to: Number.MAX_SAFE_INTEGER, limit: 20 }
+  await action('Edit Group messages')
+  await field('Hook Thread', 'thread')
+  await click('From hooks')
+  expect(call.mock.calls[1]).toEqual(['automation.history', request])
+  expect(destinationIds()).toEqual(['reusable', 'explicit'])
+  await click('Next hook runs')
+  expect(pane().textContent).toContain('Showing the previous page')
+  expect(pane().textContent).not.toContain('Private failure')
+  expect(destinationIds()).toEqual(['reusable', 'explicit'])
+  await click('Retry')
+  expect(call.mock.calls.slice(-2)).toEqual(Array(2).fill(['automation.history', { ...request, before: 6 }]))
+  expect(destinationIds()).toEqual(['older'])
+  await pickDestination('older')
+  expect(destinationField().value).toBe('older')
+  await field('Hook Thread', 'agent')
+  expect(destinationField().value).toBe('')
+  await click('From hooks')
+  expect(destinationIds()).toEqual(['persistent-id'])
+  expect(pane().textContent).not.toMatch(/private-session|Private details/)
+  await pickDestination('persistent-id')
+  expect(destinationField().value).toBe('persistent-id')
+  expect(call).toHaveBeenCalledTimes(5)
+  expect(list).not.toHaveBeenCalled()
+})
+
+it('keeps enabled same-Home IDs usable while history is offline without exposing other prompts or promising delivery', async () => {
+  const { thread: _, ...fields } = group
+  const previous: AutomationHook = { ...source, subscriptionId: 'previous', rules: [
+    { ...fields, prompt: 'Private prompt', revision: 2, enabled: true, destination: { kind: 'agent', agentId: 'saved-agent' } },
+    { ...fields, event: 'mention', revision: 1, enabled: false, destination: { kind: 'agent', agentId: 'paused-agent' } }
+  ] }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [source, previous], next: null })
+    .mockRejectedValueOnce(new Error('Offline'))
+  await open()
+  await action('Set up Group messages')
+  await field('Hook Thread', 'agent')
+  await click('From hooks')
+  expect(destinationIds()).toEqual(['saved-agent'])
+  expect(pane().querySelector('[aria-label="Hook destinations"]')?.textContent).not.toContain('Private prompt')
+  await pickDestination('saved-agent')
+  expect(destinationField().value).toBe('saved-agent')
+  expect(pane().textContent).toContain('Host checks eligibility')
+  expect(call.mock.calls.map(([method]) => method)).toEqual(['automation.hooks', 'automation.history'])
+})
+
+function pendingDestinationPage<Page>() {
+  let resolve!: (page: Page) => void
+  const promise = new Promise<Page>(finish => { resolve = finish })
+  return { promise, resolve }
+}
+
+it('retires late destination reads on a change of type or Home', async () => {
+  const oldSchedules = pendingDestinationPage<Awaited<ReturnType<typeof api.schedule.list>>>()
+  const oldHistory = pendingDestinationPage<{ events: AutomationHookReceipt[]; next: null; buckets: [] }>()
+  const list = vi.spyOn(api.schedule, 'list').mockReturnValueOnce(oldSchedules.promise)
+  const opened = { hooks: [source], next: null }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce(opened).mockReturnValueOnce(oldHistory.promise).mockResolvedValueOnce(opened)
+  await open(2)
+  await select(1)
+  const { target } = call.mock.calls[0]![1]
+  await action('Set up Group messages')
+  await field('Hook Thread', 'agent')
+  await click('From schedules')
+  await field('Hook Thread', 'thread')
+  await click('From hooks')
+  await act(async () => oldSchedules.resolve({ executionScope: 'connected-host', moteScope: scheduleScope,
+    schedules: [arrangement('old', { targetAgentId: 'late-agent' })] }))
+  expect(pane().textContent).toContain('Reading hook history')
+  expect(pane().textContent).not.toContain('late-agent')
+  await select(2)
+  await action('Set up Group messages')
+  await field('Hook Thread', 'thread')
+  await field('Hook destination ID', 'new-home')
+  await act(async () => oldHistory.resolve({ events: [hookRun(1, { threadId: 'late-thread',
+    destination: { kind: 'thread', threadId: 'late-thread' } })], next: null, buckets: [] }))
+  expect(pane().textContent).not.toContain('late-thread')
+  expect(destinationField().value).toBe('new-home')
+  expect(list.mock.calls).toEqual([[{ mote: target, limit: 20 }]])
+  expect(call.mock.calls[1]?.[1].target).toEqual(target)
+  expect(call.mock.calls[2]?.[1].target).not.toEqual(target)
+  expect(call).toHaveBeenCalledTimes(3)
+})
 
 it.each([0, 49])('previews saved routes without reading, writing or revisiting %i unrelated subscriptions', async count => {
   const other = vi.fn(() => configured.rules)
