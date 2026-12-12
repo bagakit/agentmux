@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { BrowserPane } from '../src/renderer/src/components/BrowserPane'
+import { isMacPlatform } from '../src/renderer/src/lib/host-platform'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import type { BrowserSnapshot } from '../src/shared/contracts'
@@ -48,7 +49,7 @@ it('keeps the original address and real leave controls while restore remains unc
   expect(restore).toHaveBeenCalledExactlyOnceWith(page.id, { workspaceId: 'original-workspace', profileId: page.profileId, mode: page.mode, viewport: page.viewport })
   await act(async () => waiting.resolve(page)); expect(address().value).toBe('keep this human draft')
 })
-it('retains the exact failure and explicitly retries the same owner without reloading or losing a draft', async () => {
+it.each(['body', 'toolbar', 'More', 'shortcut'])('retries the same failed connection via %s without reloading or losing a draft', async origin => {
   const waiting = deferred<BrowserSnapshot>(), retried = deferred<BrowserSnapshot>()
   const restore = vi.spyOn(api.browser, 'restore').mockReturnValueOnce(waiting.promise).mockReturnValueOnce(retried.promise)
   const apply = vi.spyOn(useAppStore.getState(), 'applyBrowserEvent'), report = vi.spyOn(useAppStore.getState(), 'reportError'), reload = vi.spyOn(api.browser, 'reload')
@@ -56,13 +57,54 @@ it('retains the exact failure and explicitly retries the same owner without relo
   await act(async () => waiting.reject(new Error('Profile metadata could not be read')))
   expect(container.textContent).toContain('Browser connection needs attention'); expect(container.textContent).toContain('Profile metadata could not be read')
   expect(address().value).toBe('my next search'); expect(report).not.toHaveBeenCalled()
-  const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent === 'Retry connection')!
-  expect(retry).toBeDefined(); await act(async () => retry.click())
+  const toolbar = container.querySelector<HTMLButtonElement>('[aria-label="Retry browser connection"]')!
+  const shortcut = () => act(async () => {
+    address().dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true, metaKey: isMacPlatform(), ctrlKey: !isMacPlatform() }))
+  })
+  if (origin === 'More') {
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="More browser tools"]')!
+    await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    const item = [...document.querySelectorAll<HTMLElement>('.browser-menu [role="menuitem"]')].find(node => node.textContent?.trim() === 'Retry browser connection')!
+    await act(async () => item.click())
+  } else if (origin === 'shortcut') await shortcut()
+  else {
+    const button = origin === 'toolbar' ? toolbar : [...container.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent === 'Retry connection')!
+    await act(async () => button.click())
+  }
+  expect(toolbar.disabled).toBe(true)
+  await shortcut()
   expect(restore).toHaveBeenCalledTimes(2); expect(restore.mock.calls[1]).toEqual(restore.mock.calls[0]); expect(reload).not.toHaveBeenCalled()
   await act(async () => retried.resolve({ ...page, navigationId: 'confirmed-original' }))
   expect(container.textContent).not.toContain('Browser connection needs attention'); expect(container.textContent).not.toContain('Restoring browser')
   expect(apply).toHaveBeenCalledWith({ type: 'updated', browser: { ...page, navigationId: 'confirmed-original' } }, page.navigationId); expect(address().value).toBe('my next search')
 })
+it('keeps page navigation independent of external opens and deduplicates each pending URL', async () => {
+  const pending = deferred<void>(), next = deferred<void>()
+  const external = vi.spyOn(api.ui, 'openExternal').mockReturnValueOnce(pending.promise).mockReturnValueOnce(next.promise)
+  const navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
+  const back = vi.spyOn(api.browser, 'back').mockResolvedValue(undefined)
+  const original = { ...page, canGoBack: true, loading: false }
+  await render(false, original)
+  const open = container.querySelector<HTMLButtonElement>('[aria-label="Open in external browser"]')!
+  await act(async () => open.click())
+  await act(async () => open.click())
+  expect(external).toHaveBeenCalledExactlyOnceWith(page.url)
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Back"]')!.click())
+  expect(back).toHaveBeenCalledExactlyOnceWith(page.id)
+  const url = 'https://another.example.test/docs'
+  await fill(url)
+  await act(async () => { address().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(page.id, url)
+  await render(false, { ...original, url })
+  await act(async () => open.click())
+  expect(external.mock.calls).toEqual([[page.url], [url]])
+  await act(async () => pending.resolve())
+  expect(open.disabled).toBe(true)
+  await act(async () => next.resolve())
+  expect(open.disabled).toBe(false)
+  expect(navigate).toHaveBeenCalledOnce()
+})
+
 it('ignores a late rejected restore after the original projection unmounts', async () => {
   const waiting = deferred<BrowserSnapshot>(), report = vi.spyOn(useAppStore.getState(), 'reportError')
   vi.spyOn(api.browser, 'restore').mockReturnValue(waiting.promise)
