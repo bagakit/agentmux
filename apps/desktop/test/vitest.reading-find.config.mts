@@ -7,6 +7,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const component = 'packages/client-ui/src/components/ReadingFind.tsx'
 const helper = 'packages/client-ui/src/lib/reading-find.ts'
 const changes = {
+  'shared-highlight': [component, 'if (!marks.size) registry.delete(name)', 'registry.delete(name)'],
   'history-answer': ['apps/desktop/src/renderer/src/lib/history-hit-excerpt.ts', "item.kind === 'user-message' ? item.questionAnswers", "item.kind === 'user-message' ? undefined"],
   'history-scope': ['apps/desktop/src/renderer/src/lib/use-focus-history-search.ts', "mode: 'history', query, hostId: reference.hostId,", "mode: 'history', query: '', hostId: reference.hostId,"],
   subtree: [component, '}, [children])', '}, [children, query, currentResult.index])'],

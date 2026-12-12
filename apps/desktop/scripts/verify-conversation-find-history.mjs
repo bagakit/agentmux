@@ -15,6 +15,7 @@ try {
   assert.equal(baseline.status, 0, baseline.stderr + baseline.stdout)
   assert.match(baseline.stdout, /reading-find\.test\.tsx.*\([1-9]\d* tests\)/)
   for (const [name, test, module, failure] of [
+    ['shared-highlight', 'keeps separate simultaneous workface highlights', 'ReadingFind.tsx', /to have a length of 2 but got 1/],
     ['history-scope', 'continues in exact recorded history', 'use-focus-history-search.ts', /expected .*no local match|no local match ["']/s],
     ['history-answer', 'shows the submitted answers', 'history-hit-excerpt.ts', /expected .*原记录中的文字匹配.*当前分支/s]
   ]) {

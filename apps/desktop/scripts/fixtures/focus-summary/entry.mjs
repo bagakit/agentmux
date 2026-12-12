@@ -3,6 +3,10 @@ import '../focus-context-card-interaction/entry.mjs'
 import '../../../src/renderer/src/components/settings/settings-agents-editor.css'
 import '../../../src/renderer/src/components/settings/recovery-activity.css'
 import '../../../src/renderer/src/components/settings/host-network-panel.css'
+import { createElement } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
+import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { agentOperationKey } from '../../../src/renderer/src/lib/agent-operation'
 import { createAgentInformationRoot } from '../../../test/helpers/agent-information-root'
@@ -11,6 +15,13 @@ import { createAgentInformationRoot } from '../../../test/helpers/agent-informat
 // recaps. Production Global/Row/Reader/projection and input owners stay intact.
 const readerHost = document.createElement('div'); document.body.append(readerHost)
 createAgentInformationRoot(readerHost).render(null)
+window.mountIdleReader = host => {
+  const root = createRoot(host)
+  flushSync(() => root.render(createElement(ReadingFind, {
+    source: 'retained', active: false, label: 'retained text', bodySelector: 'p', scrollSelector: 'p'
+  }, createElement('p', null, 'Retained text'))))
+  return () => root.unmount()
+}
 const held = useAppStore.getState(), template = held.timelines['recap-a']
 const completeReason = 'Original Runtime interrupted this Run. 原 Session、草稿和已记录回复仍保留；请在原工作面核对并恢复，不创建替代会话。'
 const originalReply = '历史摘录：已核对调用链与滚动锚点，下一步比较窄窗口。原文与准确来源保留，不能把历史摘录当作当前执行结果。'

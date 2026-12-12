@@ -22,7 +22,7 @@ let nextItems: readonly AgentTimelineItem[] | null = null
 const reference = { hostId: 'reader-host', agentSessionId: 'reading-session' }
 const source = { providerId: 'codex', nativeSessionId: 'reading-native' }
 const highlights = new Map<string, Highlight>()
-class TestHighlight extends Set<Range> { constructor(...ranges: Range[]) { super(ranges) } }
+class TestHighlight extends Set<Range> { priority = 0; constructor(...ranges: Range[]) { super(ranges) } }
 const tick = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }) }
 beforeEach(async () => {
   nextItems = null
@@ -185,8 +185,8 @@ it('cleans highlights and rejects retained handlers across same-text file A-B-A,
 it('does not intercept editable Ctrl+F or IME Escape/Enter and keeps separate simultaneous workface highlights', async () => {
   await render(<>{activity()}<div style={{ height: 400 }}>{file()}</div></>)
   await click(button('Find in loaded conversation')); await query('alpha')
-  const firstNames = [...highlights.keys()]
-  expect(firstNames).toHaveLength(2)
+  const original = current()!
+  expect(original.toString()).toBe('alpha')
   expect(count()).toBe('1 / 2')
   await click(button('Find in loaded Markdown preview'))
   const fields = host.querySelectorAll<HTMLInputElement>('input[type="search"]'), field = fields[1]!
@@ -195,8 +195,20 @@ it('does not intercept editable Ctrl+F or IME Escape/Enter and keeps separate si
   await act(async () => field.dispatchEvent(escape)); expect(escape.defaultPrevented).toBe(false)
   await act(async () => field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })))
   await query('beta', field)
-  expect(highlights.size).toBe(4)
-  expect(firstNames.every(name => highlights.has(name))).toBe(true)
+  const selected = () => Array.from(highlights.get('reading-find-current') ?? [])
+  const matches = () => Array.from(highlights.get('reading-find') ?? [])
+  expect(highlights.get('reading-find-current')!.priority).toBeGreaterThan(highlights.get('reading-find')!.priority)
+  expect(selected().map(range => range.toString())).toEqual(['alpha', 'beta'])
+  expect(matches().map(range => range.toString())).toEqual(['alpha', 'alpha', 'beta', 'beta'])
+  const firstFileHit = selected()[1]!
+  await click(host.querySelectorAll<HTMLButtonElement>('[aria-label="Next match"]')[1]!)
+  expect(selected()).toHaveLength(2)
+  expect(selected()[0]).toBe(original)
+  expect(selected()[1]).not.toBe(firstFileHit)
+  expect(matches()).toContain(firstFileHit)
+  await click(host.querySelectorAll<HTMLButtonElement>('[aria-label="Close find"]')[1]!)
+  expect(selected()).toEqual([original])
+  expect(matches().map(range => range.toString())).toEqual(['alpha', 'alpha'])
   const editable = document.createElement('textarea'); host.querySelector('.reading-find__content')!.append(editable); editable.focus()
   const find = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true })
   await act(async () => editable.dispatchEvent(find)); expect(find.defaultPrevented).toBe(false)

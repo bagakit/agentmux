@@ -44,6 +44,23 @@ function sampleOverlay() {
   return { count }
 }
 
+function sampleReader() {
+  const host = document.createElement('div')
+  host.style.cssText = 'position:fixed;visibility:hidden'
+  document.body.append(host)
+  void host.offsetHeight
+  performance.mark('style-start')
+  const unmount = window.mountIdleReader(host)
+  void host.offsetHeight
+  const mounted = !!host.querySelector('.reading-find__content p')
+  unmount()
+  void host.offsetHeight
+  performance.mark('style-end')
+  const removed = !host.childElementCount
+  host.remove()
+  return { mounted, removed }
+}
+
 async function measure(win, read, sample = samplePens) {
   const events = [], debug = win.webContents.debugger
   let complete
@@ -104,6 +121,7 @@ exports.verifyWorkingIcon = async function ({ win, read, until, stable, shot, re
   const visible = '.global-focus-main .semantic-icon-work-pen'
   result.work = {}
   result.overlay = {}
+  result.readers = {}
   for (const size of [count, 650]) {
     await read(`window.cardInteractionScene.titleLayout(${size}, 2, ${count})`)
     await until('eight visible working cards', () => read(`document.querySelectorAll('${visible}').length === ${count}`))
@@ -113,8 +131,12 @@ exports.verifyWorkingIcon = async function ({ win, read, until, stable, shot, re
     assert.equal(overlay.count, size)
     assert.ok(overlay.elements.length && overlay.elements.every(Number.isFinite))
     result.overlay[size] = overlay.elements
+    const reader = await measure(win, read, sampleReader)
+    assert.ok(reader.mounted && reader.removed && reader.elements.length && reader.elements.every(Number.isFinite))
+    result.readers[size] = reader.elements
   }
   assert.deepEqual(result.overlay[650], result.overlay[count], 'Moving a sibling must not restyle retained cards')
+  assert.deepEqual(result.readers[650], result.readers[count], 'Mounting a reader must not restyle retained cards')
   await shot('working.png', 'Visible Working cards during motion')
   // Restore the former production rule against the same mounted drawing.
   await read(`window.oldRule = document.createElement('style'); oldRule.textContent = '.semantic-icon-work-pen > svg {animation-play-state: inherit}'; document.head.append(oldRule)`)
