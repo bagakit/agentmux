@@ -1,5 +1,6 @@
 import { isolateCoreFixtureEnvironment } from '../helpers/isolate-core-environment'
 import { testWorkbenchUserState } from '../helpers/workbench-user-state-fixture'
+import { prepareSettingsIpcDirectory } from '../helpers/settings-ipc-fixture'
 const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => await import("../../../../test/fixture-values.mjs"))
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../../scripts/lib/fixture-values.mjs"))
 import { localRuntimeConnector } from '../helpers/local-runtime-connector.js'
@@ -70,6 +71,7 @@ export async function owningBridge(actual?: { client: AgentMuxClient; store: Age
   isolateCoreFixtureEnvironment(actual ? dirname(actual.client.agentMessageQueuePath()) : root)
   if (actual) vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', actual.client.agentMessageQueuePath())
   bridge.directory = root
+  await prepareSettingsIpcDirectory(root)
   await mkdir(join(root, 'Local Storage', 'leveldb'), { recursive: true })
   const runtime = new RuntimeController(actual?.store ?? new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector, actual?.scratchTopics)
   const durable = { kind: 'agent', agentSessionId: control.agentSessionId, providerId: 'codex', executorId: 'private',
