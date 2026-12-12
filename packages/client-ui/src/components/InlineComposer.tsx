@@ -438,7 +438,13 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     // React node views flush synchronously. Apply external drafts after this effect has committed.
     let cancelled = false
     queueMicrotask(() => {
-      if (cancelled || editor.isDestroyed || composition.current) return
+      if (cancelled || editor.isDestroyed) return
+      if (composition.current) {
+        // The host can accept an edit before compositionend. Retire the preview snapshot
+        // without replacing the native preedit DOM. compositionend reports the final caret.
+        if (!props.historyNavigation) historyOrigin.current = null
+        return
+      }
       syncDraft(editor)
     })
     return () => { cancelled = true }
