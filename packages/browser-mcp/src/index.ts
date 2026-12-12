@@ -101,7 +101,9 @@ export async function createBrowserMcpServer(options: { endpoint: AgentMuxRpcEnd
       if (catalog.status === 'rejected') return content({ ...discovery, targetError, error: errorFacts(catalog.reason) }, true)
       return content({ ...discovery, targetError })
     })
-  server.registerTool('browser_call', { description: 'Invoke an original Browser RPC method with its original params. Supply exact Browser/operation IDs. Caller identity and human approvals cannot be supplied here. Stop uses browser.stop with the original operationId; cancelling this tool does not assert page cancellation. After a stop or unknown effect, inspect the original operation and page before continuing. Do not replay uncertain actions.',
+  server.registerTool('browser_call', { description: 'Invoke an original Browser RPC method with its original params. Supply exact Browser/operation IDs. Caller identity and human approvals cannot be supplied here. Stop uses browser.stop with the original operationId. Cancelling this tool does not assert page cancellation. ' +
+      'For browser.run, even without isError, check structuredContent.result.outcome.kind. For completed, verify the site’s result separately. For script-failed, stopped or indeterminate, call browser.inspect with structuredContent.result.runOperation.id. ' +
+      'After a stop or unknown effect, inspect the original operation and page before continuing. Do not replay uncertain actions.',
     inputSchema: z.object({ method: z.enum(BROWSER_RPC_CALL_METHODS), params: z.record(z.string(), z.unknown()) }).strict() },
     async ({ method, params }, ctx) => {
       // JSON enters the existing typed RPC boundary here; its original service parsers validate business params.
