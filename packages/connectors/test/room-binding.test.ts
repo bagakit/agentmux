@@ -165,7 +165,7 @@ describe('original room binding and grants', () => {
     const original = await f.bindings.grant(input, context)
     const linked = await f.bindings.relink({ ...f.input, operationId: 'same-scope', expectedRevision: 1 }, context)
     expect(linked).toMatchObject({ state: 'applied', binding: { revision: 2 } })
-    expect(f.bindings.findGrant({ connectionId: config.connectionId, externalConversationId: f.input.externalConversationId, actor })).toMatchObject({ grantId: input.grantId, revision: 2, bindingRevision: 2, state: 'active', capabilities: ['input'] })
+    expect(f.bindings.findGrant({ connectionId: config.connectionId, externalConversationId: f.input.externalConversationId, actor })).toMatchObject({ grantId: input.grantId, revision: 1, bindingRevision: 1, state: 'active', capabilities: ['input'] })
     expect(f.bindings.readGrant(input.grantId, 1)).toEqual(original.state === 'applied' ? original.grant : null)
     expect(f.bindings.readOperation(input.operationId)).toEqual(original)
     await f.unchanged()
@@ -188,23 +188,29 @@ describe('original room binding and grants', () => {
     await f.unchanged()
   })
   it.each([
-    { dimension: 'input', state: 'active' }, { dimension: 'publication', state: 'active' },
-    { dimension: 'input', state: 'revoked' }, { dimension: 'publication', state: 'revoked' }
-  ] as const)('carries exact $state member decisions when only $dimension filtering changes', async ({ dimension, state }) => {
+    { dimension: 'input', state: 'active' }, { dimension: 'same-scope', state: 'active' },
+    { dimension: 'input', state: 'revoked' }, { dimension: 'same-scope', state: 'revoked' }
+  ] as const)('carries exact $state member decisions across a continuous $dimension edit', async ({ dimension, state }) => {
     const f = await fixture(); await f.bindings.bind(f.input, context)
     const actor = { application: config.application, idType: 'open_id', userId: 'original-member' }
     const input = { operationId: 'original-grant', bindingId: f.input.bindingId, expectedBindingRevision: 1, grantId: 'original-grant', expectedRevision: null,
       actor, capabilities: ['input', 'answer', 'permission'] as ['input', 'answer', 'permission'], state }
     const first = await f.bindings.grant(input, context)
     expect(first.state).toBe('applied'); if (first.state !== 'applied') throw new Error('Original grant not applied')
-    const scope = { ...f.input.scope, ...(dimension === 'input' ? { input: 'all-messages' as const } : { publication: 'future-shared-conversation' as const }) }
+    const scope = dimension === 'input' ? { ...f.input.scope, input: 'all-messages' as const } : f.input.scope
     const linked = await f.bindings.relink({ ...f.input, operationId: 'filter-change', expectedRevision: 1, scope }, context)
     expect(linked).toMatchObject({ state: 'applied', binding: { revision: 2, scope } })
     const current = f.bindings.findGrant({ connectionId: config.connectionId, externalConversationId: f.input.externalConversationId, actor })
-    expect(current, 'same-subject filtering retains the exact original member decision').toEqual({ ...first.grant, revision: 2, bindingRevision: 2 })
+    expect(current, 'same-subject filtering retains the exact original member decision').toEqual(first.grant)
+    expect(f.bindings.readGrant(input.grantId, 2)).toBeNull()
+    expect(f.bindings.effectiveGrant(f.input.bindingId, 2, actor)).toMatchObject({ state, source: { revision: 1 } })
     expect(f.bindings.readGrant(input.grantId, 1)).toEqual(first.grant)
     expect(f.bindings.readOperation(input.operationId)).toEqual(first)
-    expect(f.bindings.publicationAuthority(f.input.bindingId, 1)).toMatchObject({ authorized: false, reason: 'binding-revised' })
+    expect(f.bindings.publicationAuthority(f.input.bindingId, 1).authorized).toBe(true)
+    expect(await f.bindings.grant({ ...input, operationId: 'old-binding', expectedRevision: 1 }, context))
+      .toMatchObject({ state: 'refused', code: 'ROOM_BINDING_REVISION_CONFLICT' })
+    expect(await f.bindings.grant({ ...input, operationId: 'explicit-revoke', state: 'revoked', capabilities: [],
+      expectedBindingRevision: 2, expectedRevision: 1 }, context)).toMatchObject({ state: 'applied', grant: { state: 'revoked', revision: 2, bindingRevision: 2 } })
     const stale = await f.bindings.grant({ ...input, operationId: 'stale-grant-write', expectedBindingRevision: 2, expectedRevision: 1 }, context)
     expect(stale).toEqual({ operationId: 'stale-grant-write', action: 'grant', state: 'refused', code: 'ROOM_GRANT_REVISION_CONFLICT' })
     expect(await f.bindings.grant({ ...input, operationId: 'other-actor', expectedBindingRevision: 2, expectedRevision: 2, actor: { ...actor, userId: 'different-member' } }, context)).toMatchObject({ state: 'refused', code: 'ROOM_GRANT_ACTOR_MISMATCH' })

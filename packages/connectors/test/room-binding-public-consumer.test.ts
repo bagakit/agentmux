@@ -151,17 +151,20 @@ describe('room binding real public consumers', () => {
     const afterInput = await sdk.call('connection.binding.inspect', { bindingId: f.input.bindingId })
     memberEvidence.push({ stage: 'input-filter', saved, originalGrant: confirmed.operation, revoked, inputEdit, current: afterInput, grantDispatches: dispatch.mock.calls.length })
     expect(afterInput.grants, 'public filtering retains both original active and revoked member decisions').toEqual([
-      { ...confirmed.operation.grant, revision: 2, bindingRevision: 2 }, { ...revoked.grant, revision: 2, bindingRevision: 2 }
+      confirmed.operation.grant, revoked.grant
     ])
-    const publicationScope = { ...inputScope, publication: 'future-shared-conversation' as const }
+    const publicationScope = f.input.scope
     const publicationEdit = result(await f.cli(['binding', 'relink', '--input', '-'], { ...f.input, operationId: 'explicit-publication-filter', expectedRevision: 2, scope: publicationScope }))
     const afterPublication = result(await f.cli(['binding', 'inspect', '--binding', f.input.bindingId]))
-    expect(afterPublication.grants).toEqual([{ ...confirmed.operation.grant, revision: 3, bindingRevision: 3 }, { ...revoked.grant, revision: 3, bindingRevision: 3 }])
+    expect(afterPublication.current).toMatchObject({ revision: 3, publicationBoundary: { revision: 1 } })
+    expect(afterPublication.grants).toEqual([confirmed.operation.grant, revoked.grant])
     expect(result(await f.cli(['binding', 'inspect', '--operation-id', firstInput.operationId])).operation).toEqual(confirmed.operation)
     expect(result(await f.cli(['binding', 'inspect', '--operation-id', revokedInput.operationId])).operation).toEqual(revoked)
     expect(await sdk.call('connection.grant', { ...firstInput, operationId: 'stale-binding-save', expectedRevision: 1 })).toMatchObject({ state: 'refused', code: 'ROOM_BINDING_REVISION_CONFLICT' })
+    expect(await sdk.call('connection.grant', { ...firstInput, operationId: 'explicit-revoke', expectedBindingRevision: 3,
+      expectedRevision: 1, state: 'revoked', capabilities: [] })).toMatchObject({ state: 'applied', grant: { state: 'revoked', revision: 2, bindingRevision: 3 } })
     expect(await sdk.call('connection.grant', { ...firstInput, operationId: 'stale-member-save', expectedBindingRevision: 3, expectedRevision: 1 })).toMatchObject({ state: 'refused', code: 'ROOM_GRANT_REVISION_CONFLICT' })
-    expect(f.services.bindings!.publicationAuthority(f.input.bindingId, 1)).toMatchObject({ authorized: false, reason: 'binding-revised' })
+    expect(f.services.bindings!.publicationAuthority(f.input.bindingId, 1).authorized).toBe(true)
     expect(f.services.bindings!.publicationAuthority(f.input.bindingId, 3).authorized).toBe(true)
     expect(dispatch.mock.calls.filter(([input]) => input.operationId === firstInput.operationId), 'scope editing only inspects the original unknown grant; it never resends it').toHaveLength(1)
     expect(await sdk.call('connection.binding.inspect', { operationId: f.input.operationId })).toMatchObject({ operation: saved })

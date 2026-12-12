@@ -14,6 +14,7 @@ const coreSourceAliases = Object.entries(JSON.parse(readFileSync(new URL('packag
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.CONNECTION_API_HOST_MUTANT
 const mutations = {
+  'copy-grant-on-filter': { path: 'packages/connectors/src/room-binding.ts', before: 'this.writeBinding(binding)\n        if (!original)', after: 'this.writeBinding(binding)\n        if (original) this.carryGrants(current, binding)\n        if (!original)' },
   'ignore-main-role': { path: 'packages/connectors/src/mote-chat.ts', before: 'spaceId, source.roleRevision, current.hostId', after: 'spaceId, current.hostId' },
   'trust-inbound': { path: 'packages/connectors/src/mote-chat.ts', before: 'input.confirmMainBot && (actual?.revision ?? 0) + 1', after: '(actual?.revision ?? 0) + 1' },
   'skip-final-role-read': { path: 'packages/connectors/src/connection-api.ts', before: 'const current = read(), config =', after: 'const current = identity, config =' },
@@ -45,4 +46,4 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/connection-a
     loaded = `import {appendFileSync as __nativeApiLoaded} from 'node:fs'; __nativeApiLoaded(${JSON.stringify(process.env.CONNECTION_API_HOST_LOADED)},${JSON.stringify(JSON.stringify(row) + '\n')});\n` + loaded
   }
   return { code: loaded, map: null }
-} }], test: { passWithNoTests: false, fileParallelism: false, include: ['packages/connectors/test/room-binding.test.ts', 'packages/connectors/test/human-accounts.test.ts', 'packages/connectors/test/connection-services-owner.test.ts', 'packages/connectors/test/mote-chat-owner.test.ts', 'packages/connectors/test/connection-api-host.test.ts', 'packages/connectors/test/connection-api-consumer.test.ts'], setupFiles: [resolve(root, 'vitest.setup.ts')], maxWorkers: 1, testTimeout: 25_000 } })
+} }], test: { passWithNoTests: false, fileParallelism: false, include: ['packages/connectors/test/room-binding-public-consumer.test.ts', 'packages/connectors/test/room-binding.test.ts', 'packages/connectors/test/human-accounts.test.ts', 'packages/connectors/test/connection-services-owner.test.ts', 'packages/connectors/test/mote-chat-owner.test.ts', 'packages/connectors/test/connection-api-host.test.ts', 'packages/connectors/test/connection-api-consumer.test.ts'], setupFiles: [resolve(root, 'vitest.setup.ts')], maxWorkers: 1, testTimeout: 25_000 } })
