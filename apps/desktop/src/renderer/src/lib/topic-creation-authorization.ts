@@ -3,9 +3,13 @@ import type { TopicCategory } from '@agentmux/core/control'
 import type { ProjectOverview } from './project-topic-navigation'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 
-export function defaultTopicProjectName(state: { topicCategories: readonly TopicCategory[] }): string {
-  const project = state.topicCategories.find(category =>
+export function defaultTopicProject(categories: readonly TopicCategory[]) {
+  return categories.find(category =>
     category.hostId === 'local' && category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID)
+}
+
+export function defaultTopicProjectName(state: { topicCategories: readonly TopicCategory[] }): string {
+  const project = defaultTopicProject(state.topicCategories)
   if (!project?.title || project.readError) return 'default project'
   return state.topicCategories.some(other => other.spaceId !== project.spaceId && other.title === project.title)
     ? `${project.title} (default)` : project.title

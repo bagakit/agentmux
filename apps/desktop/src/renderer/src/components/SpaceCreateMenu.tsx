@@ -5,6 +5,7 @@ import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { useState } from 'react'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { defaultTopicProjectName } from '../lib/topic-creation-authorization'
+import { useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { useAppStore } from '../store'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
@@ -15,9 +16,10 @@ const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 
 
 export function SpaceCreateMenu({ onOpenFolder, onCreateTopicProject, onCreateProjectGroup }: { onOpenFolder(): Promise<void>; onCreateTopicProject?: (() => void) | undefined; onCreateProjectGroup?(): void }) {
-  const topicsAvailable = useAppStore(state => state.config?.workspaces.some(workspace => workspace.id === SCRATCH_WORKSPACE_ID))
+  const workspace = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
   const destination = useAppStore(defaultTopicProjectName)
-  const createTopic = useAppStore((state) => state.createScratchTopic)
+  const { creating, createTopic } = useProjectTopicCreation(workspace)
+  const createScratchTopic = useAppStore(state => state.createScratchTopic)
   const reportError = useAppStore((state) => state.reportError)
   const [busy, setBusy] = useState(false)
   async function run(action: () => Promise<unknown>): Promise<void> {
@@ -37,12 +39,12 @@ export function SpaceCreateMenu({ onOpenFolder, onCreateTopicProject, onCreatePr
           {onCreateTopicProject ? <DropdownMenu.Item className="tab-context-menu__item" onSelect={onCreateTopicProject}>
             <ThemeObjectTopicIcon size={14} /><span>Create project</span>
           </DropdownMenu.Item> : null}
-          {!topicsAvailable ? <DropdownMenu.Label className="tab-context-menu__heading">Topic workspace unavailable</DropdownMenu.Label> : null}
-          <DropdownMenu.Item className="tab-context-menu__item" disabled={!topicsAvailable}
-            title={`Create a Topic in ${destination}`} onSelect={() => void run(() => createTopic())}>
+          {!workspace ? <DropdownMenu.Label className="tab-context-menu__heading">Topic workspace unavailable</DropdownMenu.Label> : null}
+          <DropdownMenu.Item className="tab-context-menu__item" disabled={!workspace || creating} aria-busy={creating || undefined}
+            title={`Create a Topic in ${destination}`} onSelect={() => void createTopic().catch(reportError)}>
             <ThemeObjectTopicIcon size={14} /><span>New Topic in {destination}</span>
           </DropdownMenu.Item>
-          <DropdownMenu.Item className="tab-context-menu__item" disabled={!topicsAvailable} onSelect={() => void run(() => createTopic('mote'))}>
+          <DropdownMenu.Item className="tab-context-menu__item" disabled={!workspace} onSelect={() => void run(() => createScratchTopic('mote'))}>
             <MoteIcon size={14} /><span>Create Mote</span>
           </DropdownMenu.Item>
           {onCreateProjectGroup ? <DropdownMenu.Item className="tab-context-menu__item" onSelect={onCreateProjectGroup}>

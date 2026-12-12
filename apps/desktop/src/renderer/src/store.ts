@@ -1527,6 +1527,7 @@ export type AppState = GitReadingActions & {
   noteDirectorySources: Record<string, NoteDirectoryRead | undefined>
   refreshNoteDirectorySources(tabId: string, regionId: string): Promise<NoteDirectoryRead | undefined>
   scratchTopicSnapshots: Record<string, ScratchTopicsSnapshot>
+  pendingTopicCreations: ReadonlyMap<string, Promise<ScratchTopicSnapshot>>
   topicCategories: TopicCategory[]
   fileExplorerStates: Record<string, FileExplorerViewState | undefined>
   viewModes: Record<string, ViewMode>
@@ -8351,6 +8352,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   workspaceFileRevisions: {},
   noteDirectorySources: {},
   scratchTopicSnapshots: {},
+  pendingTopicCreations: new Map(),
   topicCategories: [],
   fileExplorerStates: {},
   viewModes: {},
