@@ -15,6 +15,7 @@ import { isCodexManagedHookConfig } from './codex-hook-services.js'
 
 const unavailableMessage = 'The exact native actor input service is unconfirmed. The original Agent and ordinary terminal input remain available.'
 const unavailable = () => new AgentMuxError(unavailableMessage, 'AGENT_NATIVE_INPUT_UNAVAILABLE')
+const listenerUnavailable = () => nativeInputObservationUnavailable(unavailableMessage, 'AGENT_NATIVE_INPUT_UNAVAILABLE', 'listener')
 
 const { nativeServerConfig, nativeResumePlan } = createCodexManagedLaunchSyntax(isCodexManagedHookConfig)
 
@@ -66,12 +67,23 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
   if (!context.nativeActor) return await prepareCodexDurableQueueInput(context, target.allowIdleQueue ? { ...target, idleOnly: true } : target)
   if (target.providerId !== 'codex' || context.nativeActor.protocolId !== PROTOCOL_ID || target.idleOnly && target.expectedTurnId !== undefined) throw unavailable()
   const { processId, nativeActor, signal } = context
-  const listener = await originalCodexListener({ processId, nativeActor, signal }, () =>
-    nativeInputObservationUnavailable(unavailableMessage, 'AGENT_NATIVE_INPUT_UNAVAILABLE', 'listener'))
-  const { request: call, dispose } = await connectCodexNativeActor(listener.endpoint, nativeActor.token, signal, 'agentmux_native_input')
+  const listener = await originalCodexListener({ processId, nativeActor, signal }, listenerUnavailable)
+  // Discovery and the read-only RPC share one observation. Core alone knows
+  // whether a dispatch claim already exists. Never wrap the input mutation.
+  let disconnected = false
+  const observe = async <T>(read: () => Promise<T>): Promise<T> => {
+    try { return await read() }
+    catch (error) {
+      signal.throwIfAborted()
+      if (disconnected) throw listenerUnavailable()
+      throw error
+    }
+  }
+  const { request: call, dispose } = await observe(() => connectCodexNativeActor(listener.endpoint, nativeActor.token,
+    signal, 'agentmux_native_input', { onUnavailable: () => { disconnected = true } }))
   try {
     const assertPresent = async (): Promise<void> => {
-      const value = await call('thread/read', { threadId: target.nativeSessionId, includeTurns: false })
+      const value = await observe(() => call('thread/read', { threadId: target.nativeSessionId, includeTurns: false }))
       // read also serves unloaded history. Only the actor's live status proves membership.
       if (!isCodexDirectInputThread(value, target.nativeSessionId)) throw unavailable()
     }
