@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { capturedFrameField, parseCapturedBody } from './captured-body.js'
 import { configureSessionDatabase } from './agent-session-database.js'
 import { AgentMuxError } from './errors.js'
 import { capturedOrderLane, conversationOrderTime, conversationTailTimeComesAfter, mergeConversationOrderStreams } from './conversation-stream.js'
@@ -102,16 +103,20 @@ export function canRetireCapturedVersion(db: DatabaseSync, id: string, stream: C
 
 function orderOfVersion(db: DatabaseSync, row: Record<string, unknown>, id: string, epoch: string, first: number): OrderFact | undefined {
   if (row.item_json === 'null') return readWitness(db, id, epoch, row, first)
-  const item = JSON.parse(String(row.item_json)) as AgentTimelineItem | null
+  const item = parseCapturedBody(row)
   if (!item || item.id !== row.record_id || item.agentSessionId !== id) throw failure()
   return orderOf(item, first)
 }
 
-const headOrderFacts = "json_extract(v.item_json,'$.id','$.agentSessionId','$.createdAt','$.inputOrigin')"
+function headOrderFacts(db: DatabaseSync) {
+  return `CASE WHEN typeof(v.item_json)='blob'
+    THEN json_array(v.record_id,v.session_id,${capturedFrameField(db, 'created_at')},NULL)
+    ELSE json_extract(v.item_json,'$.id','$.agentSessionId','$.createdAt','$.inputOrigin') END`
+}
 
 function orderOfHead(row: Record<string, unknown>, id: string, first: number): OrderFact {
   const [recordId, sessionId, createdAt, inputOrigin] = JSON.parse(String(row.facts))
-  if (recordId !== row.record_id || sessionId !== id) throw failure()
+  if (recordId !== row.record_id || sessionId !== id || typeof createdAt !== 'number') throw failure()
   return orderOf({ createdAt, inputOrigin }, first)
 }
 
@@ -163,7 +168,7 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
   if (source?.count !== stream.sequence || stream.sequence > 0 &&
     (source.first !== 1 || source.last !== stream.sequence || source.orphan !== 0)) throw failure()
   const heads = db.prepare(`SELECT h.first_sequence,h.record_id,v.sequence,v.revision,
-    CASE WHEN v.item_json<>'null' THEN ${headOrderFacts} END AS facts
+    CASE WHEN octet_length(v.item_json)>4 THEN ${headOrderFacts(db)} END AS facts
     FROM captured_record_heads h LEFT JOIN captured_record_versions v
       ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.record_id=h.record_id AND v.sequence=h.latest_sequence
     WHERE h.session_id=? AND h.epoch=?`).iterate(id, stream.epoch)
@@ -292,7 +297,7 @@ function continueOrderSeed(db: DatabaseSync, id: string, stream: Capture, seed: 
   const scanned = seed?.scanned ?? 0
   const through = Math.min(scanned + MAX_ORDER_CATCH_UP, stream.sequence)
   const versions = db.prepare(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,h.latest_sequence,
-    CASE WHEN v.sequence=h.latest_sequence THEN ${headOrderFacts} END AS facts
+    CASE WHEN v.sequence=h.latest_sequence THEN ${headOrderFacts(db)} END AS facts
     FROM captured_record_versions v LEFT JOIN captured_record_heads h
       ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
     WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence`)

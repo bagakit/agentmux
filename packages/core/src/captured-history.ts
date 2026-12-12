@@ -1,3 +1,4 @@
+import { capturedBodyBytes, parseCapturedBody } from './captured-body.js'
 import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
 import type { DatabaseSync } from 'node:sqlite';
@@ -72,7 +73,7 @@ export function repairCapturedProcessHeaders(db: DatabaseSync, id: string, epoch
   db.exec('BEGIN IMMEDIATE')
   db.exec(processHeaderTable)
   const live = db.prepare(`SELECT 1 FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence=?
-    AND record_id=? AND revision=? AND typeof(item_json)='text' AND octet_length(item_json)>4`)
+    AND record_id=? AND revision=? AND octet_length(item_json)>4`)
   for (const v of versions) {
     if (live.get(id, epoch, v.sequence, v.recordId, v.revision))
       putProcessHeader(db, id, epoch, v.sequence, v.recordId, v.revision, v.processHeader, v.summaryRevision)
@@ -128,7 +129,7 @@ function decode(row: Record<string, unknown>): AgentCapturedTimelineRecord {
   const header = { firstSequence: Number(row.first_sequence), sequence: Number(row.sequence), revision: String(row.revision) };
   const body = row.item_json;
   return body === 'null' || body === null ? { ...header, item: null, recordId: String(row.record_id) }
-    : { ...header, item: normalizeAgentTimelineItem(JSON.parse(String(body))) };
+    : { ...header, item: normalizeAgentTimelineItem(parseCapturedBody(row)) };
 }
 function requireHead(record: ConversationVersion) {
   if (!('item' in record) || record.item === null) throw new AgentMuxError('The current captured head body is unavailable. Retain its original stream.', 'INVALID_AGENT_TIMELINE');
@@ -143,7 +144,7 @@ function capturedHead(db: DatabaseSync, id: string, epoch: string, recordId: str
   const record = requireHead(decode(row));
   if (record.item.id !== recordId || record.item.agentSessionId !== id)
     throw new AgentMuxError('The current captured head body disagrees with its original record identity.', 'INVALID_AGENT_TIMELINE');
-  return record;
+  return { ...record, compressed: row.item_json instanceof Uint8Array };
 }
 
 export function hasCapturedActivity(db: DatabaseSync, id: string, epoch: string, recordId: string): boolean {
@@ -205,6 +206,8 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   if (retire) {
     db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
       .run(id, stream.epoch, head.sequence);
+    if (head.compressed)
+      db.prepare('DELETE FROM captured_tool_frames WHERE session_id=? AND epoch=? AND sequence=?').run(id, stream.epoch, head.sequence)
   }
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
     .run(id, stream.epoch, sequence, recordId, itemRevision, revision, itemJson);
@@ -291,7 +294,7 @@ function selectCapturedVersions(db: DatabaseSync, from: string, where: string,
   if (processDetails === 'deferred') {
     // A current non-process kind belongs to this version only at the exact latest sequence.
     // For any other version, inspect the SQLite record header before requesting original JSON.
-    const selected = `v.sequence,v.record_id,v.revision,h.first_sequence,octet_length(v.item_json) AS body_bytes,
+    const selected = `v.sequence,v.record_id,v.revision,h.first_sequence,${capturedBodyBytes(db)} AS body_bytes,
       CASE WHEN octet_length(v.item_json)<=4
         OR (h.latest_sequence=v.sequence AND h.kind NOT IN ('tool_call','lifecycle')) THEN v.item_json END AS item_json`
     try {
@@ -315,6 +318,7 @@ function processVersionDecoder(db: DatabaseSync, id: string, epoch: string, rema
           conversationRevision(header) === row.header_revision)
         return { sequence, recordId, revision, firstSequence: Number(row.first_sequence), processHeader: header, summaryRevision: String(row.header_revision) }
     } catch { /* A damaged projection cannot take away the selected original. */ }
+    if (row.body_bytes === null) throw new AgentMuxError('The selected captured length is unconfirmed.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
     const firstSequence = Number(row.first_sequence), bodyBytes = Number(row.body_bytes)
     if (bodyBytes > remaining) return { recordId, firstSequence, sequence, revision, bodyBytes }
     remaining -= bodyBytes
