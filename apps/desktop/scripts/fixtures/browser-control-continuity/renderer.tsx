@@ -61,8 +61,12 @@ api.browser.activatePresentation = async (leaseId, intent) => {
   calls.push({ method: 'select', leaseId, intent, receipt }); return receipt
 }
 api.browser.onPresentationEvent = listener => { listeners.add(listener); return () => { listeners.delete(listener) } }
-api.browser.takeControl = async id => { calls.push({ method: 'takeControl', browserId: id }); return phase('human') }
-api.browser.returnControl = async id => { calls.push({ method: 'returnControl', browserId: id }); return phase('stopped') }
+api.browser.takeControl = async id => { calls.push({ method: 'takeControl', browserId: id }); phase('human') }
+api.browser.returnControl = async id => {
+  calls.push({ method: 'returnControl', browserId: id })
+  const { navigationId, control } = phase('stopped')
+  return { id, navigationId, ...(control && { control }) }
+}
 const reference = { displayWorkspaceId: workspaceId, groupId: 'continuity-group', tabId, regionId }
 const presentations: WorkbenchBrowserPresentation[] = (['space', 'survey'] as const).map(surface => ({
   occurrence: { presentationId: surface + '-continuity', location: reference }, stageHostId: surface + '-continuity-slot',

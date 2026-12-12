@@ -229,7 +229,7 @@ it('takes control through the actual BrowserPane and the original Browser takeov
   await act(async () => root.unmount()); root = createClientUiRoot(host)
   useAppStore.setState({ toolsOpen: false })
   const page = await api.browser.create(operation.browserId, operation.url, 'original-workspace')
-  const takeover = vi.spyOn(api.browser, 'takeControl').mockResolvedValue(page)
+  const takeover = vi.spyOn(api.browser, 'takeControl').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'setAnnotationMarkers').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
   for (const detail of [null, { ...operation, id: 'stale-activity-operation' }]) {

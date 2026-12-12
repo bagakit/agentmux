@@ -224,6 +224,30 @@ describe('public Desktop spatial Control owner', () => {
     expect(Object.values(useAppStore.getState().spatialRequests).find(item => item.purpose === 'browser-agent')?.browserAgent?.recipient).toBeDefined()
   })
 
+  it.each(['original', 'another'] as const)('checks the recipient at the same control revision without replacing the page (%s Agent)', async recipient => {
+    const { source, browser } = browserAgentSource()
+    const appLinkPrompt = { requestId: 'current-link', scheme: 'example-app', url: 'example-app://open' }
+    vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launch(agent(input.agentSessionId!), input.createOperationId!))
+    const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
+    const enqueue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer')
+    vi.spyOn(api.browser, 'returnControl').mockImplementation(async (id, input) => {
+      const control = { ...browser.control, owner: 'agent' as const, revision: 4, agent: handoffTarget(input) }
+      const agent = recipient === 'original' ? control.agent : { ...control.agent, agentSessionId: 'other-session' }
+      useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: { ...browser, appLinkPrompt, control: { ...control, agent } } })
+      return { id, navigationId: browser.navigationId, control }
+    })
+    const creation = createBrowserAgent(browser.id, source)
+    if (recipient === 'original') {
+      await expect(creation).resolves.toEqual({ kind: 'confirmed' })
+      expect(send).toHaveBeenCalledOnce()
+    } else {
+      await expect(creation).rejects.toThrow('handoff is unconfirmed')
+      expect(enqueue).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    }
+    expect(useAppStore.getState().tabs[source.tabId]!.regions[source.regionId]).toMatchObject({ appLinkPrompt })
+  })
+
   it('retries a refused queue admission with the original Agent and message, without another creation or handoff', async () => {
     const { source, browser } = browserAgentSource()
     const created = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launch(agent(input.agentSessionId!), input.createOperationId!))

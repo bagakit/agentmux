@@ -363,7 +363,7 @@ describe('Browser operation status in existing controls', () => {
     document.body.append(host)
     const root = createClientUiRoot(host), execute = vi.fn().mockResolvedValue(undefined)
     const page = await api.browser.create('density-browser', 'https://example.test/density', 'density-workspace')
-    const take = vi.spyOn(api.browser, 'takeControl').mockResolvedValue(page)
+    const take = vi.spyOn(api.browser, 'takeControl').mockResolvedValue(undefined)
     const resume = vi.spyOn(api.browser, 'returnControl').mockResolvedValue({ ...page, control: { ...currentControl('agent'), revision: 4 } })
     vi.spyOn(api.browser, 'setAnnotationMarkers').mockResolvedValue(undefined)
     vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
