@@ -1,4 +1,6 @@
-const { app, WebContentsView } = require('electron')
+const { app, ipcMain, WebContentsView } = require('electron')
+const { join } = require('node:path')
+const { setTimeout: sleep } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
@@ -14,8 +16,11 @@ function finish(code) {
 }
 app.whenReady().then(async () => {
   try {
+    let wakes = 0
+    ipcMain.handle('fixture:wake', (_, delay) => { wakes++; return sleep(delay) })
     for (const item of config.cases) {
-      view = new WebContentsView({ webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: true } })
+      view = new WebContentsView({ webPreferences: { preload: join(__dirname, 'preload.cjs'),
+        contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: true } })
       const contents = view.webContents
       await contents.loadURL('data:text/html,<title>Private terminal continuation proof</title>')
       view.setVisible(false)
@@ -58,6 +63,35 @@ app.whenReady().then(async () => {
       if (item.expectFast) {
         assert.ok(Math.max(...data.waits.slice(6)) < 500, 'outer continuation avoids hidden timer clamp')
         assert.ok(data.replayMs < 2000, 'default replay continuation avoids per-batch timer waits')
+        // The trusted application bridge is tested separately. Here the actual
+        // delivery queue runs under Chromium throttling with a real Main clock.
+        await contents.executeJavaScript(config.deliveryBundle)
+        row.live = await contents.executeJavaScript(`(async () => {
+          const readers = Array.from({ length: 3 }, () => new Delivery.TerminalLiveDelivery())
+          const admit = (reader, n) => reader.admit({ startByte: n, endByte: n + 1,
+            dataBytes: Uint8Array.of(65 + n), queryEndBytes: [] }, true)
+          let acknowledged = false
+          const wait = async delay => { await window.wake(delay); acknowledged = true }
+          const start = performance.now()
+          const output = await Promise.all(readers.map(async reader => {
+            admit(reader, 0)
+            const head = reader.compose(reader.take().batch, 0)
+            admit(reader, 1)
+            const pending = reader.waitForBatch(document, wait)
+            if (!pending) throw Error('hidden reader skipped its batch')
+            admit(reader, 2)
+            await pending
+            if (!acknowledged) throw Error('ordinary bytes advanced before Main woke the document')
+            const tail = reader.compose(reader.take().batch, head.cursor)
+            return [...head.dataBytes, ...tail.dataBytes]
+          }))
+          return { visibility: document.visibilityState, elapsedMs: performance.now() - start, output }
+        })()`)
+        row.live.wakes = wakes
+        assert.equal(wakes, 1, 'one window shares one scheduled wake')
+        assert.equal(row.live.visibility, 'hidden')
+        assert.ok(row.live.elapsedMs < 500, 'last bytes drain without another arrival or a throttled renderer timer')
+        assert.deepEqual(row.live.output, Array(3).fill([65, 66, 67]))
       } else {
         assert.ok(Math.max(...data.waits.slice(6)) >= 500, 'baseline reproduces hidden timer clamp')
         // Patched xterm posts parser tasks, which can reset timer nesting. The helper-only

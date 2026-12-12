@@ -5,6 +5,7 @@ export default {
   test: {
     ...base.test,
     include: [
+      'apps/desktop/test/terminal-batch-ipc.test.ts',
       'apps/desktop/test/terminal-live-queue-cost.test.tsx',
       'apps/desktop/test/terminal-replay.test.ts',
       'apps/desktop/test/terminal-task-yield.test.ts',

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import vm from 'node:vm'
+import { build } from 'vite'
 
 const root = resolve(import.meta.dirname, '../../..'), require = createRequire(join(root, 'apps/desktop/package.json'))
 const ts = require('typescript'), electron = require('electron')
@@ -32,8 +33,8 @@ async function behavior(text) {
   const queue = [], channels = []
   class Channel {
     constructor() {
-      this.port1 = { closed: false, onmessage: null, close() { this.closed = true } }
-      this.port2 = { closed: false, close() { this.closed = true }, postMessage: () => queue.push(() => this.port1.onmessage?.()) }
+      this.port1 = { onmessage: null }
+      this.port2 = { postMessage: () => queue.push(() => this.port1.onmessage?.()) }
       channels.push(this)
     }
   }
@@ -85,9 +86,18 @@ try {
   }
   const config = join(scratch, 'config.json'), output = join(evidence, 'native.json')
   const xtermEntry = require.resolve('@xterm/xterm')
+  const [delivery] = await build({
+    configFile: false, logLevel: 'error', publicDir: false,
+    resolve: { alias: { '@agentmux/client-ui/terminal/live-output': join(root, 'packages/client-ui/src/terminal/live-output.ts') } },
+    build: { write: false, lib: { entry: join(root, 'apps/desktop/src/renderer/src/lib/terminal-live-delivery.ts'),
+      name: 'Delivery', formats: ['iife'] } }
+  })
+  const deliveryBundle = delivery.output[0].code
+  result.deliverySha256 = hash(deliveryBundle)
   result.xtermEntrySha256 = hash(readFileSync(xtermEntry))
   result.fixtureSha256 = hash(readFileSync(join(root, 'apps/desktop/scripts/fixtures/terminal-work-yield/main.cjs')))
-  writeFileSync(config, JSON.stringify({ userData: join(scratch, 'userdata'), output, xtermEntry,
+  result.preloadSha256 = hash(readFileSync(join(root, 'apps/desktop/scripts/fixtures/terminal-work-yield/preload.cjs')))
+  writeFileSync(config, JSON.stringify({ userData: join(scratch, 'userdata'), output, xtermEntry, deliveryBundle,
     cases: [{ label: 'outer-timeout-baseline', bundle: bundle(baseline), expectFast: false }, { label: 'outer-task-candidate', bundle: bundle(source), expectFast: true }] }))
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   const native = spawnSync(electron, [join(root, 'apps/desktop/scripts/fixtures/terminal-work-yield/main.cjs'), config], { cwd: scratch, env, timeout: 30000, encoding: 'utf8' })
@@ -101,14 +111,15 @@ try {
   const regressionReport = join(evidence, 'regression.json')
   rmSync(regressionReport, { force: true })
   const tests = spawnSync('pnpm', ['exec', 'vitest', 'run', '--config', 'apps/desktop/test/vitest.terminal-search.config.mts',
-    'apps/desktop/test/terminal-replay.test.ts', 'apps/desktop/test/terminal-task-yield.test.ts', '--reporter=json', '--outputFile=' + regressionReport],
-    { cwd: root, encoding: 'utf8', timeout: 90000, maxBuffer: 4 * 1024 * 1024 })
+    'apps/desktop/test/terminal-replay.test.ts', 'apps/desktop/test/terminal-task-yield.test.ts',
+    'apps/desktop/test/terminal-batch-ipc.test.ts', '--reporter=json', '--outputFile=' + regressionReport],
+    { cwd: root, env: { ...process.env, NODE_ENV: 'test' }, encoding: 'utf8', timeout: 90000, maxBuffer: 4 * 1024 * 1024 })
   writeFileSync(join(evidence, 'regression.log'), (tests.stdout ?? '') + (tests.stderr ?? ''))
   assert.equal(tests.error, undefined)
   assert.equal(tests.signal, null)
-  assert.equal(tests.status, 0, 'existing ordered replay/recovery regressions pass')
+  assert.equal(tests.status, 0, 'ordered replay, scheduling and trusted Main bridge regressions pass')
   const regression = JSON.parse(readFileSync(regressionReport, 'utf8'))
-  assert.equal(regression.testResults.length, 2)
+  assert.equal(regression.testResults.length, 3)
   assert.ok(regression.testResults.every(test => test.assertionResults.length > 0))
   assert.equal(regression.numPassedTests, regression.numTotalTests)
   assert.equal(regression.numFailedTests, 0)
