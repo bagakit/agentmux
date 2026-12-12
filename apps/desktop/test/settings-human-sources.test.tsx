@@ -21,6 +21,7 @@ function pendingContext<M extends DesktopContextMethod>() {
 const dom = composerDOM()
 const { Pane } = contextSourcesSettingsModule
 const navigate = vi.fn()
+const saveButton = () => dom.container.querySelector<HTMLButtonElement>('.source-setup__actions .primary-button')
 const source = { adapterId: 'slack', accountId: 'TABCDE:U12345', channelId: 'CROOM123' }
 const event = { kind: 'text' as const, id: 'original', senderId: 'U124', at: 123, text: 'Design notes' }
 const year = new Date().getFullYear()
@@ -79,8 +80,9 @@ beforeEach(() => {
       ...('after' in input ? { conversations: [{ channelId: source.channelId, name: 'Design review' }], next: null } :
         { conversations: [], next: 'next-page' }) }
     else if (method === 'context.source' && 'enabled' in input) {
-      items = [row({ source: input.source, retention: input.retention, enabled: input.enabled, continuous: !!input.continuous })]
-      value = items[0]
+      const saved = row({ source: input.source, ...(input.displayName && { displayName: input.displayName }), retention: input.retention, enabled: input.enabled, continuous: !!input.continuous })
+      items = [saved, ...items.filter(item => item.source.channelId !== input.source.channelId)]
+      value = saved
     } else if (method === 'context.collect') value = next ?? row({ more: true, coverage: 'partial', collectedAt: 900 })
     else if (method === 'context.history') value = { source, events: 'after' in input ?
       [{ ...event, text: '', sequence: 19, retained: 'metadata', truncated: false },
@@ -104,7 +106,7 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   await click('Check account')
   expect(calls.slice(-2)).toEqual([['context.account', { adapterId: 'slack' }], ['context.connectors', {}]])
   expect(dom.container.querySelector('.source-policy [data-option=metadata][aria-checked=true]')).not.toBeNull()
-  expect(dom.container.textContent).not.toContain('Save source')
+  expect(saveButton()?.disabled).toBe(true)
   expect(dom.container.querySelector('[aria-label="Conversation ID"]')).toBeNull()
   await click('Enter ID')
   expect(dom.container.textContent).toContain('Where do I find the conversation ID?')
@@ -135,7 +137,7 @@ it('browses only the verified account on request, follows an empty page and save
   await change(dom.container.querySelector('.context-policy select')!, 'background')
   expect(calls).toHaveLength(9)
   await click('Save source')
-  expect(calls.slice(9)).toEqual([['context.source', { source, createOnly: true, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
+  expect(calls.slice(9)).toEqual([['context.source', { source, displayName: 'Design review', createOnly: true, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
   expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Background')
 })
 
@@ -151,9 +153,9 @@ it('keeps the selected chat when returning to Sources without making another pla
   await render(false)
   await render()
   expect(calls.slice(before)).toEqual([['context.sources', {}]])
-  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain(source.channelId)
+  expect(dom.container.querySelector('.source-selection__items')?.textContent).toContain(source.channelId)
   expect(dom.container.textContent).toContain('Design review')
-  expect(dom.container.textContent).toContain('Change conversation')
+  expect(dom.container.textContent).toContain('Browse conversations')
 })
 
 it('keeps manual entry available after discovery fails and retires a retry on account change', async () => {
@@ -188,7 +190,7 @@ it.each([true, false])('sets background collection to %s without disabling manua
   expect(dom.container.querySelector('.context-source-state')?.textContent).toBe(continuous ? 'Background' : 'On demand')
 })
 
-it('clears the previous conversation and full retention draft when the user checks their account again', async () => {
+it('keeps the conversation and full retention draft on re-verification of the same account', async () => {
   await render()
   await click('Add source')
   await dom.click('[data-connector-instance="slack:file"]')
@@ -201,12 +203,9 @@ it('clears the previous conversation and full retention draft when the user chec
   expect(retention()).toBe('full')
   await dom.click('.verified-account summary')
   await click('Check again')
-  expect(retention()).toBe('metadata')
-  expect(dom.container.textContent).not.toContain('Save source')
-  await click('Enter ID')
-  expect(chat().value).toBe('')
-  await change(chat(), source.channelId)
-  expect(retention()).toBe('metadata')
+  expect(retention()).toBe('full')
+  expect(saveButton()?.disabled).toBe(false)
+  expect(chat().value).toBe(source.channelId)
   expect(calls.some(([method]) => method === 'context.source')).toBe(false)
 })
 
@@ -373,7 +372,7 @@ it('connects a personal account inside Human Context, then discovers and saves a
   await dom.click('[role=listbox] [role=option]')
   await click('Save source')
   expect(calls.filter(([name]) => !['context.sources','context.accounts','context.discover','context.connectors'].includes(name)))
-    .toEqual([['context.source', { source, createOnly: true, enabled: true, continuous: false, retention: 'metadata' }]])
+    .toEqual([['context.source', { source, displayName: 'Design review', createOnly: true, enabled: true, continuous: false, retention: 'metadata' }]])
   expect(JSON.stringify(calls)).not.toContain('fixture')
   expect(navigate).not.toHaveBeenCalled()
 })
@@ -527,7 +526,7 @@ it('combines two native searches on submit, preserves both rankings and pages gr
   ])
   expect(options().at(-1)).toBe('Group · 陈 · oc_g3')
   await dom.click('[aria-label="Direct · 陈 · oc_d2"]')
-  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('oc_d2')
+  expect(dom.container.querySelector('.source-selection__items')?.textContent).toContain('oc_d2')
   expect(directory.mock.calls.some(([method]) => ['context.source','context.collect','context.subscribe'].includes(method))).toBe(false)
   await click('Save source')
   expect(directory.mock.calls.find(([method]) => method === 'context.source')?.[1]).toMatchObject({
@@ -604,7 +603,7 @@ it('keeps Enter on the first visible chat when the second search arrives late', 
   await act(async () => slow.resolve({ ...groupsAccount, conversations: [{ channelId: 'oc_team' }], next: null }))
   expect(options()).toEqual(['Group · oc_team','Direct · oc_peer'])
   await key('Enter')
-  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('oc_peer')
+  expect(dom.container.querySelector('.source-selection__items')?.textContent).toContain('oc_peer')
 })
 
 it('sends only an explicitly submitted group keyword, preserves native order and never auto-pages', async () => {
@@ -637,7 +636,9 @@ it('sends only an explicitly submitted group keyword, preserves native order and
     expect(options()).toEqual(['设计 · oc_b', 'sheji · oc_a', '设计 · oc_c'])
     expect(document.activeElement).toBe(searchBox())
     await key('Enter')
-    expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('oc_b')
+    expect(dom.container.querySelector('.source-selection__items')?.textContent).toContain('oc_b')
+    expect(document.activeElement).toBe(searchBox())
+    await key('Escape')
     expect(document.activeElement?.textContent).toBe('Search groups')
     expect(calls.some(([method]) => ['context.collect','context.source','context.subscribe'].includes(method))).toBe(false)
   } finally { vi.useRealTimers() }
@@ -724,23 +725,24 @@ it('filters loaded names and IDs locally, retries the same page and preserves th
   await key('ArrowDown')
   expect(document.getElementById(searchBox().getAttribute('aria-activedescendant')!)?.getAttribute('aria-label')).toBe('Design 评审 · CROOM123')
   await key('Enter')
-  expect(document.activeElement?.textContent).toBe('Change conversation')
-  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('CROOM123')
+  expect(document.activeElement).toBe(searchBox())
+  expect(dom.container.querySelector('.source-selection__items')?.textContent).toContain('CROOM123')
   await dom.click('[data-option=full]')
   directory.mockResolvedValueOnce({ ...directoryAccount, conversations: [first, second], next: null })
-  await click('Change conversation')
-  expect(dom.container.textContent).toContain('Add a source')
+  await click('Close list')
+  await click('Browse conversations')
+  expect(dom.container.textContent).toContain('Add sources')
   expect(dom.container.querySelector('.source-setup [role=listbox]')).not.toBeNull()
-  expect(dom.container.textContent).not.toContain('Save source')
+  expect(saveButton()?.disabled).toBe(false)
   expect(dom.container.querySelector('[aria-selected=true]')?.textContent).toContain('CROOM123')
   await key('ArrowUp')
   await key('Escape')
   expect(dom.container.textContent).toContain('Save source')
-  expect(document.activeElement?.textContent).toBe('Change conversation')
+  expect(document.activeElement?.textContent).toBe('Browse conversations')
   expect(dom.container.querySelector('[data-option=full]')?.getAttribute('aria-checked')).toBe('true')
   await click('Save source')
   expect(calls.find(([method]) => method === 'context.source')).toEqual(['context.source',
-    { source, enabled: true, continuous: false, retention: 'full', createOnly: true }])
+    { source, displayName: 'Design 评审', enabled: true, continuous: false, retention: 'full', createOnly: true }])
   expect(dom.container.querySelector('[data-just-saved]')?.textContent).toContain('Design 评审')
   await click('Collect now')
   expect(calls.at(-1)).toEqual(['context.collect', { source, expectedRevision: 'initial' }])
@@ -823,7 +825,7 @@ it('edits collection independently before choosing a conversation and while chan
   await openPicker()
   const setup = dom.container.querySelector('.source-setup')!
   const heading = setup.querySelector('h3')
-  expect(heading?.textContent).toBe('Add a source')
+  expect(heading?.textContent).toBe('Add sources')
   expect(setup.textContent).toContain('for you, Motes and Hooks')
   expect(setup.querySelector('[aria-current=step]')).toBeNull()
   expect(setup.querySelector('[role=radiogroup] [data-option=metadata][aria-checked=true]')).not.toBeNull()
@@ -831,7 +833,7 @@ it('edits collection independently before choosing a conversation and while chan
   await change(timing, 'background')
   await dom.click('.source-policy [data-option=full]')
   expect(setup.textContent).toContain('Includes text and attachment references.')
-  expect(setup.textContent).not.toContain('Save source')
+  expect(saveButton()?.disabled).toBe(true)
   expect(calls.filter(([method]) => ['context.discover','context.collect','context.source'].includes(method))).toEqual([])
   await click('Browse conversations')
   await click('Load more')
@@ -840,13 +842,14 @@ it('edits collection independently before choosing a conversation and while chan
   expect(setup.querySelector('.source-policy [data-option=full][aria-checked=true]')).not.toBeNull()
   expect(setup.querySelector<HTMLSelectElement>('.source-policy select')?.value).toBe('background')
   expect(setup.textContent).toContain('Save source')
-  await click('Change conversation')
-  expect(setup.textContent).not.toContain('Save source')
+  await click('Close list')
+  await click('Browse conversations')
+  expect(saveButton()?.disabled).toBe(false)
   await change(setup.querySelector<HTMLSelectElement>('.source-policy select')!, 'on')
   await click('Close list')
   await click('Save source')
   expect(calls.filter(([method]) => method === 'context.source')).toEqual([['context.source',
-    { source, enabled: true, continuous: false, retention: 'full', createOnly: true }]])
+    { source, displayName: 'Design review', enabled: true, continuous: false, retention: 'full', createOnly: true }]])
 })
 
 it('discards the account’s policy and manual ID on cancel without writing a source', async () => {
@@ -860,7 +863,7 @@ it('discards the account’s policy and manual ID on cancel without writing a so
   await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
   expect(dom.container.querySelector('.source-policy [data-option=metadata][aria-checked=true]')).not.toBeNull()
-  expect(dom.container.textContent).not.toContain('Save source')
+  expect(saveButton()?.disabled).toBe(true)
   expect(calls.filter(([method]) => ['context.discover','context.collect','context.source'].includes(method))).toEqual([])
 })
 
@@ -933,6 +936,116 @@ it('keeps arrow navigation local to the changed conversation labels across loade
   expect(namesRead).toBeLessThanOrEqual(onePage)
   await change(searchBox(), 'CTEST199')
   await key('Enter')
-  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('CTEST199')
+  expect(dom.container.querySelector('.source-selection__items')?.textContent).toContain('CTEST199')
   expect(client.mock.calls.filter(([name]) => name === 'context.discover')).toHaveLength(4)
+})
+
+it('keeps same-name chats across pages and searches, removes only the chosen ID, saves each once and restores names on revisit', async () => {
+  directSearch = true
+  const client = await openGroupSearch()
+  const group = { channelId: 'oc_group', name: '发布' }
+  const other = { channelId: 'oc_other', name: '发布' }
+  const peer = { channelId: 'oc_direct', name: '李明' }
+  const answer = (conversations: typeof group[], next: string | null = null) => ({ ...groupsAccount, conversations, next })
+  client.mockResolvedValueOnce(answer([group], 'second')).mockResolvedValueOnce(answer([]))
+    .mockResolvedValueOnce(answer([other])).mockResolvedValueOnce(answer([group])).mockResolvedValueOnce(answer([peer]))
+  await change(searchBox(), '发布')
+  await key('Enter')
+  await key('Enter')
+  expect(document.activeElement).toBe(searchBox())
+  await click('More groups')
+  await dom.click('[aria-label="Group · 发布 · oc_other"]')
+  await change(searchBox(), '李明')
+  await key('Enter')
+  expect(dom.container.querySelector('[aria-label="Group · 发布 · oc_group"]')?.getAttribute('aria-selected')).toBe('true')
+  await dom.click('[aria-label="Direct · 李明 · oc_direct"]')
+  expect(saveButton()?.textContent).toBe('Save 3 sources')
+  await dom.click('[aria-label="Remove 发布 · oc_other"]')
+  await dom.click('.source-policy [data-option=full]')
+  await click('Save 2 sources')
+  expect(client.mock.calls.filter(([name]) => name === 'context.source')).toEqual([group, peer].map(chat => ['context.source', {
+    source: { ...groupsAccount, channelId: chat.channelId }, displayName: chat.name, createOnly: true,
+    enabled: true, continuous: false, retention: 'full'
+  }]))
+  expect(dom.container.querySelectorAll('[data-just-saved]')).toHaveLength(2)
+  await render(false)
+  await render()
+  const before = client.mock.calls.length
+  const filter = dom.container.querySelector<HTMLInputElement>('[aria-label="Filter personal sources"]')!
+  await change(filter, '发布')
+  expect(dom.container.querySelectorAll('[data-personal-source]')).toHaveLength(1)
+  await dom.click('[data-personal-source=oc_group] [role=checkbox]')
+  await change(filter, 'oc_direct')
+  await dom.click('[data-personal-source=oc_direct] [role=checkbox]')
+  await click('Grant 2 sources to a Mote')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: [group, peer].map(chat => ({
+    source: { ...groupsAccount, channelId: chat.channelId }, displayName: chat.name, retention: 'full'
+  })) })
+  expect(client.mock.calls).toHaveLength(before)
+  expect(discoverCalls()).toHaveLength(5)
+})
+
+it('preserves the policy and retries only the unresolved source after a partial save with a manual ID', async () => {
+  await openPicker()
+  await click('Browse conversations')
+  await click('Load more')
+  await key('Enter')
+  await click('Enter ID')
+  const id = dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')!
+  await change(id, source.channelId)
+  expect(saveButton()?.textContent).toBe('Save source')
+  await change(id, 'DSECOND')
+  await click('Add ID')
+  await dom.click('.source-policy [data-option=full]')
+  const client = vi.mocked(api.userContext.call)
+  const first = pendingContext<'context.source'>()
+  client.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('Host busy'))
+  await click('Save 2 sources')
+  expect(client.mock.calls.filter(([name]) => name === 'context.source')).toHaveLength(1)
+  await act(async () => first.resolve({ ...row(), existing: true }))
+  expect(dom.container.textContent).toContain('Host busy')
+  expect(dom.container.querySelector('.source-selection__items')?.textContent).toBe('DSECOND')
+  await click('Retry failed')
+  const writes = client.mock.calls.filter(([name]) => name === 'context.source')
+  expect(writes).toHaveLength(3)
+  expect(writes[2]).toEqual(writes[1])
+  expect(writes[2]?.[1]).toMatchObject({ source: { ...source, channelId: 'DSECOND' }, retention: 'full', createOnly: true })
+  expect(dom.container.querySelector('[data-personal-source=CROOM123]')?.textContent).toContain('Already saved')
+  expect(dom.container.querySelector('[data-personal-source=DSECOND]')?.textContent).toContain('Full message')
+})
+
+it('allows a private label on an older source without changing its identity or reading the provider', async () => {
+  await render()
+  await click('Edit source')
+  await change(dom.container.querySelector('[data-personal-source] .context-detail input')!, 'Release room')
+  await click('Save changes')
+  expect(calls).toContainEqual(['context.source', { source, expectedRevision: 'initial', displayName: 'Release room',
+    enabled: true, continuous: false, retention: 'metadata' }])
+  expect(discoverCalls()).toHaveLength(0)
+  const search = dom.container.querySelector<HTMLInputElement>('[aria-label="Filter personal sources"]')!
+  await change(search, 'unrelated')
+  expect(dom.container.querySelector('.source-row-title')).toBeNull()
+  await change(search, 'Release')
+  expect(dom.container.querySelector('.source-row-title')?.textContent).toContain('Release room')
+  await change(search, '')
+  await click('Refresh')
+  expect(dom.container.querySelector('.source-row-title')?.textContent).toContain('Release room')
+  expect(dom.container.querySelector('.source-row-title')?.textContent).toContain(source.channelId)
+})
+
+it('continues adding from the same verified account on this visit without inheriting full retention', async () => {
+  await openPicker()
+  await click('Enter ID')
+  await change(dom.container.querySelector('[aria-label="Conversation ID"]')!, source.channelId)
+  await dom.click('.source-policy [data-option=full]')
+  await click('Save source')
+  const checks = calls.filter(([name]) => name === 'context.account').length
+  await click('Add source')
+  expect(dom.container.querySelector('.verified-account')?.textContent).toContain(source.accountId)
+  expect(dom.container.querySelector('.source-policy [aria-checked=true]')?.textContent).toBe('Details only')
+  expect(saveButton()?.disabled).toBe(true)
+  expect(calls.filter(([name]) => name === 'context.account')).toHaveLength(checks)
+  await click('Change account')
+  expect(dom.container.querySelector('.verified-account')).toBeNull()
+  expect(saveButton()).toBeNull()
 })

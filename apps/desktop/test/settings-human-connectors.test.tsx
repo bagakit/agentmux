@@ -79,7 +79,7 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     await click('Check again')
     expect(sources.textContent).toContain('Browse conversations')
     expect(sources.querySelector('.context-policy [data-option=metadata][aria-checked=true]')).not.toBeNull()
-    expect(sources.textContent).not.toContain('Save source')
+    expect(sources.querySelector<HTMLButtonElement>('.source-setup__actions .primary-button')?.disabled).toBe(true)
     expect(bot).not.toHaveBeenCalled()
   })
 
