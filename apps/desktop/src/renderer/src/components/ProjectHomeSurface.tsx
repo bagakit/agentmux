@@ -15,6 +15,7 @@ import { openProjectBranches } from '../lib/project-branch-navigation'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
 import { useWorkspaceBranches } from '../hooks/useWorkspaceBranches'
 import { useAppStore } from '../store'
+import { useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { WindowSidebarLayoutContext } from './TopRowChrome'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { topicCreationIssue } from '../lib/topic-creation-authorization'
@@ -34,6 +35,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
   const catalog = useDesktopProjectCatalog()
   const config = useAppStore(state => state.config)
   const reportError = useAppStore(state => state.reportError)
+  const sidebars = useContext(WindowSidebarLayoutContext)
   const folders = new Map(projectWorkspaces(config?.workspaces ?? []).map(project => [project.id, project]))
   const projects = catalog.projects.filter(project => project.topicZoneIds.length)
   return <section className="project-home-surface" aria-label="Projects with Topics">
@@ -50,7 +52,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
         const workspaceId = folders.get(spaceId)?.preferredWorkspaceId
         const zoneId = workspaceId && workspaceZoneId(spaceId, workspaceId)
         const open = () => {
-          if (catalog.overviewById.has(spaceId)) void openTopicDirectory(scratchWorkspace, 'topics', spaceId).catch(reportError)
+          if (catalog.overviewById.has(spaceId)) void openTopicDirectory(scratchWorkspace, 'topics', spaceId, sidebars?.revealTools).catch(reportError)
           else if (zoneId && project.zoneIds.includes(zoneId)) void focusProjectZone(spaceId, zoneId)
           else reportError(new Error('The original project directory is unavailable. Choose a confirmed Topic from the directory.'))
         }
@@ -94,7 +96,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const topicSnapshot = useAppStore(state => state.scratchTopicSnapshots[scratchWorkspace.id])
   const sessions = useAppStore(state => state.sessions)
   const recoveryCandidates = useAppStore(state => state.recoveryCandidates)
-  const createScratchTopic = useAppStore(state => state.createScratchTopic)
+  const { creating, createTopic: requestCreation } = useProjectTopicCreation(scratchWorkspace, category.spaceId)
   const openScratchTopic = useAppStore(state => state.openScratchTopic)
   const recoverSession = useAppStore(state => state.recoverSession)
   const reportError = useAppStore(state => state.reportError)
@@ -168,12 +170,9 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   }, [recoveryKey, resumeOperation])
 
   async function createTopic(): Promise<void> {
-    if (creationIssue || !topicsKnown) {
-      reportError(new Error(creationIssue ?? 'Topics are still being checked. Refresh Topics before creating a Topic.'))
-      return
-    }
+    if (creationIssue || creating) return
     try {
-      await createScratchTopic(undefined, undefined, { spaceId: category.spaceId })
+      await requestCreation()
     } catch (cause) {
       reportError(cause)
     }
@@ -188,8 +187,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   }
 
   function showDirectory(view: 'topics' | 'knowledge') {
-    sidebars?.revealTools?.()
-    void openTopicDirectory(scratchWorkspace, view, category.spaceId).catch(reportError)
+    void openTopicDirectory(scratchWorkspace, view, category.spaceId, sidebars?.revealTools).catch(reportError)
   }
 
   async function resumeCandidate(): Promise<void> {
@@ -292,7 +290,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
             : firstDirectory
             ? <Button type="button" variant="primary" aria-label={`Open ${firstDirectory.title}`}
                 onClick={() => void openDirectoryTopic(firstDirectory, category.spaceId)}><ArrowIcon size={15} />Open Topic</Button>
-            : <Button type="button" variant="primary" aria-label="Create first Topic" disabled={Boolean(creationIssue)} onClick={() => void createTopic()}><AddIcon size={15} />New Topic</Button>}
+            : <Button type="button" variant="primary" aria-label="Create first Topic" disabled={creating || Boolean(creationIssue)} aria-busy={creating || undefined} onClick={() => void createTopic()}><AddIcon size={15} />{creating ? 'Creating…' : 'New Topic'}</Button>}
       </div> : null}
     </section>
 
@@ -314,7 +312,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <div className="project-home__card-heading"><span><AddIcon size={14} />Start a Topic</span></div>
         <p>Turn the next decision into a durable discussion with its own files and knowledge.</p>
         <div className="project-home__actions">
-          <Button type="button" disabled={Boolean(creationIssue)} title={creationIssue ?? `Create a Topic in ${category.title}`} onClick={() => void createTopic()}><AddIcon size={14} />New Topic</Button>
+          <Button type="button" disabled={creating || Boolean(creationIssue)} aria-busy={creating || undefined} title={creationIssue ?? `Create a Topic in ${category.title}`} onClick={() => void createTopic()}><AddIcon size={14} />{creating ? 'Creating…' : 'New Topic'}</Button>
           <Button type="button" className="project-home__browse" onClick={() => showDirectory('topics')}>Browse Topics</Button>
         </div>
       </section> : null}

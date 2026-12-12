@@ -44,6 +44,7 @@ import { TopicRowPresence } from './TopicRowPresence'
 import { useTopicSessionPaths } from '../lib/topic-session-subscriptions'
 import { workbenchDisplayTabs } from '../lib/workbench-resource-display'
 import { useAppStore } from '../store'
+import { useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { isImeCompositionKeyDown } from '../lib/ime-composition-keyboard-event'
 import { SelectorListHeader, SelectorRow } from './SelectorList'
 import { topicSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
@@ -89,7 +90,6 @@ export function WorkspaceTopicsPanel({
   const tabs = useAppStore(useShallow(state => workbenchDisplayTabs(state.tabs, workspace.id, layout)))
   const selection = useAppStore(state => state.workbenchSpaceSelection)
   const topicId = selection?.workspaceId === workspace.id ? selection.topicId : layout ? activeTopicIdFromLayout(layout, tabs) : null
-  const createScratchTopic = useAppStore((state) => state.createScratchTopic)
   const openScratchTopic = useAppStore((state) => state.openScratchTopic)
   const renameScratchTopic = useAppStore((state) => state.renameScratchTopic)
   const openFile = useAppStore((state) => state.openFile)
@@ -151,7 +151,7 @@ export function WorkspaceTopicsPanel({
   const creationIssue = useAppStore(state => topicCreationIssue(category, workspace, state.config, Boolean(categorySpaceId), discoveryError))
   const creationTitle = creationIssue ?? (topicsComplete ? `Create a Topic in ${category?.title ?? defaultProject}` : 'Waiting for Topics')
   const isPending = (operation: PendingOperation): boolean => pendingOperations.current.has(operation)
-  const creating = isPending('create')
+  const { creating, createTopic: requestCreation } = useProjectTopicCreation(workspace, categorySpaceId)
   const creationDisabled = creating || !topicsComplete || Boolean(creationIssue)
   const topicReadErrorCount = projected?.filter(topic => topic.readError).length ?? 0
   const paths = useTopicSessionPaths(workspace, topics ?? NO_TOPICS)
@@ -199,20 +199,12 @@ export function WorkspaceTopicsPanel({
   }
 
   async function createTopic(): Promise<void> {
-    if (isPending('create')) return
+    if (creationDisabled) return
     setOperationError('create', null)
-    const issue = topicCreationIssue(category, workspace, useAppStore.getState().config, Boolean(categorySpaceId), discoveryError)
-    if (issue) {
-      setOperationError('create', issue)
-      return
-    }
-    setOperationPending('create', true)
     try {
-      await createScratchTopic(undefined, undefined, category ? { spaceId: category.spaceId } : undefined)
+      await requestCreation()
     } catch (cause) {
       setOperationError('create', presentError(cause))
-    } finally {
-      setOperationPending('create', false)
     }
   }
 
@@ -364,8 +356,8 @@ export function WorkspaceTopicsPanel({
           <span className="workspace-topic-state__icon" aria-hidden="true"><ThemeObjectTopicIcon size={16} /></span>
           <span><strong>{categorySpaceId ? 'No Topics in this project' : 'No Topics yet'}</strong></span>
           {!projectHome && !creationIssue ? <Button type="button" disabled={creationDisabled} title={creationTitle} onClick={() => void createTopic()}>
-            {isPending('create') ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : <ThemeActionCreateTopicIcon size={12} />}
-            {isPending('create') ? 'Creating…' : 'Create Topic'}
+            {creating ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : <ThemeActionCreateTopicIcon size={12} />}
+            {creating ? 'Creating…' : 'Create Topic'}
           </Button> : null}
         </div>
       ) : null}
