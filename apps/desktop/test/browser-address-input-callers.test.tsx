@@ -226,3 +226,29 @@ it('the actual compact Browser header expands its original input and only its hu
   expect(create).toHaveBeenCalledExactlyOnceWith('group', { tabId: 'launcher', regionId: 'region' }, 'kept compact draft')
   expect(api.browser.recordInputHistory).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', workspaceId: workspace.id }, 'kept compact draft')
 })
+
+it('keeps the query visible inside history actions and restores the page location only on actual exit', async () => {
+  await act(async () => root.render(<BrowserPane tab={tab} visible />))
+  const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
+  await act(async () => { input.focus(); input.click() })
+  const key = (node: Element, key: string, altKey = false) => act(async () => {
+    node.dispatchEvent(new KeyboardEvent('keydown', { key, altKey, bubbles: true, cancelable: true }))
+  })
+  await key(input, 'ArrowDown')
+  await key(input, 'Tab')
+  const panel = document.querySelector<HTMLElement>('[aria-label="Browser input history"]')!
+  const edit = panel.querySelector<HTMLButtonElement>('button[name=edit]')!
+  expect(document.activeElement).toBe(edit)
+  await key(edit, 'Escape')
+  expect(document.activeElement).toBe(input)
+  await fill('unmatched draft')
+  await key(input, 'ArrowDown', true)
+  expect(document.activeElement).toBe(panel.querySelector('header button'))
+  expect(input.value).toBe('unmatched draft')
+  await act(async () => container.querySelector<HTMLButtonElement>('button:not([disabled])')!.focus())
+  expect(panel.isConnected).toBe(false)
+  expect(input.value).toBe(tab.url)
+  await act(async () => input.focus())
+  expect(input.value).toBe('unmatched draft')
+  expect(api.browser.navigate).not.toHaveBeenCalled()
+})
