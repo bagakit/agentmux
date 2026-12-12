@@ -872,6 +872,30 @@ it('native channel discovery, exact reads and invitation receipts reuse the orig
   expect((await f.services.connections.bindings!.inspect({ bindingId: f.binding.bindingId })).grants[0]!.capabilities).toEqual(['input'])
 })
 
+it('a late Discord receipt cannot certify intake on the replacement Gateway socket', async () => {
+  const f = await fixture(), ingress = f.services.ingress!, receive = ingress.receive.bind(ingress)
+  const inspect = async () => (await f.services.connections.inspect({ connectionId: discordConfig.connectionId })).connection!
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  const pending = vi.spyOn(ingress, 'receive').mockImplementationOnce(async (...args) => {
+    const saved = await receive(...args)
+    await hold
+    return saved
+  })
+  f.wire.message('709')
+  try {
+    await until(() => expect(pending).toHaveBeenCalledOnce())
+    f.wire.disconnect()
+    await until(() => expect(f.wire.pausedConnections).toBe(1))
+    f.wire.resumeGateway()
+    await until(() => expect(f.wire.sessions.at(-1)?.op).toBe(6))
+    await until(async () => expect((await inspect()).receiver?.state).toBe('ready'))
+  } finally { release() }
+  await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  expect((await inspect()).observation.intake).toEqual({ state: 'unknown', reason: 'not-started' })
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
 it('the pinned SDK resumes a physical Gateway disconnect while observations retain the actual gap and Core deduplicates replay', async () => {
   const f = await fixture(); f.wire.message('700')
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
@@ -880,11 +904,14 @@ it('the pinned SDK resumes a physical Gateway disconnect while observations reta
   expect((await f.services.connections.inspect({ connectionId: discordConfig.connectionId })).connection?.observation.transport).toEqual({ state: 'unknown', reason: 'check-failed' })
   f.wire.resumeGateway()
   await until(() => expect(f.wire.sessions.at(-1)?.op).toBe(6))
+  const inspect = async () => (await f.services.connections.inspect({ connectionId: discordConfig.connectionId })).connection!
+  await until(async () => expect((await inspect()).receiver?.state).toBe('ready'))
+  expect((await inspect()).observation.intake).toEqual({ state: 'unknown', reason: 'not-started' })
   f.wire.message('701', 'Original input after native SDK resume')
   await until(async () => expect((await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses.find(record => record.kind !== 'action' && record.externalMessageId === '701')?.state).toBe('claimed'))
   f.wire.message('700'); await new Promise(resolve => setTimeout(resolve, 40))
   expect((await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses).toHaveLength(2)
-  expect((await f.services.connections.inspect({ connectionId: discordConfig.connectionId })).connection?.observation.transport.state).toBe('ready')
+  expect((await inspect()).observation).toMatchObject({ transport: { state: 'ready' }, intake: { state: 'ready' } })
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
