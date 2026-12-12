@@ -8,6 +8,12 @@ limits across groups. Progress speeds up checks only for the group that made
 progress. An idle group retains its cooldown until it expires. Callers can
 also reserve an available slot immediately and release it once their work settles.
 
+Callers may set `expedite: true` for work that should go first within its
+dependency. When both classes have due checks, two expedited turns are followed
+by one ordinary turn. Each class selects the oldest queued check that is due.
+A future check never reserves a turn. This hint leaves group rotation, cooldown,
+direct reservations and checks in flight intact.
+
 | Result | Candidate | Group pace |
 | --- | --- | --- |
 | `waiting` | Goes to the back of the group | Returns to the quiet interval |
