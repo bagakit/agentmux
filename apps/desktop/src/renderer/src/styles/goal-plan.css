@@ -31,7 +31,7 @@
   height: 26px;
   transform: translateX(-50%);
   border-radius: 50%;
-  scroll-margin-block-start: 38px;
+  scroll-margin-block-start: calc(var(--goal-time-ruler-size) + 4px);
   transition: background-color var(--dur-fast);
 }
 .goal-execution-time__point::after {
@@ -79,7 +79,7 @@
   position: absolute;
   z-index: 1;
   inset-block-start: calc(26px * var(--goal-event-lane) + 4px);
-  max-width: min(144px, calc(var(--goal-tag-limit, 50%) - 16px));
+  box-sizing: border-box;
   overflow: hidden;
   padding: 1px 6px;
   border: 1px solid var(--line-soft);

@@ -17,7 +17,7 @@ import type { GoalPlanNodeView, GoalPlanReadingTarget, GoalPlanReveal } from './
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { markWindowOverlayDismissal, wasWindowOverlayDismissed } from './WindowOverlayHost'
 import { GoalPlanMark, goalPlanRevisionPresentation, goalPlanStateLabel } from './GoalPlanState'
-import { TimelineGrid, TimelineRuler, type TimelineTick } from './TimelineRuler'
+import { TimelineBand, TimelineGrid, TimelineRuler, type TimelineTick } from './TimelineRuler'
 
 export type GoalTimelineOriginal = { kind: 'start' | 'delegation'; operationId: string }
   | { kind: 'confirmation'; revision: number; at: number }
@@ -236,7 +236,7 @@ function TimelineEventButton({ event, open, detailsId, style, onOpen }: {
     event.approval && approvalDelivery[event.approval.delivery]].filter(Boolean).join(' · '), open,
     { placement: 'top', pointerPassThrough: true })
   return <><button type="button" className={style ? 'goal-execution-time__point' : 'goal-execution-time__receipt'}
-    {...preview.props} data-goal-time-event={event.label} data-goal-time-event-id={event.id}
+    {...preview.props} data-timeline-at={event.at} data-goal-time-event={event.label} data-goal-time-event-id={event.id}
     data-goal-time-kind={event.kind ?? 'receipt'}
     data-goal-time-participant={event.participant} style={style}
     aria-label={style ? event.label : undefined} aria-expanded={open} aria-controls={open ? detailsId : undefined}
@@ -268,16 +268,55 @@ function formatTimelineSpan(ms: number): string {
   return formatDuration(ms)
 }
 
-function inlineMilestoneTag(points: readonly { event: TimelineEvent; position: number; lane: number }[], hasBar: boolean) {
-  if (hasBar || !points.length) return null
-  const latest = points.at(-1)!
-  const sameLane = points.filter(item => item !== latest && item.lane === latest.lane)
-  if (latest.position <= 58) {
-    if (sameLane.some(item => item.position > latest.position && item.position - latest.position <= 26)) return null
-    return { event: latest.event, lane: latest.lane, side: 'right' as const, position: latest.position }
+/** Reserve both hit boxes before placing a label. At high zoom, even a
+ * short fraction of the axis can have room for a complete outcome. */
+function inlineMilestoneTag(points: ReturnType<typeof timelinePoints>['points'], plotWidth: number) {
+  const latest = points.at(-1)
+  if (!latest) return null
+  const { position, lane } = latest
+  let left = position * plotWidth / 100
+  for (let i = points.length - 2; i >= 0; i--) {
+    const previous = points[i]!
+    if (previous.lane !== lane) continue
+    left = (position - previous.position) * plotWidth / 100 - 14
+    break
   }
-  if (sameLane.some(item => item.position < latest.position && latest.position - item.position <= 26)) return null
-  return { event: latest.event, lane: latest.lane, side: 'left' as const, position: latest.position }
+  const right = (100 - position) * plotWidth / 100
+  const side = right >= left ? 'right' : 'left'
+  const width = Math.floor(Math.max(left, right)) - 14
+  return width >= 64 ? { ...latest, side, width } : null
+}
+
+/** Keep source order. Only adjacent older attempts of the very same
+ * Ticket can share a disclosure. A live span always has its own row. */
+function attemptGroups(rows: Row[], byId: ReadonlyMap<string, GoalPlanNodeView>) {
+  const groups: Row[][] = []
+  let prior: string | undefined
+  for (const row of rows) {
+    const target = row.target
+    const current = target && byId.get(target.nodeId)?.delegation
+    const key = target?.attemptId && current && current.operationId !== target.attemptId && !row.active
+      ? target.nodeId : undefined
+    if (key && key === prior) groups.at(-1)!.push(row)
+    else groups.push([row])
+    prior = key
+  }
+  return groups
+}
+
+/** Only observed work makes a continuous stroke. Even a long chain of
+ * acknowledgements stays discrete, with review outcomes on their own level. */
+function GoalOverview({ rows, offset }: { rows: readonly Row[]; offset: (at: number) => number }) {
+  const marks = { receipt: '', report: '', pass: '', changes: '', confirmation: '', observed: '' }
+  for (const row of rows) {
+    if (row.active) marks.observed += `M${offset(row.active.from)} 13H${offset(row.active.to)}`
+    for (const event of row.events) {
+      const kind = event.kind ?? 'receipt'
+      marks[kind] += `M${offset(event.at)} ${kind === 'receipt' ? '6v4' : '1v9'}`
+    }
+  }
+  return <TimelineBand>{Object.entries(marks).map(([kind, path]) =>
+    path && <path key={kind} data-band={kind} d={path} />)}</TimelineBand>
 }
 
 /** Place colliding points on separate lanes without changing their time coordinates. */
@@ -376,6 +415,10 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     return () => observer.disconnect()
   }, [])
   useLayoutEffect(restoreScroll, [restoreScroll, zoom])
+  useLayoutEffect(() => {
+    const history = scroller.current?.querySelector<HTMLDetailsElement>('.goal-execution-time__history:has([data-selected])')
+    if (history) history.open = true
+  }, [selected?.nodeId, selected?.attemptId])
   useLayoutEffect(() => {
     if (openEvent) {
       detail.current?.focus()
@@ -485,6 +528,8 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       : timeline.current?.querySelector<HTMLElement>(`[data-goal-time-row-key="${CSS.escape(key)}"]`)
     const point = originalRow?.querySelector<HTMLElement>(`[data-goal-time-event-id="${CSS.escape(event.id)}"]`)
     const focus = trigger.isConnected ? trigger : point ?? originalRow?.querySelector<HTMLElement>('[data-goal-time-open]') ?? originalRow ?? timeline.current
+    const history = focus?.closest<HTMLDetailsElement>('.goal-execution-time__history')
+    if (history) history.open = true
     focus?.focus()
   }
   function closeEvent() {
@@ -568,6 +613,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     if (interval) { start = Math.min(start, interval.from); end = Math.max(end, interval.to) }
   }
   const hasTimes = Number.isFinite(start), span = end - start
+  const eventCount = rows.reduce((count, row) => count + row.events.length, 0)
   const hasParticipant = rows.some(row => row.events.some(event => event.participant))
   const hasObserved = rows.some(row => Boolean(row.active))
   const hasPlanned = rows.some(row => Boolean(row.planned))
@@ -615,64 +661,82 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       <div className="goal-execution-time__rows" data-timed={hasTimes || undefined} style={{ '--goal-time-zoom': scale } as CSSProperties}>
       {hasTimes ? <TimelineGrid window={window} ticks={ticks} className="goal-execution-time__grid" /> : null}
       <div className="goal-execution-time__row goal-execution-time__axis">
-        <span className="goal-execution-time__axis-label">Task and attempt</span>
+        <span className="goal-execution-time__axis-label">Task and attempt
+          {eventCount > 0 && <small>{eventCount} {eventCount === 1 ? 'event' : 'events'}</small>}
+        </span>
         {hasTimes ? <TimelineRuler window={window} ticks={ticks} className="goal-execution-time__ticks" tickClassName="goal-execution-time__tick"
           title={zoom ? 'Scroll horizontally or use Shift+scroll to browse time' : undefined}
-          scaleRef={observePlot} describe={tick => eventTime.format(tick.instant)} label={tick => tickFormat.format(tick.instant)} />
+          viewport={scroller} readTime={seconds.format} scaleRef={observePlot}
+          describe={tick => eventTime.format(tick.instant)} label={tick => tickFormat.format(tick.instant)}>
+          <GoalOverview rows={rows} offset={offset} />
+        </TimelineRuler>
           : <span className="goal-execution-time__unrecorded">No schedule or execution times</span>}
       </div>
-      {rows.map(row => {
-        const { target, active: activity } = row
-        const active = target && selected?.nodeId === target.nodeId && selected.attemptId === target.attemptId && selected.wholeGoal === target.wholeGoal
-        const item = target && byId.get(target.nodeId)
-        const previous = Boolean(target?.attemptId && item?.delegation?.operationId !== target.attemptId)
-        const state = row.ticket ? 'Ticket' : previous ? 'Previous attempt' : item ? goalPlanStateLabel(item) : undefined
-        const attempt = row.number && (previous || row.number > 1) ? `Attempt ${row.number}` : undefined
-        const duration = activity && formatDuration(activity.to - activity.from)
-        const activityDetails = activity && `Observed activity · ${duration} · ${format.format(activity.from)} – ${format.format(activity.to)}`
-        const marker = <>
-          {item && !previous ? <GoalPlanMark item={item} /> : null}
-          <span className="goal-execution-time__task-copy">
-            <span className="goal-execution-time__task-name"><strong>{row.title}</strong>
-              {target ? <Disclosure className="goal-execution-time__open" size={11} aria-hidden="true" /> : null}
-            </span>
-            {state || attempt ? <small>{[state, attempt].filter(Boolean).join(' · ')}</small> : null}
-            {duration ? <small className="goal-execution-time__activity-focus" aria-hidden="true">{duration} observed</small> : null}</span>
-        </>
-        const { points, lanes } = timelinePoints(row.events, offset, measuredWidth)
-        const spanWidth = points.length >= 2 ? points.at(-1)!.position - points[0]!.position : 0
-        const last = points.at(-1)?.event
-        const tag = previous && !last?.kind && !last?.participant ? null : inlineMilestoneTag(points, Boolean(activity || row.planned))
-        const title = [`Read ${row.title}`, state, attempt, activityDetails].filter(Boolean).join(' · ')
-        function selectRow(trigger: HTMLButtonElement) {
-          if (target) readTarget({ target, trigger })
-        }
-        return <div className={`goal-execution-time__row${target ? ' goal-execution-time__row--action' : ''}`} key={timelineRowKey(row)}
-          data-goal-time-row={row.id} data-goal-time-row-key={timelineRowKey(row)} data-selected={active || undefined} data-previous={previous || undefined} tabIndex={-1}>
-          {target ? <button className="goal-execution-time__task" type="button" data-goal-time-open aria-pressed={Boolean(active)}
-            aria-label={title} title={activityDetails ?? title} onClick={e => selectRow(e.currentTarget)}>{marker}</button>
-            : <div className="goal-execution-time__task">{marker}</div>}
-          {row.events.length || activity || row.planned ? <div className="goal-execution-time__track" style={{ '--goal-event-lanes': lanes } as CSSProperties}>
-            {spanWidth > 0.5 ? <span className="goal-execution-time__span" data-goal-time-outcome={timelineRowOutcome(row.events)}
-              style={{ left: `${points[0]!.position}%`, width: `${spanWidth}%` }} aria-hidden="true" /> : null}
-            {target ? <button className="goal-execution-time__track-open" type="button" tabIndex={-1} aria-label={title}
-              onClick={e => {
-                const rowButton = e.currentTarget.parentElement?.parentElement?.querySelector<HTMLButtonElement>('[data-goal-time-open]')
-                if (rowButton) selectRow(rowButton)
-              }}>
-              {activity ? <span className="goal-execution-time__live" data-goal-observed-activity style={{ left: `${offset(activity.from)}%`, width: `${offset(activity.to) - offset(activity.from)}%` }}
-                title={activityDetails}><span className="goal-execution-time__bar-summary">{duration} observed</span></span> : null}
-            </button> : null}
-            {row.planned ? <span className="goal-execution-time__planned" data-goal-planned-period style={{ left: `${offset(row.planned.from)}%`, width: `${offset(row.planned.to) - offset(row.planned.from)}%` }}
-              role="img" aria-label={`Planned · ${format.format(row.planned.from)} – ${format.format(row.planned.to)}`}
-              title={`Planned · ${format.format(row.planned.from)} – ${format.format(row.planned.to)}`}>Planned</span> : null}
-            {points.map(({ event, position, lane }) => eventButton(row, event, { left: `${position}%`, '--goal-event-lane': lane } as CSSProperties))}
-            {tag ? <span className="goal-execution-time__tag" data-goal-time-kind={tag.event.kind ?? 'receipt'} data-goal-time-side={tag.side}
-              style={{ '--goal-event-lane': tag.lane, '--goal-tag-limit': `${tag.side === 'right' ? 100 - tag.position : tag.position}%`, left: tag.side === 'right' ? `calc(${tag.position}% + 12px)` : undefined, right: tag.side === 'left' ? `calc(${100 - tag.position}% + 12px)` : undefined } as CSSProperties}
-              aria-hidden="true">{tag.event.label}</span> : null}
-          </div> : <span className="goal-execution-time__track goal-execution-time__track--empty">No attempt recorded</span>}
-        </div>
+      {attemptGroups(rows, byId).map(group => {
+        const first = group[0]!
+        if (group.length === 1) return renderTrack(first)
+        const label = `${group.length} earlier attempts`
+        return <details className="goal-execution-time__history" key={`history:${timelineRowKey(first)}`}>
+          <summary className="goal-execution-time__row" aria-label={`${first.title} · ${label}`} title={first.title}>
+            <span className="goal-execution-time__task"><Disclosure size={12} aria-hidden="true" />{label}</span>
+            <span className="goal-execution-time__ticks"><GoalOverview rows={group} offset={offset} /></span>
+          </summary>
+          {group.map(renderTrack)}
+        </details>
       })}
     </div></div>
   </>)
+
+  function renderTrack(row: Row) {
+    const { target, active: activity } = row
+    const active = target && selected?.nodeId === target.nodeId && selected.attemptId === target.attemptId && selected.wholeGoal === target.wholeGoal
+    const item = target && byId.get(target.nodeId)
+    const previous = Boolean(target?.attemptId && item?.delegation?.operationId !== target.attemptId)
+    const state = row.ticket ? 'Ticket' : previous ? 'Previous attempt' : item ? goalPlanStateLabel(item) : undefined
+    const attempt = row.number && (previous || row.number > 1) ? `Attempt ${row.number}` : undefined
+    const duration = activity && formatDuration(activity.to - activity.from)
+    const activityDetails = activity && `Observed activity · ${duration} · ${format.format(activity.from)} – ${format.format(activity.to)}`
+    const marker = <>
+      {item && !previous ? <GoalPlanMark item={item} /> : null}
+      <span className="goal-execution-time__task-copy">
+        <span className="goal-execution-time__task-name"><strong>{row.title}</strong>
+          {target ? <Disclosure className="goal-execution-time__open" size={11} aria-hidden="true" /> : null}
+        </span>
+        {state || attempt ? <small>{[state, attempt].filter(Boolean).join(' · ')}</small> : null}
+        {duration ? <small className="goal-execution-time__activity-focus" aria-hidden="true">{duration} observed</small> : null}</span>
+    </>
+    const { points, lanes } = timelinePoints(row.events, offset, measuredWidth)
+    const spanWidth = points.length >= 2 ? points.at(-1)!.position - points[0]!.position : 0
+    const last = points.at(-1)?.event
+    const tag = activity || row.planned || (previous && !last?.kind && !last?.participant) ? null : inlineMilestoneTag(points, measuredWidth)
+    const title = [`Read ${row.title}`, state, attempt, activityDetails].filter(Boolean).join(' · ')
+    function selectRow(trigger: HTMLButtonElement) {
+      if (target) readTarget({ target, trigger })
+    }
+    return <div className={`goal-execution-time__row${target ? ' goal-execution-time__row--action' : ''}`} key={timelineRowKey(row)}
+      data-goal-time-row={row.id} data-goal-time-row-key={timelineRowKey(row)} data-selected={active || undefined} data-previous={previous || undefined} tabIndex={-1}>
+      {target ? <button className="goal-execution-time__task" type="button" data-goal-time-open aria-pressed={Boolean(active)}
+        aria-label={title} title={activityDetails ?? title} onClick={e => selectRow(e.currentTarget)}>{marker}</button>
+        : <div className="goal-execution-time__task">{marker}</div>}
+      {row.events.length || activity || row.planned ? <div className="goal-execution-time__track" style={{ '--goal-event-lanes': lanes } as CSSProperties}>
+        {spanWidth > 0.5 ? <span className="goal-execution-time__span" data-goal-time-outcome={timelineRowOutcome(row.events)}
+          style={{ left: `${points[0]!.position}%`, width: `${spanWidth}%` }} aria-hidden="true" /> : null}
+        {target ? <button className="goal-execution-time__track-open" type="button" tabIndex={-1} aria-label={title}
+          onClick={e => {
+            const rowButton = e.currentTarget.parentElement?.parentElement?.querySelector<HTMLButtonElement>('[data-goal-time-open]')
+            if (rowButton) selectRow(rowButton)
+          }}>
+          {activity ? <span className="goal-execution-time__live" data-goal-observed-activity style={{ left: `${offset(activity.from)}%`, width: `${offset(activity.to) - offset(activity.from)}%` }}
+            title={activityDetails}><span className="goal-execution-time__bar-summary">{duration} observed</span></span> : null}
+        </button> : null}
+        {row.planned ? <span className="goal-execution-time__planned" data-goal-planned-period style={{ left: `${offset(row.planned.from)}%`, width: `${offset(row.planned.to) - offset(row.planned.from)}%` }}
+          role="img" aria-label={`Planned · ${format.format(row.planned.from)} – ${format.format(row.planned.to)}`}
+          title={`Planned · ${format.format(row.planned.from)} – ${format.format(row.planned.to)}`}>Planned</span> : null}
+        {points.map(({ event, position, lane }) => eventButton(row, event, { left: `${position}%`, '--goal-event-lane': lane } as CSSProperties))}
+        {tag ? <span className="goal-execution-time__tag" data-goal-time-kind={tag.event.kind ?? 'receipt'} data-goal-time-side={tag.side}
+          style={{ '--goal-event-lane': tag.lane, maxWidth: `min(144px, ${tag.width}px)`, left: tag.side === 'right' ? `calc(${tag.position}% + 14px)` : undefined, right: tag.side === 'left' ? `calc(${100 - tag.position}% + 14px)` : undefined } as CSSProperties}
+          aria-hidden="true">{tag.event.label}</span> : null}
+      </div> : <span className="goal-execution-time__track goal-execution-time__track--empty">No attempt recorded</span>}
+    </div>
+  }
 }

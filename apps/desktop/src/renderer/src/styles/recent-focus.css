@@ -79,11 +79,23 @@
 .recent-focus__track .recent-focus__gutter > span { flex: 1; }
 .recent-focus__track .recent-focus__gutter small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-3); font-size: 9px; line-height: 10px; }
 .recent-focus__track[data-history-only='true'] .recent-focus__gutter { color: var(--text-3); }
-.recent-focus__project-tracks[data-collapsed='true'] { height: 0; pointer-events: none; }
+/* The miniature is positioned against the project, outside the full-size lane. */
+.recent-focus__track > .timeline-band {
+  top: 4px;
+  left: calc(var(--focus-name-width, 112px) + 8px);
+  width: calc(100% - var(--focus-name-width, 112px) - 16px);
+  color: var(--text-2);
+  opacity: .72;
+}
+.recent-focus__track > .timeline-band [data-band='working'] { stroke: var(--green); stroke-width: 3; }
+.recent-focus__track > .timeline-band [data-band='visits'] { stroke-width: 1; }
+.recent-focus__track > .timeline-band [data-band='gap'] { stroke-dasharray: 1 1; }
+.recent-focus__track > .timeline-band [data-band='online'] { stroke: var(--blue); stroke-linecap: round; stroke-width: 4; }
+.recent-focus__track:is(:hover, :focus-within) > .timeline-band { color: var(--blue); opacity: 1; }
+.recent-focus__track:not([data-focus-current]):is(:hover, :focus-within),
+.recent-focus__track:not([data-focus-current]):is(:hover, :focus-within) .recent-focus__gutter { background: color-mix(in srgb, var(--blue) 5%, var(--surface-1)); }
 .recent-focus__project-tracks[data-collapsed='true'] .recent-focus__track { height: 0; }
-.recent-focus__project-tracks[data-collapsed='true'] .recent-focus__gutter { display: none; }
-.recent-focus__project-tracks[data-collapsed='true'] .recent-focus__lane { position: absolute; top: 0; left: var(--focus-name-width, 112px); right: 0; height: 32px; border: 0; background: transparent; }
-.recent-focus__project-tracks[data-collapsed='true'] .recent-focus__lane > * { pointer-events: none; }
+.recent-focus__project-tracks[data-collapsed='true'] :is(.recent-focus__gutter, .recent-focus__lane) { display: none; }
 .recent-focus__observation dl { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 6px var(--sp-2); font-size: var(--fs-micro); }
 .recent-focus__observation dt { color: var(--text-3); }
 .recent-focus__observation dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text-2); }

@@ -165,7 +165,7 @@
 .goal-execution-time__rows {
   --goal-time-gutter: clamp(116px, 25cqw, 230px);
   --goal-time-inset: 16px;
-  --goal-time-ruler-size: 30px;
+  --goal-time-ruler-size: 38px;
   position: relative;
   display: grid;
 }
@@ -216,7 +216,22 @@
   padding: var(--sp-1) var(--sp-2);
   overflow-wrap: anywhere;
 }
-.goal-execution-time__axis-label { background: var(--surface-2); }
+.goal-execution-time__axis-label {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  line-height: 1.4;
+  background: var(--surface-2);
+}
+.goal-execution-time__axis-label small { font-weight: 450; font-variant-numeric: tabular-nums; }
+.goal-execution-time__ticks .timeline-band { bottom: 1px; width: 100%; left: 0; }
+.goal-execution-time__ticks [data-band='receipt'] { stroke: var(--text-3); }
+.goal-execution-time__ticks [data-band='pass'] { stroke: var(--green); }
+.goal-execution-time__ticks [data-band='changes'] { stroke: var(--amber); }
+.goal-execution-time__ticks [data-band='report'] { stroke: var(--blue); }
+.goal-execution-time__ticks [data-band='observed'] { stroke-width: 3; stroke: var(--blue); }
+.goal-execution-time__ticks .timeline-guide::before { top: 2px; }
 .goal-execution-time__row--action:hover:not([data-selected]) {
   --goal-time-row-surface: color-mix(in srgb, var(--text) 5%, var(--surface-0));
 }
@@ -263,6 +278,7 @@ button.goal-execution-time__task {
 .goal-execution-time__row small, .goal-execution-time__unrecorded { display: block; color: var(--text-3); }
 .goal-execution-time__row .goal-execution-time__activity-focus { display: none; }
 .goal-execution-time__task:focus-visible .goal-execution-time__activity-focus { display: block; color: var(--text-2); }
+.goal-execution-time__history > summary .goal-execution-time__ticks,
 .goal-execution-time__ticks {
   position: relative;
   margin-inline: var(--goal-time-inset);
@@ -315,3 +331,19 @@ button.goal-execution-time__task {
   color: var(--text-3);
   background: none;
 }
+
+.goal-execution-time__history > summary.goal-execution-time__row::before { content: none; }
+.goal-execution-time__history > summary.goal-execution-time__row {
+  display: grid;
+  align-items: stretch;
+  gap: 0;
+  min-height: 26px;
+  font-size: var(--fs-micro);
+  cursor: pointer;
+  list-style: none;
+}
+.goal-execution-time__history > summary .timeline-band { bottom: calc(50% - 8px); }
+.goal-execution-time__history > summary .goal-execution-time__task { margin: 0; color: var(--text-2); font-size: inherit; }
+.goal-execution-time__history > summary:is(:hover, :focus-visible) { --goal-time-row-surface: var(--surface-2); }
+.goal-execution-time__history > summary svg:not(.timeline-band) { flex: none; }
+.goal-execution-time__history[open] > summary svg:not(.timeline-band) { transform: rotate(90deg); }
