@@ -447,7 +447,9 @@ Hosted Client 已通过所选连接绑定 semantic Host，读取中的 `hostId: 
 - 上传身份由 Host 保存。Core 在 [附件准备与读取](../../packages/core/src/agent-input-resource.ts) 核验原文件与逻辑输入的归属，沿 [原生续接凭据](../../packages/core/src/agent-session-resume-sources.ts) 识别先前 Run。客户端和连接器只传原引用，图片内容相符不能授予读取权。
 - [消息日志](../../packages/core/src/agent-global-message-queue.ts) 持有逻辑输入、等待代次、派发授权和投递尝试的绑定。物理尝试编号用于互斥，反查时还须匹配原 Session、生产者种类和逻辑编号。[回执投影](../../packages/core/src/input-receipt-projection.ts) 区分未读到认领与已派发但结果未知。Core 负责复查和调度，客户端只提交用户所选动作。
 - 在已构建依赖和 Core 的工作区运行 `pnpm --filter @agentmux/core test:messages`，独立验证消息日志、授权、输入、交接与恢复。构建连接器和客户端依赖后运行 `pnpm --filter @agentmux/core test:messages:integration`，通过信箱、图片和[跨进程用例](../../packages/core/test/message-attachment-process-restart.test.ts) 验证客户端草稿、Host 文件、真实 Runtime 和受控 Provider。不能用纯投影测试替代这条链路。
-- `@agentmux/conversation` 可单独消费已接受的记录。若要独立分发投递能力，应先隔离日志存储、授权、附件读取和写入端口，保留原 owner 对认领、恢复及停止的唯一裁决。独立包须另验安装、协议兼容和授权许可。
+- [独立消息引擎](../../packages/message-engine/README.md) 只需要当前控制记录和命令。调用方提供时间、唯一编号与已核验的事实。引擎计算变更，Core 在同一个 SQLite 事务中比较原记录、保存变更与停止回执。回放逐条核验相邻状态。重试只有实际写入后继的调用方能绑定观察者。已认领或结果未知的写入仍由原载体核对。
+- [回执顺序](../../packages/message-engine/src/receipt.ts) 先核对原身份与代次。同一日志内用控制记录位置区分先后，独立核对字节、原生和启动回执。没有位置的旧回执仍按已知派发、认领和等待事实保护。日志位置无法证明实际送达，也不能用来比较不同日志实例。
+- 在模块目录运行 `npm test`，验证状态转换、乱序、反复恢复、工作区外构建及离线安装。`@agentmux/conversation` 继续单独处理已接受的记录。引擎没有运行时依赖，当前保留私有发布标记。独立分发前需确定许可证并审查版本兼容性。
 
 ### 阅读入口与控制入口
 
