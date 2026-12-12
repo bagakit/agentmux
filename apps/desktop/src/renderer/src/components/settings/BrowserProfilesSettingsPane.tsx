@@ -311,6 +311,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
   onCopy(): void
 }) {
   const [hues, setHues] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [saved, setSaved] = useState(false)
   const name = useBrowserProfileTextEditor<HTMLInputElement>(profile, 'label', textDrafts, editName, () => setSaved(true))
   const notes = useBrowserProfileTextEditor<HTMLTextAreaElement>(profile, 'notes', textDrafts, false, () => setSaved(true))
@@ -471,7 +472,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
       <div className="browser-profile-editor__group" data-profile-section="data">
         <BrowserProfileCookieFiles profile={profile} active={active} />
 
-        <details className="browser-profile-editor__advanced">
+        <details className="browser-profile-editor__advanced" onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
           <summary>Network and device settings<small>{browserProfileEnvironmentDescription(profile)}</small></summary>
           <p className="browser-profile-editor__quiet">Optional settings for this environment. Existing settings stay in effect when this section is closed.</p>
           <ProfileEnvironmentEditor profile={profile} />
@@ -482,7 +483,7 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
 
           {/* A reading belongs to the route and check address that produced it, including late results. */}
           <ProfileExitCheck key={JSON.stringify([profile.network ?? null, exitCheckUrl])} profile={profile} address={exitCheckUrl} />
-          <ProfileNetworkDiagnostics profile={profile} />
+          <ProfileNetworkDiagnostics profile={profile} active={active && advancedOpen} />
 
         </details>
       </div>

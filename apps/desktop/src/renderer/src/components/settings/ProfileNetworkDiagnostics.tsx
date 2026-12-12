@@ -53,7 +53,7 @@ function Observation({ diagnostic }: { diagnostic: BrowserProxyProbe }) {
 }
 
 /** The current result and history are projections of the original Main Profile owner. */
-export function ProfileNetworkDiagnostics({ profile, ports = api.browser }: { profile: BrowserProfileSummary; ports?: Ports }) {
+export function ProfileNetworkDiagnostics({ profile, ports = api.browser, active = true }: { profile: BrowserProfileSummary; ports?: Ports; active?: boolean }) {
   const [history, setHistory] = useState<BrowserProxyProbeHistory | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [result, setResult] = useState<BrowserProxyProbe | null>(null)
@@ -61,6 +61,9 @@ export function ProfileNetworkDiagnostics({ profile, ports = api.browser }: { pr
   const [checking, setChecking] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const generation = useRef(0)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const readingHistory = useRef(false)
+  readingHistory.current = active && historyOpen
   const load = async (before?: string) => {
     const current = generation.current
     try {
@@ -70,9 +73,11 @@ export function ProfileNetworkDiagnostics({ profile, ports = api.browser }: { pr
   }
   useEffect(() => {
     generation.current++; setResult(null); setPendingId(null); setChecking(false); setNotice(null); setHistory(null)
-    void load()
     return () => { generation.current++ }
   }, [profile.id, ports])
+  useEffect(() => {
+    if (active && historyOpen) void load()
+  }, [profile.id, ports, active, historyOpen])
   const check = async () => {
     const current = generation.current, operationId = crypto.randomUUID()
     setChecking(true); setPendingId(operationId); setNotice(null)
@@ -81,7 +86,7 @@ export function ProfileNetworkDiagnostics({ profile, ports = api.browser }: { pr
       if (current !== generation.current) return
       setResult(observed.diagnostic)
       setNotice(observed.historySaved ? null : 'The result was observed; its history save is unconfirmed. Inspect this check before starting another.')
-      await load()
+      if (readingHistory.current) await load()
     } catch {
       if (current === generation.current) setNotice('This check’s result is unconfirmed. Inspect its original record; your Profile and Browser remain available.')
     } finally { if (current === generation.current) setChecking(false) }
@@ -107,7 +112,7 @@ export function ProfileNetworkDiagnostics({ profile, ports = api.browser }: { pr
     {result ? <Observation diagnostic={result} /> : <p className="browser-profile-editor__quiet">Check the connection, SOCKS5 sign-in and Profile exit separately.</p>}
     {notice ? <p role="status" className="profile-network-diagnostics__notice">{notice} {pendingId ? <button type="button" className="browser-profile-editor__link" onClick={() => void inspect()}>Inspect check</button> : null}</p> : null}
     {result && result.configurationRevision !== profile.revision ? <p className="browser-profile-editor__quiet">This observation belongs to an earlier Profile configuration.</p> : null}
-    <details className="profile-network-diagnostics__history"><summary>Recent checks{history?.diagnostics.length ? ` · ${history.diagnostics.length}` : ''}</summary>
+    <details className="profile-network-diagnostics__history" onToggle={event => setHistoryOpen(event.currentTarget.open)}><summary>Recent checks{history?.diagnostics.length ? ` · ${history.diagnostics.length}` : ''}</summary>
       {historyError ? <p role="status">{historyError} <button type="button" className="browser-profile-editor__link" onClick={() => void load()}>Read again</button></p>
         : history === null ? <p>Reading history…</p> : history.diagnostics.length === 0 ? <p>No recorded checks.</p>
         : <ol>{history.diagnostics.map(row => <li key={row.id}>
