@@ -26,7 +26,7 @@
 1. 确保运行 Host 的用户能从 PATH 调用 `lark-cli`。配置目录默认是 `~/.lark-cli`，也可由 Host 的 `LARKSUITE_CLI_CONFIG_DIR` 指定绝对路径。使用 CLI 的应用配置和用户登录，不接收环境变量中的临时令牌。
 2. 在 Human Context → Sources → Add source 选择 Lark CLI。也可在 Human Connectors 中选择本机配置。`context.accounts` 对应本机 `profile list` 和 `whoami --as user`，核验时才访问平台。未登录时使用原配置登录后刷新。
 3. 先按需检查[会话](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_list.go)和[消息](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_messages_list.go)的用户权限。示例 `lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"` 依次检查列会话、读群聊、读单聊。只保留需要的范围。需要补授权时由本人用同样的配置和选定范围执行 `auth login`，应用和租户也须允许。AgentMux 不替人申请权限。
-4. 点击 Check account 核对账号。选 Search chats，输入人名或群名后点 Search 或按 Enter。按人名找私聊需要 `contact:user:search`。可随时用 Browse conversations 浏览，按已加载的名称与 ID 筛选。知道准确的 `oc_…` 时直接用 Enter ID。
+4. 点击 Check account 核对账号。选 Search chats，输入人名或群名后点 Search 或按 Enter。按人名找私聊才需要 `contact:user:search`，可单独执行 `lark-cli auth check --profile NAME --scope "contact:user:search"`。可随时用 Browse conversations 浏览，按已加载的名称与 ID 筛选。知道准确的 `oc_…` 时直接用 Enter ID。
 5. 选择保留内容后点 Save source。默认只保留发件人、时间、标识和类型。要读取正文，先选 Full message。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
 
 [执行器](../../../../packages/connectors/src/human/lark-cli.ts)逐次固定配置和用户身份，核对 `whoami` 和平台 `user_info.open_id`。读取前复查授权，核对配置文件版本，读取后复核配置与账号。如果有人同时改动配置，整页拒收，已经发出的平台请求无法收回。CLI 缺少将单次请求原子限定到指定用户 ID 的参数，只开放本人按需读取。后台采集、实时订阅、Hook 和代发均不可用。本人仍可授权 Mote 查阅指定日期的本地归档。
@@ -75,7 +75,7 @@ Lark OpenAPI 只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取
 | 浏览本人会话 | 群和单聊 | 已加入的群 | 成员频道、单聊和多人私聊 |
 | 筛选已加载项 | 名称或 ID | 名称或 ID | 名称或 ID |
 
-`context.connectors` 在 human 身份下分别声明目录 `discover`、群搜索 `search-groups` 和私聊搜索 `search-direct`。三者经 [context.discover](../../../specs/connection-protocol.md) 独立调用。每次由原连接器核对账号，等 Host 复核授权后读取一页，最多 50 个会话。每项只给原生 ID 与可用名称。空页也可能有下一页，手动续查须保持账号、操作与关键词一致。任何一步失败都不会自动改走另一种读取。
+`context.connectors` 在 human 身份下分别声明目录 `discover`、群搜索 `search-groups` 和私聊搜索 `search-direct`。三者经 [context.discover](../../../specs/connection-protocol.md) 独立调用。每次由原连接器核对账号，等 Host 复核授权后读取一页，最多 50 个会话。每项只给原生 ID 与可用名称。同页有部分无效或重复记录时返回已确认项及 `partial: true`，可用原条件重试。空页也可能有下一页，手动续查须保持账号、操作与关键词一致。任何一步失败都不会自动改走另一种读取。
 
 Lark CLI 用 `im +chat-search --as user`，关键词作为该进程的 `--query` 参数。OpenAPI 用本人令牌调用 `POST /im/v2/chats/search`。两者只请求 `private,public_joined,external`，保留平台返回的顺序以及成员名、拼音等命中。这个接口不提供私聊。Slack 的[上下文搜索](https://docs.slack.dev/reference/methods/assistant.search.context/)有独立权限和可见范围，当前适配器只列本人会话。
 

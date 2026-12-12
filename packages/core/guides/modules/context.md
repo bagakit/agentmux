@@ -262,7 +262,7 @@ erase history, retract a sent message or resolve an in-flight operation.
 <!-- amux:generated command:context.query -->
 <!-- amux:generated command:context.around -->
 
-Check the human account first. Use {adapterId,accountId} to browse one page.
+Check the human account first. With discover, use {adapterId,accountId} to browse one page.
 Filter loaded conversations on your device or enter an exact conversation ID.
 If the human connector lists search-groups, add "groupQuery":"design" to send
 a keyword of up to 64 characters to that platform and search joined groups.
@@ -270,7 +270,7 @@ With search-direct, use "directQuery":"Alice" in a separate request to search
 the platform for existing direct chats by name (up to 50 characters). Choose
 the exact channelId. If refine is true, narrow the keyword for more matches.
 Direct searches reject after. Neither search reads messages or grants access.
-The old local-only query field is rejected.
+If partial is true, confirmed hits remain usable. Retry the same request to\ncheck for omitted results. The old local-only query field is rejected.
 Keep the account and groupQuery unchanged and pass next as after for another
 page, even if this page was empty. Stop when next is null.
 
