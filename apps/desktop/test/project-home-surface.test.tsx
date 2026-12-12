@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WindowSidebarLayoutContext } from '../src/renderer/src/components/TopRowChrome'
-import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
+import { AllTopicsHome, ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { originalTopicAddress } from '../src/shared/space-addresses'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
@@ -35,6 +35,47 @@ const topic = {
 }
 
 afterEach(async () => { await dom.render(null); vi.restoreAllMocks() })
+
+it('only declares the global directory empty after a successful retry', async () => {
+  let failList!: (error: Error) => void
+  const list = vi.spyOn(api.scratch, 'listTopics')
+    .mockImplementationOnce(() => new Promise((_, reject) => { failList = reject }))
+    .mockResolvedValueOnce([])
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] },
+    scratchTopicSnapshots: {}, spaceZoneBindings: {}, topicCategories: []
+  })
+  await dom.render(<AllTopicsHome scratchWorkspace={scratch} />)
+  expect(dom.container.textContent).toContain('Loading Topics')
+  expect(dom.container.textContent).not.toContain('No Topics yet')
+  await act(async () => failList(new Error('Listing interrupted')))
+  expect(dom.container.querySelector('[role="status"]')?.textContent).toContain('Listing interrupted')
+  expect(dom.container.textContent).not.toContain('No Topics yet')
+  await dom.click('.project-home__notice button')
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(dom.container.textContent).toContain('No Topics yet')
+  expect(dom.container.querySelector('[role="status"]')).toBeNull()
+})
+
+it('keeps retained project links without reporting an incomplete total', async () => {
+  const { zoneId, spaceId } = originalTopicAddress(scratch, topic, {})!
+  const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false }
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch, project] },
+    topicCategories: [category],
+    spaceZoneBindings: { [zoneId]: { spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    scratchTopicSnapshots: { [scratch.id]: snapshot }
+  })
+  await dom.render(<AllTopicsHome scratchWorkspace={scratch} />)
+  const card = dom.container.querySelector('.project-home__recent-item')
+  expect(card).not.toBeNull()
+  expect(dom.container.querySelector('.project-home__card-heading small')?.textContent).toBe('1 Topic')
+  vi.spyOn(api.scratch, 'listTopics').mockRejectedValueOnce(new Error('Partial directory'))
+  await act(async () => useAppStore.getState().refreshScratchTopics(scratch.id, true))
+  expect(dom.container.querySelector('.project-home__recent-item')).toBe(card)
+  expect(dom.container.querySelector('.project-home__card-heading small')).toBeNull()
+  expect(dom.container.textContent).toContain('Partial directory')
+})
 
 it('renders a Project home and routes actions through existing Topic and Workspace owners', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })

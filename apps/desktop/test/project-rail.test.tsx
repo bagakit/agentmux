@@ -62,8 +62,9 @@ vi.mock('../src/renderer/src/store.js', async importOriginal => {
     { getState: current, getInitialState: current }) }
 })
 
-vi.mock('../src/renderer/src/hooks/useScratchTopics.js', () => ({
-  useScratchTopics: () => ({ topics: fixture.topics, error: null })
+vi.mock('../src/renderer/src/hooks/useScratchTopics.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/renderer/src/hooks/useScratchTopics.js')>(),
+  useScratchTopics: () => ({ topics: fixture.topics, status: 'ready', complete: true, error: null })
 }))
 
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar.js'
