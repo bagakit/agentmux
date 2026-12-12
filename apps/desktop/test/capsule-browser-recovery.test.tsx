@@ -29,7 +29,7 @@ async function retry(capsule: boolean) {
   expect(button).toBeDefined(); await act(async () => button!.click())
 }
 it('retries the exact Capsule Browser through restore-aware reload without recreating its partition or external route', async () => {
-  const create = vi.spyOn(api.browser, 'create'), reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(page)
+  const create = vi.spyOn(api.browser, 'create'), reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
   await retry(true)
   expect(reload).toHaveBeenCalledExactlyOnceWith(page.id); expect(create).not.toHaveBeenCalled()
   expect(container.querySelector('[aria-label="Page questions"]')?.closest('.browser-toolbar')).not.toBeNull()

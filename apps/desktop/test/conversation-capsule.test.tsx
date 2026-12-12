@@ -92,7 +92,7 @@ it('[browser-app-link] keeps the original Capsule card live and answers only a q
   await update({ appLinkPrompt: prompt })
   expect(card.querySelector('.browser-app-link code')?.textContent).toBe(prompt.url)
   expect(answer).not.toHaveBeenCalled()
-  answer.mockResolvedValue(original)
+  answer.mockResolvedValue(undefined)
   await click('Not now')
   expect(answer).toHaveBeenCalledExactlyOnceWith(original.id, prompt.requestId, false, false)
   const message = 'You chose not to open this example-app: link. Select the link again to reconsider.'
@@ -107,6 +107,26 @@ it('[browser-app-link] keeps the original Capsule card live and answers only a q
   await click('Hide page')
   expect(card.querySelector('.browser-app-link')).toBeNull()
   expect(answer).toHaveBeenCalledOnce()
+})
+
+it.each(['create', 'restore'] as const)('keeps a live card update ahead of its delayed %s receipt', async operation => {
+  const events = vi.spyOn(api.browser, 'onEvent').mockImplementation(() => () => {})
+  let finish!: (value: BrowserSnapshot) => void
+  const pending = new Promise<BrowserSnapshot>(resolve => { finish = resolve })
+  vi.mocked(api.browser[operation]).mockReturnValueOnce(pending)
+  await render(`![Original page](${first})`)
+  const [id] = vi.mocked(api.browser[operation]).mock.calls[0]!
+  const original = { id, capsuleId: '123456789ABC', navigationId: 'same-page', presentationOwnerId: 'native',
+    presentationRevision: 1, appLinkPrompt: null, loading: false } as BrowserSnapshot
+  const appLinkPrompt = { requestId: 'question', scheme: 'example-app', url: 'example-app://open' }
+  await act(async () => events.mock.calls[0]![0]({ type: 'updated', browser: { ...original, presentationRevision: 2, appLinkPrompt } }))
+  const video = container.querySelector('video')
+  expect(container.querySelector('.browser-app-link code')?.textContent).toBe(appLinkPrompt.url)
+  await act(async () => finish(original))
+  expect(container.querySelector('.browser-app-link code')?.textContent).toBe(appLinkPrompt.url)
+  expect(container.querySelector('video')).toBe(video)
+  expect(release).not.toHaveBeenCalled()
+  expect(create).toHaveBeenCalledTimes(operation === 'create' ? 1 : 0)
 })
 
 it('ordinary Markdown acquires the exact Capsule through the actual conversation and Desktop adapter while code stays literal', async () => {

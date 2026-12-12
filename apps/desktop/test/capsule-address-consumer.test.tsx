@@ -44,7 +44,7 @@ async function edit(value: string) {
 async function enter() { await act(async () => address().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))) }
 
 it('shows the original object address without requiring a handshake and submits it through the object owner', async () => {
-  const open = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined), navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(page)
+  const open = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined), navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
   await render(); expect(address().value).toBe(uri)
   await enter()
   expect(open).toHaveBeenCalledExactlyOnceWith(uri, { browserId: page.browserId, occurrence }); expect(navigate).not.toHaveBeenCalled()
@@ -52,7 +52,7 @@ it('shows the original object address without requiring a handshake and submits 
 })
 
 it('keeps an object navigation available while the current native connection is unavailable', async () => {
-  const open = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined), navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(page)
+  const open = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined), navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
   await act(async () => root.render(<BrowserPane visible released tab={page} />))
   expect(address().value).toBe(uri); await enter()
   expect(open).toHaveBeenCalledExactlyOnceWith(uri, { browserId: page.browserId, occurrence: undefined }); expect(navigate).not.toHaveBeenCalled()
@@ -60,7 +60,7 @@ it('keeps an object navigation available while the current native connection is 
 
 it('opens a different Capsule with the source occurrence and leaves the old Browser partition alone', async () => {
   const target = 'amux://capsule/3456789ABCDE'
-  const open = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined), navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(page)
+  const open = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined), navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
   await render(); await edit(target); await enter()
   expect(open).toHaveBeenCalledExactlyOnceWith(target, { browserId: page.browserId, occurrence })
   expect(navigate).not.toHaveBeenCalled()
@@ -102,7 +102,7 @@ it('retains the entered address and original page after an unknown object openin
 it('uses real external navigation after leaving the Capsule and preserves the explicit external-open target', async () => {
   const { objectLink: _original, ...external } = page
   const current = { ...external, url: 'https://outside.invalid/current' }
-  const navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(current), open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined), open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
   await render(); await edit(current.url); await enter()
   expect(navigate).toHaveBeenCalledExactlyOnceWith(page.browserId, current.url)
   await render(current); expect(address().value).toBe(current.url)
