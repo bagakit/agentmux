@@ -77,7 +77,7 @@ app.whenReady().then(async () => {
             admit(reader, 0)
             const head = reader.compose(reader.take().batch, 0)
             admit(reader, 1)
-            const pending = reader.waitForBatch(document, wait)
+            const pending = reader.waitForBatch(wait)
             if (!pending) throw Error('hidden reader skipped its batch')
             admit(reader, 2)
             await pending

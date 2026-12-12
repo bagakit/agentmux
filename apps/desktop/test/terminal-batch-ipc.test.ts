@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { bridge, owningBridge } from './fixtures/terminal-observation-bridge'
 import { TerminalLiveDelivery } from '../src/renderer/src/lib/terminal-live-delivery'
 
-it('shares one trusted Main wake across hidden readers and bounds the requested delay', async () => {
+it.each(['shared', 'preempted'])('keeps one trusted Main wake for hidden readers after a %s wait', async mode => {
   const owner = await owningBridge()
   try {
     const api = bridge.api!
@@ -21,11 +21,18 @@ it('shares one trusted Main wake across hidden readers and bounds the requested 
     await vi.advanceTimersByTimeAsync(63)
     bridge.invoke.mockClear()
     const wake = vi.fn()
-    const pending = readers.map((reader, index) =>
-      reader.waitForBatch(document, api.waitForTerminalBatch)!.then(() => wake(index)))
+    const pending = readers.map((reader, index) => {
+      const wait = reader.waitForBatch(api.waitForTerminalBatch)
+      expect(wait).toBeDefined()
+      // An urgent query ends this reader's wait before the next reader joins.
+      if (index === 0 && mode === 'preempted') {
+        reader.admit({ startByte: 1, endByte: 5, dataBytes: Uint8Array.of(27, 91, 53, 110), queryEndBytes: [5] }, true)
+      }
+      return wait!.then(() => wake(index))
+    })
     expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('terminal:waitForBatch', 17)
     await vi.advanceTimersByTimeAsync(16)
-    expect(wake).not.toHaveBeenCalled()
+    expect(wake.mock.calls).toEqual(mode === 'preempted' ? [[0]] : [])
     await vi.advanceTimersByTimeAsync(1)
     expect(wake.mock.calls).toEqual([[0], [1]])
     await Promise.all(pending)
