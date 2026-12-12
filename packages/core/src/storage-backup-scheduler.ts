@@ -12,7 +12,8 @@ export type CaptureCost = { elapsedMs: number; hashedBytes: number }
 const stalledDatabaseDelay = 30 * 60_000
 const retryableCaptureIssues = new Set([
   'RECOVERY_SPACE_UNAVAILABLE', 'ENOSPC', 'EDQUOT',
-  'RECOVERY_SQLITE_UNCONFIRMED', 'RECOVERY_SQLITE_TIMEOUT', 'RECOVERY_SQLITE_STALLED', 'RECOVERY_SOURCE_CHANGED'
+  'RECOVERY_SQLITE_UNCONFIRMED', 'RECOVERY_SQLITE_TIMEOUT', 'RECOVERY_SQLITE_STALLED',
+  'RECOVERY_SOURCE_CHANGED', 'RECOVERY_NATIVE_COHORT_CHANGED'
 ])
 type CaptureRetry = { due: number; delay: number }
 type CaptureSchedule = CaptureRetry | { due: number; cooldown: number }
