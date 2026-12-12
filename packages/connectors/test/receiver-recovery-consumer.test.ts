@@ -31,6 +31,9 @@ it('healthy original receivers are administered through actual Hosted forwarding
   const input = await f.target('healthy-original'), ref = input.receiverRef
   expect((await f.current()).capabilities?.receiverRecovery).toBe(true)
   expect(await f.recover(input)).toMatchObject({ operation: { operationId: input.operationId, receiverRef: ref, configurationRevision: 1, disposition: 'already-ready' }, connection: { receiver: { ref, state: 'ready' } } })
+  const unbound = result(await f.cli(['receiver', 'recover', '--input', '-'], JSON.stringify({ ...input, operationId: 'no-reference', receiverRef: null })))
+  expect(unbound.operation.disposition).toBe('unconfirmed')
+  expect((await f.current()).receiver).toMatchObject({ ref, state: 'ready' })
   const stdin = result(await f.cli(['receiver', 'recover', '--input', '-'], JSON.stringify({ ...input, operationId: 'cli-original' })))
   expect(stdin.operation.disposition).toBe('already-ready')
   const path = join(f.root, 'recover.json'); await writeFile(path, JSON.stringify({ ...input, operationId: 'file-original' }))
@@ -40,7 +43,7 @@ it('healthy original receivers are administered through actual Hosted forwarding
   expect((await f.rpc.call('connection.receiver.inspect', { operationId: 'unknown-original' }, { runtimeFence: f.fence })).operation).toBeNull()
   expect(f.wire.requests).toHaveLength(before)
   const help = await f.cli(['receiver', 'recover', '--help']), skill = await f.cli(['--skill'])
-  expect(help.code).toBe(0); expect(help.stdout).toContain('receiverRef'); expect(help.stdout).toContain('null only joins')
+  expect(help.code).toBe(0); expect(help.stdout).toContain('receiverRef'); expect(help.stdout).toContain('never authorizes replacement')
   expect(skill.code).toBe(0); expect(skill.stdout).toContain('connection receiver recover --input'); expect(skill.stdout).toContain('connection receiver inspect --operation-id')
   expect(f.forwarded).toContain('connection.receiver.recover'); expect(f.forwarded).toContain('connection.receiver.inspect')
   const unresolved = await f.cliForwarded(['receiver', 'recover', '--input', '-'], JSON.stringify({ ...input, operationId: 'unresolved-route' }))

@@ -29,6 +29,7 @@ async function fixture() {
   f.connections.ingress = ingress
   // Control only periodic scheduling. SDK callback, durable ACK, deferred dispatch and RPC remain real.
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const start = vi.spyOn(adapter.transport, 'start')
   const receivers = new ConnectionReceivers(f.connections, ingress); cleanup.push(() => receivers.close())
   const dispatch = vi.spyOn(ingress, 'dispatch')
   const server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'receiver.sock'), connections: f.connections, coreClients: f.coreClients })
@@ -49,8 +50,43 @@ async function fixture() {
     await sdk.receive(payload)
     return (await list()).find(record => record.externalMessageId === id)!
   }
-  return { ...f, sdk, ingress, receivers, dispatch, rpc: client, current, list, cli, receive, available: () => { available = true } }
+  return { ...f, sdk, ingress, receivers, dispatch, start, rpc: client, current, list, cli, receive, available: () => { available = true } }
 }
+
+it('keeps the native retry and ended receipt when live reads fail, and contains cleanup failure during replacement', async () => {
+  const f = await fixture()
+  const original = (await f.current()).receiver!
+  const receiver = await f.start.mock.results[0]!.value
+  const end = new AbortController()
+  const retryAt = Date.now() + 60_000
+  // Only the SDK failure is injected. The real owner, recovery scheduling,
+  // inspection, replacement and subsequent ingress all run through the Host.
+  receiver.close()
+  end.abort({ automatic: true, reason: 'native-unavailable', retryAt })
+  Object.defineProperty(receiver, 'closed', { value: end.signal })
+  vi.spyOn(receiver, 'observation').mockImplementation(() => { throw Error('SDK no longer readable') })
+  vi.spyOn(receiver, 'close').mockImplementation(() => { throw Error('Already released') })
+  const ended = await f.current()
+  expect(ended.receiver).toEqual({ ref: original.ref, state: 'ended', reason: 'native-unavailable', nextAttemptAt: retryAt })
+  expect(ended.observation.intake.state).not.toBe('ready')
+  f.receivers.refresh()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(f.start).toHaveBeenCalledOnce()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(retryAt)
+  try {
+    f.receivers.refresh()
+    await vi.waitFor(async () => {
+      const next = (await f.current()).receiver!
+      expect(next.state).toBe('ready')
+      expect(next.ref).not.toBe(original.ref)
+    })
+  } finally { clock.mockRestore() }
+  expect(f.start).toHaveBeenCalledTimes(2)
+  f.available()
+  await f.receive('after-replacement')
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
 
 it('does not recheck a stated refusal until due, then recovers the exact claim once', async () => {
   const f = await fixture()
