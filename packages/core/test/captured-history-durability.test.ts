@@ -61,7 +61,7 @@ import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore, AgentMu
 import { AgentMuxClient } from '../src/client.js'
 import type { AgentCapturedTimelineRecord, AgentCapturedTimelineStream, AgentMuxStoredAgentSession, AgentTimelineItem } from '../src/types.js'
 import { agentActivityTimelineItem } from '../src/agent-activity-state.js'
-import { capturedStorageRecords, capturedStorageSession, capturedStorageSessionId as sid, collectCapturedStorage, writeCapturedLegacyFixture, capturedStorageSourcePath } from './helpers/captured-history-fixture.js'
+import { capturedStorageRecords, capturedStorageSession, capturedStorageSessionId as sid, collectCapturedStorage, writeCapturedLegacyFixture, capturedStorageSourcePath, mixedToolOutput } from './helpers/captured-history-fixture.js'
 import { messageJournalIo } from './helpers/message-journal-io.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -89,10 +89,14 @@ async function fixture() {
 async function append(store: Pick<AgentMuxFileAgentSessionStore, 'applyTimelineMutation'>, records: AgentTimelineItem[]) {
   for (const item of records) await store.applyTimelineMutation({ type: 'append', agentSessionId: item.agentSessionId, item })
 }
+function currentVersion(record: AgentCapturedTimelineRecord) {
+  if (!record.item) throw Error('The latest version must retain its body')
+  return record
+}
 async function exact(store: Pick<AgentMuxFileAgentSessionStore, 'readCapturedHistory'>, id: string) {
   const page = await store.readCapturedHistory(sid, { recordId: id })
   expect(page.records).toHaveLength(1)
-  return { ...page.records[0]!, stream: page.stream }
+  return { ...currentVersion(page.records[0]!), stream: page.stream }
 }
 function blockOriginalRead(path: string) {
   let entered!: () => void, release!: () => void
@@ -204,13 +208,14 @@ describe('original captured SQLite durability and bounded source consumption', (
       item: { ...completed, createdAt: prior.item.createdAt }, stream: { epoch: before.stream.epoch, sequence: 604 } })
     expect(current.revision).not.toBe(prior.revision)
     const oldCut = await store.readCapturedHistory(sid, { epoch: before.stream.epoch, throughSequence: before.stream.sequence, recordId: prior.item.id })
-    expect(oldCut.records).toEqual([{ item: prior.item, firstSequence: prior.firstSequence, sequence: prior.sequence, revision: prior.revision }])
+    expect(oldCut.records).toEqual([{ item: null, recordId: prior.item.id, firstSequence: prior.firstSequence, sequence: prior.sequence, revision: prior.revision }])
+    expect(oldCut.stream.gaps).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' }))
     const oldVersion = await store.readCapturedHistory(sid, { recordId: prior.item.id, recordRevision: prior.revision })
     expect(oldVersion.records).toEqual(oldCut.records)
     const delta = await store.readCapturedHistory(sid, { epoch: before.stream.epoch, throughSequence: 604, afterSequence: 603, limit: 2 })
-    expect(delta.records.map(record => [record.item.id, record.firstSequence, record.sequence])).toEqual([[prior.item.id, prior.firstSequence, 604]])
+    expect(delta.records.map(record => [currentVersion(record).item.id, record.firstSequence, record.sequence])).toEqual([[prior.item.id, prior.firstSequence, 604]])
     const latest = await collectCapturedStorage(store)
-    expect(latest.records.map(record => record.item.id)).toEqual(before.records.map(record => record.item.id))
+    expect(latest.records.map(record => currentVersion(record).item.id)).toEqual(before.records.map(record => currentVersion(record).item.id))
     for (const item of [{ ...current.item, createdAt: _historyFixtureEpoch(0, 900, 0), updatedAt: _historyFixtureEpoch(0, 900, 1) }, prior.item]) {
       await expect(store.applyTimelineMutation({ type: 'upsert', agentSessionId: sid, item })).resolves.toMatchObject({ changed: false, revision: 604 })
     }
@@ -228,7 +233,7 @@ describe('original captured SQLite durability and bounded source consumption', (
     await store.applyTimelineMutation({ type: 'upsert', agentSessionId: sid, item: { ...replacement, updatedAt: _historyFixtureEpoch(0, 20, 3) } })
     const replaced = await exact(store, user.id)
     for (const key of ['content', 'authorHuman', 'publicContent', 'sourceDevice']) expect(replaced.item).not.toHaveProperty(key)
-    expect(replaced.firstSequence).toBe(before.records.find(record => record.item.id === user.id)!.firstSequence)
+    expect(replaced.firstSequence).toBe(before.records.find(record => currentVersion(record).item.id === user.id)!.firstSequence)
     await expect(store.readCapturedHistory(sid, { epoch: 'another-epoch', limit: 1 })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
     if (kind === 'file') {
       const reopened = new AgentMuxFileAgentSessionStore(f.path)
@@ -270,13 +275,13 @@ describe('original captured SQLite durability and bounded source consumption', (
     expect(noticed.stream).toMatchObject({ epoch: before.stream.epoch, sequence: before.stream.sequence })
     expect(noticed.stream.gaps).toContainEqual(expect.objectContaining({ code: 'CAPTURED_ORIGINAL_CHANGED_AFTER_HANDOVER' }))
     expect(noticed.records).toEqual(before.records)
-    expect(noticed.records.map(record => record.item.id)).not.toContain(late.id)
+    expect(noticed.records.map(record => currentVersion(record).item.id)).not.toContain(late.id)
     const accepted = { ...late, id: 'sqlite-new-after-original-divergence', content: 'Accepted through original SQLite owner' }
     await expect(f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: accepted })).resolves.toMatchObject({ changed: true })
     const after = await collectCapturedStorage(f.store)
     expect(after.stream).toMatchObject({ epoch: before.stream.epoch, sequence: before.stream.sequence + 1 })
     expect(after.stream.gaps).toContainEqual(expect.objectContaining({ code: 'CAPTURED_ORIGINAL_CHANGED_AFTER_HANDOVER' }))
-    expect(after.records.map(record => record.item.id)).toEqual([accepted.id, ...before.records.map(record => record.item.id)])
+    expect(after.records.map(record => currentVersion(record).item.id)).toEqual([accepted.id, ...before.records.map(record => currentVersion(record).item.id)])
     expect(await readFile(legacy.path)).toEqual(changedOriginal)
     expect(await f.store.readMetadata(sid)).toEqual(f.session)
   })
@@ -463,19 +468,20 @@ describe('original captured SQLite durability and bounded source consumption', (
       sequence: after.sequence, syncedOriginalFile: faults.syncPaths.includes(f.path), syncedOriginalDirectory: faults.syncPaths.includes(dirname(f.path)) }))
   })
 
-  it('reads the same >600-record Session and exact original version after real writer and reader processes exit/restart', async () => {
+  it('reads the same >600-record Session, new body and exact retired header across writer and reader restarts', async () => {
     const f = await fixture(), records = capturedStorageRecords(), file = join(f.root, 'original-records.json')
-    await writeFile(file, JSON.stringify(records))
+    const completion = mixedToolOutput('process')
+    await writeFile(file, JSON.stringify({ rows: records, completion }))
     const module = fileURLToPath(new URL('../dist/agent-session-store.js', import.meta.url))
     const script = `
       import {AgentMuxFileAgentSessionStore} from ${JSON.stringify(module)};
       import {readFile} from 'node:fs/promises';import{createHash}from'node:crypto';
       const store=new AgentMuxFileAgentSessionStore(process.env.CAPTURED_STORE),sid=process.env.CAPTURED_SESSION;
-      const rows=JSON.parse(await readFile(process.env.CAPTURED_RECORDS,'utf8'));
+      const {rows,completion}=JSON.parse(await readFile(process.env.CAPTURED_RECORDS,'utf8'));
       if(process.env.CAPTURED_PHASE==='writer'){
         for(const item of rows)await store.applyTimelineMutation({type:'append',agentSessionId:sid,item});
         const original=(await store.readCapturedHistory(sid,{recordId:rows[1].id})).records[0];
-        await store.applyTimelineMutation({type:'upsert',agentSessionId:sid,item:{...rows[1],updatedAt:20000,status:'complete',toolOutput:'exact process completion'}});
+        await store.applyTimelineMutation({type:'upsert',agentSessionId:sid,item:{...rows[1],updatedAt:20000,status:'complete',toolOutput:completion}});
         await import('node:fs/promises').then(fs=>fs.writeFile(process.env.CAPTURED_PRIOR,JSON.stringify(original)));
       }
       const prior=JSON.parse(await readFile(process.env.CAPTURED_PRIOR,'utf8'));let stream,all=[],before;
@@ -485,6 +491,8 @@ describe('original captured SQLite durability and bounded source consumption', (
         if(!page.more)break;if(!page.records.length||page.nextBeforeFirstSequence===null)throw Error('no progress');before=page.nextBeforeFirstSequence;
       }
       const exact=await store.readCapturedHistory(sid,{recordId:prior.item.id,recordRevision:prior.revision});
+      if(all.find(row=>row.item.id===prior.item.id)?.item.toolOutput!==completion)throw Error('Latest completion changed');
+      if(!exact.stream.gaps.some(gap=>gap.code==='AGENT_CONVERSATION_VERSION_UNAVAILABLE'))throw Error('Missing retirement gap');
       console.log(JSON.stringify({pid:process.pid,stream,count:all.length,ids:all.map(row=>row.item.id),digest:createHash('sha256').update(JSON.stringify(all)).digest('hex'),prior,exact:exact.records,metadata:await store.readMetadata(sid)}));`
     type ProcessSummary = { pid: number; stream: AgentCapturedTimelineStream; count: number; ids: string[]; digest: string; prior: AgentCapturedTimelineRecord; exact: AgentCapturedTimelineRecord[]; metadata: AgentMuxStoredAgentSession }
     const run = (phase: string) => new Promise<ProcessSummary>((resolve, reject) => {
@@ -503,7 +511,9 @@ describe('original captured SQLite durability and bounded source consumption', (
     expect(second).toEqual(first)
     expect(reader).toMatchObject({ count: 603, stream: { sequence: 604, revision: 604, origin: 'beginning' }, metadata: f.session })
     expect(reader.ids).toEqual([...records].reverse().map(item => item.id))
-    expect(reader.exact).toEqual([reader.prior])
+    const { item, ...version } = reader.prior
+    expect(item).toEqual(records[1])
+    expect(reader.exact).toEqual([{ ...version, recordId: records[1]!.id, item: null }])
   }, 60000)
 
   it('bounds real SQLite page/hot-ID IO by the returned window rather than >16MiB history or unrelated Sessions', async () => {
