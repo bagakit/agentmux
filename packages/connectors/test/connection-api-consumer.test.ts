@@ -220,3 +220,107 @@ it('native HTTP200 refusal and original ambiguous effect are useful, independent
   expect(await f.cli(['request', '--input', '-'], unknown)).toMatchObject({ state: 'unknown' })
   expect(f.wire).toHaveLength(2)
 }, 20_000)
+
+it('uses a confirmed Main bot through CLI and RPC without intake, fences role changes and keeps old receipts', async () => {
+  const owner = await rpcOwnerFixture(['original-agent'])
+  clean.push(owner.close)
+  const management = { actor: { kind: 'user' as const, id: 'person' } }
+  const target = { spaceId: JSON.stringify(['local', '/fixture/my Mote']), zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'mote-files', workspacePath: 'mote-home' } }
+  const application = { domain: 'chat.example', appId: 'sample' }
+  const current = { hostId: 'local', sessionId: 'original-agent', displayWorkspaceId: 'w', groupId: 'g', tabId: 't', regionId: 'r' }
+  let roleRevision = 'first', changeDuringAuth = false, locked = false
+  const readCurrentMoteMain = vi.fn(async () => ({ target, identity: { hostId: 'local', moteId: 'original' },
+    status: 'ready' as const, resource: null, documentRevision: 'file', current: { ...current }, roleRevision, issue: null }))
+  const main = { candidates: () => ({ spaceIds: [target.spaceId], incomplete: false }),
+    reader: () => ({ readCurrentMoteMain, assertCurrent: async () => {},
+      async withRole<T>(_target: typeof target, work: () => Promise<T>) {
+        locked = true
+        try { return await work() } finally { locked = false }
+      } }), prepare: async () => { throw Error('No Main creation') } }
+  const request = vi.fn(async () => {
+    expect(locked).toBe(false)
+    return { status: 200, body: { format: 'json' as const, value: { ok: true } } }
+  })
+  const unused = async (): Promise<never> => { throw Error('No chat or publication needed') }
+  const services = await createConnectionServices({ directory: join(owner.root, 'connections'),
+    bindings: { spatial: { read: async () => null }, checkpoint: unused, executionRuntimeId: () => 'original-runtime' },
+    adapters: [{ adapterId: 'sample', test: unused, api: {
+      description: { documentationUrl: 'https://chat.example/native', requestFormats: ['json'], responseFormats: ['json'], messageImageRead: true },
+      validate: () => {}, authenticate: async () => { expect(locked).toBe(false); if (changeDuringAuth) roleRevision = 'new-role' }, request
+    } }],
+    moteChat: { assertTarget: async () => {}, main, agents: { prepare: unused, create: unused, inspect: unused, activity: unused, prepareInput: unused } }
+  })
+  clean.push(() => services.close())
+  const credential = await services.secrets.store({ operationId: 'store', secret })
+  const connection = { connectionId: 'bot', adapterId: 'sample', label: 'Main bot', enabled: true, application, credentialRef: credential.credentialRef }
+  await services.connections.configure({ operationId: 'save-bot', expectedRevision: null, connection })
+  const values = { connection: { connectionId: 'bot', application }, enabled: true, conversationIdleMs: 60000, strangerMessageLimit: 0 }
+  const config = { target, expectedConnectionRevision: 1, values }
+  const server = new AgentMuxControlServer({ socketPath: join(owner.root, 'main.sock'), coreClients: owner.coreClients,
+    connections: services.connections, moteChat: services.moteChat! })
+  await server.start(); clean.push(() => server.stop())
+  const sdk = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path }, credentials: owner.credentials })
+  clean.push(() => sdk.dispose())
+  const env = objectCliEnvironment(owner.root, { AGENTMUX_AGENT_SESSION_ID: owner.credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: owner.credentials.capability })
+  const cli = async (args: string[], input?: unknown) => {
+    const result = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'connection', 'api', ...args], env, input === undefined ? '' : JSON.stringify(input))
+    expect(result.code, result.stdout + result.stderr).toBe(0)
+    return JSON.parse(result.stdout).result
+  }
+  const discover = () => sdk.call('connection.api.identities', { agentSessionId: 'original-agent' })
+  const save = (revision: number, extra = {}) => services.moteChat!.configure({ ...config, operationId: 'chat-' + revision,
+    expectedRevision: revision || null, ...extra }, management)
+  await save(0)
+  await save(1, { mainIdentity: null })
+  expect((await discover()).identities, 'legacy receive-only settings').toEqual([])
+  await save(2, { confirmMainBot: true })
+  const page = await cli(['identities', '--session', 'original-agent'])
+  expect(page.identities).toHaveLength(1)
+  const { moteSpaceId, bindingId, bindingRevision, connectionId, connectionRevision } = page.identities[0]
+  expect(moteSpaceId).toBe(target.spaceId)
+  expect(page.identities[0]).not.toHaveProperty('externalConversationId')
+  expect(page.identities[0].api).not.toHaveProperty('messageImageRead')
+  expect((await services.connections.bindings!.list({})).bindings).toEqual([])
+  const input = { operationId: 'original-read', identity: { moteSpaceId, bindingId, bindingRevision, connectionId, connectionRevision },
+    request: { method: 'GET' as const, path: '/business' } }
+  await save(3, { values: { ...values, strangerMessageLimit: 3 } })
+  await services.connections.service!.configure({ operationId: 'pause', expectedRevision: 0, service: { enabled: false } })
+  const result = await cli(['request', '--input', '-'], input)
+  expect(result.state).toBe('responded')
+  expect(JSON.stringify(result)).not.toContain(secret)
+  current.sessionId = 'other-agent'; roleRevision = 'second'
+  expect((await discover()).identities).toEqual([])
+  const other = { actor: { kind: 'agent' as const, id: current.sessionId }, session: { agentSessionId: current.sessionId, hostId: 'local' } }
+  expect((await services.connections.api!.identities({ agentSessionId: current.sessionId }, other)).identities).toHaveLength(1)
+  await expect(services.connections.api!.inspect({ operationId: input.operationId }, other)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  current.sessionId = 'original-agent'; roleRevision = 'third'
+  await expect(sdk.call('connection.api.request', { ...input, operationId: 'old-role' })).rejects.toMatchObject({ code: 'CONNECTION_API_IDENTITY_CHANGED' })
+  const fresh = { ...input, operationId: 'race', identity: { ...input.identity, bindingId: (await discover()).identities[0]!.bindingId } }
+  changeDuringAuth = true
+  await expect(sdk.call('connection.api.request', fresh)).rejects.toMatchObject({ code: 'CONNECTION_API_IDENTITY_CHANGED' })
+  expect((await sdk.call('connection.api.inspect', { operationId: 'race' })).operation).toBeNull()
+  changeDuringAuth = false
+  const last = (await discover()).identities[0]!
+  await save(4, { values: { ...values, enabled: false, groupsEnabled: false } })
+  expect((await discover()).identities).toEqual([])
+  await expect(sdk.call('connection.api.request', { ...fresh, identity: { ...fresh.identity, bindingId: last.bindingId } })).rejects.toMatchObject({ code: 'CONNECTION_API_IDENTITY_UNAVAILABLE' })
+  readCurrentMoteMain.mockClear()
+  expect((await sdk.call('connection.api.inspect', { operationId: input.operationId })).operation).toEqual(result)
+  expect(await sdk.call('connection.api.request', input)).toEqual(result)
+  expect(readCurrentMoteMain).not.toHaveBeenCalled()
+  // Restart with neither binding nor publication storage usable. Only the original receipt is needed.
+  services.database!.exec(`DROP INDEX room_binding_session;
+    ALTER TABLE room_binding_head RENAME TO retained_head;
+    CREATE TABLE room_binding_head (unavailable TEXT);
+    CREATE TABLE connector_publication_operation (retained TEXT)`)
+  await services.close()
+  const reopened = await createConnectionServices({ directory: join(owner.root, 'connections'), adapters: [],
+    bindings: { spatial: { read: async () => null }, checkpoint: unused },
+    publication: { checkpoint: unused, changes: unused, inspect: unused, observe: unused, notification: unused, message: unused } })
+  clean.push(() => reopened.close())
+  const originalActor = { actor: { kind: 'agent' as const, id: 'original-agent' }, session: { hostId: 'local', agentSessionId: 'original-agent' } }
+  await expect(reopened.connections.bindings!.list({})).rejects.toMatchObject({ code: 'CONNECTION_STORAGE_UNAVAILABLE' })
+  expect((await reopened.connections.api!.inspect({ operationId: input.operationId }, originalActor)).operation).toEqual(result)
+  expect(await reopened.connections.api!.request(input, originalActor)).toEqual(result)
+  expect(request).toHaveBeenCalledTimes(1)
+}, 60000)

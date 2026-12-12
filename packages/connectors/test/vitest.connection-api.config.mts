@@ -14,6 +14,9 @@ const coreSourceAliases = Object.entries(JSON.parse(readFileSync(new URL('packag
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.CONNECTION_API_HOST_MUTANT
 const mutations = {
+  'ignore-main-role': { path: 'packages/connectors/src/mote-chat.ts', before: 'spaceId, source.roleRevision, current.hostId', after: 'spaceId, current.hostId' },
+  'trust-inbound': { path: 'packages/connectors/src/mote-chat.ts', before: 'input.confirmMainBot && (actual?.revision ?? 0) + 1', after: '(actual?.revision ?? 0) + 1' },
+  'skip-final-role-read': { path: 'packages/connectors/src/connection-api.ts', before: 'const current = read(), config =', after: 'const current = identity, config =' },
   'require-publication': { path: 'packages/connectors/src/connection-services.ts', before: 'await directoryServices(), result = await owner.connections.applicationAccess.configure', after: 'await ensure(), result = await owner.connections.applicationAccess.configure' },
   'require-executor': { path: 'packages/connectors/src/mote-chat.ts', before: 'if (opening) await this.options.assertReady', after: 'if (input.values.enabled || moteChatGroupsEnabled(input.values)) await this.options.assertReady' },
   'freeze-private-settings': { path: 'packages/connectors/src/mote-chat.ts', before: '(original.groupRouteRevision ?? original.revision)', after: 'original.revision' },
