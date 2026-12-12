@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
+import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { ConnectionActor, ConnectionGrant } from '@agentmux/core/connections'
 import type { ConnectorEntityProfileRead } from '../lib/use-connector-room-name'
@@ -31,16 +32,21 @@ export function ConnectorMemberRow({ scope, identityKey, actor, name, label, ava
   const [editing, setEditing] = useState(false)
   const expanded = editing || needsAttention
   const controls = useId()
+  const showSummary = !expanded || needsAttention || state === 'unconfirmed'
   const identity = JSON.stringify([actor.idType, actor.userId])
   return <div className="connector-member-row" data-member-state={state}
     data-member-row={scope === 'group' ? identity : undefined}
     data-application-member-row={scope === 'application' ? identity : undefined}>
-    <ConnectorEntityIdentity identityKey={identityKey} kind="person" profileRead={profileRead} name={name}
+    <ConnectorEntityIdentity identityKey={identityKey} kind="person" copyNameInline={false} profileRead={profileRead} name={name}
       label={label} missingName="Account" avatarUrl={avatarUrl}
-      secondary={<span className="connector-member-row__saved">{creator && <span>Bot creator · </span>}{summary}</span>}
+      secondary={<span className="connector-member-row__saved">{creator && <span>Bot creator{showSummary && ' · '}</span>}<span hidden={!showSummary}>{summary}</span></span>}
       status={status && <span role="status">{status}</span>} />
     <details className="agent-connector-disclosure">
       <summary aria-label={`Account details for ${label}`}>Account</summary>
+      {name && <div className="connector-identity-field">
+        <span className="connector-identity-field__label">Name</span><span className="connector-identity-field__value">{name}</span>
+        <ContentCopyButton text={name} identity={identityKey + ':name'} label="Copy person name" className="connector-entity__copy connector-identity-field__copy" />
+      </div>}
       <ConnectorIdentityField identityKey={identityKey} label={actor.idType} value={actor.userId} />
       <ConnectorIdentityField identityKey={identityKey} label="App ID" value={actor.application.appId} />
       {offPage && <small>Not in the current member page</small>}

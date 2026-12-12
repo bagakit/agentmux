@@ -8,7 +8,7 @@ import { TextInput, Textarea } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { SelectionField } from './SelectionField'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { sameConnectionApplication, channelMetadataSubjectKey, parseConnectionParams, type ConnectionActor, type ConnectionGrant, type ConnectionMemberAccess, type ConnectionRecord, type RoomBinding, type RoomBindingInspection, type RoomBindingOperation, type RoomBindingTarget, type RoomLinkOperation, type RoomProvisioningOperation } from '@agentmux/core/connections'
+import { canChangeRoomAccess, sameConnectionApplication, channelMetadataSubjectKey, parseConnectionParams, type ConnectionActor, type ConnectionGrant, type ConnectionMemberAccess, type ConnectionRecord, type RoomBinding, type RoomBindingInspection, type RoomBindingOperation, type RoomBindingTarget, type RoomLinkOperation, type RoomProvisioningOperation } from '@agentmux/core/connections'
 import type { AgentNativeSourceReference } from './AgentNativeSourceControls'
 import { api } from '../lib/api'
 import { clearConnectorRoomIntent, retainConnectorRoomIntent, useAppStore, setAuthoredWorkbench } from '../store'
@@ -129,7 +129,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
   const [memberDrafts, setMemberDrafts] = useState<ConnectorMemberDrafts>(savedDraft?.memberDrafts ?? {})
   const [facts, setFacts] = useState<Record<string, Fact>>({}), [issue, setIssue] = useState(''), [busy, setBusy] = useState(false)
   const [bindingChecks, setBindingChecks] = useState<Record<string, RoomBindingInspection>>({})
-  const [actors, setActors] = useState<{ bindingId: string; revision: number; grants: ConnectionGrant[]; access: ConnectionMemberAccess[] | null } | null>(null)
+  const [actors, setActors] = useState<{ bindingId: string; revision: number; grants: ConnectionGrant[]; access: ConnectionMemberAccess[] | null; accessIssue?: RoomBindingInspection['accessIssue'] } | null>(null)
   const memberReadOrder = useRef(0)
   const [memberFlights, setMemberFlights] = useState<Map<string, 'checking' | 'saving'>>(() => new Map())
   const memberFlight = useRef(new Map<string, 'checking' | 'saving'>())
@@ -190,7 +190,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     const close = content.current?.querySelector('[aria-label="Close group setup"]')
     if (ownerDocument.activeElement === close) content.current?.querySelector<HTMLElement>('[aria-label="Existing group"]')?.focus({ preventScroll: true })
   }, [connection, mode])
-  const approvedMembers = binding && actors?.bindingId === binding.bindingId && actors.revision === binding.revision && actors.access !== null
+  const approvedMembers = binding && actors?.bindingId === binding.bindingId && actors.revision === binding.revision && !actors.accessIssue && actors.access !== null
     ? actors.access.filter(item => item.effective?.state === 'active' && item.effective.capabilities.includes('input')).length : null
   const currentMemberIntents = relevant.filter((intent): intent is Extract<ConnectorRoomIntent, { method: 'connection.grant' | 'connection.binding.member.inherit' }> => currentGrantIntent(intent))
   const unconfirmedMembers = currentMemberIntents.some(intent => memberReceiptState(intent) === 'unconfirmed')
@@ -336,7 +336,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     observeBinding(source.bindingId, inspected.current)
     if (!inspected.binding || inspected.binding.bindingId !== source.bindingId || inspected.binding.revision !== source.revision || inspected.current?.revision !== source.revision || !sameConnectorTarget(inspected.binding, source) || !sameConnectionApplication(inspected.binding.application, source.application)) return null
     // This is a complete current projection. Old immutable grant history must not recreate an inherited head.
-    setActors({ bindingId: source.bindingId, revision: source.revision, grants: inspected.grants, access: inspected.access ?? null })
+    setActors({ bindingId: source.bindingId, revision: source.revision, grants: inspected.grants, access: inspected.access ?? null, accessIssue: inspected.accessIssue })
     return inspected
   }
   useEffect(() => {
@@ -439,7 +439,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
       intent.input.expectedBindingRevision === binding.revision && sameConnectionApplication(intent.input.actor.application, binding.application)
   }
   function grant(actor: ConnectionActor, capabilities: ConnectionGrant['capabilities'], baseline: ConnectionGrant | null, source: 'room' | 'application') {
-    if (!binding || binding.state !== 'active' && !(binding.state === 'paused' && source === 'room' && !capabilities.length)) return
+    if (!binding || !canChangeRoomAccess(binding, baseline, source === 'application' ? 'inherit' : capabilities.length ? capabilities : 'revoke')) return
     const previous = currentMemberIntents.find(intent => intent.input.actor.idType === actor.idType && intent.input.actor.userId === actor.userId && !['applied', 'refused'].includes(memberReceiptState(intent)))
     const key = memberKey(actor)
     if (previous) { void memberWork(key, async () => { await inspect(previous) }); return }
@@ -576,6 +576,11 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
 
   const memberAccess = showingCurrentBinding && binding ? <ConnectorMemberAccess heading={false} hostingTarget={hostingTarget} binding={binding} facts={roomFacts}
     grants={actors?.bindingId === binding.bindingId && actors.revision === binding.revision ? currentGrants : null}
+    refreshAccess={() => {
+      const token = epoch.current
+      void readMemberGrants(binding).catch(error => { if (epoch.current === token) setIssue(presentError(error)) })
+    }}
+    defaultsUnknown={actors?.bindingId === binding.bindingId && actors.revision === binding.revision && !!actors.accessIssue}
     access={actors?.bindingId === binding.bindingId && actors.revision === binding.revision ? actors.access : null}
     creator={creatorInvitation.creator} drafts={memberDrafts} changeDrafts={setMemberDrafts}
     account={{ idType: actorType, userId: actorId, change: (idType, userId) => { setActorType(idType); setActorId(userId) } }}

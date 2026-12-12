@@ -3,9 +3,9 @@ import { ConnectorIdentityField, ConnectorProfileUpdates } from './ConnectorEnti
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { sameConnectionApplication, channelMetadataSubjectKey, type ConnectionActor, type ConnectionGrant, type ConnectionMemberAccess, type RoomBinding } from '@agentmux/core/connections'
+import { canChangeRoomAccess, sameConnectionApplication, channelMetadataSubjectKey, type ConnectionActor, type ConnectionGrant, type ConnectionMemberAccess, type RoomBinding } from '@agentmux/core/connections'
 import type { ConnectorRoomIntent } from '../lib/connector-room-intent'
-import { connectorMemberBaselineCurrent, connectorMemberDirty, connectorMemberKey, editConnectorMemberDraft, savedMemberCapabilities, type ConnectorMemberDrafts } from '../lib/connector-member-draft'
+import { memberLabels, memberRequestsByKey, memberStatus, connectorMemberBaselineCurrent, connectorMemberDirty, connectorMemberKey, editConnectorMemberDraft, savedMemberCapabilities, type ConnectorMemberDrafts } from '../lib/connector-member-draft'
 import type { useConnectorRoomFacts } from './ConnectorRoomSelection'
 import { ConnectorMemberRow, capabilitySummary } from './ConnectorMemberRow'
 import { ConnectorMemberChoices } from './ConnectorMemberChoices'
@@ -23,6 +23,8 @@ type Props = {
   facts: ReturnType<typeof useConnectorRoomFacts>
   grants: ConnectionGrant[] | null
   access: ConnectionMemberAccess[] | null
+  defaultsUnknown: boolean
+  refreshAccess(): void
   creator: { idType: string; userId: string } | null
   drafts: ConnectorMemberDrafts
   changeDrafts: Dispatch<SetStateAction<ConnectorMemberDrafts>>
@@ -90,14 +92,20 @@ export function ConnectorMemberAccess(props: Props) {
   const { binding, grants, access, drafts, facts } = props
   const actor = (idType: string, userId: string): ConnectionActor => ({ application: binding.application, idType, userId })
   const sameApplication = (value: ConnectionActor) => sameConnectionApplication(value.application, binding.application)
-  const observation = (value: ConnectionActor): ConnectionMemberAccess | undefined => access === null ? undefined : access.find(item => sameConnectionApplication(item.actor.application, value.application) && item.actor.idType === value.idType && item.actor.userId === value.userId) ?? { actor: value, local: { kind: 'none', previousDecision: false }, effective: null }
-  const localGrant = (value: ConnectionActor, observed = observation(value)) => observed ? observed.local.kind === 'none' ? null : observed.local.grant : grants === null ? undefined : grants.find(item => sameConnectionApplication(item.actor.application, value.application) && item.actor.idType === value.idType && item.actor.userId === value.userId) ?? undefined
+  const keyFor = (value: ConnectionActor) => connectorMemberKey(binding, value)
+  const observations = new Map(access?.map(item => [keyFor(item.actor), item]))
+  const savedGrants = new Map(grants?.map(item => [keyFor(item.actor), item]))
+  const byActor = memberRequestsByKey(props.requests, request => keyFor(request.intent.input.actor))
+  const observation = (value: ConnectionActor): ConnectionMemberAccess | undefined => access === null ? undefined :
+    observations.get(keyFor(value)) ?? { actor: value, local: { kind: 'none', previousDecision: false }, effective: null }
+  const localGrant = (value: ConnectionActor, observed = observation(value)) => observed
+    ? observed.local.kind === 'none' ? null : observed.local.grant : savedGrants.get(keyFor(value))
   useEffect(() => {
-    if (!props.creator || access === null) return
+    if (!props.creator || access === null || props.defaultsUnknown) return
     const value = actor(props.creator.idType, props.creator.userId), key = connectorMemberKey(binding, value), original = observation(value)
     if (!original || original.local.kind !== 'none' || original.local.previousDecision || original.effective || drafts[key] || props.requests.some(request => sameConnectionApplication(request.intent.input.actor.application, value.application) && request.intent.input.actor.idType === value.idType && request.intent.input.actor.userId === value.userId)) return
     props.changeDrafts(previous => previous[key] ? previous : editConnectorMemberDraft(previous, binding, value, null, ['input', 'answer', 'permission'], 'room'))
-  }, [binding, props.creator, access, drafts, props.requests])
+  }, [binding, props.creator, props.defaultsUnknown, access, drafts, props.requests])
   const rows = new Map<string, { actor: ConnectionActor; name: string; observed: boolean }>()
   function include(value: ConnectionActor, name = value.userId, observed = false) {
     if (!sameApplication(value)) return
@@ -113,18 +121,13 @@ export function ConnectorMemberAccess(props: Props) {
   if (props.creator) include(actor(props.creator.idType, props.creator.userId))
   if (props.account.idType && props.account.userId) include(actor(props.account.idType, props.account.userId))
   const earlier = Object.entries(drafts).filter(([, draft]) => draft.bindingId === binding.bindingId && draft.bindingRevision !== binding.revision && sameApplication(draft.actor))
-  function displayName(row: { actor: ConnectionActor; name: string }) {
-    const peers = [...rows.values()].filter(other => other.name === row.name && JSON.stringify(other.actor) !== JSON.stringify(row.actor))
-    if (row.name !== row.actor.userId && !peers.length) return row.name
-    let length = 4
-    while (length < row.actor.userId.length && peers.some(other => other.actor.userId.slice(-length) === row.actor.userId.slice(-length))) length++
-    return `${row.name === row.actor.userId ? 'Account' : row.name} · …${row.actor.userId.slice(-length)}`
-  }
+  const displayName = memberLabels(rows.values())
   function discard(key: string) { props.changeDrafts(current => { const next = { ...current }; delete next[key]; return next }) }
 
   return <section className="agent-connector-section connector-member-access" aria-label="Member access" data-connection-section="members" data-member-access tabIndex={-1}>
-    <div className="agent-connector-section-title">{props.heading !== false ? <h3><AccessIcon size={16} />Member access</h3> : <span className="agent-connector-note">Saved access for this group</span>}<button className="agent-connector-text-action" disabled={facts.pending} onClick={() => void facts.refresh()}>Refresh members</button></div>
-    {binding.state === 'paused' ? <p className="agent-connector-note" role="status">Sharing is paused. You can revoke access now. Resume sharing to grant access or use bot settings.</p> : null}
+    <div className="agent-connector-section-title">{props.heading !== false ? <h3><AccessIcon size={16} />Member access</h3> : <span className="agent-connector-note">Saved access for this group</span>}<button className="agent-connector-text-action" disabled={facts.pending} onClick={() => { props.refreshAccess(); void facts.refresh() }}>Refresh members</button></div>
+    {binding.state === 'paused' ? <p className="agent-connector-note" role="status">Sharing is paused. You can reduce or revoke access. Resume sharing to add access or inherit bot settings.</p> : null}
+    {props.defaultsUnknown && <p className="agent-connector-note" role="status">Bot defaults unavailable. Saved group choices still apply. Refresh members to check inherited access.</p>}
     {access === null ? <p className="agent-connector-note" role="status">The access source is not confirmed. Last confirmed local choices and your edits are kept; review current access before changing the source.</p> : null}
     {facts.people?.observation.state !== 'ready' || facts.issue ? <p className="agent-connector-note">Group membership could not be fully checked. Saved access and exact accounts remain available.</p> : null}
     {!rows.size ? <p className="agent-connector-note">No members are confirmed in this reading. Refresh or enter an exact account below.</p> : null}
@@ -133,13 +136,14 @@ export function ConnectorMemberAccess(props: Props) {
       const profileRead = facts.profiles.get(channelMetadataSubjectKey({ kind: 'actor', actor: row.actor })), profile = profileRead?.observation?.profile
       const key = connectorMemberKey(binding, row.actor), draft = drafts[key], dirty = !!draft && connectorMemberDirty(draft)
       const observed = observation(row.actor), grant = localGrant(row.actor, observed)
+      const unknown = props.defaultsUnknown && observed?.local.kind === 'none'
       const originalSource = observed ? observed.local.kind === 'none' ? 'application' : 'room' : grant ? 'room' : ''
       const desiredSource = draft?.source ?? (draft ? 'room' : originalSource)
       const inheriting = desiredSource === 'application' && originalSource === 'room'
       const confirmed = observed ? observed.effective?.state === 'active' ? observed.effective.capabilities : [] : savedMemberCapabilities(grant)
       // An inherited rule can change after Discard. Start the next edit from the current observation.
       const desired = desiredSource === 'application' ? confirmed : draft?.capabilities ?? savedMemberCapabilities(grant)
-      const requests = props.requests.filter(value => value.intent.input.actor.idType === row.actor.idType && value.intent.input.actor.userId === row.actor.userId)
+      const requests = byActor.get(key) ?? []
       const pending = requests.find(value => value.state !== 'applied' && value.state !== 'refused')
       const refusals = requests.filter(value => {
         if (value.state !== 'refused') return false
@@ -150,29 +154,29 @@ export function ConnectorMemberAccess(props: Props) {
       const busy = props.flights.has(key), baselineCurrent = !!draft && !reviewRequired && connectorMemberBaselineCurrent(draft, grant)
       const needsReview = !!draft && !baselineCurrent
       const resumeInheritance = pending?.state === 'not-dispatched' && pending.intent.method === 'connection.binding.member.inherit'
-        && binding.state === 'active' ? pending.intent : null
-      const canSave = dirty && !pending && baselineCurrent && (binding.state === 'active' ||
-        binding.state === 'paused' && !inheriting && !desired.length)
+        && canChangeRoomAccess(binding, grant, 'inherit') ? pending.intent : null
+      const canSave = dirty && !pending && baselineCurrent &&
+        canChangeRoomAccess(binding, grant, inheriting ? 'inherit' : desired.length ? desired : 'revoke')
+      const canContinue = pending?.state === 'not-dispatched' && pending.intent.method === 'connection.grant' &&
+        canChangeRoomAccess(binding, grant, pending.intent.input.state === 'revoked' ? 'revoke' : pending.intent.input.capabilities)
       const unresolved = dirty || needsReview || !!pending || reviewRequired || busy
-      const accessSummary = observed ? (unresolved ? 'Current · ' : '') + capabilitySummary(confirmed)
+      const accessSummary = unknown ? 'Inherited access unconfirmed' : observed ? (unresolved ? 'Current · ' : '') + capabilitySummary(confirmed)
         : grant ? 'Last confirmed local access · ' + capabilitySummary(confirmed) : 'Access unconfirmed'
-      const status = busy ? props.flights.get(key) === 'saving' ? 'Saving changes' : 'Checking original result'
-        : pending ? pending.state === 'not-dispatched' ? 'Original change not sent' : 'Original result unconfirmed'
-        : needsReview ? dirty ? 'Unsaved · review current access' : 'Saved access changed'
-        : dirty ? 'Unsaved changes' : observed?.local.kind === 'review-required' ? 'Review required' : undefined
-      const state = pending ? 'pending' : binding.state === 'paused' ? 'paused' : dirty || needsReview ? 'dirty' : observed || grant ? 'saved' : 'unconfirmed'
+      const status = memberStatus(props.flights.get(key), pending?.state, needsReview, dirty, 'Unsaved changes')
+        ?? (observed?.local.kind === 'review-required' ? 'Review required' : undefined)
+      const state = pending ? 'pending' : binding.state === 'paused' ? 'paused' : dirty || needsReview ? 'dirty' : unknown ? 'unconfirmed' : observed || grant ? 'saved' : 'unconfirmed'
       const change = (capability: ConnectionGrant['capabilities'][number], enabled: boolean) => props.changeDrafts(previous => editConnectorMemberDraft(previous, binding, row.actor, observed?.local.kind === 'review-required' && !previous[key] ? undefined : grant, enabled ? [...desired, capability] : desired.filter(value => value !== capability), 'room'))
       const changeSource = (source: 'room' | 'application') => props.changeDrafts(previous => editConnectorMemberDraft(previous, binding, row.actor, observed?.local.kind === 'review-required' && !previous[key] ? undefined : grant, source === 'room' && inheriting ? draft?.capabilities ?? savedMemberCapabilities(grant) : desired, source))
       const identityKey = JSON.stringify([facts.identity, key])
       return <ConnectorMemberRow key={identityKey} identityKey={identityKey} scope="group" actor={row.actor}
-        name={row.name !== row.actor.userId ? row.name : profile?.name} label={displayName(row)}
+        name={row.name !== row.actor.userId ? row.name : profile?.name} label={displayName(row.name, row.actor)}
         avatarUrl={profile?.avatarUrl} profileRead={profileRead} offPage={!row.observed}
         creator={props.creator?.idType === row.actor.idType && props.creator.userId === row.actor.userId}
         state={state} summary={accessSummary} status={status} needsAttention={unresolved}>
-        <label className="agent-connector-field">Access for this group<select aria-label={`Access source for ${row.name}`} value={desiredSource} onChange={event => changeSource(event.target.value as 'room' | 'application')}><option value="" disabled>Source unconfirmed</option><option value="application">Use bot settings</option><option value="room">Only this group</option></select></label>
+        <label className="connector-member-row__source">Access source<select aria-label={`Access source for ${row.name}`} value={desiredSource} onChange={event => changeSource(event.target.value as 'room' | 'application')}><option value="" disabled>Source unconfirmed</option><option value="application">Bot defaults</option><option value="room">Only this group</option></select></label>
         {!inheriting ? <>
-          {desiredSource === 'application' && <p className="agent-connector-note">Inherited from this bot. Editing below changes only this group.</p>}
-          <ConnectorMemberChoices name={row.name} value={desired} change={change} scope="group" />
+          {unknown && desiredSource === 'application' ? <p className="agent-connector-note">To set a local rule, choose Only this group.</p> :
+            <ConnectorMemberChoices name={row.name} value={desired} change={change} scope="group" />}
           {desiredSource === 'room' && !desired.length && <p className="agent-connector-note">No access in this group, even if the bot allows it.</p>}
         </> : null}
         {inheriting || resumeInheritance ? <BotInheritance
@@ -185,7 +189,7 @@ export function ConnectorMemberAccess(props: Props) {
         {refused ? <p className="agent-connector-note">{reviewRequired ? 'An earlier change was refused. Review current access to correct your changes.' : 'The original refusal is kept. Your revised choices are not saved yet.'}</p> : null}
         <div className="connector-member-row__actions">
           {pending ? <button className="small-button" data-member-inspect disabled={busy} onClick={() => props.inspect(pending.intent)}>Check original result</button> : null}
-          {pending?.state === 'not-dispatched' && !resumeInheritance && (binding.state === 'active' || binding.state === 'paused' && pending.intent.method === 'connection.grant' && pending.intent.input.state === 'revoked') ? <button className="small-button" disabled={busy} onClick={() => props.resume(pending.intent)}>Continue original change</button> : null}
+          {canContinue ? <button className="small-button" disabled={busy} onClick={() => props.resume(pending.intent)}>Continue original change</button> : null}
           {!inheriting && canSave ? <button className="primary-button" data-member-save disabled={busy} onClick={() => props.save(row.actor, draft!.capabilities, draft!.baseline === 'unconfirmed' ? null : draft!.baseline, 'room')}>Save for this group</button> : null}
           {needsReview || refused && reviewRequired ? <button className="small-button" data-member-review disabled={busy} onClick={() => props.review(row.actor, key, refused?.intent)}>Review current access</button> : null}
           {dirty || needsReview ? <button className="agent-connector-text-action" disabled={busy} onClick={() => props.changeDrafts(previous => ({ ...previous, [key]: { bindingId: binding.bindingId, bindingRevision: binding.revision, actor: row.actor, baseline: grant === undefined ? 'unconfirmed' : grant, source: originalSource === 'room' ? 'room' : 'application', capabilities: originalSource === 'room' ? savedMemberCapabilities(grant) : confirmed } }))}>Discard changes</button> : null}
@@ -196,6 +200,6 @@ export function ConnectorMemberAccess(props: Props) {
     })}</div>
     {facts.people?.next ? <button className="agent-connector-text-action" disabled={facts.pending} onClick={() => void facts.refresh(facts.people!.next!)}>More members</button> : null}
     <details className="agent-connector-disclosure"><summary>Exact account details</summary><div className="agent-connector-fields"><label className="agent-connector-field">Member ID type<TextInput aria-label="Member access ID type" value={props.account.idType} onChange={event => props.account.change(event.target.value, props.account.userId)} /></label><label className="agent-connector-field">Member ID<TextInput aria-label="Member access ID" value={props.account.userId} onChange={event => props.account.change(props.account.idType, event.target.value)} /></label></div></details>
-    {earlier.length ? <div className="connector-member-earlier"><h4>Earlier unsaved member changes</h4>{earlier.map(([key, draft]) => <div key={key} className="connector-member-row" data-member-earlier={key}><strong>{displayName(rows.get(JSON.stringify([draft.actor.idType, draft.actor.userId])) ?? { actor: draft.actor, name: draft.actor.userId })}</strong><p className="agent-connector-note">Saved settings changed. Original group revision {draft.bindingRevision}: {draft.source === 'application' ? 'Use bot settings' : capabilitySummary(draft.capabilities)}. Review current access before applying these choices.</p><details className="agent-connector-disclosure"><summary>Account details</summary><ConnectorIdentityField identityKey={key} label={draft.actor.idType} value={draft.actor.userId} /></details><div className="connector-member-row__actions"><button className="small-button" disabled={props.flights.has(connectorMemberKey(binding, draft.actor))} onClick={() => props.review(draft.actor, key)}>Review current access</button><button className="agent-connector-text-action" onClick={() => discard(key)}>Discard changes</button></div></div>)}</div> : null}
+    {earlier.length ? <div className="connector-member-earlier"><h4>Earlier unsaved member changes</h4>{earlier.map(([key, draft]) => <div key={key} className="connector-member-row" data-member-earlier={key}><strong>{displayName(rows.get(JSON.stringify([draft.actor.idType, draft.actor.userId]))?.name ?? draft.actor.userId, draft.actor)}</strong><p className="agent-connector-note">Saved settings changed. Original group revision {draft.bindingRevision}: {draft.source === 'application' ? 'Use bot settings' : capabilitySummary(draft.capabilities)}. Review current access before applying these choices.</p><details className="agent-connector-disclosure"><summary>Account details</summary><ConnectorIdentityField identityKey={key} label={draft.actor.idType} value={draft.actor.userId} /></details><div className="connector-member-row__actions"><button className="small-button" disabled={props.flights.has(connectorMemberKey(binding, draft.actor))} onClick={() => props.review(draft.actor, key)}>Review current access</button><button className="agent-connector-text-action" onClick={() => discard(key)}>Discard changes</button></div></div>)}</div> : null}
   </section>
 }

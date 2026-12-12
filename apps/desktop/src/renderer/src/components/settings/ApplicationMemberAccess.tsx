@@ -9,7 +9,7 @@ import type { ConnectionHostingTarget } from '../../../../shared/contracts'
 import { connectionSettingsPort } from '../../lib/connection-settings-port'
 import { applicationMemberDirty, applicationMemberKey, editApplicationMemberDraft, emptyApplicationAccess, type ApplicationAccessContinuation, type ApplicationMemberRequest } from '../../lib/application-member-intent'
 import { manualConnectionScope, type ManualConnectionIntent } from '../../lib/manual-connection-intent'
-import { sameMemberCapabilities, savedMemberCapabilities } from '../../lib/connector-member-draft'
+import { connectorMemberBaselineCurrent, memberLabels, memberRequestsByKey, memberStatus, sameMemberCapabilities, savedMemberCapabilities } from '../../lib/connector-member-draft'
 import { retainManualApplicationAccess, useAppStore } from '../../store'
 import { useConnectorCreatorInvitation } from '../ConnectorCreatorInvitation'
 import { ConnectorMemberRow, capabilitySummary } from '../ConnectorMemberRow'
@@ -161,34 +161,39 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
       rows.set(key, { actor: row.actor, name: profile?.name ?? 'Account · …' + row.actor.userId.slice(-4), named: !!profile?.name, ...(profile?.avatarUrl ? { avatar: profile.avatarUrl } : {}) })
     }
   }
+  const byActor = memberRequestsByKey(requests, request => applicationMemberKey(request.adapterId, request.input.actor))
+  const grants = new Map(value?.grants.map(grant => [applicationMemberKey(adapterId, grant.actor), grant]))
+  const latest = new Map<string, ConnectionApplicationGrant>()
+  for (const result of Object.values(results)) {
+    if (result?.state !== 'applied') continue
+    const { grant } = result, key = applicationMemberKey(grant.adapterId, grant.actor)
+    if ((latest.get(key)?.revision ?? 0) < grant.revision) latest.set(key, grant)
+  }
+  const displayName = memberLabels(rows.values())
   return <section className="agent-connector-section connector-member-access" aria-label="All groups member access" data-application-member-access>
-    <div className="agent-connector-section-title"><span className="agent-connector-note">Defaults for this bot’s current and future groups.</span><button type="button" className="agent-connector-text-action" onClick={() => void read()}>Refresh access</button></div>
-    <p className="agent-connector-note">Group-specific access takes priority. Saved people may come from different groups.</p>
+    <div className="agent-connector-section-title"><span className="agent-connector-note">Defaults for all groups. Group rules take priority.</span><button type="button" className="agent-connector-text-action" onClick={() => void read()}>Refresh access</button></div>
     {!hostingTarget ? <p role="status">The original bot hosting owner is not confirmed. No access change can be sent from this view.</p> : null}
     {readIssue ? <p role="status" className="agent-connector-note">Member access could not be confirmed. Saved observations and your edits are kept. {readIssue}</p> : !value ? <p role="status" className="agent-connector-note">Reading this bot’s member rules…</p> : null}
     <ConnectorProfileUpdates reads={visibleProfiles} />
     <div className="connector-member-list">{[...rows.entries()].map(([key, row]) => {
-      const observed = value ? value.grants.find(grant => JSON.stringify(grant.actor) === JSON.stringify(row.actor)) ?? null : undefined
-      const receipt = Object.values(results).filter((result): result is Extract<ConnectionApplicationAccessOperation, { state: 'applied' }> => result?.state === 'applied' && JSON.stringify(result.grant.actor) === JSON.stringify(row.actor)).map(result => result.grant).sort((a, b) => b.revision - a.revision)[0]
+      const observed = value ? grants.get(key) ?? null : undefined
+      const receipt = latest.get(key)
       const grant = receipt && (!observed || receipt.grantId === observed.grantId && receipt.revision > observed.revision) ? receipt : observed
       const draft = retained.drafts[key], desired = draft?.capabilities ?? savedMemberCapabilities(grant), dirty = !!draft && applicationMemberDirty(draft)
-      const own = requests.filter(request => applicationMemberKey(request.adapterId, request.input.actor) === key)
+      const own = byActor.get(key) ?? []
       const pending = own.find(request => !['applied', 'refused'].includes(results[request.input.operationId]?.state ?? ''))
       const refused = own.filter(request => results[request.input.operationId]?.state === 'refused' && (grant ? request.input.grantId === grant.grantId && request.input.expectedRevision === grant.revision : request.input.expectedRevision === null))
       const reviewRequired = refused.some(request => !draft?.reviewedOperations?.includes(request.input.operationId))
-      const baselineCurrent = !!draft && draft.baseline !== 'unconfirmed' && grant !== undefined && (draft.baseline === null ? grant === null : draft.baseline.grantId === grant?.grantId && draft.baseline.revision === grant.revision)
+      const baselineCurrent = !!draft && connectorMemberBaselineCurrent(draft, grant)
       const needsReview = !!draft && !baselineCurrent
       const activity = flights.get(key), creator = creatorReading.creator?.idType === row.actor.idType && creatorReading.creator.userId === row.actor.userId
       const change = (capability: ConnectionGrant['capabilities'][number], enabled: boolean) => edit(row.actor, grant, enabled ? [...desired, capability] : desired.filter(value => value !== capability))
-      const status = activity ? activity === 'saving' ? 'Saving changes' : 'Checking original result'
-        : pending ? pending.phase === 'not-dispatched' ? 'Original change not sent' : 'Original result unconfirmed'
-        : dirty ? needsReview ? 'Unsaved · review current access' : 'Unsaved · all groups'
-        : needsReview ? 'Saved access changed' : undefined
+      const status = memberStatus(activity, pending?.phase, needsReview, dirty, 'Unsaved · all groups')
       const summary = grant === undefined ? 'Access unconfirmed'
         : (readIssue || !value ? 'Last confirmed · ' : dirty || needsReview || pending ? 'Saved · ' : '') + capabilitySummary(savedMemberCapabilities(grant))
       return <ConnectorMemberRow key={JSON.stringify([scope, key])} identityKey={key} scope="application" actor={row.actor}
         profileRead={visibleProfiles.get(channelMetadataSubjectKey({ kind: 'actor', actor: row.actor }))}
-        name={row.named ? row.name : undefined} label={row.name} avatarUrl={row.avatar} creator={creator}
+        name={row.named ? row.name : undefined} label={displayName(row.name, row.actor)} avatarUrl={row.avatar} creator={creator}
         state={pending ? 'pending' : dirty || needsReview ? 'dirty' : value ? 'saved' : 'unconfirmed'}
         summary={summary} status={status} needsAttention={dirty || needsReview || !!pending || reviewRequired || !!activity}>
         <ConnectorMemberChoices name={row.name} value={desired} change={change} scope="application" />

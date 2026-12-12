@@ -45,7 +45,8 @@ export function acknowledgeConnectorMemberDraft(drafts: ConnectorMemberDrafts, b
   const next = { ...drafts }; delete next[key]; return next
 }
 
-export function connectorMemberBaselineCurrent(draft: ConnectorMemberDraft, current: ConnectionGrant | null | undefined): boolean {
+type GrantRevision = Pick<ConnectionGrant, 'grantId' | 'revision'>
+export function connectorMemberBaselineCurrent(draft: { baseline: GrantRevision | null | 'unconfirmed' }, current: GrantRevision | null | undefined): boolean {
   if (current === undefined || draft.baseline === 'unconfirmed') return false
   return draft.baseline === null ? current === null : current?.grantId === draft.baseline.grantId && current.revision === draft.baseline.revision
 }
@@ -75,4 +76,38 @@ export function restoredConnectorMemberDrafts(value: unknown): ConnectorMemberDr
     } catch { /* Unreadable UI drafts never create or replace an authorization request. */ }
   }
   return result
+}
+
+export function memberRequestsByKey<T>(requests: readonly T[], key: (request: T) => string) {
+  const result = new Map<string, T[]>()
+  for (const request of requests) {
+    const id = key(request), group = result.get(id)
+    if (group) group.push(request)
+    else result.set(id, [request])
+  }
+  return result
+}
+
+export function memberStatus(activity: 'saving' | 'checking' | undefined, pending: string | undefined,
+  needsReview: boolean, dirty: boolean, unsaved: string) {
+  if (activity) return activity === 'saving' ? 'Saving changes' : 'Checking original result'
+  if (pending) return pending === 'not-dispatched' ? 'Original change not sent' : 'Original result unconfirmed'
+  if (needsReview) return dirty ? 'Unsaved · review current access' : 'Saved access changed'
+  return dirty ? unsaved : undefined
+}
+
+/** Disambiguate same-name accounts without comparing every pair of people. */
+export function memberLabels(rows: Iterable<{ name: string; actor: ConnectionActor }>) {
+  const names = new Map<string, number>(), suffixes = new Map<string, number>()
+  const suffixKey = (name: string, actor: ConnectionActor) => JSON.stringify([name, actor.userId.slice(-4)])
+  for (const { name, actor } of rows) {
+    names.set(name, (names.get(name) ?? 0) + 1)
+    const key = suffixKey(name, actor)
+    suffixes.set(key, (suffixes.get(key) ?? 0) + 1)
+  }
+  return (name: string, actor: ConnectionActor) => {
+    if (name !== actor.userId && names.get(name) === 1) return name
+    const suffix = suffixes.get(suffixKey(name, actor)) === 1 ? '…' + actor.userId.slice(-4) : actor.idType + ' ' + actor.userId
+    return (name === actor.userId ? 'Account' : name) + ' · ' + suffix
+  }
 }

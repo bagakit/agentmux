@@ -15,6 +15,7 @@ type IdentityProps = {
   identityKey: string
   kind: keyof typeof identityIcons
   name?: string | null | undefined
+  copyNameInline?: boolean
   /** A caller's disambiguated display label; copying still uses the original name. */
   label?: string | undefined
   missingName: string
@@ -29,10 +30,10 @@ type IdentityProps = {
 }
 
 /** Display observations only. The caller retains the exact object, authority and read lifecycle. */
-export function ConnectorEntityIdentity({ identityKey, kind, name, label, missingName, avatarUrl, secondary, status, actions, compact = false, profileRead, profileIssueSummary }: IdentityProps) {
+export function ConnectorEntityIdentity({ identityKey, kind, name, copyNameInline = true, label, missingName, avatarUrl, secondary, status, actions, compact = false, profileRead, profileIssueSummary }: IdentityProps) {
   const Icon = identityIcons[kind]
   const size = compact ? 28 : 32
-  const nameCopy = name ? <ContentCopyButton text={name} identity={`${identityKey}:name`} label={`Copy ${kind} name`} className="connector-entity__copy" /> : null
+  const nameCopy = name && copyNameInline ? <ContentCopyButton text={name} identity={`${identityKey}:name`} label={`Copy ${kind} name`} className="connector-entity__copy" /> : null
   return <div className={'connector-entity' + (compact ? ' connector-entity--compact' : '')} data-entity-kind={kind}>
     <span className="connector-entity__avatar" aria-hidden="true">
       <ChannelProfileAvatar key={JSON.stringify([identityKey, profileRead?.observation?.checkedAt])} url={avatarUrl} size={size}><Icon size={compact ? 15 : 17} /></ChannelProfileAvatar>
