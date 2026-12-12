@@ -67,6 +67,7 @@ function owner(onYield?: (count: number) => void) {
     const acceptUncontinuedSnapshot = () => { throw new Error('unexpected discontinuity') };
     const skipUnparsedOutput = ${arrow('skipUnparsedOutput')};
     const applyContinuation = ${arrow('applyContinuation')};
+    const yieldLiveBatch = ${arrow('yieldLiveBatch')};
     const drainLiveOutput = ${arrow('drainLiveOutput')};
     return { applyContinuation, drainLiveOutput, dispose: () => { disposed = true; observationLifetime.abort() }, state: () => ({ cursor, resizeRevision }) };
   `)
