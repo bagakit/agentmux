@@ -275,7 +275,7 @@ export function ConversationPicker({ picker, choice, onSelect, multiple, childre
           {channelId && !validChannelId(account.adapterId, channelId) && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
           {multiple && <div className="context-actions">
             <Button disabled={!validChannelId(account.adapterId, channelId) || multiple.has(channelId)}
-              onClick={() => { onSelect({ channelId }); onSelect('') }}>Add ID</Button>
+              onClick={() => onSelect({ channelId })}>Add ID</Button>
             <Button onClick={() => onSelect(undefined)}>Close ID entry</Button>
           </div>}
           <ConversationIdHelp adapterId={account.adapterId} />
