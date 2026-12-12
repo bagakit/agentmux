@@ -145,10 +145,34 @@ it('cold-reads the original manual key without replay and explicitly rejoins its
   expect(f.submit).toHaveBeenCalledOnce()
   await setDeliveryDisclosure(cold.element, true)
   await click(button(cold.element, '继续确认'))
-  await settled(() => expect(f.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: saved!.ref }))
+  await settled(() => expect(f.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: saved!.ref, scope: 'wake-only' }))
   expect(f.submit).toHaveBeenCalledOnce()
   expect(attempt().operationId).toBe(original.operationId)
   expect(attempt().draft).toBe(body)
+})
+
+it.each(['stopped', 'new-generation', 'missing'] as const)('never retargets a retry after a %s refresh', async change => {
+  const f = fixture()
+  let saved: AgentInputSubmissionReceipt
+  f.submit.mockImplementation(async input => saved = waiting(await receiptFor(input)))
+  const v = await mount(<MobileConversationSurface {...props(f)} />)
+  await paste(v.element, body); await click(button(v.element, 'Send'))
+  await settled(() => expect(attempt().phase).toBe('unknown'))
+  const ref = { ...saved!.ref, waitGeneration: saved!.ref.waitGeneration + 1 }
+  f.inspectInput.mockResolvedValue(change === 'missing' ? null : change === 'new-generation'
+    ? { ...saved!, ref, control: { ...saved!.control, ref } }
+    : { ...saved!, status: 'stopped', observation: 'closed', control: { state: 'stopped-before-dispatch', ref: saved!.ref, at: 2 } })
+  await setDeliveryDisclosure(v.element, true)
+  await click(button(v.element, '继续确认'))
+  await settled(() => expect(f.inspectInput).toHaveBeenCalledWith({ key: saved!.key }))
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(f.rejoinInput).not.toHaveBeenCalled()
+  expect(attempt().draft).toBe(body)
+  if (change === 'stopped') expect(v.element.querySelector('[data-kind="stopped"]')).not.toBeNull()
+  if (change === 'new-generation') {
+    await click(button(v.element, '继续确认'))
+    await settled(() => expect(f.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref, scope: 'wake-only' }))
+  }
 })
 
 it('rejoins a verified handoff under its original key after the Session changes Runs', async () => {
@@ -169,7 +193,7 @@ it('rejoins a verified handoff under its original key after the Session changes 
   f.rejoinInput.mockResolvedValue(handoff!)
   await setDeliveryDisclosure(v.element, true)
   await click(button(v.element, '继续原投递'))
-  await settled(() => expect(f.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: handoff!.ref }))
+  await settled(() => expect(f.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: handoff!.ref, scope: 'wake-only' }))
   expect(f.submit).toHaveBeenCalledOnce()
   expect(attempt().draft).toBe(body)
 })

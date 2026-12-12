@@ -138,7 +138,7 @@ async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single'
     setMode(value: typeof mode) { mode = value }, revoke() { authorized = false }, expireAfterNextCheck() { expireAfterCheck = true },
     disconnect() { Reflect.set(client, 'connected', false) },
     advanceCursor: () => baseInput(activeRun, { operationId: 'independent-terminal-input', expectedByte: h.run(activeRun).acceptedInputBytes!, data: 'intervening input' }),
-    cli: (ref: AgentInputSubmissionReceipt['ref']) => runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'input', 'rejoin', '--input', '-'], objectCliEnvironment(h.root), JSON.stringify({ ref })) }
+    cli: (ref: AgentInputSubmissionReceipt['ref'], scope?: 'wake-only') => runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'input', 'rejoin', '--input', '-'], objectCliEnvironment(h.root), JSON.stringify({ ref, scope })) }
 }
 
 it.each([['indexed', 0], ['journal', 0], ['journal', 32], ['conflicting-source', 32], ['terminal', 0]] as const)(
@@ -457,6 +457,12 @@ it.each(['single', 'render'] as const)('public author rejoin creates one %s succ
   const h = await fixture(plan), first = await h.submit()
   expect(first).toMatchObject({ key: h.key, status: 'not-applied', observation: 'closed', control: { state: 'dispatch-authorized' } })
   const failed = await h.client.inspectAgentPromptSubmission(h.key), writesBefore = h.writes.mock.calls.length
+  if (useCli) {
+    const result = await h.cli(first.ref, 'wake-only')
+    expect(result.code, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout).result).toMatchObject({ key: h.key, status: 'not-applied', ref: first.ref })
+    expect(h.writes).toHaveBeenCalledTimes(writesBefore)
+  }
   await h.advanceCursor(); h.setMode('accept')
   const [a, b] = await Promise.all([h.rejoin(first), h.rejoin(first)])
   expect(a.ref).toEqual(b.ref); expect(a.ref.waitGeneration).toBe(first.ref.waitGeneration + 1)
@@ -568,6 +574,16 @@ it('retains each rejected attempt and reads current facts for an older ref witho
   expect(second).toMatchObject({ status: 'not-applied', ref: { key: h.key, waitGeneration: first.ref.waitGeneration + 1 } })
   const secondRecord = await h.client.inspectAgentPromptSubmission(secondKey), before = h.writes.mock.calls.length
   expect(await h.rejoin(first)).toEqual(second); expect(h.writes).toHaveBeenCalledTimes(before)
+  if (secondKey.kind !== 'message' || !secondKey.attemptId) throw new Error('Missing retry identity')
+  const prompt = { kind: 'prompt' as const, agentSessionId: secondKey.agentSessionId, expectedRun: secondKey.expectedRun }
+  for (const key of [
+    { ...secondKey, messageId: 'foreign-message' },
+    { ...prompt, submissionId: secondKey.messageId, attemptId: secondKey.attemptId },
+    { ...prompt, submissionId: secondKey.attemptId }
+  ]) {
+    await expect(h.client.inspectAgentInput({ key })).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+    await expect(h.rpc.call('agent.input.inspect', { key })).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  }
   h.setMode('accept'); await h.rejoin(second); await h.settled()
   const complete = await h.read()
   expect(complete).toMatchObject({ status: 'terminal-confirmed', ref: { key: h.key, waitGeneration: first.ref.waitGeneration + 2 }, control: { retry: { previousKey: secondKey } } })

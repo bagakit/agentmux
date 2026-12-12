@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { realpath } from 'node:fs/promises'
+import { projectInputReceipt } from '../src/input-receipt-projection.js'
 import { AgentMuxClient } from '../src/client.js'
 import type { AgentInputSubmissionReceipt } from '../src/agent-input-wait.js'
 import { AgentMuxError } from '../src/errors.js'
@@ -157,8 +158,16 @@ it('preserves other rows and original content when one exact admission observati
   const page = await h.client.readAgentInputMailbox({ agentSessionId: 'recipient' })
   expect(page.items).toHaveLength(2)
   expect(page.items[0]).toMatchObject({ kind: 'item', item: { receipt: { status: 'waiting' } } })
-  expect(page.items[1]).toMatchObject({ kind: 'item', item: { intent: { key: key('unavailable'), source: { prompt: 'Same original body' } }, receipt: null, failure: { code: 'PRIVATE_OBSERVATION_UNAVAILABLE' } } })
-  expect(parseAgentInputMailboxPage(page, { agentSessionId: 'recipient' })).toEqual(page)
+  expect(page.items[1]).toMatchObject({ kind: 'item', item: { intent: { key: key('unavailable'), source: { prompt: 'Same original body' } },
+    receipt: { key: key('unavailable'), persistence: 'confirmed', status: 'unknown', admission: null,
+      admissionFailure: { code: 'PRIVATE_OBSERVATION_UNAVAILABLE' } } } })
+  const gap = parseAgentInputMailboxPage(page, { agentSessionId: 'recipient' }).items[1]!
+  if (gap.kind !== 'item' || gap.item.kind !== 'controlled' || !gap.item.receipt) throw Error('Missing original receipt')
+  expect(gap.item.receipt.continuation).toBeUndefined()
+  vi.mocked(h.client.inspectAgentPromptSubmission).mockRestore()
+  const refreshed = (await h.client.inspectAgentInput({ key: key('unavailable') }))!
+  expect(refreshed.status).toBe('waiting')
+  expect(projectInputReceipt(gap.item.receipt, refreshed)).toEqual(refreshed)
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
 })
 

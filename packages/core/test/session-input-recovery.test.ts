@@ -8,6 +8,7 @@ import { AgentMuxClient } from '../src/client.js'
 import { promptMessageId } from '../src/agent-message-identity.js'
 import { renderHumanMessage } from '../src/agent-message-render.js'
 import { AgentProviderRegistry, type AgentProvider } from '../src/agent-provider.js'
+import { projectInputReceipt } from '../src/input-receipt-projection.js'
 import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -371,6 +372,13 @@ it('reports the saved journal and the unavailable Admission separately over Unix
   expect(observed).toMatchObject({ key: h.key(id), persistence: 'confirmed', status: 'unknown',
     admission: null, admissionFailure: { code: 'AGENT_SESSION_STORE_UNAVAILABLE' } })
   expect(observed.continuation).toBeUndefined()
+  const waiting = await h.read(id)
+  expect(waiting.status).toBe('waiting')
+  expect(projectInputReceipt(observed, waiting)).toEqual(waiting)
+  await h.rpc.call('agent.input.stop', { ref: waiting.ref, cancelOperationId: 'stop-after-read-gap' })
+  const stopped = await h.read(id)
+  expect(stopped.status).toBe('stopped')
+  expect(projectInputReceipt(observed, stopped)).toEqual(stopped)
 })
 
 it('freezes the original SDK native target before a storage retry', async () => {
