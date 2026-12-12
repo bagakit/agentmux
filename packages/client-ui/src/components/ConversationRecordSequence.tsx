@@ -10,6 +10,7 @@ import { ConversationMetrics } from './ConversationMetrics.js'
 import { processMembers, recordedProcessFailure } from '../lib/conversation-process-members.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { ConversationReplyObservationRows } from './ConversationReplyObservationRows.js'
+export { conversationPresentationKey, conversationProcessPeer }
 export type { ConversationProcessMember } from '../lib/conversation-process-members.js'
 
 export type ConversationRecordRenderer = (record: ConversationRecord, wrapBody?: (body: ReactNode) => ReactNode,

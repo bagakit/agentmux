@@ -54,7 +54,7 @@ import { projectAgentActivityHistory } from '@agentmux/core/timeline'
 import type { DescribeSpeaker } from './ConversationAxis'
 import { ConversationView, type AcceptedConversationGroup, type ConversationGroupTargets, type ConversationReadingSequence, type RegisterConversationGroup } from '@agentmux/client-ui/components/ConversationView'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
-import type { ConversationProcessMember, ConversationProcessProps } from '@agentmux/client-ui/components/ConversationRecordSequence'
+import type { ConversationProcessMember, ConversationProcessProps, ConversationRecordInsertion } from '@agentmux/client-ui/components/ConversationRecordSequence'
 import { renderConversationQuestionNotice } from './ConversationQuestionNotice'
 import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conversation-annotation'
 import { SemanticIcon } from './semantic-icons'
@@ -1286,9 +1286,9 @@ export const ActivityView = memo(function ActivityView({
   // Native reading and the original Mote dialogue/dispatches are independent
   // sources. Keep both inside this same feed, including before a native window
   // has been accepted; a missing native cut must not remove healthy work rows.
-  const renderMoteBody = (body: ReactNode, unlocated = false) => !moteConversation && unlocated ? body : (
+  const renderMoteBody = (body: (entries: readonly ConversationRecordInsertion[]) => ReactNode, unlocated = false) => !moteConversation && unlocated ? body([]) : (
     <div ref={logRef}>
-      <MoteActivityConversation sessionId={sessionId} executionHostId={executionHostId} enabled={moteConversation} visible={readingEnabled && documentVisible}
+      <MoteActivityConversation records={conversationRecords} historical={readingWindow.historical} sessionId={sessionId} executionHostId={executionHostId} enabled={moteConversation} visible={readingEnabled && documentVisible}
         {...(describeSpeaker ? { describeSpeaker } : {})} sourceRevision={JSON.stringify([activitySemantic, lastCapturedId])}
         geometry={{ viewport: () => feedEl, content: () => logRef.current, following: () => false, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureLayoutAnchor(feedEl) },
@@ -1316,7 +1316,7 @@ export const ActivityView = memo(function ActivityView({
         <ConversationCoverage coverage={conversationCoverage} summary={savedInputIssue ? coverageSummary : undefined} notice={coverageNotice} onLocate={revealLoadedRecord} />
         {fileReferenceNotice}
         {renderReadingHeader(findTrigger)}
-        {renderMoteBody(emptyBody, true)}
+        {renderMoteBody(entries => entries.length ? entries.map(entry => <div key={entry.key}>{entry.content}</div>) : emptyBody, true)}
       </div>
     ))
   }
@@ -1402,7 +1402,7 @@ export const ActivityView = memo(function ActivityView({
         selectRulerRecord={record => selectRulerRecord(record, true)} hasMore={conversationReading ? readingWindow.hasMore : undefined}
         pending={readPending && !earlierReadPending} activity={activity.segments} describeSpeaker={describeSpeaker}
         tools={tools} /> : undefined)}
-      {renderMoteBody(
+      {renderMoteBody(entries =>
       <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary={coverageSummary} coverageNotice={coverageNotice}
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
           following: () => !readingWindow.historical && followLayout(), pinToBottom: () => acceptObservedLayout() && pinToBottom() !== null,
@@ -1426,7 +1426,7 @@ export const ActivityView = memo(function ActivityView({
         onLocateRecord={revealLoadedRecord}
         renderCapturedRecord={(record, disclosure, presentation) => record.original.kind === 'captured'
           ? renderCaptured(record, record.original.item, disclosure, presentation) : null}
-        insertions={[{ key: 'native-reading-tail', role: 'anchor', ...(nativeTailBeforeRecordId ? { beforeRecordId: nativeTailBeforeRecordId } : {}), content: nativeTailMarker }]}
+        insertions={[...entries, { key: 'native-reading-tail', role: 'anchor', ...(nativeTailBeforeRecordId ? { beforeRecordId: nativeTailBeforeRecordId } : {}), content: nativeTailMarker }]}
         traceDisclosure={traceDisclosure}
         questionAnswerContext={questionAnswerContext}
         {...(historyBoundary ? {

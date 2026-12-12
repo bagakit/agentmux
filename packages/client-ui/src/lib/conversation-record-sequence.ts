@@ -3,7 +3,7 @@ import { conversationRecordTurnOutcome, type ConversationRecord } from './conver
 
 /** View-only slots never carry another source's conversation records. */
 export type ConversationOutlinePeer = { after: number; record: ConversationRecord; before: readonly string[]; boundary: boolean }
-export type ConversationSequenceInsertion = { key: string; beforeRecordId?: string; role?: 'anchor'; group?: ConversationProcessGroup; peers?: readonly ConversationOutlinePeer[] }
+export type ConversationSequenceInsertion = { key: string; beforeRecordId?: string; role?: 'anchor' | 'message'; group?: ConversationProcessGroup; peers?: readonly ConversationOutlinePeer[] }
 export type ConversationSequenceEntry =
   | { kind: 'record'; record: ConversationRecord }
   | { kind: 'anchor'; insertion: ConversationSequenceInsertion }
@@ -75,7 +75,7 @@ export function projectConversationRecordSequence(
   function insert(id?: string): void {
     for (const insertion of before.get(id) ?? []) {
       const entry = { kind: 'anchor' as const, insertion }
-      if (insertion.group) flush()
+      if (insertion.group || insertion.role === 'message') flush()
       if (process.length) process.push(entry); else rows.push(entry)
     }
   }
