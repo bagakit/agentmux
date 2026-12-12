@@ -184,12 +184,12 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   </section>
 }
 
-function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts, batches, batch, closeBatch, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
+function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts, batches, selection, clearSelection, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
   home: Home & { id: string }; drafts: Drafts; view: View; active: boolean; remember(ref: ReceiptRef): void
-  batches: BatchDrafts; batch: { sources: readonly SavedSelection[]; visit: number }; closeBatch(): void
+  batches: BatchDrafts; selection: { single: SavedSelection | undefined; sources: readonly SavedSelection[]; visit: number }; clearSelection(): void
 }) {
   const access = view === 'access'
-  const requestedSaved = navigationRequest?.humanSource
+  const requestedSaved = selection.single
   const [mode, setMode] = useState(() => ({
     request: requestedSaved, visit: 0,
     saved: !!requestedSaved || (!drafts.get(draftKey(home.id, false))?.chat && !!latestSavedSource(drafts, home.id)),
@@ -248,13 +248,17 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   }
 
   return <>
-    {access && !home.archived && !focus && (batch.sources.length ? active && <BatchGrant
-      key={batch.visit + '/' + revoked} selection={batch.sources} home={home} drafts={batches} connectors={discovery.connectors}
+    {access && !home.archived && !focus && (selection.sources.length ? active && <BatchGrant
+      key={selection.visit + '/' + revoked} selection={selection.sources} home={home} drafts={batches} connectors={discovery.connectors}
       subscriptions={page?.subscriptions} paginated={!!after || !!page?.next} reload={reload} retryConnectors={discovery.reload}
-      change={() => onNavigate('context-sources')} close={closeBatch} /> :
+      change={() => onNavigate('context-sources')} close={clearSelection} /> :
       <GrantAccess connectors={discovery.connectors}
         key={mode.visit} home={home} active={active}
-        savedMode={mode.saved} toggle={() => setMode({ ...mode, initial: undefined, saved: !mode.saved, visit: mode.visit + 1 })}
+        savedMode={mode.saved} toggle={() => {
+          // A deliberate switch to manual entry also retires this navigation on the next Home.
+          if (requestedSaved) clearSelection()
+          setMode({ ...mode, initial: undefined, saved: !mode.saved, visit: mode.visit + 1 })
+        }}
         drafts={drafts} initialSaved={mode.saved ? mode.initial ?? latestSavedSource(drafts, home.id) : undefined}
         onGranted={item => { clear(navigationRequest); go(null); setGrant(item) }} />)}
     <section>
@@ -344,10 +348,10 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
   const [drafts] = useState<Drafts>(() => new Map())
   const [batches] = useState<BatchDrafts>(() => new Map())
   // Navigation metadata is transient. Keep the selection while visiting another Settings page.
-  const [batch, setBatch] = useState(() => ({ request: navigationRequest, sources: navigationRequest?.humanSources ?? [], visit: 0 }))
-  if (batch.request !== navigationRequest) {
-    const sources = navigationRequest?.humanSource ? [] : navigationRequest?.humanSources ?? batch.sources
-    setBatch({ request: navigationRequest, sources, visit: navigationRequest?.humanSources ? batch.visit + 1 : batch.visit })
+  const [selection, setSelection] = useState(() => ({ request: navigationRequest, single: navigationRequest?.humanSource, sources: navigationRequest?.humanSources ?? [], visit: 0 }))
+  if (selection.request !== navigationRequest) {
+    const sources = navigationRequest?.humanSource ? [] : navigationRequest?.humanSources ?? selection.sources
+    setSelection({ request: navigationRequest, single: navigationRequest?.humanSource, sources, visit: navigationRequest?.humanSources ? selection.visit + 1 : selection.visit })
   }
   // Keep only receipt identifiers, even if the original Home or draft is gone.
   const [receipts, setReceipts] = useState<ReceiptRef[]>([])
@@ -361,7 +365,7 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
           <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
         </div>
       </section>}>
-    {home => <SubscriptionPage key={home.id} drafts={drafts} batches={batches} batch={batch} closeBatch={() => setBatch({ ...batch, sources: [] })}
+    {home => <SubscriptionPage key={home.id} drafts={drafts} batches={batches} selection={selection} clearSelection={() => setSelection({ ...selection, single: undefined, sources: [] })}
       navigationRequest={navigationRequest} home={home} active={active} view={view} remember={remember} onNavigate={onNavigate} />}
   </LocalMotePane>
 }
