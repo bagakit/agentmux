@@ -1,5 +1,7 @@
 import { once } from 'node:events'
-import { createServer } from 'node:http'
+import { createServer, IncomingMessage } from 'node:http'
+import { Socket } from 'node:net'
+import { attachRelayGateway } from '../src/gateway.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { attachRelayRouter } from '../src/routing-server.js'
@@ -59,6 +61,60 @@ async function fixture() {
 const refused = (ws: WebSocket) => new Promise<number>((resolve, reject) => {
   ws.once('unexpected-response', (_request, response) => { response.resume(); ws.terminate(); resolve(response.statusCode!) })
   ws.once('open', () => { ws.terminate(); reject(Error('Unauthorized transport opened')) })
+})
+
+// Exercise the actual upgrade handlers with a deterministic peer reset. Do not attach
+// an error listener in the test: the server owns the socket after HTTP hands it off.
+class DisconnectingPeer extends Socket {
+  response = ''
+  override _write(data: Buffer, _encoding: BufferEncoding, done: (error?: Error | null) => void) {
+    this.response += data.toString()
+    process.nextTick(done, Object.assign(new Error('Peer disconnected'), { code: 'EPIPE' }))
+  }
+}
+
+function requestUpgrade(server: ReturnType<typeof createServer>, url: string, authorization?: string) {
+  const peer = new DisconnectingPeer()
+  const closed = new Promise<void>(resolve => peer.once('close', () => resolve()))
+  const request = new IncomingMessage(peer)
+  request.url = url
+  if (authorization) request.headers.authorization = authorization
+  server.emit('upgrade', request, peer, Buffer.alloc(0))
+  return { peer, closed }
+}
+
+it('contains a broken refusal write and preserves the live publisher and its clients', async () => {
+  const f = await fixture(), publisher = await f.publisher('alpha')
+  const client = await f.client('alpha', publisher.keys.publicKey)
+  const { peer, closed } = requestUpgrade(f.http, f.url('alpha', 'server'), 'Bearer ' + credential.alpha)
+  await closed
+  expect(peer.response).toMatch(/^HTTP\/1.1 409 Conflict/)
+  await client.channel.send(JSON.stringify({ id: 7 }))
+  await vi.waitFor(() => expect(client.messages.map(value => JSON.parse(value))).toEqual([{ serverId: 'alpha', request: { id: 7 } }]))
+})
+
+it('owns a disconnect during publisher admission without replying after the socket is gone', async () => {
+  const server = createServer()
+  let decide!: (allowed: boolean) => void
+  const router = attachRelayRouter(server, {
+    acceptsServer: () => true, publisherCollision: 'reject',
+    authorizePublisher: () => new Promise(resolve => { decide = resolve })
+  })
+  cleanups.push(() => router.stop())
+  const { peer, closed } = requestUpgrade(server, '/ws?v=2&serverId=alpha&role=server')
+  peer.emit('error', Object.assign(new Error('Peer reset'), { code: 'ECONNRESET' }))
+  decide(false)
+  await closed
+  expect(peer.response).toBe('')
+})
+
+it.each(['/ws', '/mesh', '/mesh/data', '/mesh/admission'])('isolates a failed refusal on %s in a borrowed gateway', async path => {
+  const server = createServer()
+  const gateway = attachRelayGateway(server, { publishers: [{ serverId: 'alpha', tokenHash: hashPublisherToken(credential.alpha) }] })
+  cleanups.push(() => gateway.stop())
+  const { peer, closed } = requestUpgrade(server, path)
+  await closed
+  expect(peer.response).toMatch(/^HTTP\/1.1 403 Forbidden/)
 })
 
 it('routes two real encrypted publishers independently and retains the other during one publisher failure', async () => {
