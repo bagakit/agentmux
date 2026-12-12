@@ -986,7 +986,14 @@
     "browser-history-lookup": "apps/desktop/test/browser-input-history-ipc.test.ts",
     "browser-memory-scope": "apps/desktop/test/browser-page-memory.test.ts",
     "browser-reopen": "apps/desktop/test/workbench-close-browser-receipt.test.ts",
-    "survey-revisit": "apps/desktop/test/survey-system-url.test.ts"
+    "survey-revisit": "apps/desktop/test/survey-system-url.test.ts",
+    "space-mote-directory": "apps/desktop/test/mote-collaborator-directory.test.tsx",
+    "project-path-details": "apps/desktop/test/project-path-adjacent-consumers.test.tsx",
+    "project-branch-targets": "apps/desktop/test/project-rail.test.tsx",
+    "space-folder-action": "apps/desktop/test/space-open-folder.test.tsx",
+    "space-mote-actions": "apps/desktop/test/space-role-product-name.test.tsx",
+    "space-overview-density": "apps/desktop/test/space-topic-folder-visual.test.tsx",
+    "topic-loading-feedback": "apps/desktop/test/topic-reading-motion.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1515,7 +1522,14 @@
       "mote-display-isolation",
       "zone-file-navigation",
       "browser-reopen",
-      "survey-revisit"
+      "survey-revisit",
+      "space-mote-directory",
+      "project-path-details",
+      "project-branch-targets",
+      "space-folder-action",
+      "space-mote-actions",
+      "space-overview-density",
+      "topic-loading-feedback"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1579,5 +1593,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "04ed116be0da5fe7149412edb5a6e8b3abddf8862320213769ec4825534ff17e"
+  "revision": "c77c3956f50361e2d02cf81b7692bba563c928b2e3611bd03ba522620166d86b"
 }
