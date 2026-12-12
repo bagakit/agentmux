@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { RunInfo, RunSpec } from '@ctxmux/sdk'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
@@ -61,6 +64,10 @@ function info(id: string, spec: RunSpec = request()): RunInfo {
 }
 /** Only the Native SDK boundary is controlled; Client and adapter remain production code. */
 async function fixture(stored?: AgentMuxStoredAgentSession, prepareExecutionEnvironment?: () => Promise<void>) {
+  const root = await mkdtemp(join(tmpdir(), 'terminal-preparation-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', root)
+  vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', root)
   const store = new AgentMuxMemoryAgentSessionStore()
   if (stored) await store.compareAndSwap(null, stored)
   const client = new AgentMuxClient({ store, ...(prepareExecutionEnvironment ? { prepareExecutionEnvironment } : {}) })
@@ -92,14 +99,15 @@ async function fixture(stored?: AgentMuxStoredAgentSession, prepareExecutionEnvi
     }),
     attachRecoverableStop: vi.fn(async (_operation: unknown, _afterByte: number) => ({
       attachment: { close },
+      stop: { run: { ...info('original-run'), pid: null, state: { type: 'exited', code: 0 } }, receipt: { disposition: 'graceful' } },
     })),
   }
   const native = inner.kernel as unknown as {
     client: unknown
-    runtime: { daemonInstanceId: string }
+    runtime: { daemonInstanceId: string; runtimeId: string; buildId: string; protocolGeneration: number }
   }
   native.client = sdk
-  native.runtime = { daemonInstanceId: 'original-native-owner' }
+  native.runtime = { daemonInstanceId: 'original-native-owner', runtimeId: 'private-runtime', buildId: 'fixture', protocolGeneration: 1 }
   const events: AgentMuxClientEvent[] = []
   client.onEvent((event) => events.push(event))
   return { client, inner, adapter: inner.kernel, sdk, runs, native, close, events }
@@ -270,7 +278,7 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
     })
     expect(token.operationId).toEqual(expect.any(String))
     expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
-    f.native.runtime = { daemonInstanceId: 'replacement-native-owner' }
+    f.native.runtime = { ...f.native.runtime, daemonInstanceId: 'replacement-native-owner' }
     await f.client.stopPreparedTerminal(structuredClone(token))
     expect(f.sdk.attachRecoverableStop.mock.calls).toEqual([
       [
@@ -287,6 +295,22 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
       { run: { runId: 'original-run' } },
     ])
     expect(f.sdk.start).not.toHaveBeenCalled()
+  })
+
+  it('binds the original target before awaiting ownership and keeps runtime fields out of the Stop envelope', async () => {
+    const f = await fixture()
+    const run = { runId: 'original-run', state: 'running', pid: 4321 }
+    const pending = f.client.prepareTerminalStop(run)
+    run.runId = 'neighbor'
+    const token = await pending
+    expect(token.run).toEqual({ runId: 'original-run' })
+    await expect(f.client.stopPreparedTerminal({ ...token, run: { ...token.run, pid: run.pid } }))
+      .rejects.toMatchObject({ code: 'INVALID_TERMINAL_PREPARATION' })
+    expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
+    await f.client.stopPreparedTerminal(token)
+    expect(f.sdk.attachRecoverableStop).toHaveBeenCalledExactlyOnceWith({
+      runId: 'original-run', daemonInstance: 'original-native-owner', operationKey: token.operationId
+    }, 0)
   })
 
   it('retains an unknown original Stop without a replacement key, retry, or false removal event', async () => {
