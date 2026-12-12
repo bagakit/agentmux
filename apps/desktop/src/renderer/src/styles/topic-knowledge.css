@@ -2,8 +2,9 @@
 .space-category-heading { display: flex; align-items: center; min-width: 0; }
 button.project-topic-overview {
   border: 0; background: transparent; cursor: pointer;
-  display: inline-flex; align-items: center; gap: var(--sp-1); flex: none;
-  min-height: var(--rail-row-min); padding-inline: var(--sp-1); border-radius: var(--radius-sm);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-1); flex: none;
+  min-width: var(--rail-row-min); min-height: var(--rail-row-min);
+  padding-inline: var(--sp-1); border-radius: var(--radius-sm);
   color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums;
 }
 .project-topic-overview:focus:not(:focus-visible) { outline: none; }
