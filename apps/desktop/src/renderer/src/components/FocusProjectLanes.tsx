@@ -289,7 +289,8 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
           >
         <div className="focus-project-lanes__track">{renderLane(lane,
         <FocusGroupHeader project={frame.project} active={visible} compact={compact} name={frame.project ? name : lane.name}
-          activityAt={activityAt} interactionAt={interactionTimes ? interactionAt(frame.lanes) : undefined}
+          activityAt={activityAt} interactionAt={first.interactionAt === undefined
+            ? interactionTimes && interactionAt(frame.lanes) : first.interactionAt ?? undefined}
           note={preference.note} collectionCount={lane.collection ? collectionCountLabel(lane) : undefined}
           identity={frame.project ? projectIdentity : lane.collection ? <>
             {resourceMenus && preference.pinned && preferenceKey ? pinHandle(preferenceKey, lane.name, 'collection') : null}

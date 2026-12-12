@@ -1,17 +1,36 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { focusScanOrderKey, type FocusScanLane } from './focus-collection-lanes'
+import { focusScanOrderKey, focusTopicContextKey, type FocusScanLane } from './focus-collection-lanes'
 import { EMPTY_FOCUS_PROJECTS, type FocusProjectPreference } from '../../../shared/focus-project-preferences'
 import { compareFocusLaneActivity } from './focus-project-lanes'
 
-export type FocusProjectOrder = 'priority' | 'activity' | 'name'
+export type FocusProjectOrder = 'priority' | 'activity' | 'interaction' | 'name'
 
-function compareFocusProjects(order: FocusProjectOrder, a: FocusScanLane, b: FocusScanLane): number {
+// Compute once before filtering. A project can span worktrees and a Collection
+// can span projects. The header and ordering must use the same member set.
+export function withGroupInteractions(lanes: readonly FocusScanLane[], times: ReadonlyMap<string, number>) {
+  const latest = new Map<string, number>()
+  for (const lane of lanes) {
+    const key = focusScanOrderKey(lane)
+    let at = latest.get(key) ?? 0
+    for (const ref of lane.contextRefs) at = Math.max(at, times.get(focusTopicContextKey(ref.hostId, ref.id)) ?? 0)
+    latest.set(key, at)
+  }
+  return lanes.map(lane => {
+    const at = latest.get(focusScanOrderKey(lane))!
+    return { ...lane, interactionAt: at > (lane.lastActivityAt ?? 0) ? at : null }
+  })
+}
+
+function compareFocusProjects(order: FocusProjectOrder, a: FocusScanLane, b: FocusScanLane, stable: boolean): number {
   if (order === 'name') {
     const name = (lane: FocusScanLane) => lane.collection || lane.topicId ? lane.name : lane.labels[0] ?? lane.name
     return name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' }) || compareFocusLaneActivity(a, b)
   }
-  if (order === 'activity') return (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0) || compareFocusLaneActivity(a, b)
+  if (order === 'activity' || order === 'interaction') {
+    const delta = (b.interactionAt ?? b.lastActivityAt ?? 0) - (a.interactionAt ?? a.lastActivityAt ?? 0)
+    if (delta || stable) return delta
+  }
   return compareFocusLaneActivity(a, b)
 }
 
@@ -44,9 +63,7 @@ export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[
   const rank = new Map(stable ? prior.keys.map((key, index) => [key, index]) : [])
   const desired = [...groups.keys()].filter(key => !pins.has(key)).sort((a, b) => {
     const first = groups.get(a)![0]!, second = groups.get(b)![0]!
-    const delta = order === 'activity' && stable
-      ? (second.lastActivityAt ?? 0) - (first.lastActivityAt ?? 0)
-      : compareFocusProjects(order, first, second)
+    const delta = compareFocusProjects(order, first, second, Boolean(stable))
     return delta || (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size)
   })
   const root = layout.current

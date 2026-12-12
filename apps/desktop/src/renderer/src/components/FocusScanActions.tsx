@@ -13,7 +13,7 @@ const MoreIcon = semanticIconComponent('action.more')
 const RefreshIcon = semanticIconComponent('action.refresh')
 const DraftIcon = semanticIconComponent('action.edit')
 const SelectedIcon = semanticIconComponent('status.selected')
-const orders: Record<FocusProjectOrder, string> = { priority: 'Task priority', activity: 'Recent activity', name: 'Project name' }
+const orders: Record<FocusProjectOrder, string> = { priority: 'Task priority', activity: 'Recent activity', interaction: 'Recent interaction', name: 'Project name' }
 
 export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenLocation, active = true }: {
   active?: boolean

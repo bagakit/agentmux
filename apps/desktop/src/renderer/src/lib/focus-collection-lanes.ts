@@ -9,7 +9,8 @@ import { focusCollectionPreferenceKey } from '../../../shared/focus-project-pref
 
 export type FocusTopicHeading = { id: string; manualIcon?: SpaceIconChoice; name: string; summary: string | null; kind?: 'worktree'; members?: readonly FocusTopicHeading[]; content?: ReactNode; tagContent?: ReactNode; notice?: ReactNode }
 export type FocusScanLane = FocusProjectLane & {
-  /** Disposable scan projection; none of these IDs is a new Core Space/Session. */
+  /** In interaction order, null means that task activity won the comparison. */
+  interactionAt?: number | null
   /** Original worktree lanes, held by one stable project scan in either organization mode. */
   zones?: readonly FocusProjectLane[]
   zoneHeadings?: ReadonlyMap<string, FocusTopicHeading>

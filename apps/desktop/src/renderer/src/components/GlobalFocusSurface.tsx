@@ -46,7 +46,7 @@ import { filterFocusScanLanes, focusScanPreferenceKey, focusScanProjectKey, focu
 import { focusTimelineLanes, type FocusTimelineOrderSubject } from '../lib/focus-history-timeline'
 import { useFocusCollectionLanes } from '../lib/use-focus-collection-lanes'
 import { useFocusCardOrder, type FocusGroupChanges } from '../lib/use-focus-card-order'
-import { useFocusProjectOrder, type FocusProjectOrder } from '../lib/use-focus-project-order'
+import { useFocusProjectOrder, withGroupInteractions, type FocusProjectOrder } from '../lib/use-focus-project-order'
 import { FocusGroupDiscussion } from './FocusGroupDiscussion'
 import { focusVisitTimes, focusQuietProject } from '../lib/focus-attention'
 import { focusLaneOrigins, type FocusSourceType } from '../lib/focus-lane-origin'
@@ -294,7 +294,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   // Placing it starts, stops, resumes and sends nothing; its own Region then owns any recovery.
   const placeless = presentation?.issue ? selectedSession : null
   const executionHistory = sourceFacts.history
-  const focusVisits = useMemo(() => focusVisitTimes(executionHistory), [executionHistory])
+  const focusVisits = useMemo(() => focusVisitTimes(executionHistory, Date.now(), sourceFacts.aliases), [executionHistory, sourceFacts.aliases])
   const cardPresentation = useMemo(() => ({ active: taskScanVisible, retainedRegionId: null }), [taskScanVisible])
   const catalogue = useFocusHistorySources(addressingVisible, undefined, Boolean(trimmedQuery || mapMode || agentReveal))
   const originalGraph = useAppStore(currentCoreSpatialGraph)
@@ -621,14 +621,19 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }, [lanesByContext, laneOrigins])
   const localHosts = useMemo(() => new Set(config?.hosts.filter(host => host.kind === 'local').map(host => host.id)), [config?.hosts])
   const interactionDuration = filters.interactionMinutes === undefined ? undefined : filters.interactionMinutes * 60_000
-  const interactionTimes = interactionDuration === undefined ? undefined : new Map<string, number>()
+  const groupInteractions = projectOrder.by === 'interaction'
+  const observedTimes = groupInteractions || interactionDuration !== undefined ? new Map<string, number>() : undefined
+  if (observedTimes) for (const row of filterContexts) {
+    const at = focusInteractionTime(row, focusVisits, localHosts, now)
+    if (at) observedTimes.set(focusTopicContextKey(row.hostId, row.id), at)
+  }
+  // The optional group order must not change the card filter or card ordering.
+  const interactionTimes = interactionDuration === undefined ? undefined : observedTimes
   let nextInteractionExpiry = Infinity
   const searched = !searchResult && interactionDuration === undefined ? filterContexts : filterContexts.filter(row => {
     const matchesQuery = !searchResult || searchResult.contextKeys.has(focusSearchContextKey(row.hostId, row.id, row.kind))
     if (interactionDuration !== undefined) {
-      const interactionAt = focusInteractionTime(row, focusVisits, localHosts, now)
-      // Record the time before applying independent search and range restrictions.
-      if (interactionAt) interactionTimes!.set(focusTopicContextKey(row.hostId, row.id), interactionAt)
+      const interactionAt = interactionTimes!.get(focusTopicContextKey(row.hostId, row.id))
       if (!interactionAt || interactionAt + interactionDuration < now) return false
       if (matchesQuery) nextInteractionExpiry = Math.min(nextInteractionExpiry, interactionAt + interactionDuration + 1)
     }
@@ -716,7 +721,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     previousPinGroups.current = next
     return next
   }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
-  const orderedLanes = useFocusProjectOrder(collectedLanes, taskScanVisible, focusLayoutRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
+  const scanLanes = groupInteractions ? withGroupInteractions(collectedLanes, observedTimes!) : collectedLanes
+  const orderedLanes = useFocusProjectOrder(scanLanes, taskScanVisible, focusLayoutRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
   const boardLanes = useMemo(() => filterFocusScanLanes(orderedLanes,
     lane => filters.projects.length === 0 || focusMatchesProject(focusLaneProjectKey(lane), filters.projects), filteredIds),
   [orderedLanes, filters.projects, filteredIds])

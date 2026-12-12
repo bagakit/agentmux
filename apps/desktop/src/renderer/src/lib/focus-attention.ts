@@ -1,3 +1,4 @@
+import type { FocusContextAccess } from './focus-context-access'
 import type { FocusContext } from './focus-context'
 import type { AgentFocusHistoryEntry } from './agent-focus'
 
@@ -6,7 +7,8 @@ export type FocusHeat = 'recent' | 'warm' | 'cool' | 'unknown'
 const recorded = (at: number | null | undefined, now: number): at is number => at != null && Number.isFinite(at) && at > 0 && at <= now
 
 /** A visit is only a visit. Keep its source separate from original task activity. */
-export function focusVisitTimes(history: readonly AgentFocusHistoryEntry[], now = Date.now()) {
+export function focusVisitTimes(history: readonly AgentFocusHistoryEntry[], now = Date.now(),
+  aliases?: ReadonlyMap<string, Pick<FocusContextAccess, 'identity'>>) {
   const visits = new Map<string, number>()
   for (const entry of history) if (entry.identity?.hostId && recorded(entry.focusedAt, now)) {
     const source = entry.identity.source
@@ -14,6 +16,12 @@ export function focusVisitTimes(history: readonly AgentFocusHistoryEntry[], now 
     const key = source?.runtimeId ? JSON.stringify(['source', source.runtimeId, source.agentSessionId])
       : JSON.stringify([entry.identity.hostId, entry.sessionId])
     visits.set(key, Math.max(visits.get(key) ?? 0, entry.focusedAt))
+  }
+  // A confirmed Source may now share an ordinary card. Never join by SID alone.
+  if (aliases) for (const [key, { identity }] of aliases) {
+    if (!identity.runtimeId) continue
+    const at = visits.get(JSON.stringify(['source', identity.runtimeId, identity.agentSessionId]))
+    if (at) visits.set(key, Math.max(visits.get(key) ?? 0, at))
   }
   return visits
 }
