@@ -162,7 +162,7 @@ Hook 的活动查重沿原 Session、captured 流及活动 ID 核对一个已提
 
 | Provider | 原生来源与身份 | 变化观察 | 原生 Resume |
 | --- | --- | --- | --- |
-| Grok | [`native-history.ts`](../../packages/providers/src/grok/native-history.ts)：耐久对话 owner 为 `updates.jsonl`；`chat_history.jsonl` 可被 compaction 替换；身份与同目录 `summary.json` 及 Session 目录对齐 | 已核验的 JSONL（含首次落盘） | Session ID |
+| Grok | [`native-history.ts`](../../packages/providers/src/grok/native-history.ts)：耐久对话 owner 为 `updates.jsonl`；`chat_history.jsonl` 可被 compaction 替换；仅有 ID 时与 Hook 共用原启动环境及工作区定位目录，核对同目录 `summary.json` 与 Session 身份。备份遇到消息流缺失时单列缺口，保留同组可读文件 | 已核验的 JSONL（含首次落盘） | Session ID |
 | Pi | [`provider.ts`](../../packages/providers/src/pi/provider.ts)／[`native-history.ts`](../../packages/providers/src/pi/native-history.ts)：`session_file` 的分支 JSONL；身份来自原生 session header 与受信 Hook binding | 同一份 JSONL | session file |
 | Antigravity | 终端模式用原生 Hook 或主 CLI 持有的 [`presence/<UUID>.lock` 见证](../../packages/providers/src/antigravity/native-session.ts)。两种见证报告同一 UUID 和日志目录的精简／完整文件时，按[原生文件合同](../../packages/providers/src/antigravity/transcript-source.ts)保留已绑定的文件。ACP 用原 actor 返回的对话 ID 和[原启动 Profile 下的定位](../../packages/providers/src/antigravity/native-session.ts) | `transcript_full.jsonl` 绑定直接观察完整文件，沿同页的切点读取新增记录。`transcript.jsonl` 绑定观察精简文件及同目录的完整文件，按原生步骤匹配截断字段 | Conversation UUID |
 | Cursor | [`cursor-native-history.ts`](../../packages/providers/src/cursor/native-history.ts)：当前 Run 打开的 `store.db` 与原生 metadata／conversation protobuf | DB／WAL／journal 原生提交的实际 revision（`observeNativeSqliteHistory`） | Conversation UUID |
