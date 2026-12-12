@@ -490,8 +490,8 @@ export class AgentMuxStorageRecovery {
           if (verified.manifestHash !== this.latest.manifestHash) invalid('The original recovery manifest changed during confirmation.')
         }
       } else {
-        // A deferred Session cut and a newer history (or the reverse) cannot
-        // attest one another. Keep the previous coverage until both catch up.
+        // A carried-forward cut cannot attest later writes. Keep the last
+        // confirmed coverage for each pending source until it catches up.
         if (selected) for (const sourceId of digestPacedSources) {
           if (selected.has(sourceId) || !this.scheduler?.pendingSource(sourceId)) continue
           if (!manifest.gaps.some(gap => gap.sourceId === sourceId && gap.code === pendingCapture))

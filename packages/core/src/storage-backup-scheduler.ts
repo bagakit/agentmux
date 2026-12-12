@@ -5,7 +5,7 @@ const maximumRetryDelay = 300_000
 // Fast clones and cached reads still feed the entire history through the digest.
 // Pace repeated automatic cuts toward 1 MiB/s within the existing delay bounds.
 const digestBytesPerSecond = 1024 * 1024
-export const digestPacedSources: readonly string[] = [providerSource, sessionSource]
+export const digestPacedSources: readonly string[] = [providerSource, sessionSource, 'core.message-intents']
 export type CaptureCost = { elapsedMs: number; hashedBytes: number }
 // A busy SQLite writer may rewind an entire online copy. After repeated
 // restarts, limit background full retries to two per hour per source.
@@ -85,7 +85,7 @@ export class BackupScheduler {
   private sourceDue(id: string): number {
     const own = this.sourceSchedule.get(id)
     if (!own) return 0
-    if (!('cooldown' in own) || !digestPacedSources.includes(id)) return own.due
+    if (!('cooldown' in own) || (id !== sessionSource && id !== providerSource)) return own.due
     const peerId = id === sessionSource ? providerSource : sessionSource
     const peer = this.dirtySources.has(peerId) && this.sourceSchedule.get(peerId)
     if (!peer || !('cooldown' in peer)) return own.due
