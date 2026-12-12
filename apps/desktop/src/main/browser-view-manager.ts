@@ -3317,13 +3317,14 @@ export class BrowserViewManager {
       entry.activity = { operation, control: 'agent', ...(operation.warning ? { warning: operation.warning } : {}) }
       return { result: undefined, logs: run.logs, outcome, runOperation: operation }
     } finally {
-      stopController.abort()
-      const warningBeforeCleanup = operation.warning
-      for (const cleanup of pageCleanups) await finishBrowserProgramStep(operation, 'page resource release', cleanup)
-      // Execution ends independently of Browser ownership. Only an explicit human
-      // handoff releases the page's input shield and ownership decoration.
+      // Retire Stop before even an abort listener can re-enter. Cleanup still holds
+      // runInFlight, and the Agent keeps input until an explicit human handoff.
       entry.driving = false
       if (entry.activeRun?.operationId === operation.id) { entry.activeRun = undefined; ++entry.controlRevision }
+      stopController.abort()
+      const warningBeforeCleanup = operation.warning
+      if (pageCleanups.length && operation.finishedAt !== undefined) this.emit(entry, operation)
+      for (const cleanup of pageCleanups) await finishBrowserProgramStep(operation, 'page resource release', cleanup)
       // The original source can end before the live target is projected again.
       // Its returned operation still reports the final dispatch/control facts.
       operation.control = this.controlState(entry)
@@ -3484,7 +3485,11 @@ export class BrowserViewManager {
    */
   async stopOperationById(operationId: string): Promise<BrowserOperation | null> {
     for (const entry of this.entries.values()) {
-      if (entry.activeRun?.operationId !== operationId) continue
+      if (entry.activeRun?.operationId !== operationId) {
+        const finishing = this.finishingOperation(entry, operationId)
+        if (finishing) return finishing
+        continue
+      }
       entry.activeRun.stop()
       // `stop()` 刚改的就是 `entry.activity.operation` 指的那个对象（runScript 里同一个引用），
       // 所以这里读到的是最新的一份，不必等 stop 里那条 fire-and-forget 的 journal 写落盘。
@@ -3494,6 +3499,13 @@ export class BrowserViewManager {
     }
     // 不在飞：已结束或本就不认识。两者的答案都从 journal 来——不在这里维护第二份账。
     return await this.getOperation(operationId)
+  }
+
+  // The program has returned but its final journal receipt also includes cleanup warnings.
+  private finishingOperation(entry: BrowserEntry, operationId: string): BrowserOperation | undefined {
+    if (!entry.runInFlight || entry.activeRun) return
+    const operation = entry.activity.operation
+    if (operation?.id === operationId && operation.finishedAt !== undefined) return { ...operation, control: this.controlState(entry) }
   }
 
   /**
@@ -3507,6 +3519,8 @@ export class BrowserViewManager {
     const operation = this.operationJournal ? await this.operationJournal.get(operationId) : null
     if (!operation) return null
     const entry = this.entries.get(operation.browserId)
+    const finishing = entry && this.finishingOperation(entry, operationId)
+    if (finishing) return finishing
     return entry?.activity.operation?.id === operation.id ? { ...operation,
       ...(entry.activity.operation.warning ? { warning: entry.activity.operation.warning } : {}),
       control: this.controlState(entry) } : operation
