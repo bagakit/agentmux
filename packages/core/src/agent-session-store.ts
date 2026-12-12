@@ -4002,7 +4002,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
           const source = this.historySource(db, id), history = source?.history
           if (source?.state === 'deleted' || source?.hostId !== 'local' || history?.nativeHandle?.kind !== 'provider') return null
           return { id: source.agentSessionId, createdAt: history.createdAt, providerId: history.providerId,
-            workspacePath: history.workspacePath, handle: history.nativeHandle }
+            workspacePath: history.workspacePath, handle: history.nativeHandle, previous: history.previousNativeHandle }
         })
         return typeof incarnation === 'string' && incarnation && bindings.every(binding => binding !== null)
           ? { incarnation, bindings } : null

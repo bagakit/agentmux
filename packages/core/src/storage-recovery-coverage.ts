@@ -35,7 +35,7 @@ function sessionDatabase(manifest: RecoveryManifest): RecoveryMember | undefined
 /** File IDs can recur across many manifests. Parse the original [Session, Provider file] once. */
 function providerFileGroups(members: RecoveryMember[], owners: Map<string, string>) {
   const groups = new Map<string, string[]>()
-  for (const { id } of members) {
+  for (const { id, target } of members) {
     let owner = owners.get(id)
     if (!owner) {
       let key: unknown
@@ -45,9 +45,12 @@ function providerFileGroups(members: RecoveryMember[], owners: Map<string, strin
       owner = key[0]
       owners.set(id, owner)
     }
+    // A Provider can reuse a file ID after switching transcripts. The
+    // validated JSON ID cannot contain a literal NUL.
+    const file = id + '\0' + target
     const group = groups.get(owner)
-    if (group) group.push(id)
-    else groups.set(owner, [id])
+    if (group) group.push(file)
+    else groups.set(owner, [file])
   }
   return groups
 }
