@@ -106,9 +106,11 @@ it('does not send a retained remote project ID to the local Topic writer', async
   const create = vi.spyOn(useAppStore.getState(), 'createScratchTopic')
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(qualityTopics)
   await dom.render(<WorkspaceTopicsPanel workspace={topicWorkspace} categorySpaceId={remote.spaceId} onRevealDirectory={vi.fn()} />)
-  await dom.click('[aria-label="Create new Topic"]')
-  expect(create).not.toHaveBeenCalled()
+  const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create new Topic"]')!
   expect(dom.container.textContent).toContain('original device')
+  expect(button.disabled).toBe(true)
+  await act(async () => button.click())
+  expect(create).not.toHaveBeenCalled()
 })
 
 it('keeps pinned Topic context actions on the Topic owner', async () => {
