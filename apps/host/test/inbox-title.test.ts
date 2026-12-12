@@ -1,0 +1,97 @@
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, onTestFinished } from 'vitest'
+import { mintObjectId } from '@agentmux/core/object-id'
+import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
+import { ScratchTopics } from '../src/mote-resources.js'
+import { SCRATCH_WORKSPACE_ID, scratchTopicStorageRoots } from '../src/mote-topic-model.js'
+import { OrdinaryWorkspaceFiles, revisionFor } from '../src/ordinary-files.js'
+import { needsInboxTitleUpgrade, TopicKnowledgeOwner } from '../src/topic-knowledge.js'
+
+const old = '# 未分类\n', current = '# Inbox\n'
+
+async function fixture(content?: string, categoryId = INBOX_CATEGORY_ID) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'inbox-')))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: join(root, 'scratch') }
+  const owner = new TopicKnowledgeOwner(new ScratchTopics(), new OrdinaryWorkspaceFiles(), () => workspace)
+  const { topics } = scratchTopicStorageRoots(workspace.path)
+  const directory = join(topics, 'category--' + categoryId), file = join(directory, 'category.md')
+  if (content !== undefined) {
+    await mkdir(directory, { recursive: true })
+    await writeFile(file, content)
+  }
+  return { owner, topics, directory, file, read: () => readFile(file, 'utf8') }
+}
+
+it('creates one Inbox at the original default address and preserves it on repeated creation', async () => {
+  const { owner, directory, topics, file, read } = await fixture()
+  const inbox = await owner.ensureDefaultCategoryContent()
+  expect(inbox).toMatchObject({ categoryId: INBOX_CATEGORY_ID, directoryPath: directory, title: 'Inbox' })
+  expect(await read()).toBe(current)
+  const before = await stat(file)
+  expect(await owner.ensureDefaultCategoryContent()).toEqual(inbox)
+  expect((await stat(file)).ino).toBe(before.ino)
+  expect(await readdir(topics)).toEqual(['category--' + INBOX_CATEGORY_ID])
+})
+
+it('projects a legacy title without writing, then updates only the exact original template once', async () => {
+  const { owner, read, file } = await fixture(old)
+  const [legacy] = (await owner.call('topic.category.ls', {})).categories
+  expect(legacy).toMatchObject({ categoryId: INBOX_CATEGORY_ID, title: 'Inbox', revision: revisionFor(Buffer.from(old)) })
+  expect(needsInboxTitleUpgrade(legacy!)).toBe(true)
+  expect(await read()).toBe(old)
+  const upgraded = await owner.upgradeInboxTitle(legacy!)
+  expect(upgraded).toEqual({ ...legacy, revision: revisionFor(Buffer.from(current)) })
+  expect(await read()).toBe(current)
+  expect(needsInboxTitleUpgrade(upgraded)).toBe(false)
+  const before = await stat(file)
+  expect(await owner.upgradeInboxTitle(upgraded)).toEqual(upgraded)
+  expect((await stat(file)).ino).toBe(before.ino)
+})
+
+it('leaves custom headings, additional content and a same-named independent Project untouched', async () => {
+  for (const [bytes, id, title] of [['# Personal notes\n', INBOX_CATEGORY_ID, 'Personal notes'],
+    [old + 'My notes', INBOX_CATEGORY_ID, 'Inbox'], [old, mintObjectId(), '未分类']] as const) {
+    const { owner, read, file } = await fixture(bytes, id)
+    const [category] = await owner.listCategories()
+    expect(category!.title).toBe(title)
+    expect(needsInboxTitleUpgrade(category!)).toBe(false)
+    const before = await stat(file)
+    expect(await owner.upgradeInboxTitle(category!)).toEqual(category)
+    expect((await stat(file)).ino).toBe(before.ino)
+    expect(await read()).toBe(bytes)
+  }
+})
+
+it('preserves a concurrent edit and refuses a replaced directory or a different Project identity', async () => {
+  const { owner, directory, file, read } = await fixture(old)
+  const [original] = await owner.listCategories()
+  await expect(owner.upgradeInboxTitle({ ...original!, spaceId: mintObjectId() })).rejects.toThrow()
+  expect(await read()).toBe(old)
+  await expect(owner.upgradeInboxTitle(original!, () => writeFile(file, '# New name\n')))
+    .rejects.toMatchObject({ code: 'TOPIC_CONTENT_CONFLICT' })
+  expect(await read()).toBe('# New name\n')
+  await writeFile(file, old)
+  const other = directory + '-another'
+  await mkdir(other)
+  await writeFile(join(other, 'category.md'), old)
+  await expect(owner.upgradeInboxTitle(original!, async () => {
+    await rename(directory, directory + '-saved')
+    await symlink(other, directory)
+  })).rejects.toThrow()
+  expect(await read()).toBe(old)
+  expect(await readFile(join(directory + '-saved', 'category.md'), 'utf8')).toBe(old)
+})
+
+it('distinguishes an absent Inbox from a damaged description without repairing it on discovery or default creation', async () => {
+  const { owner, topics, directory } = await fixture()
+  expect(await owner.readInbox()).toBeUndefined()
+  await expect(stat(topics)).rejects.toMatchObject({ code: 'ENOENT' })
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'notes.md'), 'Keep')
+  for (const load of [() => owner.readInbox(), () => owner.ensureDefaultCategoryContent()])
+    await expect(load()).rejects.toMatchObject({ code: 'TOPIC_CATEGORY_INVALID' })
+  expect(await readdir(directory)).toEqual(['notes.md'])
+})
