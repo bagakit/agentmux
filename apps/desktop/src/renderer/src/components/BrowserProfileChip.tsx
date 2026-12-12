@@ -44,7 +44,8 @@ export function BrowserProfileChip({ browserId, regionId, profileId, control, no
   const label = (profile: (typeof profiles)[number]) => profile.label + ((labelCounts.get(profile.label) ?? 0) > 1 ? ` · ${profile.id.slice(0, 6)}` : '')
   const agentHolds = control?.owner === 'agent'
   const switchTo = async (target: string) => {
-    if (target === profileId || pending) return
+    // Main also accepts the current Profile to cancel an uncommitted candidate.
+    if (agentHolds || target === (pending ?? profileId)) return
     const token = ++operation.current
     setPending(target); setFailure(null); setRegistration(null)
     try {
@@ -58,16 +59,18 @@ export function BrowserProfileChip({ browserId, regionId, profileId, control, no
     // Directory visibility only controls this identity picker, never a retained
     // operation's service notice or its metadata-only recovery action.
     if (list.profiles ? profiles.length < 2 : !list.error) return null
-    const shown = profiles.find(profile => profile.id === (pending ?? profileId))
+    const current = profiles.find(profile => profile.id === profileId)
+    const shown = pending ? profiles.find(profile => profile.id === pending) : current
     if (!shown) return <span className="browser-profile-chip browser-profile-chip--unknown" role="status" aria-label="Profile unknown"
       title={list.error ? `Profile unknown: ${list.error}` : "This Browser's Profile is not in the current list."}>
       <ThemeStatusUnknownIcon size={14} aria-hidden="true" /><span>Profile unknown</span>
     </span>
+    const status = pending ? `Switching to ${label(shown)}… Current Profile: ${current ? label(current) : 'unknown'}` : `Profile: ${label(shown)}`
     return (
       <Menu.Root>
         <Menu.Trigger asChild>
           <button type="button" className="browser-profile-chip" data-pending={pending ? '' : undefined}
-            aria-label={`Profile: ${label(shown)}`} title={pending ? `Switching to ${shown.label}…` : `Profile: ${shown.label}\n${shown.id}`}>
+            aria-label={status} title={`${status}\n${shown.id}`}>
             <ProfileMark profile={shown} />
             <span>{label(shown)}</span>
             {pending ? <ThemeStatusLoadingIcon animation="spin" size={11} /> : <ThemeNavigationDisclosureIcon size={11} />}
@@ -76,11 +79,12 @@ export function BrowserProfileChip({ browserId, regionId, profileId, control, no
         <DocumentOverlayPortal component={Menu.Portal}>
           <Menu.Content className="tab-context-menu browser-profile-switcher" align="start" collisionPadding={8}>
             {profiles.map(profile => (
-              <Menu.Item key={profile.id} data-profile-id={profile.id} className="tab-context-menu__item" disabled={agentHolds && profile.id !== profileId}
-                title={agentHolds && profile.id !== profileId ? 'Take control to switch Profile' : undefined}
+              <Menu.Item key={profile.id} data-profile-id={profile.id} className="tab-context-menu__item" disabled={agentHolds || profile.id === pending}
+                title={agentHolds ? 'Take control to switch Profile' : profile.id === pending ? 'Switching…' : undefined}
                 onSelect={() => void switchTo(profile.id)}>
                 <ProfileMark profile={profile} />
                 <span title={profile.id}>{label(profile)}</span>
+                {profile.id === pending ? <small>Switching…</small> : null}
                 {profile.id === profileId ? <ThemeStatusSelectedIcon size={13} aria-label="Current" /> : profile.isDefault ? <small>Default</small> : null}
               </Menu.Item>
             ))}
@@ -120,7 +124,7 @@ export function BrowserProfileChip({ browserId, regionId, profileId, control, no
       {identityChip()}
       {noticeHost ? createPortal(registrationNotice, noticeHost) : null}
       {failure ? <span className="browser-profile-chip__failure" role="status" title={failure.message}>
-        Couldn’t switch · <button type="button" onClick={() => void switchTo(failure.target)}>Retry</button>
+        Couldn’t switch · <button type="button" disabled={agentHolds} title={agentHolds ? 'Take control to switch Profile' : undefined} onClick={() => void switchTo(failure.target)}>Retry</button>
         <button type="button" aria-label="Dismiss" onClick={() => setFailure(null)}>×</button>
       </span> : null}
     </>
