@@ -38,8 +38,12 @@ and no next page. Match the adapter, account and channel together.
 After checking the account, use source with input like this.
 
 ~~~json
-{"source":{"adapterId":"feishu","accountId":"ou_USER","channelId":"oc_CHAT"},"enabled":true,"retention":"metadata"}
+{"source":{"adapterId":"feishu","accountId":"ou_USER","channelId":"oc_CHAT"},"displayName":"Design","enabled":true,"retention":"metadata"}
 ~~~
+
+Use the conversation's `name` from discovery or a private label as
+`displayName`. Only you see it. Omit it to keep the saved name. Always
+identify the conversation by the three IDs in `source`.
 
 Choose full to keep content or metadata to omit bodies and attachments. Setting
 enabled to false stops personal collection and keeps saved history. Managing
@@ -47,14 +51,14 @@ a source does not authorize a Mote to read it or act on your behalf.
 
 When adding a source, send `createOnly: true` with the source and policy to
 `context.source`. If the source already exists, the result includes
-`existing: true` and the current source. No policy is changed. Review it and
+`existing: true` and the unchanged source, including its saved name. Review it and
 use its revision for an explicit edit. Do not combine createOnly with
 expectedRevision, expectedPolicy or cancelRange. Omitting createOnly keeps
 the existing create-or-update behavior.
 
 To act on a source as you last saw it, pass its opaque `revision` as
 `expectedRevision` to collect or source. This also protects a stop request
-when the same dates have been reopened. If the policy or page changed,
+when the same dates have been reopened. If the name, policy or page changed,
 refresh sources and review the change before retrying. Reuse the new revision
 from each successful response. Omit this field to use the current page.
 
