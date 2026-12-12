@@ -50,6 +50,7 @@ async function readOwnedBytes(path: string, limit: number): Promise<Buffer> {
 /** Chromium owns transfer facts. WorkspaceFiles alone publishes and reads the real file. */
 export class BrowserDownloads {
   private readyPromise: Promise<void> | null = null
+  private unrecovered: Set<string> | undefined
   private receiptTail: Promise<void> = Promise.resolve()
   private readonly active = new Set<number>()
 
@@ -161,7 +162,7 @@ export class BrowserDownloads {
   }
 
   async read(reference: BrowserDownloadReference, current: BrowserDownloadCurrentOwner, options: BrowserDownloadReadOptions = {}): Promise<BrowserDownloadChunk> {
-    await this.ready()
+    // A complete reference can be checked directly, independently of startup recovery.
     if (!reference || reference.kind !== 'browser-download-file' || !storedId(reference.id) || !current.workspaceId ||
       reference.workspaceId !== current.workspaceId || reference.browserId !== current.browserId) throw new Error('Download reference does not belong to this Workspace and Browser.')
     const receipt = await this.load(reference.id)
@@ -181,7 +182,7 @@ export class BrowserDownloads {
 
   async list(current: BrowserDownloadCurrentOwner): Promise<BrowserDownloadReceipt[]> {
     await this.ready()
-    const receipts = await Promise.all((await this.ids()).map(id => this.load(id)))
+    const receipts = await this.readable(await this.ids())
     return receipts.filter(receipt => receipt.workspaceId === current.workspaceId && receipt.browserId === current.browserId).sort((a, b) => a.createdAt - b.createdAt)
   }
 
@@ -207,14 +208,22 @@ export class BrowserDownloads {
   private async load(id: string): Promise<BrowserDownloadReceipt> {
     const record = JSON.parse((await readOwnedBytes(join(this.directory, `${id}.json`), MAX_METADATA_BYTES)).toString('utf8')) as { schema: string; receipt: BrowserDownloadReceipt }
     const receipt = record.receipt, reference = receipt?.reference
-    if (record.schema !== SCHEMA || receipt?.id !== id || !receipt.workspaceId || !receipt.browserId ||
-      !receipt.operationId || !receipt.navigationId || typeof receipt.url !== 'string' || !receipt.path || !states.has(receipt.status)) throw new Error('Download receipt is unavailable or invalid.')
+    if (record.schema !== SCHEMA || receipt?.id !== id || !Number.isSafeInteger(receipt.createdAt) ||
+      [receipt.workspaceId, receipt.browserId, receipt.operationId, receipt.navigationId, receipt.path].some(value => typeof value !== 'string' || !value) ||
+      typeof receipt.url !== 'string' || !states.has(receipt.status)) throw new Error('Download receipt is unavailable or invalid.')
     if (receipt.status === 'completed' && (!reference || reference.kind !== 'browser-download-file' || reference.id !== id ||
       reference.workspaceId !== receipt.workspaceId || reference.browserId !== receipt.browserId || reference.operationId !== receipt.operationId ||
       reference.navigationId !== receipt.navigationId || reference.url !== receipt.url || reference.path !== receipt.path ||
       !/^sha256:[0-9a-f]{64}$/.test(reference.revision) || !Number.isSafeInteger(reference.byteLength) || reference.byteLength < 0 ||
       reference.byteLength > WORKSPACE_FILE_MAX_BYTES)) throw new Error('Completed download receipt does not match its recorded source and file.')
     return receipt
+  }
+
+  // A damaged receipt cannot prove ownership or completion. Leave its files in place.
+  // An exact read still reports the error and verification requires a unique valid receipt.
+  private async readable(ids: string[]): Promise<BrowserDownloadReceipt[]> {
+    const reads = await Promise.allSettled(ids.map(id => this.load(id)))
+    return reads.flatMap(read => read.status === 'fulfilled' ? [read.value] : [])
   }
 
   private async ids(): Promise<string[]> {
@@ -224,28 +233,42 @@ export class BrowserDownloads {
   private async makeRoom(): Promise<Set<string>> {
     const ids = await this.ids(), retained = new Set(ids)
     if (ids.length < MAX_RECEIPTS) return retained
-    const receipts = (await Promise.all(ids.map(id => this.load(id)))).filter(receipt => terminal.has(receipt.status)).sort((a, b) => a.createdAt - b.createdAt)
+    const receipts = (await this.readable(ids)).filter(receipt => terminal.has(receipt.status)).sort((a, b) => a.createdAt - b.createdAt)
     let count = ids.length
     for (const receipt of receipts) {
       if (count < MAX_RECEIPTS) break
       await rm(join(this.directory, `${receipt.id}.json`), { force: true })
       count--; retained.delete(receipt.id)
     }
-    if (count >= MAX_RECEIPTS) throw new Error('The download receipt budget is occupied by pending transfers.')
+    if (count >= MAX_RECEIPTS) throw new Error('The download receipt budget is occupied by pending or unreadable receipts. Check the original transfers and restore access before retrying.')
     return retained
   }
 
   private ready(): Promise<void> {
-    return this.readyPromise ??= (async () => {
+    if (this.readyPromise) return this.readyPromise
+    if (this.unrecovered?.size === 0) return Promise.resolve()
+    this.readyPromise = this.recover().finally(() => { this.readyPromise = null })
+    return this.readyPromise
+  }
+
+  private async recover(): Promise<void> {
+    if (!this.unrecovered) {
       await mkdir(this.directory, { recursive: true, mode: 0o700 })
-      const receipts = await Promise.all((await this.ids()).map(id => this.load(id)))
-      receipts.sort((a, b) => a.createdAt - b.createdAt)
-      for (const receipt of receipts) {
+      // A retry must never turn an in-flight transfer from this process into a restart failure.
+      this.unrecovered = new Set(await this.ids())
+    }
+    const receipts = await this.readable([...this.unrecovered])
+    receipts.sort((a, b) => a.createdAt - b.createdAt)
+    for (const receipt of receipts) {
+      try {
         if (!terminal.has(receipt.status)) await this.save({ ...receipt, status: 'failed', updatedAt: Date.now(), warning: 'Transfer completion was not recorded before the app restarted. File availability is unconfirmed.' })
         await rm(join(this.directory, `${receipt.id}.part`), { force: true })
-      }
-      for (const receipt of receipts.slice(0, Math.max(0, receipts.length - MAX_RECEIPTS))) await rm(join(this.directory, `${receipt.id}.json`), { force: true })
-    })()
+        this.unrecovered.delete(receipt.id)
+      } catch { /* Retry this original receipt on the next list or reservation. */ }
+    }
+    for (const receipt of receipts.slice(0, Math.max(0, receipts.length - MAX_RECEIPTS))) {
+      if (!this.unrecovered.has(receipt.id)) await rm(join(this.directory, `${receipt.id}.json`), { force: true })
+    }
   }
 }
 
