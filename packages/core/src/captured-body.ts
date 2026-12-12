@@ -67,6 +67,11 @@ function hasCapturedFrames(db: DatabaseSync) {
   return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_tool_frames'").get()
 }
 
+export function retireCapturedFrame(db: DatabaseSync, id: string, epoch: string, sequence: number) {
+  if (hasCapturedFrames(db))
+    db.prepare('DELETE FROM captured_tool_frames WHERE session_id=? AND epoch=? AND sequence=?').run(id, epoch, sequence)
+}
+
 export function capturedFrameField(db: DatabaseSync, field: 'raw_bytes' | 'created_at') {
   if (!hasCapturedFrames(db)) return 'NULL'
   return `(SELECT f.${field} FROM captured_tool_frames f

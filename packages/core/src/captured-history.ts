@@ -1,4 +1,5 @@
-import { capturedBodyBytes, encodeCapturedBody, indexCapturedFrame, parseCapturedBody } from './captured-body.js'
+import { configureSessionDatabase } from './agent-session-database.js'
+import { capturedBodyBytes, encodeCapturedBody, indexCapturedFrame, parseCapturedBody, retireCapturedFrame } from './captured-body.js'
 import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
 import type { DatabaseSync } from 'node:sqlite';
@@ -6,7 +7,7 @@ import { AgentMuxError } from './errors.js';
 import { CONVERSATION_DEFAULT_READ_BYTES } from './conversation-changes.js'
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
-import { CAPTURE_ORDER_UNAVAILABLE, canRetireCapturedVersion, capturedOrderCut, hasCapturedOrderSeed, selectCapturedOrder, type CapturedOrderMaintenance } from './captured-history-order.js'
+import { CAPTURE_ORDER_UNAVAILABLE, capturedOrderUpdate, canRetireCapturedVersion, capturedOrderCut, hasCapturedOrderSeed, selectCapturedOrder, type CapturedOrderMaintenance } from './captured-history-order.js'
 import { capturedOrderWork, capturedOrderTimes, type CapturedOrderPosition, type CapturedProcessVersion,
   type ConversationVersion, type CapturedConversationPage, type CapturedHistoryOpening, type CapturedInputProjection } from './captured-history-contract.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
@@ -81,26 +82,61 @@ export function repairCapturedProcessHeaders(db: DatabaseSync, id: string, epoch
   db.exec('COMMIT')
 }
 
-export function maintainCapturedProcessHeader({ id, stream, version, retired }: CapturedMaintenance,
-  withProjection: (write: (projection: DatabaseSync) => void) => void): void {
+function updateProcessHeader(db: DatabaseSync, { id, stream, version, retired }: CapturedMaintenance, eligible: boolean) {
   const { sequence, revision, item } = version
+  db.exec(processHeaderTable)
+  if (retired !== undefined) db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND epoch=? AND sequence=?')
+    .run(id, stream.epoch, retired)
+  if (eligible) {
+    const header = capturedConversationProcessHeader(item)
+    putProcessHeader(db, id, stream.epoch, sequence, item.id, revision, header, conversationRevision(header))
+  }
+}
+
+// The original commit is already durable. Share one derived journal and sync,
+// but roll a statement failure back to its own projection before continuing.
+export function maintainCapturedProjections(db: DatabaseSync, work: CapturedMaintenance,
+  withProjection: (write: (projection: DatabaseSync) => void) => void): void {
+  const { id, stream, version, retired } = work
+  const headerUnavailable = 'AGENT_CONVERSATION_PROCESS_HEADER_UNAVAILABLE'
+  function warn(cause: unknown, code: string) {
+    const detail = cause instanceof AgentMuxError && cause.detail ? cause.detail : String(cause)
+    process.emitWarning(`Captured projection unavailable for ${id} at ${stream.epoch}/${version.sequence}: ${detail}`, { code })
+  }
+  let order: ReturnType<typeof capturedOrderUpdate>
+  try { order = capturedOrderUpdate(db, work) } catch (cause) { warn(cause, CAPTURE_ORDER_UNAVAILABLE) }
+  const eligible = canReadCapturedProcessHeader(version.item)
+  const header = retired !== undefined || eligible
+  if (!order && !header) return
   try {
-    const eligible = canReadCapturedProcessHeader(item)
-    if (!eligible && retired === undefined) return
-    withProjection(db => {
-      db.exec('BEGIN IMMEDIATE')
-      db.exec(processHeaderTable)
-      if (retired !== undefined) db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND epoch=? AND sequence=?')
-        .run(id, stream.epoch, retired)
-      if (eligible) {
-        const header = capturedConversationProcessHeader(item)
-        putProcessHeader(db, id, stream.epoch, sequence, item.id, revision, header, conversationRevision(header))
+    withProjection(projection => {
+      configureSessionDatabase(projection)
+      function apply(name: string, write: (db: DatabaseSync) => void, code: string) {
+        if (!projection.isTransaction) projection.exec('BEGIN')
+        projection.exec('SAVEPOINT ' + name)
+        try {
+          write(projection)
+          projection.exec('RELEASE ' + name)
+          return true
+        }
+        catch (cause) {
+          warn(cause, code)
+          if (projection.isTransaction) projection.exec('ROLLBACK TO ' + name + '; RELEASE ' + name)
+          return false
+        }
       }
-      db.exec('COMMIT')
+      const ordered = order && apply('advance_captured_order', order, CAPTURE_ORDER_UNAVAILABLE) ? order : undefined
+      if (header) {
+        apply('write_process_header', db => updateProcessHeader(db, work, eligible), headerUnavailable)
+        // SQLITE_FULL and RAISE(ROLLBACK) can undo the entire transaction.
+        // Reapply only a previously successful sibling after confirmed rollback.
+        if (ordered && !projection.isTransaction) apply('advance_captured_order', ordered, CAPTURE_ORDER_UNAVAILABLE)
+      }
+      if (projection.isTransaction) projection.exec('COMMIT')
     })
   } catch (cause) {
-    process.emitWarning(`Captured process header unavailable for ${id} at ${stream.epoch}/${sequence}: ${String(cause)}`,
-      { code: 'AGENT_CONVERSATION_PROCESS_HEADER_UNAVAILABLE' })
+    if (order) warn(cause, CAPTURE_ORDER_UNAVAILABLE)
+    if (header) warn(cause, headerUnavailable)
   }
 }
 
@@ -180,7 +216,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   const item = next[0]!, sequence = stream.sequence + 1, revision = stream.revision + 1, itemRevision = conversationRevision(item);
   let retirementAfter: number | undefined;
   if (!preparing) {
-    // Keep existing table shapes and old writers intact. One immutable cut belongs
+    // Keep the original stream's schema intact. One immutable cut belongs
     // to this original stream, under the same writer/SAVEPOINT as the new version.
     db.exec(`CREATE TABLE IF NOT EXISTS captured_retirement_cuts (
       session_id TEXT NOT NULL, epoch TEXT NOT NULL, after_sequence INTEGER NOT NULL,
@@ -207,8 +243,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   if (retire) {
     db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
       .run(id, stream.epoch, head.sequence);
-    if (head.compressed)
-      db.prepare('DELETE FROM captured_tool_frames WHERE session_id=? AND epoch=? AND sequence=?').run(id, stream.epoch, head.sequence)
+    if (head.compressed) retireCapturedFrame(db, id, stream.epoch, head.sequence)
   }
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
     .run(id, stream.epoch, sequence, recordId, itemRevision, revision, body);

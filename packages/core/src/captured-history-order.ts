@@ -395,58 +395,41 @@ export function prepareCapturedOrder(db: DatabaseSync, id: string, epoch: string
   return { ready, pending }
 }
 
-/** The original writer calls this under its lock, after the captured write is durable. */
-export function advanceCapturedOrder(db: DatabaseSync, { id, stream, version, change }: CapturedOrderMaintenance,
-  withProjection: (write: (projection: DatabaseSync) => void) => void): void {
+/** Plan under the original writer lock. No derived connection is needed for an unchanged cut. */
+export function capturedOrderUpdate(db: DatabaseSync, { id, stream, version, change }: CapturedOrderMaintenance) {
   const through = stream.sequence + (change ? 1 : 0)
-  try {
-    const cut = capturedOrderCut(db, id, stream)
-    if (!cut) {
-      if (through === 1 && change) withProjection(projection => {
-        configureSessionDatabase(projection)
-        projection.exec('BEGIN IMMEDIATE')
-        if (!capturedOrderCut(projection, id, stream)) {
-          projection.exec(orderingSchema)
-          const { item, firstSequence, sequence, revision } = version
-          const fact = orderOf(item, firstSequence)
-          witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
-          const tree = new CapturedOrderTree(projection, id, stream.epoch)
-          publishBaseline(projection, id, { epoch: stream.epoch, sequence }, tree.insert(null, member(item.id, firstSequence, fact)))
-        }
-        projection.exec('COMMIT')
-      })
-      return
-    }
-    if (cut.indexed_through > through) throw failure()
-    const needsWitness = change !== undefined || !hasCurrentWitness(db, id, stream.epoch, version)
-    if (cut.indexed_through === through && !needsWitness) return
-    let unknownOrder = false
-    withProjection(projection => {
-      configureSessionDatabase(projection)
-      projection.exec('SAVEPOINT advance_captured_order')
-      const { sequence, item, revision, firstSequence } = version
+  const cut = capturedOrderCut(db, id, stream)
+  if (!cut) {
+    if (through !== 1 || !change) return
+    return (projection: DatabaseSync) => {
+      if (capturedOrderCut(projection, id, stream)) return
+      projection.exec(orderingSchema)
+      const { item, firstSequence, sequence, revision } = version
       const fact = orderOf(item, firstSequence)
-      if (needsWitness) witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
-      if (cut.indexed_through < through) {
-        const tree = new CapturedOrderTree(projection, id, stream.epoch)
-        const root = rootAt(projection, id, stream.epoch, cut.indexed_through)
-        if (change && cut.indexed_through === stream.sequence) {
-          const { previous } = change
-          const updated = changeMember(tree, root, item.id, firstSequence, fact, previous && orderOf(previous, firstSequence))
-          publishRoot(projection, id, stream.epoch, through, updated)
-          advanceCoverage(projection, id, stream.epoch, cut, through)
-        } else {
-          const sequence = Math.min(through, cut.indexed_through + MAX_ORDER_CATCH_UP)
-          unknownOrder = catchUpCapturedOrder(projection, id, { epoch: stream.epoch, sequence }, cut, tree, root)
-        }
-      }
-      projection.exec('RELEASE advance_captured_order')
-    })
-    if (unknownOrder) throw failure()
-  } catch (cause) {
-    const detail = cause instanceof AgentMuxError && cause.detail ? cause.detail : String(cause)
-    process.emitWarning(`Captured ordering maintenance failed for ${id} at ${stream.epoch}/${through}: ${detail}`,
-      { code: CAPTURE_ORDER_UNAVAILABLE })
+      witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
+      const tree = new CapturedOrderTree(projection, id, stream.epoch)
+      publishBaseline(projection, id, { epoch: stream.epoch, sequence }, tree.insert(null, member(item.id, firstSequence, fact)))
+    }
+  }
+  if (cut.indexed_through > through) throw failure()
+  const needsWitness = change !== undefined || !hasCurrentWitness(db, id, stream.epoch, version)
+  if (cut.indexed_through === through && !needsWitness) return
+  return (projection: DatabaseSync) => {
+    const { sequence, item, revision, firstSequence } = version
+    const fact = orderOf(item, firstSequence)
+    if (needsWitness) witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
+    if (cut.indexed_through === through) return
+    const tree = new CapturedOrderTree(projection, id, stream.epoch)
+    const root = rootAt(projection, id, stream.epoch, cut.indexed_through)
+    if (change && cut.indexed_through === stream.sequence) {
+      const updated = changeMember(tree, root, item.id, firstSequence, fact, change.previous && orderOf(change.previous, firstSequence))
+      publishRoot(projection, id, stream.epoch, through, updated)
+      advanceCoverage(projection, id, stream.epoch, cut, through)
+    } else {
+      const end = Math.min(through, cut.indexed_through + MAX_ORDER_CATCH_UP)
+      if (catchUpCapturedOrder(projection, id, { epoch: stream.epoch, sequence: end }, cut, tree, root))
+        process.emitWarning(`Incomplete captured ordering for ${id} at ${stream.epoch}/${through}`, { code: CAPTURE_ORDER_UNAVAILABLE })
+    }
   }
 }
 

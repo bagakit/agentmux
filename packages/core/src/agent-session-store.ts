@@ -72,11 +72,11 @@ import { conversationRevision } from './conversation-stream.js'
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader } from './conversation-process-detail.js'
 import { capturedBodyBytes } from './captured-body.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCapturedProcessPage, readCapturedOpening, maintainCapturedProcessHeader, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
+  readCapturedProcessPage, readCapturedOpening, maintainCapturedProjections, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
 import { capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata,
   type CapturedHistoryOpening, type CapturedInputProjection, type CapturedProcessVersion } from './captured-history-contract.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
-import { advanceCapturedOrder, CAPTURE_ORDER_UNAVAILABLE, prepareCapturedOrder } from './captured-history-order.js'
+import { CAPTURE_ORDER_UNAVAILABLE, prepareCapturedOrder } from './captured-history-order.js'
 import {
   normalizeAgentTimelineMutation
 } from './session-timeline.js'
@@ -5730,8 +5730,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
           this.startupHistory.afterCommit(this.db)
           if (maintenance) {
             const withProjection = (write: (db: DatabaseSync) => void) => this.withCapturedProjection(write)
-            advanceCapturedOrder(this.db, maintenance, withProjection)
-            maintainCapturedProcessHeader(maintenance, withProjection)
+            maintainCapturedProjections(this.db, maintenance, withProjection)
           }
           for (const changed of this.durableChangeObservers) queueMicrotask(() => { try { changed() } catch { /* Maintenance cannot revoke the original commit. */ } })
           // Existing stores can build this read accelerator after the original write is durable.
