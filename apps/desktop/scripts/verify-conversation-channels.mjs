@@ -8,20 +8,22 @@ import { pathToFileURL } from 'node:url'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 import { aliases, browserInstalledDependency, desktopRequire, root } from './fixtures/settings-connections/environment.mjs'
 
-const fixture = resolve(root, 'apps/desktop/scripts/fixtures/conversation-channels')
+const inbox = process.argv.includes('--inbox')
+const scenario = inbox ? 'human-inbox' : 'conversation-channels'
+const fixture = resolve(root, 'apps/desktop/scripts/fixtures', scenario)
 const evidence = resolve(root, '.local/conversation-channels/runs', randomUUID())
 const temporary = await mkdtemp(resolve(tmpdir(), 'amux-conversation-channels-'))
 await mkdir(evidence, { recursive: true })
 const sha = value => createHash('sha256').update(value).digest('hex')
-const receipt = { passed: false, captureOnly: process.argv.includes('--capture-only'), aestheticReview: 'not-performed',
+const receipt = { passed: false, captureOnly: inbox || process.argv.includes('--capture-only'), aestheticReview: 'not-performed',
   candidate: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), mutations: [], inputs: {} }
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
 try {
-  for (const file of ['verify-conversation-channels.mjs', ...['entry.tsx', 'main.cjs', 'vitest.config.mts', 'index.html'].map(name => 'fixtures/conversation-channels/' + name)]) {
+  for (const file of ['verify-conversation-channels.mjs', ...['entry.tsx', 'main.cjs', ...(inbox ? [] : ['vitest.config.mts']), 'index.html'].map(name => 'fixtures/' + scenario + '/' + name)]) {
     const path = 'apps/desktop/scripts/' + file
     receipt.inputs[path] = sha(await readFile(resolve(root, path)))
   }
-  for (const mode of process.argv.includes('--capture-only') ? [] : [
+  for (const mode of receipt.captureOnly ? [] : [
     { name: 'normal' },
     { name: 'catalog', pattern: 'catalog:' },
     { name: 'conversation', pattern: 'in-app conversation' },
@@ -78,7 +80,10 @@ try {
   await writeFile(resolve(visual, 'capture.log'), lines.join('\n'))
   const render = JSON.parse(await readFile(resolve(visual, 'render.json'), 'utf8'))
   assert.equal(execution.exitCode, 0, JSON.stringify(render.failure)); assert.equal(render.passed, true)
-  assert.deepEqual([...render.frames].sort(), ['draft-check-wide.png', 'draft-check-light-wide.png', 'draft-restored-wide.png', 'draft-restored-light-wide.png', 'overview-wide.png', 'overview-connectors.png', 'connector-picker.png', 'conversation-wide.png', 'mobile-wide.png', 'lark-wide.png', 'lark-original-unknown.png', 'conversation-narrow.png', 'mobile-narrow.png', 'lark-narrow.png',
+  assert.deepEqual([...render.frames].sort(), inbox
+    ? ['footer', 'conversations', 'timeline', 'matches', 'delayed', 'account', 'directory', 'collect', 'collected'].flatMap(view => ['dark','light'].flatMap(theme =>
+        [1360, 480].map(width => view + '-' + theme + '-' + width + '.png'))).sort()
+    : ['draft-check-wide.png', 'draft-check-light-wide.png', 'draft-restored-wide.png', 'draft-restored-light-wide.png', 'overview-wide.png', 'overview-connectors.png', 'connector-picker.png', 'conversation-wide.png', 'mobile-wide.png', 'lark-wide.png', 'lark-original-unknown.png', 'conversation-narrow.png', 'mobile-narrow.png', 'lark-narrow.png',
     ...['automation', 'automation-hooks', ...['group', 'mention', 'direct', 'off', 'light'].map(name => 'automation-preview-' + name), 'automation-target', 'automation-delegation-on', 'automation-delegation-off', 'automation-progress', 'automation-continuation', 'automation-check-in', 'agent-directory', 'human-directory', 'account-default', 'account-custom', 'account-cli', 'account-cli-light', 'account-cli-setup', 'human-directory-light', 'source-ready', 'source-ready-light', 'source-cli', 'source-cli-light', 'source-search', 'source-search-light', 'source-keep', 'source-keep-light', 'source-saved', 'source-saved-light', 'source-change', 'source-manual', 'source-setup', 'source-setup-light', 'source-edit', 'source-backfill', 'source-history', 'source-history-light', 'context-retention', 'context-retention-light', 'context-grant-cli', 'context-grant', 'context-grant-on', 'context-approval', 'context-disclose', 'context-confirm', 'context-lookup', 'context-lookup-unknown', 'context-lookup-revoked', 'context-revoke',
       ...['batch-hooks', 'batch-confirm', 'collect-feedback', 'document-grant', 'document-hook', 'document-rule', 'background-source', 'document-source', 'human-lark', 'human-lark-cli', 'human-slack', 'context-access', 'context-sources', 'sources-selected', 'sources-batch', 'sources-multiple', 'sources-saved', 'source-label', 'source-grant', 'context-subscriptions', 'context-sharing',
         'profile-sharing', 'hook-activity', 'hook-choices', 'hook-save', 'grant-saved', 'grant-paused'].flatMap(page => [page, page + '-light'])].flatMap(page => [page + '-wide.png', page + '-narrow.png'])].sort())
@@ -94,6 +99,6 @@ try {
   assert.deepEqual(receipt.cleanup.remaining, [])
   await rm(temporary, { recursive: true, force: true })
   await writeFile(resolve(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2))
-  await writeFile(resolve(root, '.local/conversation-channels/latest.json'), JSON.stringify({ evidence, receipt: resolve(evidence, 'receipt.json') }, null, 2))
+  await writeFile(resolve(root, '.local/conversation-channels', inbox ? 'latest-inbox.json' : 'latest.json'), JSON.stringify({ evidence, receipt: resolve(evidence, 'receipt.json') }, null, 2))
   console.log(JSON.stringify({ passed: receipt.passed, evidence }))
 }
