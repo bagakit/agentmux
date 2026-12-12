@@ -2013,8 +2013,11 @@ it('requires a fresh choice if an already shared row disappears from the refresh
 })
 
 it('keeps a previously shared CLI archive out of the new live grant and exposes the correct next step', async () => {
-  const { visit, subscribe, archive } = batchFixture()
-  fixtures = target => [{ ...row(target), source: archive, scope: { read: 'metadata', range: { from: 1, to: 2 } } }]
+  const { visit, subscribe, archive, grants } = batchFixture()
+  fixtures = target => [
+    { ...row(target), source: archive, scope: { read: 'metadata', range: { from: 1, to: 2 } } },
+    ...grants.values()
+  ]
   await visit()
   expect(dom.container.textContent).toContain('Archive access only')
   expect(dom.container.querySelector('[aria-label="Start receiving now"]')).not.toBeNull()
