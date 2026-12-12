@@ -603,6 +603,13 @@ function dragGeometry() {
     return new DOMRect()
   })
 }
+async function pickUpContent(element: HTMLElement) {
+  await act(async () => {
+    element.focus()
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', shiftKey: true, bubbles: true, cancelable: true }))
+  })
+}
+
 async function dragPointer(element: HTMLElement, destination: { x: number; y: number }, during?: () => Promise<void>) {
   const rect = element.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
   const pointer = async (target: EventTarget, type: string, px: number, py: number) => act(async () => target.dispatchEvent(new PointerEvent(type,
@@ -762,7 +769,7 @@ it('[drag-composition] outside, original-position and keyboard pickup cancellati
   vi.mocked(api.spatial.commit).mockClear()
   await dragPointer(from, { x: 850, y: 850 })
   const bounds = from.getBoundingClientRect(); await dragPointer(from, { x: bounds.left + 80, y: bounds.top + 15 })
-  await act(async () => { from.focus(); from.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })) })
+  await pickUpContent(from)
   await vi.waitFor(() => expect(document.querySelector('.survey-page-list')?.getAttribute('data-dragging')).toBe('true'))
   await act(async () => from.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })))
   await vi.waitFor(() => expect(document.querySelector('.survey-page-list')?.hasAttribute('data-dragging')).toBe(false))
@@ -1520,8 +1527,7 @@ it.each(['pointer', 'keyboard'] as const)('[research-tab-order] actual %s moves 
     await dragPointer(from, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
   } else {
     const key = (name: string, code = name) => act(async () => from.dispatchEvent(new KeyboardEvent('keydown', { key: name, code, bubbles: true, cancelable: true })))
-    await act(async () => from.focus())
-    await key(' ', 'Space')
+    await pickUpContent(from)
     await vi.waitFor(() => expect(document.querySelector('.survey-page-list[data-dragging]')).not.toBeNull())
     await new Promise(resolve => setTimeout(resolve, 35))
     await key('ArrowDown')
@@ -1543,7 +1549,7 @@ it('[detach] outside and keyboard cancellation keep the source when the explicit
     expect(document.querySelector('[data-survey-independent-target]')).not.toBeNull()
   })
   expect(document.querySelector('[aria-label="Research location"]')).toBeNull()
-  await act(async () => { from.focus(); from.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })) })
+  await pickUpContent(from)
   await vi.waitFor(() => expect(document.querySelector('[data-survey-independent-target]')).not.toBeNull())
   await act(async () => from.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })))
   await vi.waitFor(() => expect(document.querySelector('[data-survey-independent-target]')).toBeNull())
@@ -1677,7 +1683,7 @@ it('[detach] keyboard arrows can reach the same exact list-group destination and
     await act(async () => from.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true })))
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
   }
-  await act(async () => from.focus()); await key(' ', 'Space')
+  await pickUpContent(from)
   const target = document.querySelector<HTMLElement>('[data-survey-list-target="reading-group"]')!
   for (let i = 0; i < document.querySelectorAll('.survey-list-item,[data-survey-list-target]').length + 2 && target.dataset.composeOver !== 'true'; ++i) await key('ArrowDown')
   expect(target.dataset.composeOver).toBe('true'); vi.mocked(api.spatial.commit).mockClear(); await key(' ', 'Space')
@@ -2393,7 +2399,7 @@ it.each(['research', 'tab'] as const)('[headerless-drag] keyboard pickup keeps t
   if (scope === 'research') { expect(row.tabIndex).toBe(0); expect(row.getAttribute('role')).toBe('group') }
   await act(async () => activator.focus()); expect(document.activeElement).toBe(activator)
   const key = async (value: string, code: string) => act(async () => activator.dispatchEvent(new KeyboardEvent('keydown', { key: value, code, bubbles: true, cancelable: true })))
-  await key(' ', 'Space'); await vi.waitFor(() => expect(document.querySelector('.survey-page-list')?.getAttribute('data-dragging')).toBe('true'))
+  await pickUpContent(activator); await vi.waitFor(() => expect(document.querySelector('.survey-page-list')?.getAttribute('data-dragging')).toBe('true'))
   await new Promise(resolve => setTimeout(resolve, 30)); await key('ArrowDown', 'ArrowDown')
   if (scope === 'tab') {
     await vi.waitFor(() => expect(row.querySelector('[data-tab-order-edge]')).not.toBeNull())
