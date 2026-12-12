@@ -3,25 +3,28 @@ import { rpcRecord } from '../rpc-data.js'
 
 /** User-account channels have no bot binding, raw credentials or caller-selected API path. */
 export type ContextSource = { adapterId: string; accountId: string; channelId: string }
-export const contextCapabilities = ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
+export const contextCapabilities = ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'document', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
 export type ContextCapability = typeof contextCapabilities[number]
 /** UTC epoch milliseconds. Includes from and excludes to. */
 export type ContextRange = { from: number; to: number }
-const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'other'] as const
+const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'document', 'other'] as const
+export const contextEvents = ['group', 'mention', 'direct', 'document'] as const
 export type ContextSignal = {
   id: string; kind: typeof kinds[number]; senderId: string; at: number; text: string
   /** Native edit evidence even when the reported timestamps coincide. */
   edited?: true; updatedAt?: number; updatedAtUs?: number; deleted?: true; retained?: 'metadata'
   /** Native inbound candidate on a live automation check. A mention is also a group message.
    * Not a delivery receipt or proof of freshness, authorization or subscription. */
-  automationEvent?: 'group' | 'mention' | 'direct'
+  automationEvent?: typeof contextEvents[number]
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
 }
 type ConversationPage = { conversations: { channelId: string; name?: string }[]; next: string | null }
 export type UserContextChannel = {
   adapterId: string
   readonly capabilities?: readonly ContextCapability[]
-  /** Pure identity used only to compare archived messages in a local multi-source query.
+  /** Omit for the standard chat events. */
+  readonly automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[]
+  /** Pure identity for local archive comparison and matching a proposed, independently verified background source.
    * Never maps grants, cursors, credentials or actions between connectors. */
   nativeAccount?(accountId: string): { namespace: string; accountId: string } | undefined
   /** Pure suggestion for a separately verified background source on the same native account and conversation.
@@ -85,8 +88,9 @@ export function parseContextSignal(value: unknown): ContextSignal {
   if ('deleted' in p && p.deleted !== true || 'retained' in p && p.retained !== 'metadata') invalid()
   if ('automationEvent' in p && (p.edited || p.deleted || p.retained || 'updatedAtUs' in p ||
     'updatedAt' in p && p.updatedAt !== p.at ||
-    p.automationEvent !== 'group' && p.automationEvent !== 'mention' && p.automationEvent !== 'direct')) invalid()
-  if ((p.deleted || p.retained) && (p.text !== '' || 'resources' in p || 'mentions' in p)) invalid()
+    !contextEvents.some(event => event === p.automationEvent) ||
+    (p.kind === 'document') !== (p.automationEvent === 'document'))) invalid()
+  if ((p.deleted || p.retained || p.kind === 'document') && (p.text !== '' || 'resources' in p || 'mentions' in p)) invalid()
   for (const field of ['parentId','threadId']) if (field in p) id(p[field])
   for (const list of [p.mentions,p.resources]) if (list !== undefined) {
     if (!Array.isArray(list) || list.length > 256) invalid()

@@ -3,11 +3,11 @@ import { isMoteScheduleThreadPolicy } from './mote/scheduled-work.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
-import { id, integer, parseContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
+import { contextEvents, id, integer, parseContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
 
 import type { UserContextCaller } from './context/amux.js'
 
-export type AutomationHookEvent = 'group' | 'mention' | 'direct'
+export type AutomationHookEvent = typeof contextEvents[number]
 /** Additional execution choice granted by the person for one live subscription.
  * Omission retains the original count-only Thread delegation. */
 export type DelegatedHookObservation = 'main' | 'hits' | 'around'
@@ -29,6 +29,8 @@ export type AutomationHook = {
   /** The local user's current limits on future arrivals. Saved rules alone do not start delivery. */
   context?: { receiving: boolean; read: 'full' | 'summary' | 'metadata'; retention: 'full' | 'metadata'; archive: boolean }
   subscriptionId: string; source: ContextSource; enabled: boolean
+  /** If omitted, this source uses the standard chat events. */
+  eventTypes?: AutomationHookEvent[]
   executable?: boolean; delegated?: boolean; delegatedObservation?: DelegatedHookObservation
   rules?: (AutomationHookRule & { enabled: boolean; issue?: string; managedByMain?: true })[] }
 export type AutomationHookReceipt = {
@@ -135,7 +137,7 @@ function checkRule(value: unknown, code: typeof request | typeof response) {
     destination = parseAutomationConversationTarget(item.destination, code)
   } else if (!isMoteScheduleThreadPolicy(item.thread)) invalid(code)
   if ('access' in item && (item.thread !== 'reuse' || item.access !== 'hits' && item.access !== 'around')) invalid(code)
-  if (!['group','mention','direct'].some(key => key === item.event) ||
+  if (!contextEvents.some(key => key === item.event) ||
       typeof item.prompt !== 'string' ||
       !item.prompt.trim() || item.prompt.length > 8192 || item.prompt.includes('\0') ||
       integer(item.maxWaitMs,code,1) > 3600000 || integer(item.debounceMs,code) > Number(item.maxWaitMs)) invalid(code)
@@ -148,7 +150,7 @@ function checkRule(value: unknown, code: typeof request | typeof response) {
 }
 
 function hook(value: unknown): AutomationHook {
-  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','delegatedObservation','executable','rules','context'], response)
+  const item = rpcRecord(value, ['subscriptionId', 'source', 'enabled', 'delegated','delegatedObservation','executable','eventTypes','rules','context'], response)
   if ('context' in item) {
     const view = rpcRecord(item.context, ['receiving','read','retention','archive'], response)
     if (typeof view.receiving !== 'boolean' || typeof view.archive !== 'boolean' ||
@@ -158,6 +160,9 @@ function hook(value: unknown): AutomationHook {
   checkDelegation(item, response)
   if (typeof item.enabled !== 'boolean' ||
       ('executable' in item && typeof item.executable !== 'boolean')) invalid(response)
+  if ('eventTypes' in item && (!Array.isArray(item.eventTypes) || !item.eventTypes.length ||
+      item.eventTypes.length > contextEvents.length || new Set(item.eventTypes).size !== item.eventTypes.length ||
+      item.eventTypes.some(value => !contextEvents.some(event => event === value)))) invalid(response)
   if ('rules' in item && (!Array.isArray(item.rules) || item.rules.length > 3 ||
       new Set(item.rules.map(rule => checkRule(rule,response))).size !== item.rules.length)) invalid(response)
   id(item.subscriptionId)
@@ -167,7 +172,7 @@ function hook(value: unknown): AutomationHook {
 
 function execution(value: unknown) {
   const e = rpcRecord(value,['event','count','status','threadId','agentSessionId','revision','issue','destination'],response)
-  if (!['group','mention','direct'].some(key => e.event === key) ||
+  if (!contextEvents.some(key => e.event === key) ||
       !['pending','accepted','unknown','cancelled','completed','failed'].some(key => e.status === key)) invalid(response)
   integer(e.count,response,1)
   integer(e.revision,response,1)

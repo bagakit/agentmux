@@ -1871,7 +1871,7 @@ export type ThemeFileExportResult = { status: 'saved'; path: string } | { status
 
 // Settings can grant and inspect individual approvals. Sending and advancing a Mote's review position stay outside this bridge.
 export const DESKTOP_CONTEXT_METHODS = [
-  'context.connectors', 'context.accounts', 'context.account', 'context.discover', 'context.sources', 'context.source', 'context.backgroundSource', 'context.collect', 'context.history', 'context.item',
+  'context.connectors', 'context.accounts', 'context.account', 'context.discover', 'context.sources', 'context.source', 'context.background-source', 'context.collect', 'context.history', 'context.item',
   'context.sharing', 'context.delivery', 'context.ls', 'context.subscribe', 'context.revoke', 'context.sync', 'context.events', 'context.read',
   'context.disclose', 'context.approve', 'context.inspect'
 ] as const satisfies readonly UserContextMethod[]
