@@ -14,6 +14,8 @@ import { AgentMuxHostExecutorOwner } from '../src/executor-owner.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { prepareCodexManagedLaunch } from '../src/providers/codex-native-input.js'
 import { withCodexLaunchHooks } from '../src/providers/codex-hook-services.js'
+import { withUnrestrictedLaunchArgs } from '../src/providers/launch-options.js'
+import { codexNativeReadArgs } from '@agentmux/providers/codex/launch-options'
 import { runProcess } from '../src/process-runner.js'
 import { runSourceObjectCli } from './helpers/source-object-cli.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
@@ -46,6 +48,44 @@ it.each(['--version', 'resume', sid, 'quoted "text"\nand another line'])('keeps 
       expect(plan.args).toEqual([...withCodexLaunchHooks(args).args, '--dangerously-bypass-hook-trust', ...(kind === 'create' ? [] : [kind, sid]), '--', prompt])
     }
   }
+})
+
+it('keeps a launcher separator distinct from native option values and the literal prompt footer', () => {
+  const route = ['as-ops', '--mode=global', '--']
+  const options = ['--model', 'resume', '--cd', '--', '--no-alt-screen']
+  const footer = ['--', '--config=hooks.Stop=[]']
+  const prompt = '--version'
+  const context = { workspacePath: process.cwd(), prompt, env: {}, commandOverride: 'configured-launcher',
+    nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: sid } }
+  const action = ['--dangerously-bypass-hook-trust', 'resume', sid]
+  const native = provider.buildResumeLaunch({ ...context, args: [...options, ...footer] })
+  expect(native.args).toEqual([...withCodexLaunchHooks(options).args, ...action, ...footer, prompt])
+  const wrapped = provider.buildResumeLaunch({ ...context, args: [...route, ...options, ...footer] })
+  expect(wrapped.args).toEqual([...route, ...options, ...action, ...footer, prompt])
+  expect(wrapped.hookLaunchIssue?.code).toBe('HOOK_LAUNCH_CONFIGURATION_UNCONFIRMED')
+})
+
+it('keeps literal prompt data after native positional arguments out of the option list', () => {
+  for (const args of [['resume', sid], ['exec', '--model=private'], ['exec', '--mode=local'], ['configured-arg']]) {
+    const footer = ['--', '--dangerously-bypass-hook-trust']
+    const plan = provider.buildLaunch({ workspacePath: process.cwd(), args: [...args, ...footer], prompt: '', env: {} })
+    expect(plan.args).toEqual([...withCodexLaunchHooks(args).args, '--dangerously-bypass-hook-trust', ...footer])
+  }
+})
+
+it('applies explicit permissions only to the forwarded native options', () => {
+  const route = ['as-ops', '--mode=best-effort', '--']
+  const options = ['--model', '--yolo', '--no-alt-screen']
+  const footer = ['--', '--sandbox=danger-full-access']
+  const args = [...route, '--yolo', ...options, '-anever', ...footer]
+  expect(provider.resolveLaunchArgv({ sandbox: 'read-only', approval: 'on-request' }, args)).toEqual([
+    ...route, ...options, '--sandbox', 'read-only', '--ask-for-approval', 'on-request', ...footer
+  ])
+  expect(withUnrestrictedLaunchArgs('codex', args)).toEqual([
+    ...route, ...options, '--sandbox', 'danger-full-access', '--ask-for-approval', 'never', ...footer
+  ])
+  expect(codexNativeReadArgs(args)).toEqual([...route, ...options,
+    '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"', '-s', 'read-only', '-a', 'never', 'app-server', '--stdio', ...footer])
 })
 
 it.runIf(process.platform === 'darwin')('managed resume parses only its fixed footer, keeping option values and prompts distinct', async () => {
@@ -113,7 +153,7 @@ it.runIf(process.platform === 'darwin')('source CLI resumes CodexL on a real pri
     await owner.configure({ executorId: 'original-executor', config: { providerId: 'codex', label: 'Original native launcher', command: 'codexL', args, env, injectAgentMuxGuide: false } })
     const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
     client = new AgentMuxClient({ store, hostExecutorOwner: owner }); await client.connect()
-    const inner = client as any, ended = await inner.kernel.start({ operationKey: 'original-run', program: process.execPath, args: ['-e', 'process.exit(0)'], cwd: root, env: {} })
+    const inner = client as any, ended = await inner.kernel.start({ operationKey: 'original-run', program: 'true', args: [], cwd: root, env: {} })
     await vi.waitFor(async () => expect((await inner.kernel.status(ended.runId)).state.type).toBe('exited'))
     const handle = { kind: 'provider' as const, providerId: 'codex', sessionId: original.thread.id, transcriptPath: saved.thread.path }
     await store.compareAndSwap(null, { kind: 'agent', agentSessionId: 'original-session', providerId: 'codex', executorId: 'original-executor', hostId: 'local',
