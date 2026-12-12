@@ -366,7 +366,7 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   }] : [], true)
   const chrome: ServiceNoticeItem[] = nativeOverlayWarning ? [{
     id: 'floating-chrome', notice: { kind: 'process-degraded', notice: {
-      step: 'Native floating content is unavailable', mode: nativeOverlayWarning,
+      step: 'Native floating content needs attention', mode: nativeOverlayWarning,
       restore: 'Close and reopen the floating panel. Existing Browser pages and Agents remain available.'
     } }
   }] : []
