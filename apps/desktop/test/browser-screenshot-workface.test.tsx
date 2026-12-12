@@ -562,6 +562,55 @@ describe('original Browser screenshot workface', () => {
     await cancel('Cancel'); originalPageKept()
   })
 
+  it('keeps the original marked pixels and source when the page navigates after capture', async () => {
+    await mount()
+    const opened = await openScreenshot(), pointer = pointerInput(opened)
+    await act(async () => button(opened, 'Arrow').click())
+    await act(async () => {
+      pointer('pointerdown', 40, 50); pointer('pointermove', 130, 120); pointer('pointerup', 130, 120)
+    })
+    await flushFrames()
+    await mount({ ...page, url: 'https://another.example.test/', navigationId: 'next-navigation' })
+    expect(editor()).toBe(opened)
+    await act(async () => button(opened, 'Copy context').click())
+    expect(clipboardText).toHaveBeenCalledOnce()
+    const text = clipboardText.mock.lastCall![0]
+    expect(JSON.parse(text.slice(text.indexOf('{')))).toMatchObject({
+      navigationId: page.navigationId, source: { url: page.url }, annotations: [{ kind: 'arrow' }]
+    })
+    const output = await copyInput(opened)
+    expect(output.shapes).toEqual([expect.objectContaining({ kind: 'arrow' })])
+    expect(captureScreenshot).toHaveBeenCalledOnce()
+    expect(nativeImageWrite).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('copies an annotated element as observed, even after navigation = %s', async changed => {
+    vi.spyOn(api.browser, 'selectElement').mockResolvedValue({
+      browserId: page.browserId, navigationId: page.navigationId, pageTitle: page.title, pageUrl: page.url,
+      tagName: 'label', role: '', accessibleName: 'Total', selector: '#sum', text: 'Total', nearbyText: [],
+      attributes: {}, html: '<label>Total</label>', rectPage: pageBounds, rectViewport: pageBounds, isFixed: false
+    })
+    await mount()
+    await act(async () => button(container, 'Select element').click())
+    const field = container.querySelector<HTMLTextAreaElement>('[aria-label="Annotation note"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Check rounding')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    if (changed) {
+      await mount({ ...page, url: 'https://another.example.test/', navigationId: 'next-navigation' })
+      expect(container.querySelector('[aria-label="Annotation note"]')).toBe(field)
+      expect(container.querySelector('.browser-selection-result [role="status"]')?.textContent).toContain('previous page')
+      await act(async () => button(container, 'Add annotation').click())
+      expect(fixture.state.addBrowserAnnotation).not.toHaveBeenCalled()
+    }
+    await act(async () => button(container, 'Copy context').click())
+    expect(clipboardText).toHaveBeenCalledOnce()
+    expect(clipboardText.mock.lastCall![0]).toContain('Annotation: Check rounding')
+    expect(clipboardText.mock.lastCall![0]).toContain(page.url)
+    expect(clipboardText.mock.lastCall![0]).not.toContain('another.example.test')
+  })
+
   it('ignores a late capture after navigation and rejects a capture for a foreign Browser identity', async () => {
     const waiting = deferred<BrowserScreenshotCapture>()
     captureScreenshot.mockReturnValueOnce(waiting.promise)

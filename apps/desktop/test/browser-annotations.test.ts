@@ -3,7 +3,7 @@ import type { BrowserElementSelection } from '../src/shared/contracts.js'
 import {
   BROWSER_ANNOTATION_NOTE_MAX_LENGTH,
   BROWSER_CONTEXT_MAX_LENGTH,
-  browserAnnotationDisplayNumber,
+  browserAnnotationDisplayNumbers,
   browserAnnotationMarkers,
   formatBrowserAnnotationsContext,
   formatBrowserElementContext,
@@ -68,6 +68,26 @@ describe('Browser annotation drafts', () => {
     }
   })
 
+  it('reserves user notes across long DOM sections and names truncation inside the frame', () => {
+    const large = { ...selection, html: 'x'.repeat(BROWSER_CONTEXT_MAX_LENGTH) }
+    const context = formatBrowserAnnotationsContext(['First', 'Second'].map(note => ({ ...annotation(note), selection: large, note })))
+    expect(context).toContain('Annotation: First')
+    expect(context).toContain('Annotation: Second')
+    expect(context).toMatch(/truncated/i)
+    expect(context.length).toBeLessThanOrEqual(BROWSER_CONTEXT_MAX_LENGTH)
+    expect(context.endsWith('\n-----')).toBe(true)
+    expect(formatBrowserElementContext(large, 'Original')).toContain('Annotation: Original')
+  })
+
+  it('reads each original document identity a bounded number of times across the list', () => {
+    let reads = 0
+    const annotations = Array.from({ length: 50 }, (_, index) => ({
+      ...annotation(String(index)), get browserId() { reads++; return selection.browserId }
+    }))
+    formatBrowserAnnotationsContext(annotations)
+    expect(reads).toBeLessThanOrEqual(annotations.length * 2)
+  })
+
   it('normalizes and bounds user notes' , () => {
     expect(normalizeBrowserAnnotationNote('  explain\n\tthis  ')).toBe('explain this')
     expect(normalizeBrowserAnnotationNote('x'.repeat(BROWSER_ANNOTATION_NOTE_MAX_LENGTH + 10)))
@@ -100,7 +120,7 @@ describe('Browser annotation drafts', () => {
       }
     ]
 
-    expect(annotations.map((_annotation, index) => browserAnnotationDisplayNumber(annotations, index)))
+    expect(browserAnnotationDisplayNumbers(annotations))
       .toEqual([1, 1, 2, 1])
     expect(formatBrowserAnnotationsContext(annotations).match(/^## Element \d+$/gm))
       .toEqual(['## Element 1', '## Element 1', '## Element 2', '## Element 1'])
