@@ -84,16 +84,19 @@ it('suspends reads and heartbeat intake while keeping the personal source, anoth
   expect(f.collect).toHaveBeenCalledTimes(1)
   f.batch('two')
   await f.host.owner.call('context.sync',{subscriptionId:'second'},person)
-  await f.host.owner.call('context.source',{source,retention:'metadata',enabled:true},person)
+  await f.host.owner.call('context.source',{source,retention:'metadata',enabled:true,displayName:'Private label'},person)
   f.batch('personal')
   await f.host.owner.call('context.collect',{source},person)
   const summary=await f.host.owner.call('context.sharing',{source},person)
-  expect(summary.items[0]).toMatchObject({subscription:{receiving:false,reviewed:1},personal:{retention:'metadata'},
+  expect(summary.items[0]).toMatchObject({subscription:{receiving:false,reviewed:1},personal:{retention:'metadata',displayName:'Private label'},
     latest:{submissionId:'first'},hook:{enabled:true,context:{retention:'metadata',receiving:false}}})
   expect(summary.items[1]?.subscription).toMatchObject({receiving:true,reviewed:0})
   expect(JSON.stringify(summary)).not.toContain('private body')
   const resumed=await f.host.owner.call('context.delivery',change(true,1),person)
   expect(resumed).toMatchObject({reviewed:1,pending:true,receiving:true})
+  const shared=await f.host.owner.call('context.ls',{target,...ref},main)
+  expect(shared.subscriptions).toMatchObject([{source}])
+  expect(JSON.stringify(shared)).not.toContain('Private label')
   expect((await f.host.owner.call('context.events',ref,main)).events.map(x=>x.id)).toEqual(['two'])
   f.batch() // Do not introduce another message through shared collection.
   await f.tick('after')

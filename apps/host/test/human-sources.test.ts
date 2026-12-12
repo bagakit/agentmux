@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { ContextSignal, UserContextChannel } from '@agentmux/core'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
@@ -402,17 +402,18 @@ else if (command==='im' && method==='+chat-search') {
   const policy = {source,enabled:true,retention:'full' as const}
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('sources',{})).toEqual({sources:[],next:null})
-  const originalPolicy = await cli('source',policy)
+  const originalPolicy = await cli('source',{...policy,displayName:'Team'})
   expect(await cli('source',{...policy,createOnly:true,continuous:true})).toEqual({ ...originalPolicy, existing:true })
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('collect',{source,range})).toMatchObject({source,issue:null,more:false})
   expect(fetch).not.toHaveBeenCalled()
   expect(f.authorize).not.toHaveBeenCalled()
-  await owner.call('context.source',{...policy,source:direct},person)
+  await owner.call('context.source',{...policy,source:direct,displayName:'OpenAPI copy'},person)
   await owner.call('context.collect',{source:direct,range},person)
   expect(fetch).toHaveBeenCalledTimes(2)
   const sources = [direct,source]
   const first = await cli('query',{sources,limit:1})
+  expect(first.sources).toMatchObject([{source:direct,displayName:'OpenAPI copy'},{source,displayName:'Team'}])
   expect(first).toMatchObject({through:1,more:true,items:[{ref:{source,sequence:1},event:{text:'Shared original'}}]})
   expect(await cli('query',{sources,limit:1,after:first.through})).toMatchObject({items:[],copies:1,through:2,more:false})
   expect(await cli('item',{source:direct,sequence:2})).toMatchObject({source:direct,event:{id:'om_copy'}})
@@ -436,16 +437,90 @@ else if (command==='im' && method==='+chat-search') {
 
 it('creates only absent sources through the CLI and returns the original policy, progress and revision on a competing add', async () => {
   const f = fixture(), owner = f.open(), cli = await startCli(f.root, owner)
-  const request = { ...settings, createOnly: true as const }
+  const request = { ...settings, displayName: 'Design 设计', createOnly: true as const }
   const created = await cli('source', request)
   expect(created).not.toHaveProperty('existing')
+  expect(created.displayName).toBe(request.displayName)
   f.collect.mockResolvedValueOnce(page('private-cursor', [event('kept')], true))
   const progress = await owner.call('context.collect', { source, expectedRevision: created.revision }, person)
   const preserved = await owner.call('context.source', { source, enabled: false, retention: 'metadata', expectedRevision: progress.revision }, person)
-  expect(await cli('source', { ...request, continuous: true })).toEqual({ ...preserved, existing: true })
+  expect(progress.displayName).toBe(request.displayName)
+  expect(preserved.displayName).toBe(request.displayName)
+  expect(await cli('source', { ...request, displayName: 'Competing', continuous: true })).toEqual({ ...preserved, existing: true })
   expect(await cli('sources', {})).toEqual({ sources: [preserved], next: null })
   expect(f.collect).toHaveBeenCalledTimes(1)
   const other = { ...source, accountId: 'other' }
-  expect(await cli('source', { ...request, source: other })).toMatchObject({ source: other, enabled: true })
+  expect(await cli('source', { ...request, source: other, displayName: 'Other' })).toMatchObject({ source: other, displayName: 'Other' })
+  expect(await owner.call('context.sources', { source }, person)).toEqual({ sources: [preserved], next: null })
   expect(await cli('source', { ...settings, expectedRevision: preserved.revision })).toMatchObject({ enabled: true, more: true })
+}, 30000)
+
+it('opens an unnamed archive, adds a name and keeps the original page through a concurrent rename and reopen', async () => {
+  const f = fixture(), first = f.open()
+  await first.call('context.source', settings, person)
+  f.collect.mockResolvedValueOnce(page('original', [event('kept')], true))
+  const before = await first.call('context.collect', { source }, person)
+  cleanup.pop()!()
+  const db = new DatabaseSync(f.path)
+  try { db.exec('ALTER TABLE personal_sources DROP COLUMN display_name') } finally { db.close() }
+
+  const owner = f.open()
+  expect(await owner.call('context.sources', { source }, person)).toEqual({ sources: [before], next: null })
+  await expect(owner.call('context.source', { ...settings, enabled: false, displayName: 'bad\ud800' }, person))
+    .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  const named = await owner.call('context.source', { ...settings, displayName: 'Review', expectedRevision: before.revision }, person)
+  expect(named).toMatchObject({ displayName: 'Review', more: true })
+  expect(named.revision).not.toBe(before.revision)
+  await expect(owner.call('context.source', { ...settings, displayName: 'Stale', expectedRevision: before.revision }, person))
+    .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  f.collect.mockImplementationOnce(async (channel, cursor, assertCurrent) => {
+    expect(channel).toEqual(source)
+    expect(cursor).toBe('original')
+    await owner.call('context.source', { ...settings, displayName: '陈 👋', expectedRevision: named.revision }, person)
+    await assertCurrent()
+    return page('finished', [event('next')])
+  })
+  const saved = await owner.call('context.collect', { source, expectedRevision: named.revision }, person)
+  expect(saved).toMatchObject({ source, displayName: '陈 👋', more: false, issue: null })
+  cleanup.pop()!()
+  const reopened = f.open()
+  for (const input of [{}, { source }])
+    expect(await reopened.call('context.sources', input, person)).toEqual({ sources: [saved], next: null })
+  expect((await reopened.call('context.history', { source }, person)).events.map(e => e.id)).toEqual(['kept', 'next'])
+  expect(f.collect).toHaveBeenCalledTimes(2)
+})
+
+it('reads and renames a single source at constant cost as unrelated named archives grow', async () => {
+  const f = fixture(), owner = f.open()
+  const probe = async () => {
+    const initial = await owner.call('context.source', { ...settings, displayName: 'Original' }, person)
+    const gets = vi.spyOn(StatementSync.prototype, 'get')
+    const rows = vi.spyOn(StatementSync.prototype, 'all')
+    const writes = vi.spyOn(StatementSync.prototype, 'run')
+    try {
+      expect(await owner.call('context.sources', { source }, person)).toEqual({ sources: [initial], next: null })
+      expect(await owner.call('context.source', { ...settings, displayName: 'Duplicate', createOnly: true }, person))
+        .toEqual({ ...initial, existing: true })
+      expect(writes).not.toHaveBeenCalled()
+      const saved = await owner.call('context.source', { ...settings, displayName: 'Renamed', expectedRevision: initial.revision }, person)
+      expect(saved.displayName).toBe('Renamed')
+      expect(await owner.call('context.sources', { source }, person)).toEqual({ sources: [saved], next: null })
+      const read = [...gets.mock.results.map(r => r.value), ...rows.mock.results.flatMap(r => r.value)]
+      return { rows: read.length, bytes: Buffer.byteLength(JSON.stringify(read)), writes: writes.mock.calls.length,
+        changed: writes.mock.results.reduce((n, r) => n + Number(r.value.changes), 0), writeBytes: Buffer.byteLength(JSON.stringify(writes.mock.calls)) }
+    } finally { gets.mockRestore(); rows.mockRestore(); writes.mockRestore() }
+  }
+  const baseline = await probe()
+  expect(baseline.changed).toBe(1)
+  for (let i = 0; i < 64; i++)
+    await owner.call('context.source', { ...settings, source: { ...source, channelId: 'extra-' + i }, displayName: 'z'.repeat(1024) }, person)
+  const db = new DatabaseSync(f.path)
+  try {
+    db.prepare('INSERT INTO signals(source,native,data) SELECT ?,value,? FROM json_each(?)')
+      .run(JSON.stringify({ ...source, channelId: 'extra-0' }), JSON.stringify(event('other')), JSON.stringify(Array.from({length:3000},(_,i)=>i)))
+  } finally { db.close() }
+  const after = await probe()
+  console.log(JSON.stringify({ probe: 'personal-source-name', unrelated: 64, signals: 3000, baseline, after }))
+  expect(after).toEqual(baseline)
+  expect(f.collect).not.toHaveBeenCalled()
 })

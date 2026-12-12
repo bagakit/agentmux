@@ -74,6 +74,8 @@ it('discovers each local-only source method in the group, offline help and modul
   expect(guide).toContain('search joined groups')
   expect(guide).toContain('local-only query field is rejected')
   expect(agentMuxCommandHelp('context.source', 'full')).toContain('expectedPolicy')
+  expect(agentMuxCommandHelp('context.source', 'full')).toContain('displayName')
+  expect(guide).toContain('displayName')
   expect(agentMuxCommandHelp('context.subscribe', 'full')).toContain('expectedRetention')
   expect(guide).toContain('expectedRetention')
   expect(guide).toContain('expectedPolicy')
@@ -95,6 +97,26 @@ it('accepts unconditional source updates or an exact observed policy, never a pa
     expect(() => params('context.source', { ...policy, expectedPolicy })).toThrow()
   expect(() => params('context.collect', { source, expectedPolicy: expected })).toThrow()
   expect(() => result('context.source', { ...status, ...expected }, inputs['context.source'])).toThrow()
+})
+
+it('checks a private display name on the exact source without extending identity or policy', () => {
+  const displayName = '设计评审 👋'
+  const request = { ...policy, displayName }
+  const named = { ...status, displayName }
+  expect(params('context.source', request)).toEqual(request)
+  expect(result('context.source', named, request)).toEqual(named)
+  expect(() => result('context.source', status, request)).toThrow()
+  expect(() => result('context.source', { ...named, displayName: 'different' }, request)).toThrow()
+  const original = { ...status, existing: true }
+  expect(result('context.source', original, { ...request, createOnly: true })).toEqual(original)
+  expect(() => result('context.source', original, request)).toThrow()
+  for (const displayName of [null, 7, ' ', 'bad\nname', 'bad\ud800', 'x'.repeat(4097)]) {
+    expect(() => params('context.source', { ...policy, displayName })).toThrow()
+    expect(() => result('context.sources', { sources: [{ ...status, displayName }], next: null }, {})).toThrow()
+  }
+  expect(() => params('context.source', { ...policy, source: { ...source, displayName } })).toThrow()
+  expect(() => params('context.source', { ...policy, expectedPolicy: { ...inputs['context.source'].expectedPolicy, displayName } })).toThrow()
+  expect(() => params('context.collect', { source, displayName })).toThrow()
 })
 
 it('validates opaque source revisions on both mutations and every returned row', () => {
