@@ -3,12 +3,16 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxSpatialStateStore, connectAgentMuxRpc } from '@agentmux/core'
+import { directoryIdentity, homeZoneId } from '@agentmux/core/space-identity'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { addProjectTopic, projectTopicZoneId, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/core/spatial-layout'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { createHostContent } from '../src/content-owner.js'
 import { OrdinaryWorkspaceFiles } from '../src/ordinary-files.js'
-import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '../src/mote-topic-model.js'
+import { retainDirectoryIdentity } from '../src/mote-directory-identity.mjs'
+import { scratchIdentityContext } from '../src/mote-directories.js'
+import { SCRATCH_WORKSPACE_ID, SCRATCH_TOPIC_WIKI_PATH, scratchTopicDirectoryName, scratchTopicStorageRoots } from '../src/mote-topic-model.js'
 import { registerKnowledgeTopic } from '../src/topic-spatial-owner.js'
 
 async function fixture() {
@@ -49,8 +53,114 @@ async function fixture() {
   const directory = { hostId, zoneId: projectTopicZoneId(topicId), zonePath: folder.path, workspaceId: folder.id, workspacePath: folder.path }
   const managed = { spaceId: category.spaceId, topicZoneId: home.zoneId }
   const project = { spaceId: folderId, topicZoneId: directory.zoneId }
-  return { client, scratch, category, home, directory, managed, project, change, spatial, files, topicId, topic }
+  const env = objectCliEnvironment(root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path })
+  return { client, env, scratch, category, home, directory, managed, project, change, spatial, files, topicId, topic }
 }
+
+async function originalHome(relocated: boolean) {
+  const f = await fixture()
+  const { hostId, id: workspaceId, path: workspacePath } = f.scratch
+  const topicId = 'launcher:original', name = scratchTopicDirectoryName(topicId)
+  const original = join(workspacePath, name)
+  const zonePath = relocated ? join(scratchTopicStorageRoots(workspacePath).topics, name) : original
+  const sourceSpaceId = directoryIdentity(hostId, original), zoneId = homeZoneId(sourceSpaceId)
+  const contents = { 'topic.md': '# Research\nOriginal overview\n', [SCRATCH_TOPIC_WIKI_PATH]: '# Original Wiki\n',
+    'refs/paper.md': '# Paper\nRetained evidence\n', 'outcome/result.md': '# Result\nPrevious decision\n' }
+  for (const path of ['.agents', '.agentmux', 'refs', 'outcome']) await mkdir(join(zonePath, path), { recursive: true })
+  for (const [path, content] of Object.entries(contents)) await writeFile(join(zonePath, path), content)
+  if (relocated) await retainDirectoryIdentity(zonePath, await scratchIdentityContext(workspacePath, topicId, original))
+  const files = async () => (await readdir(zonePath, { recursive: true })).sort()
+  const before = await files()
+  await f.change(graph => {
+    graph.spaces.push({ spaceId: sourceSpaceId, topicId, kind: 'topic', name: 'Research', hostId, directoryPath: original, projectId: null })
+    graph.zones.push({ zoneId, workspaceId, kind: 'home', hostId, directoryPath: zonePath, branch: null })
+    graph.resources['zone:' + zoneId] = { workspaceId, spaceId: sourceSpaceId, topicId, contentKind: 'topic' }
+    graph.bindings.push({ zoneId, spaceId: sourceSpaceId }, { zoneId, spaceId: f.category.spaceId })
+    graph.tabs.push({ tabId: 'discussion', zoneId, workspaceId, name: 'Discussion', regionIds: ['thread'] })
+    graph.regions.push({ regionId: 'thread', tabId: 'discussion', kind: 'agent', agentSessionId: 'session', runId: 'run',
+      execution: { hostId, cwd: zonePath } })
+    graph.layouts[workspaceId] = createWorkspaceLayout('original-group', ['discussion'])
+    graph.tabLayouts.discussion = createWorkbenchViewLayout('thread')
+    graph.resources['tab:discussion'] = { draft: 'Unsent draft', pin: true }
+  })
+  const checkFiles = async () => {
+    expect(await files()).toEqual(before)
+    for (const [path, content] of Object.entries(contents)) expect(await readFile(join(zonePath, path), 'utf8')).toBe(content)
+    if (relocated) expect(await readdir(workspacePath)).not.toContain(name)
+    for (const directory of [f.category.directoryPath, f.directory.zonePath])
+      expect(await readdir(directory)).not.toContain('.amux')
+  }
+  return { ...f, sourceSpaceId, name, topicId, resource: { hostId, workspaceId, workspacePath, zoneId, zonePath }, checkFiles }
+}
+
+it.each([false, true])('keeps the same legacy Topic materials and workface through Project conversion (relocated=%s)', async relocated => {
+  const { client, spatial, category, project, name, topicId, sourceSpaceId, resource, checkFiles } = await originalHome(relocated)
+  const { zoneId, hostId, workspaceId, workspacePath, zonePath } = resource
+  const { spaceId } = category
+  const before = (await spatial.read())!
+  const preview = await client.call('topic.migrate.preview', {})
+  expect(preview).toMatchObject({ spatialRevision: before.revision, required: true, unavailable: [],
+    topics: [{ topicId, sourceSpaceId, zoneId, categorySpaceId: spaceId }] })
+  expect(await spatial.read()).toEqual(before)
+  const receipt = await client.call('topic.migrate.apply', { expectedRevision: preview.spatialRevision })
+  expect(receipt).toMatchObject({ migratedTopicIds: [topicId], diskDurability: 'confirmed' })
+  expect(JSON.parse(await readFile(receipt.backupPath!, 'utf8'))).toEqual(before)
+  const graph = (await new AgentMuxSpatialStateStore(spatial.path).read())!.graph
+  expect(graph.spaces.some(space => space.spaceId === sourceSpaceId)).toBe(false)
+  expect(graph.bindings.filter(binding => binding.zoneId === zoneId)).toEqual([{ spaceId, zoneId }])
+  for (const key of ['tabs', 'regions', 'layouts', 'tabLayouts', 'zones'] as const) expect(graph[key]).toEqual(before.graph[key])
+  expect(graph.resources['tab:discussion']).toEqual(before.graph.resources['tab:discussion'])
+  expect(await client.call('topic.migrate.apply', { expectedRevision: receipt.spatialRevision }))
+    .toMatchObject({ spatialRevision: receipt.spatialRevision, migratedTopicIds: [], backupPath: null })
+
+  const result = await client.call('project.ls', { spaceId, materials: true })
+  const topic = result.topics.find(item => item.topicId === topicId)!
+  expect(topic).toMatchObject({ zoneId, workspaceId, hostId, ownerSpaceId: spaceId, directoryPath: zonePath,
+    materials: { path: '.', overview: 'topic.md', template: false } })
+  const path = topic.materials!.overview
+  const read = await client.call('file.read', { spaceId, zoneId, path, expectedResource: { hostId, workspaceId, workspacePath } })
+  expect(read.resource).toEqual({ ...resource, path: name + '/topic.md', ...(relocated ? { logicalDirectory: name } : {}) })
+  expect(read.result).toMatchObject({ status: 'read', document: { content: expect.stringContaining('Original overview') } })
+  const source = { resource, path: topic.materials!.path, kind: 'directory' as const }
+  const add = { source, expectedRevision: 0, action: 'add' as const }
+  expect((await client.call('topic.knowledge.project', { spaceId })).sources).toEqual([])
+  await expect(client.call('topic.knowledge.source', { ...add, spaceId: project.spaceId })).rejects.toThrow()
+  expect(await client.call('topic.knowledge.source', { ...add, spaceId })).toMatchObject({ sources: [source], revision: 1 })
+  expect(await client.call('topic.knowledge.project', { spaceId, query: 'Original overview' }))
+    .toMatchObject({ documents: [{ sourceIndex: 0, path }], unavailable: [] })
+  expect(await client.call('topic.knowledge.project', { spaceId, query: 'Retained evidence' }))
+    .toMatchObject({ documents: [{ sourceIndex: 0, path: 'refs/paper.md' }], unavailable: [] })
+  expect(await client.call('topic.knowledge.source', { spaceId, source, action: 'remove', expectedRevision: 1 }))
+    .toMatchObject({ sources: [], revision: 2 })
+  expect((await client.call('topic.knowledge.project', { spaceId, query: '' })).documents).toEqual([])
+  expect(await client.call('topic.migrate.preview', {})).toMatchObject({ required: false, topics: [], unavailable: [] })
+  await checkFiles()
+})
+
+it('lists both kinds of materials on the original directory Project through the compiled CLI', async () => {
+  const { client, env, category, project, topicId, resource, change, checkFiles } = await originalHome(true)
+  const { zoneId } = resource
+  const { spaceId } = project
+  await change(graph => {
+    const key = 'zone:' + zoneId
+    graph.resources[key] = { ...graph.resources[key] as object, ownerSpaceId: spaceId }
+    graph.bindings.push({ zoneId, spaceId })
+  })
+  const preview = await client.call('topic.migrate.preview', {})
+  expect(preview).toMatchObject({ topics: [{ topicId, zoneId, categorySpaceId: spaceId }], unavailable: [] })
+  const applied = await runCompiledObjectCli(['topic', 'migrate', 'apply', '--revision', String(preview.spatialRevision)], env)
+  expect(applied.code, applied.stderr).toBe(0)
+  expect(JSON.parse(applied.stdout).result.migratedTopicIds).toEqual([topicId])
+  const listed = await runCompiledObjectCli(['project', 'ls', '--space', spaceId, '--materials'], env)
+  expect(listed.code, listed.stderr).toBe(0)
+  const catalog = await client.call('project.ls', { spaceId, materials: true })
+  expect(JSON.parse(listed.stdout).result).toEqual(catalog)
+  expect(catalog.topics).toContainEqual(expect.objectContaining({ zoneId, topicId, ownerSpaceId: spaceId,
+    spaceIds: expect.arrayContaining([category.spaceId, spaceId]), materials: { path: '.', overview: 'topic.md', template: false } }))
+  expect(catalog.topics).toContainEqual(expect.objectContaining({ zoneId: project.topicZoneId, source: 'directory',
+    materials: expect.objectContaining({ template: true }) }))
+  await checkFiles()
+})
 
 it('searches and edits the original managed Markdown through Files, retaining stale sources for removal', async () => {
   const { client, category, home, managed, project, change } = await fixture()
@@ -168,9 +278,11 @@ it('gives no Topic access to a Mote home even with a real readable directory and
     graph.resources[key] = { ...graph.resources[key] as object, contentKind: 'mote' }
   })
   const { spaceId } = managed
+  const catalog = await client.call('project.ls', { spaceId, materials: true })
+  expect(catalog.topics.some(topic => topic.zoneId === home.zoneId)).toBe(false)
   await expect(client.call('topic.project.links', managed)).rejects.toThrow()
-  const source = { resource: home, path: 'topic.md', kind: 'markdown' as const }
-  await expect(client.call('topic.knowledge.source', { spaceId, action: 'add', source, expectedRevision: 0 })).rejects.toThrow()
+  for (const source of [{ resource: home, path: 'topic.md', kind: 'markdown' }, { resource: home, path: '.', kind: 'directory' }] as const)
+    await expect(client.call('topic.knowledge.source', { spaceId, action: 'add', source, expectedRevision: 0 })).rejects.toThrow()
   expect((await client.call('topic.knowledge.template', { spaceId, resource: home, action: 'preview' })).issue).toMatch(/binding/iu)
   expect((await client.call('topic.knowledge.project', { spaceId })).sources).toEqual([])
   expect(await readFile(join(home.zonePath, 'topic.md'), 'utf8')).toBe(original)
