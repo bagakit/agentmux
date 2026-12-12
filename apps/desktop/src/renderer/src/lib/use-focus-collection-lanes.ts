@@ -21,8 +21,13 @@ function originalLane(index: ReadonlyMap<string, readonly FocusProjectLane[]>, l
 
 /** Keep existing Contexts in their committed presentation while new ones use current facts. */
 function heldProjection(lanes: readonly FocusProjectLane[], previous: readonly FocusProjectLane[],
-  priorIndex: CollectionIndex | null, currentIndex: CollectionIndex | null): FocusScanLane[] {
+  priorIndex: CollectionIndex | null, currentIndex: CollectionIndex | null): FocusScanLane[] | undefined {
+  if (priorIndex === currentIndex && previous === lanes) return
   const originals = focusLanesByContext(previous)
+  if (priorIndex === currentIndex && !lanes.some(lane => lane.contextRefs.some(ref => {
+    const original = originalLane(originals, lane, ref)
+    return original && (original.id !== lane.id || original.objectKind !== lane.objectKind)
+  }))) return
   const segments = new Map<string, { lane: FocusProjectLane; index: CollectionIndex | null }>()
   for (const lane of lanes) {
     const active = new Set(lane.activeAgentRefs.map(ref => focusTopicContextKey(ref.hostId, ref.id)))
@@ -72,7 +77,7 @@ function heldProjection(lanes: readonly FocusProjectLane[], previous: readonly F
  * new Agents and original control/navigation stay with their original owners. */
 export function useFocusCollectionLanes(lanes: readonly FocusProjectLane[], catalog: AgentMuxSpaceCatalog,
   content: { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }, rows: RefObject<HTMLElement | null>, pressed: RefObject<boolean>, visible: boolean): FocusScanLane[] {
-  const hasTopics = lanes.some(lane => lane.objectKind === 'topic' && lane.topicId)
+  const hasTopics = useMemo(() => lanes.some(lane => lane.objectKind === 'topic' && lane.topicId), [lanes])
   const index = useMemo(() => visible && hasTopics ? createFocusCollectionIndex(catalog, content) : null, [visible, hasTopics, catalog, content])
   const lastIndex = useRef(index)
   // While hidden, keep projecting current lanes through the last known index;
@@ -82,13 +87,8 @@ export function useFocusCollectionLanes(lanes: readonly FocusProjectLane[], cata
   const [, update] = useReducer(value => value + 1, 0)
   const desired = useMemo<FocusScanLane[]>(() => currentIndex ? projectFocusCollectionLanes(lanes, currentIndex) : [...lanes], [lanes, currentIndex])
   const prior = held.current
-  const originalByContext = focusLanesByContext(prior.lanes)
-  const sourcesChanged = prior.index !== currentIndex || lanes.some(lane => lane.contextRefs.some(ref => {
-    const original = originalLane(originalByContext, lane, ref)
-    return original && (original.id !== lane.id || original.objectKind !== lane.objectKind)
-  }))
-  const heldSources = sourcesChanged ? heldProjection(lanes, prior.lanes, prior.index, currentIndex) : desired
-  const pending = membership(desired) !== membership(heldSources) && interacting(rows, pressed)
+  const heldSources = heldProjection(lanes, prior.lanes, prior.index, currentIndex)
+  const pending = heldSources !== undefined && membership(desired) !== membership(heldSources) && interacting(rows, pressed)
   useLayoutEffect(() => {
     if (index) lastIndex.current = index
     else if (visible && !hasTopics && !pending) lastIndex.current = null
