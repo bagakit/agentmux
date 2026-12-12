@@ -82,6 +82,12 @@ expectedRevision, action ("add" or "remove") and source with kind ("directory" o
 zoneId and zonePath. Removing a reference leaves original files in place. Inclusion
 does not add startup instructions.
 
+For an existing Topic, look up `materials` on the original Zone with `project ls --materials`.
+Open `materials.overview` through Files. To include the folder on request, use
+`materials.path` with kind `directory` and the original resource. For a dedicated
+Topic home, `.` means that one Zone's folder. Keep its `topic.md`, Wiki and files
+in place. Do not initialize another template inside it or index the whole Workspace.
+
 For an explicitly requested knowledge template, run
 `topic knowledge template --input FILE` with spaceId, resource and action "preview".
 Omit topicId only to initialize the empty working directory itself.

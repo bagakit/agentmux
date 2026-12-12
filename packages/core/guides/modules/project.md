@@ -18,6 +18,16 @@ directories and worktrees. `topicZoneIds` includes displayed references.
 `ownedTopicZoneIds` identifies confirmed ownership. If an older response omits
 these lists, inspect the original Zone and its owner before changing anything.
 
+Use `project ls --materials` to include each Topic's folder (`path`) and opening
+document (`overview`) in `materials`.
+Both paths are relative to the original Zone, even when the project displays
+a Topic from another directory. Use each path directly, without joining them.
+A dedicated home uses `.` and `topic.md`, including homes with older IDs.
+In a shared working directory the paths point inside `.amux/topics/<id>/`.
+Only `template: true` offers the optional [knowledge template](topic.md "amux:ref").
+The descriptor does not confirm that files exist or grant access. If it is
+missing or null, inspect the original Zone before choosing a source.
+
 Use `space ls` for the workface and `topic inspect` for managed content.
 A missing revision means no spatial observation is available. Null metadata
 is unknown. A binding permits discovery only. Check the original owner before

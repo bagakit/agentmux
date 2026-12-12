@@ -27,7 +27,7 @@ Project 是原 Space 在工作导航中的角色。Core 从已登记的目录项
 
 ### 从话题打开原资料
 
-`project ls` 给出每个话题的资料目录 `materials.path` 和概览文件 `materials.overview`。两条路径都相对原 Zone。文件由 Files 确认，项目列表不会扫描目录、创建内容或自动收录。没有可确认的资料位置时，保留原话题和工作面，不从项目名或话题 ID 猜目录。
+`project ls --materials`（JSON-RPC `project.ls` 的 `materials: true`）给出每个话题的资料目录 `materials.path` 和概览文件 `materials.overview`。两条路径都相对原 Zone。文件由 Files 确认，项目列表不会扫描目录、创建内容或自动收录。没有可确认的资料位置时，保留原话题和工作面，不从项目名或话题 ID 猜目录。
 
 | 话题已有的工作位置 | 资料目录 | 概览文件 | 可用操作 |
 | --- | --- | --- | --- |
