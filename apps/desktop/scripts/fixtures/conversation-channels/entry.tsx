@@ -56,8 +56,8 @@ api.userContext.configureAccount = async ({ adapterId, token }) => {
 api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   if (method === 'context.connectors') return { connectors: [
-    { adapterId: cli.adapterId, identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'history', 'range', 'edits', 'deletions', 'on-demand'] },
-    { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
+    { adapterId: cli.adapterId, identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'on-demand'] },
+    { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
     { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] }
   ] } as UserContextResultMap[M]
   if (method === 'context.accounts' && 'adapterId' in input && input.adapterId === cli.adapterId && missingCli) {
@@ -79,6 +79,10 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   }
   if (method === 'context.account' && 'adapterId' in input) return (input.adapterId === 'slack'
     ? { adapterId: slack.adapterId, accountId: slack.accountId } : account) as UserContextResultMap[M]
+  if (method === 'context.discover' && 'directQuery' in input) return {
+    ...(input.adapterId === cli.adapterId ? cli : account),
+    conversations: [{ name: 'Mina Chen', channelId: 'oc_mina' }], next: null
+  } as UserContextResultMap[M]
   if (method === 'context.discover' && 'groupQuery' in input) return {
     ...(input.adapterId === cli.adapterId ? cli : account),
     conversations: [{ name: 'Design review', channelId: conversation.channelId }], next: null

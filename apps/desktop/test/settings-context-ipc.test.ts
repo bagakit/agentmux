@@ -123,6 +123,12 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
     expect(accountId).toBe(source.accountId)
     return after ? { conversations: [{ channelId: source.channelId }], next: null } : { conversations: [], next: 'channel-page' }
   })
+  const searchDirect = vi.fn<NonNullable<UserContextChannel['searchDirect']>>(async (accountId, query, current) => {
+    await current()
+    expect(accountId).toBe(source.accountId)
+    expect(query).toBe('Alex')
+    return { conversations: [{ channelId: 'dm_123', name: 'Alex' }], refine: true }
+  })
   const searchGroups = vi.fn<NonNullable<UserContextChannel['searchGroups']>>(async (accountId, query, after, current) => {
     await current()
     expect(accountId).toBe(source.accountId)
@@ -137,7 +143,7 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
   const agentAudience = vi.fn(async () => undefined)
   const host = createHostContext({ path: join(bridge.directory, 'user-context.sqlite'),
     configurationPath: join(bridge.directory, 'configuration.json'), agentAudience,
-    channels: [{ adapterId: source.adapterId, capabilities: ['account', 'discover', 'search-groups', 'history'], account, discover, searchGroups, collect, send }],
+    channels: [{ adapterId: source.adapterId, capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history'], account, discover, searchGroups, searchDirect, collect, send }],
     main: {
       readCurrentMoteMain: async () => ({ target, status: 'ready', identity: { hostId: 'local', moteId: 'mote' },
         resource: null, documentRevision: null, roleRevision: 'original', current: null, issue: null }),
@@ -155,7 +161,7 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       const { api } = await import('../src/renderer/src/lib/api')
       const { call } = api.userContext
       expect((await call('context.connectors', {})).connectors).toContainEqual({
-        adapterId: source.adapterId, identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'history', 'send']
+        adapterId: source.adapterId, identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'send']
       })
       expect(account).not.toHaveBeenCalled()
       expect(await call('context.account', { adapterId: source.adapterId })).toEqual({
@@ -169,6 +175,13 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
         ...verified, conversations: [{ channelId: source.channelId }], next: null
       })
       expect(discover.mock.calls.map(([, after]) => after)).toEqual([undefined, 'channel-page'])
+      const direct = { ...verified, directQuery: 'Alex' }
+      expect(await call('context.discover', direct)).toEqual({
+        ...verified, conversations: [{ channelId: 'dm_123', name: 'Alex' }], next: null, refine: true
+      })
+      // @ts-expect-error A group or directory cursor must also be rejected at the untyped IPC boundary.
+      await expect(call('context.discover', { ...direct, after: first.next! })).rejects.toThrow()
+      expect(searchDirect).toHaveBeenCalledOnce()
       const search = { ...verified, groupQuery: 'Project 123' }
       const partial = await call('context.discover', search)
       expect(partial.conversations).toEqual([])

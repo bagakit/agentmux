@@ -58,7 +58,9 @@ function row(patch: Partial<HumanSource> = {}): HumanSource {
   return { source, revision: 'initial', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: null,
     coverage: 'unknown', range: null, ...patch }
 }
+let directSearch = false
 beforeEach(() => {
+  directSearch = false
   useAppStore.setState({ config: { ...moteConfig, workspaces: [] }, sessions: [], scratchTopicSnapshots: {} })
   calls.length = 0
   navigate.mockClear()
@@ -70,7 +72,7 @@ beforeEach(() => {
     let value: unknown
     if (method === 'context.sources') value = 'after' in input ? { sources: [], next: null } : { sources: items, next: null }
     else if (method === 'context.connectors') value = { connectors: ['feishu','slack'].map(adapterId =>
-      ({ adapterId, identity: 'human', capabilities: ['account','history','range','automation',...(adapterId === 'feishu' ? ['search-groups'] : [])] })) }
+      ({ adapterId, identity: 'human', capabilities: ['account','history','range','automation',...(adapterId === 'feishu' ? directSearch ? ['search-groups','search-direct'] : ['search-groups'] : [])] })) }
     else if (method === 'context.accounts') value = { ...input, accountIds: [], hasDefault: true, custom: false }
     else if (method === 'context.account') value = 'adapterId' in input && input.adapterId === 'feishu' ? groupsAccount : directoryAccount
     else if (method === 'context.discover') value = { adapterId: source.adapterId, accountId: source.accountId,
@@ -498,12 +500,112 @@ async function openGroupSearch() {
   await click('Add source')
   await dom.click('[data-connector-instance="feishu:file"]')
   await click('Check account')
-  await click('Search groups')
-  expect(searchBox().getAttribute('aria-label')).toBe('Search joined groups')
+  await click(directSearch ? 'Search chats' : 'Search groups')
+  expect(searchBox().getAttribute('aria-label')).toBe(directSearch ? 'Search groups and direct chats' : 'Search joined groups')
   expect(dom.container.querySelector('.conversation-list')?.textContent).toContain('Lark OpenAPI')
   return vi.mocked(api.userContext.call)
 }
 const discoverCalls = () => vi.mocked(api.userContext.call).mock.calls.filter(([name]) => name === 'context.discover')
+
+it('combines two native searches on submit, preserves both rankings and pages groups alone', async () => {
+  directSearch = true
+  const directory = await openGroupSearch()
+  const chat = (channelId: string) => ({ name: '陈', channelId })
+  directory.mockResolvedValueOnce({ ...groupsAccount, conversations: [chat('oc_g1'), chat('oc_g2')], next: 'more' })
+    .mockResolvedValueOnce({ ...groupsAccount, conversations: [chat('oc_d1'), chat('oc_d2')], next: null, refine: true })
+    .mockResolvedValueOnce({ ...groupsAccount, conversations: [chat('oc_g3')], next: null })
+  await change(searchBox(), ' chen ')
+  await key('Enter', true)
+  expect(discoverCalls()).toHaveLength(0)
+  await key('Enter')
+  expect(options()).toEqual(['Group · 陈 · oc_g1', 'Direct · 陈 · oc_d1', 'Group · 陈 · oc_g2', 'Direct · 陈 · oc_d2'])
+  expect(dom.container.textContent).toContain('more specific name')
+  await click('More groups')
+  expect(discoverCalls().map(([, input]) => input)).toEqual([
+    { ...groupsAccount, groupQuery: 'chen' }, { ...groupsAccount, directQuery: 'chen' },
+    { ...groupsAccount, groupQuery: 'chen', after: 'more' }
+  ])
+  expect(options().at(-1)).toBe('Group · 陈 · oc_g3')
+  await dom.click('[aria-label="Direct · 陈 · oc_d2"]')
+  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('oc_d2')
+  expect(directory.mock.calls.some(([method]) => ['context.source','context.collect','context.subscribe'].includes(method))).toBe(false)
+  await click('Save source')
+  expect(directory.mock.calls.find(([method]) => method === 'context.source')?.[1]).toMatchObject({
+    source: { ...groupsAccount, channelId: 'oc_d2' }
+  })
+})
+
+it('keeps and retries each search independently without blocking a healthy result', async () => {
+  directSearch = true
+  const directory = await openGroupSearch()
+  const group = { ...groupsAccount, conversations: [{ channelId: 'oc_team' }], next: null }
+  const peer = { ...groupsAccount, conversations: [{ channelId: 'oc_peer' }], next: null }
+  directory.mockResolvedValueOnce(group).mockRejectedValueOnce(Error('Directory permission denied'))
+    .mockResolvedValueOnce(peer).mockRejectedValueOnce(Error('Groups unavailable')).mockResolvedValueOnce(peer)
+    .mockResolvedValueOnce(group).mockResolvedValueOnce(group)
+  await change(searchBox(), 'x')
+  await click('Search')
+  expect(options()).toEqual(['Group · oc_team'])
+  expect(dom.container.textContent).toContain('Directory permission denied')
+  await click('Retry direct chats')
+  expect(options()).toEqual(['Group · oc_team','Direct · oc_peer'])
+  await change(searchBox(), 'y')
+  await key('Enter')
+  expect(options()).toEqual(['Direct · oc_peer'])
+  await click('Retry groups')
+  expect(options()).toEqual(['Group · oc_team','Direct · oc_peer'])
+  await change(searchBox(), 'a'.repeat(51))
+  await click('Search')
+  expect(options()).toEqual(['Group · oc_team'])
+  expect(dom.container.textContent).toContain('50 characters')
+  expect(discoverCalls().map(([, input]) => input)).toEqual([
+    { groupQuery:'x' }, { directQuery:'x' }, { directQuery:'x' }, { groupQuery:'y' }, { directQuery:'y' },
+    { groupQuery:'y' }, { groupQuery: 'a'.repeat(51) }
+  ].map(query => ({ ...groupsAccount, ...query })))
+})
+
+it('ignores late direct chat results across keywords, mismatched accounts and closing the picker', async () => {
+  directSearch = true
+  const directory = await openGroupSearch()
+  const slow = pendingContext<'context.discover'>()
+  const empty = { ...groupsAccount, conversations: [], next: null }
+  const peer = { ...empty, conversations: [{ channelId: 'oc_unconfirmed' }] }
+  directory.mockResolvedValueOnce(empty).mockReturnValueOnce(slow.promise)
+    .mockResolvedValueOnce({ ...empty, conversations: [{ channelId: 'oc_new' }] })
+    .mockResolvedValueOnce({ ...peer, accountId: 'another' })
+  await change(searchBox(), 'early')
+  await key('Enter')
+  await change(searchBox(), 'new')
+  await key('Enter')
+  await act(async () => slow.resolve(peer))
+  expect(options()).toEqual(['Group · oc_new'])
+  expect(dom.container.textContent).toContain('Account changed')
+  const closed = pendingContext<'context.discover'>()
+  directory.mockResolvedValueOnce(empty).mockReturnValueOnce(closed.promise)
+  await change(searchBox(), 'last')
+  await click('Search')
+  await key('Escape')
+  await act(async () => closed.resolve(peer))
+  await click('Search chats')
+  expect(options()).toEqual([])
+  expect(discoverCalls()).toHaveLength(6)
+})
+
+it('keeps Enter on the first visible chat when the second search arrives late', async () => {
+  directSearch = true
+  const directory = await openGroupSearch()
+  const slow = pendingContext<'context.discover'>()
+  directory.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({
+    ...groupsAccount, conversations: [{ channelId: 'oc_peer' }], next: null
+  })
+  await change(searchBox(), 'lee')
+  await key('Enter')
+  expect(options()).toEqual(['Direct · oc_peer'])
+  await act(async () => slow.resolve({ ...groupsAccount, conversations: [{ channelId: 'oc_team' }], next: null }))
+  expect(options()).toEqual(['Group · oc_team','Direct · oc_peer'])
+  await key('Enter')
+  expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain('oc_peer')
+})
 
 it('sends only an explicitly submitted group keyword, preserves native order and never auto-pages', async () => {
   const directory = await openGroupSearch()

@@ -250,3 +250,31 @@ it('keeps group search a read on denial, never substitutes a directory or sends 
   expect(transport).toHaveBeenCalledTimes(3)
   expect(channel('slack').searchGroups).toBeUndefined()
 })
+
+it('queries only existing direct chats using the verified person without reading messages or retaining profiles', async () => {
+  const search = channel('feishu').searchDirect!
+  ack(feishu.auth)
+  ack({ code: 0, data: { items: [
+    { id: 'ou_x', meta_data: { i18n_names: { en_us: 'Alex', zh_cn: '小明' }, chat_id: 'oc_private', mail_address: 'private' } },
+    { id: 'ou_y', meta_data: { chat_id: '' } },
+    { id: 'ou_z', meta_data: { chat_id: 'oc_other', i18n_names: { en_us: 'Alex' } } }
+  ], has_more: true, page_token: 'ignored' } })
+  const check = vi.fn(current)
+  expect(await search(feishu.accountId, 'Alex', check)).toEqual({
+    conversations: [{ name: '小明', channelId: 'oc_private' }, { name: 'Alex', channelId: 'oc_other' }], refine: true
+  })
+  expect(check).toHaveBeenCalledOnce()
+  expect(transport).toHaveBeenCalledTimes(2)
+  const [url, options] = transport.mock.calls[1]!
+  expect(String(url)).toBe('https://open.feishu.cn/open-apis/contact/v3/users/search?page_size=30')
+  expect(options?.method).toBe('POST')
+  expect(JSON.parse(String(options?.body))).toEqual({ query: 'Alex', filter: { has_contact: true } })
+  expect(new Headers(options?.headers).get('authorization')).toBe('Bearer ' + feishu.token)
+  ack(feishu.auth)
+  await expect(search(feishu.accountId, 'Alex', async () => { throw Error('revoked') })).rejects.toThrow('revoked')
+  expect(transport).toHaveBeenCalledTimes(3)
+  ack(feishu.auth)
+  ack(feishu.denied, 403)
+  await expect(search(feishu.accountId, 'Alex', current)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PERMISSION_DENIED' })
+  expect(channel('slack').searchDirect).toBeUndefined()
+})

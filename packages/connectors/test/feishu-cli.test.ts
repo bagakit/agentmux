@@ -169,6 +169,29 @@ const groupPage = (chats: unknown, next?: string) => configure({ reply: {
   ok: true, identity: 'user', data: { chats, total: chats === null ? 0 : 10, has_more: !!next, page_token: next }
 } })
 
+it('searches chatted contacts by name and exposes only native private chats in the original profile', async () => {
+  const row = { localized_name: '同名', open_id: 'ou_peer', email: 'private', p2p_chat_id: 'oc_peer', has_chatted: true }
+  const contacts = (users: unknown[], has_more = false) => configure({ reply: { ok: true, identity: 'user', data: { users, has_more } } })
+  contacts([row, { ...row, p2p_chat_id: '', has_chatted: false }, { ...row, p2p_chat_id: 'oc_second' },
+    { ...row, p2p_chat_id: 'oc_anon', localized_name: row.open_id }], true)
+  const search = (check = current) => channel.searchDirect!(accountId, 'ming', check)
+  await expect(search()).resolves.toEqual({ conversations: [
+    { name: '同名', channelId: 'oc_peer' }, { name: '同名', channelId: 'oc_second' }, { channelId: 'oc_anon' }
+  ], refine: true })
+  const invocations = () => calls().filter(c => c.args[0] === 'contact').map(c => c.args)
+  expect(invocations()).toEqual([['contact', '+search-user', '--as', 'user', '--profile', self.profile,
+    '--json', '--jq', '.', '--query', 'ming', '--has-chatted', '--page-size', '30']])
+  await expect(search(async () => { throw Error('revoked') })).rejects.toThrow('revoked')
+  expect(invocations()).toHaveLength(1)
+  contacts([])
+  await expect(search()).resolves.toEqual({ conversations: [] })
+  for (const users of [[{ ...row, has_chatted: false }], [{ ...row, p2p_chat_id: 'ou_peer' }], Array(31).fill(row)]) {
+    contacts(users)
+    await expect(search()).rejects.toMatchObject({ code: 'CONTEXT_DISCOVERY_INVALID' })
+  }
+  expect(requests().every(c => c.args[2] === info)).toBe(true)
+})
+
 it('searches joined groups natively, preserving pinyin hits, same-name IDs, order and exact pagination', async () => {
   groupPage([{ chat_id: 'oc_b', name: '设计组', owner_id: 'private' }, { chat_id: 'oc_a', name: '设计组' }], 'g-next')
   const recheck = vi.fn(current)

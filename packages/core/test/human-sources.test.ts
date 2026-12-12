@@ -68,7 +68,9 @@ it('checks one exact source independently of pagination, including a missing sou
 
 it('discovers each local-only source method in the group, offline help and module guide', () => {
   const group = agentMuxCliGroupHelp('context'), guide = agentMuxModuleSkill('context')
-  expect(agentMuxCommandHelp('context.discover', 'full')).toContain('groupQuery?')
+  expect(agentMuxCommandHelp('context.discover', 'full')).toContain('groupQuery')
+  expect(agentMuxCommandHelp('context.discover', 'full')).toContain('directQuery')
+  expect(guide).toContain('search-direct')
   expect(guide).toContain('search joined groups')
   expect(guide).toContain('local-only query field is rejected')
   expect(agentMuxCommandHelp('context.source', 'full')).toContain('expectedPolicy')
@@ -181,6 +183,20 @@ it('rejects forged authority, platform cursors, conflicting windows and invalid 
   for (const extra of [{ limit: 0 }, { limit: 21 }, { after: -1 }, { after: 0.1 }])
     expect(() => params('context.history', { source, ...extra })).toThrow()
   expect(() => params('context.item', { source, sequence: 0 })).toThrow()
+})
+
+it('binds existing direct chat search to a single explicit keyword and minimised results', () => {
+  const account = { adapterId: source.adapterId, accountId: source.accountId }
+  const input = { ...account, directQuery: '名'.repeat(49) + '🙂' }
+  expect(params('context.discover', { ...input, directQuery: '  ' + input.directQuery })).toEqual(input)
+  for (const bad of [{ after: 'opaque' }, { groupQuery: 'team' }, { directQuery: ' ' }, { directQuery: 'x\n' }, { directQuery: 'x'.repeat(51) }])
+    expect(() => params('context.discover', { ...input, ...bad })).toThrow()
+  const page = { ...account, conversations: [{ channelId: 'oc_peer', name: 'Alex' }], next: null, refine: true }
+  expect(result('context.discover', page, input)).toEqual(page)
+  expect(() => result('context.discover', page, account)).toThrow()
+  for (const bad of [{ next: 'cursor' }, { refine: 'true' }, { conversations: [{ channelId: 'oc_p', email: 'private' }] },
+    { conversations: Array.from({ length: 31 }, (_, i) => ({ channelId: 'oc_' + i })) }])
+    expect(() => result('context.discover', { ...page, ...bad }, input)).toThrow()
 })
 
 it('matches conversation terms across names and IDs with one shared local rule', () => {
