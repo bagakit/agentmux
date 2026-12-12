@@ -1,18 +1,19 @@
+import { prepareInbox, type InboxUpgrade } from './inbox-storage.js'
+import type { TopicKnowledgeOwner } from './topic-knowledge.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { join, dirname } from 'node:path'
 
 import { mkdir, lstat } from 'node:fs/promises'
 import { AgentMuxError, durableWriteFile } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
-import { planProjectTopicOwnership, projectCatalog, projectDescription, projectSpace, registerProjectDescription, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
+import { INBOX_CATEGORY_ID, INBOX_TITLE, planProjectTopicOwnership, projectCatalog, projectDescription, projectSpace, registerProjectDescription, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
 import type { TopicCategory, TopicMigrationPreview, TopicMigrationReceipt, TopicUnavailable } from '@agentmux/core/control'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
 import { scratchTopicPhysicalPath, scratchTopicStorageRoots } from './mote-topic-model.js'
 import type { TopicDestination, TopicSpatialPort, TopicSpatialInspection, TopicSpatialIdentity } from './topic-knowledge.js'
 import { directoryIdentity } from './mote-model.js'
-import { isKnowledgeTopic, topicContentSpaceId, topicContentZoneId,
-  UNCLASSIFIED_TOPIC_CATEGORY_ID } from './topic-categories.js'
+import { isKnowledgeTopic, topicContentSpaceId, topicContentZoneId } from './topic-categories.js'
 
 const resource = (value: unknown): SpatialJson => JSON.parse(JSON.stringify(value)) as SpatialJson
 const emptyGraph = (): AgentMuxSpatialGraph => ({ spaces: [], zones: [], bindings: [], tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {} })
@@ -124,6 +125,7 @@ type Ports = {
   topics(): Promise<ScratchTopicSnapshot[]>
   categories(): Promise<TopicCategory[]>
   ensureDefaultCategory(): Promise<TopicCategory>
+  inbox?: TopicKnowledgeOwner
 }
 
 /** Request-local indexes let all entries share one authoritative graph observation. */
@@ -158,7 +160,7 @@ function implicitHomes(graph: AgentMuxSpatialGraph) {
   return { homes, projects }
 }
 
-type OwnerUpgrade = { upgraded: string[]; pending: string[]; issues: { topicId: string; message: string }[]; backupPath?: string }
+type OwnerUpgrade = { inbox?: InboxUpgrade; upgraded: string[]; pending: string[]; issues: { topicId: string; message: string }[]; backupPath?: string }
 
 function confirmImplicitOwners(workspace: WorkspaceRecord, { homes, projects }: ReturnType<typeof implicitHomes>,
   topics: ScratchTopicSnapshot[], categories: TopicCategory[], membership: ReturnType<typeof membershipReader>) {
@@ -339,8 +341,8 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     return { ...this.inspection(next, [topic], workspace)(topic), previousCategorySpaceIds }
   }
   private defaultDescriptor(): TopicCategory {
-    const workspace = this.ports.workspace(), directoryPath = join(scratchTopicStorageRoots(workspace.path).topics, 'category--' + UNCLASSIFIED_TOPIC_CATEGORY_ID)
-    return { categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID, title: '未分类', hostId: workspace.hostId,
+    const workspace = this.ports.workspace(), directoryPath = join(scratchTopicStorageRoots(workspace.path).topics, 'category--' + INBOX_CATEGORY_ID)
+    return { categoryId: INBOX_CATEGORY_ID, title: INBOX_TITLE, hostId: workspace.hostId,
       spaceId: directoryIdentity(workspace.hostId, directoryPath), directoryPath, revision: null }
   }
   private async backup(state: AgentMuxSpatialState) {
@@ -358,9 +360,19 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     const result: OwnerUpgrade = { upgraded: [], pending: [], issues: [] }
     if (!state) return result
     const implicit = implicitHomes(state.graph)
-    if (!implicit.homes.size) return result
+    const workspace = this.ports.workspace()
+    let inbox: Awaited<ReturnType<typeof prepareInbox>>
+    if (this.ports.inbox) {
+      const descriptor = this.defaultDescriptor()
+      try {
+        inbox = await prepareInbox(state.graph, workspace, descriptor, this.ports.inbox)
+      } catch (cause) {
+        result.issues.push({ topicId: descriptor.categoryId, message: cause instanceof Error ? cause.message : String(cause) })
+      }
+    }
+    if (!implicit.homes.size && !inbox) return result
     const inspect = async () => {
-      const workspace = this.ports.workspace()
+      if (!implicit.homes.size) return []
       const [topics, categories] = await Promise.all([this.ports.topics(), this.ports.categories()])
       const { confirmed, unavailable } = confirmImplicitOwners(workspace, implicit, topics, categories,
         membershipReader(state.graph, workspace, categories))
@@ -371,19 +383,24 @@ export class TopicSpatialOwner implements TopicSpatialPort {
       return confirmed
     }
     const planned = await inspect()
-    if (!execute || !planned.length) return { ...result, pending: planned.map(item => item.topicId) }
+    if (!execute || (!planned.length && !inbox)) return { ...result, pending: planned.map(item => item.topicId),
+      ...(inbox ? { inbox: inbox.receipt } : {}) }
     const backupPath = await this.backup(state)
     // A Topic can become a Mote on disk before its spatial registration changes.
     const confirmed = await inspect()
-    if (!confirmed.length) return result
-    const graph = structuredClone(state.graph)
+    if (!confirmed.length && !inbox) return result
+    const graph = inbox ? await inbox.apply(async () => {
+      if ((await this.ports.state.read())?.revision !== state.revision)
+        error('Spatial state changed. Review the original Inbox before retrying.', 'SPATIAL_STATE_CONFLICT')
+    }) : structuredClone(state.graph)
     for (const item of confirmed) retainOwner(graph, item)
     await this.ports.state.commit({ expectedRevision: state.revision, graph })
-    return { ...result, upgraded: confirmed.map(item => item.topicId), backupPath }
+    return { ...result, upgraded: confirmed.map(item => item.topicId), backupPath,
+      ...(inbox ? { inbox: { ...inbox.receipt, status: 'updated' } } : {}) }
   }
   async migratePreview(): Promise<TopicMigrationPreview> {
     const [state, topics, categories] = await Promise.all([this.ports.state.read(), this.ports.topics(), this.ports.categories()])
-    const category = categories.find(category => category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID) ?? this.defaultDescriptor()
+    const category = categories.find(category => category.categoryId === INBOX_CATEGORY_ID) ?? this.defaultDescriptor()
     const graph = state?.graph ?? emptyGraph(), workspace = this.ports.workspace()
     const membership = membershipReader(graph, workspace, categories)
     const standalone = new Set(graph.spaces.filter(space => space.kind === 'topic').map(space => space.spaceId))

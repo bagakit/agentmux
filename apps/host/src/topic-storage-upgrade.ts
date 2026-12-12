@@ -38,7 +38,7 @@ export async function upgradeTopicStorage({ state, workspace, execute, expectedR
     throw new Error('Choose the original local Topics workspace.')
   const scratch = new ScratchTopics({ files })
   const topics = new TopicKnowledgeOwner(scratch, files, () => workspace)
-  const spatial = new TopicSpatialOwner({ state, workspace: () => workspace,
+  const spatial = new TopicSpatialOwner({ state, workspace: () => workspace, inbox: topics,
     topics: () => topics.listTopicSnapshots(), categories: () => topics.listCategories(),
     ensureDefaultCategory: () => topics.ensureDefaultCategoryContent() })
   // A completed creation or move already wrote the owner. Refresh only affected projects.
@@ -55,7 +55,7 @@ export async function upgradeTopicStorage({ state, workspace, execute, expectedR
   const categories = new Map((await topics.listCategories()).map(c => [c.spaceId, c]))
   for (const project of catalog.projects) {
     if (!project.categoryId || project.hostId !== workspace.hostId || (affected && !affected.has(project.spaceId))) continue
-    if (catalog.topics.some(t => unresolved.has(t.topicId) && t.spaceIds.includes(project.spaceId))) continue
+    if (unresolved.has(project.categoryId) || catalog.topics.some(t => unresolved.has(t.topicId) && t.spaceIds.includes(project.spaceId))) continue
     const category = categories.get(project.spaceId)
     try {
       if (!category || category.readError) throw new Error('Restore the original Project description and retry.')
