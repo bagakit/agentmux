@@ -1,0 +1,14 @@
+{
+  "checks": {
+    "control-recovery": "packages/message-engine/test/control.test.mjs",
+    "isolated-consumer": "packages/message-engine/test/standalone.test.mjs",
+    "journal-consumer": "packages/core/test/session-input-recovery.test.ts"
+  },
+  "coverage": {
+    "performance": ["control-recovery"],
+    "fluency": { "notApplicable": "纯状态计算无视图和输入事件循环。" },
+    "disk": { "notApplicable": "引擎无文件访问，事务与恢复由 Core 验证。" },
+    "memory": ["control-recovery"]
+  },
+  "revision": ""
+}

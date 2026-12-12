@@ -1,4 +1,6 @@
 /// <reference lib="es2024.promise" />
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -1088,4 +1090,116 @@ it('returns the original wait to its owner when target rechecks make no progress
   await h.settled()
   expect(await h.read(id)).toMatchObject({ ref: saved.control.ref, status: 'terminal-confirmed' })
   expect(h.writes).toHaveBeenCalledTimes(2)
+})
+
+it('replaces a stale local observer after a peer stops and reopens the same input', async () => {
+  const h = await fixture(), id = 'peer-reopens-wait'
+  const { control: { ref } } = await h.save(id)
+  expect(h.client.isObservingAgentInput(ref)).toBe(true)
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    fileURLToPath(new URL('fixtures/message-wait-peer.mjs', import.meta.url)), h.queue.path, JSON.stringify(ref)])
+  const next = JSON.parse(stdout) as typeof ref
+  expect(next).toEqual({ key: ref.key, waitGeneration: 2 })
+  expect(await h.read(id)).toMatchObject({ ref: next, observation: 'rejoin-needed', continuation: 'rejoin-wait' })
+  await h.rpc.call('agent.input.rejoin', { ref: next, scope: 'wake-only' })
+  await h.settled()
+  expect(h.client.isObservingAgentInput(ref)).toBe(false)
+  expect(h.client.isObservingAgentInput(next)).toBe(true)
+  await h.rpc.call('agent.input.stop', { ref, cancelOperationId: 'late-stop' })
+  await h.wake('connection')
+  expect(await h.read(id)).toMatchObject({ ref: next, status: 'terminal-confirmed' })
+  expect(h.writes).toHaveBeenCalledTimes(2)
+})
+
+it('does not return a cached stop receipt to a colliding producer after reopen', async () => {
+  const h = await fixture(), id = 'producer-collision'
+  const { control: { ref } } = await h.save(id)
+  const stopped = await h.queue.stopInputWaiting(ref, 'cancel-same', false)
+  const peer = new DurableAgentMuxMessageQueue(h.queue.path)
+  const alias = { ...ref, key: { kind: 'message' as const, agentSessionId: ref.key.agentSessionId, expectedRun: ref.key.expectedRun, messageId: id } }
+  await expect(peer.stopInputWaiting(alias, 'cancel-same', false)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  expect(await peer.stopInputWaiting(ref, 'cancel-same', false)).toEqual(stopped)
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
+it('freezes SDK admission, mailbox, change and stop identities before asynchronous reads', async () => {
+  const h = await fixture(), id = 'freeze-reads'
+  const saved = await h.save(id)
+  const key = h.key(id), query = { agentSessionId: 'recipient' }
+  const read = vi.spyOn(h.store, 'readPromptAdmission')
+  const admission = h.client.inspectAgentPromptSubmission(key)
+  key.agentSessionId = 'sender'
+  key.submissionId = 'replacement'
+  expect(await admission).toBeNull()
+  expect(read).toHaveBeenCalledWith('recipient', h.original.run, id)
+  const mailbox = h.client.readAgentInputMailbox(query)
+  const changes = h.client.readAgentInputChanges(query)
+  query.agentSessionId = 'sender'
+  expect((await mailbox).agentSessionId).toBe('recipient')
+  expect((await changes).agentSessionId).toBe('recipient')
+  const request = { ref: saved.control.ref, cancelOperationId: 'original-stop' }
+  const stop = h.client.stopAgentInputWaiting(request)
+  request.cancelOperationId = 'replacement-stop'
+  expect((await stop).cancelOperationId).toBe('original-stop')
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
+it('does not downgrade a gate when an earlier confirmed wait arrives after an observed dispatch', async () => {
+  const h = await fixture(), id = 'late-wait'
+  const saved = await h.save(id)
+  const initial = await h.read(id)
+  await h.queue.authorizeInputDispatch(saved.control.ref)
+  const gate = parseAgentInputSubmissionReceipt({ ...await h.read(id), persistence: 'observed' })
+  expect(gate.control.state).toBe('dispatch-authorized')
+  expect(projectInputReceipt(gate, initial)).toEqual(gate)
+  expect(projectInputReceipt(gate, await h.read(id)).persistence).toBe('confirmed')
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
+it('keeps the newest observer when authority retention for an older generation finishes late', async () => {
+  const h = await fixture(), id = 'late-authority'
+  const { control: { ref } } = await h.save(id)
+  const peer = new DurableAgentMuxMessageQueue(h.queue.path)
+  await peer.stopInputWaiting(ref, 'stop-first', false)
+  const second = await peer.reenableInputWaiting(ref)
+  const started = Promise.withResolvers<void>(), unblock = Promise.withResolvers<void>()
+  const release = vi.fn(), staleCheck = vi.fn(async () => {})
+  const late = h.client.rejoinAgentInputWaiting({ ref: second, scope: 'wake-only' }, {
+    retainAcceptedInputAuthority: async () => {
+      started.resolve()
+      await unblock.promise
+      return { release, assertCurrent: staleCheck }
+    }
+  })
+  try {
+    await started.promise
+    await peer.stopInputWaiting(second, 'stop-second', false)
+    const latest = await peer.reenableInputWaiting(second)
+    await h.client.rejoinAgentInputWaiting({ ref: latest, scope: 'wake-only' })
+    await h.settled()
+    unblock.resolve()
+    await late
+    expect(h.client.isObservingAgentInput(latest)).toBe(true)
+    expect(release).toHaveBeenCalledOnce()
+    await h.wake('connection')
+    expect(await h.read(id)).toMatchObject({ ref: latest, status: 'terminal-confirmed' })
+    expect(h.writes).toHaveBeenCalledTimes(2)
+    expect(staleCheck).not.toHaveBeenCalled()
+  } finally { unblock.resolve() }
+})
+
+it('returns the control position over Unix and accepts legacy snapshots without trusting malformed positions', async () => {
+  const h = await fixture(), id = 'control-position'
+  const saved = await h.save(id)
+  const current = await h.read(id)
+  expect(current.controlPosition).toMatchObject({ queueId: h.queue.queueId, incarnation: expect.any(String) })
+  expect(current.controlPosition!.sequence).toBeGreaterThanOrEqual(saved.sequence)
+  const { controlPosition, ...legacy } = current
+  expect(parseAgentInputSubmissionReceipt(legacy)).toEqual(legacy)
+  for (const sequence of [0, -1, 1.1, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => parseAgentInputSubmissionReceipt({ ...current, controlPosition: { ...controlPosition, sequence } }))
+      .toThrowError(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  }
+  await h.rpc.call('agent.input.stop', { ref: current.ref, cancelOperationId: 'position-stop' })
+  expect((await h.read(id)).controlPosition!.sequence).toBeGreaterThan(controlPosition!.sequence)
 })

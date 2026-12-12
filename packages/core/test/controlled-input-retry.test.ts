@@ -1,3 +1,4 @@
+import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -483,7 +484,8 @@ it.each(['single', 'render'] as const)('public author rejoin creates one %s succ
   if (useCli) {
     const result = await h.cli(first.ref)
     expect(result.code, result.stderr).toBe(0)
-    expect(JSON.parse(result.stdout).result).toMatchObject({ key: h.key, ref: completed.ref, status: 'terminal-confirmed' })
+    expect(completed.controlPosition?.sequence).toBeGreaterThan(first.controlPosition!.sequence)
+    expect(JSON.parse(result.stdout).result).toMatchObject({ key: h.key, ref: completed.ref, status: 'terminal-confirmed', controlPosition: completed.controlPosition })
   }
 })
 
@@ -560,7 +562,7 @@ it('refuses a revoked original external author without changing the failed recei
   expect(h.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
-it('rechecks the original authority inside the predecessor CAS before creating a successor', async () => {
+it('rechecks the original authority before entering the predecessor CAS', async () => {
   const h = await fixture(), first = await h.submit(), before = h.writes.mock.calls.length
   h.expireAfterNextCheck(); h.setMode('accept')
   await expect(h.rejoin(first)).rejects.toMatchObject({ code: 'INGRESS_ACTOR_NOT_AUTHORIZED' })
@@ -650,4 +652,62 @@ it.each(['parked', 'stopped'] as const)('bounds native checks and lets a real ad
     expect(h.nativeWrites).toHaveBeenCalledTimes(mode === 'stopped' ? 1 : 2)
     expect(h.writes).not.toHaveBeenCalled()
   } finally { vi.useRealTimers() }
+})
+
+it.each(['automatic', 'explicit'] as const)('does not transfer a losing %s retry to a later author generation', async kind => {
+  const h = await fixture()
+  const failed = kind === 'explicit' ? await manualInput(h) : undefined
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const peer = new DurableAgentMuxMessageQueue(queue.path)
+  const retry = queue.retryInputWaiting.bind(queue)
+  let reopened: AgentInputSubmissionReceipt['ref'] | undefined
+  vi.spyOn(queue, 'retryInputWaiting').mockImplementationOnce(async (ref, check) => {
+    const successor = (await peer.retryInputWaiting(ref, check))!
+    await peer.stopInputWaiting(successor, 'peer-stopped', false)
+    reopened = await peer.reenableInputWaiting(successor)
+    h.setMode('accept')
+    return retry(ref, check)
+  })
+  if (failed) await h.client.rejoinAgentInputWaiting({ ref: failed.ref })
+  else await manualInput(h)
+  await h.settled()
+  expect(reopened).toBeDefined()
+  expect(h.writes).toHaveBeenCalledTimes(failed ? 2 : 1)
+  expect(await h.client.inspectAgentInput({ key: reopened!.key })).toMatchObject({
+    ref: reopened, observation: 'rejoin-needed', status: 'waiting', admission: null })
+  await h.client.rejoinAgentInputWaiting({ ref: reopened!, scope: 'wake-only' })
+  await h.settled()
+  expect(await h.client.inspectAgentInput({ key: reopened!.key })).toMatchObject({ ref: reopened, status: 'terminal-confirmed' })
+  expect(h.writes).toHaveBeenCalledTimes(failed ? 3 : 2)
+})
+
+it('keeps another Session writable while retry authority is pending and ignores a cancelled late answer', async () => {
+  const h = await fixture('single', 1), failed = await manualInput(h)
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const controller = new AbortController()
+  let enter!: () => void, finish!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  const retry = h.client.rejoinAgentInputWaiting({ ref: failed.ref }, {
+    requestSignal: controller.signal, assertCurrent: async () => { enter(); await pending }
+  }).then(() => 'advanced', error => error)
+  try {
+    await entered
+    const peer = new DurableAgentMuxMessageQueue(queue.path)
+    const other = (await h.store.readMetadata('other-0'))!
+    const key = { kind: 'prompt' as const, agentSessionId: 'other-0', expectedRun: other.run, submissionId: 'independent' }
+    const saved = await peer.savePromptInput({ key, admissionIntent: { kind: 'manual-actor', expectedRun: other.run },
+      execution: 'immediate', environment: { providerId: other.providerId, executorId: other.executorId },
+      source: { kind: 'prompt', prompt: 'Independent input', authorHuman: true } })
+    expect((await peer.stopInputWaiting(saved!.control.ref, 'independent-stop', false)).outcome).toBe('stopped-before-dispatch')
+    controller.abort(new Error('Reader cancelled before retry'))
+    expect(await retry).toBe(controller.signal.reason)
+  } finally { finish() }
+  await h.settled()
+  expect(await h.client.inspectAgentInput({ key: failed.key })).toEqual(failed)
+  expect(h.writes).toHaveBeenCalledTimes(2)
+  h.setMode('accept')
+  await h.client.rejoinAgentInputWaiting({ ref: failed.ref })
+  await h.settled()
+  expect(h.writes).toHaveBeenCalledTimes(3)
 })

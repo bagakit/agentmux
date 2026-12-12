@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { inputImageMembership, inputImagesMatchNative, type AgentInputResourceOwner } from '../src/agent-input-resource.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '../src/agent-session-recovery/continuity-contract.js'
-import { originalInputUnavailableImage } from '../src/input-receipt-projection.js'
+import { originalInputCanRejoin, originalInputUnavailableImage, projectInputReceipt } from '../src/input-receipt-projection.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
@@ -68,6 +68,20 @@ it('rejoins the saved image failure when the missing resume proof returns, inclu
   const waiting = await h.settled()
   expect(waiting).toMatchObject({ status: 'waiting', persistence: 'confirmed', admission: null, observation: 'rejoin-needed' })
   expect(originalInputUnavailableImage(waiting)).toBe(1)
+  // An initial snapshot can arrive after the event, even in the same clock tick.
+  const initial = structuredClone(waiting)
+  delete initial.control.waiting
+  delete initial.continuation
+  initial.observation = 'owned'
+  for (const persistence of ['confirmed', 'observed'] as const) {
+    const late = { ...initial, persistence }
+    const gap = { ...late, status: 'unknown' as const, admissionFailure: { name: 'Error', message: 'Claim unreadable' } }
+    for (const snapshot of [late, gap]) {
+      const visible = projectInputReceipt(waiting, snapshot)
+      expect(originalInputUnavailableImage(visible)).toBe(1)
+      expect(originalInputCanRejoin(visible)).toBe(true)
+    }
+  }
   expect(await h.resource()).toMatchObject({ status: 'unavailable' })
   expect(h.inspect).not.toHaveBeenCalled()
   expect(h.read).not.toHaveBeenCalled()
@@ -171,4 +185,47 @@ it('limits old uploads to strict predecessors of the input across multiple resum
   expect(inputImageMembership(key, { ...later, continuityOperations: { ...later.continuityOperations, [other.operationId]: other } })(image, prompt)).toBe(false)
   expect(inputImagesMatchNative([image], [image.upload], key, 'local', prompt)).toBe(true)
   expect(inputImagesMatchNative([image], [image.upload], key, 'foreign', prompt)).toBe(false)
+})
+
+it('freezes the upload and Run before the first SDK await and keeps both across a full disk retry', async () => {
+  const h = await fixture(), input = structuredClone(h.input)
+  const queue = Reflect.get(h.client, 'messageQueue') as import('../src/agent-global-message-queue.js').DurableAgentMuxMessageQueue
+  const first = vi.spyOn(queue, 'savePromptInput').mockImplementationOnce(async () => {
+    input.inputImages[0]!.upload.operationId = 'changed-during-retry'
+    throw Object.assign(new Error('First append had no space'), { code: 'ENOSPC' })
+  })
+  const submission = h.client.submitAgentPrompt(input)
+  input.inputImages[0]!.upload.expectedRun.runId = 'changed-after-call'
+  await submission
+  expect((await h.settled()).status).toBe('terminal-confirmed')
+  expect(first).toHaveBeenCalledTimes(2)
+  expect(first.mock.calls.map(([intent]) => intent.source.kind === 'prompt' && intent.source.inputImages?.[0]?.upload)).toEqual([h.image.upload, h.image.upload])
+  expect(h.inspect).toHaveBeenCalledWith(h.image.upload)
+  expect(h.writes).toHaveBeenCalledOnce()
+  const read = { key: structuredClone(h.key), index: 0, revision: h.image.upload.revision, maxBytes: bytes.length }
+  const resource = h.client.readAgentInputResource(read)
+  read.key.submissionId = 'different-message'
+  expect((await resource).status).toBe('available')
+})
+
+it('orders two different recorded waits by their original journal position even if the clock reverses', async () => {
+  const h = await fixture()
+  const unconfirmed = { ...h.current }
+  delete unconfirmed.continuity; delete unconfirmed.continuityOperations
+  await h.install(unconfirmed)
+  h.inner.connected = false
+  await h.client.submitAgentPrompt(h.input)
+  const offline = await h.settled()
+  expect(offline.control.waiting?.phase).toBe('runtime')
+  h.inner.connected = true
+  await h.rpc.call('agent.input.rejoin', { ref: offline.ref, scope: 'wake-only' }, principal)
+  const missing = await h.settled()
+  expect(missing.ref).toEqual(offline.ref)
+  expect(missing.controlPosition!.sequence).toBeGreaterThan(offline.controlPosition!.sequence)
+  expect(originalInputUnavailableImage(missing)).toBe(1)
+  const late = structuredClone(offline)
+  late.control.at = missing.control.at + 1
+  expect(projectInputReceipt(missing, late)).toEqual(missing)
+  expect(projectInputReceipt(late, missing)).toEqual(missing)
+  expect(h.writes).not.toHaveBeenCalled()
 })

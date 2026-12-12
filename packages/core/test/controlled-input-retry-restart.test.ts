@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -7,11 +8,11 @@ import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 const close: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of close.splice(0).reverse()) await cleanup(); vi.unstubAllEnvs() })
 
-it('retains the original Session and rejected successor across an owner process restart and delivers once to the original real PTY', async () => {
+async function originalTerminal() {
   vi.stubEnv('AGENTMUX_TEST_HEADLESS_SOURCE', '1')
   vi.stubEnv('AGENTMUX_TEST_OWNER_ENTRY', resolve(import.meta.dirname, 'fixtures/controlled-input-retry-worker.mjs'))
   const h = await headlessFixture(); close.push(h.cleanup)
-  let client = await h.client()
+  const client = await h.client()
   const output = join(h.root, 'input.jsonl'), text = 'Original logical input survives owner restart 原输入'
   const session = await client.createAgent({ agentSessionId: 'original-retry-session', createOperationId: 'original-retry-create',
     providerId: 'pi', executorId: 'pi', workspacePath: h.root, injectAgentMuxGuide: false,
@@ -22,9 +23,15 @@ it('retains the original Session and rejected successor across an owner process 
       return status.run.pid === ready.pid ? status : null } catch { return null }
   }, Boolean, 'original real PTY ready')
   const key = { kind: 'prompt' as const, agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: 'original-logical-input' }
-  const read = () => client.inspectAgentInput({ key })
   const terminalInputs = async () => (await readFile(output, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error }))
     .trim().split('\n').filter(Boolean).map(line => JSON.parse(line).text as string)
+  return { h, client, output, text, session, before, key, terminalInputs }
+}
+
+it('retains the original Session and rejected successor across an owner process restart and delivers once to the original real PTY', async () => {
+  const { h, client: firstClient, text, session, before, key, terminalInputs } = await originalTerminal()
+  let client = firstClient
+  const read = () => client.inspectAgentInput({ key })
   await h.failInput({ disposition: 'not_applied', confirmedInputBytes: 0 })
   await client.submitAgentPrompt({ agentSessionId: session.agentSessionId, expectedRun: session.run, operationId: key.submissionId,
     prompt: text, execution: 'immediate', admissionIntent: { kind: 'manual-actor' }, authorHuman: true })
@@ -52,6 +59,7 @@ it('retains the original Session and rejected successor across an owner process 
   expect(h.owner.ownerInstanceId).not.toBe(owner.ownerInstanceId)
   expect((await client.statusAgent(session.agentSessionId)).run).toMatchObject({ runId: before!.run.runId, pid: before!.run.pid, state: 'running' })
   expect(await read()).toEqual(second)
+  expect(second!.controlPosition!.sequence).toBeGreaterThan(first!.controlPosition!.sequence)
   expect(await client.inspectAgentPromptSubmission(automaticKey)).toEqual(automaticClaim)
   expect(await terminalInputs()).toEqual([])
   expect(await client.inspectAgentPromptSubmission(key)).toEqual(originalClaim)
@@ -73,4 +81,35 @@ it('retains the original Session and rejected successor across an owner process 
       sessionBefore: before, sessionAfter: await client.statusAgent(session.agentSessionId), originalKey: key,
       originalClaim, secondClaim, receipt: complete, terminalInputs: await terminalInputs() }, null, 2))
   await client.stopAgent(session.agentSessionId, session.run)
+}, 60_000)
+
+it('never replays a real PTY effect after the owner dies before recording its ACK', async () => {
+  const { h, client, text, session, before, key, terminalInputs } = await originalTerminal()
+  const barrier = join(h.env.AGENTMUX_STATE_DIRECTORY!, 'hold-input-ack')
+  await writeFile(barrier, 'hold')
+  await client.submitAgentPrompt({ agentSessionId: session.agentSessionId, expectedRun: session.run,
+    operationId: key.submissionId, prompt: text, execution: 'immediate', admissionIntent: { kind: 'manual-actor' }, authorHuman: true })
+  const witness = await until(terminalInputs, values => values.length === 1, 'PTY applied input before lost ACK')
+  const original = (await client.inspectAgentInput({ key }))!
+  expect(original.status).toBe('unknown')
+  expect(original.admission?.admission?.acknowledged).toBe(false)
+  expect(witness).toEqual([renderHumanMessage(original.admission!.admission!.intent!.messageId!, text)])
+  const exited = once(h.ownerProcess, 'exit')
+  expect(h.ownerProcess.kill('SIGKILL')).toBe(true)
+  expect((await exited)[1]).toBe('SIGKILL')
+  await rm(barrier)
+  await h.restart()
+  const recovered = await h.client()
+  const status = await recovered.statusAgent(session.agentSessionId)
+  expect(status.run).toMatchObject({ runId: before!.run.runId, pid: before!.run.pid, state: 'running' })
+  const after = (await recovered.inspectAgentInput({ key }))!
+  expect(after).toMatchObject({ ref: original.ref, controlPosition: original.controlPosition,
+    control: { state: 'dispatch-authorized', gateId: original.control.gateId }, status: 'unknown' })
+  expect(after.continuation).toBeUndefined()
+  await Promise.all([recovered.rejoinAgentInputWaiting({ ref: after.ref }),
+    recovered.rejoinAgentInputWaiting({ ref: after.ref, scope: 'wake-only' })])
+  expect(await recovered.inspectAgentInput({ key })).toEqual(after)
+  expect((await recovered.statusAgent(session.agentSessionId)).run.acceptedInputBytes).toEqual(status.run.acceptedInputBytes)
+  expect(await terminalInputs()).toEqual(witness)
+  await recovered.stopAgent(session.agentSessionId, session.run)
 }, 60_000)
