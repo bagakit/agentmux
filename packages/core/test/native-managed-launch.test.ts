@@ -59,7 +59,7 @@ it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqu
   for (const args of [['--add-dir', _historyFixturePath("original/workspace")], ['agents'], ['exec', 'original prompt'], ['--unknown-flag']]) {
     const unsupported = { ...plan, args }; expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
   }
-  for (const version of ['0.162.0', '0.172.1', '0.177.2']) {
+  for (const version of ['0.162.0', '0.179.0', '0.999.0']) {
     const executable = await command('codex-cli ' + version), unsupported = { ...plan, command: executable.path }
     expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({
       plan: unsupported, managedLaunchRelease: { state: 'unsupported', release: version }
@@ -67,15 +67,12 @@ it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqu
   }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.171.0', '0.172.0', '0.174.0', '0.177.1', '0.177.4', '0.179.0'])('qualifies Codex %s prompted creation without stranding empty terminal launches', async version => {
-  const f = await command('codex-cli ' + version)
-  const plan = { command: f.path, args: ['--sandbox', 'read-only'], env: {} }
-  expect(await prepareFixtureLaunch(plan, 'empty', { kind: 'create' })).toEqual({ plan, managedLaunchRelease: { state: 'supported', release: version } })
-  const prompt = 'Original prompt'
-  const prompted = { ...plan, args: [...plan.args, '--', prompt] }
-  const prepared = await prepareFixtureLaunch(prompted, 'prompted', { kind: 'create', prompt })
-  expect(prepared).toMatchObject({ nativeActor: { lifecycleOperationId: 'prompted', initializationControl: true }, promptDelivery: 'post-launch' })
-  expect(JSON.parse(prepared.plan.args[1]!)).toEqual({ command: f.path, serverConfig: [], frontendArgs: [], create: { sandbox: 'read-only' }, historyMode: 'legacy' })
+it.runIf(process.platform === 'darwin')('keeps resume available on the earlier resume-only contract', async () => {
+  const f = await command('codex-cli 0.165.0')
+  const start = { command: f.path, args: ['--', 'prompt'], env: {} }
+  expect((await prepareFixtureLaunch(start, 'start', { kind: 'create', prompt: 'prompt' })).nativeActor).toBeUndefined()
+  const resume = { ...start, args: ['resume', '00000000-0000-4000-8000-000000000001'] }
+  expect((await prepareFixtureLaunch(resume, 'resume', { kind: 'resume' })).nativeActor).toBeDefined()
 })
 
 it.runIf(process.platform === 'darwin').each([false, true])('prepares normal Core permission selections before TUI resume, with prompt=%s and the exact original native actor invocation', async withPrompt => {

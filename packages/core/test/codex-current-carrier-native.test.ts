@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { crc32 } from 'node:zlib'
 import { build } from 'esbuild'
+import WebSocket from 'ws'
 import { activateRuntime } from '../node_modules/@ctxmux/sdk/dist/index.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -27,6 +28,7 @@ import { parseAgentMuxMessagePrefix, renderAgentMuxMessageEnvelope } from '../sr
 import { quotedEnvelope } from './helpers/channel-quote-fixture.js'
 import { offlineEndpoint } from './helpers/codex-offline-endpoint.js'
 import { privateCodexConfigArgs } from './helpers/private-codex-config.js'
+import { prepareCodexManagedLaunch } from '../src/providers/codex-native-input.js'
 import * as runner from '../src/process-runner.js'
 
 // Source tests launch the actual endpoint worker, not a compiled stale copy.
@@ -78,7 +80,9 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
   const entry = join(root, 'managed-entry.mjs')
   const nativeCommand = process.env[`AGENTMUX_TEST_CODEX_BINARY_${release.replaceAll('.', '_')}`] ?? process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
   if (native) {
-    expect((await runner.runProcess(nativeCommand, ['--version'], { timeoutMs: 5000 })).stdout.trim()).toBe('codex-cli ' + release)
+    const observed = (await runner.runProcess(nativeCommand, ['--version'], { timeoutMs: 5000 })).stdout.trim()
+    if (release === 'installed') fact('installed', observed)
+    else expect(observed).toBe('codex-cli ' + release)
     const helper = join(root, 'native-process-proof')
     expect(await runner.runProcess('cc', ['-Wall', '-Wextra', '-Werror', fileURLToPath(new URL('../native/native-socket-peer.c', import.meta.url)), '-lproc', '-o', helper], { timeoutMs: 10_000 }))
       .toMatchObject({ exitCode: 0, stderr: '' })
@@ -307,7 +311,76 @@ it.runIf(process.platform === 'darwin')('Codex 0.174 coalesces each real submiss
   } finally { await h.close() }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.171.0', '0.177.1', '0.177.4', '0.179.0'])('Codex %s adopts the original startup prompt once and joins the same live thread', async version => {
+it.runIf(process.platform === 'darwin')('decides each launch from the installed protocol even for an unseen release', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-protocol-test-')))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  const binary = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
+  const generated = await runner.runProcess(binary, ['app-server', 'generate-json-schema', '--experimental', '--out', root], { timeoutMs: 10000 })
+  expect(generated.exitCode).toBe(0)
+  const filename = 'codex_app_server_protocol.v2.schemas.json'
+  const schema = JSON.parse(await readFile(join(root, filename), 'utf8'))
+  const command = join(root, 'codex-fixture')
+  const probes = join(root, 'probes')
+  const install = async (variant: string, label = 'codex-cli 0.999.0') => {
+    await writeFile(join(root, filename), JSON.stringify(schema))
+    await writeFile(command, `#!/bin/sh
+# ${variant}
+case "$1" in
+  --version) echo probe >> versions; echo '${label}' ;;
+  --remote) exit 0 ;;
+  app-server)
+    for out in "$@"; do :; done
+    echo "$out" >> probes
+    cp "${filename}" "$out"
+    ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o700 })
+  }
+  const prepare = (kind: 'create' | 'resume', prompt?: string) => {
+    const args = kind === 'resume' ? ['resume', '00000000-0000-4000-8000-000000000001'] : ['--sandbox', 'read-only']
+    if (prompt) args.push('--', prompt)
+    return prepareCodexManagedLaunch({ command, args, env: {} }, 'original', {
+      kind, workspacePath: root, invocationArgs: args, ...(prompt ? { prompt } : {})
+    })
+  }
+  await install('compatible')
+  const concurrent = await Promise.all(Array.from({ length: 6 }, () => prepare('create', 'Original prompt')))
+  expect(await readFile(join(root, 'versions'), 'utf8')).toBe('probe\n')
+  for (const prepared of concurrent) {
+    expect(prepared).toMatchObject({ nativeActor: { lifecycleOperationId: 'original', initializationControl: true }, promptDelivery: 'post-launch' })
+    expect(JSON.parse(prepared.plan.args[1]!)).toEqual({ command, serverConfig: [], frontendArgs: [], create: { sandbox: 'read-only' }, historyMode: 'legacy' })
+  }
+  expect((await prepare('create')).nativeActor).toBeUndefined()
+  expect((await prepare('resume')).nativeActor).toBeDefined()
+  const [directory, ...extra] = (await readFile(probes, 'utf8')).trim().split('\n')
+  expect(extra).toEqual([])
+  await expect(stat(directory!)).rejects.toMatchObject({ code: 'ENOENT' })
+
+  await install('alternate label', 'codex development build')
+  await rm(join(root, filename))
+  expect((await prepare('resume')).nativeActor).toBeUndefined()
+  await writeFile(join(root, filename), JSON.stringify(schema))
+  expect(await prepare('resume')).toMatchObject({
+    managedLaunchRelease: { state: 'unconfirmed', reason: 'unrecognized-output' },
+    nativeActor: { lifecycleOperationId: 'original' }
+  })
+
+  schema.definitions.ThreadResumeParams.required.push('futureMandatoryField')
+  await install('create only')
+  expect((await prepare('create', 'Original prompt')).nativeActor).toBeDefined()
+  expect((await prepare('resume')).nativeActor).toBeUndefined()
+  schema.definitions.ThreadResumeParams.required.pop()
+  delete schema.definitions.ThreadStartParams.properties.historyMode
+  await install('resume only without history selection')
+  expect((await prepare('create', 'Original prompt')).nativeActor).toBeUndefined()
+  expect((await prepare('resume')).nativeActor).toBeDefined()
+  delete schema.definitions.TurnStartParams.properties.clientUserMessageId
+  await install('missing correlation')
+  expect((await prepare('resume')).nativeActor).toBeUndefined()
+})
+
+it.runIf(process.platform === 'darwin').each(['0.171.0', '0.177.1', '0.177.4', '0.179.0', 'installed'])('Codex %s adopts the original startup prompt once and joins the same live thread', async version => {
   const h = await fixture('managed-create', version)
   try {
     await h.reopen()
@@ -324,7 +397,7 @@ const selectedImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4n
 
 it.runIf(process.platform === 'darwin').each([
   ['0.172.0', 'native'], ['0.174.0', 'native'], ['0.174.0', 'file-references'],
-  ['0.177.1', 'native'], ['0.177.4', 'native'], ['0.179.0', 'native']
+  ['0.177.1', 'native'], ['0.177.4', 'native'], ['0.179.0', 'native'], ['installed', 'native']
 ] as const)('Codex %s sends selected image input via %s and observes the original message', async (version, delivery) => {
   const h = await fixture('managed-create', version, undefined, true)
   try {
@@ -462,7 +535,7 @@ it.runIf(process.platform === 'darwin')('steers and queues image bytes on the ex
   } finally { release(); await h.close() }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0', '0.177.1', '0.177.4', '0.179.0'])('Codex %s rejoins the original managed native thread after resume', async version => {
+it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0', '0.177.1', '0.177.4', '0.179.0', 'installed'])('Codex %s rejoins the original managed native thread after resume', async version => {
   const h = await fixture('managed-create', version)
   try {
     const resumed = await h.resumeOriginal()
@@ -470,6 +543,38 @@ it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0', '0.177.1', '
     expect(resumed.session.nativeHandle?.sessionId).toBe(h.initial.session.nativeHandle?.sessionId)
     expect(h.inputs.filter(text => text.includes('PRIVATE_QUEUE_INITIAL_ORIGINAL'))).toHaveLength(1)
     expect(h.inputs.filter(text => text.includes('PRIVATE_QUEUE_RESUMED_ORIGINAL'))).toHaveLength(1)
+  } finally { await h.close() }
+})
+
+it.runIf(process.platform === 'darwin')('Codex installed recovers one original human submission after losing the preflight connection', async () => {
+  const h = await fixture('managed-create', 'installed')
+  try {
+    const input = publicInput(h, 'recover-original', 'PRIVATE_QUEUE_RECOVER_ORIGINAL')
+    const key = h.key(input.operationId)
+    const send = WebSocket.prototype.send
+    let dropped = false
+    const readers = new WeakSet<WebSocket>()
+    vi.spyOn(WebSocket.prototype, 'send').mockImplementation(function (this: WebSocket, ...args: Parameters<typeof send>) {
+      if (typeof args[0] === 'string') {
+        const frame = JSON.parse(args[0])
+        if (frame.method === 'initialize' && frame.params.clientInfo.name === 'agentmux_native_input') readers.add(this)
+        if (!dropped && readers.has(this) && frame.method === 'thread/read') {
+          dropped = true
+          Reflect.apply(send, this, args)
+          this.terminate()
+          return
+        }
+      }
+      return Reflect.apply(send, this, args)
+    })
+    await h.rpc.call('agent.input.submit', input)
+    await vi.waitFor(() => expect(dropped).toBe(true), { timeout: 5000 })
+    const receipt = await h.receipt(input.operationId, 'admitted')
+    expect(receipt.key).toEqual(key)
+    expect(receipt.admission?.admission).toMatchObject({ transport: 'native', native: { outcome: 'admitted' } })
+    await h.rpc.call('agent.input.submit', input)
+    await vi.waitFor(() => expect(h.inputs.filter(value => value.includes(input.prompt))).toHaveLength(1))
+    expect((await h.client.statusAgent('original')).run.acceptedInputBytes).toBe(h.initial.run.acceptedInputBytes)
   } finally { await h.close() }
 })
 

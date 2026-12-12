@@ -5,11 +5,12 @@ import { defineConfig } from 'vitest/config'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_CURRENT_CODEX_MUTATION
-if (mutation && !['restore-old-version', 'corrupt-raw-busy-draft', 'abort-original-instead-of-queue'].includes(mutation)) {
+if (mutation && !['trust-release', 'park-preflight', 'restore-old-version', 'corrupt-raw-busy-draft', 'abort-original-instead-of-queue'].includes(mutation)) {
   throw new Error('Unknown prompt carrier mutation')
 }
 export default defineConfig({ root,
   resolve: { alias: {
+    '@agentmux/providers/codex/input-protocol': resolve(root, 'packages/providers/src/codex/input-protocol.ts'),
     '@agentmux/providers/codex/native-queue': resolve(root, 'packages/providers/src/codex/native-queue.ts'),
     '@agentmux/conversation/semantics': resolve(root, 'packages/conversation/src/conversation-stream.ts'),
   } },
@@ -18,6 +19,16 @@ export default defineConfig({ root,
     const path = relative(root, id.split('?')[0]!)
     if ((!path.startsWith('packages/core/src/') && !path.startsWith('packages/providers/src/')) || !path.endsWith('.ts')) return
     const original = code
+    if (mutation === 'trust-release' && path === 'packages/core/src/providers/codex-managed-capabilities.ts') {
+      const anchor = 'await inspectProtocol(executable.path, env, cwd)'
+      if (code.split(anchor).length !== 2) throw new Error('Expected one installed protocol observation')
+      code = code.replace(anchor, "(" + anchor + ", { create: 'materialized-history', resume: true })")
+    }
+    if (mutation === 'park-preflight' && path === 'packages/core/src/providers/codex-native-input.ts') {
+      const anchor = 'if (disconnected) throw listenerUnavailable()'
+      if (code.split(anchor).length !== 2) throw new Error('Expected one preflight disconnect handler')
+      code = code.replace(anchor, 'if (disconnected) throw unavailable()')
+    }
     if (mutation === 'restore-old-version' && path === 'packages/providers/src/codex/native-queue.ts') {
       const anchor = "    await assertFile(executable)\n"
       if (code.split(anchor).length !== 2) throw new Error('Version qualification mutation needs one actual owner anchor')
