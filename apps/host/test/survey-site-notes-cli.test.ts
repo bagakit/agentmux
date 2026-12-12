@@ -2,6 +2,8 @@ import { mkdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxSpatialStateStore, connectAgentMuxRpc } from '@agentmux/core'
+import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
+import { mintObjectId } from '@agentmux/core/object-id'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { ScratchTopics } from '../src/mote-resources.js'
@@ -59,6 +61,7 @@ it('keeps managed site notes on the chosen ordinary Topic, exact hostname and ob
       const saved = await user!.call('settings.set', { key, value })
       expect(saved.entry.value).toBe(value)
     }
+    const original = await state.read()
     await success(read(), 'disabled')
     expect(calls).not.toHaveBeenCalled()
     await fails(runCompiledObjectCli(['settings', 'set', key, 'personal'], env), 'CONTROL_PERMISSION_DENIED')
@@ -71,11 +74,15 @@ it('keeps managed site notes on the chosen ordinary Topic, exact hostname and ob
     const empty = await success(read(), 'missing')
     expect(empty).toMatchObject({ entry: null, target: { hostname, expectedResource: null, expectedRevision: null } })
     expect(calls.mock.calls.some(([method]) => method === 'topic.create')).toBe(false)
+    expect(await state.read()).toEqual(original)
+    expect((await user.call('topic.category.ls', {})).categories).toEqual([])
     const first = await success(write(empty.target, 'Select the guide first.'), 'saved')
     const { topicId, entryId } = first.entry
     expect(first.entry).toMatchObject({ content: 'Select the guide first.', scope: hostname, topicId: empty.target.topicId })
     const created = (await user.call('topic.inspect', { topicId })).topic!
-    expect(created.contentKind).toBe('topic')
+    const { projects } = await user.call('project.ls', {})
+    expect(projects).toMatchObject([{ name: 'Inbox', categoryId: INBOX_CATEGORY_ID, ownedTopicZoneIds: [created.zoneId] }])
+    expect(created).toMatchObject({ contentKind: 'topic', title: 'Survey', ownerSpaceId: projects[0]!.spaceId })
     expect(first.target).toEqual({ hostname, topicId, expectedRevision: first.entry.revision,
       expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path,
         zoneId: created.zoneId, zonePath: created.directoryPath } })
@@ -98,7 +105,9 @@ it('keeps managed site notes on the chosen ordinary Topic, exact hostname and ob
 
     await choose('off')
     await fails(write(revised.target, 'Disabled draft'), 'TOPIC_SCOPE_UNCONFIRMED')
-    await user.call('topic.create', { topicId: custom, title: created.title })
+    expect((await user.call('project.ls', {})).projects).toEqual(projects)
+    const { category } = await user.call('topic.category.create', { categoryId: mintObjectId(), title: 'Inbox' })
+    const otherTopic = await user.call('topic.create', { topicId: custom, title: created.title, categoryId: category.categoryId })
     await choose(custom)
     await fails(write(revised.target, 'Wrong Topic'), 'TOPIC_SCOPE_UNCONFIRMED')
     expect((await user.call('topic.knowledge.read', { topicId, entryId })).entry).toEqual(revised.entry)
@@ -106,6 +115,9 @@ it('keeps managed site notes on the chosen ordinary Topic, exact hostname and ob
     expect(blank.target.topicId).toBe(custom)
     const selected = await success(write(blank.target, 'Check the version shown in the guide.'), 'saved')
     expect(selected.entry.topicId).toBe(custom)
+    expect((await user.call('project.ls', {})).projects).toEqual(expect.arrayContaining([
+      projects[0], expect.objectContaining({ spaceId: category.spaceId, name: 'Inbox', ownedTopicZoneIds: [otherTopic.topic.zoneId] })
+    ]))
     await fails(runCompiledObjectCli(['settings', 'set', key, 'personal'], env), 'CONTROL_PERMISSION_DENIED')
     expect(preference).toBe(custom)
     const { promotion } = await user.call('topic.promote.apply', { topicId: custom, operationId: 'AbCdEfGh1234' })
