@@ -91,9 +91,10 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   expect(await cli('source',{ source, enabled:true,retention:'full' })).toMatchObject({ source,enabled:true })
   const range = { from:historySecond * 1000,to:historySecond * 1000 + 1_000 }
   const pending = await cli('collect',{source,range})
-  expect(pending).toMatchObject({range,more:true,issue:null,coverage:'partial'})
+  expect(pending).toMatchObject({range,more:true,issue:null,coverage:'partial',page:{received:1,written:1}})
   expect(typeof pending.revision).toBe('string')
-  expect(await cli('collect',{source,expectedRevision:pending.revision})).toMatchObject({range,more:false,issue:null,coverage:'unknown'})
+  expect(await cli('collect',{source,expectedRevision:pending.revision}))
+    .toMatchObject({range,more:false,issue:null,coverage:'unknown',page:{received:1,written:1}})
   const history = await cli('history',{source,range,limit:1})
   expect(history.events[0]).toMatchObject({ text:content.slice(0,240),truncated:true })
   const sequence = history.next
@@ -179,7 +180,8 @@ it('never substitutes a replay for a live page or cancels a replacement replay w
   const cancel = { ...settings, cancelRange: range, expectedRevision: first.revision }
   await expect(collect(live.revision)).rejects.toThrow('Refresh personal sources')
   await owner.call('context.source', cancel, person)
-  const second = await owner.call('context.collect', { source, range }, person)
+  const { page: empty, ...second } = await owner.call('context.collect', { source, range }, person)
+  expect(empty).toEqual({received:0,written:0})
   await expect(owner.call('context.source', cancel, person)).rejects.toThrow('Refresh personal sources')
   expect((await owner.call('context.sources', {}, person)).sources).toEqual([second])
   expect(await collect(second.revision)).toMatchObject({ range, coverage: 'unknown' })
@@ -208,8 +210,65 @@ it('checks the observed page before sharing a read and again before starting a q
     .rejects.toThrow('Refresh personal sources')
   finish.resolve()
   await Promise.all([stale, queued])
-  expect(await joined).toEqual(await active)
+  const {page: counts, ...status} = await active
+  expect(counts).toEqual({received:1,written:1})
+  expect(await joined).toEqual(status)
   expect(f.collect).toHaveBeenCalledOnce()
+})
+
+it.each(['metadata', 'full'] as const)('reports committed %s versions, old pages and empty checks without counting history', async retention => {
+  const f = fixture(), owner = f.open()
+  await owner.call('context.source', { ...settings, retention }, person)
+  const original = event('message')
+  const edit = { ...original, updatedAt: 2700, edited:true as const, text:'Edited' }
+  const removed = { ...original, deleted:true as const, text:'' }
+  const collect = () => owner.call('context.collect', { source }, person)
+  f.collect.mockResolvedValueOnce(page('empty', [], true))
+    .mockResolvedValueOnce(page('first', [original,original]))
+    .mockResolvedValueOnce(page('second', [edit,original,edit]))
+    .mockResolvedValueOnce(page('third', [original,edit]))
+    .mockResolvedValueOnce(page('fourth', [removed,original,removed]))
+    .mockRejectedValueOnce(new Error('temporary'))
+  const all = vi.spyOn(StatementSync.prototype,'all')
+  const prepare = vi.spyOn(DatabaseSync.prototype,'prepare')
+  try {
+    expect(await collect()).toMatchObject({ more:true, page:{ received:0, written:0 } })
+    expect((await collect()).page).toEqual({received:2,written:1})
+    expect((await collect()).page).toEqual({received:3,written:1})
+    expect((await collect()).page).toEqual({received:2,written:0})
+    const last = await collect()
+    expect(last.page).toEqual({received:3,written:1})
+    expect(last.collectedAt).toEqual(expect.any(Number))
+    const failed = await collect()
+    expect(failed).toMatchObject({collectedAt:last.collectedAt,issue:expect.any(String)})
+    expect(failed).not.toHaveProperty('page')
+    expect(all).not.toHaveBeenCalled()
+    expect(prepare.mock.calls.map(([sql])=>sql).join(' ')).not.toMatch(/count\s*\(/i)
+  } finally { all.mockRestore(); prepare.mockRestore() }
+  const history = await owner.call('context.history', { source }, person)
+  expect(history.events).toMatchObject([{id:'message',deleted:true,text:''}])
+})
+
+it('returns the source snapshot that committed the counts even when a second page commits during confirmation', async () => {
+  const f = fixture(), owner = f.open()
+  await owner.call('context.source', settings, person)
+  f.collect.mockResolvedValueOnce(page('one', [event('saved')], true)).mockResolvedValueOnce(page('two', []))
+  const finalCheck = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const first = owner.call('context.collect', { source }, { assertCurrent: async () => {
+    const { sources } = await owner.call('context.sources', { source }, person)
+    if (sources[0]?.more) {
+      finalCheck.resolve()
+      await resume.promise
+    }
+  } })
+  await finalCheck.promise
+  const second = await owner.call('context.collect', {source}, person)
+  resume.resolve()
+  const prior = await first
+  expect(prior).toMatchObject({more:true,page:{received:1,written:1}})
+  expect(second).toMatchObject({more:false,page:{received:0,written:0}})
+  expect(prior.revision).not.toBe(second.revision)
 })
 
 it('retains a frozen first page when interrupted before channel I/O, including across reopen', async () => {
@@ -430,11 +489,11 @@ else if (command==='im' && method==='+chat-search') {
   expect(originalPolicy.backgroundSource).toEqual(direct)
   expect(await cli('source',{...policy,createOnly:true,continuous:true})).toEqual({ ...originalPolicy, existing:true })
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
-  expect(await cli('collect',{source,range})).toMatchObject({source,issue:null,more:false})
+  expect(await cli('collect',{source,range})).toMatchObject({source,issue:null,more:false,page:{received:1,written:1}})
   expect(fetch).not.toHaveBeenCalled()
   expect(f.authorize).not.toHaveBeenCalled()
   await owner.call('context.source',{...policy,source:direct,displayName:'OpenAPI copy'},person)
-  await owner.call('context.collect',{source:direct,range},person)
+  expect((await owner.call('context.collect',{source:direct,range},person)).page).toEqual({received:1,written:1})
   expect(fetch).toHaveBeenCalledTimes(2)
   const reopened = f.open(true)
   expect((await reopened.call('context.sources',{source},person)).sources[0]).toMatchObject({source,displayName:'陈'})
@@ -498,7 +557,8 @@ it('opens an unnamed archive, adds a name and keeps the original page through a 
   const f = fixture(), first = f.open()
   await first.call('context.source', settings, person)
   f.collect.mockResolvedValueOnce(page('original', [event('kept')], true))
-  const before = await first.call('context.collect', { source }, person)
+  const {page: initial, ...before} = await first.call('context.collect', { source }, person)
+  expect(initial).toEqual({received:1,written:1})
   cleanup.pop()!()
   const db = new DatabaseSync(f.path)
   try { db.exec('ALTER TABLE personal_sources DROP COLUMN display_name') } finally { db.close() }
@@ -519,7 +579,8 @@ it('opens an unnamed archive, adds a name and keeps the original page through a 
     await assertCurrent()
     return page('finished', [event('next')])
   })
-  const saved = await owner.call('context.collect', { source, expectedRevision: named.revision }, person)
+  const {page: final, ...saved} = await owner.call('context.collect', { source, expectedRevision: named.revision }, person)
+  expect(final).toEqual({received:1,written:1})
   expect(saved).toMatchObject({ source, displayName: '陈 👋', more: false, issue: null })
   cleanup.pop()!()
   const reopened = f.open()

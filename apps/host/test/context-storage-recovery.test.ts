@@ -180,7 +180,7 @@ it('rolls back a page that crosses an explicit quota while retaining retractions
   expect(constrained.inspectStorage().bytes).toBe(before.bytes)
 
   const mixed = { ...live('blocked-live'), text:'x'.repeat(200_000) }
-  constrained.append(appendAccess,null,{cursor:'mixed',more:false,events:[deleted('crossing-deleted'),mixed]})
+  expect(constrained.append(appendAccess,null,{cursor:'mixed',more:false,events:[deleted('crossing-deleted'),mixed]})).toBeUndefined()
   expect(constrained.sources.checkpoint(source)).toMatchObject({cursor:null,issue:expect.stringMatching(/quota/i)})
   const database = new DatabaseSync(path,{readOnly:true})
   try {
@@ -188,7 +188,7 @@ it('rolls back a page that crosses an explicit quota while retaining retractions
     expect(database.prepare('SELECT count(*) AS count FROM personal_signals WHERE native=?').get('blocked-live')?.count).toBe(0)
   } finally { database.close() }
 
-  constrained.append(appendAccess,null,{cursor:'empty-after-crossing',more:false,events:[]})
+  expect(constrained.append(appendAccess,null,{cursor:'empty-after-crossing',more:false,events:[]})).toMatchObject({page:{received:0,written:0}})
   expect(constrained.sources.checkpoint(source)).toMatchObject({cursor:'empty-after-crossing',issue:null})
   constrained.close()
 
@@ -198,7 +198,7 @@ it('rolls back a page that crosses an explicit quota while retaining retractions
   const sharedBefore = sharedStore.inspectStorage()
   sharedStore.close()
   const constrainedShared = new ContextStore(sharedPath,sharedBefore.bytes)
-  const sharedAccess = { source, subscriptionId:grant.subscriptionId, deliveryRevision:grant.deliveryRevision }
+  const sharedAccess = { source, subscriptionId:grant.subscriptionId, deliveryRevision:grant.deliveryRevision ?? 0 }
   constrainedShared.append(sharedAccess,null,{cursor:'shared-crossing',more:false,events:[oversized]})
   expect(constrainedShared.get('shared')).toMatchObject({
     cursor:null, subscription:{issue:expect.stringMatching(/quota/i)}
@@ -219,10 +219,10 @@ it('validates access, receiving and cursor before writing Context facts', () => 
   expect(() => store.append({ source, generation: access.generation + 1, retention: access.retention },null,
     { cursor:'denied-generation',more:false,events:[live('denied-generation')] })).toThrow()
   const paused = store.grant({ userId:'local',subscriptionId:'paused',source,target,receiving:false },'mote')
-  expect(() => store.append({ source, subscriptionId:paused.subscriptionId, deliveryRevision:paused.deliveryRevision },null,
+  expect(() => store.append({ source, subscriptionId:paused.subscriptionId, deliveryRevision:paused.deliveryRevision ?? 0 },null,
     { cursor:'denied-receiving',more:false,events:[live('denied-receiving')] })).toThrow()
   const active = store.grant({ userId:'local',subscriptionId:'active',source,target:{...target,spaceId:'active'} },'mote')
-  expect(() => store.append({ source, subscriptionId:active.subscriptionId, deliveryRevision:active.deliveryRevision },'stale',
+  expect(() => store.append({ source, subscriptionId:active.subscriptionId, deliveryRevision:active.deliveryRevision ?? 0 },'stale',
     { cursor:'denied-cursor',more:false,events:[live('denied-cursor')] })).toThrow()
   const database = new DatabaseSync(path,{readOnly:true})
   try {
@@ -255,7 +255,7 @@ it('uses no default quota, keeps control writes available over an explicit quota
   expect(paused).toMatchObject({receiving:false,deliveryRevision:1})
   const resumed = constrained.delivery({target,subscriptionId:'control',receiving:true,expectedRevision:1},'mote')
   expect(resumed).toMatchObject({receiving:true,deliveryRevision:2})
-  const action = constrained.approve(grant,{ operationId:'pending',source,text:'draft' },false)
+  const action = constrained.approve(grant,{ subscriptionId:grant.subscriptionId,operationId:'pending',source,text:'draft' },false)
   expect(action.status).toBe('approved')
   expect(constrained.claim(grant,'pending')).toBe(true)
   constrained.sent(grant,'pending','message')
@@ -410,17 +410,18 @@ it('restores submitted receipts for reconcile-only polling and supports re-confi
     enabled:false, retention:'metadata', issue:expect.stringContaining('current user confirmation')
   })
   const reconcile = vi.fn(async()=>undefined)
+  const resumeWaiting = vi.fn(async()=>{ throw Error('Submitted receipt must not resume waiting') })
   const dispatch = vi.fn(async()=>{ throw Error('Submitted receipt must not dispatch again') })
   const runner = new HookRunner(recoveredStore,reopened,async()=>target.spaceId,async()=>{})
   runner.start({threads:{
-    dispatch,isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:reconcile,readHistory:vi.fn(),
-    resumeWaiting:vi.fn(async()=>undefined)
+    dispatch,isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:reconcile,readHistory:vi.fn(),resumeWaiting
   },resource:async()=>({path:directory})})
   expect(recoveredStore.hooks.rules!.submitted(0)).toHaveLength(1)
   expect(recoveredStore.hooks.rules!.active()).toBe(true)
   await runner.poll()
   expect(dispatch).not.toHaveBeenCalled()
   expect(reconcile).toHaveBeenCalledOnce()
+  expect(resumeWaiting).not.toHaveBeenCalled()
   const receipt = recoveredStore.hooks.rules!.execution(batch.id)!
   expect(receipt).toMatchObject({status:'unknown',threadId:'thread-1',agentSessionId:'agent-1'})
   const receiptRow = recoveredStore.hooks.rules!.submitted(0).find(item => item.id===batch.id)!
