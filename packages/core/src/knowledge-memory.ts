@@ -8,7 +8,8 @@ import { rpcRecord, rpcString } from './rpc-data.js'
 
 type Client = Pick<AgentMuxRpcClient, 'call'>
 type Kind = 'replace' | 'withdraw' | 'reinstate'
-type Address = { index: FileReadResource; scopeRef: string; spaceId?: string }
+type SubjectScope = { kind: 'project' | 'mote' | 'topic' | 'session'; id: string; key: string }
+type Address = { index: FileReadResource; scopeRef: string | SubjectScope; spaceId?: string }
 export type MemoryRequest = Address & (
   | { action: 'inspect'; includeContent?: boolean }
   | { action: 'begin'; kind: Kind; sourceRef: string; path: string; indexRevision: string; previousLine: string | null; previousTicket?: string }
@@ -27,6 +28,19 @@ const hash = (value: unknown) => fileUploadRevision(new TextEncoder().encode(JSO
 const fail = (message: string): never => { throw new AgentMuxError(message, 'INVALID_CONTROL_REQUEST') }
 const digest = (v: unknown) => typeof v === 'string' && /^sha256:[a-f0-9]{64}$/u.test(v) ? v : fail('Expected an exact revision or ticket.')
 const scope = (v: unknown) => typeof v === 'string' && /^[\p{L}\p{N}_.:-]{1,120}$/u.test(v) ? v : fail('Use a stable scope key, not a private description.')
+
+// Resolve the caller's exact identity to a portable v1 key. Display names and
+// pronouns are evidence for the caller to check, never a second identity store.
+function scopeKey(input: unknown): string {
+  if (typeof input === 'string') return scope(input)
+  const { kind, id, key } = rpcRecord(input, ['kind', 'id', 'key'])
+  if (kind !== 'project' && kind !== 'mote' && kind !== 'topic' && kind !== 'session')
+    return fail('Use the original subject kind.')
+  const subject = rpcString(id, 'Original subject ID')
+  if (!subject.trim() || subject !== subject.trim()) return fail('Use the exact original subject ID.')
+  const fingerprint = hash([kind, subject]).slice('sha256:'.length, 'sha256:'.length + 24)
+  return scope(kind + ':' + fingerprint + ':' + scope(key))
+}
 function pathOf(v: unknown) {
   const path = rpcString(v, 'Relative Markdown path')
   if (!/\.md$/iu.test(path) || isNoteMarkdownPath(path) || /^memory\.md$/iu.test(path) ||
@@ -110,14 +124,14 @@ export function memoryIndexForLaunch(text: string): string {
   return text.includes('<!-- amux-memory:') ? projectMemoryIndex(text).text : text
 }
 
-export function parseMemoryRequest(value: unknown): MemoryRequest {
+export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: string } {
   const action = rpcRecord(value).action
   const fields = action === 'begin' ? ['kind', 'path', 'sourceRef', 'indexRevision', 'previousLine', 'previousTicket']
     : action === 'finish' ? ['ticket', 'draft'] : action === 'inspect' ? ['includeContent'] : []
   const p = rpcRecord(value, ['action', 'scopeRef', 'spaceId', 'index', ...fields])
   const index = { ...parseFileReadResource(p.index) }
   if (index.path.split('/').at(-1) !== 'MEMORY.md') fail('Use MEMORY.md in the original Zone.')
-  const base = { index, scopeRef: scope(p.scopeRef), ...(p.spaceId === undefined ? {} : { spaceId: rpcString(p.spaceId, 'Space') }) }
+  const base = { index, scopeRef: scopeKey(p.scopeRef), ...(p.spaceId === undefined ? {} : { spaceId: rpcString(p.spaceId, 'Space') }) }
   if (action === 'inspect') {
     if (p.includeContent !== undefined && typeof p.includeContent !== 'boolean') fail('includeContent must be boolean.')
     return { ...base, action, ...(p.includeContent ? { includeContent: true } : {}) }
