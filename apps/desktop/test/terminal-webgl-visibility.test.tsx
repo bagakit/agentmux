@@ -843,6 +843,62 @@ function liveContentionSample() {
   }
 }
 
+it('keeps hidden reply ownership per Run across split private CPR and DCS requests', async () => {
+  const profiles = ['native_dsr_da', 'xterm_sixel_identity'] as const
+  const { peers, hidden, foreground, echo } = await contendForLive(profiles.length)
+  const style = '\x1bP1$r0m\x1b\\'
+  const readers = profiles.map((profile, index) => {
+    const peer = peers[index]!
+    const terminal = hidden[index]!
+    const replies: string[] = []
+    terminal.onData(data => replies.push(data))
+    const label = index ? 'AB' : 'é'
+    let cursor = 'tail'.length
+    const send = (text: string, owned = false) => {
+      const event = liveOutput(text, cursor, peer)
+      if (event.event.type !== 'terminal-output') throw new Error('Expected live terminal output')
+      cursor = event.event.evidence.outputByteRange.endByte
+      event.event.terminalReplies = { profile, queryEndBytes: owned ? [cursor] : [] }
+      fixture.subscribe.mock.calls[index + 1]![0](event)
+      return event.event.dataBytes
+    }
+    return { peer, terminal, replies, label, send }
+  })
+  const drained = (packets: number) => vi.waitFor(() =>
+    expect(liveContentionSample().events).toBe(packets * readers.length))
+  await act(async () => {
+    // Equal byte counts, different cursor columns. Only the ordinary CPR has a native owner.
+    for (const { send, label } of readers) send(label + '\x1b[')
+    await drained(1)
+    const marked = readers.map(({ send }) => send('6n', true))
+    for (const { send } of readers) send('\x1b[?')
+    await drained(3)
+    expect(fixture.write).not.toHaveBeenCalled()
+    for (const { send } of readers) send('6n\x1bP$qm\x1b')
+    await drained(4)
+    expect(fixture.write).toHaveBeenCalledTimes(readers.length)
+    for (const [index, { peer, replies }] of readers.entries()) {
+      const position = '\x1b[?1;' + (6 + index) + 'R'
+      expect(replies).toEqual([position])
+      expect(fixture.write).toHaveBeenCalledWith(peer.control, position, 'terminal-protocol', expect.anything())
+    }
+    foreground.userInput(style)
+    echo(liveOutput('ok', 'before '.length))
+    for (const { send } of readers) send('\\done')
+    await drained(5)
+    await vi.waitFor(() => expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before ok'))
+    for (const [index, { peer, terminal, replies, label }] of readers.entries()) {
+      expect(marked[index]).toEqual(new TextEncoder().encode('6n'))
+      expect(replies.slice(1)).toEqual([style])
+      expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('tail' + label + 'done')
+      expect(fixture.write).toHaveBeenCalledWith(peer.control, style, 'terminal-protocol', expect.anything())
+    }
+  })
+  expect(fixture.write).toHaveBeenCalledWith(session.control, style, 'user', expect.anything())
+  expect(fixture.write).toHaveBeenCalledTimes(2 * readers.length + 1)
+  expect(fixture.replay).not.toHaveBeenCalled()
+})
+
 it.for([[4, 10, 5], [24, 10, 5], [4, 40, 12]] as const)(
   'sustained hidden small packets on %i Runs every %i ms preserve visible echoes and split private replies', async ([count, interval, maxWrites], { task }) => {
     const { peers, hidden, foreground, echo } = await contendForLive(count)
