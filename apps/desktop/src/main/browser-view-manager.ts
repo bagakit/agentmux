@@ -1886,6 +1886,53 @@ export class BrowserViewManager {
     this.emit(entry)
   }
 
+  private observeMediaRetention(entry: BrowserEntry, view: WebContentsView): void {
+    const contents = view.webContents
+    let playback: { navigationId: string; identified: Promise<boolean> } | undefined
+    const check = async (code: string): Promise<boolean> => {
+      try { return await contents.executeJavaScriptInIsolatedWorld(BROWSER_SELECTION_WORLD_ID, [{ code }]) === true }
+      catch { return false }
+    }
+    contents.on('media-started-playing', () => {
+      if (!this.owns(entry, view)) return
+      const navigationId = entry.navigationId, fresh = !entry.resourceRisk.has('media')
+      this.markResourceRisk(entry, view, 'media')
+      // Electron does not name a player. Only a unique playing element in this
+      // document can establish an identity. A resume must match that same element.
+      if (entry.committedNavigationId !== navigationId || !fresh && playback?.navigationId !== navigationId) {
+        playback = undefined
+        return
+      }
+      const identified = check(`(() => {
+        const key = Symbol.for('agentmux.mediaOwner')
+        const players = [...document.querySelectorAll('audio,video')].filter(node => !node.paused && !node.ended)
+        const player = players[0]
+        const known = !window.frames.length && players.length === 1 && (${fresh} || globalThis[key]?.deref() === player)
+        globalThis[key] = known ? new WeakRef(player) : undefined
+        return known
+      })()`)
+      playback = { navigationId, identified }
+    })
+    contents.on('media-paused', async () => {
+      // Native pause also fires on completion. A paused position is still live work.
+      const original = playback
+      if (!original) return
+      const current = () => this.owns(entry, view) && playback === original && original.navigationId === entry.navigationId
+      if (!await original.identified || !current()) return
+      const ended = await check(`(() => {
+        const player = globalThis[Symbol.for('agentmux.mediaOwner')]?.deref()
+        return player?.isConnected && player.paused && player.ended && !window.frames.length
+      })()`)
+      if (!ended || !current()) return
+      playback = undefined
+      entry.resourceRisk.delete('media')
+      this.emitRetentionChange(entry)
+    })
+    contents.on('audio-state-changed', () => {
+      if (this.owns(entry, view) && !entry.resourceRisk.has('media')) this.emitRetentionChange(entry)
+    })
+  }
+
   private retention(entry: BrowserEntry): AgentMuxBrowserRetention {
     const contents = entry.view.webContents
     const reasons = new Set<AgentMuxBrowserRetentionReason>(entry.resourceRisk)
@@ -2627,6 +2674,7 @@ export class BrowserViewManager {
       this.sitePermissions?.cancel(entry.id, authoritativeView.webContents)
       entry.view = candidate
       delete entry.activeDownloads
+      entry.resourceRisk.delete('media')
       delete entry.pendingHide
       entry.appLinkRequest = null
       entry.zoomFactor = candidate.webContents.getZoomFactor()
@@ -5296,7 +5344,7 @@ export class BrowserViewManager {
       this.emitRetentionChange(entry)
       restoreTouch()
     })
-    contents.on('media-started-playing', () => this.markResourceRisk(entry, view, 'media'))
+    this.observeMediaRetention(entry, view)
     contents.on('did-finish-load', () => {
       if (!this.owns(entry, view)) return
       this.applyViewport(entry, view)
