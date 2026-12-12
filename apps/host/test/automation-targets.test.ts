@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
 import { AutomationQueue } from '@agentmux/cadence'
-import { AgentMuxControlServer, ContinuousProgressScheduler, connectAgentMuxRpc } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxError, ContinuousProgressScheduler, connectAgentMuxRpc } from '@agentmux/core'
 import { moteScheduleInputOperationId, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
+import { withAgentInputClaimLease } from '../../../packages/core/src/agent-input-claim-lease.js'
 import { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../../../packages/core/src/agent-session-recovery/continuity-contract.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
@@ -165,6 +166,156 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
     await f.close()
   }
 })
+
+it.each(['lost-ack', 'gate', 'live-delivery', 'handoff', 'waiting', 'stopped', 'refused', 'unproven'] as const)(
+  'separates a retired delivery Run from the next independent Thread occurrence (%s)', async mode => {
+    const executor = { providerId: 'grok', executorId: 'grok' }
+    const f = await rpcOwnerFixture(['worker'], undefined, () => executor)
+    const queue = new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath())
+    const plan = vi.spyOn(f.client.providers.get('grok'), 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
+    vi.spyOn(f.client, 'listHostExecutors').mockResolvedValue({ runtimeId: 'fixture-runtime', executors: [{ ...executor,
+      label: 'Grok', command: 'grok', source: 'provider-default', configRevision: 'default', availability: 'available' }] })
+    let now = 10_000
+    const open = () => createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
+      resource: async () => ({ path: f.root, executors: () => ['grok'] }), launch: async () => 'worker' })
+    const scheduler = () => new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
+      async () => { throw Error('Unexpected direct input') }, () => now)
+    const manager = scheduler()
+    manager.setMoteScheduleThreads(open())
+    const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager })
+    let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+    try {
+      await manager.start()
+      await server.start()
+      rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+      const { schedule } = await rpc.call('schedule.create', { operationId: 'clock', everyMs: 60_000, prompt: 'Periodic check',
+        mote: { target: { spaceId: 'home', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } } } })
+      const { loopId: scheduleId, nextCheckAt: due } = schedule
+      const key = { kind: 'prompt' as const, agentSessionId: 'worker', expectedRun: { runId: 'run-worker' },
+        submissionId: moteScheduleInputOperationId(scheduleId, due) }
+      const nextRun = { runId: 'next-run' }
+      const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+      const write = vi.mocked(f.inner.kernel.input as (id: string, input: { operationId: string; data: string; expectedByte: number }) => Promise<unknown>)
+      if (mode === 'refused') {
+        write.mockRejectedValueOnce(new AgentMuxError('Runtime refused the entire input.', 'CTXMUX_input_cursor_mismatch',
+          'not_applied', { disposition: 'not_applied', confirmedInputBytes: 0 }))
+      } else if (mode === 'lost-ack') {
+        const accept = write.getMockImplementation()!
+        write.mockImplementationOnce(async (id, input) => { await accept(id, input); throw Error('Lost the original Runtime ACK') })
+      } else {
+        submit.mockImplementationOnce(async input => {
+          const saved = (await queue.savePromptInput({ key, admissionIntent: { kind: 'session-conversation', expectedRun: key.expectedRun },
+            execution: 'immediate', environment: executor, source: { kind: 'prompt', prompt: input.prompt, agentMuxNote: input.agentMuxNote, authorHuman: false } }))!
+          if (mode === 'stopped') await queue.stopInputWaiting(saved.control.ref, 'stop-original', false)
+          else if (mode === 'handoff') {
+            const journal = Reflect.get(f.client, 'messageQueue') as DurableAgentMuxMessageQueue
+            await withAgentInputClaimLease(f.store, journal.queueId, key, lease =>
+              journal.authorizeInputDispatch(saved.control.ref, undefined, undefined, { lease,
+                carrier: { kind: 'pty', plan: { kind: 'single-phase', data: input.prompt + '\r' } } }))
+          } else if (mode !== 'waiting') await queue.authorizeInputDispatch(saved.control.ref, undefined, mode === 'live-delivery'
+            ? { key: { ...key, expectedRun: nextRun }, assertTarget: async () => {}, claimsAbsent: async () => true } : undefined)
+          return (await f.client.inspectAgentInput({ key }))!
+        })
+      }
+      await manager.check(now = due, scheduleId)
+      const inspect = async () => (await rpc!.call('schedule.inspect', { scheduleId })).schedule!
+      if (mode === 'refused' || mode === 'stopped') {
+        if (mode === 'refused') {
+          await vi.waitFor(async () => expect(await f.client.inspectAgentInput({ key })).toMatchObject({ status: 'not-applied' }), { timeout: 4_000 })
+          await manager.check(now += 5_000, scheduleId)
+        }
+        expect(await inspect()).toMatchObject({ lastOutcome: 'skipped', nextCheckAt: due + 60_000 })
+        expect(write).toHaveBeenCalledTimes(mode === 'refused' ? 1 : 0)
+        expect(submit).toHaveBeenCalledOnce()
+        return
+      }
+      await vi.waitFor(async () => {
+        const receipt = await f.client.inspectAgentInput({ key })
+        expect(receipt).toMatchObject({ key, status: mode === 'waiting' ? 'waiting' : 'unknown' })
+        if (mode === 'handoff') expect(receipt?.continuation).toBe('continue-handoff')
+        if (mode === 'lost-ack') {
+          expect(receipt?.admission?.admission?.acknowledged).toBe(false)
+          expect(f.client.isObservingAgentInput(receipt!.ref)).toBe(false)
+          expect(write).toHaveBeenCalledOnce()
+        }
+      }, { timeout: 4_000 })
+      const pending = { nextCheckAt: due, lastOutcome: 'unknown', pendingCompletion: { operationId: `scheduled/${scheduleId}/${due}` } }
+      const latest = due + 96 * 60_000
+      if (mode === 'lost-ack' || mode === 'gate') {
+        await manager.check(now = latest, scheduleId)
+        expect(await inspect()).toMatchObject(pending)
+        expect(submit).toHaveBeenCalledOnce()
+      }
+      const old = (await f.store.readMetadata('worker'))!
+      const { promptCompletionAdmission: _, terminalPromptSubmission: __, terminalPromptDelivery: ___, ...session } = old
+      await f.store.compareAndSwap(old, { ...session, run: nextRun, retiredRuns: mode === 'unproven' ? [] : [old.run], updatedAt: old.updatedAt + 1 })
+      await f.inner.registry.load('local')
+      manager.setMoteScheduleThreads(open())
+      await manager.check(now = latest + 5_000, scheduleId)
+      if (mode === 'waiting' || mode === 'live-delivery' || mode === 'handoff' || mode === 'unproven') {
+        expect(await inspect()).toMatchObject(pending)
+        expect(write).not.toHaveBeenCalled()
+        expect(submit).toHaveBeenCalledOnce()
+        return
+      }
+      const newer = { ...key, expectedRun: nextRun, submissionId: moteScheduleInputOperationId(scheduleId, latest) }
+      expect((await inspect()).nextCheckAt).toBe(latest)
+      await vi.waitFor(async () => expect(await f.client.inspectAgentInput({ key: newer })).toMatchObject({ status: 'terminal-confirmed' }),
+        { timeout: 4_000 })
+      await manager.check(now += 5_000, scheduleId)
+      expect(await inspect()).toMatchObject({ lastOutcome: 'sent', lastOccurrenceAt: latest, nextCheckAt: latest + 60_000 })
+      expect(submit.mock.calls.map(([input]) => input.operationId)).toEqual([key.submissionId, newer.submissionId])
+      expect(write.mock.calls.map(([id]) => id)).toEqual(mode === 'lost-ack' ? [old.run.runId, nextRun.runId] : [nextRun.runId])
+      expect(await f.client.inspectAgentInput({ key })).toMatchObject({ status: 'unknown', key })
+      const window = { scheduleId, from: due, to: now + 1 }
+      const history = await rpc.call('schedule.history', window)
+      expect(history.entries).toMatchObject([
+        { occurrenceAt: latest, operationId: newer.submissionId, runId: nextRun.runId, delivery: 'terminal-confirmed' },
+        { occurrenceAt: due, operationId: key.submissionId, runId: old.run.runId, delivery: 'unconfirmed', nativeResult: { state: 'unknown' } }
+      ])
+      expect(history.entries[1]!.execution).toBeUndefined()
+      await manager.check(now, scheduleId)
+      expect(submit).toHaveBeenCalledTimes(2)
+      if (mode === 'lost-ack') {
+        await manager.stop()
+        const reopened = scheduler()
+        reopened.setMoteScheduleThreads(open())
+        const person = { principal: { kind: 'user' as const, id: 'person' } }
+        try {
+          await reopened.start()
+          expect((await reopened.call('schedule.history', window, person)).entries).toEqual(history.entries)
+          const original = (await f.client.inspectAgentInput({ key }))!.admission!
+          await f.store.settlePromptAdmission(original, { ...original, admission: { ...original.admission!, acknowledged: true } })
+          const late = await reopened.call('schedule.history', window, person)
+          expect(late.entries[1]).toMatchObject({ operationId: key.submissionId, runId: old.run.runId, delivery: 'terminal-confirmed' })
+          await reopened.check(now, scheduleId)
+          expect(reopened.inspectLoop(scheduleId)?.lastMotePublication?.messageId).toBe(newer.submissionId)
+          expect(submit).toHaveBeenCalledTimes(2)
+          expect(write).toHaveBeenCalledTimes(2)
+        } finally { await reopened.stop() }
+      }
+      if (mode === 'gate') {
+        const read = () => observeScopedAutomationReads(async () => Buffer.byteLength(JSON.stringify(await open().readHistory(window))))
+        const before = await read()
+        const db = new DatabaseSync(join(f.root, 'threads.sqlite'))
+        try {
+          db.exec('BEGIN')
+          const copy = db.prepare('INSERT INTO inputs(schedule,occurrence,body) SELECT ?,occurrence,body FROM inputs WHERE schedule=? AND occurrence=?')
+          for (let i = 0; i < 2_048; i++) copy.run('unrelated-' + i, scheduleId, due)
+          db.exec('COMMIT')
+        } finally { db.close() }
+        expect(await read()).toEqual(before)
+        expect(before.rows).toBeGreaterThanOrEqual(2)
+        expect(before.sqlWrites).toBe(0)
+      }
+    } finally {
+      rpc?.dispose()
+      await server.stop()
+      await manager.stop()
+      plan.mockRestore()
+      await f.close()
+    }
+  })
 
 it.each(['live', 'reopened'] as const)('recovers a Thread wait on the unchanged Run with the %s scheduler', async mode => {
   const executor = { providerId: 'grok', executorId: 'grok' }
