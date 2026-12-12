@@ -44,11 +44,13 @@ function sameNormalizedNavigationRequest(a: SettingsNavigationRequest | undefine
   return a === b || Boolean(a && b && a.section === b.section && a.field === b.field && a.executorId === b.executorId
     && a.toolId === b.toolId && a.hostId === b.hostId && a.publicSectionId === b.publicSectionId && a.humanAccountId === b.humanAccountId
     && a.humanAccountFile === b.humanAccountFile && sameHumanSource(a.humanSource, b.humanSource)
+    && (a.humanSources === b.humanSources || a.humanSources?.length === b.humanSources?.length
+      && a.humanSources?.every((item, index) => sameHumanSource(item, b.humanSources?.[index])))
     && a.botOrigin === b.botOrigin && a.channelOrigin === b.channelOrigin && a.moteConnectionOrigin === b.moteConnectionOrigin)
 }
 
 function sameHumanSource(a: SettingsNavigationRequest['humanSource'], b: SettingsNavigationRequest['humanSource']) {
-  return a === b || Boolean(a && b && a.retention === b.retention && a.source.adapterId === b.source.adapterId
+  return a === b || Boolean(a && b && a.displayName === b.displayName && a.retention === b.retention && a.source.adapterId === b.source.adapterId
     && a.source.accountId === b.source.accountId && a.source.channelId === b.source.channelId)
 }
 

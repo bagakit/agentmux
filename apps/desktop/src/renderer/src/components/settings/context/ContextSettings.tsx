@@ -355,8 +355,11 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest} intro={<ContextScene scene={view} />}
     footer={view === 'access' ? <ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} />
       : <section className="context-line" aria-label="Reading permissions">
-        <div><h3>Reading permissions</h3><p>Grant access to a conversation or change how much a Mote can read.</p></div>
-        <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
+        <div><h3>Reading permissions</h3><p>Choose sources to share or review existing grants for this Mote.</p></div>
+        <div className="context-actions">
+          <Button onClick={() => onNavigate('context-sources')}>Choose sources</Button>
+          <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
+        </div>
       </section>}>
     {home => <SubscriptionPage key={home.id} drafts={drafts} batches={batches} batch={batch} closeBatch={() => setBatch({ ...batch, sources: [] })}
       navigationRequest={navigationRequest} home={home} active={active} view={view} remember={remember} onNavigate={onNavigate} />}

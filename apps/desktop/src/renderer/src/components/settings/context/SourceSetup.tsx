@@ -2,11 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import { NativeSelect } from '@agentmux/client-ui/input'
+import { presentError } from '@agentmux/client-ui/error-presentation'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { ContextSource, HumanSource } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
-import { conversationId, ConversationPicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
+import { ConversationPicker, useConversationPicker, type Conversation } from './ConversationPicker'
 import { validChannelId } from './HumanConnectorCatalog'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
 import './SourceSetup.css'
@@ -66,45 +68,120 @@ export function PolicyFields({ adapterId, value, onChange }: { adapterId: string
   </div>
 }
 
-export function AddSource({ active, initialAdapter, initialAccountId, initialFile, onSaved, cancel }: {
+export type SavedSource = HumanSource & { existing?: true }
+type Account = Omit<ContextSource, 'channelId'>
+export type VerifiedAccount = { account: Account; fromFile: boolean }
+
+export function AddSource({ active, previous, initialAdapter, initialAccountId, initialFile, onSaved, cancel }: {
   active: boolean; initialAdapter: string | undefined; initialAccountId: string | undefined; initialFile: true | undefined
-  onSaved(value?: HumanSource & { existing?: true }, name?: string): void; cancel(): void
+  previous: VerifiedAccount | undefined
+  onSaved(values: SavedSource[], done: boolean, verified?: VerifiedAccount): void; cancel(): void
 }) {
-  const [account, setAccount] = useState<Omit<ContextSource, 'channelId'>>()
-  const [chat, setChat] = useState<ConversationChoice>()
+  const [verified, setVerified] = useState(previous)
+  const account = verified?.account
+  const [chats, setChats] = useState(new Map<string, Conversation>())
+  const [manual, setManual] = useState<string>()
   const [policy, setPolicy] = useState(defaultPolicy)
+  const [errors, setErrors] = useState(new Map<string, string>())
+  const [savedCount, setSavedCount] = useState(0)
   const action = useSettingsSave()
   const visit = useRef(0)
+  const draftOwner = useRef(previous?.account)
   useLayoutEffect(() => { if (!active) visit.current++ }, [active])
-  function resetAccount() {
-    setAccount(undefined)
-    setChat(undefined)
+  function resetDraft() {
+    setChats(new Map())
+    setManual(undefined)
     setPolicy(defaultPolicy)
-    action.resolve()
+    setErrors(new Map())
+    setSavedCount(0)
+    draftOwner.current = undefined
   }
-  const channelId = conversationId(chat)
   const { connectors } = useContext(PolicyCatalog)!
   const connector = connectors?.find(item => item.adapterId === account?.adapterId)
   const picker = useConversationPicker(active ? account : undefined, connector?.capabilities)
-  const canSave = active && account && !picker.open && validChannelId(account.adapterId, channelId)
+  const id = manual?.trim()
+  const valid = !id || account && validChannelId(account.adapterId, id)
+  const count = chats.size + (id && !chats.has(id) ? 1 : 0)
+
+  function toggle(chat: Conversation) {
+    const next = new Map(chats)
+    if (!next.delete(chat.channelId)) next.set(chat.channelId, chat)
+    if (id === chat.channelId) setManual(undefined)
+    setChats(next)
+    if (errors.has(chat.channelId)) {
+      const remaining = new Map(errors)
+      remaining.delete(chat.channelId)
+      setErrors(remaining)
+    }
+  }
+
+  function save() {
+    if (!account || !verified || !active || !count || !valid) return
+    const submitted = visit.current
+    const selection = new Map(chats)
+    if (id && !selection.has(id)) selection.set(id, { channelId: id })
+    void action.run(async () => {
+      const saved: SavedSource[] = []
+      const failures = new Map<string, string>()
+      // Each original source is its own transaction. A lost reply can safely retry createOnly.
+      for (const { channelId, name } of selection.values()) {
+        try {
+          saved.push(await api.userContext.call('context.source', {
+            source: { ...account, channelId }, createOnly: true, ...policy, ...(name && { displayName: name })
+          }))
+        } catch (cause) { failures.set(channelId, presentError(cause)) }
+      }
+      setManual(undefined)
+      setErrors(failures)
+      setChats(new Map([...selection].filter(([key]) => failures.has(key))))
+      setSavedCount(n => n + saved.length)
+      // A late success refreshes the list without pinning obsolete revisions.
+      if (visit.current === submitted) onSaved(saved, !failures.size, verified)
+      else onSaved([], !failures.size)
+    })
+  }
+
   return <fieldset disabled={action.saving} className="source-setup">
     <ContextScene scene="addSource" />
-    <AccountPicker active={active} initialAdapter={initialAdapter} initialAccountId={initialAccountId} initialFile={initialFile}
-      initialAccount={account?.accountId} onReset={resetAccount}
-      onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
+    <AccountPicker active={active} initialAdapter={previous?.account.adapterId ?? initialAdapter}
+      initialAccountId={previous?.account.accountId ?? initialAccountId} initialFile={previous ? previous.fromFile || undefined : initialFile}
+      initialAccount={account?.accountId} onReset={reason => {
+        if (reason === 'change') resetDraft()
+        setVerified(undefined)
+      }}
+      onVerified={(adapterId, accountId, fromFile) => {
+        const owner = draftOwner.current
+        if (owner && (owner.adapterId !== adapterId || owner.accountId !== accountId)) resetDraft()
+        draftOwner.current = { adapterId, accountId }
+        setVerified({ account: draftOwner.current, fromFile })
+      }} />
     {account && <>
-      <ConversationPicker picker={picker} choice={chat} onSelect={item => { setChat(item); action.resolve() }} />
-      <PolicyFields adapterId={account.adapterId} value={policy} onChange={value => { setPolicy(value); action.resolve() }} />
+      <ConversationPicker picker={picker} multiple={chats} choice={manual}
+        onSelect={item => typeof item === 'object' ? toggle(item) : setManual(item)} />
+      {chats.size > 0 && <div className="source-selection">
+        <div className="context-line">
+          <strong>{chats.size} selected</strong>
+          <Button onClick={() => { setChats(new Map()); setManual(undefined); setErrors(new Map()) }}>Clear selection</Button>
+        </div>
+        <div className="source-selection__items">
+          {[...chats.values()].map(chat => <button type="button" key={chat.channelId} title={chat.channelId}
+            aria-label={'Remove ' + (chat.name ? chat.name + ' · ' : '') + chat.channelId} onClick={() => toggle(chat)}>
+            {chat.name && <bdi>{chat.name}</bdi>}<code>{chat.channelId}</code>
+            <SemanticIcon name="action.close" size={13} aria-hidden="true" />
+          </button>)}
+        </div>
+      </div>}
+      {savedCount > 0 && <p role="status">{savedCount} confirmed. Only the remaining selection will be saved.</p>}
+      {errors.size > 0 && <div role="alert">{[...errors].map(([key, error]) =>
+        <p key={key}><code>{key}</code> · {error}</p>)}</div>}
+      <PolicyFields adapterId={account.adapterId} value={policy} onChange={setPolicy} />
     </>}
     <div className="source-setup__actions">
-      {canSave && <span>Existing sources keep their settings and progress.</span>}
-      <Button onClick={cancel}>Cancel</Button>
-      {canSave && <Button variant="primary" onClick={() => void action.run(async () => {
-        const submitted = visit.current
-        const saved = await api.userContext.call('context.source', { source: { ...account, channelId }, createOnly: true, ...policy })
-        if (visit.current === submitted) onSaved(saved, typeof chat === 'object' ? chat.name : undefined)
-        else onSaved() // A late success refreshes the list without pinning an obsolete revision.
-      })}>{action.saving ? 'Saving…' : 'Save source'}</Button>}
+      {account && <span>Existing sources keep their settings and progress.</span>}
+      <Button onClick={cancel}>{savedCount ? 'Done' : 'Cancel'}</Button>
+      {account && <Button variant="primary" disabled={!active || !count || !valid} onClick={save}>
+        {action.saving ? 'Saving…' : errors.size === count && count ? 'Retry failed' : count > 1 ? 'Save ' + count + ' sources' : 'Save source'}
+      </Button>}
     </div>
     {action.error && <p role="alert">{action.error}</p>}
   </fieldset>

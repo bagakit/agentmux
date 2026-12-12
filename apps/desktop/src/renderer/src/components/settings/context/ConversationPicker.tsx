@@ -8,7 +8,7 @@ import { channelHint, ConversationIdHelp, humanConnectorName, validChannelId } f
 import { useContextRead } from './useContextRead'
 import './ConversationPicker.css'
 
-type Conversation = HumanConversation & { kind?: 'Direct' | 'Group' }
+export type Conversation = HumanConversation & { kind?: 'Direct' | 'Group' }
 type Account = Omit<ContextSource, 'channelId'>
 type ConversationCursor = {
   query: string | undefined
@@ -59,7 +59,8 @@ const ConversationOption = memo(function ConversationOption({ item, id, selected
   item: Conversation; id: string; selected: boolean; activeRow: Ref<HTMLDivElement> | undefined; choose(item: Conversation): void
 }) {
   return <div role="option" id={id} aria-label={[item.kind, item.name, item.channelId].filter(Boolean).join(' · ')}
-    aria-selected={selected} ref={activeRow} className="conversation-choice" data-active={!!activeRow} onClick={() => choose(item)}>
+    aria-selected={selected} ref={activeRow} className="conversation-choice" data-active={!!activeRow}
+    onMouseDown={event => event.preventDefault()} onClick={() => choose(item)}>
     <ConversationLabel item={item} compact />
     {selected && <SemanticIcon name="control.checkbox-checked" size={16} aria-hidden="true" />}
   </div>
@@ -86,7 +87,7 @@ function combineChats(groups: Conversation[], direct: Conversation[]) {
 }
 
 function ConversationList({ account, mode, selected, choose, close }: {
-  account: Account; mode: PickerMode; selected: string; choose(item: Conversation): void; close(): void
+  account: Account; mode: PickerMode; selected: string | ReadonlyMap<string, Conversation>; choose(item: Conversation): void; close(): void
 }) {
   const search = mode !== 'browse'
   const groups = mode === 'both' || mode === 'groups'
@@ -109,7 +110,7 @@ function ConversationList({ account, mode, selected, choose, close }: {
     [cursor.loaded, page, mismatch])
   const next = page?.next
   const repeated = next && cursor.visited.has(next)
-  const [highlight, setHighlight] = useState(selected)
+  const [highlight, setHighlight] = useState(typeof selected === 'string' ? selected : '')
   const results = useMemo(() => {
     if (editing) return []
     if (!search) return mismatch ? [] : filterConversations(items, term)
@@ -182,9 +183,9 @@ function ConversationList({ account, mode, selected, choose, close }: {
     </div>
     {search && <small>Search sends your keyword to {humanConnectorName(account.adapterId)} for {
       mode === 'both' ? 'joined groups and people you’ve chatted with' : groups ? 'joined groups' : 'people you’ve chatted with'}.</small>}
-    <div className="conversation-list__results" id={listId} role="listbox" aria-label="Conversations">
+    <div className="conversation-list__results" id={listId} role="listbox" aria-label="Conversations" aria-multiselectable={typeof selected !== 'string'}>
       {results.map((item, i) => <ConversationOption key={item.channelId} item={item} id={listId + '-' + i}
-        selected={item.channelId === selected} activeRow={i === index ? row : undefined} choose={choose} />)}
+        selected={typeof selected === 'string' ? item.channelId === selected : selected.has(item.channelId)} activeRow={i === index ? row : undefined} choose={choose} />)}
     </div>
     {tooLong ? <p role="alert">Use up to {limit} characters.</p> : !editing && <>
       {(mismatch || wrongPeer) && <p role="alert">Account changed. Check the account again.</p>}
@@ -219,7 +220,8 @@ export function useConversationPicker(account: Account | undefined, capabilities
   return { account, open, show, mode } as const
 }
 
-export function ConversationPicker({ picker, choice, onSelect, children }: {
+export function ConversationPicker({ picker, choice, onSelect, multiple, children }: {
+  multiple?: ReadonlyMap<string, Conversation>
   picker: ReturnType<typeof useConversationPicker>; choice: ConversationChoice; onSelect(value: ConversationChoice): void; children?: ReactNode
 }) {
   const { account, open, show, mode } = picker
@@ -255,21 +257,27 @@ export function ConversationPicker({ picker, choice, onSelect, children }: {
             {!open && (!searchMode || (choice && !manual)) && <SemanticIcon name={choice && !manual ? 'action.edit' : 'action.search'} size={13} aria-hidden="true" />}
             {open === 'browse' ? 'Close list' : choice && !manual ? 'Change conversation' : 'Browse conversations'}
           </Button>
-          {(choice === undefined || open) && <Button onClick={() => {
+          {(choice === undefined || open || multiple && !manual) && <Button onClick={() => {
             show(undefined)
             focusManual.current = true
-            onSelect(channelId)
+            onSelect(manual ? choice : channelId)
           }}>Enter ID</Button>}
         </div>
       </div>
-      {open ? <ConversationList key={open} mode={open} account={account} selected={channelId} close={close} choose={item => { onSelect(item); close() }} /> :
-        manual && <div>
+      {open ? <ConversationList key={open} mode={open} account={account} selected={multiple ?? channelId} close={close}
+        choose={item => { onSelect(item); if (!multiple) close() }} /> : null}
+      {manual && (!open || multiple && choice) && <div>
           <label>Conversation ID
             <TextInput aria-label="Conversation ID" spellCheck={false} value={choice}
               ref={node => { if (node && focusManual.current) { focusManual.current = false; node.focus() } }}
               placeholder={channelHint(account.adapterId)} onChange={e => onSelect(e.target.value)} />
           </label>
           {channelId && !validChannelId(account.adapterId, channelId) && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
+          {multiple && <div className="context-actions">
+            <Button disabled={!validChannelId(account.adapterId, channelId) || multiple.has(channelId)}
+              onClick={() => { onSelect({ channelId }); onSelect('') }}>Add ID</Button>
+            <Button onClick={() => onSelect(undefined)}>Close ID entry</Button>
+          </div>}
           <ConversationIdHelp adapterId={account.adapterId} />
         </div>}
     </div>}
@@ -290,8 +298,8 @@ export function SavedSourcePicker({ active, onSelect }: { active: boolean; onSel
               if (item) onSelect(item)
             }}>
               <option value="" disabled>Choose a saved conversation</option>
-              {page.sources.map(({ source }, index) => <option value={index} key={JSON.stringify(source)}>
-                {humanConnectorName(source.adapterId)} · {source.channelId} · {source.accountId}
+              {page.sources.map(({ source, displayName }, index) => <option value={index} key={JSON.stringify(source)}>
+                {humanConnectorName(source.adapterId)} · {displayName && displayName + ' · '}{source.channelId} · {source.accountId}
               </option>)}
             </NativeSelect>
           </label>}

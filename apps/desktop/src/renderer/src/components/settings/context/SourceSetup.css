@@ -57,3 +57,59 @@
   border-radius: var(--radius-lg);
 }
 .context-settings .source-receipt { color: var(--text); margin: 0 0 var(--sp-5); }
+
+/* Keep the selection and final action reachable even with a long, paged directory. */
+.source-selection { display: grid; min-width: 0; gap: var(--sp-2); }
+.source-selection__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  max-height: 8.5rem;
+  overflow: auto;
+  padding: 2px;
+}
+.source-selection__items button {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--green-line);
+  border-radius: var(--radius);
+  background: var(--green-bg);
+  color: var(--green-text);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.source-selection__items button:hover { border-color: currentColor; }
+.source-selection__items bdi { font-weight: 600; overflow-wrap: anywhere; }
+.source-selection__items code { min-width: 0; color: var(--text-2); user-select: none; }
+.source-selection__items svg { flex: none; }
+.source-setup__actions, .source-grant-actions {
+  position: sticky;
+  z-index: 1;
+  background: var(--surface-1);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+}
+.source-setup__actions { bottom: 0; }
+.source-grant-actions { top: 0; margin-top: var(--sp-3); }
+.source-row-title { display: flex; gap: var(--sp-3); align-items: center; min-width: 0; }
+.source-row-title h3 { min-width: 0; overflow-wrap: anywhere; }
+.source-row-title input { flex: none; }
+.personal-sources > .context-line:first-child { margin-bottom: var(--sp-3); }
+.context-settings .personal-sources li:has(.source-row-title input:checked) { background: var(--green-bg); }
+.source-setup .conversation-list__results { max-height: clamp(134px, 25vh, 280px); }
+.source-setup .conversation-choice[role=option]::after {
+  content: '';
+  box-sizing: border-box;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--text-3);
+  border-radius: 4px;
+}
+.source-setup .conversation-choice[aria-selected=true] { color: var(--green-text); background-color: var(--green-bg); }
+.source-setup .conversation-choice[aria-selected=true]::after { display: none; }

@@ -15,8 +15,8 @@ const scenes = {
     art: [navigatorArt]
   },
   addSource: {
-    title: 'Add a source',
-    description: 'Start with the last 24 hours. Saving grants no Mote access.',
+    title: 'Add sources',
+    description: 'Choose one or more chats. Saving grants no Mote access.',
     art: [routeReader]
   },
   sources: {

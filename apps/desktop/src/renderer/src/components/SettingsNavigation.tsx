@@ -18,7 +18,8 @@ export type SettingsNavigationRequest = {
   publicSectionId?: 'hosts' | undefined
   humanAccountId?: string | undefined
   humanAccountFile?: true | undefined
-  humanSource?: Pick<HumanSource, 'source' | 'retention'> | undefined
+  humanSource?: Pick<HumanSource, 'source' | 'retention' | 'displayName'> | undefined
+  humanSources?: readonly Pick<HumanSource, 'source' | 'retention' | 'displayName'>[] | undefined
   botOrigin?: BotSettingsOrigin | undefined
   channelOrigin?: ChannelSettingsOrigin | undefined
   moteConnectionOrigin?: MoteConnectionSettingsOrigin | undefined

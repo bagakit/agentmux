@@ -1,8 +1,12 @@
 import type { ContextSignal, ContextSource } from '@agentmux/core'
 import { HumanConnectorIcon, humanConnectorName } from './HumanConnectorCatalog'
 
-export function ConversationTitle({ source }: { source: ContextSource }) {
-  return <h3><HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>
+export function sourceKey({ adapterId, accountId, channelId }: ContextSource) {
+  return JSON.stringify([adapterId, accountId, channelId])
+}
+
+export function ConversationTitle({ source, displayName }: { source: ContextSource; displayName?: string | undefined }) {
+  return <h3><HumanConnectorIcon adapterId={source.adapterId} />{displayName && <><bdi>{displayName}</bdi> · </>}{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>
 }
 
 export function GrantTarget({ name, source }: { name: string; source: ContextSource }) {
