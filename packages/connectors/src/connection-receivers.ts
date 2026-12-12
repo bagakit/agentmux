@@ -31,6 +31,15 @@ export interface ConnectionIngressTransport {
 }
 type Lane = { record: ConnectionRecord; abort: AbortController; ref: string; receiver?: ConnectionIngressReceiver; opening: boolean; startup?: ConnectionReceiverStages; recoveryFailed?: boolean; dispatchFailures: Set<string>; rechecks?: Iterator<string>; after?: string }
 type ReceiverObservation = Pick<ConnectionObservation, 'authentication' | 'transport' | 'intake'> & { receiver?: ConnectionReceiverObservation }
+function terminalReceipt(receiver: ConnectionIngressReceiver): ConnectionReceiverEnd | undefined {
+  return receiver.closed.aborted ? receiver.closed.reason as ConnectionReceiverEnd : undefined
+}
+
+// A failed cleanup cannot invalidate a terminal signal or strand another connection.
+function closeReceiver(receiver: ConnectionIngressReceiver): void {
+  try { receiver.close() } catch { /* The SDK has no authority over the hosting process. */ }
+}
+
 const RECOVERY_BATCH = 25
 const notTested = { state: 'unknown', reason: 'not-tested' } as const
 const notStarted = { state: 'unknown', reason: 'not-started' } as const
@@ -73,12 +82,6 @@ export class ConnectionReceivers {
         try { if (!this.connections.automaticTrafficEnabled(lane.record.config.adapterId)) { this.release(lane); this.lanes.delete(id) } }
         catch { /* Unknown policy retains this reader; every new admission checks its original owner. */ }
       }
-      for (const lane of this.lanes.values()) if (lane.receiver?.closed.aborted) {
-        const end = lane.receiver.closed.reason as ConnectionReceiverEnd | undefined
-        if (end?.automatic === true && (end.retryAt ?? 0) <= Date.now()) {
-          lane.receiver.close(); delete lane.receiver
-        }
-      }
       for (const record of connections) {
         const adapter = this.connections.registeredAdapter(record.config.adapterId)
         if (!record.config.enabled || !adapter?.ingress || !adapter.transport) continue
@@ -89,30 +92,37 @@ export class ConnectionReceivers {
           lane = { record, abort: new AbortController(), ref: mintObjectId(), opening: false, dispatchFailures: new Set() }
           this.lanes.set(record.config.connectionId, lane)
         }
-        if (!lane.receiver && !lane.opening) void this.start(lane, adapter.transport)
-        // Bound intake and failed-observation work separately. Neither cursor is an admission limit.
-        const retry = new Set<string>()
         try {
-          const page = this.ingress.received(record.config.connectionId, lane.after, RECOVERY_BATCH)
-          if (page.nextAfterIngressId) lane.after = page.nextAfterIngressId
-          else delete lane.after
-          delete lane.recoveryFailed
-          for (const id of page.ingressIds) retry.add(id)
-          for (const id of page.recordingIds ?? []) this.ingress.repairRecording(id)
+          const end = lane.receiver && terminalReceipt(lane.receiver)
+          if (end?.automatic === true && (end.retryAt ?? 0) <= Date.now()) this.retire(lane)
+          if (!lane.receiver && !lane.opening) void this.start(lane, adapter.transport)
+          this.recoverIntake(lane)
         } catch { lane.recoveryFailed = true }
-        // A previously failed original may have been claimed elsewhere. Recheck it without
-        // replaying a claimed input; keep an iterator so earlier failures cannot starve later ones.
-        const rechecks = lane.rechecks ??= lane.dispatchFailures.values()
-        for (let n = 0; n < RECOVERY_BATCH; n++) {
-          const next = rechecks.next()
-          if (next.done) { delete lane.rechecks; break }
-          if (this.ingress.inputRecoveryDue(next.value)) retry.add(next.value)
-        }
-        for (const id of retry) this.defer(lane, id)
       }
-    }, () => { for (const lane of this.lanes.values()) lane.recoveryFailed = true }).finally(() => {
+    }).catch(() => { for (const lane of this.lanes.values()) lane.recoveryFailed = true }).finally(() => {
       this.reading = false; if (this.dirty && !this.closed) this.refresh()
     })
+  }
+  private recoverIntake(lane: Lane): void {
+    // Bound intake and failed-observation work separately. Neither cursor is an admission limit.
+    const retry = new Set<string>()
+    try {
+      const page = this.ingress.received(lane.record.config.connectionId, lane.after, RECOVERY_BATCH)
+      if (page.nextAfterIngressId) lane.after = page.nextAfterIngressId
+      else delete lane.after
+      delete lane.recoveryFailed
+      for (const id of page.ingressIds) retry.add(id)
+      for (const id of page.recordingIds ?? []) this.ingress.repairRecording(id)
+    } catch { lane.recoveryFailed = true }
+    // A previously failed original may have been claimed elsewhere. Recheck it without
+    // replaying a claimed input; keep an iterator so earlier failures cannot starve later ones.
+    const rechecks = lane.rechecks ??= lane.dispatchFailures.values()
+    for (let n = 0; n < RECOVERY_BATCH; n++) {
+      const next = rechecks.next()
+      if (next.done) { delete lane.rechecks; break }
+      if (this.ingress.inputRecoveryDue(next.value)) retry.add(next.value)
+    }
+    for (const id of retry) this.defer(lane, id)
   }
   private current(lane: Lane): boolean {
     if (this.closed || lane.abort.signal.aborted) return false
@@ -135,9 +145,9 @@ export class ConnectionReceivers {
       if (input.receiverRef === null) return decision(lane.opening ? 'joined' : 'unconfirmed', lane.ref)
       if (lane.opening) return decision('joined')
       if (!lane.receiver) return decision('unconfirmed')
-      if (lane.receiver.closed.aborted) {
-        const end = lane.receiver.closed.reason as ConnectionReceiverEnd | undefined
-        if (end?.automatic && (end.retryAt ?? 0) > Date.now()) return decision('joined')
+      const end = terminalReceipt(lane.receiver)
+      if (end) {
+        if (end.automatic && (end.retryAt ?? 0) > Date.now()) return decision('joined')
         return decision('scheduled')
       }
       return decision(lane.receiver.lifecycle().state === 'ready' ? 'already-ready' : 'joined')
@@ -151,7 +161,7 @@ export class ConnectionReceivers {
       if (!this.current(lane)) return
       const transport = this.connections.registeredAdapter(lane.record.config.adapterId)?.transport
       if (!transport) return
-      lane.receiver.close(); delete lane.receiver
+      this.retire(lane)
       // start changes ref synchronously before its first await: concurrent old-ref
       // operations and lost replies can only join the admitted original transition.
       void this.start(lane, transport)
@@ -198,7 +208,7 @@ export class ConnectionReceivers {
         if (!this.current(lane)) return
         lane.receiver = receiver; delete lane.startup
       } finally {
-        if (lane.receiver !== receiver) receiver.close()
+        if (lane.receiver !== receiver) closeReceiver(receiver)
       }
     } catch { if (!lane.abort.signal.aborted && !observed) lane.startup = failedStartup('check-failed') }
     finally { lane.opening = false }
@@ -213,15 +223,36 @@ export class ConnectionReceivers {
     const lane = this.lanes.get(connectionId)
     if (!lane || lane.record.revision !== revision) return null
     if (!lane.receiver) return { ...(lane.startup ?? { authentication: notTested, transport: notStarted }), intake: notStarted }
+    // SDK probes and the terminal receipt have independent lifetimes.
+    const source = lane.receiver
+    const failed = { state: 'unknown', reason: 'check-failed' } as const
+    let stages: ReceiverObservation = { authentication: notTested, transport: failed, intake: failed }
     try {
-      const { authentication, transport, intake } = parseConnectionObservation(lane.receiver.observation())
-      const receiver = parseConnectionReceiverObservation({ ref: lane.ref, ...lane.receiver.lifecycle() })
-      return { authentication, transport, intake: lane.recoveryFailed || lane.dispatchFailures.size ? { state: 'unknown', reason: 'check-failed' } : intake, receiver }
-    } catch { return { authentication: { state: 'unknown', reason: 'not-tested' }, transport: { state: 'unknown', reason: 'check-failed' }, intake: { state: 'unknown', reason: 'not-started' } } }
+      const { authentication, transport, intake } = parseConnectionObservation(source.observation())
+      stages = { authentication, transport, intake }
+    } catch { /* Retain the independent receiver identity below. */ }
+    if (lane.recoveryFailed || lane.dispatchFailures.size) stages.intake = failed
+    try {
+      const end = terminalReceipt(source)
+      if (end) {
+        if (stages.transport.state === 'ready') stages.transport = failed
+        if (stages.intake.state === 'ready') stages.intake = failed
+      }
+      stages.receiver = parseConnectionReceiverObservation(end
+        ? { ref: lane.ref, state: 'ended', reason: end.reason, nextAttemptAt: end.retryAt }
+        : { ...source.lifecycle(), ref: lane.ref })
+    } catch { /* An unreadable lifecycle does not erase the channel observations. */ }
+    return stages
+  }
+  private retire(lane: Lane): void {
+    if (!lane.receiver) return
+    const receiver = lane.receiver
+    delete lane.receiver
+    closeReceiver(receiver)
   }
   private release(lane: Lane): void {
     lane.abort.abort()
-    try { lane.receiver?.close() } catch { /* This receiver does not own any Agent lifecycle. */ }
+    this.retire(lane)
   }
   close(): void {
     if (this.closed) return
