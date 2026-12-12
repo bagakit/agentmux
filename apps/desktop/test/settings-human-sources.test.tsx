@@ -7,6 +7,7 @@ import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { parseRange } from '../src/renderer/src/components/settings/context/ContextRange'
 import { contextSourcesSettingsModule } from '../src/renderer/src/components/settings/modules/context'
 import { api } from '../src/renderer/src/lib/api'
+import { checkpointSourceSetupDrafts } from '../src/renderer/src/lib/source-setup-draft'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { moteConfig } from './fixtures/mote-workface'
@@ -60,7 +61,11 @@ function row(patch: Partial<HumanSource> = {}): HumanSource {
     coverage: 'unknown', range: null, ...patch }
 }
 let directSearch = false
-beforeEach(() => {
+beforeEach(async () => {
+  // Each case gets a fresh private workstation. Remounts inside a case keep it.
+  await checkpointSourceSetupDrafts()
+  const prior = await api.ui.readSourceSetupDraft()
+  if (prior) await api.ui.writeSourceSetupDraft(prior.revision, null)
   directSearch = false
   useAppStore.setState({ config: { ...moteConfig, workspaces: [] }, sessions: [], scratchTopicSnapshots: {} })
   calls.length = 0
@@ -1005,6 +1010,8 @@ it('preserves the policy and retries only the unresolved source after a partial 
   await act(async () => first.resolve({ ...row(), existing: true }))
   expect(dom.container.textContent).toContain('Host busy')
   expect(dom.container.querySelector('.source-selection__items')?.textContent).toBe('DSECOND')
+  await checkpointSourceSetupDrafts()
+  expect((await api.ui.readSourceSetupDraft())?.draft.adding?.chats).toEqual([{ channelId: 'DSECOND' }])
   await click('Retry failed')
   const writes = client.mock.calls.filter(([name]) => name === 'context.source')
   expect(writes).toHaveLength(3)
@@ -1048,4 +1055,84 @@ it('continues adding from the same verified account on this visit without inheri
   await click('Change account')
   expect(dom.container.querySelector('.verified-account')).toBeNull()
   expect(saveButton()).toBeNull()
+})
+
+
+it('reopens a mixed source draft and saved-row selection without trusting the previous account check', async () => {
+  const chat = () => dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')
+  await render()
+  await dom.click('[data-personal-source] input[role="checkbox"]')
+  await click('Add source')
+  await dom.click('[data-connector-instance="slack:file"]')
+  await click('Check account')
+  await click('Browse conversations')
+  await click('Load more')
+  await dom.click('[role=listbox] [role=option]')
+  await click('Enter ID')
+  await change(chat()!, ' DSECOND ')
+  await change(dom.container.querySelector('.context-policy select')!, 'background')
+  await dom.click('[data-option=full]')
+  await checkpointSourceSetupDrafts()
+  expect((await api.ui.readSourceSetupDraft())?.draft).toEqual({
+    adding: { ...directoryAccount, fromFile: true, manual: ' DSECOND ', chats: [{ channelId: source.channelId, name: 'Design review' }],
+      policy: { enabled: true, retention: 'full', continuous: true } },
+    selected: [{ source, retention: 'metadata' }]
+  })
+  await dom.render(null)
+  calls.length = 0
+  await render()
+  expect(dom.container.querySelector<HTMLInputElement>('[data-personal-source] input[role="checkbox"]')?.checked).toBe(true)
+  await click('Resume adding sources')
+  expect(chat()).toBeNull()
+  expect(dom.container.textContent).not.toContain('Design review')
+  expect(calls.every(([method]) => method === 'context.sources' || method === 'context.accounts')).toBe(true)
+  const client = vi.mocked(api.userContext.call)
+  client.mockResolvedValueOnce({ ...directoryAccount, accountId: 'another-account' })
+  await click('Check account')
+  expect(chat()).toBeNull()
+  expect(dom.container.querySelector('.source-selection')).toBeNull()
+  expect(saveButton()).toBeNull()
+  await click('Check again')
+  expect(chat()?.value).toBe(' DSECOND ')
+  expect(dom.container.querySelector('.source-selection')?.textContent).toContain('Design review')
+  expect(dom.container.querySelector<HTMLSelectElement>('.context-policy select')?.value).toBe('background')
+  expect(dom.container.querySelector<HTMLElement>('.source-policy [aria-checked=true]')?.dataset.option).toBe('full')
+  expect(calls.some(([method]) => ['context.source', 'context.discover', 'context.subscribe', 'context.collect'].includes(method))).toBe(false)
+  await click('Save 2 sources')
+  expect(calls.filter(([method]) => method === 'context.source')).toHaveLength(2)
+  await checkpointSourceSetupDrafts()
+  expect((await api.ui.readSourceSetupDraft())?.draft).toEqual({ adding: null, selected: [{ source, retention: 'metadata' }] })
+  await click('Clear selection')
+  await checkpointSourceSetupDrafts()
+  expect(await api.ui.readSourceSetupDraft()).toBeNull()
+})
+
+it('keeps the latest input after a lost local write reply and clears only the acknowledged draft on cancel', async () => {
+  await render()
+  await click('Add source')
+  await dom.click('[data-connector-instance="slack:file"]')
+  await click('Check account')
+  await click('Enter ID')
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')!
+  const save = api.ui.writeSourceSetupDraft.bind(api.ui)
+  const write = vi.spyOn(api.ui, 'writeSourceSetupDraft').mockImplementationOnce(async (expected, next) => {
+    await save(expected, next)
+    throw new Error('Reply lost')
+  })
+  await change(input, 'CFIRST')
+  await act(async () => { await expect(checkpointSourceSetupDrafts()).rejects.toThrow('Reply lost') })
+  expect(dom.container.textContent).toContain('Retry draft')
+  expect(input.value).toBe('CFIRST')
+  const original = await api.ui.readSourceSetupDraft()
+  await change(input, 'CSECOND')
+  await click('Retry draft')
+  expect(write.mock.calls[1]?.[0]).toBe(original?.revision)
+  expect((await api.ui.readSourceSetupDraft())?.draft.adding?.manual).toBe('CSECOND')
+  await click('Cancel')
+  await checkpointSourceSetupDrafts()
+  await dom.render(null)
+  await render()
+  expect(dom.container.textContent).not.toContain('Resume adding sources')
+  expect(await api.ui.readSourceSetupDraft()).toBeNull()
+  expect(calls.some(([method]) => method === 'context.source')).toBe(false)
 })
