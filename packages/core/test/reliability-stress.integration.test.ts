@@ -1,3 +1,6 @@
+import { cleanupFixtureDaemons } from './helpers/fixture-daemons.js'
+import { runFixtureWorker, withFixtureProgress } from './helpers/fixture-progress.js'
+import contract from '../src/ctxmux-artifact-contract.json' with { type: 'json' }
 import { fixturePath } from './helpers/fixture-values.js'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
@@ -17,7 +20,7 @@ afterEach(async () => {
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
   'AgentMux packaged-runtime reliability and resource composition',
   () => {
-    it('bounds 16 Runs, slow replay, churn, daemon crash, and cleanup through public Core APIs', async () => {
+    it('bounds 16 Runs, slow replay, churn, daemon crash, and cleanup through public Core APIs', withFixtureProgress(120_000, async progress => {
       const root = await mkdtemp(fixturePath("tmp/agentmux-reliability-"))
       roots.push(root)
       const runtimeDirectory = join(root, 'runtime')
@@ -30,20 +33,16 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repositoryRoot }),
         execFileAsync('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd: repositoryRoot })
       ])
-      const result = await execFileAsync(process.execPath, [
-        fileURLToPath(new URL('./fixtures/reliability-stress-worker.mjs', import.meta.url))
-      ], {
+      const daemonPath = resolve(repositoryRoot, 'packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmuxd')
+      const output = await runFixtureWorker(
+        fileURLToPath(new URL('./fixtures/reliability-stress-worker.mjs', import.meta.url)), {
         cwd: repositoryRoot,
-        timeout: 120_000,
         maxBuffer: 4 * 1024 * 1024,
         env: {
           ...process.env,
           AGENTMUX_RUNTIME_DIRECTORY: runtimeDirectory, AGENTMUX_STATE_DIRECTORY: join(runtimeDirectory, 'durable'),
           AGENTMUX_CORE_ENTRY: resolve(repositoryRoot, 'packages/core/dist/index.js'),
-          AGENTMUX_DAEMON_PATH: resolve(
-            repositoryRoot,
-            'packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmuxd'
-          ),
+          AGENTMUX_DAEMON_PATH: daemonPath,
           AGENTMUX_RUN_KERNEL_WORKLOAD: fileURLToPath(
             new URL('./fixtures/run-kernel-workload.mjs', import.meta.url)
           ),
@@ -53,14 +52,14 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
             (line) => !line || line.startsWith('?? .tmp/')
           ) ? '1' : '0'
         }
-      })
+      }, progress).finally(() => cleanupFixtureDaemons(daemonPath, runtimeDirectory))
       const [finalCommit, finalStatus] = await Promise.all([
         execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repositoryRoot }),
         execFileAsync('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd: repositoryRoot })
       ])
       expect(finalCommit.stdout).toBe(sourceCommit.stdout)
       expect(finalStatus.stdout).toBe(trackedDiff.stdout)
-      const report = JSON.parse(result.stdout.trim())
+      const report = JSON.parse(output.trim())
       process.stdout.write(`T017_CORE_RESOURCE_RECEIPT=${JSON.stringify(report)}\n`)
 
       expect(report).toMatchObject({
@@ -74,9 +73,9 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
             )
           },
           ctxmux: {
-            sourceCommit: 'c168c0ab9cd849bfade68461b62684982c71f688',
+            sourceCommit: contract.sources['darwin-arm64'].commit,
             artifactPlatform: 'darwin-arm64',
-            protocolVersion: 17
+            protocolVersion: contract.protocol
           }
         },
         correctness: {
@@ -93,12 +92,26 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       })
       expect(['applied', 'rejected-after-stop']).toContain(report.correctness.stopInputRace.status)
       expect(report.correctness.retainedReplayBytes).toBeLessThanOrEqual(4 * 1024 * 1024)
-      expect(report.samples.afterCleanup.daemon.fds).toBeLessThanOrEqual(
-        report.samples.baseline.daemon.fds +
-          report.budgets.runCount * report.budgets.maxRetainedHistoricalFdsPerRun
-      )
-      expect(report.deltas.daemonFdsPerAttachment).toBeLessThanOrEqual(1)
-      expect(report.deltas.retainedHistoricalFdsPerRun).toBeLessThanOrEqual(2.25)
-    }, 125_000)
+      // Report all measured overages together without skipping recovery or hiding any limit.
+      const { samples, budgets } = report
+      const { baseline, afterRuns, afterReplay, afterAttachments, afterCleanup } = samples
+      function limit(measurement: string, actual: number, maximum: number) {
+        expect.soft(actual, measurement).toBeLessThanOrEqual(maximum)
+      }
+      limit('daemon RSS after creation', afterRuns.daemon.rssKiB, budgets.maxDaemonRssKiB)
+      limit('daemon RSS after replay', afterReplay.daemon.rssKiB, budgets.maxReplayDaemonRssKiB)
+      for (const sample of [baseline, afterRuns, afterAttachments, afterCleanup, afterReplay, samples.recoveredSample])
+        limit('client RSS ' + sample.label, sample.clientRssKiB, budgets.maxClientRssKiB)
+      limit('disposed client RSS', samples.disposedClientRssKiB, Math.min(budgets.maxClientRssKiB, budgets.maxDisposedClientRssKiB))
+      limit('client RSS per attachment', (afterAttachments.clientRssKiB - afterRuns.clientRssKiB) / budgets.runCount, budgets.maxClientRssPerAttachmentKiB)
+      limit('client replay increment', afterReplay.clientRssKiB - afterAttachments.clientRssKiB, budgets.maxReplayClientIncrementKiB)
+      limit('daemon threads per Run', (afterRuns.daemon.threads - baseline.daemon.threads) / budgets.runCount, budgets.maxDaemonThreadsPerRun)
+      limit('daemon FDs per Run', (afterRuns.daemon.fds - baseline.daemon.fds) / budgets.runCount, budgets.maxDaemonFdsPerRun)
+      limit('cleanup RSS drift', afterCleanup.daemon.rssKiB - baseline.daemon.rssKiB, budgets.maxCleanupRssDriftKiB)
+      limit('cleanup thread drift', afterCleanup.daemon.threads - baseline.daemon.threads, budgets.maxCleanupThreadDrift)
+      limit('cleanup FDs', afterCleanup.daemon.fds, baseline.daemon.fds + budgets.runCount * budgets.maxRetainedHistoricalFdsPerRun)
+      limit('FD per attachment', report.deltas.daemonFdsPerAttachment, 1)
+      limit('historical FDs per Run', report.deltas.retainedHistoricalFdsPerRun, 2.25)
+    }), 0)
   }
 )
