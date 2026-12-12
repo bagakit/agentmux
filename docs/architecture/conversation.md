@@ -119,14 +119,18 @@ Core 经 [`SessionHistoryObservationPool`](../../packages/core/src/session-histo
 captured 历史由 Session Store 持有，当前或近期窗口只是查询，不是保留上限。Session 的 SQLite 数据库保存 captured 流身份、版本头与最新记录／顺序指针，原生历史不复制进来（[captured-history.ts](../../packages/core/src/captured-history.ts)）：
 
 - 近期 Timeline 先沿原 Session、epoch 和记录种类的索引选择有界记录头，组成输入、活动状态和其他活动三组窗口。只对入选头读取最新版本正文，返回记录按首次提交顺序排列。
+- 新增版本只保存一份正文。[captured-body.ts](../../packages/core/src/captured-body.ts) 按版本独立编码非输入类工具记录。小记录、超出单帧预算或压缩收益不足的记录直接保存 JSON。采用 Zstd 的记录将绑定 revision 的校验值和压缩帧存入原列，原文长度及排序时间随版本写入窄表 `captured_tool_frames`。计量与选页按原文字节，读取正文只解码选中版本。帧损坏时保留该版本的缺口，不用最新版本代替。
+- 启用压缩写入前，同库所有读写端及恢复、回切候选均须支持这种帧。已有 JSON 和原生历史保持原样，启动时不批量转换。用 `packages/core:captured-storage-cost` [分阶段验证](../../packages/core/test/captured-storage-cost.test.ts)追加、重放、替换、完整页读取和备份还原，计量口径见[持久化合同](../design/behavior/persistence.md)。
 - 每个流有一个私有、耐久、排他的退休切点（`captured_retirement_cuts`），由该规则下第一次改动内容的普通写入，从写入前的序号原子建立。切点及之前的正文保持原样，直到用户确认的显式回收；新写入首次替代规则之前的头版本时，该头版本同样受保护。打开、读取、内容不变的写入与旧格式接管都不建立或移动切点；接管来的原件在之后第一次普通写入前已受保护。
-- 退休沿用 SQLite 原列中的 TEXT `'null'` 标记，保留版本头、内容 revision、序号和 epoch。正文在替代版本的同一事务内、插入新正文之前退休，继续复用溢出页。支持该标记的旧 writer 和 reader 沿原库读写，旧 reader 越过退休头后继续读取后续版本。
+- 退休沿用 SQLite 原列中的 TEXT `'null'` 标记，保留版本头、内容 revision、序号和 epoch。正文在替代版本的同一事务内、插入新正文之前退休，继续复用溢出页。压缩版本同时移除对应的窄表项。
 - 已准备顺序索引的流，在原写入持久确认后独立保存该版本的排序证据，以原 Session、epoch、序号和 revision 绑定。后续写入核实这个证据才退休该版本，证据缺失时原正文继续保留。未准备顺序索引的流沿用原退休规则。版本证据随原版本删除，顺序投影随原流删除。
 - 读到已退休的正文时，`capturedBodyGaps` 生成一个读取范围内的 `AGENT_CONVERSATION_VERSION_UNAVAILABLE` gap（不为每个退休版本持久化一条 gap）；分页沿版本头前进，使用该 Session 的索引与有界结果，不加载累计历史，也不扫描无关 Session。读者可见的合同见[协议《Ordering and coverage》](../specs/conversation-protocol.md#ordering-and-coverage)。
 
 已有的 captured JSONL 只接管一次（[captured-history-import.ts](../../packages/core/src/captured-history-import.ts) 的 `importCapturedFile`）：沿 writer、事务、source generation 与 durability 边界进行，保留全部完整记录与原文件（`archiveCapturedOriginal` 按内容摘要归档），确认同一个 source witness，之后只有一个活跃的事实 owner，没有双写或 fallback reader。确认结果不确定时，按原事务对账。末尾不完整的记录保留字节与诊断，之前完整的历史照常保留。
 
-captured 正文由原写事务确认。过程窄索引由同一 Store 在原写确认后维护，以 Session、epoch、序号、记录身份和 revision 关联。索引写失败留可观察记录，原写回执照常交付。命中可独立解释的步骤时，SQLite 只读取该版本的窄头。缺头时先查正文长度，在当前选页预算内定点读取，能生成窄头时在读事务结束后核对原版本再补写。需要完整语义的记录依旧由其原版本正文给出。超预算的记录使用[精确版本续位](../specs/conversation-protocol.md#process-outline-and-group-pages)，原窗口仍可读。
+原写事务先持久确认正文。同一 Store 在独立事务内维护排序和过程摘要，各用一个保存点。单项失败时保留另一项，整笔回滚后只重做被撤销的成功项。提交结果未知时不重交。派生失败按索引告警，原写回执照常交付。重放原记录可追平排序。
+
+过程窄索引以 Session、epoch、序号、记录身份和 revision 关联。命中可独立解释的步骤时，SQLite 只读取该版本的窄头。缺头时先查正文长度，在当前选页预算内定点读取，能生成窄头时在读事务结束后核对原版本再补写。需要完整语义的记录依旧由其原版本正文给出。超预算的记录使用[精确版本续位](../specs/conversation-protocol.md#process-outline-and-group-pages)，原窗口仍可读。
 
 过程分组只在 Core 内从当前有界成员得出。折叠后的网络与 DOM 成本按组增长，源端挑选和 Core 投影仍与该页成员数有关。原生历史由 Provider 持有，复用受同一文件见证限定的读取范围，未索引冷源首次仍须读取确定成员与版本所需的原始字节。
 
