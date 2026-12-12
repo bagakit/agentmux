@@ -78,7 +78,7 @@ Control 接口表达目标位置与操作回执。客户端负责可见表面与
 
 ## 安装与随包 Runtime
 
-可移植 API 可以独立使用。要在本机执行 Run，先核对平台和[随包校验清单](src/ctxmux-artifact-contract.json)。[macOS arm64](vendor/ctxmux/darwin-arm64/manifest.json) 与 [Linux x64](vendor/ctxmux/linux-x64/manifest.json) 各有固定的源码提交和二进制。两个平台使用同一份 SDK tarball，开发时从它读取官方类型，构建时将 SDK 私有打包进 `CtxmuxRunAdapter`。核验旧安装和新候选时，分别按各自清单的 `sdk.archive.path` 取包，并核对长度、SHA-256 和包内名称、版本。换包时同步更新开发依赖、工作区覆盖项和冻结锁，旧文件名不作为别名保留。公共 API 不导出 ctxmux SDK 或 wire 类型，运行时无需下载、相邻仓库、外部 `@ctxmux/sdk` 或全局 `ctxmux`。
+可移植 API 可以独立使用。要在本机执行 Run，先核对平台和[随包校验清单](src/ctxmux-artifact-contract.json)。[macOS arm64](vendor/ctxmux/darwin-arm64/manifest.json) 与 [Linux x64](vendor/ctxmux/linux-x64/manifest.json) 各有固定的源码提交和二进制。两个平台使用同一份 SDK tarball，开发时从它读取官方类型，构建时将 SDK 私有打包进 `CtxmuxRunAdapter`。核验旧安装和新候选时，分别按各自清单的 `sdk.archive.path` 取包，并核对长度、SHA-256 和包内名称、版本。仓库中的 SDK 归档文件名包含其 SHA-256，避免包管理器在版本号相同时复用旧文件。换包时同步更新开发依赖、工作区覆盖项和冻结锁，删除旧归档。用[归档测试](test/ctxmux-sdk-archive.test.ts)逐件核对实际装入的 SDK。公共 API 不导出 ctxmux SDK 或 wire 类型，运行时无需下载、相邻仓库、外部 `@ctxmux/sdk` 或全局 `ctxmux`。
 
 `ctxmux` 与 `ctxmuxd` 按平台选择产物。安装时，[`postinstall`](bin/install-ctxmux.mjs) 先核验 manifest、源码身份、二进制长度与 SHA-256，再恢复可执行位。这一步无需先构建 Core，也不访问网络、宿主配置或已有 Run。若安装时使用 `--ignore-scripts`，包管理器可能留下不可执行的二进制。启用安装脚本后重新安装以完成核验。
 
