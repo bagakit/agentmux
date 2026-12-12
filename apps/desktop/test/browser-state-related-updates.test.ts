@@ -1,7 +1,7 @@
+// @vitest-environment happy-dom
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import ts from 'typescript'
+import { useAppStore } from '../src/renderer/src/store'
 import { createWorkspaceLayout, moveTabToNewGroup, type SplitDirection } from '@agentmux/layout'
 import type { BrowserSnapshot } from '../src/shared/contracts'
 import { reduceBrowserEvent } from '../src/renderer/src/lib/browser-state'
@@ -102,38 +102,48 @@ describe('Browser updated projection preserves unrelated work surfaces', () => {
     expect(changed.layouts).toBe(current.layouts)
   })
 
-  it('executes the actual definition-excluded Store applyBrowserEvent body with the real reducer', () => {
-    // AST extraction isolates this product glue. set is a synchronous double; no Renderer/App/healthy Run is launched.
-    const source = readFileSync(new URL('../src/renderer/src/store.ts', import.meta.url), 'utf8')
-    const file = ts.createSourceFile('store.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    expect((file as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics).toEqual([])
-    const methods: ts.MethodDeclaration[] = []
-    const visit = (node: ts.Node) => {
-      if (ts.isMethodDeclaration(node) && node.name.getText(file) === 'applyBrowserEvent') methods.push(node)
-      ts.forEachChild(node, visit)
-    }
-    visit(file)
-    expect(methods).toHaveLength(1)
-    const body = methods[0]!.body
-    expect(body).toBeDefined()
-    const calls: string[] = []
-    const findCalls = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) calls.push(node.expression.text)
-      ts.forEachChild(node, findCalls)
-    }
-    findCalls(body!)
-    expect(calls).toContain('reduceBrowserEvent')
+  it('preserves unrelated projections while applying real page and control updates through the Store', () => {
     const { state, updated } = fixture('right')
-    let projected = state
-    const set = (update: (current: typeof state) => typeof state) => { projected = update(state) }
-    const parameters = methods[0]!.parameters.map(parameter => parameter.getText(file)).join(', ')
-    const apply = new Function('set', 'get', 'pendingNativeBrowsers', 'reduceBrowserEvent', `return function(${parameters}) ${body!.getText(file)}`)(set, () => projected, new Map(), reduceBrowserEvent)
-    apply({ type: 'updated', browser: updated })
-    expect(projected.tabs.mixed.regions.primary).toMatchObject({ title: 'Updated' })
-    expect(projected.tabs['unrelated-tab']).toBe(state.tabs['unrelated-tab'])
-    expect(projected.tabs['agent-tab']).toBe(state.tabs['agent-tab'])
-    expect(projected.layouts).toBe(state.layouts)
+    const original = useAppStore.getState()
+    const { applyBrowserEvent, applyBrowserControl } = original
+    const appLinkPrompt = { requestId: 'pending', url: 'example-app://open', scheme: 'example-app' }
+    const control = { revision: 7, owner: 'agent' as const, activeOperationId: 'running', inputIsolation: 'isolated' as const }
+    const receipt = { id: updated.id, navigationId: updated.navigationId,
+      control: { ...control, activeOperationId: null, agent: { hostId: 'local', agentSessionId: 'original' } } }
+    const browser = { ...updated, appLinkPrompt, control, presentationRevision: 1 }
+    try {
+      useAppStore.setState(state)
+      applyBrowserEvent({ type: 'updated', browser })
+      const current = useAppStore.getState()
+      applyBrowserEvent({ type: 'updated', browser: { ...browser, presentationRevision: 2 } })
+      applyBrowserControl({ ...receipt, navigationId: 'foreign' })
+      applyBrowserControl({ ...receipt, control: { ...control, revision: 6 } })
+      expect(useAppStore.getState()).toBe(current)
+      applyBrowserControl(receipt)
+      const confirmed = useAppStore.getState()
+      expect(confirmed.tabs.mixed!.regions.primary).toMatchObject({ title: 'Updated', appLinkPrompt,
+        control: { ...control, agent: receipt.control.agent } })
+      applyBrowserControl({ ...receipt, control: { ...receipt.control, agent: null } })
+      expect(useAppStore.getState()).toBe(confirmed)
+      applyBrowserControl({ ...receipt, control: { ...receipt.control, revision: 8, agent: null } })
+      const projected = useAppStore.getState()
+      expect(projected.tabs.mixed!.regions.primary).toMatchObject({ appLinkPrompt, control: { agent: null, revision: 8 } })
+      expect(projected.tabs['unrelated-tab']).toBe(state.tabs['unrelated-tab'])
+      expect(projected.tabs['agent-tab']).toBe(state.tabs['agent-tab'])
+      expect(projected.layouts).toBe(state.layouts)
+    } finally { useAppStore.setState(original, true) }
   })
+
+  it('fills only cold owners when the same-navigation restore reply follows a live update', () => {
+    const { state, updated } = fixture('right')
+    const current = reduceBrowserEvent(state, { type: 'updated', browser: updated })
+    const released = reduceBrowserEvent(current, { type: 'released', id: updated.id, navigationId: updated.navigationId })
+    const cold = reduceBrowserEvent(released, { type: 'updated', browser: updated }, updated.navigationId)
+    expect(cold.tabs.mixed!.regions.primary).not.toHaveProperty('nativeOwnerReleased')
+    const live = reduceBrowserEvent(released, { type: 'updated', browser: { ...updated, title: 'Latest' } })
+    expect(reduceBrowserEvent(live, { type: 'updated', browser: updated }, updated.navigationId)).toBe(live)
+  })
+
 })
 
 
