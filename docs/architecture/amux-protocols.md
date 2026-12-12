@@ -27,6 +27,8 @@ Core 将 `packages/core/protocols/` 中的 `.amux.prompt.md` 元数据、模板�
 
 长步骤在构建时组成独立手册，实际任务只带权限边界和读取命令。CLI 根据[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)中的静态文档标识，在本地返回一个手册的 Markdown。操作名、只读标志和正文可核对。没有远端资源、模型调用或业务写入。读取回执只能证明返回过说明，采用与复用由[后续任务评测](../testing/mote-knowledge-reuse.md)另行验证。
 
+新 Session 的 `MEMORY.md` 只提供导航。Host 按知识文件上限读取至多 1 MiB，替换受管标记后再判断大小。Core 以最终转义后的消息试装可选上下文，依次尝试 `text`、可选的 `compactText` 和标明原路径的 `omittedText`。三者随同一次创建意图冻结并签名。紧凑版保留全组状态，状态超过 8 KiB 时只报各类数量，另列至多 12 个不同的本地 Markdown 路径提示。省略或未列出均不能推定规则有效。超出读取上限、版本不稳或解码失败时保留诊断和原路径。接班仍须核对当前原件。
+
 ### 知识沉淀的业务入口
 
 场景模板限定当前任务，阶段手册组合步骤，共用片段定义单个判断。普通 Takeover 由 [agentTakeoverInput](../../packages/core/src/agent-takeover-context.ts)提供接手指令及准确来源，交给[已有会话](../../packages/core/src/public-rpc-takeover-delivery.ts)和新建接手都使用这一入口。原资料引用只确定读取范围。普通交接不附加 Mote 任务。对晋升的两个分支，先看 Core 确定的目标，再读初始化或加入已有 Mote 的模板。

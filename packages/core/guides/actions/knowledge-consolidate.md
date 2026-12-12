@@ -12,4 +12,6 @@ A temporary request applies to this task alone. Do not mirror project files or m
 
 [Integrate](../../protocols/knowledge-consolidation.amux.prompt.md#integrate "amux:include")
 
+[Organize history](../../protocols/knowledge-consolidation.amux.prompt.md#cooling "amux:include")
+
 [Verify](../../protocols/knowledge-consolidation.amux.prompt.md#verify "amux:include")

@@ -22,6 +22,6 @@ Read only the procedure named by the task. Reuse it in this context.
 
 For lasting Mote updates read amux knowledge memory --help. Review omissions with
 amux knowledge dream --help. For ordinary Markdown use amux knowledge correct --help.
-Check is read-only. Apply requires explicit authority.
+For a separately authorized history move use cooling:true in the consolidation procedure. Check is read-only. Apply requires explicit authority.
 These local documents read no user data. Use the original Mote, Topic and Files owners
 for reads, permissions and write receipts. A method never expands the allowed scope.
