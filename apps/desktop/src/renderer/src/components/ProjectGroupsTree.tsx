@@ -24,6 +24,8 @@ const ThemeActionUnlinkIcon = semanticIconComponent('action.unlink')
 const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 
 
+const groupsNavigationId = 'space:project-groups'
+
 export function ProjectGroupsTree({ projects, onOpen, query, activeProjectId, onCreate, onEdit, onDissolve, visible }: {
   visible: boolean
   onOpen(project: GroupProject): Promise<void>
@@ -41,17 +43,19 @@ export function ProjectGroupsTree({ projects, onOpen, query, activeProjectId, on
   const hosts = useAppStore(state => state.config?.hosts)
   const mainSurface = useAppStore(state => state.mainSurface)
   const displayPath = usePathDisplay()
-  const filtering = Boolean(query.trim()), sectionCollapsed = !filtering && collapsed['space:project-groups'] === true
-  if (!groups.length) return null
+  const filtering = Boolean(query.trim()), sectionCollapsed = !filtering && collapsed[groupsNavigationId] === true
+  const groupsShown = useMemo(() => groups.flatMap(group => {
+    const members = group.projectIds.map(id => ({ id, ...projectGroupMember(id, projects) }))
+    const shown = filtering ? members.filter(member => matchesSpaceQuery(query, group.name, member.name, member.path, displayPath(member.path, member.hostId ?? undefined),
+      member.project?.deviceLabel ?? hosts?.find(host => host.id === member.hostId)?.label, member.hostId ?? undefined)) : members
+    return shown.length ? [{ group, shown, projectIds: filtering ? shown.map(member => member.id) : group.projectIds }] : []
+  }), [groups, projects, filtering, query, displayPath, hosts])
+  if (!groupsShown.length) return null
   return <nav className="project-list project-groups" aria-label="Project groups">
-    <SpaceSectionHeader label="Project groups" count={groups.length} icon={<ThemeObjectLinkIcon size={14} />}
-      expanded={!sectionCollapsed} filtering={filtering} onToggle={() => toggle('space:project-groups')}
+    <SpaceSectionHeader label="Project groups" count={groupsShown.length} icon={<ThemeObjectLinkIcon size={14} />}
+      navigationId={groupsNavigationId} expanded={!sectionCollapsed} filtering={filtering} onToggle={() => toggle(groupsNavigationId)}
       createLabel="Create project group" onCreate={async () => onCreate()} />
-    {sectionCollapsed ? null : groups.map(group => {
-      const members = group.projectIds.map(id => ({ id, ...projectGroupMember(id, projects) }))
-      const shown = filtering ? members.filter(member => matchesSpaceQuery(query, group.name, member.name, member.path, displayPath(member.path, member.hostId ?? undefined),
-        member.project?.deviceLabel ?? hosts?.find(host => host.id === member.hostId)?.label, member.hostId ?? undefined)) : members
-      if (!shown.length) return null
+    {sectionCollapsed ? null : groupsShown.map(({ group, shown, projectIds }) => {
       const key = `project-group:${group.groupId}`, folded = !filtering && collapsed[key] === true
       const active = group.projectIds.includes(activeProjectId ?? '') && mainSurface === 'workbench'
       const depth = { '--rail-depth': 1 } as CSSProperties
@@ -59,17 +63,13 @@ export function ProjectGroupsTree({ projects, onOpen, query, activeProjectId, on
         <div className="project-rail-row-shell project-group__heading" style={depth} data-space-entry>
           <SpaceDisclosure icon={<ThemeObjectLinkIcon size={13} />} expanded={!folded} label={`${folded ? 'Expand' : 'Collapse'} ${group.name}`}
             disabled={filtering} onToggle={() => toggle(key)} />
-          <button type="button" className="project-rail-row project-rail-row--disclosure" title={`${group.name} · ${members.length} projects · Double-click to edit`}
-            onDoubleClick={() => onEdit(group)}
-            data-space-nav={key} data-space-parent="space:project groups" data-space-expanded={!folded}
-            onClick={() => {
-              const preferred = members.find(member => member.id === activeProjectId && member.project) ?? members.find(member => member.project)
-              if (preferred?.project) void onOpen(preferred.project)
-              else if (folded) toggle(key)
-            }}>
-            <span className="project-rail-row__identity"><strong>{group.name}</strong></span><small className="project-group__count">{members.length}</small>
+          <button type="button" className="project-rail-row project-rail-row--disclosure"
+            title={filtering ? `${group.name} · Clear search to collapse` : `${folded ? 'Expand' : 'Collapse'} ${group.name}`}
+            data-space-nav={key} data-space-parent={groupsNavigationId} data-space-expanded={filtering ? undefined : !folded}
+            aria-expanded={!folded} aria-disabled={filtering || undefined} onClick={() => { if (!filtering) toggle(key) }}>
+            <span className="project-rail-row__identity"><strong>{group.name}</strong></span><small className="project-group__count">{shown.length}</small>
           </button>
-          <GroupActivity projects={projects} projectIds={group.projectIds} visible={visible} />
+          <GroupActivity projects={projects} projectIds={projectIds} visible={visible} />
           <span className="project-group__actions"><IconButton type="button" aria-label={`Edit ${group.name}`} title="Edit project group" onClick={() => onEdit(group)}><ThemeActionEditIcon size={12} /></IconButton>
             <IconButton type="button" aria-label={`Dissolve ${group.name}`} title="Dissolve project group" onClick={() => onDissolve(group)}><ThemeActionUnlinkIcon size={12} /></IconButton></span>
         </div>
