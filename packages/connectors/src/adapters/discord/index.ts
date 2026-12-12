@@ -18,7 +18,7 @@ import { discordConfig, discordFailure, discordId, discordMessage } from './prot
 import { createDiscordHistory, discordReplyTo } from './history.js'
 import { createDiscordApi } from './api.js'
 
-type Receiver = { config: ConnectionConfig; signal: AbortSignal; botId: string; observed: boolean; callbackFailure: string | null }
+type Receiver = { config: ConnectionConfig; signal: AbortSignal; botId: string }
 type Witness = { receiver: Receiver; raw: string; event?: VerifiedIngressEvent }
 type ReceiverOwner = { signal: AbortSignal; ended: AbortSignal; released: Promise<void> }
 const owners = new Map<string, ReceiverOwner>()
@@ -192,8 +192,12 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
   ): Promise<ConnectionIngressReceiver> {
     const { config, credential, signal } = input
     const authentication = { state: 'ready' } as const
-    const receiver: Receiver = { config, signal: AbortSignal.any([signal, failed.signal]), botId: identity.botId, observed: false, callbackFailure: null }
+    const receiver: Receiver = { config, signal: AbortSignal.any([signal, failed.signal]), botId: identity.botId }
     const ready = new Set<number>(), cursorFailures = new Set<number>()
+    // RESUME can replay dispatches before RESUMED. Retire only the disconnected
+    // shard's evidence and keep late custody callbacks on their original socket.
+    const intake = new Map<number, { observed: boolean; callbackFailure: string | null }>()
+    const disconnect = (shard: number) => { ready.delete(shard); intake.delete(shard) }
     const storage = () => input.storage()
     const observeActor = (user: APIUser) => {
       try {
@@ -235,16 +239,16 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
     manager.on(WebSocketShardEvents.Resumed, shard => markReady(shard))
     manager.on(WebSocketShardEvents.Closed, (code, shard) => {
       if (receiver.signal.aborted) return
-      ready.delete(shard)
+      disconnect(shard)
       if (!rejectedGateway.has(code)) return
       gatewayIssue = 'platform-rejected'
       input.observeStages?.({ authentication, transport: { state: 'unavailable', reason: gatewayIssue } })
       queueMicrotask(() => finish({ automatic: false, reason: 'native-rejected' }))
     })
-    manager.on(WebSocketShardEvents.Error, (_error, shard) => { ready.delete(shard) })
+    manager.on(WebSocketShardEvents.Error, (_error, shard) => disconnect(shard))
     manager.on(WebSocketShardEvents.SocketError, (error, shard) => {
       if (receiver.signal.aborted) return
-      ready.delete(shard)
+      disconnect(shard)
       gatewayIssue = transportFailure(error)
       input.observeStages?.({ authentication, transport: { state: 'unavailable', reason: gatewayIssue } })
     })
@@ -252,6 +256,8 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
     const tails = new Map<number, Promise<void>>()
     manager.on(WebSocketShardEvents.Dispatch, (payload, shard) => {
       const originalSession = sessions.get(shard)
+      const socket = intake.get(shard) ?? { observed: false, callbackFailure: null }
+      if (!intake.has(shard)) intake.set(shard, socket)
       const previous = tails.get(shard) ?? Promise.resolve()
       const work = previous.then(async () => {
         if (receiver.signal.aborted) return
@@ -262,13 +268,17 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
           let custodyFailed = false
           try { await handleDiscordInteraction({ config, interaction: payload.d, botId: identity.botId, rest: this.clients.rest(config, credential), signal: receiver.signal,
             ...(input.questionForm ? { questionForm: input.questionForm } : {}),
-            callbackObservation: confirmed => { if (!confirmed) receiver.callbackFailure = payload.d.id; else if (receiver.callbackFailure === payload.d.id) receiver.callbackFailure = null },
+            callbackObservation: confirmed => { if (!confirmed) socket.callbackFailure = payload.d.id; else if (socket.callbackFailure === payload.d.id) socket.callbackFailure = null },
             receive: async (event, acknowledge) => {
               const witness: Witness = { receiver, raw: JSON.stringify(payload), event }; this.witnesses.add(witness)
-              try { return await input.receive({ raw: witness.raw, transportProof: witness }, acknowledge) }
+              try {
+                const saved = await input.receive({ raw: witness.raw, transportProof: witness }, acknowledge)
+                socket.observed = true
+                return saved
+              }
               catch (error) { custodyFailed = true; throw error }
               finally { this.witnesses.delete(witness) }
-            } }) } catch (error) { if (custodyFailed) throw error; receiver.callbackFailure = payload.d.id }
+            } }) } catch (error) { if (custodyFailed) throw error; socket.callbackFailure = payload.d.id }
           const user = payload.d.member?.user ?? payload.d.user
           if (payload.d.application_id === config.application.appId && user && !user.bot) observeActor(user)
         }
@@ -279,7 +289,7 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
               value: { kind: 'json', value: { applicationId: config.application.appId, channelId: discordId(message.channel_id), messageId: discordId(message.id) } } }) } catch { /* Only the original publication witness is unconfirmed; native input still works. */ }
           } else if (!message.author.bot && !message.webhook_id) {
             const witness = { receiver, raw: JSON.stringify(payload) }; this.witnesses.add(witness)
-            try { await input.receive({ raw: witness.raw, transportProof: witness }, () => undefined); receiver.observed = true }
+            try { await input.receive({ raw: witness.raw, transportProof: witness }, () => undefined); socket.observed = true }
             finally { this.witnesses.delete(witness) }
             observeActor(message.author as APIUser)
           }
@@ -289,12 +299,23 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
       }).catch(() => finish({ automatic: true, reason: 'check-failed' }))
       tails.set(shard, work)
     })
+    const intakeObservation = (): ConnectionObservation['intake'] => {
+      if (cursorFailures.size) return { state: 'unknown', reason: 'cursor-unavailable' }
+      const unconfirmed = { state: 'unknown', reason: 'check-failed' } as const
+      if (failed.signal.aborted || ready.size !== gateway.shards) return unconfirmed
+      let observed = false
+      for (const socket of intake.values()) {
+        if (socket.callbackFailure) return unconfirmed
+        observed ||= socket.observed
+      }
+      return observed ? { state: 'ready' } : unknown
+    }
     const result: ConnectionIngressReceiver = { close, closed: failed.signal,
       lifecycle: () => failed.signal.aborted ? { state: 'ended', reason: (failed.signal.reason as ConnectionReceiverEnd).reason }
         : { state: ready.size === gateway.shards ? 'ready' : 'recovering' },
       observation: () => ({ authentication, transport: failed.signal.aborted || gatewayIssue ? { state: 'unavailable', reason: gatewayIssue ?? 'check-failed' }
         : ready.size === gateway.shards ? { state: 'ready' } : { state: 'unknown', reason: 'check-failed' },
-        intake: cursorFailures.size ? { state: 'unknown', reason: 'cursor-unavailable' } : ready.size !== gateway.shards || receiver.callbackFailure ? { state: 'unknown', reason: 'check-failed' } : receiver.observed ? { state: 'ready' } : unknown, delivery: unknown }) }
+        intake: intakeObservation(), delivery: unknown }) }
     try {
       await manager.connect()
     } catch (error) {
