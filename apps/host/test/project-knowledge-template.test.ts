@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { beforeAll, expect, it, onTestFinished } from 'vitest'
+import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { parseProjectTemplateResult, type ProjectTemplateParams } from '@agentmux/core/control'
 import { FileReadOwner } from '../src/file-read-owner.js'
@@ -19,7 +20,7 @@ beforeAll(async () => {
   await promisify(execFile)(process.execPath, [resolve('apps/host/scripts/build-workspace-move-helper.mjs')])
 }, 60000)
 
-async function fixture(options: OrdinaryWorkspaceFilesOptions = {}, child = false) {
+async function fixture(options: OrdinaryWorkspaceFilesOptions = {}, child: boolean | 'worktree' = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'project-template-')))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const workspace = { id: 'workspace-A', hostId: 'local', path: join(root, 'original') }
@@ -29,7 +30,8 @@ async function fixture(options: OrdinaryWorkspaceFilesOptions = {}, child = fals
   const zoneId = 'zone-A', spaceId = 'space-A'
   await spatial.commit({ expectedRevision: 0, graph: {
     spaces: [{ spaceId, kind: 'folder', hostId: workspace.hostId, name: 'Research', projectId: spaceId, directoryPath: workspace.path }],
-    zones: [{ zoneId, kind: 'directory', workspaceId: workspace.id, hostId: workspace.hostId, directoryPath: zonePath, branch: null }],
+    zones: [{ zoneId, kind: child === 'worktree' ? 'worktree' : 'directory', workspaceId: workspace.id, hostId: workspace.hostId,
+      directoryPath: zonePath, branch: child === 'worktree' ? 'feature' : null }],
     bindings: [{ zoneId, spaceId }], tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {}
   } })
   const ordinary = new OrdinaryWorkspaceFiles({ helperPath, ...options })
@@ -40,15 +42,23 @@ async function fixture(options: OrdinaryWorkspaceFilesOptions = {}, child = fals
   const call = async (params: ProjectTemplateParams, credentials: Parameters<typeof applyProjectTemplate>[3] = context) =>
     parseProjectTemplateResult(await applyProjectTemplate(params, files, spatial, credentials), params)
   const target = { spaceId, resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, zoneId, zonePath } }
-  const preview = () => call({ ...target, action: 'preview' })
-  const prepare = async () => {
-    const result = await preview()
+  const topic = async (topicId: string) => {
+    const { graph, revision } = (await spatial.read())!
+    await spatial.commit({ expectedRevision: revision, graph: addProjectTopic(graph, {
+      spaceId, sourceZoneId: zoneId, topicId, title: 'Research', expectedRevision: revision
+    }) })
+    return { spaceId, topicId, resource: { ...target.resource, zoneId: projectTopicZoneId(topicId) } }
+  }
+  const preview = (location: Pick<ProjectTemplateParams, 'spaceId' | 'resource' | 'topicId'> = target) =>
+    call({ ...location, action: 'preview' })
+  const prepare = async (location: Parameters<typeof preview>[0] = target) => {
+    const result = await preview(location)
     expect(result.issue).toBeUndefined()
     expect(result.preview).toMatch(/^[0-9a-f]{64}$/u)
-    return { ...target, operationId: 'template-original', action: 'apply' as const, expectedPreview: result.preview! }
+    return { ...location, operationId: location.topicId ?? 'template-original', action: 'apply' as const, expectedPreview: result.preview! }
   }
   const inspect = () => call({ ...target, operationId: 'template-original', action: 'inspect' })
-  return { root, workspace, zonePath, spatial, files, context, target, preview, prepare, call, inspect }
+  return { root, workspace, zonePath, spatial, files, context, target, topic, preview, prepare, call, inspect }
 }
 
 it.each([false, true])('previews without writes, initializes the exact directory and inspects without replay (nested=%s)', async child => {
@@ -153,6 +163,36 @@ it('does not attribute a moved directory to a new parent at the old path', async
   expect(inspected.items[1]?.status).toBe('exists')
   expect(inspected.items[1]?.message).not.toContain('Original directory creation observed')
   expect(await readdir(f.zonePath)).toEqual(['refs'])
+}, 30000)
+
+it('keeps same-title Topic materials separate in the selected worktree and preserves project files', async () => {
+  const f = await fixture({}, 'worktree')
+  const first = await f.topic('23456789ABCD')
+  const second = await f.topic('23456789ABCE')
+  const before = await f.spatial.read()
+  await writeFile(join(f.zonePath, 'README.md'), 'Project notes')
+  const request = await f.prepare(first)
+  expect(await readdir(f.zonePath)).toEqual(['README.md'])
+  const created = await f.call(request)
+  expect(created.issue).toBeUndefined()
+  expect(created.topicId).toBe(first.topicId)
+  const directory = `.amux/topics/${first.topicId}`
+  expect(created.items.map(item => [item.path, item.status])).toEqual([
+    ['.amux', 'created'], ['.amux/topics', 'created'], [directory, 'created'],
+    [directory + '/README.md', 'created'], [directory + '/refs', 'created'], [directory + '/outcome', 'created']
+  ])
+  const edited = join(f.zonePath, directory, 'README.md')
+  await writeFile(edited, 'First discussion')
+  const other = await f.call(await f.prepare(second))
+  expect(other.issue).toBeUndefined()
+  expect(other.items.map(item => item.status)).toEqual(['exists', 'exists', 'created', 'created', 'created', 'created'])
+  expect(await readFile(join(f.zonePath, '.amux/topics', second.topicId, 'README.md'), 'utf8')).toContain('[References](refs/)')
+  expect((await f.call(request)).issue).toBeTruthy()
+  expect((await f.preview(first)).preview).toBeUndefined()
+  expect(await readFile(edited, 'utf8')).toBe('First discussion')
+  expect(await readFile(join(f.zonePath, 'README.md'), 'utf8')).toBe('Project notes')
+  expect(await readdir(f.workspace.path)).toEqual(['sub'])
+  expect(await f.spatial.read()).toEqual(before)
 }, 30000)
 
 it('routes the compiled template CLI to the original Host and verifies the target through a read-only check', async () => {
