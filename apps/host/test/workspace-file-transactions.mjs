@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -16,9 +16,10 @@ export async function verifyWorkspaceFileTransactions({ helper, syncFaultHelper,
   const calls = [], cases = [], children = new Set()
   const receipt = { schema: 'agentmux.file-transactions.v1', passed: false, platform: process.platform, arch: process.arch,
     helper: { path: helper, sha256: hash(await readFile(helper)) }, cases, calls, cleanup: {} }
-  function start(parent, name, { expected = revision('old'), content = 'new', exclusive = false, fault = '', createMode, sendInput = true, executable = helper, action = 'write' } = {}) {
-    const args = ['--workspace-file', action, parent, name, expected ?? 'null', exclusive ? '1' : '0', '1', fault, '0', '0', '0', 'null',
-      ...(createMode === undefined ? [] : [String(createMode)])]
+  function start(parent, name, { expected = revision('old'), content = 'new', exclusive = false, fault = '', createMode, sendInput = true, executable = helper, action = 'write', createScope } = {}) {
+    const args = ['--workspace-file', action, createScope?.root ?? parent, name, expected ?? 'null', exclusive ? '1' : '0', '1', fault, '0', '0', '0', 'null',
+      ...(createMode === undefined ? [] : [String(createMode)]),
+      ...(createScope ? ['--create-scope', createScope.path, createScope.rootWitness, createScope.parentWitness] : [])]
     const child = spawn(executable, args, { cwd: parent, stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe'] })
     children.add(child)
     let stdout = '', stderr = '', paused = false, settled = false, inputSent = false, releaseReady, releasePause
@@ -140,6 +141,35 @@ export async function verifyWorkspaceFileTransactions({ helper, syncFaultHelper,
         const result = await complete(start(parent, 'state', { fault }).done); evidence.results.push(result)
         assert.notEqual(result.code, 0); assert.equal(result.error?.writeOutcomeUnknown, fault === 'receipt')
         assert.equal(await readFile(join(parent, 'state'), 'utf8'), fault === 'receipt' ? 'new' : 'old')
+      }
+    })
+    await run('scoped-creation-respects-directory-moves', async (root, evidence) => {
+      const witness = async directory => {
+        const info = await lstat(directory, { bigint: true })
+        return [info.dev, info.ino, info.size, info.ctimeNs, info.mtimeNs, info.birthtimeNs].join(':')
+      }
+      evidence.results = []
+      for (const published of [false, true]) {
+        const folder = published ? 'published' : 'staged'
+        const parent = join(root, folder), moved = join(root, folder + '-moved')
+        await mkdir(parent)
+        const writer = start(parent, 'draft', { expected: null, exclusive: true,
+          fault: published ? 'after-publish-barrier' : 'before-publish-barrier',
+          createScope: { root, path: folder + '/draft', rootWitness: await witness(root), parentWitness: await witness(parent) } })
+        try {
+          const earlyExit = await complete(Promise.race([writer.pause, writer.done]))
+          assert.equal(earlyExit, undefined, 'Expected the original creation directory to be verifiable before moving it')
+          await rename(parent, moved)
+          await mkdir(parent)
+          writer.release()
+          const result = await complete(writer.done)
+          evidence.results.push(result)
+          assert.equal(result.error?.code, 'FILE_PATH_SCOPE_CONFLICT')
+          assert.equal(result.error.writeOutcomeUnknown, published)
+          assert.deepEqual(await readdir(parent), [])
+          assert.deepEqual(await readdir(moved), published ? ['draft'] : [])
+          if (published) assert.equal(await readFile(join(moved, 'draft'), 'utf8'), 'new')
+        } finally { writer.release() }
       }
     })
     await run('published-readback-refuses-changed-object', async (parent, evidence) => {
