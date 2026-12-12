@@ -101,6 +101,14 @@ function hasHeldScheduledInput(loop: Readonly<ContinuousProgressLoop>): boolean 
 
 /** A maintenance source's answer for one due occurrence. Only a confirmed change pauses; a gap only defers. */
 export type MaintenanceSourceDecision = { action: 'continue' } | { action: 'pause'; reason: string; pauseReason?: ContinuousProgressPauseReason } | { action: 'defer'; reason: string }
+export function schedulePauseDecision(reason: ContinuousProgressPauseReason): string {
+  switch (reason) {
+    case 'manual': return 'Explicitly paused.'
+    case 'execution-ended': return 'Maintenance paused after the original Agent ended.'
+    case 'source-disabled': return 'The original standing maintenance was disabled.'
+    default: return 'Automatic maintenance is paused.'
+  }
+}
 /** The first wait after an unconfirmed source, doubling to the limit. Shared by the scheduler and its maintenance owner. */
 export const MAINTENANCE_RETRY_MS = 1_000, MAINTENANCE_RETRY_LIMIT_MS = 60_000
 /** Background maintenance runs beside due occurrences. Its owner joins only exact in-flight targets; `now` is the scheduler's own clock. */
@@ -1298,7 +1306,7 @@ export class ContinuousProgressLoopManager {
     const mutation = { operationId: p.operationId, action, expectedRevision: p.expectedRevision } as const
     this.patch(loop.loopId, { revision: p.expectedRevision + 1, lastMutation: { ...mutation, phase: 'prepared' } })
     if (action === 'resume') await this.resume(loop.loopId, context)
-    else if (action === 'pause') await this.pause(loop.loopId, 'Explicitly paused.', context, undefined, pauseReason)
+    else if (action === 'pause') await this.pause(loop.loopId, schedulePauseDecision(pauseReason), context, undefined, pauseReason)
     else await this.stopLoop(loop.loopId, context)
     this.patch(loop.loopId, { lastMutation: { ...mutation, phase: 'settled' } })
     const settled = this.require(loop.loopId)

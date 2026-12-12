@@ -15,7 +15,7 @@ import type { ContinuousProgressLoop } from '@agentmux/core'
 import type { MoteHeartbeatSource, MoteDialogueCallContext } from '@agentmux/core/mote-dialogue'
 import { assertScheduledInputSource, scheduledDefinitionOperation } from './scheduled-input-source.js'
 import type { GoalExecutionClient } from './goal-runtime.js'
-import { MAINTENANCE_RETRY_LIMIT_MS, MAINTENANCE_RETRY_MS, type ContinuousProgressLoopManager, type MaintenanceSourceDecision } from './continuous-progress-loop-manager.js'
+import { MAINTENANCE_RETRY_LIMIT_MS, MAINTENANCE_RETRY_MS, schedulePauseDecision, type ContinuousProgressLoopManager, type MaintenanceSourceDecision } from './continuous-progress-loop-manager.js'
 import { readMoteQuickModeSource, moteQuickModeDefaults } from './mote-quick-mode-source.js'
 import { readOriginalMoteConfiguration } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
@@ -23,11 +23,14 @@ import { homeZoneId } from './mote-model.js'
 import { createMoteMainObservation, moteTargetKey } from './mote-main-observation.js'
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const requiresExplicitResume = (run: Awaited<ReturnType<GoalExecutionClient['observeAgentRun']>>) =>
-  run.continuityCancelled || run.exitReason === 'user-stopped' ||
-  run.exitCode === 0 && run.exitSignal === undefined && run.exitReason !== 'crashed'
-const explicitResumeIssue = 'The original Agent exited normally or was cancelled. Resume the original arrangement explicitly.'
-const pausedIssue = (loop: ContinuousProgressLoop) => loop.lastDecision ?? 'Original automatic maintenance is paused. Resume that exact arrangement explicitly.'
+// A provider can exit cleanly during shutdown. Only Core can confirm stop intent.
+type MainStopIntent = Pick<Awaited<ReturnType<GoalExecutionClient['observeAgentRun']>>, 'continuityCancelled' | 'exitReason'>
+const requiresExplicitResume = (run: MainStopIntent) => run.continuityCancelled || run.exitReason === 'user-stopped'
+const explicitResumeIssue = 'The original Agent was stopped or its recovery was cancelled. Resume the original arrangement explicitly.'
+const pausedIssue = (loop: ContinuousProgressLoop) =>
+  loop.pause?.reason === 'execution-ended' || loop.pause?.reason === 'source-disabled'
+    ? schedulePauseDecision(loop.pause.reason)
+    : loop.lastDecision ?? 'Original automatic maintenance is paused. Resume that exact arrangement explicitly.'
 const heartbeat = getAmuxProtocolTemplate('official-schedules', 'mote-heartbeat')
 const heartbeatGuidance = getAmuxProtocolTemplate('mote-task', 'heartbeat-source')
 const heartbeatNote = (target: MotePreferencesTarget) => {
@@ -171,7 +174,7 @@ export function createHostMotePresence(options: {
       main.current.hostId !== loop.hostId || main.current.sessionId !== loop.agentSessionId) return { action: 'pause', pauseReason: 'source-changed', reason: 'The original main role changed.' }
     const { mode } = await readMoteQuickModeSource(options.files, target)
     if (mode.status === 'unconfirmed') return { action: 'defer', reason: mode.message }
-    if (!(moteQuickModeDefaults(mode).presence ?? DEFAULT_MOTE_PRESENCE).enabled) return { action: 'pause', pauseReason: 'source-disabled', reason: 'The original standing maintenance was disabled.' }
+    if (!(moteQuickModeDefaults(mode).presence ?? DEFAULT_MOTE_PRESENCE).enabled) return { action: 'pause', pauseReason: 'source-disabled', reason: schedulePauseDecision('source-disabled') }
     await options.main.assertCurrent(main)
     return { action: 'continue' }
   }
@@ -378,7 +381,7 @@ export function createHostMotePresence(options: {
     const reading = readings.get(moteTargetKey(target)); if (!reading) return withGuidance({ status: 'unconfirmed', schedule: null, issue: 'The original Host maintenance observation has not completed.' })
     const schedule = reading.schedule ? options.schedules.inspectLoop(reading.schedule.loopId) ?? reading.schedule : null
     const contextIssue = contextIssues.get(moteTargetKey(target))
-    return withGuidance({ ...reading, schedule, ...(contextIssue && !reading.issue ? { issue:contextIssue } : {}), ...(schedule?.status === 'paused' && reading.status === 'active' ? { status: 'paused' as const, issue: schedule.lastDecision ?? reading.issue } : {}) })
+    return withGuidance({ ...reading, schedule, ...(contextIssue && !reading.issue ? { issue:contextIssue } : {}), ...(schedule?.status === 'paused' && reading.status === 'active' ? { status: 'paused' as const, issue: pausedIssue(schedule) } : {}) })
   }, async start() {
       try {
         subscribeClients(); releaseClients = options.subscribeClients?.(() => { subscribeClients(); for (const id of targets.keys()) dirty.add(id) })
