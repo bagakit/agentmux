@@ -93,15 +93,22 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   const latest = ordinary[0]?.manifest
   const incompleteSources = new Set(latest?.gaps.map(gap => gap.sourceId))
   let sessionWitness: { createdAt: number; database: RecoveryMember } | undefined
-  const dateCounts = new Map<number, number>()
-  for (const { manifest } of ordinary) dateCounts.set(manifest.createdAt, (dateCounts.get(manifest.createdAt) ?? 0) + 1)
   const byId = new Map(entries.map(entry => [entry.manifest.generationId, entry]))
+  // Process an interrupted publication after its exact parent, even when both
+  // are supplements. Their shared timestamp denotes just one capture.
+  const replacements = new Set<RecoveryManifest>(), dateCounts = new Map<number, number>()
+  for (const { manifest } of entries) {
+    const origin = manifest.retainedProviderCoverage
+    const parent = origin && byId.get(origin.generationId)
+    if (parent && parent.hash === origin.manifestHash && parent.manifest.createdAt === manifest.createdAt) replacements.add(manifest)
+    else dateCounts.set(manifest.createdAt, (dateCounts.get(manifest.createdAt) ?? 0) + 1)
+  }
   const owners = new Map<string, string>(), newerGroups = new Map<string, Set<string>[]>()
   const covered = new Set<string>(), coveredMembers = new Map<string, Set<string>>(), publications: RecoveryManifest[] = []
   const reasonsByGeneration = new Map<string, Set<RecoveryRetentionReason>>()
   const sourcesByGeneration = new Map<string, RecoveryRetentionSource[]>()
-  // A visible replacement from an interrupted attempt needs its own durability confirmation before the original can leave.
   const ordered = [...entries].sort((a, b) => b.manifest.createdAt - a.manifest.createdAt ||
+    Number(replacements.has(a.manifest)) - Number(replacements.has(b.manifest)) ||
     Number(Boolean(a.manifest.retainedProviderCoverage)) - Number(Boolean(b.manifest.retainedProviderCoverage)))
   for (const { manifest, hash } of ordered) {
     const sources: RecoveryRetentionSource[] = []
@@ -137,20 +144,26 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     }
     if (!sources.length) continue
     sourcesByGeneration.set(manifest.generationId, sources)
-    if (retained.has(manifest.generationId)) { reasonsByGeneration.set(manifest.generationId, reasons); continue }
+    const keep = () => {
+      retained.add(manifest.generationId)
+      reasonsByGeneration.set(manifest.generationId, reasons)
+    }
     const providerCuts = manifest.sources.filter(source => source.id === providerSource)
     const provider = providerCuts.length === 1 ? providerCuts[0] : undefined
     // Old v1 readers order ties by generation ID. Replacing a tied point could move its cut.
-    const originalDatabase = sources.length === 1 && sources[0]!.sourceId === providerSource && !manifest.retainedProviderCoverage &&
-      dateCounts.get(manifest.createdAt) === 1 ? sessionDatabase(manifest, 'original') : undefined
-    // The original database is released only after confirming all bindings, including superseded peers.
-    const ids = groups && [...groups.keys()]
-    const newerDatabase = sessionWitness && sessionWitness.createdAt > manifest.createdAt ? sessionWitness.database : undefined
-    if (!confirm || !provider || !ids?.length || !originalDatabase || !newerDatabase || originalDatabase.target !== newerDatabase.target ||
-        !await confirm(originalDatabase, newerDatabase, ids)) {
-      retained.add(manifest.generationId)
-      reasonsByGeneration.set(manifest.generationId, reasons)
-      continue
+    if (retained.has(manifest.generationId) || !confirm || !provider || !groups?.size ||
+        sources.length !== 1 || sources[0]!.sourceId !== providerSource ||
+        dateCounts.get(manifest.createdAt) !== 1 || replacements.has(manifest)) { keep(); continue }
+    if (manifest.retainedProviderCoverage) {
+      // This cut owns no database. Only republish if whole groups can leave.
+      if (sources[0]!.latestComplete || !needed || needed.memberCount === provider.members.length) { keep(); continue }
+    } else {
+      // Releasing an original database requires all bindings, including superseded peers.
+      const originalDatabase = sessionDatabase(manifest, 'original')
+      const newerDatabase = sessionWitness && sessionWitness.createdAt > manifest.createdAt ? sessionWitness.database : undefined
+      const ids = [...groups.keys()]
+      if (!originalDatabase || !newerDatabase || originalDatabase.target !== newerDatabase.target ||
+          !await confirm(originalDatabase, newerDatabase, ids)) { keep(); continue }
     }
     const generationId = supplementalGenerationId(hash)
     const existing = byId.get(generationId)
@@ -162,7 +175,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       members = members.filter(member => sessions.has(owners.get(member.id)!))
     }
     const supplemental: RecoveryManifest = { schema: manifest.schema, namespace: manifest.namespace, generationId, createdAt: manifest.createdAt,
-      sources: [{ ...provider, members }], gaps: [...manifest.gaps, partialCoverage],
+      sources: [{ ...provider, members }], gaps: manifest.retainedProviderCoverage ? manifest.gaps : [...manifest.gaps, partialCoverage],
       retainedProviderCoverage: { generationId: manifest.generationId, manifestHash: hash } }
     if (existing) {
       if (existing.hash !== recoveryDigest(JSON.stringify(supplemental) + '\n')) {
