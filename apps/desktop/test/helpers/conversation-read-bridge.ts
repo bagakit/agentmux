@@ -29,6 +29,8 @@ export async function desktopConversationReadBridge(f: { root: string; client: A
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(publicRead.readAgentConversation)
   vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(publicRead.readConversationChanges)
   vi.spyOn(api.conversation, 'observeConversation').mockImplementation(publicRead.observeConversation)
-  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(publicRead.releaseConversationView)
+  const release = vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(publicRead.releaseConversationView)
+  // React unmount starts the final release. Let it reach Core before disposing the private transport.
+  closes.push(() => Promise.all(release.mock.results.map(result => result.value)))
   return publicRead
 }
