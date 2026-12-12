@@ -1,10 +1,13 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc, type ContinuousProgressLoop, type ContinuousProgressObservation } from '@agentmux/core'
-import { scheduleIntentPrompt } from '@agentmux/core/schedule-rpc'
+import { moteScheduleInputOperationId, scheduleIntentPrompt } from '@agentmux/core/schedule-rpc'
 import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
+import { preparedFixtureRun } from '../../../packages/core/test/helpers/prepared-fixture-run.js'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { ContinuousProgressLoopManager, type FutureProgressInputOwner } from '../src/continuous-progress-loop-manager.js'
@@ -14,12 +17,12 @@ const cleanup: (() => Promise<unknown>)[] = []
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'amux-direct-'))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
+async function fixture(ownerRoot?: string) {
+  const root = ownerRoot ?? await mkdtemp(join(tmpdir(), 'amux-direct-'))
+  if (!ownerRoot) cleanup.push(() => rm(root, { recursive: true, force: true }))
   let now = 1000
-  const target = { agentSessionId: 'original-session', hostId: 'local', providerId: 'provider', workspacePath: root }
-  let run = { runId: 'original-run' }
+  const target = { agentSessionId: 'original-session', hostId: 'local', providerId: ownerRoot ? 'grok' : 'provider', workspacePath: root }
+  let run = { runId: ownerRoot ? 'run-original-session' : 'original-run' }
   let state: 'exited' | 'missing' | 'unknown' | 'idle' = 'idle'
   const intents: NonNullable<ContinuousProgressObservation['session']['futurePromptIntents']> = {}
   let observedReceipt: 'unknown' | 'confirmed' = 'unknown'
@@ -310,3 +313,140 @@ it.each(['migration', 'cancellation'])('recognizes a confirmed direct edit after
   expect(writes).not.toHaveBeenCalled()
   expect(f.dispatch).not.toHaveBeenCalled()
 })
+
+it('keeps a confirmed direct receipt off the pending Thread operation across migration and reopen', async () => {
+  const f = await fixture()
+  await f.check(f.due)
+  f.confirmInput()
+  const original = await f.rpc.call('schedule.inspect', { scheduleId: f.scheduleId })
+  expect(original.input).toMatchObject({ status: 'confirmed', delivery: 'terminal-confirmed' })
+  const operationId = original.input!.reference.inputKey.submissionId
+  f.manager.setMoteScheduleThreads(createMoteScheduleThreads({
+    path: join(f.root, 'threads.sqlite'), resource: async () => ({ path: f.root, executors: () => [] }),
+    client: () => { throw Error('Original input owner unavailable') },
+    launch: async () => { throw Error('No replacement allowed') }
+  }))
+  const { schedule } = await f.rpc.call('schedule.migrate', { scheduleId: f.scheduleId, expectedRevision: 1,
+    operationId: 'move-to-thread', space: { spaceId: 'space', zoneId: 'zone',
+      expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: f.root } } })
+  await f.check(schedule.nextCheckAt)
+  const pending = `scheduled/${f.scheduleId}/${schedule.nextCheckAt}`
+  expect(await f.read()).toMatchObject({ lastOutcome: 'unknown', pendingCompletion: { operationId: pending } })
+  await f.close()
+  const reopened = await f.open()
+  const cli = await runSourceObjectCli(['--endpoint', 'unix:' + reopened.server.path, 'schedule', 'inspect', '--data', '-'],
+    objectCliEnvironment(f.root), JSON.stringify({ operationId: pending }))
+  expect(cli.code, cli.stderr).toBe(0)
+  const observed = JSON.parse(cli.stdout).result
+  expect(observed.schedule).toMatchObject({ pendingCompletion: { operationId: pending }, lastInputRef: original.input!.reference })
+  expect(observed.input).toBeUndefined()
+  expect((await reopened.rpc.call('schedule.inspect', { scheduleId: f.scheduleId })).input).toBeUndefined()
+  expect((await reopened.rpc.call('schedule.inspect', { operationId })).input).toEqual(original.input)
+  expect(f.dispatch).toHaveBeenCalledOnce()
+})
+
+it('resumes an exited migrated Thread on its original native Session for only the latest independent occurrence', async () => {
+  const agentSessionId = 'original-session', providerId = 'grok'
+  const nativeHandle = { kind: 'provider' as const, providerId, sessionId: 'saved-native' }
+  const h = await rpcOwnerFixture([agentSessionId], undefined, () => ({ providerId, executorId: providerId, nativeHandle }))
+  cleanup.push(h.close)
+  const f = await fixture(h.root)
+  await f.check(f.due)
+  f.confirmInput()
+  const direct = (await f.rpc.call('schedule.inspect', { scheduleId: f.scheduleId })).input!
+  expect(direct.delivery).toBe('terminal-confirmed')
+  const core = h.client, provider = core.providers.get(providerId)
+  const plan = vi.spyOn(provider, 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
+  const initialization = vi.spyOn(provider, 'readInputInitialization').mockResolvedValue({
+    state: 'pending', reason: 'directory-trust', source: 'native-protocol', scope: 'prerequisite' })
+  cleanup.push(async () => { plan.mockRestore(); initialization.mockRestore() })
+  const launch = vi.fn(async () => { throw Error('Must resume the original native conversation') })
+  const threads = () => createMoteScheduleThreads({ path: join(h.root, 'threads.sqlite'), client: () => core,
+    resource: async () => ({ path: h.root, executors: () => [providerId] }), launch })
+  f.manager.setMoteScheduleThreads(threads())
+  const scheduleId = f.scheduleId
+  const { schedule } = await f.rpc.call('schedule.migrate', { scheduleId, expectedRevision: 1, operationId: 'to-home',
+    mote: { spaceId: 'home', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } } })
+  const due = schedule.nextCheckAt, latest = due + 96 * 120_000
+  const submit = vi.spyOn(core, 'submitAgentPrompt')
+  const write = vi.mocked(h.inner.kernel.input as (id: string, input: { operationId: string; data: string; expectedByte: number }) => Promise<unknown>)
+  const accept = write.getMockImplementation()!
+  write.mockImplementationOnce(async (id, input) => { await accept(id, input); throw Error('Lost the original ACK') })
+  await f.check(due)
+  const old = (await h.store.readMetadata(agentSessionId))!
+  const key = { kind: 'prompt' as const, agentSessionId, expectedRun: old.run, submissionId: moteScheduleInputOperationId(scheduleId, due) }
+  await vi.waitFor(async () => {
+    const receipt = await core.inspectAgentInput({ key })
+    expect(receipt, (await f.read()).lastDecision).toMatchObject({ status: 'unknown', observation: 'closed' })
+    expect(core.isObservingAgentInput(receipt!.ref)).toBe(false)
+    expect(write).toHaveBeenCalledOnce()
+  }, { timeout: 4_000 })
+  await f.check(due + 5_000)
+  const pending = await f.rpc.call('schedule.inspect', { operationId: `scheduled/${scheduleId}/${due}` })
+  expect(pending.schedule).toMatchObject({ lastOutcome: 'unknown', lastInputRef: direct.reference,
+    lastDecision: expect.stringContaining('dispatch-authorized') })
+  expect(pending.input).toBeUndefined()
+  await f.close()
+  const prior = (await h.store.readMetadata(agentSessionId))!
+  const { promptCompletionAdmission: _, terminalPromptSubmission: __, terminalPromptDelivery: ___, ...session } = prior
+  const exited = { runId: 'exited-after-first-resume' }
+  await h.store.compareAndSwap(prior, { ...session, run: exited, retiredRuns: [prior.run], updatedAt: prior.updatedAt + 1,
+    nativeBinding: { source: 'native-hook', run: exited, observedAt: prior.updatedAt + 1 } })
+  await h.inner.registry.load('local')
+
+  // Exercise real Core continuity with the deterministic Runtime and Hook ports.
+  const inner = core as unknown as { kernel: Record<string, unknown>; hookServer: Record<string, unknown>
+    publishSession(session: typeof old): void; probePreparedAgent: unknown; ensureTerminalHandshakeOrDegrade: unknown; ensureManagedHooks: unknown }
+  let resumed: ReturnType<typeof h.run> | undefined
+  const start = vi.fn(async (request: { program: string; args: string[] }, operationKey: string) =>
+    resumed = { ...h.run('resumed-again'), program: request.program, args: request.args, lifecycleOperationId: operationKey })
+  Object.assign(inner.kernel, {
+    status: async (id: string) => id === resumed?.runId ? resumed : { ...h.run(id), state: { type: 'exited', exitCode: 0, signal: null } },
+    launchIdentity: ({ program, args }: { program: string; args: string[] }) => ({ program,
+      argsDigest: createHash('sha256').update(JSON.stringify(args)).digest('base64url') }),
+    creationRuntimeIdentity: () => ({ runtimeId: 'fixture-runtime', instanceId: 'fixture-runtime', buildIdentity: 'fixture', protocolVersion: 1 }),
+    prepareStart: ({ program, args, cwd, env }: any) => preparedFixtureRun(program, { args, cwd, env, initialSize: { cols: 80, rows: 24 } }),
+    startPrepared: start, inspectPreparedStart: async () => null, readRunEnvironment: async () => ({})
+  })
+  inner.hookServer.isRunning = () => true
+  inner.hookServer.createBinding = (_agent: string, _provider: string, bindingId: string) => ({ bindingId,
+    endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
+  inner.probePreparedAgent = async () => ({ providerId, executable: provider.executable, installed: true, capabilities: provider.catalog.capabilities })
+  inner.ensureManagedHooks = async () => {}
+  inner.ensureTerminalHandshakeOrDegrade = async (saved: unknown) => saved
+  const reopened = await f.open()
+  reopened.manager.setMoteScheduleThreads(threads())
+  const read = async () => (await reopened.rpc.call('schedule.inspect', { scheduleId })).schedule!
+  await f.check(latest, reopened.manager)
+  const current = await read()
+  expect(start, current.lastDecision).toHaveBeenCalledOnce()
+  expect(core.agentSession(agentSessionId)).toMatchObject({ nativeHandle, run: { runId: 'resumed-again' }, retiredRuns: [old.run, exited] })
+  expect(submit.mock.calls.map(([input]) => input.operationId), current.lastDecision)
+    .toEqual([key.submissionId, moteScheduleInputOperationId(scheduleId, latest)])
+  const latestKey = { ...key, expectedRun: { runId: 'resumed-again' }, submissionId: moteScheduleInputOperationId(scheduleId, latest) }
+  await vi.waitFor(async () => expect((await core.inspectAgentInput({ key: latestKey }))?.control.waiting)
+    .toMatchObject({ initialization: { reason: 'directory-trust' } }), { timeout: 4_000 })
+  await f.check(latest + 5_000, reopened.manager)
+  expect(await read()).toMatchObject({ lastOutcome: 'unknown', nextCheckAt: latest,
+    lastDecision: expect.stringContaining('directory-trust'), pendingCompletion: { operationId: `scheduled/${scheduleId}/${latest}` } })
+  expect(write).toHaveBeenCalledOnce()
+  // Only a current native binding can release the existing Core wait.
+  const currentSession = (await h.store.readMetadata(agentSessionId))!
+  const observedAt = currentSession.updatedAt + 1
+  await h.store.compareAndSwapMetadata(currentSession, { ...currentSession, updatedAt: observedAt,
+    nativeBinding: { source: 'native-hook', run: currentSession.run, observedAt } })
+  const bound = await h.inner.registry.refresh(agentSessionId, currentSession.run)
+  inner.publishSession(bound)
+  await vi.waitFor(async () => expect(await core.inspectAgentInput({ key: latestKey }))
+    .toMatchObject({ status: 'terminal-confirmed' }), { timeout: 4_000 })
+  await f.check(latest + 10_000, reopened.manager)
+  await f.check(latest + 15_000, reopened.manager)
+  expect(await read()).toMatchObject({ lastOccurrenceAt: latest, lastOutcome: 'sent', nextCheckAt: latest + 120_000 })
+  expect(write.mock.calls.map(([id]) => id)).toEqual([old.run.runId, 'resumed-again'])
+  expect(submit).toHaveBeenCalledTimes(2)
+  expect(f.dispatch).toHaveBeenCalledOnce()
+  expect(launch).not.toHaveBeenCalled()
+  const history = await reopened.rpc.call('schedule.history', { scheduleId, from: due, to: latest + 1 })
+  expect(history.entries).toMatchObject([{ occurrenceAt: latest, delivery: 'terminal-confirmed' },
+    { occurrenceAt: due, delivery: 'unconfirmed', operationId: key.submissionId }])
+}, 30_000)
