@@ -17,7 +17,7 @@ import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import { ProjectActivity } from './ProjectActivity'
 import { useDirectorySessions } from '../lib/workbench-session-subscriptions'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { PROJECT_RAIL_DENSITY_DEFAULT, type ProjectRailDensity, type WorkspaceRecord, type SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import {
@@ -41,12 +41,14 @@ import { spaceDeviceDirectory } from './space-device-directory'
 import { SpaceFolderImages } from './SpaceFolderIcon'
 import { ProjectRailRow } from './ProjectRailRow'
 import { ConfirmationDialog } from './ConfirmationDialog'
-import { SidebarToggleChrome } from './TopRowChrome'
+import { SidebarToggleChrome, WindowSidebarLayoutContext } from './TopRowChrome'
+import * as DropdownMenu from './HoverDropdownMenu'
 import { matchesProjectQuery, matchesSpaceQuery, navigateSpaceTree } from '../lib/space-tree-navigation'
 import { folderLastActivityAt } from '../lib/space-folder-icon-recency'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 
 const ThemeActionPinIcon = semanticIconComponent('action.pin')
+const ThemeActionUnpinIcon = semanticIconComponent('action.unpin')
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 const ThemeActionSearchIcon = semanticIconComponent('action.search')
 const ThemeActionClearIcon = semanticIconComponent('action.clear')
@@ -253,42 +255,6 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     }
   }
 
-  // Branch pins retain their owning Project and one real depth step; no branch fetch enters the rail.
-  function pinnedChildRows(
-    scope: string,
-    depth: number,
-    resolve: (id: string) => { label: string; targetId: string | undefined }
-  ): ReactNode {
-    const ids = pinnedItems[scope] ?? []
-    if (ids.length === 0) return null
-    return ids.map((id) => {
-      const { label, targetId } = resolve(id)
-      const row = (
-        <button
-          type="button"
-          className="project-rail-row project-rail-row--pinned-child"
-          data-space-nav={`pin:${scope}:${id}`}
-          data-space-parent={scope}
-          data-space-pin-owner={scope}
-          aria-label={label}
-          title={label}
-          style={{ '--rail-depth': depth } as CSSProperties}
-          onClick={() => {
-            if (targetId) void selectWorkspace(targetId)
-          }}
-        >
-          <span className="project-rail-row__icon" aria-hidden="true"><ThemeActionPinIcon size={11} /></span>
-          <span className="project-rail-row__identity"><strong>{label}</strong></span>
-        </button>
-      )
-      return (
-        <div className="project-rail-entry" key={`${scope}:${id}`} style={{ '--rail-depth': depth } as CSSProperties}>
-          <div className="project-rail-row-shell" style={{ '--rail-depth': depth } as CSSProperties}>{row}</div>
-        </div>
-      )
-    })
-  }
-
   function projectRow({ project, depth, children }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined) {
     const collapsed = disclosure?.expanded === false
     return <ProjectPresence key={project.id} workspaces={project.workspaces} hidden={collapsed ? children : undefined} visible={visible}>{(projectSessions, lastActivityAt) => {
@@ -307,11 +273,12 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const unknownLabel = activity.unknown > 0 ? `${activity.unknown} activity unknown` : null
       const requestLabel = activity.needsYou > 0 && attention.category !== 'needs-you' ? rowAttentionLabel({ ...attention, category: 'needs-you', count: activity.needsYou }) : null
       const rowStateLabel = [workingLabel, idleLabel, unknownLabel, requestLabel, attentionLabel].filter(Boolean).join(' · ')
+      const hasWorktrees = project.workspaces.some(workspace => workspace.kind === 'worktree' || workspace.branch)
       const countTitle = [
-        `${project.workspaces.length} ${project.workspaces.length === 1 ? 'worktree' : 'worktrees'}`,
-        `${sessionCount} ${sessionCount === 1 ? 'session' : 'sessions'}`,
-        ...(rowStateLabel ? [rowStateLabel] : [])
-      ].join(' · ')
+        hasWorktrees && `${project.workspaces.length} ${project.workspaces.length === 1 ? 'worktree' : 'worktrees'}`,
+        sessionCount > 0 && `${sessionCount} ${sessionCount === 1 ? 'session' : 'sessions'}`,
+        rowStateLabel
+      ].filter(Boolean).join(' · ')
       const memberships = projectGroupsFor(projectGroups, project.id)
       const groupNames = memberships.map(group => group.name).join(', ')
       const related = associations.related.get(project.id) ?? []
@@ -363,20 +330,8 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
           {entry && scratch ? <TopicProjectEntry entry={entry} workspace={scratch} parentId={parentKey} active={topicActive}
             icons={icons} onChangeIcon={changeIcon} onRename={editTopicProject} folder={{ depth, render: renderFolder }} /> : renderFolder()}
-          {/* Branch pins key by workspaceProjectId(workspace) — which is exactly project.id (see
-              projectWorkspaces). The pinned branch name labels the row; navigation prefers the
-              worktree carrying that branch (in-scope data, no fetch), else the project's preferred
-              workspace — the same selectWorkspace path the parent row uses. */}
-          {!filtering && pinnedChildRows(
-            project.id,
-            depth + 1,
-            (branchName) => ({
-              label: branchName,
-              targetId:
-                project.workspaces.find((workspace) => workspace.branch === branchName)?.id ??
-                preferred ?? project.preferredWorkspaceId
-            })
-          )}
+          {!filtering && pinnedItems[project.id]?.map(branchName =>
+            <PinnedBranch key={branchName} project={project} branch={branchName} depth={depth + 1} />)}
         </div>
       )
     }}</ProjectPresence>
@@ -510,6 +465,62 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       />
     </aside>
   )
+}
+
+// A pin identifies a branch within one Project. It may have no registered checkout or several.
+function PinnedBranch({ project, branch, depth }: { project: ProjectRailNode['project']; branch: string; depth: number }) {
+  const displayPath = usePathDisplay()
+  const sidebars = useContext(WindowSidebarLayoutContext)
+  const matches = project.workspaces.filter(workspace => workspace.branch === branch)
+  const target = matches.length === 1 ? matches[0] : undefined
+  const detail = target ? displayPath(target.path, target.hostId)
+    : matches.length ? 'Choose a worktree' : 'No registered worktree · Find this branch in Git'
+  const style = { '--rail-depth': depth } as CSSProperties
+
+  async function open(workspaceId: string, showBranches = false) {
+    try {
+      await useAppStore.getState().selectWorkspace(workspaceId)
+      const state = useAppStore.getState()
+      if (showBranches && state.activeWorkspaceId === workspaceId && state.mainSurface === 'workbench') {
+        state.setWorkspaceGitView('branches')
+        state.setWorkspaceTool('git')
+        sidebars?.revealTools?.()
+      }
+    } catch (error) { useAppStore.getState().reportError(error) }
+  }
+
+  const row = <button type="button" className="project-rail-row project-rail-row--pinned-child"
+    data-space-nav={`pin:${project.id}:${branch}`} data-space-parent={project.id} data-space-pin-owner={project.id}
+    aria-label={branch} aria-description={detail} title={`${branch}\n${detail}`} style={style}
+    onClick={target ? () => void open(target.id) : undefined}>
+    <span className="project-rail-row__icon" aria-hidden="true"><ThemeActionPinIcon size={11} /></span>
+    <span className="project-rail-row__identity"><strong>{branch}</strong>{!target ? <small>{matches.length ? 'Choose…' : 'Find…'}</small> : null}</span>
+  </button>
+  return <div className="project-rail-entry" style={style}>
+    <div className="project-rail-row-shell" style={style}>
+      {target ? row : <DropdownMenu.Root>
+        {/* The tree owns vertical navigation. Enter and Space still open the chooser. */}
+        <DropdownMenu.Trigger asChild onKeyDown={event => { if (event.key === 'ArrowDown') event.preventDefault() }}>
+          {row}
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className="tab-context-menu branch-pin-menu" collisionPadding={8} align="start">
+            <DropdownMenu.Label className="tab-context-menu__heading">{branch} · {matches.length ? 'Choose worktree' : 'No registered worktree'}</DropdownMenu.Label>
+            {matches.map(workspace => <DropdownMenu.Item key={workspace.id} className="tab-context-menu__item"
+              onSelect={() => void open(workspace.id)}>{displayPath(workspace.path, workspace.hostId)}</DropdownMenu.Item>)}
+            <DropdownMenu.Item className="tab-context-menu__item" onSelect={() => void open(project.preferredWorkspaceId, true)}>
+              Open Branches in {project.name}
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>}
+      <IconButton type="button" className="branch-pin-remove" title={`Unpin ${branch}`} aria-label={`Unpin ${branch}`}
+        onClick={event => {
+          event.currentTarget.closest('[data-space-folder]')?.querySelector<HTMLButtonElement>('[data-space-nav]')?.focus({ preventScroll: true })
+          useAppStore.getState().togglePinnedItem(project.id, branch)
+        }}><ThemeActionUnpinIcon size={12} /></IconButton>
+    </div>
+  </div>
 }
 
 function ProjectPresence({ workspaces, hidden, visible, children }: {

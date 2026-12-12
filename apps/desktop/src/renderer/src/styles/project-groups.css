@@ -10,6 +10,10 @@
 .project-group__actions .icon-button { width: 22px; height: 22px; color: var(--text-3); }
 .project-group__heading:not(:hover, :focus-within) .project-group__actions .icon-button:last-child { opacity: 0; pointer-events: none; }
 .project-group__member[aria-disabled="true"] { color: var(--text-3); }
+.branch-pin-menu { max-width: min(380px, var(--radix-dropdown-menu-content-available-width, 100vw)); }
+.branch-pin-menu :is(.tab-context-menu__heading, .tab-context-menu__item) { white-space: normal; overflow-wrap: anywhere; text-transform: none; }
+.branch-pin-remove.icon-button { flex: none; width: 22px; height: 22px; color: var(--text-3); }
+.project-rail-row-shell:not(:hover, :focus-within) > .branch-pin-remove { opacity: 0; pointer-events: none; }
 .project-association { flex: none; width: 24px; height: 24px; color: var(--text-3); }
 .project-group-dialog { --dialog-width: 480px; }
 :is(.project-group-dialog, .host-folder-dialog) .confirmation-dialog__heading > svg { color: var(--text-3); }
