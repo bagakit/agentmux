@@ -43,7 +43,7 @@ import { FocusScanLaneContent } from './FocusScanLaneContent'
 import { FocusWorkfaceControls, FocusWorkfaces, type FocusWorkfaceFilter, type FocusWorkfaceOpen } from './FocusWorkfaces'
 import type { FocusWorkfaceKind } from '../lib/focus-workfaces'
 import { filterFocusScanLanes, focusScanPreferenceKey, focusScanProjectKey, focusTopicContextKey, type FocusTopicHeading } from '../lib/focus-collection-lanes'
-import { focusTimelineLanes } from '../lib/focus-history-timeline'
+import { focusTimelineLanes, type FocusTimelineOrderSubject } from '../lib/focus-history-timeline'
 import { useFocusCollectionLanes } from '../lib/use-focus-collection-lanes'
 import { useFocusCardOrder, type FocusGroupChanges } from '../lib/use-focus-card-order'
 import { useFocusProjectOrder, type FocusProjectOrder } from '../lib/use-focus-project-order'
@@ -213,7 +213,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }, [])
   const sourceClose = useSourceWorkbenchClose()
   const sourceMembers = useMemo(createFocusSourceMemberSelector, [])
-  const sourceFacts = useFocusSources({ visible: addressingVisible, contexts: sourceMembers(focusProjection), onFocusContext: recordSourceFocus, onChooseLocation: chooseSourceLocation,
+  const members = sourceMembers(focusProjection)
+  const sourceFacts = useFocusSources({ visible: addressingVisible, contexts: members, onFocusContext: recordSourceFocus, onChooseLocation: chooseSourceLocation,
     onCloseOriginal: sourceClose.requestOriginal, ...(onSelectLocation ? { onSelectLocation } : {}) })
   const executionRows = useMemo(() => sourceFacts.contexts.length ? [...ordinaryRows, ...sourceFacts.contexts] : ordinaryRows, [ordinaryRows, sourceFacts.contexts])
   const selectedSourceKey = useAppStore(state => {
@@ -692,6 +693,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     }
   }, [selectMapWorkface])
   const collectedLanes = useFocusCollectionLanes(allLanes, navigationCatalog, originContent, boardRowsRef, scanInteraction, visible)
+  // Both projections follow the same ordinary rows. A new recap changes neither rank input.
+  const orderSubjects = useMemo(() => {
+    const subjects = members.map<FocusTimelineOrderSubject>(({ id, hostId, name }, i) =>
+      ({ id, hostId, name, lastActivityAt: ordinaryLaneContexts[i]!.lastActivityAt }))
+    return sourceFacts.contexts.length ? subjects.concat(sourceFacts.contexts) : subjects
+  }, [members, ordinaryLaneContexts, sourceFacts.contexts])
   const timelineLanes = useMemo(() => focusTimelineLanes(collectedLanes, config), [collectedLanes, config])
   const originalPins = groupPinPreferences[FOCUS_AGENT_PIN_SCOPE] ?? EMPTY_FOCUS_AGENT_PINS
   const previousPinGroups = useRef<ReadonlyMap<string, FocusAgentPinGroup>>(new Map())
@@ -1292,7 +1299,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     </aside></> : null}
     </div>
     <div ref={setMapReading} className="focus-map-reading" hidden={!mapMode || !showingContexts} />
-    <div className="focus-addressing-history" hidden={mapMode}><RecentFocusTimeline projectScope={timelineProjectScope} onToggleProjectScope={!filters.projects.length && timelineProject ? toggleTimelineProjects : undefined} entries={executionHistory} currentSessionId={selectedId} currentContext={currentContext} contexts={executionRows} lanes={timelineLanes} hierarchy={facts} onSelect={focusExecutionSession} onSelectContext={selectTimelineContext} onReveal={revealFocusRecord} historyWindowRequest={historyWindowRequest} catalogue={catalogue} visible={visible}
+    <div className="focus-addressing-history" hidden={mapMode}><RecentFocusTimeline projectScope={timelineProjectScope} onToggleProjectScope={!filters.projects.length && timelineProject ? toggleTimelineProjects : undefined} entries={executionHistory} currentSessionId={selectedId} currentContext={currentContext} contexts={executionRows} orderSubjects={orderSubjects} lanes={timelineLanes} hierarchy={facts} onSelect={focusExecutionSession} onSelectContext={selectTimelineContext} onReveal={revealFocusRecord} historyWindowRequest={historyWindowRequest} catalogue={catalogue} visible={visible}
       sourceStatus={sourceStatus} /></div>
     {visible && requestId ? <AttentionRequestPanel sessionId={requestId} onClose={() => setRequestId(null)} onReturnFocus={() => {
       if (useAppStore.getState().mainSurface === 'agents') searchRef.current?.focus()

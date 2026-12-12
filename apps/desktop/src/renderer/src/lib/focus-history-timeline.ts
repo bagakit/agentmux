@@ -28,10 +28,11 @@ export type FocusTimelineProject = {
   tracks: FocusTimelineTrack[]
 }
 const UNKNOWN_PROJECT = 'unknown-project'
-function projectKey(identity: FocusTimelineIdentity | undefined, hostId?: string): string {
+type TimelineAddress = Pick<FocusTimelineIdentity, 'hostId' | 'project'>
+function projectKey(identity: TimelineAddress | undefined, hostId?: string): string {
   return identity?.project ? JSON.stringify([identity.project.hostId ?? identity.hostId, identity.project.id]) : JSON.stringify([identity?.hostId ?? hostId ?? null, UNKNOWN_PROJECT])
 }
-export function focusTimelineTrackKey(sessionId: string, identity: FocusTimelineIdentity | undefined, hostId?: string): string {
+export function focusTimelineTrackKey(sessionId: string, identity: TimelineAddress | undefined, hostId?: string): string {
   return JSON.stringify([projectKey(identity, hostId), identity?.hostId ?? hostId ?? null, sessionId])
 }
 const trackKey = focusTimelineTrackKey
@@ -54,10 +55,14 @@ export function focusTimelineLanes(lanes: readonly FocusScanLane[], config: Pick
   })
 }
 
-function currentIdentity(context: FocusContext, lanes: readonly FocusProjectLane[] | undefined): FocusTimelineIdentity {
+function currentProject(lanes: readonly FocusProjectLane[] | undefined) {
   const first = lanes?.[0]
-  const project = (first?.projectWorkspaceId || first?.projectSpaceId) && lanes!.every(lane => !lane.locationUnconfirmed && lane.hostId === first.hostId && lane.projectId === first.projectId)
+  return (first?.projectWorkspaceId || first?.projectSpaceId) && lanes!.every(lane => !lane.locationUnconfirmed && lane.hostId === first.hostId && lane.projectId === first.projectId)
     ? { id: first.projectId, name: first.labels[0]!, hostId: first.hostId } : undefined
+}
+
+function currentIdentity(context: FocusContext, lanes: readonly FocusProjectLane[] | undefined): FocusTimelineIdentity {
+  const project = currentProject(lanes)
   return {
     name: context.name, kind: context.kind, providerId: context.providerId, hostId: context.hostId, workspacePath: context.workspacePath,
     ...(project ? { project } : {}),
@@ -150,6 +155,7 @@ export function groupFocusTimeline(contexts: readonly FocusContext[], lanes: rea
   return [...groups.values()]
 }
 
+export type FocusTimelineOrderSubject = Pick<FocusContext, 'id' | 'hostId' | 'name' | 'lastActivityAt'>
 export type FocusTimelineOrderCandidate = {
   key: string; name: string; activityAt: number | null
   tracks: Array<{ key: string; name: string }>
@@ -165,9 +171,9 @@ const compareName = (a: { key: string; name: string }, b: { key: string; name: s
 
 /** Collect rank candidates from retained/current facts, independent of the viewport.
  * Focus timestamps select a recorded name only; they never supply task activity. */
-export function focusTimelineOrderCandidates(contexts: readonly FocusContext[], lanes: readonly FocusProjectLane[], entries: readonly AgentFocusHistoryEntry[], inputTracks: readonly FocusInputTrack[] = []): FocusTimelineOrderCandidate[] {
+export function focusTimelineOrderCandidates(contexts: readonly FocusTimelineOrderSubject[], lanes: readonly FocusProjectLane[], entries: readonly AgentFocusHistoryEntry[], inputTracks: readonly FocusInputTrack[] = []): FocusTimelineOrderCandidate[] {
   const groups = new Map<string, { key: string; name: string; namedAt: number; activityAt: number | null; tracks: Map<string, { key: string; name: string; namedAt: number }> }>()
-  const remember = (sessionId: string, identity: FocusTimelineIdentity | undefined, namedAt: number, activityAt: number | null = null, hostId?: string) => {
+  const remember = (sessionId: string, identity: Pick<FocusTimelineIdentity, 'hostId' | 'name' | 'project'> | undefined, namedAt: number, activityAt: number | null = null, hostId?: string) => {
     const key = projectKey(identity, hostId)
     const group = groups.get(key) ?? { key, name: identity?.project?.name ?? 'Project not recorded', namedAt, activityAt: null, tracks: new Map() }
     if (namedAt >= group.namedAt) { group.name = identity?.project?.name ?? 'Project not recorded'; group.namedAt = namedAt }
@@ -178,7 +184,10 @@ export function focusTimelineOrderCandidates(contexts: readonly FocusContext[], 
   }
   for (const entry of entries) remember(entry.sessionId, entry.identity, entry.focusedAt)
   const byContext = focusLanesByContext(lanes)
-  for (const context of contexts) remember(context.id, currentIdentity(context, byContext.get(focusContextIdentityKey(context.hostId, context.id))), Infinity, context.lastActivityAt)
+  for (const { id, hostId, name, lastActivityAt } of contexts) {
+    const project = currentProject(byContext.get(focusContextIdentityKey(hostId, id)))
+    remember(id, { hostId, name, ...(project && { project }) }, Infinity, lastActivityAt)
+  }
   for (const inputTrack of inputTracks) remember(inputTrack.sessionId, inputTrack.identity, -Infinity, null, inputTrack.reference?.hostId)
   return [...groups.values()].map(group => ({ key: group.key, name: group.name, activityAt: group.activityAt,
     tracks: [...group.tracks.values()].map(({ key, name }) => ({ key, name })) }))
