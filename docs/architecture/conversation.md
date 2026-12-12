@@ -455,8 +455,10 @@ Hosted Client 已通过所选连接绑定 semantic Host，读取中的 `hostId: 
 [输入行为](../design/behavior/conversation-input.md#推荐追问)与[输入呈现](../design/presentation/conversation-input.md#推荐追问)分别约定用户操作与显示位置。Desktop 复用原有历史、观察和输入回执接口。CLI 可用 `amux agent history --source native --kind follow-ups` 核对原始建议。
 
 - [追问读取器](../../apps/desktop/src/renderer/src/lib/composer-follow-up-reading.ts)限定原 Host、Session、Run、Provider 和原生会话，核对轮次。[追问选择](../../apps/desktop/src/renderer/src/lib/use-composer-follow-ups.ts)分别处理空页、错源和读取失败。完成态正常只读一次。失败时只在原编辑面保留一个恢复观察，连接后补读。读取中的通知合并为一次复核，持续变化时停止采用。取消或换源使迟到结果失效。
+- [Core 输入调度](../../packages/core/src/client.ts)按接收 Session 合并唤醒。处理期间新登记的输入触发下一轮检查。最后一次检查与释放该 Session 的调度权在同一个微任务内完成。随后登记的输入自行启动处理，不依赖下一次输出、重连或用户重试。原派发条件、权限和去重仍由各自的输入回执约束。
 - 发送时保留原生来源冲突事实，Core 决定通道。[回执投影](../../packages/core/src/input-receipt-projection.ts)的 `originalInputDeliveryConfirmed` 决定传输是否完成，`originalInputAcceptance` 判断原输入的接收证据。终端确认写入后，本地条目可归档。[输入列表](../../apps/desktop/src/renderer/src/lib/mailbox-input-projection.ts)合并原生采用证据。Mailbox 用 `agentInputDeliveryKey` 与 `agentPromptInputId` 核对实际 Run 和本次尝试编号，并校验原 Host 与 Session。消息帧 MID、逻辑输入编号与本次尝试编号各有用途。热队列归档后，当前告警可保留这一条已加载的原记录用于查看。打开详情沿用逻辑输入编号。普通打开和编辑不扫描归档，不增加定时查询。
 - [选择回归](../../apps/desktop/test/composer-follow-up-selection.test.tsx)核对读取次数、观察释放和迟到结果。[真实投递链](../../apps/desktop/test/agent-explicit-steer.test.tsx)通过 Composer、Main 与 Core 连续提交两条同文输入，对照原始写入、身份和提示。[Mailbox 回归](../../apps/desktop/test/session-mailbox.test.tsx)检查未知与等待中回执的显示及原消息入口。
+- [连续发送回归](../../packages/core/test/controlled-input-retry.test.ts)在前一条处理结束时登记第二条同文输入，分别核对单次写入和先粘贴再回车两种方式的消息编号、顺序和字节。桌面端另核对回执丢失时原消息留存、后续草稿可编辑，以及权限请求和 Run 变化时没有越界写入。
 
 ### 原生输入通道与采用
 
