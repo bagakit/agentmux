@@ -153,6 +153,22 @@ describe('actual Space cross-device group interaction', () => {
       expect(getComputedStyle(emptyMessage()).display).not.toBe('none')
     } finally { style.remove() }
   })
+  it('omits the device total while filtering and restores it after clearing the search', async () => {
+    await mount()
+    await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces,
+      { id: 'engine', name: 'Engine', hostId: 'local', kind: 'folder', path: _hygiene_fixturePath('local/engine') }] } })))
+    const local = container.querySelector<HTMLElement>('[data-folder-host="local"]')!
+    const home = local.querySelector<HTMLButtonElement>('.space-section-label')!
+    expect(home.querySelector('small')?.textContent).toBe('2')
+    await search('Engine')
+    expect(local.querySelectorAll('[data-space-folder]')).toHaveLength(1)
+    expect(local.querySelector('[data-workspace-id="engine"]')).toBeTruthy()
+    expect(home.disabled).toBe(false)
+    expect(home.querySelector('small')).toBeNull()
+    await search('')
+    expect(home.querySelector('small')?.textContent).toBe('2')
+    expect(local.querySelectorAll('[data-space-folder]')).toHaveLength(2)
+  })
   it('navigates Project groups by keyboard without opening hidden members or changing the saved fold while searching', async () => {
     await mount()
     await act(async () => { await useAppStore.getState().saveProjectGroup(group) })
