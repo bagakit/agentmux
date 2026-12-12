@@ -1,15 +1,21 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { once } from 'node:events'
 import { closeSync, existsSync, openSync, writeSync } from 'node:fs'
-import { appendFile, chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, lstat, mkdtemp, mkdir, open, readFile, readdir, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { AgentMuxError } from '../src/errors.js'
+import { cloneNativeFile } from '../src/native-file-clone.js'
+import { terminalPromptPhaseOperationIdentity } from '../src/prompt-submission-record.js'
 import { DatabaseSync } from 'node:sqlite'
 
 type BackupIo = (operation: 'clone' | 'copy' | 'link' | 'sync' | 'lstat' | 'open' | 'read', path: string, bytes?: number) => void
 const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', availableBytes: undefined as bigint | (() => bigint) | undefined,
+  rejectClone: false,
+  onCut: undefined as ((method: 'clone' | 'online', phase: 'before' | 'after', source?: import('node:fs/promises').FileHandle) => Promise<void>) | undefined,
   backupIo: undefined as BackupIo | undefined,
   beforeWatch: undefined as ((path: string) => void) | undefined,
   hashed: undefined as ((bytes: number) => void) | undefined,
@@ -85,8 +91,12 @@ vi.mock('node:fs/promises', async original => {
 vi.mock('../src/native-file-clone.js', async original => {
   const native = await original<typeof import('../src/native-file-clone.js')>()
   return { ...native, async cloneNativeFile(...args: Parameters<typeof native.cloneNativeFile>) {
+    if (control.rejectClone) throw new AgentMuxError('No native clone support', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
+    await control.onCut?.('clone', 'before')
     const cloned = await native.cloneNativeFile(...args)
+    control.afterBackup?.(join(args[1], args[2]))
     control.backupIo?.('clone', join(args[1], args[2]), Number(cloned.origin.size))
+    await control.onCut?.('clone', 'after', args[0])
     return cloned
   } }
 })
@@ -94,11 +104,13 @@ vi.mock('node:sqlite', async original => {
   const sqlite = await original<typeof import('node:sqlite')>()
   return { ...sqlite, async backup(db: import('node:sqlite').DatabaseSync, path: string, options?: import('node:sqlite').BackupOptions) {
     await control.beforeBackup?.()
+    await control.onCut?.('online', 'before')
     const pages = await sqlite.backup(db, path, {
       ...options, ...(control.backupRate === undefined ? {} : { rate: control.backupRate }),
       progress(info) { control.backupProgress?.(info); options?.progress?.(info) }
     })
     control.afterBackup?.(path)
+    await control.onCut?.('online', 'after')
     return pages
   } }
 })
@@ -129,6 +141,7 @@ function fileSource(id: string, path: string) {
   return { id, capture }
 }
 afterEach(async () => {
+  control.rejectClone = false; control.onCut = undefined
   control.beforeWatch = undefined
   control.hashed = undefined; control.afterLink = undefined
   control.directoryFailure = ''; control.afterTarget = ''; control.availableBytes = undefined; control.beforeBackup = undefined; control.beforeRecord = undefined
@@ -437,6 +450,182 @@ it('captures the full original physical database including private future tables
   expect((await recovery.inspect(receipt.generationId)).manifestHash).toBe(receipt.manifestHash)
 })
 
+// Probe the actual file and volume. Only a clone with a stable data
+// generation can qualify the single-file Session cut.
+async function qualifiedSessionClone(file: string): Promise<boolean> {
+  const source = await open(file, 'r')
+  try {
+    return (await cloneNativeFile(source, dirname(file), 'probe', undefined, { dataOnly: true })).dataGeneration !== undefined
+  } catch (error) {
+    expect(error).toMatchObject({ code: 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE' })
+    return false
+  } finally { await source.close() }
+}
+
+it.each(['before', 'after'] as const)('admits a second Store write %s taking an automatic Session snapshot', async phase => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  const original = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 'original-session', providerId: 'codex', executorId: 'codex',
+    hostId: 'local', workspacePath: path, run: { runId: 'original-run' }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'binding', hookToken: 'token' })
+  await store.compareAndSwap(null, original)
+  const qualified = await qualifiedSessionClone(store.path)
+  const recovery = owner(path, [sessionRecoverySource(store)])
+  const baseline = await recovery.capture()
+  expect(baseline.gaps).toEqual([])
+  const writer = new AgentMuxFileAgentSessionStore(store.path)
+  const freezing = { ...original, updatedAt: 2 }
+  await writer.compareAndSwap(original, freezing)
+  let committed: number | undefined, failure: unknown, lockedAtClose: boolean | undefined
+  const native = createRequire(import.meta.url)('fs-native-extensions') as {
+    tryLock(fd: number): boolean; waitForLock(fd: number): Promise<void>
+  }
+  const rejoin = vi.spyOn(native, 'waitForLock')
+  // Hold the native call open until the independent Store commits and the
+  // original Store reads that commit. Neither side may rely on a watch event.
+  control.onCut = async (method, point, source) => {
+    if (phase !== point || method !== (qualified ? 'clone' : 'online')) return
+    control.onCut = undefined
+    try {
+      await writer.compareAndSwap(freezing, { ...freezing, updatedAt: 3 }, AbortSignal.timeout(3000))
+      committed = (await store.readMetadata(original.agentSessionId))?.updatedAt
+      if (source) {
+        rejoin.mockRejectedValueOnce(Object.assign(Error('Interrupted lock wait'), { code: 'EINTR' }))
+        // A different open file description must be denied at the instant
+        // the raw database descriptor closes, even after the interrupted wait.
+        const close = source.close.bind(source)
+        source.close = async () => {
+          const contender = openSync(store.path + '.lock', 'r+')
+          try { lockedAtClose = !native.tryLock(contender) }
+          finally { closeSync(contender); await close() }
+        }
+      }
+    } catch (error) { failure = error }
+  }
+  const snapshot = async (generationId: string) => {
+    const { manifest } = await recovery.readManifest(generationId)
+    const database = manifest.sources.flatMap(source => source.members).find(member => member.id === 'database')
+    if (!database) return null
+    return new AgentMuxFileAgentSessionStore(recovery.blobPath(database.sha256)).readMetadata(original.agentSessionId)
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  try {
+    const next = () => {
+      vi.advanceTimersByTime(30_000)
+      expect(recovery.status().state).toBe('capturing')
+      return recovery.capture({ changedOnly: true })
+    }
+    recovery.changed('core.sessions')
+    const raced = await next()
+    expect(failure).toBeUndefined()
+    expect(committed).toBe(3)
+    if (qualified && phase === 'after') {
+      expect(rejoin.mock.calls.length).toBeGreaterThanOrEqual(2)
+      expect(lockedAtClose).toBe(true)
+    }
+    expect(raced.gaps).toContainEqual({ sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' })
+    const frozen = await snapshot(raced.generationId)
+    if (phase === 'after') expect(frozen).toMatchObject({ run: original.run, updatedAt: 2 })
+    else if (qualified) expect(frozen).toBeNull()
+    else expect(frozen).toMatchObject({ run: original.run, updatedAt: 3 })
+    expect(await snapshot(baseline.generationId)).toMatchObject({ run: original.run, updatedAt: 1 })
+    const retried = await next()
+    expect(retried.gaps).toEqual([])
+    expect(await snapshot(retried.generationId)).toMatchObject({ run: original.run, updatedAt: 3 })
+  } finally { rejoin.mockRestore(); vi.useRealTimers() }
+})
+
+it('keeps the original automatic Session snapshot and retries a racing write without a full online copy when cloning is qualified', async ({ task }) => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  const run = { runId: 'original-run' }, agentSessionId = 'original-session', submissionId = 'old-input'
+  const text = 'retained input', plan = { kind: 'render-then-submit' as const, payload: text, renderedText: text, submit: '\r' }
+  const original = normalizeStoredAgentSession({ kind: 'agent', agentSessionId, providerId: 'codex', executorId: 'codex',
+    hostId: 'local', workspacePath: path, run, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'binding', hookToken: 'token' })
+  const admission = { operationId: terminalPromptPhaseOperationIdentity(original, submissionId, 'payload', text),
+    submissionId, startByte: 0, endByte: Buffer.byteLength(text), acknowledged: true,
+    inputKey: { kind: 'prompt' as const, agentSessionId, expectedRun: run, submissionId },
+    intent: { run, ownerInstanceId: 'synthetic-runtime', prompt: text, plan, message: { userContent: text }, execution: 'immediate' as const } }
+  const session = { ...original, promptCompletionAdmission: admission }
+  await store.compareAndSwap(null, session)
+  const incarnation = await readFile(store.path + '.sqlite-identity', 'utf8')
+  const db = new DatabaseSync(store.path)
+  try {
+    expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('delete')
+    db.exec('CREATE TABLE unrelated_history(body BLOB)')
+    db.prepare('INSERT INTO unrelated_history VALUES (zeroblob(?))').run(16 * 1024 * 1024)
+  } finally { db.close() }
+
+  const qualified = await qualifiedSessionClone(store.path)
+  const recovery = owner(path, [sessionRecoverySource(store)])
+  const online = vi.fn(async () => {})
+  control.beforeBackup = online
+  let clones = 0, automaticCuts = 0, writesDuringVerification = 0
+  control.backupIo = op => { if (op === 'clone') clones++ }
+  const readCut = async (generationId: string, updatedAt: number) => {
+    const { manifest } = await recovery.readManifest(generationId)
+    const members = manifest.sources[0]!.members
+    const file = (id: string) => recovery.blobPath(members.find(member => member.id === id)!.sha256)
+    expect(await readFile(file('incarnation'), 'utf8')).toBe(incarnation)
+    const snapshot = new AgentMuxFileAgentSessionStore(file('database'))
+    expect(await snapshot.readMetadata(agentSessionId)).toMatchObject({ agentSessionId, run, updatedAt })
+    expect((await snapshot.readPromptAdmission(agentSessionId, run, submissionId))?.admission).toMatchObject(admission)
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  try {
+    const automatic = () => {
+      vi.advanceTimersByTime(30_000)
+      expect(recovery.status().state).toBe('capturing')
+      automaticCuts++
+      return recovery.capture({ changedOnly: true })
+    }
+    const checking = new Promise<import('node:worker_threads').Worker>(resolve => { control.holdCheck = resolve })
+    recovery.changed('core.sessions')
+    const capturing = automatic()
+    const worker = await Promise.race([checking, capturing.then(() => null)])
+    try {
+      expect(worker).toBeTruthy()
+      const writer = new AgentMuxFileAgentSessionStore(store.path)
+      await writer.compareAndSwap(session, { ...session, updatedAt: 2 })
+      expect((await store.readMetadata(agentSessionId))?.updatedAt).toBe(2)
+      expect(recovery.status().state).toBe('capturing')
+      writesDuringVerification++
+    } finally {
+      control.holdCheck = undefined
+      worker?.postMessage('continue')
+    }
+    const raced = await capturing
+    expect(raced.gaps).toContainEqual({ sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' })
+    await readCut(raced.generationId, 1)
+    const settled = await automatic()
+    expect(settled.gaps).toEqual([])
+    await readCut(settled.generationId, 2)
+    Object.assign(task.meta, { benchmark: { sessionSnapshot: {
+      databaseBytes: (await lstat(store.path)).size, qualified: Number(qualified), clones, onlineCopies: online.mock.calls.length,
+      automaticCuts, writesDuringVerification, raceGaps: raced.gaps.length, retryGaps: settled.gaps.length
+    } } })
+    expect(online).toHaveBeenCalledTimes(qualified ? 0 : 2)
+    expect(clones).toBe(qualified ? 2 : 0)
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['WAL', 'PERSIST'])('uses online backup for a %s Session snapshot with a live journal', async mode => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  await store.loadMetadata()
+  const writer = new DatabaseSync(store.path)
+  try {
+    writer.exec(`PRAGMA journal_mode=${mode}; PRAGMA wal_autocheckpoint=0; CREATE TABLE journal_probe(value INTEGER); INSERT INTO journal_probe VALUES(42)`)
+    expect((await lstat(store.path + (mode === 'WAL' ? '-wal' : '-journal'))).size).toBeGreaterThan(0)
+    const online = vi.fn(async () => {})
+    control.beforeBackup = online
+    const recovery = owner(path, [sessionRecoverySource(store)])
+    const cut = await recovery.capture()
+    expect(cut.gaps).toEqual([])
+    expect(online).toHaveBeenCalledOnce()
+    const { manifest } = await recovery.readManifest(cut.generationId)
+    const snapshot = new DatabaseSync(recovery.blobPath(manifest.sources[0]!.members.find(m => m.id === 'database')!.sha256), { readOnly: true })
+    try { expect(snapshot.prepare('SELECT value FROM journal_probe').get()?.value).toBe(42) }
+    finally { snapshot.close() }
+  } finally { writer.close() }
+})
+
 it('slow online backup keeps a consistent original incarnation while ordinary saving continues', async () => {
   const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
   const original = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 'original-session', providerId: 'claude', executorId: 'proof',
@@ -444,6 +633,7 @@ it('slow online backup keeps a consistent original incarnation while ordinary sa
   await store.compareAndSwap(null, original)
   let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), held = new Promise<void>(resolve => { release = resolve })
+  control.rejectClone = true
   control.beforeBackup = async () => { enter(); await held }
   const recovery = owner(path, [sessionRecoverySource(store)]), capturing = recovery.capture()
   await entered

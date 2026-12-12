@@ -80,8 +80,18 @@ const changes: Record<string, Edits | Edits[]> = {
   'skip-input-settlement': { file: 'storage-recovery-sources.ts', edits: [['await store.settlePromptAdmission(current, next)', '/* mutation: acknowledge without original settlement */']] },
   'accept-changed-manifest': { file: 'storage-restore.ts', edits: [["if ((await this.recovery.readManifest(op.generationId, true, new Set(actionable.map(item => JSON.stringify([item.sourceId, item.member.id]))))).hash !== op.manifestHash)", 'if (false)']] },
   'restore-permission-bypass': { file: 'public-rpc-service.ts', edits: [["if (context.transport !== 'unix' || context.principal?.kind !== 'user' || !context.principal.id || context.caller !== undefined || context.routeDelegation !== undefined)", 'if (false)']] },
-  'partial-database': { file: 'agent-session-store.ts', edits: [['await backupRecoverySqlite(db!, file)', "await backupRecoverySqlite(db!, file); { const { DatabaseSync } = await import('node:sqlite'); const incomplete = new DatabaseSync(file); incomplete.exec('DROP TABLE IF EXISTS preservation_probe'); incomplete.close() }"]] },
-  'hold-save-lock': { file: 'agent-session-store.ts', edits: [['finally { await release() }\n    // Do not hold', 'finally {}\n    // Do not hold'], ['finally { db!.close() }', 'finally { db!.close(); await release() }']] },
+  'recopy-automatic-session': { file: 'agent-session-store.ts', edits: [["if (process.platform !== 'darwin') return", 'if (true) return']] },
+  'partial-database': { file: 'agent-session-store.ts', edits: [['await verifyRecoverySqlite(file, async () => {', "{ const { DatabaseSync } = await import('node:sqlite'); const incomplete = new DatabaseSync(file); incomplete.exec('DROP TABLE IF EXISTS preservation_probe'); incomplete.close() } await verifyRecoverySqlite(file, async () => {"]] },
+  'hold-save-lock': { file: 'agent-session-store.ts', edits: [
+    ['finally { await lock.close() }\n      // Never hold the writer', 'finally {}\n      // Never hold the writer'],
+    ['finally { db?.close() }\n    // The marker', 'finally { db?.close(); await lock.close() }\n    // The marker']
+  ] },
+  'hold-session-clone-lock': { file: 'agent-session-store.ts', edits: [
+    ['native.unlock(lock.fd)', '/* Keep the original writer blocked through the clone. */'],
+    ['finally { await rejoinWriter(lock.fd) }', 'finally {}']
+  ] },
+  'abandon-interrupted-session-lock': { file: 'agent-session-store.ts', edits: [["if (issueCode(error) !== 'EINTR') throw error", "if (issueCode(error) !== 'EINTR') throw error; return"]] },
+  'ignore-session-clone-generation': { file: 'agent-session-store.ts', edits: [['if (cut.dataGeneration === generation) return true', 'return true']] },
   'recopy-unrelated': { file: 'storage-recovery.ts', edits: [['if (selected && !selected.has(source.id) && previous && (retainedSource || this.scheduler?.deferred(source.id)))', 'if (false)']] },
   'recopy-confirmed-members': [{ file: 'storage-snapshot.ts', edits: [
     ["if (reuse && format !== 'sqlite') {", "if (false && reuse && format !== 'sqlite') {"]

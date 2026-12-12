@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 23 : 65, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 23 : 70, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -65,9 +65,10 @@ async function tests(label, mutation, pattern) {
   }
   receipt.phases.push({ label, mutation: mutation ?? null, exitCode: result.status, passed: report.numPassedTests, failed: report.numFailedTests, output, loads, dependencies, cold })
   console.log(label + ': ' + (mutation ? 'business mutation rejected' : expectedCount + '/' + expectedCount + ' passed'))
+  return report
 }
 try {
-  await tests('baseline')
+  const baseline = await tests('baseline')
   const variants = mode === '--restore' ? [
     ['reorder-original-receipt', 'imports exact offline SQLite'],
     ['restore-trust-preflight', 'keeps historical source grants inert'], ['restore-trust-publication', 'keeps historical source grants inert'],
@@ -105,6 +106,17 @@ try {
     ['keep-interrupted-preparation', 'reclaims only unadmitted restore preparations'], ['keep-failed-preparation', 'reclaims only unadmitted restore preparations'],
     ['reclaim-preparation-with-receipt', 'reclaims only unadmitted restore preparations'], ['clog-backup-with-abandoned-preparation', 'reclaims only unadmitted restore preparations']
   ]
+  if (mode === '--capture') {
+    const snapshot = baseline.testResults.flatMap(suite => suite.assertionResults)
+      .find(test => test.meta?.benchmark?.sessionSnapshot)?.meta.benchmark.sessionSnapshot
+    assert.ok(snapshot, 'Session snapshot costs must be reported')
+    if (snapshot.qualified) variants.push(
+      ['recopy-automatic-session', 'original automatic Session snapshot'],
+      ['hold-session-clone-lock', 'admits a second Store write after'],
+      ['ignore-session-clone-generation', 'admits a second Store write before'],
+      ['abandon-interrupted-session-lock', 'admits a second Store write after']
+    )
+  }
   for (const [mutation, pattern] of variants) await tests('mutation-' + mutation, mutation, pattern)
   await tests('restored')
   const paths = ['storage-recovery.ts', 'storage-snapshot.ts', 'storage-backup-scheduler.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
