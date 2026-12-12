@@ -84,6 +84,25 @@ it('keeps repeated arrows in history across commands, prompts, mentions, skills 
   expect(api.browser.listTargets).not.toHaveBeenCalled()
 })
 
+it('preserves the first IME edit of a history preview, its selection and Undo across another round trip', async () => {
+  await historySession('before after')
+  await pressActive('ArrowUp')
+  const input = editor().view.dom
+  await act(async () => { editor().commands.setTextSelection(8) })
+  await act(async () => { input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+  await act(async () => { editor().commands.insertContent('今天') })
+  await act(async () => { input.dispatchEvent(new CompositionEvent('compositionend', { data: '今天', bubbles: true })) })
+  expect(dom.draft()).toBe('before 今天after')
+  expect(editor().state.selection.from).toBe(10)
+  await pressActive('ArrowUp')
+  expect(editor().getText()).toBe('before after')
+  await pressActive('ArrowDown')
+  expect(editor().getText()).toBe('before 今天after')
+  expect(editor().state.selection.from).toBe(10)
+  await act(async () => { expect(editor().commands.undo()).toBe(true) })
+  expect(dom.draft()).toBe('before after')
+})
+
 it('does not expand a prompt with Tab during history preview', async () => {
   await historySession('brief')
   await pressActive('ArrowUp')
