@@ -20,13 +20,16 @@ run('types', ['--filter', '@agentmux/desktop', 'exec', 'tsc', '--noEmit', '-p', 
 const args = ['exec', 'vitest', 'run', '--config', 'apps/desktop/scripts/fixtures/terminal-navigation-latency/vitest.config.mts']
 run('production-regression', [...args, 'apps/desktop/test/tab-switch-',
   'apps/desktop/test/renderer-performance.test.tsx', 'packages/core/test/renderer-tab-switch-codec.test.ts'])
-const terminal = [...args, 'apps/desktop/test/terminal-webgl-visibility.test.tsx', '-t', 'warm Terminal switch|visible terminal awaiting attachment']
+const terminal = [...args, 'apps/desktop/test/terminal-webgl-visibility.test.tsx', '-t', 'cold Terminal switch|warm Terminal switch|visible terminal awaiting attachment']
 run('terminal-stages', terminal)
+const cold = [...args, 'apps/desktop/test/focus-surface-residency.test.tsx', '-t', 'binds a cold']
+run('cold-clicks', cold)
 const clickRoutes = [...args, 'apps/desktop/test/focus-agent-navigation.test.tsx', '-t', 'against the same original workface']
 run('focus-and-space-clicks', clickRoutes)
 const exactFocus = [...args, 'apps/desktop/test/focus-agent-navigation.test.tsx', '-t', 'projects only the chosen Tab']
 run('exact-focus-projection', exactFocus)
-run('public-get-watch', [...args, 'packages/core/test/metrics-control-host.test.ts', '-t', 'keeps unsupported typed|coalesces synchronous snapshots'])
+run('public-get-watch', [...args, 'packages/core/test/metrics-control-host.test.ts', '-t',
+  'preserves actual Tab action tails|keeps unsupported typed|coalesces synchronous snapshots'])
 const mutants = ['button-disconnected', 'placement-disconnected', 'terminal-disconnected', 'coarse-occurrence', 'unbounded-records', 'departed-callback']
 for (const mutant of mutants) run('mutation-' + mutant, mutant === 'terminal-disconnected' ? terminal
   : [...args, 'apps/desktop/test/tab-switch-observation.test.ts', 'apps/desktop/test/tab-switch-mounted.test.tsx'], mutant)
@@ -34,5 +37,8 @@ const focusMutants = ['focus-card-disconnected', 'focus-republish-selection']
 for (const mutant of focusMutants) run('mutation-' + mutant, clickRoutes, mutant)
 run('mutation-focus-project-all-tabs', exactFocus, 'focus-project-all-tabs')
 run('mutation-terminal-visibility-disconnected', [...args, 'apps/desktop/test/tab-switch-observation.test.ts'], 'terminal-visibility-disconnected')
+run('mutation-replacement-run-signs', cold, 'replacement-run-signs')
+run('mutation-cold-visibility-unreported', terminal, 'cold-visibility-unreported')
 writeFileSync(resolve(evidence, 'result.json'), JSON.stringify({ passed: true,
-  mutants: [...mutants, ...focusMutants, 'focus-project-all-tabs', 'terminal-visibility-disconnected'] }, null, 2) + '\n')
+  mutants: [...mutants, ...focusMutants, 'focus-project-all-tabs', 'terminal-visibility-disconnected',
+    'replacement-run-signs', 'cold-visibility-unreported'] }, null, 2) + '\n')

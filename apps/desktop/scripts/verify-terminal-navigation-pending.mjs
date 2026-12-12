@@ -3,6 +3,7 @@ import { provePerformanceOwner } from './performance-owner-proof.mjs'
 const owner = 'apps/desktop/src/renderer/src/lib/tab-switch-observation.ts'
 const focused = ['apps/desktop/test/tab-switch-observation.test.ts']
 const codec = ['packages/core/test/renderer-tab-switch-codec.test.ts']
+const begin = 'tabSwitchObservation.begin(switchTarget, mode, identity, trustedRendererEventTimestamp(event.nativeEvent, window), handlerStartMonoMs)'
 provePerformanceOwner({ name: 'terminal-navigation-pending', owners: [owner,
   'apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx',
   'apps/desktop/src/renderer/src/components/StableWorkbenchView.tsx',
@@ -21,7 +22,7 @@ provePerformanceOwner({ name: 'terminal-navigation-pending', owners: [owner,
       'if (record.frameMs !== null) return'],
     ['snapshot-elapsed-lost', owner, 'if (active) elapsed()', 'if (false) elapsed()'],
     ['elapsed-can-go-backwards', owner, 'Math.max(active!.record.elapsedMs, 0, now() - active!.start)', 'Math.max(0, now() - active!.start)'],
-    ['next-click-keeps-incomplete', owner, "finish('superseded'); cancel()", 'cancel()'],
+    ['next-click-keeps-incomplete', owner, "finish('superseded')\n      const eventAtMonoMs", 'cancel()\n      const eventAtMonoMs'],
     ['last-owner-leaks-pending', owner, "if (owners.size === 0) finish('superseded')", "if (false) finish('superseded')",
       [...focused, 'apps/desktop/test/tab-switch-placement-lifetime.test.tsx']],
     ['duplicate-dispose-ends-pending', owner, "if (owners.size === 0) finish('superseded')", "if (owners.size >= 0) finish('superseded')"],
@@ -30,9 +31,9 @@ provePerformanceOwner({ name: 'terminal-navigation-pending', owners: [owner,
     ['historic-open-gate-signs-current', owner,
       'placed && facts?.visible && facts.revealed && (facts.acceptsInput || facts.readOnly)',
       'placed && facts?.visible && facts.revealed && (record.inputReadyMs !== null || facts.readOnly)'],
-    ['replacement-run-signs', owner, "finish('superseded'); return false", 'return true'],
+    ['replacement-run-signs', owner, 'original.runId !== facts.runId', 'false'],
     ['button-observer-disconnected', 'apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx',
-      'tabSwitchObservation.begin(switchTarget, mode, event.nativeEvent.timeStamp)', 'void event.nativeEvent.timeStamp',
+      begin, '(-1)',
       ['apps/desktop/test/tab-switch-mounted.test.tsx']],
     ['placement-observer-disconnected', 'apps/desktop/src/renderer/src/components/StableWorkbenchView.tsx',
       "if (!switchTarget || (kind === 'region') !== (projection?.entity.kind === 'region')) return", 'if (switchTarget) return',
@@ -49,7 +50,7 @@ provePerformanceOwner({ name: 'terminal-navigation-pending', owners: [owner,
     ['public-pending-stage-unchecked', 'packages/core/src/metrics.ts',
       "if (!['selection', 'placement', 'terminal', 'frame', 'input-gate'].includes(v as string)) invalid()", 'if (false) invalid()', codec]
   ], callers: [
-    ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'tabSwitchObservation.begin(switchTarget, mode, event.nativeEvent.timeStamp)'],
+    ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', begin],
     ['apps/desktop/src/renderer/src/components/StableWorkbenchView.tsx', 'tabSwitchObservation.registerPlacement(switchTarget'],
     ['apps/desktop/src/renderer/src/components/TerminalView.tsx', 'tabSwitchObservation.registerTerminal(switchTarget'],
     ['apps/desktop/src/renderer/src/lib/renderer-performance.ts', 'tabSwitches: tabSwitchObservation.snapshot()'],

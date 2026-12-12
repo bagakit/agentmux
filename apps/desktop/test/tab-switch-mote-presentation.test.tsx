@@ -40,7 +40,7 @@ it.each(['returned', 'refused', 'reentrant', 'threw'] as const)('keeps the origi
   })
   // App wraps its ordinary workspace in this nonfloating context when a valid Mote owns its materials.
   // That object context does not change the retained host's Space presentation identity.
-  const context = { workspace, rootPath: 'topic--launcher--leader', floating: false, selectTab,
+  const context = { workspace, rootPath: 'topic--launcher--leader', floating: false, presentation: 'workface' as const, selectTab,
     topic: { id: 'launcher:leader', directoryPath: 'topic--launcher--leader', topicPath: 'topic--launcher--leader/topic.md', title: 'Mote', summary: '', collaborators: [] } }
   try {
     useAppStore.setState({ config, sessions: snapshot.sessions.map(session => ({ ...session, hostId: 'local', workspacePath: _hygiene_fixturePath("repo") })),
@@ -52,7 +52,9 @@ it.each(['returned', 'refused', 'reentrant', 'threw'] as const)('keeps the origi
     expect(originalView).not.toBeNull()
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
     const firstId = (tabSwitchObservation.snapshot().at(-1)?.id ?? 0) + 1
-    await act(async () => (home.querySelector('button[data-workbench-tab-id="b"]') as HTMLButtonElement).click())
+    const button = home.querySelector<HTMLButtonElement>('button[data-workbench-tab-id="b"]')!
+    expect(button.closest('[hidden], [inert]')).toBeNull()
+    await act(async () => button.click())
     clock.mockRestore()
     expect(selectTab).toHaveBeenCalledWith('b', 'left')
     const record = tabSwitchObservation.snapshot().find(record => record.id === firstId)!

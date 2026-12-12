@@ -12,6 +12,7 @@ import { readAgentMuxSearch } from '@agentmux/core/search'
 import type { AgentSessionHistoryContentPart, AgentTimelineItem } from '@agentmux/core'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { App } from '../src/renderer/src/App'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import * as observation from '../src/renderer/src/lib/agent-observation'
@@ -123,6 +124,41 @@ afterEach(async () => {
   restorePopover?.(); restorePopover = undefined
   container.remove(); outside.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear()
+})
+
+it.each(['focus-card-click', 'tab-click'] as const)('binds a cold %s to the original Run through first terminal mount', async entry => {
+  const focusCard = entry === 'focus-card-click'
+  if (focusCard) await focus()
+  const click = async () => {
+    const button = container.querySelector<HTMLButtonElement>(focusCard
+      ? '.focus-context[data-session-id="source-agent"]'
+      : 'button[data-workbench-tab-id="source-tab"]:not([hidden] *)')
+    expect(button).toBeTruthy()
+    await act(async () => button!.click())
+  }
+  const latest = () => rendererPerformance.snapshot().tabSwitches.at(-1)!
+  const ended = { ...source, processState: 'exited' as const }
+  await act(async () => useAppStore.setState({ sessions: [ended, target] }))
+  await click()
+  const pending = latest()
+  expect(pending).toMatchObject({ source: entry, state: 'pending', pendingStage: 'terminal', placedMs: expect.any(Number),
+    target: { tabId: sourceTab.id, regionId: 'source-region' }, terminal: null, inputReadyMs: null })
+
+  // A later, independently authorized resume keeps this Region and Session, but starts another Run.
+  const resumed = { ...source, control: { ...source.control, run: { runId: 'resumed-run' } } }
+  const attach = vi.mocked(api.sessions.attach).mockClear().mockResolvedValueOnce({
+    attachmentId: 'resumed-attachment', session: resumed, currentSize: { cols: 80, rows: 24 },
+    gap: null, terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0, replay: [] })
+  await act(async () => useAppStore.setState({ sessions: [resumed, target] }))
+  await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals).toContainEqual(
+    expect.objectContaining({ runId: 'resumed-run', liveReady: true, visible: true })))
+  expect(latest()).toMatchObject({ id: pending.id, state: 'superseded', placedMs: pending.placedMs,
+    terminal: null, terminalVisibleMs: null, terminalMs: null, inputReadyMs: null, frameMs: null })
+  await click()
+  await vi.waitFor(() => expect(latest()).toMatchObject({ source: entry, state: 'observed',
+    terminal: { runId: 'resumed-run', sessionId: source.id }, inputReadyMs: expect.any(Number) }))
+  expect(attach).toHaveBeenCalledTimes(1)
+  expect(useAppStore.getState().agentComposerDrafts[source.id]).toBe('Unsent original draft')
 })
 
 const reply: AgentTimelineItem = { id: 'retained-source-reply', agentSessionId: source.id, kind: 'assistant_message', source: 'native-hook',

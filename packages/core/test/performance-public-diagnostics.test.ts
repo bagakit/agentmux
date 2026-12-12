@@ -4,7 +4,7 @@ import { openToolkitResultChannel } from '../src/toolkit-result-channel.js'
 import { terminalWriteArgsFixture } from './helpers/renderer-performance.js'
 import { expect, it, vi } from 'vitest'
 import { createRendererPerformance } from '../../../apps/desktop/src/renderer/src/lib/renderer-performance'
-import { createTabSwitchObservation } from '../../../apps/desktop/src/renderer/src/lib/tab-switch-observation'
+import { createTabSwitchObservation, tabSwitchIdentity } from '../../../apps/desktop/src/renderer/src/lib/tab-switch-observation'
 import { createSurfaceSwitchObservation } from '../../../apps/desktop/src/renderer/src/lib/surface-switch-observation'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -54,9 +54,11 @@ it('preserves nonempty stage evidence and unknown sources through actual Unix RP
     callback => { callbacks.push(callback); return callbacks.length }, () => {})
   const target = { presentationId: 'public-space', displayWorkspaceId: 'public-workspace', groupId: 'public-group', tabId: 'public-tab', regionId: 'public-region' }
   navigation.registerPlacement(target, () => true)
-  navigation.registerTerminal(target, () => ({ sessionId: 'public-session', runId: 'public-run', readySinceAt: null,
+  const identity = tabSwitchIdentity({ id: 'public-session', hostId: 'local',
+    control: { kind: 'agent', hostId: 'local', agentSessionId: 'private-original', run: { runId: 'public-run' } } })
+  navigation.registerTerminal(target, () => ({ ...identity, readySinceAt: null,
     visible: true, revealed: true, liveReady: false, acceptsInput: false, readOnly: false, replaying: true }))
-  navigation.begin(target, 'terminal', null); navigation.selected(target, 'layout-effect')
+  navigation.begin(target, 'terminal', identity, null); navigation.selected(target, 'layout-effect')
   callbacks.shift()!(time); callbacks.shift()!(time); time += 1500
   observation.renderer.data!.performance = { ...renderer.snapshot(), tabSwitches: navigation.snapshot(), tabSwitchesOmitted: navigation.omitted() }
   const surfaces = createSurfaceSwitchObservation(() => time, () => 1000 + time,
@@ -83,6 +85,7 @@ it('preserves nonempty stage evidence and unknown sources through actual Unix RP
   expect(expectedRenderer.slowEvents.find(event => event.retainedAs.includes('current-peak') && event.kind === 'terminal-write')).toMatchObject({ terminal: { runId: 'exact-peak-run', cause: 'checkpoint', payload: { unit: 'string-code-units', length: 14 } } })
   expect(expectedRenderer.timingEpochs.current.timings['terminal-write']).toEqual({ count: 41, totalMs: 4616.7, maxMs: 1816.7 })
   expect(expectedRenderer.tabSwitches[0]).toMatchObject({ state: 'pending', pendingStage: 'input-gate', elapsedMs: 1500 })
+  expect(JSON.stringify(expectedRenderer.tabSwitches)).not.toContain('private-original')
   expect(expectedRenderer.surfaceSwitches).toMatchObject([
     { source: 'footer-click', from: 'space', to: 'focus', eventAtMonoMs: null, inputDelayMs: null, actionEndedMs: 13,
       selectedMs: 24, selectedSource: 'layout-effect', frameMs: 40, state: 'observed' },

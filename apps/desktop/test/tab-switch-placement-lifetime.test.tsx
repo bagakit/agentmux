@@ -7,7 +7,8 @@ import { tabSwitchObservation } from '../src/renderer/src/lib/tab-switch-observa
 
 const reference = { displayWorkspaceId: 'placement-workspace', groupId: 'left', tabId: 'tab', regionId: 'region' }
 const target = { ...reference, presentationId: 'space' }
-const terminal = { sessionId: 'session', runId: 'run', readySinceAt: 1, visible: true, revealed: true,
+const original = { hostId: 'local', controlHostId: 'local', kind: 'terminal' as const, controlId: 'run', sessionId: 'session', runId: 'run' }
+const terminal = { ...original, readySinceAt: 1, visible: true, revealed: true,
   liveReady: false, acceptsInput: false, readOnly: false, replaying: true }
 
 it.each([true, false])('releases an exact destination claimed by a second View when the original home is present: %s', async homePresent => {
@@ -60,7 +61,7 @@ it.each(['address', 'host'] as const)('retains the actual placement owner on rev
     await render(false)
     const content = slot.querySelector('output')
     expect(content).not.toBeNull()
-    tabSwitchObservation.begin(target, 'terminal', performance.now()); tabSwitchObservation.selected(target, 'layout-effect')
+    tabSwitchObservation.begin(target, 'terminal', original, performance.now()); tabSwitchObservation.selected(target, 'layout-effect')
     expect(tabSwitchObservation.snapshot().at(-1)).toMatchObject({ state: 'pending', pendingStage: 'placement' })
     await render(true)
     expect(slot.querySelector('output')).toBe(content)

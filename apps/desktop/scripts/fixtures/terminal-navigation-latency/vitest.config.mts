@@ -4,8 +4,11 @@ import { defineConfig } from 'vitest/config'
 import base from '../../../../../vitest.config'
 const root = resolve(import.meta.dirname, '../../../../..')
 const edits: Record<string, [string, string, string]> = {
-  'button-disconnected': ['components/WorkspaceWorkbench.tsx', 'tabSwitchObservation.begin(switchTarget, mode, trustedRendererEventTimestamp(event.nativeEvent, window), handlerStartMonoMs)', '(-1)'],
-  'focus-card-disconnected': ['App.tsx', 'tabSwitchObservation.begin(target, mode, click.eventTimestamp, click.start, \'focus-card-click\')', '(-1)'],
+  'button-disconnected': ['components/WorkspaceWorkbench.tsx', 'tabSwitchObservation.begin(switchTarget, mode, identity, trustedRendererEventTimestamp(event.nativeEvent, window), handlerStartMonoMs)', '(-1)'],
+  'focus-card-disconnected': ['App.tsx', 'tabSwitchObservation.begin(target, mode, identity, click.eventTimestamp, click.start, \'focus-card-click\')', '(-1)'],
+  'replacement-run-signs': ['lib/tab-switch-observation.ts', 'original.runId !== facts.runId', 'false'],
+  'cold-visibility-unreported': ['components/TerminalView.tsx',
+    'switchReaderRef.current = readSwitch\n    if (switchTarget) tabSwitchObservation.observe(switchTarget)', 'switchReaderRef.current = readSwitch'],
   'focus-republish-selection': ['store.ts',
     'if (!sameWorkbenchProjectionSelection(currentFocus.execution.reference ?? null, target)) {', '{'],
   'focus-project-all-tabs': ['store.ts', 'spatialCatalog(state, topics ?? [], { onlyTabId })', 'spatialCatalog(state, topics ?? [])'],
@@ -25,5 +28,5 @@ export default defineConfig({ ...base, root, plugins: [{ name: 'production-tab-s
     return { code: code.replace(edit[1], edit[2]), map: null }
   }
 } }], test: { ...base.test, include: ['apps/desktop/test/tab-switch-*.test.*', 'apps/desktop/test/focus-agent-navigation.test.tsx', 'apps/desktop/test/terminal-webgl-visibility.test.tsx',
-  'apps/desktop/test/renderer-performance.test.tsx', 'packages/core/test/renderer-tab-switch-codec.test.ts',
+  'apps/desktop/test/focus-surface-residency.test.tsx', 'apps/desktop/test/renderer-performance.test.tsx', 'packages/core/test/renderer-tab-switch-codec.test.ts',
   'packages/core/test/metrics-control-host.test.ts'], passWithNoTests: false, fileParallelism: false, maxWorkers: 1 } })

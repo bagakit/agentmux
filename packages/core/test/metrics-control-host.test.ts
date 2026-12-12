@@ -68,7 +68,7 @@ describe('public metrics Control owner', () => {
     let now = _historyFixtureEpoch(0, 0, 100)
     const recorder = createTabSwitchObservation(() => now, () => 1000 + now, () => 1, () => {})
     const target = { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region', presentationId: 'space' }
-    const id = recorder.begin(target, 'activity', 90, 100)
+    const id = recorder.begin(target, 'activity', null, 90, 100)
     now = 103; recorder.selected(target, 'layout-effect')
     now = 109; recorder.actionEnded(id, 'returned')
     const snapshot = observation(), window = { windowId: 1, webContentsId: 2, generation: 3 }

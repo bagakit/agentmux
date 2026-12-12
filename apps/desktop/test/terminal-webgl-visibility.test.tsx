@@ -2,7 +2,7 @@ import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { appendFileSync } from 'node:fs'
-import { tabSwitchObservation } from '../src/renderer/src/lib/tab-switch-observation'
+import { tabSwitchIdentity, tabSwitchObservation } from '../src/renderer/src/lib/tab-switch-observation'
 import { WorkbenchDocumentContext } from '../src/renderer/src/lib/workbench-document'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 // @vitest-environment happy-dom
@@ -344,12 +344,41 @@ it('startup loading consumes the actual TerminalView visible fact before CSS obs
   } finally { styles.mockRestore() }
 })
 
+it.each([false, true])('observes a cold Terminal switch before attachment settles, switch away: %s', async leave => {
+  const attached = await fixture.attach.getMockImplementation()!()
+  let finish!: () => void
+  fixture.attach.mockReturnValue(new Promise(resolve => { finish = () => resolve(attached) }))
+  const release = tabSwitchObservation.registerPlacement(switchTarget, () => true)
+  const id = tabSwitchObservation.begin(switchTarget, 'terminal', tabSwitchIdentity(session), performance.now())
+  tabSwitchObservation.selected(switchTarget, 'layout-effect')
+  const current = () => rendererPerformance.snapshot().tabSwitches.find(entry => entry.id === id)!
+  try {
+    await act(async () => root!.render(<WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, reference, surface: 'space' }}>
+      <TerminalView session={session} themeId="graphite" interactiveResize={false} visible autoFocus={false} linkOrigin={linkOrigin} />
+    </WorkbenchPresentationContext.Provider>))
+    expect(fixture.attach).toHaveBeenCalledTimes(1)
+    const before = current()
+    expect(before).toMatchObject({ state: 'pending', terminalVisibleMs: expect.any(Number), terminalMs: null, inputReadyMs: null,
+      terminal: { runId: session.control.run.runId, revealed: false, liveReady: false, readySinceAt: null } })
+    if (leave) {
+      const other = { ...switchTarget, regionId: 'other' }
+      tabSwitchObservation.begin(other, 'activity', null, null)
+      tabSwitchObservation.selected(other, 'layout-effect')
+    }
+    await act(async () => { finish(); await vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain('before ')) })
+    expect(rendererPerformance.snapshot().terminals[0]).toMatchObject({ liveReady: true })
+    if (leave) expect(current()).toMatchObject({ state: 'superseded', inputReadyMs: null, terminalMs: null, frameMs: null })
+    else await vi.waitFor(() => expect(current()).toMatchObject({ state: 'observed', inputReadyMs: expect.any(Number),
+      terminalVisibleMs: before.terminalVisibleMs, terminalMs: expect.any(Number), terminal: { liveReady: true } }))
+  } finally { release() }
+})
+
 it('reports a warm Terminal switch through its actual visibility hook without attaching again', async () => {
   await render(true); await render(false)
   const original = fixture.terminals[0], readySinceAt = rendererPerformance.snapshot().terminals[0]!.readySinceAt
   const release = tabSwitchObservation.registerPlacement(switchTarget, () => true)
   try {
-    tabSwitchObservation.begin(switchTarget, 'terminal', performance.now()); tabSwitchObservation.selected(switchTarget, 'layout-effect')
+    tabSwitchObservation.begin(switchTarget, 'terminal', tabSwitchIdentity(session), performance.now()); tabSwitchObservation.selected(switchTarget, 'layout-effect')
     expect(tabSwitchObservation.snapshot().at(-1)!.terminal?.visible).toBe(false)
     await render(true)
     await vi.waitFor(() => expect(tabSwitchObservation.snapshot().at(-1)!.frameMs).not.toBeNull())
