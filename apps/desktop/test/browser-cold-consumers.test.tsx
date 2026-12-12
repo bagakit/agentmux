@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.spyOn(useAppStore.persist, 'hasHydrated').mockReturnValue(true)
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.providers, 'list').mockResolvedValue({ catalog: [], warnings: [] } as never)
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.browser, 'setAnnotationMarkers').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'getRecoveryPreview').mockResolvedValue({ status: 'missing' })
@@ -284,7 +284,7 @@ it('Retry retains the exact failed Browser and reloads only after the original o
   const tab = { ...savedTab().regions['region-page'] as BrowserWorkbenchSurface, error: 'Original page is unavailable' }
   let acquired!: (snapshot: BrowserSnapshot) => void
   const create = vi.spyOn(api.browser, 'create').mockImplementation(() => new Promise(resolve => { acquired = resolve }))
-  const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(page)
+  const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
   const apply = vi.spyOn(useAppStore.getState(), 'applyBrowserEvent')
   await act(async () => root.render(<BrowserPane tab={tab} visible />))
   await act(async () => recoveryButton('Retry').click())
@@ -294,7 +294,7 @@ it('Retry retains the exact failed Browser and reloads only after the original o
   expect(recoveryButton('Edit address').disabled).toBe(false)
   await act(async () => acquired({ ...page, error: tab.error }))
   expect(reload).toHaveBeenCalledExactlyOnceWith(page.id)
-  expect(apply).toHaveBeenCalledWith({ type: 'updated', browser: page })
+  expect(apply).not.toHaveBeenCalled()
 })
 
 const historicalPreview = (profileId = page.profileId!): BrowserRecoveryPreview => ({
@@ -320,7 +320,7 @@ it('labels the actual old source separately while Retry and Copy keep the curren
   vi.mocked(api.browser.getRecoveryPreview).mockResolvedValue({ status: 'available', preview: historicalPreview() })
   const surface = { ...savedTab().regions['region-page'] as BrowserWorkbenchSurface, error: 'Current target unavailable' }
   const create = vi.spyOn(api.browser, 'create').mockResolvedValue({ ...page, error: surface.error })
-  const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(page)
+  const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await act(async () => root.render(<BrowserPane tab={surface} visible />))
   const figure = host.querySelector('figure.browser-recovery__preview')!

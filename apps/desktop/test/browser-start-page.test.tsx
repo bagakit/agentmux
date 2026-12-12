@@ -117,7 +117,7 @@ it('discards a late history result after the Browser/Profile changes or the gall
 })
 
 it('opts a non-Survey Browser into the same start page and navigates the original page from a history card', async () => {
-  const navigate = vi.spyOn(api.browser, 'navigate').mockImplementation(async (id, url) => ({ ...tab, id, url }))
+  const navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
   const record = vi.spyOn(api.browser, 'recordInputHistory').mockResolvedValue({ ...snapshot, outcome: 'recorded' })
   const tab = { id: target.browserId, browserId: target.browserId, regionId: 'original-region', kind: 'browser' as const, mode: 'normal' as const, workspaceId: 'original-workspace', profileId: target.profileId,
     navigationId: 'navigation-1', url: 'about:blank', title: '', loading: false, canGoBack: false, canGoForward: false, viewport: 'responsive' as const, driving: false, appLinkPrompt: null, error: null }
@@ -238,7 +238,7 @@ it('opens the original Survey settings and honors the decorative effect switch',
 it('keeps toolbar and central drafts synchronized and submits through the original Browser', async () => {
   const tab = { id: target.browserId, browserId: target.browserId, regionId: 'original-region', kind: 'browser' as const, mode: 'normal' as const, workspaceId: snapshot.scope.workspaceId, profileId: target.profileId,
     navigationId: 'navigation-1', url: 'about:blank', title: '', loading: false, canGoBack: false, canGoForward: false, viewport: 'responsive' as const, driving: false, appLinkPrompt: null, error: null }
-  const navigate = vi.spyOn(api.browser, 'navigate').mockImplementation(async (id, url) => ({ ...tab, id, url }))
+  const navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
   const record = vi.spyOn(api.browser, 'recordInputHistory').mockResolvedValue({ ...snapshot, outcome: 'recorded' })
   useAppStore.setState({ browserAnnotationsByBrowserId: {}, toolsOpen: false, tabs: {}, config: null })
   await render(<BrowserPane tab={tab} visible startPage={DEFAULT_BROWSER_START_PAGE} />)

@@ -115,7 +115,7 @@ beforeEach(() => {
   vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
   release = vi.spyOn(api.browser, 'release').mockResolvedValue(undefined)
   restore = vi.spyOn(api.browser, 'restore').mockResolvedValue(page)
-  navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(page)
+  navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
   fixture.compose.mockResolvedValue(image)
   container = document.createElement('div'); document.body.append(container)
   root = createClientUiRoot(container)

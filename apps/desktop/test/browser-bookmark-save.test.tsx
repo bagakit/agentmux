@@ -14,15 +14,20 @@ const fixture = vi.hoisted(() => {
     toolsOpen: false, config: null as AppConfig | null
   } }
 })
-vi.mock('../src/renderer/src/store', () => ({ useAppStore: Object.assign(
-  (selector: (state: typeof fixture.state) => unknown) => selector(fixture.state), { getState: () => fixture.state, setState: vi.fn() }
-) }))
+vi.mock('../src/renderer/src/store', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/store')>()
+  const read = () => ({ ...actual.useAppStore.getInitialState(), ...fixture.state })
+  return { ...actual, useAppStore: Object.assign(
+    (selector: (state: ReturnType<typeof read>) => unknown) => selector(read()),
+    { getState: read, getInitialState: read, setState: vi.fn(), subscribe: () => () => {} }
+  ) }
+})
 
 import { BrowserPane } from '../src/renderer/src/components/BrowserPane'
 import { api } from '../src/renderer/src/lib/api'
 
 const tab = {
-  browserId: 'original-browser', regionId: 'original-region', workspaceId: 'original-workspace',
+  id: 'original-browser', browserId: 'original-browser', regionId: 'original-region', workspaceId: 'original-workspace',
   kind: 'browser' as const, mode: 'normal' as const, navigationId: 'original-navigation', profileId: 'original-profile',
   url: 'https://example.invalid/original', title: 'Original page', loading: false, canGoBack: true,
   canGoForward: true, viewport: 'responsive' as const, driving: false, appLinkPrompt: null, error: null
@@ -52,8 +57,8 @@ const textButton = (container: HTMLElement, text: string) => [...container.query
 it('keeps real navigation and page controls available while an original bookmark write waits, and prevents duplicate submission', async () => {
   const write = deferred<string>()
   fixture.state.saveBrowserBookmark.mockImplementationOnce(() => write.promise)
-  const back = vi.spyOn(api.browser, 'back').mockResolvedValue({ ...tab, id: tab.browserId })
-  const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue({ ...tab, id: tab.browserId })
+  const back = vi.spyOn(api.browser, 'back').mockResolvedValue(undefined)
+  const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
   const f = await mount()
   try {
     await act(async () => { const save = button(f.container, 'Save this page as a bookmark'); save.click(); save.click() })

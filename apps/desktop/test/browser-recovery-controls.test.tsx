@@ -166,8 +166,8 @@ it('does not let an old restore overwrite a newer source that was released again
 it('keeps Browser close unconfirmed visible without disabling browsing or the original address draft', async () => {
   const unknown = { ...page, retention: { status: 'unknown' as const, reasons: ['close-unconfirmed' as const] } }
   const release = vi.spyOn(api.browser, 'release'), restore = vi.spyOn(api.browser, 'restore')
-  const navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(unknown)
-  const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(unknown)
+  const navigate = vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
+  const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
   await render(false, unknown)
   const notice = container.querySelector<HTMLElement>('.service-window')
   expect(notice?.getAttribute('role')).toBe('status')

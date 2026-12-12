@@ -248,7 +248,7 @@ describe('BrowserPane acts on the page keys of its own page', () => {
 
   it.each([true, false])('routes history only from this toolbar and keeps the original input and workbench bindings (mac=%s)', async isMac => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(isMac ? 'Mac' : 'Windows')
-    const back = vi.spyOn(api.browser, 'back').mockResolvedValue(tab)
+    const back = vi.spyOn(api.browser, 'back').mockResolvedValue(undefined)
     const forward = vi.spyOn(api.browser, 'forward').mockReturnValue(new Promise(() => {}))
     const previous = vi.fn(() => true), next = vi.fn(() => true)
     const pane = await mountPane()
@@ -295,8 +295,8 @@ describe('BrowserPane acts on the page keys of its own page', () => {
   })
 
   it('does not turn a key inside the More menu into an action on the underlying page', async () => {
-    const back = vi.spyOn(api.browser, 'back').mockResolvedValue(tab)
-    const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(tab)
+    const back = vi.spyOn(api.browser, 'back').mockResolvedValue(undefined)
+    const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
     const pane = await mountPane()
     try {
       const trigger = pane.container.querySelector<HTMLButtonElement>('[aria-label="More browser tools"]')!
