@@ -89,6 +89,9 @@ export default defineConfig({
     exclude: [...defaultExclude, ...nestedWorktreeGlobs()],
     // 见 vitest.setup.ts：把测试夹具跑的 git 与开发者本人的 gitconfig 隔开。
     setupFiles: [join(import.meta.dirname, 'vitest.setup.ts')],
+    // Some individual observations legitimately take up to 30s. Leave room for setup and
+    // checking the result. Long process-owning tests supervise their own progress instead.
+    testTimeout: 60_000,
     // Dialog and Menu share the same Radix browser-side dismissal/focus implementations in tests.
     server: { deps: { inline: [/@ctxmux\/sdk\//, /@radix-ui\//, /\/packages\/[^/]+\/dist\//] } }
   }

@@ -1,3 +1,5 @@
+import { afterEach } from 'vitest'
+
 /**
  * 测试里跑起来的 git 不读开发者本人的 gitconfig。
  *
@@ -26,3 +28,13 @@
  */
 process.env.GIT_CONFIG_GLOBAL = '/dev/null'
 process.env.GIT_CONFIG_SYSTEM = '/dev/null'
+
+// Keep the old slow signal without interrupting a successful assertion or its teardown.
+// Capture the runner's real clock before test-local fake timers can change it.
+const now = Date.now
+afterEach(({ task }) => {
+  const start = task.result?.startTime
+  if (start === undefined || task.timeout === 0) return
+  const elapsed = now() - start
+  if (elapsed >= 5_000) console.warn(`[slow test] ${task.name} (${elapsed} ms)`)
+})
