@@ -455,17 +455,18 @@ Hosted Client 已通过所选连接绑定 semantic Host，读取中的 `hostId: 
 [快捷输入与资料选择](../design/behavior/conversation-input.md#message-tools-的事实来源与快捷语法)在 Session 和 Launcher 共用一份草稿。共享编辑器只处理触发范围、选择、异步返回与撤销。[候选入口](../../apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx)按原会话、执行设备和项目限定来源。普通输入不订阅名册或查询资料。切换来源后，旧结果不能写进新草稿。
 
 - `@` 从 Agent 名册和 Mote 目录提及对象。已关联的 Mote 保留原 Runtime 和链接，尚无地址的本地 Mote 仅在选中后向原服务取得地址。提及不改变消息接收者。
-- `&` 和 References 使用[同一资料查询](../../apps/desktop/src/renderer/src/lib/use-composer-materials.tsx)。打开时按目录列文件，有关键词时复用项目文件名清单。进入目录可继续查找，也可引用该目录。每组最多呈现前 30 个匹配项，可细化查询。清单不完整或来源失败只在该来源提示。
+- `&` 和 References 使用[同一资料查询](../../apps/desktop/src/renderer/src/lib/use-composer-materials.tsx)。打开时按目录列文件，有关键词时复用项目文件名清单。[目录观察](../../apps/desktop/src/renderer/src/lib/use-composer-directory.ts)按来源区分待查、成功和失败。只有成功回执允许引用该目录，返回行数只描述内容。部分清单保留已确认项。每组最多呈现前 30 个匹配项，可细化查询。清单不完整或来源失败只在该来源提示。
+- [选中与写入](../../packages/client-ui/src/lib/use-composer-choice.ts)由原编辑器统一处理。快捷输入核对原替换范围，工具按钮沿原选区写入。两者共用一次可撤销的替换。异步选择限定在原来源、草稿和光标，变更后丢弃旧结果。Session 和 Launcher 根据这次选择的状态控制原稿提交，不缓存发送意图，也不阻塞独立的消息队列。
 - 设置沿原 Settings、JSON-RPC 和 CLI 的标量设置入口保存。`messageToolCompletion.reference` 控制提及，`messageToolCompletion.material` 控制资料。旧配置未声明资料键时，若已关闭提及或另一个前缀占用 `&`，保留原选择并关闭资料快捷输入。按钮始终独立可用。
 
-[资料来源适配](../../apps/desktop/src/renderer/src/lib/composer-material-sources.tsx)把对象地址或 Browser 标识和 JSON 读取提示存入[语义草稿](../../packages/client-ui/src/lib/composer-semantic-reference.ts)。提交才展开为普通正文。`method` 和 `params` 指向已有公开查询，`expected` 用于与原来源的返回结果比对，不能当作调用参数或执行授权。文件继续走原文件引用和路径处理。没有新增通用读取接口。
+[资料来源适配](../../apps/desktop/src/renderer/src/lib/composer-material-sources.tsx)把对象地址或 Browser 标识和 JSON 读取提示存入[语义草稿](../../packages/client-ui/src/lib/composer-semantic-reference.ts)。提交才展开为普通正文。`method` 和 `params` 指向已有公开查询，`expected` 用于与原来源的返回结果比对，不能当作调用参数或执行授权。文件继续走原文件引用和路径处理。面向远端收件人时，本机来源需要可核对的 Runtime。缺少传输观察时向原 Desktop 查询已连接的 owner。未确认只影响依赖此身份的候选，可单独重试。沿用已有 JSON-RPC 和 CLI 能力。
 
 | 资料 | 按原来源核对 |
 | --- | --- |
 | Browser | 在原 Desktop 的 `browser.targets` 中核对 Browser ID 和导航 ID，再按当前可用的 Browser 能力观察该文档。页面已跳转时不能把新页面当作原文。正文不包含页面 URL、标题或授权信息。 |
 | Capsule | 核对原地址、版本和可用实例。`capsule.asset.read` 从入口开始按返回的资源标记续读。实例不可用时仅给出 `capsule.inspect` 查阅入口。 |
 | Recall | 选中时才读取相应笔记，核实原库、笔记、文件与已保存修订。接收方按 `notebook.inspect` 核对同一库和笔记的当前修订。 |
-| 知识库 | 分别按项目 Space 与 Topic 身份查询 `topic.knowledge.project` 和 `topic.knowledge.ls`，在原 Host 继续核对具体条目。 |
+| 知识库 | 项目使用 `topic.knowledge.project`。托管 Topic 用 `topic.knowledge.ls` 取得条目资源。目录型 Topic 从所属项目的 Space 和原 Zone 调用 `file.list`，核对 Host、工作区和目录后沿原资源用 `file.read` 续读。展示该 Topic 的其他 Space 不能替代所属项目。 |
 
 对象或修订无法核实时，说明缺失的事实，保留原引用。目录、地址和版本都不证明正文已读。页面和知识库可以变化，投递、读取与采纳各自沿原服务的实际结果判断。
 
