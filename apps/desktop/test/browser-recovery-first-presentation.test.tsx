@@ -208,7 +208,7 @@ it('restores the retained Stage and address draft after the original native owne
   const ack = vi.spyOn(api.browser, 'ackPresentationCapture').mockResolvedValue(undefined)
   vi.mocked(api.browser.restore).mockResolvedValue({ ...page, navigationId: 'new-document', presentationOwnerId: 'owner-B' })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 60, 640, 320))
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) { previewFrame(this); return Promise.resolve() })
+  vi.spyOn(HTMLVideoElement.prototype, 'play').mockImplementation(async function (this: HTMLVideoElement) { previewFrame(this) })
   const old = previewMedia('original-track'), fresh = previewMedia('restored-track')
   const capture = vi.fn().mockResolvedValueOnce(old.stream).mockResolvedValueOnce(fresh.stream)
   const previousMedia = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')

@@ -296,6 +296,7 @@ describe('Browser public navigation observation', () => {
       contents.loading = true
       contents.emitDetails('did-start-navigation', { url, isMainFrame: true, isSameDocument: false })
       const navigationId = manager.target(id)!.navigationId
+      if (!navigationId) throw new Error('Expected the main frame to begin a navigation')
       const before = f.sent.length
       contents.emit('did-fail-load', -105, 'Main frame failed', failed, true)
       expect(manager.target(id)!.navigation).toMatchObject({ requestedUrl: url, error: null })
@@ -308,7 +309,7 @@ describe('Browser public navigation observation', () => {
       }
       const error = outcome === 'failure' ? 'Main frame failed (-105)' : null
       expect(manager.target(id)!.navigation).toMatchObject({ navigationId, requestedUrl: error ? failed : url, error, loading: false })
-      expect(f.sent.findLast(event => event.type === 'updated')?.browser.error).toBe(error)
+      expect(f.sent.slice(before).reverse().find(event => event.type === 'updated')?.browser.error).toBe(error)
     } finally { manager.dispose() }
   })
 
