@@ -173,7 +173,12 @@ it('keeps the real TerminalView and input while one Hook delivery notice repeats
   }
   const notice = () => container.querySelector<HTMLElement>('.terminal-service-window')!
   const collapse = async () => {
-    const button = notice().querySelector<HTMLButtonElement>('button[aria-label^="Collapse service notice:"]')
+    const details = notice().querySelector<HTMLElement>('.service-disclosure__details')!
+    const open = new Event('toggle')
+    Object.defineProperty(open, 'newState', { value: 'open' })
+    await act(async () => { details.dispatchEvent(open) })
+    expect(notice().querySelector('.service-disclosure__trigger')?.getAttribute('aria-expanded')).toBe('true')
+    const button = details.querySelector<HTMLButtonElement>('button[aria-label^="Collapse service details:"]')
     expect(button).not.toBeNull()
     await act(async () => button!.click())
   }

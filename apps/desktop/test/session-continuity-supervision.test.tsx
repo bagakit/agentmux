@@ -6,6 +6,8 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-re
 import type { DesktopContinuityControlResult, DesktopContinuityOperation } from '../src/shared/contracts'
 import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import type { AgentMuxContinuityControlInput } from '@agentmux/core/agent-session-recovery'
+import { TerminalServiceNotices } from '../src/renderer/src/components/TerminalServiceNotices'
+import { AgentLifecycleFeedback } from '../src/renderer/src/components/AgentLifecycleFeedback'
 import { ContinuitySupervisionNotice } from '../src/renderer/src/components/ContinuitySupervisionNotice'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { continuitySupervisionPresentation, currentContinuitySupervision } from '../src/renderer/src/lib/continuity-supervision'
@@ -299,4 +301,51 @@ it('allows same-packet recheck and a later lawful control while the first reader
   await click('Continue recovery')
   expect(packets).toHaveLength(3); expect(packets[2]!.operationId).not.toBe(first.operationId)
   await act(async () => { release!(routed(first)); await new Promise(resolve => setTimeout(resolve, 0)) })
+})
+
+it('keeps a single Session notice across terminal and conversation, with independent details and recovery actions', async () => {
+  const session = fixture('paused')
+  const resumeFeedback = { owner: { subject: session.control } }
+  const issue = { kind: 'indeterminate' as const, notice: {
+    step: 'Reading terminal history', mode: 'Original output retained', restore: 'Read again'
+  } }
+  const show = async (terminal: boolean) => dom.render(
+    <ContinuitySupervisionNotice session={session}>
+      {terminal ? <TerminalServiceNotices scope="terminal-history" reveal={issue} replayGeometry={null}
+        viewportSync={null} continuation={null} resumeFeedback={resumeFeedback} onRefreshObservation={() => {}} />
+        : <AgentLifecycleFeedback {...resumeFeedback} />}
+    </ContinuitySupervisionNotice>
+  )
+  await show(true)
+  const triggers = () => dom.container.querySelectorAll('.service-disclosure__trigger')
+  expect(triggers()).toHaveLength(1)
+  expect(dom.container.querySelector('.service-disclosure__count')?.textContent).toBe('2')
+  expect(dom.container.textContent).toContain('Reading terminal history')
+  expect(dom.container.textContent).toContain('Refresh observation')
+  expect(dom.container.textContent).toContain('Re-read original')
+  const details = dom.container.querySelector<HTMLElement>('.service-disclosure__details')!
+  const open = new Event('toggle')
+  Object.defineProperty(open, 'newState', { value: 'open' })
+  await act(async () => { details.dispatchEvent(open) })
+  expect(triggers()[0]?.getAttribute('aria-expanded')).toBe('true')
+  const budget = () => dom.container.querySelector<HTMLInputElement>('input[aria-label="Additional recovery attempts"]')!
+  await act(async () => {
+    const field = budget()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '6')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const close = details.querySelector<HTMLButtonElement>('.service-disclosure__heading .service-disclosure__close')!
+  await act(async () => close.click())
+  const receipts = useAppStore.getState().noticeReadReceipts
+  const recoveryScope = JSON.stringify(['continuity-supervision', session.hostId, session.id])
+  expect(Object.keys(receipts[recoveryScope]!)).toEqual(['continuity-supervision'])
+  expect(Object.keys(receipts['terminal-history']!)).toEqual(['reveal'])
+  expect(dom.container.querySelector('.service-disclosure')?.getAttribute('data-unread')).toBe('false')
+  await show(false)
+  expect(budget().value).toBe('6')
+  expect(dom.container.querySelector('.service-disclosure')?.getAttribute('data-unread')).toBe('false')
+  expect(triggers()).toHaveLength(1)
+  expect(dom.container.textContent).toContain('Re-read original')
+  expect(dom.container.textContent).not.toContain('Reading terminal history')
+  expect(dom.container.querySelector('.service-disclosure__count')).toBeNull()
 })

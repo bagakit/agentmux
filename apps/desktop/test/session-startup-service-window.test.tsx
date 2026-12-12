@@ -8,7 +8,16 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-re
 import type { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
 import { nativeInputCorrelationKey } from '../../../packages/core/src/native-input-correlation'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner'
-vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div data-live-terminal>Original terminal</div> }))
+import { TerminalServiceNotices } from '../src/renderer/src/components/TerminalServiceNotices'
+import type { AgentLifecycleFeedbackProps } from '../src/renderer/src/components/AgentLifecycleFeedback'
+// Substitute only the terminal engine. The active terminal owns the Session disclosure.
+vi.mock('../src/renderer/src/components/TerminalView', () => ({
+  TerminalView: ({ resumeFeedback }: { resumeFeedback?: AgentLifecycleFeedbackProps }) => <div data-live-terminal>
+    Original terminal
+    <TerminalServiceNotices scope="startup-terminal" reveal={null} replayGeometry={null} viewportSync={null}
+      continuation={null} {...(resumeFeedback ? { resumeFeedback } : {})} />
+  </div>
+}))
 vi.mock('electron', () => ({ app: { isPackaged: false }, nativeImage: {} }))
 import { RuntimeController } from '../src/main/runtime-controller'
 import { sessionInputWriteResult, unwrapSessionInputWriteResult } from '../src/shared/session-input-result'
@@ -162,7 +171,9 @@ it('keeps pending original frontend join visible without covering the terminal o
   expect(dom.container.querySelector('.full-page-loading')).toBeNull()
   expect(dom.container.querySelector('.terminal-recovery')).toBeNull()
   expect(dom.container.querySelector('[data-live-terminal]')).not.toBeNull()
-  expect(dom.container.textContent).toContain('Terminal connection pending')
+  const notices = dom.container.querySelectorAll('.session-status-float > .service-disclosure__trigger')
+  expect(notices).toHaveLength(1)
+  expect(notices[0]?.textContent).toContain('Terminal connection pending')
   expect(dom.draft(session.id)).toBe('Original unsent thought')
   await act(async () => button('Refresh observation').click())
   expect(refresh).toHaveBeenCalledOnce()
