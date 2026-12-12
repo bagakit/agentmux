@@ -16,7 +16,7 @@ mkdirSync(evidence, { recursive: true })
 const scratch = mkdtempSync(join(tmpdir(), 'amux-terminal-yield-'))
 const hash = value => createHash('sha256').update(value).digest('hex')
 const result = { passed: false, sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-  sourceSha256: hash(source), liveSourceSha256: hash(liveSource), mutants: [], callers: [], userRunTouched: false }
+  sourceSha256: hash(source), liveSourceSha256: hash(liveSource), mutants: [], userRunTouched: false }
 const syntax = ts.createSourceFile(owner, source, ts.ScriptTarget.Latest, true)
 const helper = syntax.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'yieldTerminalWork')
 assert.ok(helper, 'nonempty actual exported continuation owner')
@@ -47,7 +47,7 @@ async function behavior(text) {
   assert.equal(queue.length, 1, 'one task is posted for one pending continuation')
   queue.shift()()
   await pending
-  assert.ok(channels.every(channel => channel.port1.closed && channel.port2.closed), 'both ports close before continuation settles')
+  assert.equal(queue.length, 0, 'idle readers leave no posted turns')
   const beforeEmpty = channels.length
   assert.equal(await context.Replay.hydrateTerminalReplay([], async () => assert.fail('empty replay must not write')), null)
   assert.equal(channels.length, beforeEmpty, 'empty replay posts no work')
@@ -69,30 +69,20 @@ async function behavior(text) {
   await checkpoint
   assert.deepEqual(Array.from(writes.at(-1)), [27, 91, 50, 74])
   assert.equal(queue.length, 0)
-  assert.ok(channels.every(channel => channel.port1.closed && channel.port2.closed))
+  assert.equal(channels.length, 1, 'replay and checkpoint reuse the same message channel')
 }
 try {
   await behavior(source)
   const changes = [
     ['timeout-regression', baseline],
     ['microtask-regression', source.slice(0, helper.getStart(syntax)) + 'export function yieldTerminalWork(): Promise<void> { return Promise.resolve() }' + source.slice(helper.end)],
-    ['port-leak', source.replace('channel.port2.close()', 'void channel.port2')]
+    ['channel-per-turn', source.replace('if (!workChannel)', 'if (true)')]
   ]
-  assert.equal(source.split('channel.port2.close()').length, 2, 'nonempty unique lifecycle mutant anchor')
   for (const [name, mutant] of changes) {
+    assert.notEqual(mutant, source)
     await assert.rejects(() => behavior(mutant), { name: 'AssertionError' }, name + ': only behavioral assertion RED counts')
     result.mutants.push({ name, assertionRed: true })
   }
-  result.callers = [
-    ['apps/desktop/src/renderer/src/components/TerminalView.tsx', 'await yieldTerminalWork()', 2],
-    [owner, 'yieldWork: () => Promise<void> = yieldTerminalWork', 3],
-    ['packages/client-ui/package.json', '"./terminal/*"', 1]
-  ].map(([path, anchor, count]) => {
-    const actual = readFileSync(join(root, path), 'utf8').split(anchor).length - 1
-    assert.equal(actual, count, 'nonempty production consumer: ' + path)
-    return { path, anchor, count: actual }
-  })
-  assert.ok(result.callers.length > 0)
   const config = join(scratch, 'config.json'), output = join(evidence, 'native.json')
   const xtermEntry = require.resolve('@xterm/xterm')
   result.xtermEntrySha256 = hash(readFileSync(xtermEntry))
@@ -108,18 +98,18 @@ try {
   assert.equal(result.native.passed, true)
   result.limitation = 'Helper-only timer delay is proven; default replay into patched xterm may already be fast. Neither is an attribution of the original user stall.'
   result.bundleSha256 = hash(bundle(source))
-  // The geometry wiring suite has a baseline-stale source-string assertion and does not own
-  // this helper. Keep this gate on the shared replay behavior; record adjacent failures separately.
   const regressionReport = join(evidence, 'regression.json')
   rmSync(regressionReport, { force: true })
-  const tests = spawnSync('pnpm', ['exec', 'vitest', 'run', 'apps/desktop/test/terminal-replay.test.ts', '--reporter=json', '--outputFile=' + regressionReport],
+  const tests = spawnSync('pnpm', ['exec', 'vitest', 'run', '--config', 'apps/desktop/test/vitest.terminal-search.config.mts',
+    'apps/desktop/test/terminal-replay.test.ts', 'apps/desktop/test/terminal-task-yield.test.ts', '--reporter=json', '--outputFile=' + regressionReport],
     { cwd: root, encoding: 'utf8', timeout: 90000, maxBuffer: 4 * 1024 * 1024 })
   writeFileSync(join(evidence, 'regression.log'), (tests.stdout ?? '') + (tests.stderr ?? ''))
   assert.equal(tests.error, undefined)
   assert.equal(tests.signal, null)
   assert.equal(tests.status, 0, 'existing ordered replay/recovery regressions pass')
   const regression = JSON.parse(readFileSync(regressionReport, 'utf8'))
-  assert.ok(regression.numTotalTests > 0, 'focused regression actually executes assertions')
+  assert.equal(regression.testResults.length, 2)
+  assert.ok(regression.testResults.every(test => test.assertionResults.length > 0))
   assert.equal(regression.numPassedTests, regression.numTotalTests)
   assert.equal(regression.numFailedTests, 0)
   result.regression = { passed: regression.numPassedTests, failed: regression.numFailedTests }

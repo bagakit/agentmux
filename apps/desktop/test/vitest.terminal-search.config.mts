@@ -6,6 +6,8 @@ export default {
     ...base.test,
     include: [
       'apps/desktop/test/terminal-live-queue-cost.test.tsx',
+      'apps/desktop/test/terminal-replay.test.ts',
+      'apps/desktop/test/terminal-task-yield.test.ts',
       'apps/desktop/test/terminal-native-history-retention.test.tsx',
       'apps/desktop/test/terminal-passive-autofocus.test.tsx',
       'apps/desktop/test/terminal-search-visibility.test.tsx',
