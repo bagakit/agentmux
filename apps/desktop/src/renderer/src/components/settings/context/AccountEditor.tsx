@@ -27,7 +27,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
   const profiles = page?.accountIds ?? []
   const selected = managed ? profiles.find(id => id === managed) : profiles.length === 1 ? profiles[0] : undefined
   const accountId = profile ? fixed ?? verified?.accountId ?? selected : managed ?? (original && page?.accountIds.includes(original.accountId) ? original.accountId : undefined)
-  const [failure, setFailure] = useState<ReturnType<typeof describeError>>()
+  const [failure, setFailure] = useState<ReturnType<typeof describeError> & { fileMismatch?: true }>()
   const [pending, setPending] = useState(false)
   const [updating, setUpdating] = useState(false)
   const token = useRef<HTMLInputElement>(null)
@@ -59,7 +59,10 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
         await api.userContext.call('context.account', original ? { ...identity, accountId: original.accountId } : identity)
       if (request !== generation.current) return
       if (!save && selection.expectedFileAccount && selection.expectedFileAccount !== account.accountId) {
-        setFailure(describeError(new Error('The token file now identifies a different account. Choose Change account and select the file again to use the new identity.')))
+        setFailure({
+          ...describeError(new Error('The token file now identifies a different account. Choose Change account and select the file again to use the new identity.')),
+          fileMismatch: true
+        })
         return
       }
       if (original && original.accountId !== account.accountId) {
@@ -97,7 +100,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
       <div>
         <h3><HumanConnectorIcon adapterId={adapter.id} />Personal {adapter.name} account</h3>
         {verified ? <p role="status">Verified user <code>{verified.accountId}</code></p> :
-          selection.expectedFileAccount ? <p>Check the token file for <code>{selection.expectedFileAccount}</code> again before choosing a conversation.</p> :
+          selection.expectedFileAccount && (!failure || failure.fileMismatch) ? <p>Check the token file for <code>{selection.expectedFileAccount}</code> again before choosing a conversation.</p> :
           profile ? <p>Choose a local profile to read messages on demand. Credentials stay with the CLI.</p> :
           accountId ? <p><code>{accountId}</code></p> : null}
       </div>
