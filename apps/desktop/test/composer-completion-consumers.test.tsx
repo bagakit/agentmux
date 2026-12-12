@@ -100,6 +100,8 @@ it('original command tools search the visible prompt label and keep working when
   await dom.click('.composer-tool--mode')
   const trigger = dom.container.querySelector<HTMLElement>('[aria-label="Choose a command"]')!
   await act(async () => trigger.click())
+  expect(document.querySelector('.search-choice .composer-picker-help')?.textContent).toContain('saved prompt')
+  expect(document.querySelector('.search-choice .composer-picker-help kbd')).toBeNull()
   const input = document.querySelector<HTMLInputElement>('[aria-label="Find commands"]')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Write a')
@@ -324,6 +326,10 @@ it.each(['Session', 'Launcher'])('%s opens References even when typing the prefi
     await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
   }
   await text('before &notes after', 13)
+  const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Choose a reference"]')!
+  await act(async () => { button.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+  await wait(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('browser pages'))
+  expect(document.querySelector('[role="tooltip"] kbd')).toBeNull()
   expect(api.files.readDirectory).not.toHaveBeenCalled()
   await act(async () => { editor().commands.setTextSelection({ from: 8, to: 14 }) })
   await dom.click('[aria-label="Choose a reference"]')
@@ -755,4 +761,54 @@ it('navigates rendered rows in the References picker without moving the editor c
   expect(document.activeElement).toBe(buttons[3])
   await key('Enter')
   expect(expandSemanticReferences(dom.draft()!)).toBe('left @Doc-3 right')
+})
+
+it('explains References on hover without reading sources and follows changes to the draft prefix', async () => {
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await dom.click('.composer-tool--mode')
+  await text('keep editing')
+  const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Choose a reference"]')!
+  const hint = () => document.getElementById(button.getAttribute('aria-describedby') ?? '')
+  const focus = document.activeElement
+  await act(async () => { button.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+  await wait(() => expect(hint()?.querySelector('kbd')?.textContent).toBe('&'))
+  expect(hint()?.textContent).toContain('browser pages')
+  expect(button.hasAttribute('title')).toBe(false)
+  expect(document.activeElement).toBe(focus)
+  expect(api.browser.listTargets).not.toHaveBeenCalled()
+  expect(api.files.readDirectory).not.toHaveBeenCalled()
+  expect(api.notebooks.readLibrary).not.toHaveBeenCalled()
+  const changePrefix = (material: string | null) => act(async () => {
+    useAppStore.setState({ config: { ...useAppStore.getState().config!, messageToolCompletion: {
+      command: '/', skill: '$', reference: '@', material, keywords: true
+    } } })
+  })
+  await changePrefix('%%')
+  expect(hint()?.querySelector('kbd')?.textContent).toBe('%%')
+  await changePrefix(null)
+  expect(hint()?.querySelector('kbd')).toBeNull()
+  expect(hint()?.textContent).toContain('browser pages')
+  await act(async () => button.click())
+  await wait(() => expect(document.querySelector('[aria-label="Find references"]')).not.toBeNull())
+  expect(hint()).toBeNull()
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
+  expect(dom.draft()).toBe('keep editing')
+})
+
+it.each([['skill', '%'], ['command', '!']])('explains the configured %s prefix inside its hover preview', async (kind, prefix) => {
+  useAppStore.setState({ config: { ...useAppStore.getState().config!, messageToolCompletion: {
+    command: '!', skill: '%', reference: '@', material: '&', keywords: true
+  } } })
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await dom.click('.composer-tool--mode')
+  const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Choose a ' + kind + '"]')!
+  await act(async () => {
+    button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+    button.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+  })
+  const panel = () => document.querySelector('.search-choice[role="dialog"]')
+  await wait(() => expect(panel()?.querySelector('kbd')?.textContent).toBe(prefix))
+  expect(panel()?.textContent).toContain('draft')
+  expect(button.hasAttribute('title')).toBe(false)
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
 })
