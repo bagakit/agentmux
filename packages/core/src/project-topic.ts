@@ -33,6 +33,14 @@ export function isProjectTopic(value: unknown): value is ProjectTopic {
     (t.archived === undefined || typeof t.archived === 'boolean')
 }
 
+const materialsRoot = '.amux/topics'
+
+/** Relative to the original directory Zone. Titles and display projects never participate. */
+export function projectTopicMaterialsPath(topicId: string): string {
+  if (!isObjectId(topicId)) throw new AgentMuxError('Choose an existing directory Topic.', 'INVALID_CONTROL_REQUEST')
+  return `${materialsRoot}/${topicId}`
+}
+
 export function projectTopicZoneId(topicId: string): string {
   return deriveObjectId('project-topic-zone', topicId)
 }
