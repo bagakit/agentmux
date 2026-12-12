@@ -33,6 +33,8 @@ const ownerFiles = [
   'apps/desktop/src/renderer/src/components/BrowserPane.tsx',
   'apps/desktop/src/renderer/src/components/BrowserAddressInput.tsx',
   'apps/desktop/src/renderer/src/components/BrowserRecoverySurface.tsx',
+  'apps/desktop/src/renderer/src/lib/browser-state.ts',
+  'apps/desktop/src/renderer/src/store.ts',
   'apps/desktop/src/renderer/src/styles/browser.css',
   'apps/desktop/src/renderer/src/styles/browser-recovery-surface.css',
   'apps/desktop/src/main/browser-view-manager.ts',
@@ -117,16 +119,22 @@ const sourcePlugin = mutation => ({ name: 'actual-recovery-sources', enforce: 'p
     if (!id.startsWith(source + '/') || id.includes('/node_modules/')) return
     await bind(id)
     if (mutation && id.split('?')[0] === join(source, ownerFiles[0])) {
-      const from = 'return browser.error ? await api.browser.reload(tab.browserId) : browser'
+      const from = 'if (browser.error) return api.browser.reload(tab.browserId)'
       assert.equal(code.split(from).length, 2, 'One actual original Retry dispatch mutation anchor')
-      const changed = code.replace(from, 'return browser')
+      const to = 'if (browser.error) return'
+      const changed = code.replace(from, to)
       await syntaxTransform(changed, { loader: 'tsx', jsx: 'automatic' })
-      receipt.mutation = { file: ownerFiles[0], before: sha(code), after: sha(changed), from, to: 'return browser' }
+      receipt.mutation = { file: ownerFiles[0], before: sha(code), after: sha(changed), from, to }
       return { code: changed, map: null }
     }
   }
 })
 try {
+  // The source entry resolves the packaged parser relative to its own import.meta.url.
+  const terminal = join(source, 'packages/terminal-semantics')
+  const parser = createRequire(join(terminal, 'package.json')).resolve('@xterm/headless')
+  await bind(parser)
+  await copyFile(parser, join(terminal, 'src/xterm-headless.cjs'))
   const worker = join(source, 'packages/core/dist/control-endpoint-listener-worker.js')
   await mkdir(dirname(worker), { recursive: true })
   await esbuild({ entryPoints: [join(source, 'packages/core/src/control-endpoint-listener-worker.ts')], outfile: worker,
@@ -239,7 +247,7 @@ try {
       row.owningAssertion = 'AssertionRED'
     } else {
       assert.equal(processResult.exitCode, 0, JSON.stringify(actual.failure)); assert.equal(actual.passed, true)
-      if (label === 'baseline') assert.deepEqual(actual.cases.map(entry => entry.name), [
+      if (label === 'baseline' || label === 'restored') assert.deepEqual(actual.cases.map(entry => entry.name), [
         'browser-reads-with-paused-renderer', 'stop-original-loading-at-normal-and-narrow-width', 'actual-http-failure', 'first-failure-without-cache',
         'edit-and-diagnosis', 'same-identity-retry'
       ], 'Each original recovery and independent discovery case ran')
