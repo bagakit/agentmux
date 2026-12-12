@@ -61,13 +61,10 @@ async function replay(guarded: boolean, kind: 'withdraw' | 'replace') {
   const removed = '<!-- amux-withdrawn:' + pending?.ticket + ' -->'
   const repaired = body(note) === (guarded && kind === 'withdraw' ? removed : repair.after) + '\n' + adjacent &&
     (!guarded || (await inspect()).status === (kind === 'withdraw' ? 'withdrawn' : 'current'))
-  const later = edit(kind === 'withdraw' ? adjacent : fresh, kind === 'withdraw' ? next + '\n' + adjacent : next)
+  const later = kind === 'replace' ? edit(fresh, next)
+    : guarded ? edit(removed, next) : edit(adjacent, next + '\n' + adjacent)
   let replayRejected = false
   if (guarded) {
-    if (kind === 'withdraw') {
-      later.before = removed
-      later.after = next
-    }
     const changed = await begin(kind === 'withdraw' ? 'reinstate' : 'replace', 'approved-later', pending?.ticket)
     if (pending?.ticket) {
       const stale = await manageKnowledgeMemory(client, { ...ref, action: 'finish', ticket: pending.ticket, draft: later })

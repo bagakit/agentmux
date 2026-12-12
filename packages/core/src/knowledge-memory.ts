@@ -62,9 +62,9 @@ function line(m: Marker) {
   const route = m.revision && m.kind !== 'withdraw' ? '[' + m.scope + '](<' + m.path + '>)' : m.scope
   return '- ' + route + ' (' + label + ') ' + prefix + JSON.stringify(m) + ' -->'
 }
-function markers(text: string) {
+function markers(rows: readonly string[]) {
   const entries = new Map<string, Marker>()
-  for (const row of text.split(/\r?\n/u)) {
+  for (const row of rows) {
     const at = row.indexOf('<!-- amux-memory:')
     if (at < 0) continue
     if (!row.startsWith(prefix, at) || !row.endsWith(' -->')) fail('Unsupported or incomplete memory marker.')
@@ -92,7 +92,7 @@ export function projectMemoryIndex(text: string): { text: string; compact: strin
   let projected = text
   if (text.includes('<!-- amux-memory:')) {
     try {
-      const entries = markers(text).values()
+      const entries = markers(rows).values()
       projected = rows.map(row => {
         if (!row.includes(prefix)) return row
         const m = entries.next().value!
@@ -186,7 +186,8 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     const index = await observeKnowledgeFile(client, address(q), q.spaceId)
     if (index.revision === null) return { ...result, code: 'MISSING_INDEX' }
     result.indexRevision = index.revision
-    const entries = markers(index.content)
+    const rows = index.content.split(/\r?\n/u)
+    const entries = markers(rows)
     const previous = entries.get(q.scopeRef)
     if (previous) {
       if (previous.target !== targetKey(q.index, previous.path, q.spaceId)) return { ...result, code: 'CHANGED_ORIGINAL' }
@@ -216,7 +217,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
         if (selected !== null && (siblings.has(selected) || selected.indexOf('](') !== selected.lastIndexOf('](')))
           return conflict('AMBIGUOUS_NAVIGATION')
         let hits = 0
-        for (const row of index.content.split(/\r?\n/u)) {
+        for (const row of rows) {
           if (row.includes(prefix) || !row.includes(q.path)) continue
           if (row === selected) hits++
           else if (!siblings.delete(row)) return conflict('AMBIGUOUS_NAVIGATION')

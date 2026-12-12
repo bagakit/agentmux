@@ -17,8 +17,8 @@ examples:
 ## recall
 
 ~~~text
-Use MEMORY.md as a map. If the index was omitted or stale, read it at the original home. Check the original and later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
-For [inspect], pass the first MEMORY.md read’s resource to inspect. Use includeContent:true if authorized to read the note. Require current.
+Use the loaded MEMORY.md as a map. If the index was omitted or stale, read it at the original home. Check the original and later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
+For [inspect], reuse the first MEMORY.md read’s resource. Use includeContent:true if authorized to read the note. Require current. Reuse that checked text.
 
 Would the next ordinary case change? Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve aliases and pronouns against the original first. If two subjects fit, ask before writing. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
@@ -26,9 +26,9 @@ Would the next ordinary case change? Capture confirmed decisions, preferences, c
 ## lookup
 
 ~~~text
-Check permission to read, disclose and save separately. Even after a handover, read the current linked original before applying it. Match the project, person, time and exceptions. Match an alias to the same original ID. A new window, speaker or handoff does not change the subject. A name, copied summary or expired exception cannot change the default.
+Check permission to read, disclose and save separately. Even after a handover, read the current linked original before applying it. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
 
-For managed notes run amux knowledge memory --input - with action inspect. Require current and match entryRevision. Reuse the first MEMORY.md resource. With full read access, includeContent:true returns the checked note. For unregistered notes check the decision directly. If navigation fails, search only the relevant topic. A superseded draft cannot fill the gap.
+For managed notes run amux knowledge memory --input - with action inspect. Require current and match entryRevision. Reuse the first MEMORY.md resource. With full read access, reuse the verified text from includeContent:true. For unregistered notes check the original decision. If navigation fails, search only the relevant topic. A superseded draft cannot fill the gap.
 
 Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only for a missing fact that changes the answer.
 ~~~
@@ -69,7 +69,7 @@ For manual edits, follow this order. Save and read back the original note before
 ## cooling
 
 ~~~text
-Only when repeated or completed history crowds MEMORY.md, consider replacing a contiguous block of closed, ordinary local links with one history link. Verify closure, access and the originals. Never cool a live rule, rare obligation, exception still in force, unresolved item or managed marker. Age or repeated paths alone prove nothing. Never archive a forget request. Preserve scope and the route back.
+Keep one route to an existing log. Avoid recopying completed steps into MEMORY.md. If history crowds the index, consider grouping contiguous closed local links. Verify access, originals and closure separately. A write receipt cannot prove closure. Never cool a live rule, rare obligation, exception still in force, unresolved item or managed marker. Age or repeated paths alone prove nothing. Never archive a forget request. Preserve scope and the route back.
 
 Use amux knowledge correct --help with cooling:true. In review use mode check only. For a separately approved edit, read fresh versions. Copy the exact list lines to sibling HISTORY.md before replacing them in MEMORY.md. Keep existing history and a single working index link. On partial save check both versions, reuse a verified copy and repair only navigation. Verify one historical lookup and today's rule separately.
 ~~~

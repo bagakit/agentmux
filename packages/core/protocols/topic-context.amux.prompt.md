@@ -32,7 +32,7 @@ Read topic.md for the shared goal, put deliverables in outcome/, and put source 
 ## mote-resource
 
 ~~~text
-Read topic.md for the current context. Preserve existing files, references, outcomes and collaborator notes.
+Group independent reads. Check the linked original and matching topic.md lines together. Follow aliases and later decisions. Expand on gaps or conflicts. Avoid dumping logs. Preserve existing files, references, outcomes and collaborator notes.
 ~~~
 
 ## behavior

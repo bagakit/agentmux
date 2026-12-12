@@ -157,8 +157,8 @@ async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit
     const matches = prior.revision !== null && satisfies(prior.content, edit, { ...out }, request)
     // An interrupted creation can resume only with the exact complete history file, never a substring match.
     const copied = request.cooling && edit === request.entry && edit.before === null
-    if ((request.mode === 'check' || copied) && matches) return { ...out, status: 'current' }
-    if (prior.revision !== edit.expectedRevision) return { ...out, status: 'conflict' }
+    const recognized = matches && (request.mode === 'check' || copied)
+    if (!recognized && prior.revision !== edit.expectedRevision) return { ...out, status: 'conflict' }
     if (matches) return { ...out, status: 'current' }
     if (edit.before !== null && !unique(prior.content, edit.before)) return { ...out, status: 'ambiguous' }
     if (request.cooling && edit.before !== null && !wholeLines(prior.content, edit.before))
