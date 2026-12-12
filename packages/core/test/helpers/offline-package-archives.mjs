@@ -7,7 +7,7 @@ import { inspectPackageClosure } from '../../../../scripts/package-dependencies.
 const exec = promisify(execFile)
 
 /** Supply the offline npm consumer with the same locked dependencies and peers as the runtime. */
-export async function packExternalRuntimeDependencies(workspaces, destination, env = process.env) {
+export async function packExternalRuntimeDependencies(workspaces, destination, env = process.env, run = exec) {
   const { roots, packages } = await inspectPackageClosure(workspaces.map(item => item.source))
   const workspaceIds = new Set(roots)
   const sources = new Map()
@@ -15,7 +15,7 @@ export async function packExternalRuntimeDependencies(workspaces, destination, e
     if (!workspaceIds.has(pkg.id)) sources.set(pkg.name + '@' + pkg.version, pkg.sourceDirectory)
   }
   assert(sources.size > 0, 'External runtime package closure cannot be empty')
-  const { stdout } = await exec('npm', ['pack', '--offline', '--ignore-scripts', '--workspaces=false', '--json',
+  const { stdout } = await run('npm', ['pack', '--offline', '--ignore-scripts', '--workspaces=false', '--json',
     '--pack-destination', destination, ...sources.values()], { cwd: destination, env, maxBuffer: 32 * 1024 * 1024 })
   const packed = JSON.parse(stdout)
   assert.equal(packed.length, sources.size)

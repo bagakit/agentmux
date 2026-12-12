@@ -72,6 +72,7 @@ function spawnOwned(...args) {
   child.once('exit', () => ownedChildren.delete(child))
   return child
 }
+process.once('SIGTERM', () => process.exit(1))
 process.once('exit', () => {
   for (const child of ownedChildren) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
@@ -111,35 +112,20 @@ assert.throws(
   (error) => error?.code === 'INVALID_AGENT_TIMELINE'
 )
 
-/**
- * 等某个条件成立。
- *
- * **没有挂钟预算。** 全部 54 处调用都是"等一件会到的事"，没有一处用超时表达"这件事不该发生"
- * （若要那样断言，写法是等对立事件成立，而不是等一个预算烧完）。上界由外层持有：跑这个脚本的
- * 那条 it 声明了 240 秒。
- *
- * 原先是 8 秒。它在机器被压满时先于外层触发，把"慢"报成"没发生"——这就是 test:native 那个负载相关
- * flake 的真正位点。实测 ：负载 ~120 时同机解一个 84KB tarball 花了 3 分 42 秒挂钟、
- * 只用 0.01 秒 CPU（纯调度饥饿）；负载 ~15 时这条 8 秒预算 3 次里红 2 次。
- *
- * 两个预算守同一件事时，短的那个只贡献假阴性。
- *
- * `description` 保留，且**改成真卡住时唯一能读到的线索**：外层期限到了只会杀掉整个脚本，不会说它
- * 停在 54 个等待里的哪一个。所以每隔一段就把当前在等什么打到 stderr——诊断价值正是原先那条错误
- * 消息提供的东西，不该跟着预算一起删掉。
- */
+// Report only completed checks. Even a stuck predicate must leave its name in diagnostics.
 async function waitFor(description, predicate) {
-  const started = Date.now()
-  let announced = 0
-  for (;;) {
-    const result = await predicate()
-    if (result) return result
-    const waited = Date.now() - started
-    if (waited >= (announced + 1) * 10_000) {
-      announced = Math.floor(waited / 10_000)
-      process.stderr.write(`[packed-consumer] still waiting for ${description} (${Math.round(waited / 1000)}s)\n`)
+  const diagnostic = setTimeout(() => process.stderr.write(`[packed-consumer] still waiting for ${description}\n`), 10_000)
+  try {
+    for (;;) {
+      const result = await predicate()
+      if (result) {
+        process.send?.({ completed: description })
+        return result
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20))
     }
-    await new Promise((resolve) => setTimeout(resolve, 20))
+  } finally {
+    clearTimeout(diagnostic)
   }
 }
 
@@ -347,37 +333,23 @@ async function processIsGone(pid) {
 }
 
 async function firstJsonLine(child, description) {
-  let timer
-  // worker 用 stdio ['ignore','pipe','pipe'] 起，但 stderr 从没人读——它一崩，死因就整个消失，
-  // 只剩 "Child exited before reporting its lifecycle checkpoint."，指不到任何一行代码。
-  // 边收边攒，失败时原样附上。
   let stderr = ''
   child.stderr?.on('data', (chunk) => { stderr += chunk.toString('utf8') })
   const withStderr = (message) => {
     const trailing = stderr.trim()
     return new Error(trailing ? `${message}\n--- ${description} stderr ---\n${trailing}` : message)
   }
-  try {
-    return await Promise.race([
-      (async () => {
-        let buffer = ''
-        for await (const chunk of child.stdout) {
-          buffer += chunk.toString('utf8')
-          const newline = buffer.indexOf('\n')
-          if (newline >= 0) return JSON.parse(buffer.slice(0, newline))
-        }
-        throw withStderr(`Child exited before reporting its ${description} lifecycle checkpoint.`)
-      })(),
-      new Promise((_resolve, reject) => {
-        timer = setTimeout(() => {
-          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-          reject(withStderr(`Timed out waiting for ${description} lifecycle checkpoint.`))
-        }, 5_000)
-      })
-    ])
-  } finally {
-    if (timer) clearTimeout(timer)
+  let buffer = ''
+  for await (const chunk of child.stdout) {
+    buffer += chunk.toString('utf8')
+    const newline = buffer.indexOf('\n')
+    if (newline >= 0) {
+      const result = JSON.parse(buffer.slice(0, newline))
+      process.send?.({ completed: description })
+      return result
+    }
   }
+  throw withStderr(`Child exited before reporting its ${description} lifecycle checkpoint.`)
 }
 
 process.env.AGENTMUX_TEST_CURRENT_ENV = 'before-daemon'
@@ -499,18 +471,6 @@ await waitFor('complete stubborn process-tree stop', async () => (
 ))
 unsubscribe()
 
-/**
- * 跑一次打包出来的 `amux` CLI。
- *
- * **没有挂钟预算。** 原先是 `timeout: 15_000`，20 处调用共用。实测健康情况下全部 20 次
- * 里最慢的是 `resume` 的 **191ms**；而负载 ~20 时它撞满 15 秒被 SIGTERM 杀掉——**79 倍**。
- * 这不是"界定一个慢操作"，是调度饥饿下杀死一个健康进程，与这个 fixture 里其余被删掉的预算同一个判断：
- * 两个预算守同一件事时，短的那个只贡献假阴性。上界由外层持有（跑这个脚本的那条 it 声明了 95 秒）。
- *
- * 这一族假阴性尤其难认，因为 `execFile` 超时的报错**从不说它超时了**：实测 message 只有
- * `Command failed: <argv>`，靠 `killed: true` / `signal: 'SIGTERM'` / `code: null` 才认得出。
- * 于是它长得就像"CLI 自己失败了"，而 stdout/stderr 都是空的。
- */
 let controlEndpoint
 const cliEnvironment = (env = {}) => {
   const inherited = { ...process.env }
@@ -1385,7 +1345,9 @@ await waitFor('assistant marker without initial composer', () => (
   output(initialAssistantEvents, initialAssistant.run.runId)
     .includes('codex-assistant-marker-without-composer')
 ))
-await new Promise((resolve) => setTimeout(resolve, 150))
+await waitFor('initial assistant fake control readiness', () => (
+  output(initialAssistantEvents, initialAssistant.run.runId).includes('codex-controlled-ready-pending')
+))
 assert.equal(
   initialAssistantClient.agentSession(initialAssistant.agentSessionId)
     .terminalPromptReadiness?.readyThroughByte,
@@ -1731,16 +1693,15 @@ const assistantMarkerReadiness = await waitFor('Stop with assistant marker but n
 ))
 assert.equal(assistantMarkerReadiness.source, 'native-stop')
 assert.equal(assistantMarkerReadiness.readyThroughByte, undefined)
-await new Promise((resolve) => setTimeout(resolve, 150))
+await waitFor('assistant-marker fake control readiness', () => (
+  `${assistantMarkerReplay}${output(assistantMarkerEvents, assistantMarker.run.runId)}`
+    .includes('codex-controlled-ready-pending')
+))
 assert.equal(
   assistantMarkerClient.agentSession(assistantMarker.agentSessionId)
     .terminalPromptReadiness?.readyThroughByte,
   undefined
 )
-await waitFor('assistant-marker fake control readiness', () => (
-  `${assistantMarkerReplay}${output(assistantMarkerEvents, assistantMarker.run.runId)}`
-    .includes('codex-controlled-ready-pending')
-))
 await assistantMarkerClient.writeAgent({ agentSessionId: assistantMarker.agentSessionId, expectedRun: assistantMarkerClient.agentSession(assistantMarker.agentSessionId).run, data: '\u001d', source: 'user' })
 await waitFor('real composer after misleading assistant marker', () => (
   assistantMarkerClient.agentSession(assistantMarker.agentSessionId)

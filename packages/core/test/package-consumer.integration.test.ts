@@ -1,6 +1,8 @@
+import { cleanupFixtureDaemons, daemonProcesses, processIsGone, stopDaemon, type DaemonProcess } from './helpers/fixture-daemons.js'
 import { fixturePath } from './helpers/fixture-values.js'
 import { runtimeWorkspacePackages } from './helpers/runtime-workspace-packages.js'
-import { spawn } from 'node:child_process'
+import { execFile, spawn, type ExecFileOptions } from 'node:child_process'
+import { cancelChildOnAbort, runFixtureWorker, stopFixtureChild, withFixtureProgress } from './helpers/fixture-progress.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
@@ -10,7 +12,6 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { execFile } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
@@ -39,27 +40,17 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(async (root) => await rm(root, { recursive: true, force: true })))
 })
 
-/**
- * 等打包出来的 ctxmuxd 起来接受 ping。
- *
- * **没有挂钟预算。** 三条真正的终止条件都在环内：spawn 失败、进程自己退出、ping 成功。这三条覆盖了
- * 所有失败模式，剩下的"还没起来"只是慢。上界由外层持有——这条 it 自己声明了 240 秒。
- *
- * 原先环上另有一个 5 秒 deadline。它在机器被压满时会**先于**外层触发，把"慢"报成"起不来"：实测
- *  负载 ~120 时，同一份构建里解一个 84KB tarball 花了 3 分 42 秒挂钟而只用 0.01 秒 CPU，
- * 纯调度饥饿。两个预算守同一件事时，短的那个只贡献假阴性。
- *
- * ping 自身保留 `timeout`：那是**对端可能永不回答**的调用（socket 在但守护进程卡住），而这一层的
- * 循环会重试，所以砍掉一次慢 ping 不丢信息。这正是挂钟预算该用的地方，与上面那个删掉的不同。
- */
+// A single ping can stall. Keep trying until the owner exits or the fixture cancels.
 async function waitForDaemonReady(
   path: string,
   cliPath: string,
   daemon: ReturnType<typeof spawn>,
   stderr: () => string,
+  signal: AbortSignal,
   spawnError: () => Error | null
 ): Promise<void> {
   for (;;) {
+    signal.throwIfAborted()
     if (spawnError()) throw spawnError()
     if (daemon.exitCode !== null || daemon.signalCode !== null) {
       throw new Error(`Packed ctxmuxd exited before readiness: ${stderr()}`)
@@ -77,51 +68,6 @@ async function waitForDaemonReady(
   }
 }
 
-type DaemonProcess = {
-  pid: number
-  socketPath: string
-  stateDirectory: string
-}
-
-function processIsGone(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return false
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return true
-    throw error
-  }
-}
-
-async function daemonProcesses(daemonPath: string, runtimeDirectory: string): Promise<DaemonProcess[]> {
-  const result = await execFileAsync('ps', ['-axo', 'pid=,command='], {
-    timeout: 5_000,
-    maxBuffer: 4 * 1024 * 1024
-  })
-  return result.stdout.split('\n').flatMap((line) => {
-    const match = /^\s*(\d+)\s+(.+)$/u.exec(line)
-    if (!match) return []
-    const args = match[2]!.trim().split(/\s+/u)
-    const executableIndex = args.indexOf(daemonPath)
-    const socketIndex = args.indexOf('--socket')
-    const stateIndex = args.indexOf('--state-dir')
-    const socketPath = args[socketIndex + 1]
-    const stateDirectory = args[stateIndex + 1]
-    if (
-      executableIndex < 0 ||
-      socketIndex < 0 ||
-      stateIndex < 0 ||
-      !socketPath?.startsWith(runtimeDirectory) ||
-      !stateDirectory?.startsWith(runtimeDirectory)
-    ) return []
-    return [{
-      pid: Number(match[1]),
-      socketPath,
-      stateDirectory
-    }]
-  })
-}
-
 async function waitForDaemonProcess(
   daemonPath: string,
   runtimeDirectory: string
@@ -134,63 +80,6 @@ async function waitForDaemonProcess(
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 20))
   }
   throw new Error('AgentMux did not activate its packed ctxmuxd owner.')
-}
-
-async function stopDaemon(daemon: DaemonProcess): Promise<void> {
-  try {
-    process.kill(daemon.pid, 'SIGTERM')
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error
-  }
-  const deadline = Date.now() + 5_000
-  while (Date.now() <= deadline) {
-    try {
-      process.kill(daemon.pid, 0)
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return
-      throw error
-    }
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 20))
-  }
-  throw new Error(`CtxMux daemon ${daemon.pid} did not stop.`)
-}
-
-async function stopDaemonRuns(cliPath: string, daemon: DaemonProcess): Promise<void> {
-  const listed = await execFileAsync(cliPath, ['--socket', daemon.socketPath, 'list'], {
-    timeout: 5_000,
-    maxBuffer: 4 * 1024 * 1024
-  })
-  const runningRunIds = listed.stdout.split('\n').flatMap((line) => {
-    const [runId, state] = line.split('\t')
-    return runId && state === 'running' ? [runId] : []
-  })
-  const stopped = await Promise.allSettled(runningRunIds.map(async (runId) => {
-    await execFileAsync(cliPath, ['--socket', daemon.socketPath, 'stop', runId], {
-      timeout: 10_000,
-      maxBuffer: 256 * 1024
-    })
-  }))
-  const errors = stopped.flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
-  if (errors.length > 0) {
-    throw new AggregateError(errors, 'Packed consumer cleanup could not stop every live CtxMux Run.')
-  }
-}
-
-async function stopDaemonAndRuns(cliPath: string, daemon: DaemonProcess): Promise<void> {
-  let failure: unknown = null
-  try {
-    await stopDaemonRuns(cliPath, daemon)
-  } catch (error) {
-    failure = error
-  }
-  try {
-    await stopDaemon(daemon)
-  } catch (error) {
-    failure = failure
-      ? new AggregateError([failure, error], 'Packed consumer Run and daemon cleanup both failed.')
-      : error
-  }
-  if (failure) throw failure
 }
 
 async function waitForNoDaemon(daemonPath: string, runtimeDirectory: string): Promise<void> {
@@ -206,23 +95,13 @@ async function readJsonLine(
   lines: AsyncIterator<string>,
   label: string
 ): Promise<Record<string, unknown>> {
-  let timer: ReturnType<typeof setTimeout> | null = null
-  try {
-    const result = await Promise.race([
-      lines.next(),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}.`)), 5_000)
-      })
-    ])
-    if (result.done) throw new Error(`Packed child closed before ${label}.`)
-    const parsed: unknown = JSON.parse(result.value)
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      throw new Error(`Packed child emitted an invalid ${label}.`)
-    }
-    return parsed as Record<string, unknown>
-  } finally {
-    if (timer) clearTimeout(timer)
+  const result = await lines.next()
+  if (result.done) throw new Error(`Packed child closed before ${label}.`)
+  const parsed: unknown = JSON.parse(result.value)
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Packed child emitted an invalid ${label}.`)
   }
+  return parsed as Record<string, unknown>
 }
 
 type StopResponseLossProxy = {
@@ -230,8 +109,9 @@ type StopResponseLossProxy = {
   restore(): Promise<void>
 }
 
-async function installStopResponseLossProxy(socketPath: string): Promise<StopResponseLossProxy> {
+async function installStopResponseLossProxy(socketPath: string, signal: AbortSignal): Promise<StopResponseLossProxy> {
   const upstreamPath = join(dirname(socketPath), `.stop-${randomUUID().slice(0, 8)}.sock`)
+  signal.throwIfAborted()
   await rename(socketPath, upstreamPath)
   const pairs = new Set<{ downstream: Socket; upstream: Socket }>()
   let settled = false
@@ -247,6 +127,8 @@ async function installStopResponseLossProxy(socketPath: string): Promise<StopRes
     settled = true
     rejectDropped(error)
   }
+  const cancel = () => fail(signal.reason)
+  signal.addEventListener('abort', cancel, { once: true })
   const server: Server = createServer((downstream) => {
     const upstream = createConnection(upstreamPath)
     const pair = { downstream, upstream }
@@ -304,9 +186,11 @@ async function installStopResponseLossProxy(socketPath: string): Promise<StopRes
   })
   server.once('error', fail)
   try {
+    signal.throwIfAborted()
     server.listen(socketPath)
     await once(server, 'listening')
   } catch (error) {
+    signal.removeEventListener('abort', cancel)
     await rm(socketPath, { force: true })
     await rename(upstreamPath, socketPath)
     throw error
@@ -317,6 +201,7 @@ async function installStopResponseLossProxy(socketPath: string): Promise<StopRes
     async restore() {
       if (restored) return
       restored = true
+      signal.removeEventListener('abort', cancel)
       for (const pair of pairs) {
         pair.downstream.destroy()
         pair.upstream.destroy()
@@ -331,14 +216,22 @@ async function installStopResponseLossProxy(socketPath: string): Promise<StopRes
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
   'packed @agentmux/core ctxmux consumer',
   () => {
-    it('runs the Shell vertical outside the checkout with the pinned SDK and binaries', async () => {
+    it('runs the Shell vertical outside the checkout with the pinned SDK and binaries', withFixtureProgress(240_000, async progress => {
+      async function command(file: string, args: string[], options: ExecFileOptions) {
+        progress.signal.throwIfAborted()
+        const pending = execFileAsync(file, args, { ...options, encoding: 'utf8' })
+        cancelChildOnAbort(pending.child, progress.signal)
+        const result = await pending
+        progress.completed([basename(file), basename(args[0] ?? '')].join(' '))
+        return result
+      }
       const root = await realpath(await mkdtemp(fixturePath("tmp/agentmux-packed-ctxmux-")))
       roots.push(root)
       const packDirectory = join(root, 'pack')
       const packWorkspace = join(root, 'pack-workspace')
       const consumerDirectory = join(root, 'consumer')
       const testUid = `t${process.pid}-${randomUUID().slice(0, 8)}`
-      const runtimeDirectory = join('/private/tmp', `amx-${testUid}-${ctxmuxRuntimeId}`)
+      const runtimeDirectory = join(await realpath('/tmp'), `amx-${testUid}-${ctxmuxRuntimeId}`)
       roots.push(runtimeDirectory)
       await Promise.all([
         mkdir(packDirectory),
@@ -358,17 +251,6 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       // dist while other consumers read it. pnpm supplies the actual publish-time workspace
       // dependency conversion; npm pack would retain workspace:* and produce an unusable Core.
       await cp(join(repositoryRoot, 'pnpm-workspace.yaml'), join(packWorkspace, 'pnpm-workspace.yaml'))
-      async function pack(directory: string): Promise<{ filename: string; files: Array<{ path: string }> }> {
-        try {
-          const result = await execFileAsync('pnpm', ['pack', '--pack-destination', packDirectory, '--json'], {
-            cwd: join(packWorkspace, 'packages', directory), maxBuffer: 8 * 1024 * 1024
-          })
-          return JSON.parse(result.stdout)
-        } catch (error) {
-          const failure = error as { stdout?: string; stderr?: string; message: string }
-          throw new Error(`Private ${directory} publish pack failed:\n${failure.stdout ?? ''}${failure.stderr ?? ''}${failure.message}`)
-        }
-      }
       const manifests = new Map<string, { name: string; version: string; files: string[]; scripts?: Record<string, string>; dependencies?: Record<string, string>; os?: string[]; cpu?: string[] }>()
       const workspacePackages = await runtimeWorkspacePackages(join(repositoryRoot, 'packages/core'))
       for (const { directory, source, manifest } of workspacePackages) {
@@ -392,28 +274,22 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         await mkdir(dirname(link), { recursive: true })
         await symlink(relative(dirname(link), join(packWorkspace, 'packages', target.directory)), link)
       }
-      const workspaceArchives: string[] = []
-      for (const item of workspacePackages) {
-        if (item.manifest.name === '@agentmux/core') continue
-        const packed = await pack(item.directory)
-        if (item.manifest.name === '@agentmux/demand') expect(packed.files.map(file => file.path)).toContain('dist/src/goals.js')
-        workspaceArchives.push(resolve(packDirectory, packed.filename))
-      }
-
-      // Artifact freshness remains the global setup's responsibility. These deterministic local
-      // packing/install steps share the owning test deadline, never a shorter competing budget.
-      // 下面这些 `execFileAsync` 都没有挂钟预算，判据同 `waitForDaemonReady` 那段（见 :92 起）：
-      // npm 的 pack/install、tsc、以及本测试自己起的那几个 worker fixture，都是**本机对固定输入的
-      // 确定性步骤**——它们一定会答，被压满时只是慢。期限由外层 `it(…, 240_000)` 持有；再插一个更短的
-      // 预算只贡献假阴性，而且 `execFile` 的超时错误从不说自己是超时，会把「慢」伪装成「坏」。
-      // 保留 `timeout` 的是另一类：`ps`、以及经 socket 找/停守护进程那几处——socket 在而进程卡住时，
-      // 对端可能永不回答。
-      const metadata = await pack('core')
+      // Resolve the same private workspace once. Verify each package before installing any tarball.
+      const publication = await command('pnpm', ['-r', 'pack', '--pack-destination', packDirectory, '--json'], {
+        cwd: packWorkspace, maxBuffer: 16 * 1024 * 1024
+      })
+      const archives: { name: string; version: string; filename: string; files: { path: string }[] }[] = JSON.parse(publication.stdout)
+      expect(archives.map(item => item.name).sort()).toEqual([...manifests.keys()].sort())
+      for (const item of archives) expect(item.version).toBe(manifests.get(item.name)!.version)
+      const demand = archives.find(item => item.name === '@agentmux/demand')!
+      expect(demand.files.map(file => file.path)).toContain('dist/src/goals.js')
+      const metadata = archives.find(item => item.name === '@agentmux/core')!
+      const workspaceArchives = archives.filter(item => item !== metadata).map(item => resolve(packDirectory, item.filename))
       const packedArchive = resolve(packDirectory, metadata.filename)
       // Provide the locked installed dependency graph, including native prebuilds, as ordinary
       // tarballs. An offline external consumer must not depend on an incidental npm cache.
       const { packExternalRuntimeDependencies } = await import(/* @vite-ignore */ new URL('./helpers/offline-package-archives.mjs', import.meta.url).href)
-      const dependencyArchives: string[] = await packExternalRuntimeDependencies(workspacePackages, packDirectory)
+      const dependencyArchives: string[] = await packExternalRuntimeDependencies(workspacePackages, packDirectory, process.env, command)
       expect(dependencyArchives.length).toBeGreaterThan(0)
       const packedPaths = metadata.files.map((file) => file.path)
       expect(packedPaths).not.toContain('bin/agentmux')
@@ -434,7 +310,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       expect(packedPaths).toContain('vendor/ctxmux/darwin-arm64/bin/ctxmuxd')
       expect(packedPaths.some((path) => /agentmuxd|daemon-protocol|node-pty/u.test(path))).toBe(false)
 
-      await execFileAsync('npm', [
+      await command('npm', [
         'install',
         '--offline',
         '--cache', join(root, 'consumer-cache'),
@@ -474,7 +350,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       expect(resolvedPackageRoot.startsWith(repositoryRoot)).toBe(false)
       // npm strips executable bits from ordinary files. Run only the packed Core's
       // install lifecycle to verify and prepare its Native binaries, keeping dependency scripts off.
-      await execFileAsync('npm', ['rebuild', '@agentmux/core', '--offline', '--cache', join(root, 'consumer-cache')], {
+      await command('npm', ['rebuild', '@agentmux/core', '--offline', '--cache', join(root, 'consumer-cache')], {
         cwd: consumerDirectory
       })
       const consumerRequire = createRequire(join(consumerDirectory, 'package.json'))
@@ -487,7 +363,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       const parkedHeadless = externalHeadless + '.test-displaced'
       await rename(externalHeadless, parkedHeadless)
       try {
-        await execFileAsync(process.execPath, ['--input-type=module', '-e', `
+        await command(process.execPath, ['--input-type=module', '-e', `
           import assert from 'node:assert/strict'
           import { AgentTerminalScreen } from './node_modules/@agentmux/core/dist/agent-terminal-screen.js'
           import conformance from '@agentmux/terminal-semantics/conformance.json' with { type: 'json' }
@@ -515,7 +391,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
               }
             } finally { screen.dispose() }
           }
-        `], { cwd: consumerDirectory, timeout: 10_000 })
+        `], { cwd: consumerDirectory })
       } finally {
         await rename(parkedHeadless, externalHeadless)
       }
@@ -550,7 +426,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       expect(installedManifest.dependencies).toEqual(publishedDependencies)
       expect(installedManifest.dependencies['@agentmux/demand']).toBe(manifests.get('@agentmux/demand')!.version)
       expect(installedManifest.dependencies['@agentmux/providers']).toBe(manifests.get('@agentmux/providers')!.version)
-      const defaultProviders = await execFileAsync(process.execPath, ['--input-type=module', '--eval', `
+      const defaultProviders = await command(process.execPath, ['--input-type=module', '--eval', `
         import assert from 'node:assert/strict'
         import { AgentMuxClient, AgentMuxFileAgentSessionStore, BUILT_IN_AGENT_PROVIDER_IDS } from '@agentmux/core'
         const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(process.cwd() + '/provider-consumer-sessions.json') })
@@ -569,7 +445,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         AGENTMUX_RUNTIME_DIRECTORY: join(consumerDirectory, 'provider-consumer-runtime')
       } })
       expect(defaultProviders.stdout).toBe('packaged default Provider and original resume verified')
-      const packagedHook = await execFileAsync(process.execPath, [join(packageRoot, 'dist/agentmux-hook.mjs'), '--event', 'PreToolUse'], {
+      const packagedHook = await command(process.execPath, [join(packageRoot, 'dist/agentmux-hook.mjs'), '--event', 'PreToolUse'], {
         cwd: consumerDirectory, env: { AGENTMUX_HOOK_PROVIDER: 'antigravity' }
       })
       expect(packagedHook.stdout).toBe('{"decision":"ask"}\n')
@@ -615,7 +491,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       // tsc 把诊断写在 stdout，execFile 的 Error 只带一句 "Command failed"。吞掉诊断会让「打包出去的
       // .d.ts 编不过」退化成一条无从下手的报错——把诊断原样抛出来，失败时才指得到具体那一行。
       try {
-        await execFileAsync(join(repositoryRoot, 'node_modules', '.bin', 'tsc'), [
+        await command(join(repositoryRoot, 'node_modules', '.bin', 'tsc'), [
           '--project', join(consumerDirectory, 'tsconfig.json')
         ], {
           cwd: consumerDirectory,
@@ -649,22 +525,9 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       let stopResponseLossWorker: ReturnType<typeof spawn> | null = null
       let stopResponseLossProxy: StopResponseLossProxy | null = null
       let cleanupSentinelPid: number | null = null
+      const failures: unknown[] = []
       try {
-        // 这里**没有**挂钟预算。期限由外层那个 `it(…, 240_000)` 持有，两个预算守同一件事时，短的
-        // 那个只贡献假阴性：它一到点就 SIGTERM 掉整个消费者进程，而进程本来只是在被压满的机器上
-        // 变慢。实测（，负载 ~55）：`[packed-consumer] still waiting for handshake race
-        // controlled composer pending` 一路数到 50s，然后在 63.55s 整个测试失败——不是里面哪个
-        // 等待放弃了，是这条 60 秒把它砍了。
-        //
-        // 更糟的是 `execFile` 的超时错误**从不说自己是超时**：它只报
-        // `Command failed: … packed-consumer.mjs`，`code: null`、`killed: true`、`signal: SIGTERM`，
-        // 消息里绝口不提。于是「消费者被外层砍掉」和「消费者自己崩了」长成同一个样子，这个 flake
-        // 因此被登记成 handshake 超时并追错了位点。留下来的诊断行现在会点名卡住的那次等待。
-        // 消费者的 stderr 边到边转发到本进程，**不能**只靠 execFile 把它攒在 buffer 里：vitest 在
-        // 外层预算掐掉这条 it 时，那个 buffer 连同 reject 一起被丢掉，于是最需要诊断的那条路径
-        // （整体卡死）反而一行都不留。实测  有三次 `Test timed out in 95000ms` 就是这样，
-        // 明明 packed-consumer 一直在写 `still waiting for …`，日志里却什么都没有。
-        const consumer = execFile(process.execPath, ['packed-consumer.mjs'], {
+        const output = await runFixtureWorker(join(consumerDirectory, 'packed-consumer.mjs'), {
           cwd: consumerDirectory,
           maxBuffer: 8 * 1024 * 1024,
           env: {
@@ -678,19 +541,9 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
             AGENTMUX_INTERACTION_CRASH_FIXTURE: join(consumerDirectory, 'interaction-response-crash-worker.mjs'),
             AGENTMUX_CLI_PATH: join(consumerDirectory, 'node_modules', '.bin', 'amux')
           }
-        })
-        consumer.stderr?.pipe(process.stderr)
-        const result = await new Promise<{ stdout: string }>((settle, fail) => {
-          let stdout = ''
-          consumer.stdout?.setEncoding('utf8')
-          consumer.stdout?.on('data', (chunk: string) => { stdout += chunk })
-          consumer.once('error', fail)
-          consumer.once('close', (code, signal) => {
-            if (code === 0) return settle({ stdout })
-            fail(new Error(`packed-consumer.mjs exited with code=${code} signal=${signal}`))
-          })
-        })
-        const consumerReceipt = JSON.parse(result.stdout.trim()) as { cleanupSentinelPid: number }
+        }, progress)
+        progress.completed('packed consumer')
+        const consumerReceipt = JSON.parse(output.trim()) as { cleanupSentinelPid: number }
         expect(consumerReceipt).toMatchObject({
           replayStartByte: 7,
           sharedReplayWhileAttached: true,
@@ -732,7 +585,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
 
         // Compare all stderr with an otherwise empty SQLite process under the same Node.
         // Only its process id differs on releases that announce experimental SQLite.
-        const sqlite = await execFileAsync(process.execPath, ['-e', 'require("node:sqlite")'], {
+        const sqlite = await command(process.execPath, ['-e', 'require("node:sqlite")'], {
           cwd: consumerDirectory, env: runtimeEnvironment
         })
         const sqliteStderr = (pid: number | undefined) => sqlite.stderr.replace(/^\(node:\d+\)/u, `(node:${pid})`)
@@ -749,6 +602,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
             stdio: ['pipe', 'pipe', 'pipe']
           }
         )
+        cancelChildOnAbort(stopResponseLossWorker, progress.signal)
         const stopResponseLossExited = once(stopResponseLossWorker, 'exit')
         let stopResponseLossStderr = ''
         stopResponseLossWorker.stderr?.setEncoding('utf8')
@@ -775,7 +629,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           agentSessionId: 'packed-stop-response-loss'
         })
         const stopResponseLossRun = stopResponseLossReady.run as { runId: string }
-        stopResponseLossProxy = await installStopResponseLossProxy(activeDaemon.socketPath)
+        stopResponseLossProxy = await installStopResponseLossProxy(activeDaemon.socketPath, progress.signal)
         stopResponseLossWorker.stdin?.end('stop\n')
         const stopReservation = await readJsonLine(
           stopResponseLossLines,
@@ -806,7 +660,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         await stopResponseLossProxy.restore()
         stopResponseLossProxy = null
 
-        const recoveredStop = await execFileAsync(
+        const recoveredStop = await command(
           process.execPath,
           ['ctxmux-stop-recovery-worker.mjs'],
           {
@@ -845,7 +699,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           )
         }
         await writeFile(ownerReceiptPath, `${JSON.stringify(relocatedReceipt)}\n`)
-        const relocated = await execFileAsync(process.execPath, ['ctxmux-owner-relocation.mjs'], {
+        const relocated = await command(process.execPath, ['ctxmux-owner-relocation.mjs'], {
           cwd: consumerDirectory,
           maxBuffer: 2 * 1024 * 1024,
           env: runtimeEnvironment
@@ -860,6 +714,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           env: runtimeEnvironment,
           stdio: ['pipe', 'pipe', 'pipe']
         })
+        cancelChildOnAbort(liveRuntimeFence, progress.signal)
         const liveRuntimeFenceExited = once(liveRuntimeFence, 'exit')
         let liveRuntimeFenceStderr = ''
         liveRuntimeFence.stderr?.setEncoding('utf8')
@@ -877,7 +732,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           ...relocatedReceipt,
           daemonSha256: '0'.repeat(64)
         })}\n`)
-        const artifactMismatch = await execFileAsync(process.execPath, ['ctxmux-compatible-runtime.mjs'], {
+        const artifactMismatch = await command(process.execPath, ['ctxmux-compatible-runtime.mjs'], {
           cwd: consumerDirectory,
           maxBuffer: 2 * 1024 * 1024,
           env: runtimeEnvironment
@@ -885,7 +740,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         expect(JSON.parse(artifactMismatch.stdout.trim())).toMatchObject({ instanceId: ownerReceipt.daemonInstanceId, ownership: 'unverified' })
         expect((await waitForDaemonProcess(daemonPath, runtimeDirectory)).pid).toBe(activeDaemon.pid)
         await rm(ownerReceiptPath)
-        const missingReceipt = await execFileAsync(process.execPath, ['ctxmux-compatible-runtime.mjs'], {
+        const missingReceipt = await command(process.execPath, ['ctxmux-compatible-runtime.mjs'], {
           cwd: consumerDirectory, env: runtimeEnvironment
         })
         expect(JSON.parse(missingReceipt.stdout.trim())).toMatchObject({ instanceId: ownerReceipt.daemonInstanceId, ownership: 'unverified' })
@@ -893,7 +748,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
 
         await stopDaemon(activeDaemon)
         await rm(ownerReceiptPath, { force: true })
-        const receiptFailure = await execFileAsync(
+        const receiptFailure = await command(
           process.execPath,
           ['ctxmux-compatible-runtime.mjs'],
           {
@@ -924,6 +779,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           '--socket', activeDaemon.socketPath,
           '--state-dir', replacementStateDirectory
         ], { stdio: ['ignore', 'ignore', 'pipe'] })
+        cancelChildOnAbort(replacement, progress.signal)
         let replacementStderr = ''
         let replacementError: Error | null = null
         replacement.once('error', (error) => { replacementError = error })
@@ -934,6 +790,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           cliPath,
           replacement,
           () => replacementStderr,
+          progress.signal,
           () => replacementError
         )
         liveRuntimeFence.stdin?.end('dispatch\n')
@@ -947,7 +804,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           code: 'CTXMUX_UNAVAILABLE'
         })
         expect(liveFenceResult.message).toMatch(/reachable Runtime identity .* does not match expected/u)
-        const replacementRuns = await execFileAsync(cliPath, [
+        const replacementRuns = await command(cliPath, [
           '--socket', activeDaemon.socketPath, 'list'
         ], {
           timeout: 5_000,
@@ -958,50 +815,28 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         expect(liveRuntimeFenceExitCode).toBe(0)
         expect(liveRuntimeFenceStderr).toBe(sqliteStderr(liveRuntimeFence.pid))
         liveRuntimeFence = null
-        const fenced = await execFileAsync(process.execPath, ['ctxmux-compatible-runtime.mjs'], {
+        const fenced = await command(process.execPath, ['ctxmux-compatible-runtime.mjs'], {
           cwd: consumerDirectory,
           maxBuffer: 4 * 1024 * 1024,
           env: runtimeEnvironment
         })
         expect(JSON.parse(fenced.stdout.trim())).toMatchObject({ ownership: 'unverified' })
         expect(JSON.parse(fenced.stdout.trim()).instanceId).not.toBe(ownerReceipt.daemonInstanceId)
+      } catch (error) {
+        failures.push(error)
       } finally {
-        if (
-          stopResponseLossWorker?.pid &&
-          stopResponseLossWorker.exitCode === null &&
-          stopResponseLossWorker.signalCode === null
-        ) {
-          const exited = once(stopResponseLossWorker, 'exit')
-          stopResponseLossWorker.kill('SIGKILL')
-          await exited.catch(() => {})
-        }
-        await stopResponseLossProxy?.restore()
-        if (
-          liveRuntimeFence?.pid &&
-          liveRuntimeFence.exitCode === null &&
-          liveRuntimeFence.signalCode === null
-        ) {
-          const exited = once(liveRuntimeFence, 'exit')
-          liveRuntimeFence.kill('SIGTERM')
-          await exited.catch(() => {})
-        }
-        if (replacement?.pid && replacement.exitCode === null && replacement.signalCode === null) {
-          const exited = once(replacement, 'exit')
-          replacement.kill('SIGTERM')
-          await exited.catch(() => {})
-        }
-        for (const daemon of await daemonProcesses(daemonPath, runtimeDirectory)) {
-          await stopDaemonAndRuns(cliPath, daemon)
-        }
+        const workers = await Promise.allSettled(
+          [stopResponseLossWorker, liveRuntimeFence, replacement].map(stopFixtureChild)
+        )
+        for (const worker of workers) if (worker.status === 'rejected') failures.push(worker.reason)
+        try { await stopResponseLossProxy?.restore() } catch (error) { failures.push(error) }
+        try { await cleanupFixtureDaemons(daemonPath, runtimeDirectory) } catch (error) { failures.push(error) }
+        if (cleanupSentinelPid !== null && !processIsGone(cleanupSentinelPid))
+          failures.push(new Error('Test sentinel still running after cleanup'))
       }
-      if (cleanupSentinelPid !== null) {
-        expect(processIsGone(cleanupSentinelPid)).toBe(true)
-      }
-    // Cold offline pack/install/types take about 28s. The native scenarios observed about
-    // 85s before the concurrency oracle; remaining real render/crash/lifecycle observations
-    // and cleanup require another 90s. One 240s outer bound covers this measured work and
-    // scheduling variance. No behavioral assertion or cleanup is skipped or shortened.
-    }, 240_000)
+      if (failures.length === 1) throw failures[0]
+      if (failures.length) throw new AggregateError(failures, 'Packed verification and cleanup failures')
+    }), 0)
   }
 )
 
