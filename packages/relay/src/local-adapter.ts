@@ -1,3 +1,4 @@
+import { rejectUpgrade } from './upgrade.js'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { WebSocket } from 'ws'
@@ -29,7 +30,7 @@ export async function startLocalRelay(options: {
   server.on('upgrade', (request, socket) => {
     let path: string
     try { path = new URL(request.url ?? '/', 'http://localhost').pathname } catch { path = '' }
-    if (path !== '/ws') socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+    if (path !== '/ws') rejectUpgrade(socket)
   })
   await new Promise<void>((resolve, reject) => {
     const failed = (error: Error) => { server.removeListener('listening', listening); reject(error) }

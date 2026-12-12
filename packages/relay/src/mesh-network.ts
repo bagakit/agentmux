@@ -1,3 +1,4 @@
+import { rejectUpgrade } from './upgrade.js';
 import type { IncomingMessage, Server } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -932,26 +933,25 @@ export class RelayMeshNetwork {
     let path: URL;
     try { path = new URL(request.url ?? '/', 'http://localhost'); }
     catch {
-      if (!socket.destroyed && !socket.writableEnded) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      rejectUpgrade(socket, 400);
       return;
     }
     if (path.pathname !== '/mesh' && path.pathname !== '/mesh/data' && path.pathname !== MESH_ADMISSION_PATH)
       return;
-    const deny = () => socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     const config = this.config, peerId = request.headers['x-agentmux-mesh-peer'];
     if (path.pathname === MESH_ADMISSION_PATH) {
       const destination = !this.stopped && !path.search && config?.membership?.acceptMembers ? this.ports.admission?.() : undefined;
       if (destination) this.admission.upgrade(request, socket, head, destination);
-      else deny();
+      else rejectUpgrade(socket);
       return;
     }
     if (!config || this.stopped || typeof peerId !== 'string' || path.search || !this.permitsNeighbor(peerId) || !this.currentDirectory()) {
-      deny();
+      rejectUpgrade(socket);
       return;
     }
     if (path.pathname === '/mesh') {
       if ([...this.candidates].filter(l => l.peerId === peerId).length >= 4) {
-        deny();
+        rejectUpgrade(socket);
         return;
       }
       this.controls.handleUpgrade(request, socket, head, ws => {
@@ -964,7 +964,7 @@ export class RelayMeshNetwork {
     else {
       const authorization = request.headers.authorization, token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '', r = this.reservations.get(token);
       if (!r || r.link.peerId !== peerId || this.links.get(peerId) !== r.link || !r.link.active) {
-        deny();
+        rejectUpgrade(socket);
         return;
       }
       this.reservations.delete(token);

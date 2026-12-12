@@ -1,4 +1,5 @@
 import type { IncomingMessage, Server } from 'node:http'
+import { closeUpgrade, rejectUpgrade } from './upgrade.js'
 import { mintObjectId } from '@agentmux/identity'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import { base64EncryptedWireByteLength } from './encrypted-channel.js'
@@ -124,11 +125,9 @@ export function createRelayRouter(options: RelayRouterOptions) {
     })
     ws.once('close', () => drop(route, key))
   }
-  const reject = (socket: { end(data: string): unknown }, status = 403) => {
-    socket.end(`HTTP/1.1 ${status} ${status === 409 ? 'Conflict' : 'Forbidden'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
-  }
   // Keep this listener separately so releasing the router leaves its host's other services intact.
   const onUpgrade = (request: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+    let handedOff = false
     void (async () => {
       let url: URL
       try { url = new URL(request.url ?? '/', 'http://localhost') } catch { return }
@@ -136,21 +135,30 @@ export function createRelayRouter(options: RelayRouterOptions) {
       if (url.pathname !== '/ws') return
       const role = url.searchParams.get('role'), id = url.searchParams.get('connectionId'), serverId = url.searchParams.get('serverId')
       const originPeerId = url.searchParams.get('originPeerId')
-      if (originPeerId !== null && (role !== 'client' || !/^[0-9a-f]{64}$/u.test(originPeerId))) { reject(socket); return }
+      if (originPeerId !== null && (role !== 'client' || !/^[0-9a-f]{64}$/u.test(originPeerId))) { rejectUpgrade(socket); return }
       const remote = originPeerId !== null && !options.isLocalOrigin?.(originPeerId)
       if (disposed || url.searchParams.get('v') !== '2' || !serverId ||
         !(remote ? options.canRouteClient?.(serverId, originPeerId) : options.acceptsServer(serverId) || role === 'client' && !originPeerId && options.canRouteClient?.(serverId)) ||
         role !== 'client' && role !== 'server' || role === 'client' && id || url.searchParams.has('connectionId') && !id ||
-        [...url.searchParams.keys()].some(key => !['role', 'connectionId', 'serverId', 'v', 'originPeerId'].includes(key) || url.searchParams.getAll(key).length !== 1)) { reject(socket); return }
-      if (role === 'server' && !await options.authorizePublisher(request, serverId)) { reject(socket); return }
-      if (disposed || socket.destroyed || role === 'server' && !options.acceptsServer(serverId)) { reject(socket); return }
+        [...url.searchParams.keys()].some(key => !['role', 'connectionId', 'serverId', 'v', 'originPeerId'].includes(key) || url.searchParams.getAll(key).length !== 1)) { rejectUpgrade(socket); return }
+      if (role === 'server') {
+        // Only our path is ours to protect while admission is pending on a shared server.
+        socket.on('error', closeUpgrade)
+        let authorized: boolean
+        try { authorized = await options.authorizePublisher(request, serverId) }
+        finally { socket.off('error', closeUpgrade) }
+        if (!authorized) { rejectUpgrade(socket); return }
+      }
+      if (disposed || socket.destroyed || role === 'server' && !options.acceptsServer(serverId)) { rejectUpgrade(socket); return }
       const route = routes.get(serverId)
       // A data socket must attach to this original server's original pair.
       const pair = id ? route?.pairs.get(id) : undefined
-      if (role === 'server' && id && !pair || role === 'client' && !remote && route && route.pairs.size >= 128) { reject(socket); return }
+      if (role === 'server' && id && !pair || role === 'client' && !remote && route && route.pairs.size >= 128) { rejectUpgrade(socket); return }
       if (options.publisherCollision === 'reject' && role === 'server' &&
-          (id ? pair?.data?.readyState === WebSocket.OPEN : route?.control?.readyState === WebSocket.OPEN)) { reject(socket, 409); return }
-      ;(role === 'server' ? publishers : clients).handleUpgrade(request, socket, head, ws => {
+          (id ? pair?.data?.readyState === WebSocket.OPEN : route?.control?.readyState === WebSocket.OPEN)) { rejectUpgrade(socket, 409); return }
+      const owner = role === 'server' ? publishers : clients
+      handedOff = true
+      owner.handleUpgrade(request, socket, head, ws => {
         if (disposed) { ws.close(1001, 'Relay stopped'); return }
         let alive = true, drained = 0
         const heartbeat = setInterval(() => {
@@ -188,7 +196,10 @@ export function createRelayRouter(options: RelayRouterOptions) {
         if (remote && options.openRemoteClient) { bridge(ws, signal => options.openRemoteClient!(serverId, signal, originPeerId)); return }
         acceptClient(serverId, ws, { address: request.socket.remoteAddress?.replace(/^::ffff:/u, ''), ...(request.headers['user-agent'] ? { userAgent: request.headers['user-agent'] } : {}) }, originPeerId !== null)
       })
-    })().catch(() => { if (!socket.destroyed) reject(socket) })
+    })().catch(() => {
+      if (handedOff) socket.destroy()
+      else rejectUpgrade(socket)
+    })
   }
   return {
     attach(server: Server) {

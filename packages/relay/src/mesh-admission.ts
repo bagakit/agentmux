@@ -1,3 +1,4 @@
+import { rejectUpgrade } from './upgrade.js'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
@@ -128,7 +129,7 @@ export function createMeshAdmission() {
   return {
     upgrade(request: IncomingMessage, socket: Duplex, head: Buffer, destination: MeshAdmissionDestination) {
       if (listener.clients.size >= 32 || !destination.current()) {
-        socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+        rejectUpgrade(socket, 503)
         return
       }
       listener.handleUpgrade(request, socket, head, client => {

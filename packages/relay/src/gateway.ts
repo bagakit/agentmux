@@ -1,3 +1,4 @@
+import { rejectUpgrade } from './upgrade.js'
 import { createServer, type Server } from 'node:http'
 import { createRelayRouter } from './routing-server.js'
 import { RelayMeshNetwork, type RelayMeshPorts } from './mesh-network.js'
@@ -108,10 +109,9 @@ export async function startRelayGateway(input: RelayGatewayConfiguration) {
   })
   const gateway = attachRelayGateway(server, options)
   server.on('upgrade', (request, socket) => {
-    if (socket.destroyed || socket.writableEnded) return
     let path: string
     try { path = new URL(request.url ?? '/', 'http://localhost').pathname } catch { path = '' }
-    if (!['/ws','/mesh','/mesh/data', MESH_ADMISSION_PATH].includes(path)) socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+    if (!['/ws','/mesh','/mesh/data', MESH_ADMISSION_PATH].includes(path)) rejectUpgrade(socket, 404)
   })
   await new Promise<void>((resolve, reject) => {
     const failed = (error: Error) => { server.removeListener('listening', listening); reject(error) }
