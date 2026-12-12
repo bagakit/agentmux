@@ -281,6 +281,7 @@ type BrowserEntry = {
   presentationLeaseIds: Set<string>
   captureId: string | null
   inputLeaseId: string | null
+  pendingHide?: WebContentsView
   firstPress: PresentationFirstPress | null
   // A quiet document is observed from native creation. Usage is sticky for this WC: navigation
   // IDs and even commits cannot distinguish a new document from a BFCache return.
@@ -1098,13 +1099,7 @@ export class BrowserViewManager {
     const lease = this.requirePresentationLease(sender, frame, leaseId)
     const wasVisible = lease.geometry.visible
     lease.geometry = this.presentationGeometry(value)
-    if (lease.entry.inputLeaseId === leaseId) {
-      if (lease.geometry.visible && lease.geometry.inputVisible !== false) this.setBounds(lease.entry.id, lease.geometry.bounds)
-      else this.clearPresentationInput(lease.entry)
-    }
-    this.followLayoutHost(lease.entry, lease)
-    if (!this.hasVisiblePresentation(lease.entry)) this.revokePresentationCapture(lease.entry, 'no-visible-presentations')
-    if (wasVisible !== lease.geometry.visible) void lease.entry.controlFeedback?.synchronize()
+    this.applyPresentationGeometry(lease, wasVisible !== lease.geometry.visible)
   }
 
   removePresentation(sender: WebContents, frame: WebFrameMain | null, leaseId: string): void {
@@ -1150,6 +1145,7 @@ export class BrowserViewManager {
         capture.preparationWindow.contentView.addChildView(capture.source)
         capture.source.setBounds({ x: 0, y: 0, width, height })
         capture.source.setVisible(true)
+        delete lease.entry.pendingHide
         this.synchronizeInputShield(lease.entry)
         this.synchronizeDrawablePage(lease.entry, capture.source)
       }
@@ -1453,7 +1449,7 @@ export class BrowserViewManager {
    * recorded bounds move with the page, so a press on its preview maps through the size it has.
    */
   private followLayoutHost(entry: BrowserEntry, changed?: PresentationLease): void {
-    if (entry.visible || entry.inputLeaseId || this.agentOwnsInput(entry)) return
+    if (entry.visible || entry.inputLeaseId || entry.pendingHide === entry.view || this.agentOwnsInput(entry)) return
     let lease = changed?.occurrence.layoutHost === true ? changed : undefined
     if (!lease) {
       if (entry.viewport !== 'responsive') return
@@ -1489,21 +1485,28 @@ export class BrowserViewManager {
       capture.entry.storage.profileId === capture.profileId && this.hasVisiblePresentation(capture.entry)
   }
 
-  private clearPresentationInput(entry: BrowserEntry): void {
-    if (!entry.inputLeaseId) return
-    entry.inputLeaseId = null
-    this.setBounds(entry.id, null)
-    this.followLayoutHost(entry)
-    this.sendPresentation({ type: 'input-owner-changed', browserId: entry.id, leaseId: null })
+  private applyPresentationGeometry(lease: PresentationLease, visibilityChanged: boolean): void {
+    const { entry, geometry } = lease
+    const selected = entry.inputLeaseId === lease.id
+    const leaving = selected && (!geometry.visible || geometry.inputVisible === false)
+    if (leaving) entry.inputLeaseId = null
+    try {
+      if (selected && geometry.visible && geometry.inputVisible !== false) this.setBounds(entry.id, geometry.bounds)
+      else if (leaving || entry.pendingHide === entry.view) this.setBounds(entry.id, null)
+      this.followLayoutHost(entry, geometry.visible ? lease : undefined)
+    } finally {
+      // A failed native hide cannot keep a retired input lease or the last capture alive.
+      if (leaving) this.sendPresentation({ type: 'input-owner-changed', browserId: entry.id, leaseId: null })
+      if (!this.hasVisiblePresentation(entry)) this.revokePresentationCapture(entry, 'no-visible-presentations')
+      if (visibilityChanged) void entry.controlFeedback?.synchronize()
+    }
   }
 
   private removePresentationLease(lease: PresentationLease): void {
     this.presentationLeases.delete(lease.id)
     lease.entry.presentationLeaseIds.delete(lease.id)
-    if (lease.entry.inputLeaseId === lease.id) this.clearPresentationInput(lease.entry)
-    else this.followLayoutHost(lease.entry)
-    if (!this.hasVisiblePresentation(lease.entry)) this.revokePresentationCapture(lease.entry, 'no-visible-presentations')
-    void lease.entry.controlFeedback?.synchronize()
+    lease.geometry = { visible: false }
+    this.applyPresentationGeometry(lease, true)
     this.publishNativeCoverage(lease.entry)
   }
 
@@ -2621,6 +2624,7 @@ export class BrowserViewManager {
       entry.nativeChild?.closing?.settle(false)
       this.sitePermissions?.cancel(entry.id, authoritativeView.webContents)
       entry.view = candidate
+      delete entry.pendingHide
       entry.appLinkRequest = null
       entry.zoomFactor = candidate.webContents.getZoomFactor()
       this.forgetZoomScope(authoritativeView)
@@ -4723,8 +4727,19 @@ export class BrowserViewManager {
         this.cancelRecoveryPreview(entry)
         void entry.feedback?.clear()
         void entry.controlFeedback?.synchronize()
-        entry.view.setVisible(false)
-        if (wasVisible) { this.notifyNativeVisibility(this.windowForView(entry.view)); this.emit(entry) }
+        const view = entry.view, host = this.windowForView(view)
+        try {
+          view.setVisible(false)
+          delete entry.pendingHide
+        } catch (error) {
+          // Keep the logical host for explicit return. A detached view cannot cover the
+          // next workface while the original hide awaits another geometry update.
+          entry.pendingHide = view
+          if (!host.isDestroyed() && host.contentView.children.includes(view)) host.contentView.removeChildView(view)
+          throw error
+        } finally {
+          if (wasVisible) { this.notifyNativeVisibility(host); this.emit(entry) }
+        }
         return
       }
       // 归一化与 renderer 侧共用一份判定（shared/browser-bounds.ts）。这一侧拿到 null 抛错而不是静默
@@ -4749,6 +4764,7 @@ export class BrowserViewManager {
       entry.view.setBounds(entry.bounds)
       if (sizeChanged && entry.viewport !== 'responsive') this.applyViewport(entry)
       entry.view.setVisible(true)
+      delete entry.pendingHide
       if (becomingVisible) { this.synchronizeDrawablePage(entry, entry.view); this.sampleRecoveryPreview(entry, entry.view); this.emit(entry) }
       if (hostChanged) this.notifyNativeVisibility(previousWindow)
       if (becomingVisible || boundsChanged || hostChanged) this.notifyNativeVisibility(nativeWindow)
