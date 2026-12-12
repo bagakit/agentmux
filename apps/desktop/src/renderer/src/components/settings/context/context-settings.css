@@ -16,6 +16,7 @@
   color: var(--text);
   overflow-wrap: anywhere;
 }
+.context-settings .context-notice[role="status"] { border-inline-start-color: var(--text-3); }
 .context-notice strong { font-weight: 550; }
 .context-notice > p, .context-notice > div > p { margin: 0; color: var(--text-2); }
 .context-sharing-rules { display: grid; gap: var(--sp-5); margin: 0; }
