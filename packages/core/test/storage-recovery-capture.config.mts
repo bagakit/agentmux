@@ -107,7 +107,10 @@ const changes: Record<string, Edits | Edits[]> = {
     ['await validateDarwinClone(destination, dataOnly)', '/* Leave inherited clone flags in place. */']
   ] },
   'inherit-archive-xattrs': { file: 'storage-snapshot.ts', edits: [['undefined, { dataOnly: true })', 'undefined, { dataOnly: false })']] },
-  'expire-only-member': { file: 'storage-recovery-coverage.ts', edits: [['if (incompleteSources.has(source.id)) for (const member of source.members)', 'if (false) for (const member of source.members)']] },
+  'expire-only-member': { file: 'storage-recovery-coverage.ts', edits: [['const incomplete = incompleteSources.has(source.id)', 'const incomplete = false']] },
+  'mix-native-cuts': { file: 'storage-recovery-coverage.ts', edits: [['candidates?.some(cut => group.every(id => cut.has(id)))', 'group.every(id => newer.has(id))']] },
+  'retain-covered-peer': { file: 'storage-recovery-coverage.ts', edits: [['members = members.filter(member => sessions.has(owners.get(member.id)!))', 'members = provider.members']] },
+  'rescan-earlier-cohorts': { file: 'client.ts', edits: [['members.length = cohortStart', 'for (let i = members.length - 1; i >= 0; i--) if (JSON.parse(members[i]!.id)[0] === id) members.splice(i, 1)']] },
   'latest-session-witness-only': { file: 'storage-recovery-coverage.ts', edits: [['if (!sessionWitness && (retained.has(manifest.generationId) || sources.some(source => source.sourceId !== providerSource)))', 'if (!sessionWitness && manifest === latest)']] },
   'skip-retention-witness-binding': { file: 'storage-recovery-coverage.ts', edits: [['!await confirm(originalDatabase, newerDatabase, ids)', 'false']] },
   'weak-manifest-ack': { file: 'storage-recovery.ts', edits: [["JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: true })\n        verified = await this.describe(generationId)", "JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: false })\n        verified = await this.describe(generationId)"]] },
