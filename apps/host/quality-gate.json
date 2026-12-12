@@ -57,7 +57,8 @@
     "project-search-budget": "apps/desktop/test/topic-search-history.test.ts",
     "topic-document-budget": "apps/desktop/test/topic-knowledge-documents.test.ts",
     "topic-knowledge-identity": "apps/desktop/test/topic-knowledge-content.test.ts",
-    "topic-search-history-cli": "apps/desktop/test/topic-search-history-cli.test.ts"
+    "topic-search-history-cli": "apps/desktop/test/topic-search-history-cli.test.ts",
+    "file-creation-scope": "apps/host/test/workspace-file-transactions.mjs"
   },
   "coverage": {
     "performance": [
@@ -115,5 +116,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "8be3eede9171d54b8920bd41222dc56ef70e5a95bad94bb11cd0d9734edb6472"
+  "revision": "26084413f6a90312ddf8a00bceadcbf37e354b10279702f9f2fe61d2eb4fcba3"
 }

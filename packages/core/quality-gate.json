@@ -277,7 +277,8 @@
     "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts",
     "launch-context": "packages/core/test/codex-launch-contract.test.ts",
     "live-session-diagnostics": "packages/core/test/public-rpc-session-refresh.test.ts",
-    "native-capture-isolation": "packages/core/test/storage-recovery-coverage.test.ts"
+    "native-capture-isolation": "packages/core/test/storage-recovery-coverage.test.ts",
+    "project-template-contract": "packages/core/test/project-template.test.ts"
   },
   "coverage": {
     "performance": [
@@ -406,7 +407,8 @@
       "project-knowledge-scope",
       "managed-input-protocol",
       "launch-context",
-      "live-session-diagnostics"
+      "live-session-diagnostics",
+      "project-template-contract"
     ],
     "disk": [
       "terminal-readiness",
@@ -477,5 +479,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "8eb5253262a2893e97fb9880986669f8c0e5b68605758a3eef2051a204348071"
+  "revision": "5f2b9506148db97328cabec03fdaadbc054d245e13bf77ef71bcda3041033642"
 }
