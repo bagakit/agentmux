@@ -741,17 +741,19 @@ export class BrowserViewManager {
     catch { return undefined }
   }
   /** One read of the existing owners; no page acquisition or persistent resource index. */
-  resourceTargets(processes: ReadonlyMap<number, number> | null): AgentMuxBrowserTarget[] {
+  resourceTargets(processes: ReadonlyMap<number, number> | null | (() => ReadonlyMap<number, number>), onlyId?: string): AgentMuxBrowserTarget[] {
     const identities = (native: WebContents[]): { pid: number; creationTime: number }[] | null => {
       if (!native.length) return []
-      if (!processes) return null
       try {
+        const observed = typeof processes === 'function' ? processes() : processes
+        if (!observed) return null
         const pids = new Set(native.flatMap(contents => contents.mainFrame.framesInSubtree.filter(frame => !frame.detached).map(frame => frame.osProcessId)))
-        return pids.size && [...pids].every(pid => pid > 0 && Number.isFinite(processes.get(pid)) && processes.get(pid)! > 0)
-          ? [...pids].map(pid => ({ pid, creationTime: processes.get(pid)! })) : null
+        return pids.size && [...pids].every(pid => pid > 0 && Number.isFinite(observed.get(pid)) && observed.get(pid)! > 0)
+          ? [...pids].map(pid => ({ pid, creationTime: observed.get(pid)! })) : null
       } catch { return null }
     }
-    const live = this.targets().map(target => {
+    const targets = onlyId === undefined ? this.targets() : [this.target(onlyId)].filter(target => target !== null)
+    const live = targets.map(target => {
       const entry = this.entries.get(target.id)!
       let observed: { pid: number; creationTime: number }[] | null = null
       let retention: AgentMuxBrowserRetention = { status: 'unknown', reasons: ['owner-unavailable'] }
@@ -767,7 +769,9 @@ export class BrowserViewManager {
       return { ...target, ...(warning !== undefined ? { warning } : {}), resource: { state: target.status === 'ready' ? 'live' as const : 'unknown' as const,
         locations: [], processes: observed, retention } }
     })
-    const released = [...this.releasedEntries.values(), ...[...this.closingViews.keys()].filter(id => !this.entries.has(id) && !this.releasedEntries.has(id))
+    const saved = onlyId === undefined ? [...this.releasedEntries.values()] : [this.releasedEntries.get(onlyId)].filter(entry => entry !== undefined)
+    const closing = onlyId === undefined ? [...this.closingViews.keys()] : this.closingViews.has(onlyId) ? [onlyId] : []
+    const released = [...saved, ...closing.filter(id => !this.entries.has(id) && !this.releasedEntries.has(id))
       .map<ReleasedBrowser>(id => ({ ...this.closingOwners(id)[0]!, cleanupOnly: true }))]
       .map(entry => ({ ...entry, inputShield: entry.inputShield ?? [...(this.inputSurfaceCleanup.get(entry.id) ?? [])][0]?.shield }))
       .map<AgentMuxBrowserTarget>(entry => {

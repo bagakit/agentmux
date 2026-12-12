@@ -87,7 +87,10 @@ export function BrowserResources({ active, directory, app, observationError }: {
         } catch (error) {
           result = { target, kind, ...(target.navigationId ? { navigationId: target.navigationId } : {}), status: 'unknown', detail: presentError(error) }
         }
-        if (mounted.current) setResults(previous => new Map(previous).set(target.id, result))
+        if (mounted.current) {
+          setResults(previous => new Map(previous).set(target.id, result))
+          if (result.status !== 'unknown') void directory.inspect(target.id)
+        }
       }
     } finally { working.current = false; if (mounted.current) setBusy(new Set()) }
   }
@@ -151,7 +154,12 @@ export function BrowserResources({ active, directory, app, observationError }: {
               ? <button className="small-button" disabled={!active || busy.size > 0} onClick={() => void perform([row], 'restore')}>{busy.has(target.id) ? 'Restoring…' : 'Restore'}</button>
               : <button className="small-button" disabled={!active || busy.size > 0 || !target.navigationId} onClick={() => void perform([row], 'release')}>{busy.has(target.id) ? 'Releasing…' : 'Release memory'}</button>}</div>
           </div>
-          {result ? <p className="browser-resources__result" role="status" data-result={result.status}><strong>{previousResult ? 'Previous document · ' : ''}{resultLabel(result)}</strong> · {result.detail}</p> : null}
+          {result ? <p className="browser-resources__result" role="status" data-result={result.status}><strong>{previousResult ? 'Previous document · ' : ''}{resultLabel(result)}</strong> · {result.detail}
+            {(!row.current || result.status === 'unknown') && !busy.has(target.id) ? <>
+              {row.inspectionIssue ? ' ' + row.inspectionIssue : null}
+              {' '}<button type="button" className="browser-resources__text-button" disabled={!active} onClick={() => void directory.inspect(target.id)}>Check page</button>
+            </> : null}
+          </p> : null}
           <details className="browser-resources__details"><summary>Details<span>{locations.length ? `${locations.length} ${locations.length === 1 ? 'position' : 'positions'}` : 'Position unconfirmed'}</span></summary>
             <dl><dt>Address</dt><dd>{target.url || 'Unconfirmed'}</dd><dt>Browser</dt><dd><code>{target.id}</code>{target.navigationId ? <> · document <code>{target.navigationId}</code></> : null}</dd>
               <dt>{row.previousLocations || !row.current ? 'Previous positions' : 'Positions'}</dt><dd>{locations.length ? locations.map(location => <div key={`${location.workspaceId}:${location.tabId}:${location.regionId}`}>{workspaceName(location.workspaceId)} · Tab <code>{location.tabId}</code> · Region <code>{location.regionId}</code></div>) : 'Unconfirmed'}</dd>

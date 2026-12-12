@@ -3086,7 +3086,8 @@ export async function registerIpc(args: {
     return receipt
   })
   registerBrowserResourceIpc({ handle,
-    browsers: { release: browsers.release.bind(browsers), restore: ensureBrowser },
+    browsers: { release: browsers.release.bind(browsers), restore: ensureBrowser, resourceTargets: browsers.resourceTargets.bind(browsers) },
+    processes: () => new Map(app.getAppMetrics().map(process => [process.pid, process.creationTime])),
     workspace: value => verifiedBrowserWorkspace(config.workspaces, value)
   })
   handleWithEvent('browser:restoreResource', async (event, id: string, controlRequestId?: string) => {

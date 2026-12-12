@@ -960,6 +960,7 @@ const api: AgentMuxPreloadApi = {
     freezeInputContext: input => ipcRenderer.invoke('browser:freezeInputContext', input),
     listRetainedUploads: () => ipcRenderer.invoke('browser:listRetainedUploads'),
     discardRetainedUpload: (selectionId, document) => ipcRenderer.invoke('browser:discardRetainedUpload', selectionId, document),
+    inspectResource: id => ipcRenderer.invoke('browser:inspectResource', id),
     restoreResource: (id, admittedControlRequestId) => ipcRenderer.invoke('browser:restoreResource', id, admittedControlRequestId),
     listTargets: workspaceId => ipcRenderer.invoke('browser:listTargets', workspaceId),
     createExternalPairing: workspaceId => ipcRenderer.invoke('browser:createExternalPairing', workspaceId),

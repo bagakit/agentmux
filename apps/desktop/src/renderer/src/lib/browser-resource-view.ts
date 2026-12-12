@@ -1,7 +1,7 @@
 import type { AgentMuxBrowserResource, AgentMuxBrowserTarget } from '@agentmux/core'
 import type { AppUsageProcess } from '@agentmux/core/control'
 
-export type BrowserDirectoryRow = { target: AgentMuxBrowserTarget; current: boolean; previousLocations?: AgentMuxBrowserResource['locations'] }
+export type BrowserDirectoryRow = { target: AgentMuxBrowserTarget; current: boolean; inspectionIssue?: string; previousLocations?: AgentMuxBrowserResource['locations'] }
 export const processKey = (process: { pid: number; creationTime: number }) => `${process.pid}:${process.creationTime}`
 export const memory = (kib: number) => kib >= 1048576 ? `${(kib / 1048576).toFixed(2)} GiB` : `${Math.round(kib / 1024)} MiB`
 export const stateLabel = (state: AgentMuxBrowserResource['state'] | undefined) => state === 'live' ? 'Running' : state === 'released' ? 'Released' : state === 'cold' ? 'Not loaded' : 'Unknown'

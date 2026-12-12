@@ -2468,6 +2468,7 @@ export type AgentMuxDesktopApi = {
     freezeInputContext(input: import('./browser-input-context-capture').BrowserInputContextFreeze): Promise<import('./browser-input-context-capture').BrowserInputContextFreezeReceipt>
     listRetainedUploads(): Promise<import('./browser-upload.js').BrowserRetainedUploads>
     discardRetainedUpload(selectionId: string, document?: WorkbenchWindowDocument): Promise<boolean>
+    inspectResource(id: string): Promise<AgentMuxBrowserTarget | null>
     restoreResource(id: string, admittedControlRequestId?: string): Promise<AgentMuxBrowserTarget>
     listTargets(workspaceId?: string): Promise<import('@agentmux/core').AgentMuxBrowserTargetsResult>
     createExternalPairing(workspaceId: string): Promise<AgentMuxExternalBrowserPairing>
