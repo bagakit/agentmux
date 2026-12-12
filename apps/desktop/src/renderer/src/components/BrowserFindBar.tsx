@@ -25,7 +25,8 @@ export function BrowserFindBar({ browserId, navigationId, loading, agentControll
   onClose(): void
 }) {
   const [query, setQuery] = useState('')
-  const [count, setCount] = useState<FindCount>({ kind: 'none' })
+  const [answer, setAnswer] = useState<{ navigationId: string; query: string; count: FindCount } | null>(null)
+  const count: FindCount = answer?.navigationId === navigationId && answer.query === query ? answer.count : { kind: 'none' }
   const input = useRef<HTMLInputElement>(null)
   const latest = useRef(0)
   const session = useRef<string | null>(null)
@@ -34,18 +35,22 @@ export function BrowserFindBar({ browserId, navigationId, loading, agentControll
 
   const find = (text: string, forward: boolean) => {
     const request = ++latest.current
+    const setCount = (count: FindCount) => {
+      if (request === latest.current && navigationId === current.current.navigationId) setAnswer({ navigationId, query: text, count })
+    }
     if (!text) {
       const searched = session.current !== null
       session.current = null
-      setCount({ kind: 'none' })
+      setAnswer(null)
       if (searched) void api.browser.stopFindInPage(browserId, { focusPage: false }).catch(error => setCount({ kind: 'failed', message: presentError(error) }))
       return
     }
     const sessionKey = `${navigationId}\n${text}`, newSession = session.current !== sessionKey
+    if (newSession) setAnswer(null)
     session.current = sessionKey
     api.browser.findInPage(browserId, text, { forward, newSession }).then(result => {
       // A slower answer for an earlier query or document never replaces the current one.
-      if (request !== latest.current || result.navigationId !== current.current.navigationId) return
+      if (result.navigationId !== navigationId) return
       setCount(result.status === 'found' ? { kind: 'found', ordinal: result.activeMatchOrdinal, matches: result.matches } : { kind: 'unconfirmed' })
     }, error => {
       if (request !== latest.current) return
@@ -64,7 +69,7 @@ export function BrowserFindBar({ browserId, navigationId, loading, agentControll
 
   const close = () => {
     ++latest.current
-    if (!agentControlled && session.current) {
+    if (!agentControlled) {
       void api.browser.stopFindInPage(browserId, { focusPage: true }).catch(error => console.warn('Find highlights could not be cleared. The page is unchanged.', error))
     }
     onClose()
