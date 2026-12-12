@@ -1,4 +1,4 @@
-import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { LocalNodeRecoveryDot } from './LocalNodeRecovery'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
@@ -94,33 +94,57 @@ export function SettingsSidebarNavigation({ groups, nodeAttention, selected, act
   function renderGroup(group: SettingsNavGroup, domainOpen: boolean) {
     const open = searching || expanded.has(group.id)
     const single = group.items.length === 1 && group.items[0]?.title === group.title
-    const heading = <span className="settings-group-heading"><SemanticIcon name={group.icon} size={12} aria-hidden="true" />{group.title}</span>
+    const renderItem = (item: SettingsModule) => renderDestination(item, domainOpen && open && item.id === 'network-node' && !!nodeAttention)
     return <div key={group.id} className="settings-nav-section" data-settings-group={group.id}>
-      {group.title !== group.domain && !single && (searching ? <p className="settings-nav-group">{heading}</p> :
+      {group.title !== group.domain && !single && (searching ? <p className="settings-nav-group">{group.title}</p> :
         <button type="button" className="settings-nav-group" data-settings-group-toggle={group.id} aria-expanded={open}
           aria-controls={`settings-nav-${group.id}`} title={group.description} onClick={() => setExpanded(current => toggle(current, group.id))}>
-          {heading}{group.id === 'cluster' && domainOpen && !open && nodeAttention ? <LocalNodeRecoveryDot /> : null}<DisclosureIcon size={12} aria-hidden="true" />
+          {group.title}{group.id === 'cluster' && domainOpen && !open && nodeAttention ? <LocalNodeRecoveryDot /> : null}<DisclosureIcon size={12} aria-hidden="true" />
         </button>)}
       <div id={`settings-nav-${group.id}`} className="settings-nav-items" hidden={!open && !single}>
-        {group.items.map(item => {
-          const Icon = item.icon
-          return <Fragment key={item.id}>
-            <button type="button" className={selected === item.id ? 'selected' : ''} aria-current={selected === item.id ? 'page' : undefined} title={`${item.title}: ${item.description}`} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
-              <Icon size={15} animation={item.selectionAnimation && selected === item.id ? 'selection' : 'none'} /><span>{item.branch && <small className="settings-branch">{item.branch}</small>}<strong>{item.title}</strong></span>{item.id === 'network-node' && domainOpen && open && nodeAttention ? <LocalNodeRecoveryDot /> : null}
-            </button>
-            {!searching && item.subpages ? <div className="settings-nav-children" id={`settings-children-${item.id}`} hidden={!open} role="group" aria-label={item.title}>
-              {item.subpages.map(child => {
-                const target = `${item.id}:${child.field}`
-                return <button key={child.field} type="button" data-settings-target={target} className={selected === target ? 'selected' : ''} aria-current={selected === target ? 'page' : undefined} onClick={() => onOpen(item.id, child.field)}>
-                  <span><strong>{child.title}</strong></span>
-                </button>
-              })}
-            </div> : null}
-          </Fragment>
+        {sidebarRows(group.items).map(row => {
+          if (!('children' in row)) return renderItem(row)
+          const Icon = row.icon
+          return <div key={row.id} role="group" aria-label={row.title}>
+            <div className="settings-nav-branch" aria-hidden="true"><Icon size={15} />{row.title}</div>
+            <div className="settings-nav-children">{row.children.map(renderItem)}</div>
+          </div>
         })}
       </div>
     </div>
   }
+
+  function renderDestination(item: SettingsModule, showRecovery: boolean) {
+    const Icon = item.icon
+    return <Fragment key={item.id}>
+      <button type="button" className={selected === item.id ? 'selected' : ''} aria-current={selected === item.id ? 'page' : undefined} title={`${item.title}: ${item.description}`} data-settings-target={item.id} onClick={() => onOpen(item.id)}>
+        {!item.branch && <Icon size={15} animation={item.selectionAnimation && selected === item.id ? 'selection' : 'none'} />}
+        <span><strong>{item.title}</strong></span>
+        {showRecovery ? <LocalNodeRecoveryDot /> : null}
+      </button>
+      {!searching && item.subpages ? <div className="settings-nav-children" id={`settings-children-${item.id}`} role="group" aria-label={item.title}>
+        {item.subpages.map(child => {
+          const target = `${item.id}:${child.field}`
+          return <button key={child.field} type="button" data-settings-target={target} className={selected === target ? 'selected' : ''} aria-current={selected === target ? 'page' : undefined} onClick={() => onOpen(item.id, child.field)}>
+            <span><strong>{child.title}</strong></span>
+          </button>
+        })}
+      </div> : null}
+    </Fragment>
+  }
+}
+
+// Only adjacent siblings share a label. Filtering must never reorder destinations.
+function sidebarRows(items: SettingsModule[]) {
+  type Branch = Pick<SettingsModule, 'id' | 'title' | 'icon'> & { children: SettingsModule[] }
+  const rows: (SettingsModule | Branch)[] = []
+  for (const item of items) {
+    const previous = rows.at(-1)
+    if (!item.branch) rows.push(item)
+    else if (previous && 'children' in previous && previous.title === item.branch) previous.children.push(item)
+    else rows.push({ id: item.id, title: item.branch, icon: item.icon, children: [item] })
+  }
+  return rows
 }
 
 function toggle(current: Set<string>, key: string) {

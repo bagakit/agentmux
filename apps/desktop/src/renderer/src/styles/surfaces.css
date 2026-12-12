@@ -34,25 +34,30 @@
 .settings-sidebar__identity .brand-icon { border-radius: 23%; }
 .settings-sidebar__identity strong { font-size: var(--fs-title); font-weight: 600; letter-spacing: -.015em; }
 .settings-nav-section { margin-top: var(--sp-2); }
-.settings-nav-group { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 28px; padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font-size: var(--fs-meta); font-weight: 600; line-height: 1.5; text-align: left; cursor: pointer; }
+.settings-nav-group { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 28px; padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font-size: var(--fs-meta); font-weight: 600; line-height: 1.5; text-align: left; cursor: pointer; }
 .settings-nav-group:hover { color: var(--text); background: var(--surface-2); }
 .settings-nav-group:is(p) { margin: 0; cursor: default; background: transparent; }
-.settings-nav-group > svg { flex: 0 0 auto; color: var(--text-3); transition: transform var(--dur-fast); }
+.settings-nav-group > svg { flex: 0 0 auto; color: var(--text-2); transition: transform var(--dur-fast); }
 .settings-nav-group[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .settings-nav-items { padding-top: var(--sp-1); }
+.settings-nav-group + .settings-nav-items { margin-inline-start: var(--sp-3); }
 .settings-nav-items[hidden] { display: none; }
 .settings-sidebar nav { margin-top: var(--sp-4); min-height: 0; flex: 1; padding: var(--sp-2) var(--sp-4) 20px; overflow: auto; scrollbar-gutter: stable; }
-.settings-sidebar nav button[data-settings-target] { width: 100%; min-height: 28px; display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: transparent; text-align: left; cursor: pointer; }
-.settings-sidebar nav .settings-nav-items button[data-settings-target] { padding-left: var(--sp-5); }
-.settings-nav-children { margin: 2px 0 5px 24px; padding-left: 6px; border-left: 1px solid var(--line-soft); }
-.settings-sidebar nav .settings-nav-children button[data-settings-target] { grid-template-columns: minmax(0, 1fr); padding: 4px 8px; }
-.settings-sidebar nav .settings-nav-children button[data-settings-target] strong { font-size: var(--fs-meta); }
-.settings-sidebar nav .settings-nav-section[data-standalone] button[data-settings-target] { padding-left: var(--sp-3); }
+.settings-sidebar nav button[data-settings-target], .settings-nav-branch {
+  width: 100%; min-height: 28px; display: grid; grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center; gap: var(--sp-4); padding: var(--sp-2) var(--sp-3);
+  color: var(--text-2); font-size: var(--fs-body); text-align: left;
+}
+.settings-sidebar nav button[data-settings-target] { border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+.settings-nav-branch { font-size: var(--fs-meta); font-weight: 600; }
+.settings-nav-branch > svg { color: var(--text-3); }
+.settings-nav-children { margin: 0 0 var(--sp-1) 13px; padding-left: 14px; border-left: 1px solid var(--line); }
+.settings-sidebar nav .settings-nav-children button[data-settings-target] { grid-template-columns: minmax(0, 1fr); padding-inline: var(--sp-4); }
 .settings-sidebar nav button[data-settings-target]:hover { color: var(--text); background: var(--surface-2); }
 .settings-sidebar nav button[data-settings-target].selected { color: var(--text); background: var(--surface-2); box-shadow: var(--hl); }
 .settings-sidebar nav button[data-settings-target].selected > svg { color: var(--green); }
 .settings-sidebar nav button[data-settings-target] > span { min-width: 0; display: block; }
-.settings-sidebar nav button[data-settings-target] strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); font-weight: 450; }
+.settings-sidebar nav button[data-settings-target] strong { display: block; overflow-wrap: anywhere; font-size: var(--fs-body); font-weight: 450; }
 .settings-sidebar nav button[data-settings-target].selected strong { font-weight: 650; }
 .settings-nav-empty { display: block; padding: var(--sp-4); color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; }
 .settings-content {
@@ -224,6 +229,7 @@
 
 @media (max-width: 760px) {
   .settings-page { grid-template-columns: 188px minmax(0, 1fr); }
+  .settings-nav-group + .settings-nav-items { margin-inline-start: var(--sp-1); }
   .settings-content { --settings-gutter: var(--sp-5); }
   .settings-pane-toolbar { gap: var(--sp-2); }
 }
