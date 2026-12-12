@@ -160,6 +160,13 @@ describe('CLI help navigation', () => {
     }
   })
 
+  it.each(['brief', 'full'] as const)('distinguishes browser run receipts from page results in %s help', mode => {
+    const help = agentMuxCommandHelp('browser.run', mode)
+    expect(help).toMatch(/ok=true.*exit 0.*result\.outcome\.kind/)
+    expect(help).toMatch(/completed.*site/)
+    expect(help).toMatch(/script-failed.*stopped.*indeterminate.*result\.runOperation\.id/)
+  })
+
   it('keeps registered syntax and essential details visible and every complete original reference one step away', () => {
     expect(agentMuxBaseHelp()).toContain('amux --help --full')
     expect(expanded.has('agent.conversation.inspect')).toBe(true)
