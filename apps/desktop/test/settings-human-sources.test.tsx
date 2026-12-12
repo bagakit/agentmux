@@ -103,7 +103,9 @@ beforeEach(async () => {
 it('opens Sources without a Mote, verifies the selected personal account and saves without collecting or granting', async () => {
   items = []
   await dom.render(<SettingsPanel visible initialSection="context-sources" onClose={() => {}} />)
-  const navIcon = dom.container.querySelector('nav [data-settings-target="context-sources"] svg')
+  const destination = dom.container.querySelector('nav [data-settings-target="context-sources"]')
+  expect(destination?.getAttribute('aria-current')).toBe('page')
+  const navIcon = destination?.closest('[role="group"][aria-label="Human Context"]')?.querySelector('svg')
   expect(navIcon?.getAttribute('data-semantic-icon')).toBe('object.human-context')
   expect(calls).toEqual([['context.sources', {}]])
   await click('Add source')
