@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useLayoutEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useState, type ComponentProps, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { SearchChoiceDialog } from '@agentmux/client-ui/widgets/search-choice'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
@@ -17,11 +17,12 @@ function composerGap(button: Element, placement: string) {
   return actions ? actions.getBoundingClientRect().bottom - anchor.bottom + 4 : 4
 }
 
-const ActiveSearch = createContext<ReturnType<typeof useState<string | null>> | null>(null)
+type SearchOwner = string | null
+const ActiveSearch = createContext<[SearchOwner, Dispatch<SetStateAction<SearchOwner>>] | null>(null)
 
 /** An explicit search keeps its query while the pointer crosses adjacent tools. */
 export function ComposerPickerGroup({ children }: { children: ReactNode }) {
-  const search = useState<string | null>(null)
+  const search = useState<SearchOwner>(null)
   return <ActiveSearch.Provider value={search}>{children}</ActiveSearch.Provider>
 }
 
