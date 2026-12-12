@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { crc32, zstdDecompressSync } from 'node:zlib'
+import { constants, crc32, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { AgentMuxError } from './errors.js'
 import type { AgentTimelineItem } from './types.js'
 
@@ -8,10 +8,31 @@ import type { AgentTimelineItem } from './types.js'
 // The frame format is bounded independently of future mutation limits. Larger
 // merged records remain ordinary JSON and are accepted on the same write path.
 const maxFrameBytes = 128 * 1024
+const frameOptions = { params: { [constants.ZSTD_c_compressionLevel]: 1 } }
+
 // Bind the exact compressed bytes to their original revision. The streaming
 // decoder alone can return a full payload even with a truncated checksum.
 function checksum(bytes: Uint8Array, revision: string) {
   return crc32(bytes, crc32(revision))
+}
+
+export function encodeCapturedBody(item: AgentTimelineItem, json: string, revision: string): string | Buffer {
+  if (item.kind !== 'tool_call' || item.inputOrigin) return json
+  const bytes = Buffer.byteLength(json)
+  // Don't spend an extra index entry and compression work on a small inline value.
+  if (bytes < 2048 || bytes > maxFrameBytes) return json
+  try {
+    const payload = zstdCompressSync(json, frameOptions)
+    if (payload.length + 512 >= bytes) return json
+    const frame = Buffer.allocUnsafe(4 + payload.length)
+    frame.writeUInt32LE(checksum(payload, revision))
+    frame.set(payload, 4)
+    return frame
+  } catch (cause) {
+    process.emitWarning(`Storing the original captured JSON after compression failed: ${String(cause)}`,
+      { code: 'AGENT_CAPTURE_COMPRESSION_FAILED' })
+    return json
+  }
 }
 
 export function parseCapturedBody(row: Record<string, unknown>): AgentTimelineItem {
@@ -32,6 +53,16 @@ export function parseCapturedBody(row: Record<string, unknown>): AgentTimelineIt
 
 // Keep size and order queries off overflow pages, even before a conversation
 // projection exists. The original version owns this small covering index.
+export function indexCapturedFrame(db: DatabaseSync, id: string, epoch: string, sequence: number, bytes: number, createdAt: number) {
+  db.exec(`CREATE TABLE IF NOT EXISTS captured_tool_frames (
+    session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
+    raw_bytes INTEGER NOT NULL CHECK(raw_bytes BETWEEN 1 AND ${maxFrameBytes}), created_at REAL NOT NULL,
+    PRIMARY KEY(session_id,epoch,sequence),
+    FOREIGN KEY(session_id,epoch,sequence) REFERENCES captured_record_versions(session_id,epoch,sequence) ON DELETE CASCADE
+  ) WITHOUT ROWID`)
+  db.prepare('INSERT INTO captured_tool_frames VALUES (?,?,?,?,?)').run(id, epoch, sequence, bytes, createdAt)
+}
+
 function hasCapturedFrames(db: DatabaseSync) {
   return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_tool_frames'").get()
 }

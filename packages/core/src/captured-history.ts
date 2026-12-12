@@ -1,4 +1,4 @@
-import { capturedBodyBytes, parseCapturedBody } from './captured-body.js'
+import { capturedBodyBytes, encodeCapturedBody, indexCapturedFrame, parseCapturedBody } from './captured-body.js'
 import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
 import type { DatabaseSync } from 'node:sqlite';
@@ -199,6 +199,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
     else db.prepare('DELETE FROM captured_input_pending WHERE session_id=? AND record_id=?').run(id, recordId)
   } else if (previous?.inputOrigin) db.prepare('DELETE FROM captured_input_pending WHERE session_id=? AND record_id=?').run(id, recordId)
   const itemJson = encodeCapturedDirectoryItem(db, id, stream.epoch, item);
+  const body = preparing ? itemJson : encodeCapturedBody(item, itemJson, itemRevision)
   // Free eligible overflow pages before allocating the replacement. The original
   // write transaction rolls the retirement back if the replacement cannot commit.
   const retire = head && retirementAfter !== undefined && head.sequence > retirementAfter &&
@@ -210,7 +211,8 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
       db.prepare('DELETE FROM captured_tool_frames WHERE session_id=? AND epoch=? AND sequence=?').run(id, stream.epoch, head.sequence)
   }
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
-    .run(id, stream.epoch, sequence, recordId, itemRevision, revision, itemJson);
+    .run(id, stream.epoch, sequence, recordId, itemRevision, revision, body);
+  if (typeof body !== 'string') indexCapturedFrame(db, id, stream.epoch, sequence, Buffer.byteLength(itemJson), item.createdAt)
   db.prepare(`INSERT INTO captured_record_heads VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id,epoch,record_id)
   DO UPDATE SET latest_sequence=excluded.latest_sequence,kind=excluded.kind,activity=excluded.activity`)
     .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
