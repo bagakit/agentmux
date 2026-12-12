@@ -29,6 +29,7 @@ import { quotedEnvelope } from './helpers/channel-quote-fixture.js'
 import { offlineEndpoint } from './helpers/codex-offline-endpoint.js'
 import { privateCodexConfigArgs } from './helpers/private-codex-config.js'
 import { prepareCodexToolExecutionLaunch } from '../src/providers/codex-tool-execution-launch.js'
+import { readCodexLaunchProtocol } from '../src/providers/codex-managed-capabilities.js'
 import { prepareCodexManagedLaunch } from '../src/providers/codex-native-input.js'
 import * as runner from '../src/process-runner.js'
 
@@ -336,10 +337,13 @@ it.runIf(process.platform === 'darwin')('decides each launch from the installed 
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-protocol-test-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const binary = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
-  const generated = await runner.runProcess(binary, ['app-server', 'generate-json-schema', '--experimental', '--out', root], { timeoutMs: 10000 })
-  expect(generated.exitCode).toBe(0)
   const filename = 'codex_app_server_protocol.v2.schemas.json'
-  const schema = JSON.parse(await readFile(join(root, filename), 'utf8'))
+  const schema = await readCodexLaunchProtocol(binary, {}, root) as { definitions: {
+    ThreadResumeParams: { required: string[] }
+    ThreadStartParams: { properties: { historyMode?: unknown } }
+    TurnStartParams: { properties: { clientUserMessageId?: unknown } }
+  } }
+  expect(schema?.definitions).toBeDefined()
   const command = join(root, 'codex-fixture')
   const probes = join(root, 'probes')
   const install = async (variant: string, label = 'codex-cli 0.999.0') => {
