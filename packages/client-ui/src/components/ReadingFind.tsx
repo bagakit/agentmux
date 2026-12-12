@@ -21,6 +21,24 @@ function sameMatch(a: FindMatch, b: FindMatch): boolean {
     a.text === b.text && a.offset === b.offset && a.occurrence === b.occurrence)
 }
 
+// Two static styles per document. Each reader owns only the ranges it added.
+function markRanges(root: HTMLElement, name: 'reading-find' | 'reading-find-current', ranges: Range[]) {
+  const view = root.ownerDocument.defaultView
+  const registry = view?.CSS?.highlights
+  if (!registry || !view?.Highlight || !ranges.length) return
+  let marks = registry.get(name)
+  if (!marks) {
+    marks = new view.Highlight()
+    if (name === 'reading-find-current') marks.priority = 1
+    registry.set(name, marks)
+  }
+  for (const range of ranges) marks.add(range)
+  return () => {
+    for (const range of ranges) marks.delete(range)
+    if (!marks.size) registry.delete(name)
+  }
+}
+
 const FindTrigger = createContext<ReactNode>(null)
 
 function ReadingFindTrigger() {
@@ -60,22 +78,12 @@ export function ReadingFind({ children, source, active = true, passage, label, b
   const query = reading?.owner === owner ? reading.query : ''
   const currentResult = result.owner === owner ? result : { count: 0, index: 0 }
   const id = 'reading-find-' + useId().replace(/[^a-zA-Z0-9-]/g, '')
-  const currentId = id + '-current'
+  const clearCurrent = useRef<(() => void) | undefined>(undefined)
   const current = () => active && latest.current === owner && content.current?.isConnected
 
-  function highlight(name: string, ranges: Range[]) {
-    const view = content.current?.ownerDocument.defaultView as (Window & {
-      Highlight?: new (...ranges: Range[]) => unknown
-      CSS?: { highlights?: { set(name: string, highlight: unknown): void; delete(name: string): void } }
-    }) | null
-    const registry = view?.CSS?.highlights
-    if (!registry || !view?.Highlight) return
-    registry.set(name, new view.Highlight(...ranges))
-  }
-  function paint(items: FindMatch[], index: number) {
-    const range = items[index]?.range
-    highlight(id, items.flatMap(item => item.range ? [item.range] : []))
-    highlight(currentId, range ? [range] : [])
+  function markCurrent(range: Range | undefined) {
+    clearCurrent.current?.()
+    clearCurrent.current = range && markRanges(content.current!, 'reading-find-current', [range])
   }
 
   function show() {
@@ -102,7 +110,7 @@ export function ReadingFind({ children, source, active = true, passage, label, b
     const index = (Math.max(0, before) + step + matches.current.length) % matches.current.length
     const match = matches.current[index]!
     selected.current = match
-    setResult({ owner, count: matches.current.length, index }); paint(matches.current, index)
+    setResult({ owner, count: matches.current.length, index }); markCurrent(match.range)
     if (match.range) scrollToMatch(match.range)
     else if (match.body && bodies.get(match.node) === match.body && readableReadingBody(match.node, content.current!)) {
       pending.current = match
@@ -155,17 +163,17 @@ export function ReadingFind({ children, source, active = true, passage, label, b
   useLayoutEffect(() => {
     const root = content.current
     if (!root || !current()) return
-    const registry = (root.ownerDocument.defaultView?.CSS as typeof CSS & { highlights?: { delete(name: string): void } })?.highlights
     // An exact history reveal shares the highlight and viewport, without opening Find or watching the feed.
     if (!open) {
       if (!passage || !readableReadingBody(passage.node, root)) return
       const range = readingMatchDetails(passage.node, passage.query, bodySelector, 'first')[0]?.range
       if (!range) return
-      highlight(currentId, [range])
+      const clear = markRanges(root, 'reading-find-current', [range])
       scrollToMatch(range, 'center')
-      return () => { registry?.delete(currentId) }
+      return clear
     }
     if (!query || composing) return
+    let clearMatches: (() => void) | undefined
     const refresh = () => {
       if (!current()) return
       const expression = readingQuery(query)
@@ -190,7 +198,9 @@ export function ReadingFind({ children, source, active = true, passage, label, b
       const retained = selected.current ? ranges.findIndex(match => sameMatch(match, selected.current!)) : -1
       const index = retained >= 0 ? retained : 0
       matches.current = ranges; selected.current = ranges[index] ?? null
-      paint(ranges, index)
+      clearMatches?.()
+      clearMatches = markRanges(root, 'reading-find', ranges.flatMap(match => match.range ? [match.range] : []))
+      markCurrent(selected.current?.range)
       if (pending.current) {
         const revealed = ranges.find(match => sameMatch(match, pending.current!) && match.range)
         if (revealed?.range) { pending.current = null; scrollToMatch(revealed.range) }
@@ -212,9 +222,9 @@ export function ReadingFind({ children, source, active = true, passage, label, b
     observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden', 'open', 'class', 'style'] })
     return () => {
       observer.disconnect(); refreshRef.current = null; matches.current = []; selected.current = null; pending.current = null
-      registry?.delete(id); registry?.delete(currentId)
+      clearMatches?.(); markCurrent(undefined)
     }
-  }, [owner, open, query, composing, bodySelector, id, currentId, bodies, passage])
+  }, [owner, open, query, composing, bodySelector, bodies, passage])
 
   // The caller owns its content tree. Only the placed trigger follows local Find updates.
   const readingContent = useMemo(() => {
@@ -233,7 +243,6 @@ export function ReadingFind({ children, source, active = true, passage, label, b
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'f' && (!editing || event.target === input.current)) { event.preventDefault(); event.stopPropagation(); show() }
     else if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
   }}>
-    <style>{`::highlight(${id}) { background-color: color-mix(in srgb, var(--green) 18%, transparent); color: var(--text); } ::highlight(${currentId}) { background-color: color-mix(in srgb, var(--green) 38%, transparent); color: var(--text); text-decoration: underline; }`}</style>
     {open ? <div id={id + '-tools'} className="reading-find__tools" role="search" aria-label={`Find in ${label}`} data-reading-find-exclude onMouseDown={event => {
       // Pointer navigation keeps the query/caret and the original document Selection.
       if ((event.target as Element).closest('button')) event.preventDefault()
