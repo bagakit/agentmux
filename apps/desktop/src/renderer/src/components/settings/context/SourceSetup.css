@@ -96,6 +96,12 @@
 }
 .source-setup__actions { bottom: 0; }
 .source-grant-actions { top: 0; margin-top: var(--sp-3); }
+.source-grant-actions .source-selection__items { margin-top: var(--sp-3); max-height: min(10rem, 26vh); }
+.source-grant-actions .source-selection__items button { text-align: start; justify-content: space-between; }
+.source-grant-actions .source-selection__items span { min-width: 0; }
+@media (max-height: 500px) {
+  .source-grant-actions { position: static; }
+}
 .source-row-title { display: flex; gap: var(--sp-3); align-items: center; min-width: 0; }
 .source-row-title h3 { min-width: 0; overflow-wrap: anywhere; }
 .source-row-title input { flex: none; }

@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { SearchInput, TextInput } from '@agentmux/client-ui/input'
 import type { ContextSource, HumanSource, UserContextParamsMap } from '@agentmux/core'
 import type { PendingSourceSetup } from '../../../../../shared/source-setup-draft'
@@ -206,13 +207,17 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     if (flush) void session.checkpoint().catch(() => { /* the draft owner keeps the failed write for retry */ })
   }
   const [query, filter] = useState('')
+  const [expanded, expand] = useState(false)
+  function remove(key: string) {
+    const next = new Map(selected)
+    next.delete(key)
+    setSelected(next)
+    if (!next.size) expand(false)
+  }
   function select(item: HumanSource, checked: boolean) {
-    setSelected(current => {
-      const next = new Map(current)
-      if (checked) next.set(sourceKey(item.source), grantSelection(item))
-      else next.delete(sourceKey(item.source))
-      return next
-    })
+    const key = sourceKey(item.source)
+    if (checked) setSelected(new Map(selected).set(key, grantSelection(item)))
+    else remove(key)
   }
   function grant() {
     const values = [...selected.values()]
@@ -293,9 +298,23 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       </div>
       {!adding && (query || visible.size > 0) && <SearchInput aria-label="Filter personal sources" placeholder="Filter this page by name, ID or account"
         value={query} onValueChange={filter} clearLabel="Clear filter" />}
-      {selected.size > 0 && <div className="context-line source-grant-actions">
-        <Button onClick={() => setSelected(new Map())}>Clear selection</Button>
-        <Button variant="primary" onClick={grant}>{selected.size === 1 ? 'Grant selected source to a Mote' : 'Grant ' + selected.size + ' sources to a Mote'}</Button>
+      {selected.size > 0 && <div className="source-grant-actions">
+        <div className="context-line">
+          <Button aria-expanded={expanded} onClick={() => expand(!expanded)}>Selected sources ({selected.size})</Button>
+          <div className="context-actions">
+            <Button onClick={() => { expand(false); setSelected(new Map()) }}>Clear selection</Button>
+            <Button variant="primary" onClick={grant}>{selected.size === 1 ? 'Grant selected source to a Mote' : 'Grant ' + selected.size + ' sources to a Mote'}</Button>
+          </div>
+        </div>
+        {expanded && <div className="source-selection__items" role="group" aria-label="Selected sources">
+          {[...selected].map(([key, { source, displayName }]) => <button type="button" key={key}
+            aria-label={['Remove', displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].filter(Boolean).join(' ')}
+            onClick={() => remove(key)}>
+            <span><bdi>{displayName || humanConnectorName(source.adapterId)}</bdi> · <code>{source.channelId}</code>
+              <br />{humanConnectorName(source.adapterId)} · <code>{source.accountId}</code></span>
+            <SemanticIcon name="action.close" size={13} aria-hidden="true" />
+          </button>)}
+        </div>}
       </div>}
       {!active ? null : error ? <p role="alert" className="context-notice">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
         !visible.size && !adding && <p>{query.trim() ? 'No matching sources on this page.' : after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p>}

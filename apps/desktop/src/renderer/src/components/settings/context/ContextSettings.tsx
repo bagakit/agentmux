@@ -1,13 +1,15 @@
 import { useLayoutEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
+import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { MessageApproval, ReceiptLookup } from './ContextApproval'
 import { ConversationTitle, GrantTarget, sourceKey } from './ContextConversation'
 import { parseRange } from './ContextRange'
-import { BatchGrant, type BatchDrafts, type SavedSelection } from './BatchGrant'
+import { BatchGrant } from './BatchGrant'
+import { clearUnsubmittedDrafts, type BatchDrafts, type SavedSelection } from './batchGrantState'
 import { defaultPolicy, GrantLimits, GrantPolicy, levels, ReadingScope, subscribe } from './BatchGrantPolicy'
 import { selectedSubscription } from './ContextHome'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
@@ -211,7 +213,6 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   const [selected, setSelected] = useState<{ id: string; tool: 'approve' | 'revoke' }>()
   const [subject, setSubject] = useState<ContextSubscription>()
   const [grant, setGrant] = useState<ContextSubscription>()
-  const [revoked, setRevoked] = useState('')
 
   const [changing, setChanging] = useState<Set<ContextSubscription>>(new Set())
   useLayoutEffect(() => { if (!active) setGrant(undefined) }, [active])
@@ -235,7 +236,6 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
       try {
         if (method === 'context.revoke') {
           await api.userContext.call(method, { subscriptionId })
-          setRevoked(subscriptionId)
           setGrant(undefined)
         } else {
           await api.userContext.call(method, { subscriptionId, ...(restart && { restartWindow: true as const }) })
@@ -250,8 +250,12 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
 
   return <>
     {access && !home.archived && !focus && (selection.sources.length ? active && <BatchGrant
-      key={selection.visit + '/' + revoked} selection={selection.sources} home={home} drafts={batches} connectors={discovery.connectors}
-      subscriptions={page?.subscriptions} paginated={!!after || !!page?.next} reload={reload} retryConnectors={discovery.reload}
+      key={selection.visit} selection={selection.sources} home={home} drafts={batches} connectors={discovery.connectors}
+      subscriptions={page?.subscriptions} inventoryError={error}
+      onSaved={item => {
+        if (!after && !page?.next) patch(current => current.subscriptions.some(row => row.subscriptionId === item.subscriptionId)
+          ? current : { ...current, subscriptions: [item, ...current.subscriptions] })
+      }} paginated={!!after || !!page?.next} reload={reload} retryConnectors={discovery.reload}
       change={() => onNavigate('context-sources')} close={clearSelection} /> :
       <GrantAccess connectors={discovery.connectors}
         key={mode.visit} home={home} active={active}
@@ -354,6 +358,21 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
     const sources = navigationRequest?.humanSource ? [] : navigationRequest?.humanSources ?? selection.sources
     setSelection({ request: navigationRequest, single: navigationRequest?.humanSource, sources, visit: navigationRequest?.humanSources ? selection.visit + 1 : selection.visit })
   }
+  // The Sources editor owns the selection. Retire the review on an actual edit,
+  // including a clear from another Settings route, but not on a navigation detour.
+  useLayoutEffect(() => {
+    if (!selection.sources.length) return
+    const session = sourceSetupDraftSession(api.ui)
+    const original = session.get().draft?.selected
+    if (!original) return
+    return session.subscribe(() => {
+      const next = session.get().draft?.selected
+      if (next === original || (next?.length === original.length &&
+        next.every((item, index) => sourceKey(item.source) === sourceKey(original[index]!.source)))) return
+      setSelection(previous => ({ ...previous, sources: [] }))
+      if (!next?.length) clearUnsubmittedDrafts(batches)
+    })
+  }, [selection.sources, batches])
   // Keep only receipt identifiers, even if the original Home or draft is gone.
   const [receipts, setReceipts] = useState<ReceiptRef[]>([])
   function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }

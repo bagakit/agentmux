@@ -76,11 +76,12 @@ export function GrantLimits({ read, available, history, documents }: {
   </>
 }
 
-export function ReadingScope({ item }: { item: ContextSubscription }) {
+export function ReadingScope({ item, label }: { item: ContextSubscription; label?: string }) {
   const range = item.scope?.range
-  if (item.source.adapterId === larkDocument.id) return <p>Editor and time only · {range
+  const prefix = label && <>{label} · </>
+  if (item.source.adapterId === larkDocument.id) return <p>{prefix}Editor and time only · {range
     ? <>History only · <RangeLabel range={range} /></> : 'Saved and new observations'}</p>
-  return <p>{levels[item.scope?.read ?? 'full']} · {range
+  return <p>{prefix}{levels[item.scope?.read ?? 'full']} · {range
     ? <>History only · <RangeLabel range={range} /></>
     : 'Shared history and new messages'}</p>
 }
