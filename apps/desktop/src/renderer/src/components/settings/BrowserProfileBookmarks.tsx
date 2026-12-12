@@ -12,6 +12,21 @@ import './settings-browser-profile-bookmarks.css'
 
 type Draft = { kind: 'bookmark' | 'folder' | 'rename' | 'remove' | 'remove-folder' | 'move' | 'move-folder' | 'export'; revision: string; folderId: string | null; title: string; url: string; originalUrl?: string; id?: string; destination?: string; operationId?: string }
 type Operation = { operationId: string; receipt?: BrowserProfileBookmarkReceipt; unknown?: boolean; refused?: string; kind?: BrowserProfileBookmarkReceipt['kind']; entryId?: string; browserId?: string }
+export function bookmarkOperations(operations: Operation[], pending: BrowserProfileBookmarkReceipt[], browserId: string) {
+  const receipts = [...operations].reverse()
+  const known = new Set(operations.map(item => item.operationId))
+  for (const receipt of pending) {
+    if (!known.has(receipt.operationId)) receipts.push({ operationId: receipt.operationId, receipt })
+  }
+  const pendingOpens = new Set<string>()
+  for (const item of receipts) {
+    if (!item.unknown && item.receipt?.status !== 'pending') continue
+    const target = item.receipt ?? item
+    if (target.kind === 'open' && target.browserId === browserId && target.entryId) pendingOpens.add(target.entryId)
+  }
+  return { receipts, pendingOpens }
+}
+
 /** Only a projection of the original Profile library and its durable operation receipts. */
 export function BrowserProfileBookmarks({ profile, active = true }: { profile: BrowserProfileSummary; active?: boolean }) {
   const [open, setOpen] = useState(false), [folderId, setFolderId] = useState<string | null>(null)
@@ -24,7 +39,8 @@ export function BrowserProfileBookmarks({ profile, active = true }: { profile: B
   useEffect(() => { if (draft?.kind === 'remove' || draft?.kind === 'remove-folder') cancelRef.current?.focus() }, [draft?.kind])
   const closeDraft = () => { setDraft(null); if (originRef.current?.isConnected) originRef.current.focus() }
   const remember = (operation: Operation) => setOperations(current => [...current.filter(item => item.operationId !== operation.operationId), operation])
-  const read = async (id = folderId, operationId?: string) => {
+  const read = async (id = folderId, original?: Operation) => {
+    const operationId = original?.operationId
     const request = { operation: 'browser.profile.bookmark.ls' as const, profileId: profile.id, folderId: id, ...(operationId ? { operationId } : {}) }
     const ticket = ++generation.current
     setReading(true)
@@ -35,7 +51,7 @@ export function BrowserProfileBookmarks({ profile, active = true }: { profile: B
       if (result.operation !== 'browser.profile.bookmark.ls') return
       setLibrary(result); setFolderId(id); setError(null)
       if (operationId) {
-        remember({ operationId, ...(result.receipt ? { receipt: result.receipt } : { unknown: true }) })
+        remember(result.receipt ? { operationId, receipt: result.receipt } : { ...original, operationId, unknown: true })
         if (result.receipt?.status === 'completed') setDraft(value => value?.operationId === operationId ? null : value)
       }
     } catch (cause) { if (mounted.current && ticket === generation.current) setError(presentError(cause)) }
@@ -61,7 +77,7 @@ export function BrowserProfileBookmarks({ profile, active = true }: { profile: B
       assertBrowserProfileBookmarkTarget(request, result)
       if (!mounted.current || scope.current.profileId !== request.profileId || result.operation === 'browser.profile.bookmark.ls') return
       remember({ operationId: request.operationId, receipt: result.receipt })
-      if (result.receipt.status === 'completed') setDraft(null)
+      if (result.receipt.status === 'completed') setDraft(value => value?.operationId === request.operationId ? null : value)
       await read(scope.current.folderId)
     } catch (cause) {
       if (!mounted.current) return
@@ -121,8 +137,7 @@ export function BrowserProfileBookmarks({ profile, active = true }: { profile: B
     event.preventDefault()
     nodes[event.key === 'Home' ? 0 : event.key === 'End' ? nodes.length - 1 : (index + (event.key === 'ArrowUp' ? -1 : 1) + nodes.length) % nodes.length]?.focus()
   }
-  const receipts: Operation[] = [...operations].reverse().concat((library?.pending ?? []).filter(item => !operations.some(op => op.operationId === item.operationId)).map(receipt => ({ operationId: receipt.operationId, receipt })))
-  const unconfirmed = (kind: BrowserProfileBookmarkReceipt['kind'], entryId?: string, targetBrowserId?: string) => receipts.some(item => (item.unknown || item.receipt?.status === 'pending') && (item.receipt?.kind ?? item.kind) === kind && (entryId === undefined || (item.receipt?.entryId ?? item.entryId) === entryId) && (targetBrowserId === undefined || (item.receipt?.browserId ?? item.browserId) === targetBrowserId))
+  const { receipts, pendingOpens } = bookmarkOperations(operations, library?.pending ?? [], browserId)
   const moving = draft?.kind === 'move' || draft?.kind === 'move-folder'
   const removing = draft?.kind === 'remove' || draft?.kind === 'remove-folder'
   const draftValid = !!draft && (moving || removing || (draft.title.trim() && (draft.kind !== 'bookmark' || draft.url.trim()) && (draft.kind !== 'export' || draft.destination && !/[\\/]/u.test(draft.title))))
@@ -138,7 +153,7 @@ export function BrowserProfileBookmarks({ profile, active = true }: { profile: B
       {reading ? <p role="status" className="browser-profile-editor__quiet">Reading this folder…</p> : null}
       {current ? <ul ref={listRef} className="profile-bookmarks__list" aria-label="Saved bookmarks and folders" onKeyDown={keys}>
         {current.folders.map(entry => <li key={entry.id}><button type="button" data-bookmark-entry className="profile-bookmarks__entry" onClick={() => void read(entry.id)}><span aria-hidden="true">▸</span><strong>{entry.label}</strong><span className="profile-bookmarks__meta">Folder</span></button><div className="profile-bookmarks__actions"><button type="button" disabled={busy} onClick={() => begin('rename', entry)}>Rename</button><button type="button" disabled={busy} onClick={() => begin('move-folder', entry)}>Move</button><button type="button" disabled={busy} onClick={() => begin('remove-folder', entry)}>Remove empty folder</button></div></li>)}
-        {current.bookmarks.map(entry => <li key={entry.id}><button type="button" data-bookmark-entry className="profile-bookmarks__entry" disabled={busy || unconfirmed('open', entry.id, browserId)} onClick={() => void openBookmark(entry)} title={browserId ? 'Open bookmark in the selected Browser' : 'Choose a Browser above'}><strong>{entry.title}</strong><span className="profile-bookmarks__address">{entry.url}</span></button><div className="profile-bookmarks__actions"><button type="button" disabled={busy} onClick={() => begin('bookmark', entry)}>Edit</button><button type="button" disabled={busy} onClick={() => begin('move', entry)}>Move</button><button type="button" disabled={busy} onClick={() => begin('remove', entry)}>Remove</button></div></li>)}
+        {current.bookmarks.map(entry => <li key={entry.id}><button type="button" data-bookmark-entry className="profile-bookmarks__entry" disabled={busy || pendingOpens.has(entry.id)} onClick={() => void openBookmark(entry)} title={browserId ? 'Open bookmark in the selected Browser' : 'Choose a Browser above'}><strong>{entry.title}</strong><span className="profile-bookmarks__address">{entry.url}</span></button><div className="profile-bookmarks__actions"><button type="button" disabled={busy} onClick={() => begin('bookmark', entry)}>Edit</button><button type="button" disabled={busy} onClick={() => begin('move', entry)}>Move</button><button type="button" disabled={busy} onClick={() => begin('remove', entry)}>Remove</button></div></li>)}
         {!current.folders.length && !current.bookmarks.length ? <li className="browser-profile-editor__quiet">This folder is empty.</li> : null}
       </ul> : null}
       {draft ? <form className="profile-bookmarks__draft" aria-label="Bookmark edit" onKeyDown={event => { if (event.key === 'Escape' && !isImeOwnedKeyboardEvent(event) && !busy) { event.preventDefault(); closeDraft() } }} onSubmit={event => { event.preventDefault(); void submit() }}>
@@ -157,7 +172,7 @@ export function BrowserProfileBookmarks({ profile, active = true }: { profile: B
         <code>{item.operationId}</code>{item.refused ? <p>{item.refused} Your inputs are available to correct and save.</p> : null}
         {item.unknown || item.receipt?.status === 'pending' ? <p>Check the original operation before repeating it. No action is replayed automatically.</p> : null}
         {item.receipt ? <><span className="profile-bookmarks__meta">{item.receipt.kind}{item.receipt.createdIds.length ? ` · ${item.receipt.createdIds.length} created` : ''}</span><details className="profile-bookmarks__meta"><summary>Original target and revision</summary><p>Profile: {profile.id}</p>{item.receipt.folderId !== undefined ? <p>Folder: {item.receipt.folderId ?? 'All bookmarks'}</p> : null}{item.receipt.entryId ? <p>Entry: {item.receipt.entryId}</p> : null}{item.receipt.browserId ? <p>Browser: {item.receipt.browserId}</p> : null}<p>Library revision: {item.receipt.expectedRevision}</p>{item.receipt.entryRevision ? <p>Entry revision: {item.receipt.entryRevision}</p> : null}</details>{item.receipt.conflicts.map(conflict => <p key={conflict.index}>Import entry {conflict.index + 1}: {conflict.reason}. Existing entries kept.</p>)}{item.receipt.warning ? <p>{item.receipt.warning}</p> : null}</> : null}
-        {!item.refused ? <button type="button" disabled={reading} onClick={() => void read(folderId, item.operationId)}>Check original operation</button> : null}
+        {!item.refused ? <button type="button" disabled={reading} onClick={() => void read(folderId, item)}>Check original operation</button> : null}
       </div>)}
     </div> : null}
   </section>
