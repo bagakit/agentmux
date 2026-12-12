@@ -5,6 +5,12 @@ import { createHash } from 'node:crypto'
 import base from './conversation-message.config.mts'
 
 const variants = {
+  'fold-channel-input': ['packages/client-ui/src/lib/conversation-records.ts',
+    "item.inputRef?.kind === 'message' && speaker?.role === 'external'", 'false'],
+  'remount-channel-input': ['packages/client-ui/src/lib/conversation-records.ts',
+    "record.role === 'message' && record.author?.kind === 'external' && record.original.kind === 'captured'", 'false'],
+  'orphan-channel-original': ['packages/client-ui/src/components/ConversationView.tsx',
+    'capturedBodyOwnsReceipt(record.original.item, record.speaker)', "record.speaker?.role === 'human'"],
   'captured-options': ['packages/client-ui/src/components/ConversationView.tsx',
     '...(reading.detailsOnlyMetadata === undefined ? {} : { detailsOnlyMetadata: reading.detailsOnlyMetadata }),', 'detailsOnlyMetadata: false,'],
   'native-details': ['packages/client-ui/src/components/ConversationMessage.tsx', '{detailsOnlyMetadata ? submissionMetadata : null}', ''],

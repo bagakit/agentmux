@@ -2,6 +2,9 @@ import { act, type ComponentProps, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
+import { composeOutboundMessage } from '@agentmux/core/agent-outbound-message'
+import { renderAgentMuxMessageEnvelope } from '@agentmux/core/agent-message-render'
+import { createSpeakerResolver } from '../src/lib/conversation-speaker.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 import { conversationMessageSourceKey } from '../src/lib/conversation-message-location.js'
 import { StaticActivityView, StaticConversationView } from '../../../apps/desktop/test/helpers/conversation-static-fixture'
@@ -32,7 +35,8 @@ const native = (joined = false): AgentSessionHistoryPage => ({ agentSessionId: s
 async function render(surface: 'shared' | 'desktop', item: AgentTimelineItem, joined = false, mote = true, locatedMessageKey?: string | null) {
   const timeline = { agentSessionId: sid, sourceHostId: 'source-host', revision: 1, items: [item] }
   const view: ReactNode = surface === 'shared'
-    ? <StaticConversationView sessionId={sid} page={native(joined)} timeline={timeline} detailsOnlyMetadata={mote} sourceLabelsInDetails={mote} showInputSource={!mote} locatedMessageKey={locatedMessageKey} />
+    ? <StaticConversationView sessionId={sid} page={native(joined)} timeline={timeline} detailsOnlyMetadata={mote} sourceLabelsInDetails={mote} showInputSource={!mote}
+      {...(locatedMessageKey === undefined ? {} : { locatedMessageKey })} />
     : <StaticActivityView sessionId={sid} nativeHistoryPage={native(joined)} timelineSnapshot={timeline} items={timeline.items} capability="complete-events" moteConversation={mote}
       renderReadingTools={(_active, reveal) => { revealLoaded = reveal; return null }} />
   await act(async () => root.render(<ClientUiProvider platform={platform}>{view}</ClientUiProvider>))
@@ -40,6 +44,93 @@ async function render(surface: 'shared' | 'desktop', item: AgentTimelineItem, jo
 const card = () => host.querySelector<HTMLElement>('.log-turn[data-speaker-role="human"]')!
 const outerMetadata = () => [...card().children].filter(node => node.classList.contains('log-turn__meta')).map(node => node.textContent).join('')
 const click = (node: Element, selector: string) => act(async () => node.querySelector<HTMLButtonElement>(selector)!.click())
+
+const channelAuthor: NonNullable<AgentTimelineItem['authorExternal']> = {
+  kind: 'external', connectionId: 'original-channel', externalConversationId: 'room', externalMessageId: 'entry',
+  actor: { application: { domain: 'chat.example', appId: 'app' }, idType: 'user-id', userId: 'reader' },
+  bindingId: 'binding', bindingRevision: 1, grantId: 'grant', grantRevision: 1
+}
+const profile = { actor: channelAuthor.actor, state: 'observed' as const, freshness: 'current' as const, checkedAt: 1,
+  profile: { name: '林夏', avatarUrl: 'https://cdn.example/reader.png', observedAt: 1 } }
+const key = { kind: 'message' as const, agentSessionId: sid, expectedRun: { runId: 'original-run' }, messageId: 'channel-entry' }
+const incoming: AgentTimelineItem = { id: 'channel-input', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+  title: 'Original input', content: original, createdAt: 1, updatedAt: 2, sourceChannel: 'agent-message', authorExternal: channelAuthor,
+  inputRef: key, publicContent: 'confirmed', inputSubmission: { status: 'admitted', observation: 'closed' } }
+const wire = composeOutboundMessage({ amux: 'Read the original request before replying.', user: renderAgentMuxMessageEnvelope({
+  sender: channelAuthor, senderSessionId: null, messageId: key.messageId, body: original, channelProfile: profile
+}) })
+const channelPage = (adopted: boolean): AgentSessionHistoryPage => ({ ...native(), items: [
+  { id: 'channel-native', kind: 'user-message', contentParts: [{ kind: 'text', text: wire }], ...(adopted ? { conversation: {
+    nativeInput: { source, semanticItemId: 'channel-native', textMessage: true, messageId: key.messageId }, adoptedInput: { key }
+  } } : {}) }
+] })
+
+it.each(['shared', 'desktop'] as const)('shows the channel input once through %s before and after native adoption, with originals on demand', async surface => {
+  const timeline = { agentSessionId: sid, sourceHostId: 'source-host', revision: 1, items: [incoming] }
+  const draw = async (page: AgentSessionHistoryPage, actor = profile.actor) => {
+    const describeSpeaker = createSpeakerResolver({ lookupExternal: () => ({ observation: { ...profile, actor } }) })
+    const view = surface === 'shared'
+      ? <StaticConversationView sessionId={sid} page={page} timeline={timeline} detailsOnlyMetadata describeSpeaker={describeSpeaker} />
+      : <StaticActivityView sessionId={sid} nativeHistoryPage={page} timelineSnapshot={timeline} items={timeline.items} capability="complete-events" moteConversation />
+    await act(async () => root.render(<ClientUiProvider platform={platform}>{view}</ClientUiProvider>))
+    expect(host.querySelectorAll('[data-conversation-event-id]')).toHaveLength(1)
+    const bubble = host.querySelector<HTMLElement>('[data-message-bubble="true"][data-speaker-role="external"]')
+    expect(bubble).not.toBeNull()
+    expect(bubble!.closest('details')).toBeNull()
+    expect(host.querySelectorAll('.log-turn__body')).toHaveLength(1)
+    expect(bubble!.querySelector('.log-turn__body')?.textContent).toContain('完整消息')
+    expect(host.querySelector('.conversation-original-record')).toBeNull()
+    expect(host.textContent).not.toContain('来源未核对')
+    expect(host.textContent).not.toContain('Agent 已接收')
+    return bubble!
+  }
+  if (surface === 'shared') {
+    const mismatched = await draw(native(), { ...profile.actor, userId: 'another-reader' })
+    expect(mismatched.querySelector('img')).toBeNull()
+    expect(mismatched.textContent).not.toContain(profile.profile.name)
+  }
+  const first = await draw(native())
+  const body = first.querySelector('.log-turn__body')!
+  const selection = document.createRange()
+  selection.selectNodeContents(body.querySelector('p')!)
+  await act(async () => getSelection()!.addRange(selection))
+  const bubble = await draw(channelPage(true))
+  expect(bubble.querySelector('.log-turn__body')).toBe(body)
+  expect(getSelection()!.toString()).toContain('完整消息')
+  // A live selection may hold a previous frame until released.
+  await act(async () => getSelection()!.removeAllRanges())
+  expect(host.querySelector('.log-turn__body')).toBe(body)
+  expect(host.querySelector('.conversation-original-record')).toBeNull()
+  if (surface === 'shared') {
+    const image = bubble.querySelector('img')!
+    expect(image.getAttribute('src')).toBe(profile.profile.avatarUrl)
+    await act(async () => image.dispatchEvent(new Event('error')))
+    expect(bubble.querySelector('.conversation-channel-avatar')?.textContent).toBe('林')
+  }
+  await click(bubble, '[aria-label="Copy message"]')
+  expect(copy).toHaveBeenLastCalledWith(original, expect.any(Function))
+  await click(bubble, '.conversation-receipt-mark')
+  expect(bubble.querySelector('[aria-label="投递状态"]')?.textContent).toContain('Agent 已接收')
+  await click(document.body, '.conversation-receipt-panel__original')
+  const details = document.body.querySelector<HTMLDetailsElement>('.conversation-original-record')!
+  expect(details.textContent).toContain('channel-native')
+  expect(details.open).toBe(false)
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  const json = details.querySelector<HTMLDetailsElement>('.conversation-original-json')!
+  await act(async () => { json.open = true; json.dispatchEvent(new Event('toggle')) })
+  expect(json.textContent).toContain(key.messageId)
+  expect(bubble.querySelector('.log-turn__body')).toBe(body)
+})
+
+it('keeps a channel declaration without verified authorship readable but does not fetch its declared avatar', async () => {
+  const lookupExternal = vi.fn()
+  await act(async () => root.render(<ClientUiProvider platform={platform}><StaticConversationView sessionId={sid}
+    page={channelPage(false)} describeSpeaker={createSpeakerResolver({ lookupExternal })} detailsOnlyMetadata /></ClientUiProvider>))
+  expect(host.querySelector('.log-turn__body')?.textContent).toContain('完整消息')
+  expect(host.textContent).toContain('来源未核对')
+  expect(host.querySelector('img')).toBeNull()
+  expect(lookupExternal).not.toHaveBeenCalled()
+})
 
 it.each(['shared', 'desktop'] as const)('keeps normal captured provenance in Info through the actual %s consumer', async surface => {
   await render(surface, captured())
@@ -124,7 +215,8 @@ it('locates a joined captured original through the actual Desktop loaded-record 
 })
 
 it('keeps a refused ingress and a failed record explicit without treating them as successful input', async () => {
-  await render('desktop', { ...captured(), inputSubmission: undefined, inputRef: undefined, status: 'failed',
+  const { inputSubmission: _submission, inputRef: _ref, ...refused } = captured()
+  await render('desktop', { ...refused, status: 'failed',
     externalInput: { state: 'refused', ingressId: 'original-ingress', code: 'INGRESS_ACTOR_NOT_AUTHORIZED' } })
   expect(outerMetadata()).toContain('成员未获输入权限'); expect(card().querySelector('.log-row__chip--failed')).not.toBeNull()
   await click(card(), '[aria-label="Message details"]'); expect(card().textContent).toContain('original-ingress')
