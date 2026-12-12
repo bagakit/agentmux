@@ -28,7 +28,11 @@ describe('Profile IPC results carry the refusal code as data', () => {
     const list = await api.browser.readProfiles()
     await expect(api.browser.updateProfile(list.profiles[0]!.id, { label: 'Late' }, 'stale-profile-token'))
       .rejects.toMatchObject({ code: 'BROWSER_PROFILE_REVISION_CONFLICT' })
-    await expect(api.browser.deleteProfile(list.profiles[0]!.id, {} as never)).rejects.toMatchObject({ code: 'BROWSER_DESTRUCTIVE_APPROVAL_REQUIRED' })
+    const { id, revision } = list.profiles[0]!
+    await expect(api.browser.deleteProfile(id, {} as never, revision)).rejects.toMatchObject({ code: 'BROWSER_DESTRUCTIVE_APPROVAL_REQUIRED' })
+    await expect(api.browser.deleteProfile(id, { kind: 'user-confirmed', operation: 'delete-profile', scope: 'profile', profileId: id }, revision))
+      .rejects.toMatchObject({ code: 'CONTROL_FAILED', message: expect.stringContaining('Desktop Main') })
+    expect((await api.browser.readProfiles()).profiles[0]!.id).toBe(id)
     // An uncoded preview refusal gets the code the Desktop envelope gives it, so components see one shape.
     await expect(api.browser.setDefaultProfile('missing-profile')).rejects.toMatchObject({ code: 'CONTROL_FAILED', message: 'Unknown Browser Profile: missing-profile' })
     expect(BROWSER_PROFILE_RESULT_METHODS).toContain('updateProfile')

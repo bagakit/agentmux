@@ -11,6 +11,7 @@ vi.mock('node:fs/promises', async original => { const fs = await original<typeof
 vi.mock('node:fs', async original => { const fs = await original<typeof import('node:fs')>(); return { ...fs, createReadStream: (...args: Parameters<typeof fs.createReadStream>) => { const stream = fs.createReadStream(...args); if (sourceRace.swap) { const swap = sourceRace.swap; sourceRace.swap = undefined; stream.once('end', swap) } return stream } } })
 vi.mock('electron', () => ({ app: { getLocale: () => 'en-US' }, BrowserWindow: class {}, session: { fromPartition: () => { throw Error('No implicit Session') } }, webContents: { getAllWebContents: () => [] } }))
 import { BrowserProfileStore } from '../src/main/browser-profile-store.js'
+import { registerBrowserProfileEditorIpc } from '../src/main/browser-profile-editor-ipc.js'
 import { BrowserProfileManager } from '../src/main/browser-profile-manager.js'
 import { createBrowserProfileSessions } from '../src/main/browser-profile-session.js'
 import { AgentMuxControlServer } from '../../../packages/core/src/control-host.js'
@@ -62,6 +63,48 @@ async function fixture() {
 }
 
 describe('Profile extensions share the original configuration and native Session owners', () => {
+  it('releases ten closed reviews through the exact Profile IPC and retains other staged and installed bytes', async () => {
+    const f = await fixture(), installed = await f.install(await f.source()), id = installed.receipt!.extensionId
+    const { path } = f.loadedCalls[0]!
+    const root = join(path, '..', '..', '.staging'), source = await f.source('2.0.0')
+    const zip = join(f.root, 'nested.zip')
+    await writeFile(zip, zipSync({ 'nested/manifest.json': await readFile(join(source, 'manifest.json')), 'nested/content.js': await readFile(join(source, 'content.js')) }))
+    const handlers = new Map<string, (...args: any[]) => unknown>()
+    registerBrowserProfileEditorIpc({ profiles: f.manager, handle(channel, handler) { handlers.set(channel, handler) } })
+    const discard = (profile: string, review: string) => handlers.get('browser:discardProfileExtensionReview')?.({}, profile, review)
+    const keep = await f.prepare(source, id), baseline = await readdir(root)
+    expect(baseline).toHaveLength(1)
+    for (let i = 0; i < 10; i++) {
+      const review = await f.prepare(i % 2 ? zip : source, id)
+      expect(await readdir(root)).toHaveLength(2)
+      await discard(f.other.id, review.reviewId)
+      expect(await readdir(root)).toHaveLength(2)
+      await discard(f.profile.id, review.reviewId)
+      expect(await readdir(root)).toEqual(baseline)
+      await expect(f.manager.extensions.apply(f.profile.id, review.expectedRevision, review.reviewId)).rejects.toThrow('unavailable')
+    }
+    await discard(f.profile.id, installed.receipt!.operationId)
+    expect(await readFile(join(path, 'manifest.json'), 'utf8')).toContain('1.0.0')
+    expect(f.loadedCalls).toHaveLength(1)
+    expect(await f.manager.extensions.apply(f.profile.id, keep.expectedRevision, keep.reviewId)).toMatchObject({ outcome: 'applied' })
+  })
+
+  it('keeps an in-flight application and an unconfirmed native dispatch intact when a review closes', async () => {
+    const f = await fixture(), review = await f.prepare(await f.source())
+    const asked = Promise.withResolvers<void>(), decision = Promise.withResolvers<boolean>()
+    f.manager.extensions.setConfirmationHandler(async () => { asked.resolve(); return decision.promise })
+    f.failLoad('after')
+    const applying = f.manager.extensions.apply(f.profile.id, review.expectedRevision, review.reviewId)
+    await asked.promise
+    const closing = f.manager.extensions.discard(f.profile.id, review.reviewId)
+    decision.resolve(true)
+    await expect(applying).rejects.toMatchObject({ code: 'BROWSER_PROFILE_EXTENSION_UNCONFIRMED' })
+    await closing
+    expect(f.loadedCalls).toHaveLength(1)
+    expect(await readFile(join(f.loadedCalls[0]!.path, 'manifest.json'), 'utf8')).toContain('1.0.0')
+    expect((await f.manager.extensions.list(f.profile.id)).pending).toMatchObject([{ operationId: review.reviewId }])
+  })
+
   it('prepares without executing code and requires actual host human confirmation for source and permission changes', async () => {
     const f = await fixture(), path = await f.source(), review = await f.prepare(path)
     expect(f.targets.has(f.other.id)).toBe(false); expect(f.loadedCalls).toEqual([])
