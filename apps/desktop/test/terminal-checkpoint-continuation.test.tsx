@@ -825,7 +825,7 @@ it('actual retained backfill writer reports history and preserves the original c
   const history = encoder.encode('GAP')
   const read = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [{ type: 'data', runId: 'wheel-run', startByte: fence, endByte: fence + 3, dataBytes: history }], gap: null })
   await delivered(output(fence + 3, 'LIVE'))
-  expect(read).toHaveBeenCalledExactlyOnceWith('wheel-attachment', fence)
+  expect(read).toHaveBeenCalledExactlyOnceWith('wheel-attachment', fence, fence + history.length)
   expect(contents(terminal)).toContain('seedGAPLIVE')
   expect(observed.mock.calls.filter(call => call[3].instanceId === instance).map(call => call[5])).toEqual(['checkpoint', 'history', 'live'])
   expect(write).not.toHaveBeenCalled(); expect(recover).not.toHaveBeenCalled()

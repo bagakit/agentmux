@@ -287,7 +287,7 @@ it.each(['normal', 'alternate', 'Runtime gap', 'retained read failure', 'line bo
       await act(async () => fixture.receive!({ type: 'core', hostId: 'local', event: { type: 'terminal-output', run: session.control.run,
         dataBytes: later, evidence: { source: 'terminal-output', observedAt: _tailFixtureEpoch(0, 0, 2), run: session.control.run,
           outputByteRange: { startByte, endByte } } } }))
-      await act(async () => await vi.waitFor(() => expect(fixture.replay).toHaveBeenCalledExactlyOnceWith('retained-attachment', dataBytes.length)))
+      await act(async () => await vi.waitFor(() => expect(fixture.replay).toHaveBeenCalledExactlyOnceWith('retained-attachment', dataBytes.length, startByte)))
       await act(async () => await vi.waitFor(() => expect(document.querySelector('.terminal-service-window')?.textContent).toContain('Couldn’t read earlier output')))
       expect(document.querySelector('.terminal-service-window')?.textContent).toContain('Live input remains available')
       const retry = [...document.querySelectorAll<HTMLButtonElement>('.terminal-service-window button')]

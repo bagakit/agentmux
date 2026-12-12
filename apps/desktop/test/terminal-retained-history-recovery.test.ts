@@ -197,7 +197,9 @@ function controllerFixture(readRunReplay: ReturnType<typeof vi.fn>) {
   const client = new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore() })
   cores.push(client)
   Object.assign((client as any).kernel, {
-    isConnected:()=>true,replay:async (runId:string,afterByte:number) => {
+    isConnected:()=>true,readOutputRange:async (runId:string,afterByte:number,throughByte:number) =>
+      readRunReplay({runId},afterByte,throughByte),
+    replay:async (runId:string,afterByte:number) => {
       const result=await readRunReplay({runId},afterByte)
       return {...result,run:{...result.run,pid:42,state:{type:'running'},cols:80,rows:24,latestOutputBytes:result.replay.at(-1)?.endByte ?? afterByte}}
     }
@@ -275,7 +277,7 @@ it('suppresses DSR and OSC replies during initial replay and retained backfill, 
   fixture.replay.mockResolvedValueOnce(replay(retained, seed.length))
   await act(async () => burst(queries + tail, seed.length))
   await waitParsed(retained)
-  expect(fixture.replay).toHaveBeenCalledExactlyOnceWith('attachment-retained', seed.length)
+  expect(fixture.replay).toHaveBeenCalledExactlyOnceWith('attachment-retained', seed.length, retained.indexOf('live-32'))
   expect(fixture.write).not.toHaveBeenCalled()
   await act(async () => burst(queries, retained.length))
   await waitParsed(retained + queries)
@@ -414,6 +416,32 @@ it('keeps a genuine Runtime gap visible after successful current-screen repaint'
   expect(fact).not.toBeNull()
   expect(fact?.textContent).toContain('no longer retained')
   expect(document.body.textContent).not.toContain('could not be read')
+})
+
+it.each(['backfill', 'retry'])('reads the surviving suffix after a gap-only page during %s', async mode => {
+  const expired = initial + 'expired'
+  const retained = expired + 'surviving'
+  const read = vi.fn()
+  if (mode === 'retry') read.mockResolvedValueOnce(replay('', 0))
+  read.mockResolvedValueOnce({ run: control.run, replay: [], gap: { requestedAfterByte: initial.length, firstAvailableByte: expired.length } })
+    .mockResolvedValueOnce(replay(retained, expired.length))
+  const { controller } = controllerFixture(read)
+  fixture.replay.mockImplementation((lease, after, through) => controller.readSessionReplay(7, lease, after, through))
+  const terminal = await mountInitial()
+  await act(async () => burst('fresh\r\n', retained.length))
+  await waitParsedTail('fresh\r\n')
+  if (mode === 'retry') {
+    const retry = [...document.querySelectorAll<HTMLButtonElement>('.terminal-service-window button')]
+      .find(button => button.textContent === 'Retry reading history')
+    await act(async () => retry!.click())
+    expect(document.querySelector('.terminal-history-recovered pre')?.textContent).toBe('surviving')
+    expect(terminal.written.join('')).not.toContain('surviving')
+  } else {
+    expect(terminal.written.join('')).toContain('survivingfresh')
+  }
+  expect(terminal.written.join('')).not.toContain('expired')
+  expect(document.body.textContent).toContain('no longer retained')
+  expect(read.mock.calls.slice(-2)).toEqual([[control.run, initial.length, retained.length], [control.run, expired.length, retained.length]])
 })
 
 it('times out an optional read, keeps parsing later live bytes, and admits no duplicate pending Core read', async () => {
@@ -556,14 +584,14 @@ it('finishes a 64 KiB page and its last byte before resizing, then parses the qu
   const read = vi.fn(async (_run, after) => replay(retained, after))
     .mockResolvedValueOnce(replay(first, seed.length))
   const { controller } = controllerFixture(read)
-  fixture.replay.mockImplementation((lease, after) => controller.readSessionReplay(7, lease, after))
+  fixture.replay.mockImplementation((lease, after, through) => controller.readSessionReplay(7, lease, after, through))
   const terminal = await mountInitial(seed)
   await act(async () => {
     resizeBeforeLive(retained.length)
     burst(live, retained.length)
   })
   await waitParsedTail(live)
-  expect(read.mock.calls).toEqual([[control.run, seed.length], [control.run, first.length]])
+  expect(read.mock.calls).toEqual([[control.run, seed.length, retained.length], [control.run, first.length, retained.length]])
   expect(terminal.buffer.active.getLine(0)?.getCell(79)?.getChars()).toBe('A')
   expect(terminal.buffer.active.getLine(1)?.getCell(119)?.getChars()).toBe('B')
   expect(terminal.written.join('')).toBe(retained + live)
@@ -582,7 +610,7 @@ it.each(['empty', 'failed', 'empty before resize'])('keeps live input and retrie
   if (outcome === 'failed') read.mockRejectedValueOnce(new Error('History read failed'))
   else read.mockResolvedValueOnce(replay('', 0))
   const { controller } = controllerFixture(read)
-  fixture.replay.mockImplementation((lease, after) => controller.readSessionReplay(7, lease, after))
+  fixture.replay.mockImplementation((lease, after, through) => controller.readSessionReplay(7, lease, after, through))
   const terminal = await mountInitial()
   const startRow = terminal.buffer.active.baseY + terminal.buffer.active.cursorY
   const throughByte = first.length + missing.length
@@ -597,7 +625,7 @@ it.each(['empty', 'failed', 'empty before resize'])('keeps live input and retrie
   if (resize) expect(terminal.cols).toBe(132)
   expect([0, 1, 2].map(offset => terminal.buffer.active.getLine(startRow + offset)?.translateToString(true)))
     .toEqual(['recovered', 'fresh', 'later'])
-  expect(read.mock.calls).toEqual([[control.run, initial.length], [control.run, first.length]])
+  expect(read.mock.calls).toEqual([[control.run, initial.length, throughByte], [control.run, first.length, throughByte]])
   expect(document.body.textContent).toContain('Earlier output may still be available.')
   expect(document.body.textContent).not.toContain('Runtime reported a history gap')
   expect(document.querySelector('.terminal-gap-details')).toBeNull()
@@ -690,7 +718,7 @@ it.each(['retained', 'evicted', 'incomplete'] as const)('retries the exact misse
   const read = vi.fn().mockResolvedValueOnce(replay('', 0))
     .mockImplementationOnce(() => new Promise<ReturnType<typeof replay>>(resolve => { finish = resolve }))
   const { controller } = controllerFixture(read)
-  fixture.replay.mockImplementation((lease, after) => controller.readSessionReplay(7, lease, after))
+  fixture.replay.mockImplementation((lease, after, through) => controller.readSessionReplay(7, lease, after, through))
   const terminal = await mountInitial()
   terminal.scrollToLine(5)
   const anchor = terminal.buffer.active.getLine(5)?.translateToString(true)
@@ -703,7 +731,7 @@ it.each(['retained', 'evicted', 'incomplete'] as const)('retries the exact misse
   expect(retry).toBeDefined()
   await act(async () => { retry!.click(); retry!.click() })
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
-  expect(read.mock.calls).toEqual([[control.run, initial.length], [control.run, initial.length]])
+  expect(read.mock.calls).toEqual([[control.run, initial.length, initial.length + missing.length], [control.run, initial.length, initial.length + missing.length]])
   expect(retry!.disabled).toBe(true)
   await act(async () => burst('later\r\n', original.length))
   await waitParsedTail('later\r\n')
@@ -758,7 +786,7 @@ it.each([1, 2])('continues a Chinese character split after %i byte(s) across a f
     .mockResolvedValueOnce(replay('', 0))
     .mockResolvedValueOnce(replay(bytes, cut))
   const { controller } = controllerFixture(read)
-  fixture.replay.mockImplementation((lease, after) => controller.readSessionReplay(7, lease, after))
+  fixture.replay.mockImplementation((lease, after, through) => controller.readSessionReplay(7, lease, after, through))
   const terminal = await mountInitial()
   await act(async () => burst('fresh\r\n', bytes.length))
   await waitParsedTail('fresh\r\n')
@@ -775,7 +803,7 @@ it.each([1, 2])('continues a Chinese character split after %i byte(s) across a f
   expect(action('Close output')).toBeUndefined()
   expect(output()).toBe(prefix)
   await act(async () => action('Read next part')!.click())
-  expect(read.mock.calls.map(call => call[1])).toEqual([initial.length, initial.length, cut, cut])
+  expect(read.mock.calls.map(call => call.slice(1))).toEqual([[initial.length, bytes.length], [initial.length, cut], [cut, bytes.length], [cut, bytes.length]])
   expect(output()).toBe('中文\x1b[5n')
   expect(terminal.written.join('')).toBe(before)
   await act(async () => action('Close output')!.click())
