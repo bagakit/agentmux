@@ -27,11 +27,20 @@ export function retainSelectedAddress(visible: BrowserAddressSuggestion[], histo
   return selected ? [...visible, historySuggestion(selected).row] : visible
 }
 
-export function browserAddressSuggestions(history: BrowserInputHistorySnapshot | null, value: string, filtering: boolean): BrowserAddressSuggestion[] {
+// One selector per immutable history snapshot. Editing and painting consume the same ranking.
+export function browserAddressSuggestions(history: BrowserInputHistorySnapshot | null) {
+  const rows = (history?.entries ?? []).map(historySuggestion)
+  let last: { value: string; entries: BrowserAddressSuggestion[] } | undefined
+  return (value: string) => {
+    if (last?.value !== value) last = { value, entries: rankSuggestions(rows, value) }
+    return last.entries
+  }
+}
+
+function rankSuggestions(rows: ReturnType<typeof historySuggestion>[], value: string): BrowserAddressSuggestion[] {
   const query = value.trim().toLocaleLowerCase()
   const folded = (text: string) => text.toLocaleLowerCase()
-  const rows = (history?.entries ?? []).map(historySuggestion)
-  if (!filtering || !query) return rows.map(({ row }) => row)
+  if (!query) return rows.map(({ row }) => row)
   const matches = rows.filter(({ row }) => [row.text, row.title, row.kind === 'address' ? row.detail : ''].some(text => folded(text).includes(query)))
   if (!matches.some(({ row }) => row.text === value)) {
     const { kind, url } = classify(value)

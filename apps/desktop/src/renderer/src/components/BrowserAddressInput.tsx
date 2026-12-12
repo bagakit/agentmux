@@ -55,10 +55,15 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   const id = useId()
   useEffect(() => onHistoryNotice(notice), [notice, onHistoryNotice])
   // A current URL is context, not a query. Filter only once the person edits it.
-  const suggestions = useMemo(() => browserAddressSuggestions(history, value, filtering), [history, value, filtering])
+  const suggest = useMemo(() => browserAddressSuggestions(history), [history])
+  const suggestions = suggest(filtering ? value : '')
   const entries = retainSelectedAddress(suggestions, history, selectedText)
   const selected = entries.findIndex(entry => entry.text === selectedText)
   const live = (key: string, token: number) => targetKey.current === key && request.current === token
+  function reportWriteFailure(key: string, token: number, message: string) {
+    if (live(key, token)) setNotice(message)
+    else onDeferredHistoryFailure(message)
+  }
   function acceptHistory(snapshot: BrowserInputHistorySnapshot) {
     setLoadedHistory({ key: currentTarget, snapshot })
     setChoice(row => row?.source === 'history' && !snapshot.entries.some(entry => entry.text === row.text) ? null : row)
@@ -96,6 +101,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
         const saved = await api.browser.listInputHistory(target, 'saved')
         if (!live(key, token)) return
         acceptHistory(saved)
+        setNotice(saved.warning ?? null)
         setLoading(false)
         if (!saved.entries.length) return
       }
@@ -130,8 +136,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
         }
       }).catch(error => {
         const message = `Input history could not be saved: ${presentError(error)}. Browsing continues; retry history here.`
-        if (live(key, token)) setNotice(message)
-        else onDeferredHistoryFailure(message)
+        reportWriteFailure(key, token, message)
       })
     } else setNotice('Input history cannot be saved until its Workspace and Profile are confirmed. Browsing continues.')
   }
@@ -148,7 +153,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   function dismiss(): void { ++request.current; setOpen(false); setLoading(false); setChoice(null); setCompletion(null) }
 
   function showSuggestions(): void {
-    if (composing.current) return
+    if (composing.current || open) return
     setOpen(true)
     void reload()
   }
@@ -210,7 +215,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
       publishInputHistory(result)
       if (targetKey.current === key) onHistoryChange?.()
     } catch (error) {
-      if (live(key, token)) setNotice(`Input history could not be deleted: ${presentError(error)}. Your input and saved history are kept; retry here.`)
+      reportWriteFailure(key, token, `Input history could not be deleted: ${presentError(error)}. Your input is kept. Check history before retrying.`)
     }
   }
 
@@ -223,7 +228,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
         setCompletion(null); setChoice(null); setFiltering(true); ime.change(next)
         const candidates = native.inputType === 'insertText' && !composing.current && !native.isComposing && next.length > value.length && next.startsWith(value) &&
           event.currentTarget.selectionStart === next.length && event.currentTarget.selectionEnd === next.length
-          ? browserAddressSuggestions(history, next, true) : []
+          ? suggest(next) : []
         const index = candidates.findIndex(row => row.source === 'history' && row.text.length > next.length && row.text.toLocaleLowerCase().startsWith(next.toLocaleLowerCase()))
         if (index >= 0) {
           const text = candidates[index]!.text
