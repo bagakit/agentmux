@@ -258,9 +258,9 @@ const mockOutput = new Map<string, string>([
   ['session-claude', 'Claude Code\r\n\r\nI need permission to run the material snapshot suite.\r\n']
 ])
 
-function mockRetainedReplay(control: SessionControl, afterByte: number): SessionReplayResult {
+function mockRetainedReplay(control: SessionControl, afterByte: number, throughByte?: number): SessionReplayResult {
   const sessionId = control.kind === 'agent' ? control.agentSessionId : control.runId
-  const bytes = new TextEncoder().encode(mockOutput.get(sessionId) ?? '')
+  const bytes = new TextEncoder().encode(mockOutput.get(sessionId) ?? '').subarray(0, throughByte)
   const startByte = Math.min(afterByte, bytes.length)
   return {
     replay: startByte < bytes.length ? [{ type: 'data', runId: control.run.runId,
@@ -1305,10 +1305,10 @@ const mockApi: AgentMuxDesktopApi = {
       mockAttachmentControls.delete(result.attachmentId)
       return { ...result, attachmentId }
     },
-    replay: async (attachmentId, afterByte) => {
+    replay: async (attachmentId, afterByte, throughByte) => {
       const control = mockAttachmentControls.get(attachmentId)
       if (!control) throw new Error('Session Attachment not found')
-      return mockRetainedReplay(control, afterByte)
+      return mockRetainedReplay(control, afterByte, throughByte)
     },
     detach: async (attachmentId) => { mockAttachmentControls.delete(attachmentId) },
     paste: async (control, _text, terminalData) => {

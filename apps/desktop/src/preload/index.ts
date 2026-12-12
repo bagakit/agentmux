@@ -848,7 +848,7 @@ const api: AgentMuxPreloadApi = {
       ipcRenderer.invoke('sessions:attach', session, afterSequence, reading),
     refreshAttachment: (session, attachmentId, afterByte, reading) =>
       ipcRenderer.invoke('sessions:refreshAttachment', session, attachmentId, afterByte, reading),
-    replay: (attachmentId: string, afterByte: number) => ipcRenderer.invoke('sessions:replay', attachmentId, afterByte),
+    replay: (attachmentId, afterByte, throughByte) => ipcRenderer.invoke('sessions:replay', attachmentId, afterByte, throughByte),
     detach: (attachmentId: string) => ipcRenderer.invoke('sessions:detach', attachmentId),
     write: (session: SessionControl, data: AgentMuxRunInputData, source: AgentMuxAgentWriteInput['source'], observation?: import('@agentmux/core/control').InputObservationReference) => {
       const parent = readInputObservation(observation)

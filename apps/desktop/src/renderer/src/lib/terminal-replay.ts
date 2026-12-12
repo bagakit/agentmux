@@ -131,7 +131,7 @@ export type TerminalHistoryRead = {
 export function terminalHistoryPage(
   range: TerminalHistoryRead, result: SessionReplayResult, runId: string
 ): TerminalHistoryRead {
-  const after = range.page?.end ?? range.afterByte
+  const after = range.page?.end ?? range.firstAvailableByte ?? range.afterByte
   const floor = result.gap?.firstAvailableByte
   if (result.gap && (result.gap.requestedAfterByte !== after || floor === undefined || !Number.isSafeInteger(floor) || floor <= after)) {
     return { ...range, pending: false, failure: 'The history boundary could not be verified.' }
@@ -140,7 +140,7 @@ export function terminalHistoryPage(
   const firstAvailableByte = floor ?? range.firstAvailableByte
   const next = { afterByte: range.afterByte, throughByte: range.throughByte,
     ...(firstAvailableByte === undefined ? {} : { firstAvailableByte }) }
-  if (start >= range.throughByte) return next
+  if (start >= range.throughByte || (floor !== undefined && !result.replay.length)) return next
   const through = Math.min(range.throughByte, start + TERMINAL_REPLAY_BATCH_BYTES)
   for (const chunk of result.replay) {
     if (chunk.startByte >= through) break

@@ -81,7 +81,7 @@ import {
   subscribeTerminalSearchCount
 } from '../lib/terminal-search-count'
 import { boundedTerminalHistoryRead, terminalHistoryPage, type TerminalHistoryRead, finishTerminalReplayRecovery, terminalContinuationOutcome, terminalReplayGeometryOutcome, terminalViewportSyncOutcome, type TerminalContinuationAbsence } from '../lib/terminal-replay'
-import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork as yieldTerminalTask, type TerminalReplayChunk } from '@agentmux/client-ui/terminal/replay'
+import { TERMINAL_REPLAY_BATCH_BYTES, TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork as yieldTerminalTask, type TerminalReplayChunk } from '@agentmux/client-ui/terminal/replay'
 import { acquireTerminalResourceOwners } from '../lib/terminal-resource-owners'
 import { TerminalViewportSynchronizer } from '../lib/terminal-viewport-sync'
 import {
@@ -1614,7 +1614,7 @@ function TerminalViewOwner({
         : { afterByte: cursor, throughByte })
     }
     historyAction.current = async action => {
-      const range = missed
+      let range = missed
       if (!range || range.pending || disposed || attachmentId === null) return
       if (action === 'close') {
         // A newer omission can extend the range before React replaces the previous Close button.
@@ -1625,17 +1625,27 @@ function TerminalViewOwner({
       const pendingRead = { ...range, pending: true }
       publishHistory(pendingRead)
       try {
-        const receipt = await observeRead(boundedTerminalHistoryRead(
-          sessions.replay(lease, range.page?.end ?? range.afterByte)), observationLifetime.signal)
-        if (disposed || missed !== pendingRead) return
-        if (lease !== attachmentId) {
-          publishHistory({ ...range, failure: 'The connection changed. Retry on this terminal.' })
+        while (true) {
+          const after = range.page?.end ?? range.firstAvailableByte ?? range.afterByte
+          const receipt = await observeRead(boundedTerminalHistoryRead(
+            sessions.replay(lease, after, Math.min(range.throughByte, after + TERMINAL_REPLAY_BATCH_BYTES))), observationLifetime.signal)
+          if (disposed || missed !== pendingRead) return
+          if (lease !== attachmentId) {
+            publishHistory({ ...range, failure: 'The connection changed. Retry on this terminal.' })
+            return
+          }
+          const result = terminalHistoryPage(range, receipt, session.control.run.runId)
+          if (result.firstAvailableByte !== undefined) setRuntimeHistoryGap(true)
+          // A retention boundary contains no bytes. Read the surviving portion separately.
+          if (result.firstAvailableByte !== undefined && result.firstAvailableByte > after &&
+            result.firstAvailableByte < result.throughByte && !result.page && !result.failure) {
+            range = result
+            continue
+          }
+          if (result.page?.end === result.throughByte) historyReadIncidentActive = false
+          publishHistory(result)
           return
         }
-        const result = terminalHistoryPage(range, receipt, session.control.run.runId)
-        if (result.firstAvailableByte !== undefined) setRuntimeHistoryGap(true)
-        if (result.page?.end === result.throughByte) historyReadIncidentActive = false
-        publishHistory(result)
       } catch (error) {
         if (!disposed && missed === pendingRead) publishHistory({ ...range, failure: presentError(error) })
       }
@@ -1668,9 +1678,12 @@ function TerminalViewOwner({
     const backfillRetainedOutput = async (throughByte: number): Promise<void> => {
       const lease = attachmentId
       if (lease === null || disposed) return
+      let firstAvailableByte: number | undefined
       const read = async (afterByte: number) => {
         try {
-          return await observeRead(boundedTerminalHistoryRead(sessions.replay(lease, afterByte)), observationLifetime.signal)
+          const page = await observeRead(boundedTerminalHistoryRead(sessions.replay(lease, afterByte, throughByte)), observationLifetime.signal)
+          firstAvailableByte = page.gap?.firstAvailableByte
+          return page
         } finally {
           // Reads may settle together. Even empty or failed reads can lead
           // directly to a parser write (cancel a split sequence, then go live).
@@ -1694,7 +1707,10 @@ function TerminalViewOwner({
             setRuntimeHistoryGap(true)
             setReplayGap(true)
             liveGapRedrawPending = true
-            break
+            if (firstAvailableByte === undefined || firstAvailableByte <= cursor || firstAvailableByte >= throughByte) break
+            skipUnparsedOutput(firstAvailableByte)
+            await cancelSequenceAcrossGap()
+            if (disposed) return
           }
         }
         historyReadIncidentActive = false
@@ -2906,7 +2922,7 @@ function TerminalViewOwner({
       mode: `${historyPolicyFailure} The existing canvas, Run and input are kept. This observation does not report a Runtime history gap.`,
       restore: 'Refresh observation to retry the original Run’s history policy and checkpoint.'
     } }
-  } : historyRead && (historyRead.page || historyRead.firstAvailableByte === undefined) ? {
+  } : historyRead && (historyRead.page || (historyRead.firstAvailableByte ?? historyRead.afterByte) < historyRead.throughByte) ? {
     id: 'history-read', cause: 'retained-history-read-failed', occurrence: String(historyRead.afterByte),
     notice: { kind: 'indeterminate' as const, notice: {
       step: historyRead.pending ? 'Reading earlier output…' : historyRead.page ? 'Earlier output' : 'Couldn’t read earlier output',

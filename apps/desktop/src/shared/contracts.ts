@@ -2389,7 +2389,7 @@ export type AgentMuxDesktopApi = {
       options?: { signal?: AbortSignal }): Promise<AgentSessionHistoryObservationHandle>
     attach(session: SessionControl, afterByte?: number, reading?: TerminalReadingRequest): Promise<SessionAttachResult>
     refreshAttachment(session: SessionControl, attachmentId: string | null, afterByte: number, reading?: TerminalReadingRequest): Promise<SessionAttachResult>
-    replay(attachmentId: string, afterByte: number): Promise<SessionReplayResult>
+    replay(attachmentId: string, afterByte: number, throughByte?: number): Promise<SessionReplayResult>
     detach(attachmentId: string): Promise<void>
     write(session: SessionControl, data: AgentMuxRunInputData, source: AgentMuxAgentWriteInput['source'], observation?: import('@agentmux/core/control').InputObservationReference): Promise<void>
     paste(session: SessionControl, text: string, terminalData: string, observation?: import('@agentmux/core/control').InputObservationReference): Promise<void>

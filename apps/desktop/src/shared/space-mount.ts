@@ -190,7 +190,7 @@ export type SpaceMountMemberMethods = {
   conversationUnwatch: { input: { readerId: string }; result: void }
   attach: { input: { afterByte: number; reading?: import('./contracts').TerminalReadingRequest }; result: import('./contracts').TerminalAttachResult }
   refreshAttachment: { input: { attachmentId: string | null; afterByte: number }; result: import('./contracts').TerminalAttachResult }
-  replay: { input: { attachmentId: string; afterByte: number }; result: import('./contracts').SessionReplayResult }
+  replay: { input: { attachmentId: string; afterByte: number; throughByte?: number }; result: import('./contracts').SessionReplayResult }
   detach: { input: { attachmentId: string }; result: void }
   resize: { input: { attachmentId: string; cols: number; rows: number }; result: { cols: number; rows: number } | null }
   write: { input: { data: import('@agentmux/core').AgentMuxRunInputData; source: import('@agentmux/core').AgentMuxAgentWriteInput['source']; observation?: import('@agentmux/core/control').InputObservationReference }; result: void }

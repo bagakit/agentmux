@@ -6,7 +6,7 @@ import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
 import { isSpaceMemberNativeWrite, SPACE_MEMBER_NATIVE_SESSION_CALLS, SPACE_MEMBER_NATIVE_MAIL_CALLS, type SpaceMemberNativeCall } from '@agentmux/core/space-member'
 import { fileUploadRevision, parseFileUploadIdentity, parseFileUploadResult } from '@agentmux/core/files'
 import { spaceMountMemberCallHasReceipt } from '../shared/space-mount.js'
-import { projectDesktopReplay, projectDesktopRuntimeEvent } from './session-continuity-display'
+import { projectDesktopReplay, readDesktopReplay, projectDesktopRuntimeEvent } from './session-continuity-display'
 import type { SessionSnapshot, TerminalSessionSnapshot } from '../shared/contracts.js'
 import type { SpaceMountMemberRoute, SpaceMountMemberSurface, SpaceMountMemberEvent, SpaceMountMemberMethods } from '../shared/space-mount.js'
 
@@ -206,7 +206,11 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     conversationUnwatch: async value => { const slot = conversations.get(value.readerId); conversations.delete(value.readerId); slot?.reader?.dispose() },
     attach: value => attach(value.afterByte, undefined, value.reading),
     refreshAttachment: value => attach(value.afterByte, value.attachmentId),
-    replay: async value => { check(); requireLease(value.attachmentId); const result = await client.readRunReplay(originalRun(), value.afterByte, 'raw'); check(); return { replay: projectDesktopReplay(result.replay), gap: result.gap } },
+    replay: async value => {
+      check(); requireLease(value.attachmentId)
+      const result = await readDesktopReplay(client, originalRun(), value.afterByte, value.throughByte)
+      check(); return result
+    },
     detach: async value => { requireLease(value.attachmentId); leases.delete(value.attachmentId); if (!leases.size) await client.releaseRunAttachment(originalRun()) },
     resize: async value => { check(); requireLease(value.attachmentId); const result = await client.resizeAgent(input.target.agentSessionId, originalRun(), value.cols, value.rows); return { cols: result.cols, rows: result.rows } },
     write: async value => { check(); await client.writeAgent({ agentSessionId: input.target.agentSessionId, expectedRun: originalRun(), ...value }) },

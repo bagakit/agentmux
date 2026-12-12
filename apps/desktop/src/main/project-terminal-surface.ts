@@ -5,7 +5,7 @@ import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continua
 import type { SessionSnapshot } from '../shared/contracts.js'
 import type { ProjectTerminalMember } from '../shared/project-terminal.js'
 import type { SpaceMountMemberEvent, SpaceMountMemberMethods, SpaceMountMemberSurface } from '../shared/space-mount.js'
-import { projectDesktopReplay, projectDesktopRuntimeEvent } from './session-continuity-display.js'
+import { projectDesktopReplay, readDesktopReplay, projectDesktopRuntimeEvent } from './session-continuity-display.js'
 import type { MemberReadingTransport } from './space-member-conversation.js'
 import { projectTerminalConnection } from './project-terminal.js'
 
@@ -57,10 +57,9 @@ export async function openProjectTerminalSurface({ hostId, target }: ProjectTerm
       leases.delete(attachmentId)
       if (!leases.size) await client.releaseRunAttachment(run)
     },
-    replay: async ({ attachmentId, afterByte }) => {
+    replay: async ({ attachmentId, afterByte, throughByte }) => {
       requireLease(attachmentId)
-      const result = await client.readRunReplay(run, afterByte, 'raw')
-      return { replay: projectDesktopReplay(result.replay), gap: result.gap }
+      return await readDesktopReplay(client, run, afterByte, throughByte)
     },
     resize: async ({ attachmentId, cols, rows }) => {
       requireLease(attachmentId)

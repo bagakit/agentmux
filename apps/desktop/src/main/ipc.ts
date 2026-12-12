@@ -2344,8 +2344,8 @@ export async function registerIpc(args: {
     await args.runtime.detachSession(event.sender.id, result.attachmentId)
     throw new Error('The Desktop View disappeared before its Session Attachment was delivered.')
   }))
-  handleWithEvent('sessions:replay', async (event, attachmentId: string, afterByte: number) => sessionObservationResult(async () => (
-    args.runtime.readSessionReplay(event.sender.id, attachmentId, afterByte)
+  handleWithEvent('sessions:replay', async (event, attachmentId: string, afterByte: number, throughByte?: number) => sessionObservationResult(async () => (
+    args.runtime.readSessionReplay(event.sender.id, attachmentId, afterByte, throughByte)
   )))
   handleWithEvent('sessions:refreshAttachment', async (event, session: SessionControl, attachmentId: string | null, afterByte: number, reading?: unknown) => sessionObservationResult(async () => {
     const result = await args.runtime.refreshSessionAttachment(event.sender.id, session, attachmentId, afterByte, config, reading)

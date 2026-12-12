@@ -1,4 +1,4 @@
-import type { AgentMuxAgentSession, AgentMuxClientEvent, AgentMuxRunDataEvent } from '@agentmux/core'
+import type { AgentMuxClient, AgentMuxRunRef, AgentMuxAgentSession, AgentMuxClientEvent, AgentMuxRunDataEvent } from '@agentmux/core'
 import { hostedPromptAdmissionSummary } from '@agentmux/core/hosted'
 import type { AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
 import {
@@ -27,6 +27,15 @@ export function projectSessionContinuity(session: Pick<AgentMuxAgentSession, 'co
 export function projectDesktopRecoverySession(session: AgentMuxAgentSession): DesktopRecoverySession {
   const { continuity: _continuity, continuityOperations: _operations, ...fields } = session
   return { ...fields, ...projectSessionContinuity(session) }
+}
+
+export async function readDesktopReplay(client: Pick<AgentMuxClient, 'readRunReplay'>,
+  run: AgentMuxRunRef, afterByte: number, throughByte?: number): Promise<SessionReplayResult> {
+  const result = throughByte === undefined
+    ? await client.readRunReplay(run, afterByte)
+    : await client.readRunReplay(run, afterByte, 'raw', throughByte)
+  if (result.run.runId !== run.runId) throw new Error('Retained history returned a different Run.')
+  return { replay: 'terminal' in result ? projectDesktopReplay(result.replay) : result.replay, gap: result.gap }
 }
 
 export function projectDesktopReplay(replay: readonly AgentMuxRunDataEvent[]): SessionReplayResult['replay'] {

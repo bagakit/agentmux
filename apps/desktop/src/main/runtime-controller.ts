@@ -6,7 +6,7 @@ import { type SavedDeviceRoute, MeshSpaceConnections, openNativeMeshSpaceConnect
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
-import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopReplay, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
+import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopReplay, readDesktopReplay, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
 import { agentTimelineAppendPreview } from '@agentmux/core/timeline'
 import { parseFocusTaskReference } from '@agentmux/core/focus-control'
 import { createSpaceMemberSurface } from './space-member-surface.js'
@@ -2072,7 +2072,7 @@ export class RuntimeController {
     }
   }
 
-  async readSessionReplay(webContentsId: number, attachmentId: string, afterByte: number): Promise<SessionReplayResult> {
+  async readSessionReplay(webContentsId: number, attachmentId: string, afterByte: number, throughByte?: number): Promise<SessionReplayResult> {
     const lease = this.sessionAttachmentLeases.get(attachmentId)
     if (!lease || lease.webContentsId !== webContentsId) {
       throw new Error('Retained history requires this Desktop client’s Session Attachment lease.')
@@ -2086,11 +2086,7 @@ export class RuntimeController {
     }
     const read = (async (): Promise<SessionReplayResult> => {
       const client = await this.connectedClient(owner.control.hostId, 'runtime')
-      const result = await client.readRunReplay(owner.control.run, afterByte)
-      if (result.run.runId !== owner.control.run.runId) {
-        throw new Error('Retained history returned a different Run.')
-      }
-      return { replay: projectDesktopReplay(result.replay), gap: result.gap }
+      return await readDesktopReplay(client, owner.control.run, afterByte, throughByte)
     })()
     this.sessionReplayReads.set(attachmentId, read)
     try { return await read }
