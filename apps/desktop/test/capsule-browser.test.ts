@@ -552,6 +552,43 @@ it('does not let a foreign page loaded on a reused port regain SDK provenance af
   expect(manager.capsuleDocument(view.webContents as never, view.webContents.mainFrame as never)?.instanceId).toBe((restored.endpoint as { instanceId: string }).instanceId)
 })
 
+it.each(['local', 'remote'] as const)('reloads a committed ordinary document independently of its %s Capsule owner', async source => {
+  const { manager, owner, page, create, views } = await fixture()
+  const capsule = await page('injected'), capsuleId = capsule.record.capsuleId
+  const remote = source === 'remote' ? { hostId: 'original-node', runtimeId: 'original-runtime' } : undefined
+  const proxy = remote ? new RemoteCapsuleProxy(capsule, owner) : undefined
+  if (proxy) { await proxy.listen(); cleanups.push(() => proxy.close()) }
+  const url = proxy ? proxy.origin + '/' : (capsule.endpoint as { url: string }).url
+  const opened = proxy && remote ? await manager.create('browser', url, 'workspace', undefined, 'normal', 'responsive', {
+    capsule, capsuleOrigin: proxy.origin, capsuleRemote: remote
+  }) : await create('browser', capsule)
+  const view = views[0]!
+  await view.lastLoad
+  const inspect = vi.fn(async (): Promise<CapsuleInspection> => { throw new Error('Original Host unavailable') })
+  const external = 'https://outside.invalid/page?kept=yes#part'
+  await manager.navigate(opened.id, external)
+  await view.lastLoad
+  const loads = view.webContents.loads.length
+  await manager.reload(opened.id, inspect)
+  await view.lastLoad
+  expect(inspect).not.toHaveBeenCalled()
+  expect(view.webContents.loads.slice(loads)).toEqual([external])
+  expect(manager.capsuleId(opened.id)).toBe(capsuleId)
+  await manager.navigate(opened.id, url)
+  await view.lastLoad
+  const before = view.webContents.loads.length
+  await expect(manager.reload(opened.id, inspect)).rejects.toThrow('Original Host unavailable')
+  expect(inspect).toHaveBeenCalledExactlyOnceWith(capsuleId, remote)
+  expect(view.webContents.loads).toHaveLength(before)
+  expect(views[0]).toBe(view)
+  const delayed = manager.reload(opened.id, async () => {
+    await manager.navigate(opened.id, external)
+    return capsule
+  })
+  await expect(delayed).rejects.toThrow('changed')
+  expect(view.webContents.loads.slice(before)).toEqual([external])
+})
+
 it('refreshes Capsule mode in the same Browser and partition, preserves external routes, and retains a beforeunload veto', async () => {
   const { manager, owner, page, create, views } = await fixture()
   const capsule = await page('isolated'), opened = await create('browser', capsule)

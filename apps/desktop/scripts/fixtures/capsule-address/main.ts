@@ -469,7 +469,7 @@ try {
     catch (error) { if (receipt) receipt.error = String(error); throw error }
     finally { if (receipt) receipt.settled = true }
   })
-  ipcMain.handle('browser:reload', async (_event, id) => { await ensure(id); const capsuleId = browsers.capsuleId(id); return capsuleId ? await browsers.reloadCapsule(id, await owner.call('capsule.inspect', { capsuleId })) : await browsers.reload(id) })
+  ipcMain.handle('browser:reload', async (_event, id) => { await ensure(id); return browsers.reload(id, capsuleId => owner.call('capsule.inspect', { capsuleId })) })
   ipcMain.handle('browser:answerAppLink', (_event, id, requestId, allow, remember) => browsers.answerAppLink(id, requestId, allow, remember))
   for (const method of ['setBounds', 'release', 'close', 'cancelElementSelection', 'setAnnotationMarkers'] as const) ipcMain.handle('browser:' + method, (_event, ...args) => (browsers[method] as any)(...args))
   ipcMain.handle('browser:listProfiles', () => ipcResult(() => profiles.listProfiles()))
