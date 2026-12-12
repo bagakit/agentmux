@@ -2,14 +2,13 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { projectWorkspaces } from '../lib/workspace-projects'
-import { focusProjectZone, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
+import { focusProjectZone, openDirectoryTopic, useDesktopProjectCatalog, visibleManagedTopics } from '../lib/project-topic-navigation'
 import type { ProjectOverview } from '../lib/project-topic-navigation'
-import { isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
+import type { WorkspaceRecord } from '../../../shared/contracts'
 import { projectOverviewIconTarget } from '../lib/space-object-appearance'
-import { originalTopicAddress, workspaceZoneId } from '../../../shared/space-addresses'
-import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
+import { workspaceZoneId } from '../../../shared/space-addresses'
+import { useScratchTopics, useTopicDirectorySnapshot } from '../hooks/useScratchTopics'
 import { useTopicSessionPaths } from '../lib/topic-session-subscriptions'
 import { openProjectBranches } from '../lib/project-branch-navigation'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
@@ -36,6 +35,8 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
   const config = useAppStore(state => state.config)
   const reportError = useAppStore(state => state.reportError)
   const sidebars = useContext(WindowSidebarLayoutContext)
+  const { complete, status, discoveryError } = useScratchTopics(scratchWorkspace.id)
+  const refresh = useAppStore(state => state.refreshScratchTopics)
   const folders = new Map(projectWorkspaces(config?.workspaces ?? []).map(project => [project.id, project]))
   const projects = catalog.projects.filter(project => project.topicZoneIds.length)
   return <section className="project-home-surface" aria-label="Projects with Topics">
@@ -46,6 +47,11 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
         <div className="project-home__hero-meta">Choose a project to explore its work and knowledge.</div>
       </div>
     </header>
+    {!complete ? <p className="project-home__notice" role="status">
+      {discoveryError ? <>Topic list incomplete. {discoveryError}{' '}
+        <Button type="button" onClick={() => void refresh(scratchWorkspace.id, true)}>Retry Topics</Button></>
+        : status === 'loading' ? 'Loading Topics…' : 'Topics not confirmed'}
+    </p> : null}
     {projects.length ? <div className="project-home__grid">
       {projects.map(project => {
         const { spaceId, name, topicZoneIds } = project
@@ -58,7 +64,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
         }
         return <section className="project-home__card" key={spaceId} aria-label={name}>
           <div className="project-home__card-heading"><span><FolderIcon size={14} />{project.hostId}</span>
-            <small>{topicZoneIds.length} {topicZoneIds.length === 1 ? 'Topic' : 'Topics'}</small>
+            {complete ? <small>{topicZoneIds.length} {topicZoneIds.length === 1 ? 'Topic' : 'Topics'}</small> : null}
           </div>
           <button type="button" className="project-home__recent-item" onClick={open} title={project.directoryPath}>
             <span className="project-home__recent-icon"><TopicIcon size={13} /></span>
@@ -67,7 +73,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
           </button>
         </section>
       })}
-    </div> : <p className="project-home__notice">Choose a Topic in the directory or start one from its Project.</p>}
+    </div> : complete ? <p className="project-home__notice">No Topics yet. Start one in a project to group related discussions and files.</p> : null}
   </section>
 }
 
@@ -77,23 +83,10 @@ type ProjectHomeSurfaceProps = {
   visible?: boolean
 }
 
-function categoryTopics(
-  topics: readonly ScratchTopicSnapshot[] | null | undefined,
-  category: ProjectOverview,
-  bindings: ReturnType<typeof useAppStore.getState>['spaceZoneBindings'],
-  workspace: WorkspaceRecord
-): ScratchTopicSnapshot[] {
-  return (topics ?? []).filter(topic => {
-    const address = originalTopicAddress(workspace, topic, bindings)
-    return Boolean(address && isTopicVisibleInBinding(topic, bindings[address.zoneId], bindings, category.spaceId))
-  })
-}
-
 export function ProjectHomeSurface({ category, scratchWorkspace, visible = true }: ProjectHomeSurfaceProps) {
   const config = useAppStore(state => state.config)
   const bindings = useAppStore(state => state.spaceZoneBindings)
-  const topicsSnapshot = useAppStore(state => scratchTopicsForWorkspace(state.scratchTopicSnapshots, scratchWorkspace))
-  const topicSnapshot = useAppStore(state => state.scratchTopicSnapshots[scratchWorkspace.id])
+  const { topics, complete: topicsKnown, discoveryError: topicDiscoveryError } = useTopicDirectorySnapshot(scratchWorkspace)
   const sessions = useAppStore(state => state.sessions)
   const recoveryCandidates = useAppStore(state => state.recoveryCandidates)
   const { creating, createTopic: requestCreation } = useProjectTopicCreation(scratchWorkspace, category.spaceId)
@@ -102,16 +95,12 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const reportError = useAppStore(state => state.reportError)
   const catalog = useDesktopProjectCatalog()
   const directories = (catalog.bySpace.get(category.spaceId) ?? []).filter(topic => topic.source === 'directory')
-  const topicList = useMemo(() => categoryTopics(topicsSnapshot, category, bindings, scratchWorkspace),
-    [topicsSnapshot, category, bindings, scratchWorkspace])
-  const topicScopeMatches = topicSnapshot?.scope === JSON.stringify([scratchWorkspace.hostId, scratchWorkspace.path])
+  const topicList = useMemo(() => Array.from(visibleManagedTopics(scratchWorkspace, topics, bindings, category.spaceId)?.values() ?? []),
+    [scratchWorkspace, topics, bindings, category.spaceId])
   const sidebars = useContext(WindowSidebarLayoutContext)
-  const topicDiscoveryError = topicScopeMatches ? topicSnapshot?.discoveryError ?? null : null
-  const topicsKnown = topicScopeMatches && topicSnapshot?.topics !== null && topicSnapshot?.topics !== undefined && !topicDiscoveryError
   const topicReadErrors = topicList.flatMap(topic => topic.readError ? [topic.readError] : [])
-  const creationIssue = topicCreationIssue(category, scratchWorkspace, config, true) ??
-    (topicDiscoveryError ? 'Topics could not be refreshed. Retry Topics before creating a Topic.' :
-      !topicsKnown ? 'Topics are not confirmed yet. Refresh Topics before creating a Topic.' : null)
+  const creationIssue = topicCreationIssue(category, scratchWorkspace, config, true, topicDiscoveryError)
+  const creationDisabled = creating || !topicsKnown || Boolean(creationIssue)
   const topicPaths = useTopicSessionPaths(scratchWorkspace, topicList)
   const projectWorkspace = config?.workspaces.find(item => item.hostId === category.hostId && item.path === category.directoryPath)
   const target = projectOverviewIconTarget(category)
@@ -170,7 +159,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   }, [recoveryKey, resumeOperation])
 
   async function createTopic(): Promise<void> {
-    if (creationIssue || creating) return
+    if (creationDisabled) return
     try {
       await requestCreation()
     } catch (cause) {
@@ -290,7 +279,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
             : firstDirectory
             ? <Button type="button" variant="primary" aria-label={`Open ${firstDirectory.title}`}
                 onClick={() => void openDirectoryTopic(firstDirectory, category.spaceId)}><ArrowIcon size={15} />Open Topic</Button>
-            : <Button type="button" variant="primary" aria-label="Create first Topic" disabled={creating || Boolean(creationIssue)} aria-busy={creating || undefined} onClick={() => void createTopic()}><AddIcon size={15} />{creating ? 'Creating…' : 'New Topic'}</Button>}
+            : <Button type="button" variant="primary" aria-label="Create first Topic" disabled={creationDisabled} aria-busy={creating || undefined} onClick={() => void createTopic()}><AddIcon size={15} />{creating ? 'Creating…' : 'New Topic'}</Button>}
       </div> : null}
     </section>
 
@@ -312,7 +301,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <div className="project-home__card-heading"><span><AddIcon size={14} />Start a Topic</span></div>
         <p>Turn the next decision into a durable discussion with its own files and knowledge.</p>
         <div className="project-home__actions">
-          <Button type="button" disabled={creating || Boolean(creationIssue)} aria-busy={creating || undefined} title={creationIssue ?? `Create a Topic in ${category.title}`} onClick={() => void createTopic()}><AddIcon size={14} />{creating ? 'Creating…' : 'New Topic'}</Button>
+          <Button type="button" disabled={creationDisabled} aria-busy={creating || undefined} title={creationIssue ?? (topicsKnown ? `Create a Topic in ${category.title}` : 'Waiting for Topics')} onClick={() => void createTopic()}><AddIcon size={14} />{creating ? 'Creating…' : 'New Topic'}</Button>
           <Button type="button" className="project-home__browse" onClick={() => showDirectory('topics')}>Browse Topics</Button>
         </div>
       </section> : null}

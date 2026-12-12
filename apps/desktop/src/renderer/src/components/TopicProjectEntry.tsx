@@ -9,7 +9,7 @@ import { originalTopicAddress } from '../../../shared/space-addresses'
 import { WindowSidebarLayoutContext } from './TopRowChrome'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
 import { useAppStore } from '../store'
-import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
+import { useTopicDirectorySnapshot } from '../hooks/useScratchTopics'
 import { projectOverviewIconTarget, topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { matchesDirectoryTopic, useDesktopProjectCatalog, type ProjectOverview } from '../lib/project-topic-navigation'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
@@ -28,10 +28,7 @@ const NO_PINNED_TOPIC_IDS: readonly string[] = []
 /** Reuse the original directory observation. Never infer membership from the name or path. */
 export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, query: string) {
   const catalog = useDesktopProjectCatalog()
-  const topics = useAppStore(state => scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace))
-  // The aggregate error also includes individual Topic and Mote detail failures.
-  const discoveryFailed = useAppStore(state => Boolean(workspace && state.scratchTopicSnapshots[workspace.id]?.discoveryError))
-  const countKnown = topics !== null && !discoveryFailed
+  const { topics, complete: countKnown } = useTopicDirectorySnapshot(workspace)
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const pinnedIds = useAppStore(state => state.pinnedItems[SCRATCH_WORKSPACE_ID] ?? NO_PINNED_TOPIC_IDS)
   const topicsBySpace = useMemo(() => {

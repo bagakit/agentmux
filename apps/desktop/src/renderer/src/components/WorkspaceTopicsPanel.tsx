@@ -94,7 +94,7 @@ export function WorkspaceTopicsPanel({
   const renameScratchTopic = useAppStore((state) => state.renameScratchTopic)
   const openFile = useAppStore((state) => state.openFile)
   const reportError = useAppStore((state) => state.reportError)
-  const { topics, discoveryError, reading } = useScratchTopics(workspace.id, visible)
+  const { topics, discoveryError, reading, complete: topicsComplete } = useScratchTopics(workspace.id, visible)
   const refreshScratchTopics = useAppStore(state => state.refreshScratchTopics)
   const pendingOperations = useRef<Set<PendingOperation>>(new Set())
   const [, setPending] = useState<ReadonlySet<PendingOperation>>(() => pendingOperations.current)
@@ -146,7 +146,6 @@ export function WorkspaceTopicsPanel({
   const currentTopic = projected?.find(topic => topic.id === topicId)
   const projectHome = category && selection?.workspaceId === workspace.id && selection.spaceId === category.spaceId &&
     selection.zoneId === null && selection.topicId === null
-  const topicsComplete = topics !== null && !discoveryError
   const defaultProject = useAppStore(defaultTopicProjectName)
   const creationIssue = useAppStore(state => topicCreationIssue(category, workspace, state.config, Boolean(categorySpaceId), discoveryError))
   const creationTitle = creationIssue ?? (topicsComplete ? `Create a Topic in ${category?.title ?? defaultProject}` : 'Waiting for Topics')

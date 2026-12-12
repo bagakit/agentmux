@@ -45,8 +45,8 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const displayPath = usePathDisplay()
   const contentPresentation = useSpaceContentPresentation()
   const sidebars = useContext(WindowSidebarLayoutContext)
-  const { topics, discoveryError, reading } = useScratchTopics(workspace.id, visible)
-  const directoryStatus = discoveryError ? 'Incomplete' : topics === null ? (reading ? 'Checking…' : 'Unconfirmed') : null
+  const { topics, discoveryError, reading, status } = useScratchTopics(workspace.id, visible)
+  const directoryStatus = { incomplete: 'Incomplete', loading: 'Checking…', unknown: 'Unconfirmed', ready: null }[status]
   const layout = useAppStore((state) => state.layouts[workspace.id])
   const tabs = useAppStore((state) => state.tabs)
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId)
