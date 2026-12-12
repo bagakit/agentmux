@@ -320,3 +320,37 @@ it('preserves edits and rejects content in deleted or metadata-only signals at b
     }
   }
 })
+
+it('accepts source previews only on request and keeps the original source policy shape strict', () => {
+  const request = params('context.sources', { previews: true, source })
+  const list = { sources: [{ ...status, latest: preview }], next: null }
+  expect(parseRpcNativeResult('context.sources', list, request)).toEqual(list)
+  expect(() => result('context.sources', list, { source })).toThrow()
+  expect(() => result('context.source', list.sources[0], policy)).toThrow()
+  expect(() => params('context.sources', { previews: false })).toThrow()
+  for (const latest of [null, { ...preview, text: 'a'.repeat(241) }, { ...preview, sequence: 0 }, { ...preview, hooks: [] }])
+    expect(() => result('context.sources', { sources: [{ ...status, latest }], next: null }, request)).toThrow()
+})
+
+it('binds newest-first cursors and bounded exact-version receipts to personal history only', () => {
+  const request = params('context.history', { source, recent: true, after: 5, range })
+  const hit = { receiptId: 5, subscriptionId: 'one', at: 1222, event: 'group', status: 'accepted' }
+  const page = { source, events: [{ ...preview, sequence: 4, hooks: [hit] }, preview], next: 3 }
+  expect(parseRpcNativeResult('context.history', page, request)).toEqual(page)
+  expect(() => result('context.history', { ...page, events: [page.events[0]] ,next: null }, { source })).toThrow()
+  for (const args of [{ recent: 'true' }, { recent: true, after: 0 }, { recent: true, limit: 21 }])
+    expect(() => params('context.history', { source, ...args })).toThrow()
+  for (const bad of [{ next:4 }, { events:page.events.slice().reverse() }, { events:[{ ...preview, sequence:5 }, preview] }])
+    expect(() => result('context.history', { ...page, ...bad }, request)).toThrow()
+  const invalidHooks = [
+    [], [hit, hit], [hit, { ...hit, receiptId:6, subscriptionId:'two' }],
+    ...[{ at:-1 }, { subscriptionId:'' }, { receiptId:0 }, { status:'done' }, { event:'everything' }, { prompt:'private' }]
+      .map(fields => [{ ...hit, ...fields }])
+  ]
+  const hooks = Array.from({ length: 6 }, (_, i) => ({ ...hit, subscriptionId:'s'+i, receiptId: 6-i }))
+  for (const bad of [{ moreHooks:true }, { moreHooks:true, hooks:[hit] }, { hooks }, { hooks:[hit], deleted:true, text:'' },
+    ...invalidHooks.map(hooks => ({ hooks }))])
+    expect(() => result('context.history', { ...history, events:[{ ...preview, ...bad }] }, request)).toThrow()
+  const full = { ...history, events:[{ ...preview, hooks:hooks.slice(0,5), moreHooks:true }] }
+  expect(result('context.history', full, request)).toEqual(full)
+})
