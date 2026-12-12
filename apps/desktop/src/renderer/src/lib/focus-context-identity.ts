@@ -2,6 +2,7 @@ import type { AgentMuxSpaceCatalog } from '@agentmux/core'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { AppConfig } from '../../../shared/contracts'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
+import { dequal } from 'dequal'
 import type { WorkbenchTabDetail } from '../components/WorkbenchTopology'
 import { sameAgentControl } from './agent-menu-target'
 import type { FocusContext, FocusProjection } from './focus-context'
@@ -192,11 +193,18 @@ function indexLocations(catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigation
     position.regionIds.add(location.regionId); subjectPositions.set(occurrenceKey, position); positions.set(subject, subjectPositions)
   }
   const placements = new Map<string, FocusPlacement>()
+  // Other Tabs can change the navigation catalog without moving a Session.
+  // Compare just the placement being published. Card previews still use the new Tab contents.
+  let unchanged = previous?.size === slots.size ? previous : undefined
+  function place(subject: string, value: FocusPlacement) {
+    if (unchanged && !dequal(unchanged.get(subject), value)) unchanged = undefined
+    placements.set(subject, value)
+  }
   const folders = boundFolderResources(originalGraph)
   for (const [subject, index] of slots) {
     const confirmed = relations.get(subject)
     if (confirmed && !unconfirmed.has(subject)) {
-      placements.set(subject, { occurrenceCount: occurrences.get(subject)!.size, locations: { status: 'confirmed', occurrences: confirmed } })
+      place(subject, { occurrenceCount: occurrences.get(subject)!.size, locations: { status: 'confirmed', occurrences: confirmed } })
       continue
     }
     positions.delete(subject)
@@ -205,9 +213,9 @@ function indexLocations(catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigation
     const context = contexts[index]!
     const resources = held.length || context.kind !== 'agent' ? undefined : folders.get(
       focusContextIdentityKey(context.control?.hostId ?? context.hostId, context.control?.agentSessionId ?? context.id))
-    placements.set(subject, { occurrenceCount: 0, locations: { status, occurrences: held }, ...(resources ? { resources } : {}) })
+    place(subject, { occurrenceCount: 0, locations: { status, occurrences: held }, ...(resources ? { resources } : {}) })
   }
-  return { unique: slots.size === contexts.length, placements, positions, slotsByTab, displayed }
+  return { unique: slots.size === contexts.length, placements: unchanged ?? placements, positions, slotsByTab, displayed }
 }
 
 function withSources(local: ReadonlyMap<string, FocusPlacement>, sources?: ReadonlyMap<string, FocusContextIdentity>) {
@@ -293,7 +301,9 @@ export function createFocusContextIdentitySelector() {
     if (!held || change === 'membership') {
       const index = indexLocations(catalog, tabs, source, config, layouts, executionFor, locationsKnown, originalGraph, held?.index.placements)
       const read = cardReader(index)
-      held = { inputs, appearance, source, sources, index, read, result: read(withSources(index.placements, sources), source, config, sources) }
+      const placements = held?.index.placements === index.placements && held.sources === sources
+        ? held.result.placements : withSources(index.placements, sources)
+      held = { inputs, appearance, source, sources, index, read, result: read(placements, source, config, sources) }
     } else {
       held.source = source
       if (held.sources !== sources || change === 'preview' || !same(held.appearance, appearance)) {
