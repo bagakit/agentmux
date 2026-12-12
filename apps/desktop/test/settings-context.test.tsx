@@ -1088,7 +1088,9 @@ it.each([true, false])('rechecks the original API account selection after switch
   expect(dom.container.querySelector('.verified-account')?.textContent).toContain(named ? account.accountId : 'ou_default')
 })
 
-it.each(['file', 'connector'])('requires a new file selection when a restored grant draft now verifies a different account via %s', async entry => {
+it.each([
+  ['file', false], ['connector', false], ['file', true], ['connector', true]
+] as const)('requires a new file selection after a different account via %s, restored draft %s', async (entry, restored) => {
   const invoke = vi.mocked(api.userContext.call)
   const original = invoke.getMockImplementation()!
   let fileAccount = account
@@ -1107,12 +1109,17 @@ it.each(['file', 'connector'])('requires a new file selection when a restored gr
   await type('oc_private_a')
   await choose('Reading level', 'full')
   await dom.click('[aria-label="Start receiving now"]')
-  await click('Use a saved source')
-  await click('Check a new account')
+  if (restored) {
+    await click('Use a saved source')
+    await click('Check a new account')
+  }
   expect(dom.container.querySelector('.context-grant-target')?.textContent).toContain('oc_private_a')
   fileAccount = { ...account, accountId: 'ou_other' }
-  await click('Check again')
-  expect(dom.container.textContent).toContain('different account')
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await click('Check again')
+    expect(dom.container.textContent).toContain('different account')
+    expect(dom.container.querySelector('.verified-account')).toBeNull()
+  }
   expect(dom.container.textContent).not.toContain('oc_private_a')
   expect(dom.container.querySelector('[aria-label="Reading level"]')).toBeNull()
   expect(dom.container.querySelector('.context-grant-review')).toBeNull()
@@ -1131,6 +1138,25 @@ it.each(['file', 'connector'])('requires a new file selection when a restored gr
     ['context.subscribe', expect.objectContaining({ source: { ...fileAccount, channelId: 'oc_new_b' },
       scope: { read: 'metadata' }, receiving: false })]
   ])
+})
+
+it('can retry the same file selection when the original account returns after a mismatch', async () => {
+  const invoke = vi.mocked(api.userContext.call)
+  const original = invoke.getMockImplementation()!
+  let fileAccount = account
+  invoke.mockImplementation(async (method, input) => method === 'context.account' ? fileAccount : original(method, input))
+  await render(<Access {...props} />)
+  await chooseAccount()
+  fileAccount = { ...account, accountId: 'ou_other' }
+  await click('Check again')
+  expect(dom.container.textContent).toContain('different account')
+  fileAccount = account
+  await click('Check again')
+  expect(dom.container.textContent).not.toContain('different account')
+  expect(dom.container.querySelector('.verified-account')?.textContent).toContain(account.accountId)
+  expect(invoke.mock.calls.filter(([name]) => name === 'context.account')).toEqual(
+    Array(3).fill(['context.account', { adapterId: account.adapterId }]))
+  expect(invoke.mock.calls.some(([name]) => name === 'context.subscribe')).toBe(false)
 })
 
 it('keeps the exact CLI account after returning from saved sources and offers only dated archive grants', async () => {
