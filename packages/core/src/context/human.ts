@@ -24,6 +24,9 @@ export type UserContextChannel = {
   /** Pure identity used only to compare archived messages in a local multi-source query.
    * Never maps grants, cursors, credentials or actions between connectors. */
   nativeAccount?(accountId: string): { namespace: string; accountId: string } | undefined
+  /** Pure suggestion for a separately verified background source on the same native account and conversation.
+   * A suggestion never grants access or transfers data. */
+  backgroundSource?(source: ContextSource): ContextSource | undefined
   /** Local account metadata only. No credentials or network requests. */
   accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }>
   /** Verify the original user without accessing a conversation. Return the exact connector account ID. */

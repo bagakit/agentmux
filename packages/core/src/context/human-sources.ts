@@ -9,6 +9,8 @@ export type HumanSource = {
   source: ContextSource
   /** Private label for the local user. Only source identifies the conversation. */
   displayName?: string
+  /** A separate connector to check for this conversation. No account, grant or collection is implied. */
+  backgroundSource?: ContextSource
   /** Opaque equality token for this source's label, policy and page, never a credential or a platform cursor. */
   revision: string
   enabled: boolean
@@ -36,6 +38,7 @@ export type HumanSourceParamsMap = {
   'context.connectors': Record<string, never>
   'context.sources': { after?: ContextSource; source?: never } | { source: ContextSource; after?: never }
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
+  'context.backgroundSource': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
   'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
@@ -49,6 +52,7 @@ export type HumanSourceResultMap = {
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
   'context.sources': { sources: HumanSource[]; next: ContextSource | null }
   'context.source': HumanSource & { existing?: true }
+  'context.backgroundSource': HumanSourceResultMap['context.source']
   'context.collect': HumanSource
   'context.history': { source: ContextSource; events: (ContextSignal & { sequence: number; truncated: boolean })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal }
@@ -57,7 +61,7 @@ export type HumanSourceMethod = keyof HumanSourceParamsMap
 export const HUMAN_SOURCE_METHODS = {
   'context.query':'short', 'context.around':'short', 'context.discover':'long',
   'context.accounts': 'short', 'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
-  'context.collect': 'long', 'context.history': 'short', 'context.item': 'short'
+  'context.backgroundSource': 'long', 'context.collect': 'long', 'context.history': 'short', 'context.item': 'short'
 } as const satisfies Record<HumanSourceMethod, 'short' | 'long'>
 export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod =>
   typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
@@ -69,6 +73,7 @@ const fields = {
   'context.connectors': [],
   'context.sources': ['after', 'source'],
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
+  'context.backgroundSource': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
   'context.history': ['source', 'range', 'after', 'limit'],
   'context.item': ['source', 'sequence']
@@ -119,7 +124,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       break
     default:
       parseContextSource(p.source, code)
-      if ('expectedRevision' in p) id(p.expectedRevision, code)
+      if ('expectedRevision' in p || method === 'context.backgroundSource') id(p.expectedRevision, code)
       if (method === 'context.source') {
         if ('displayName' in p) checkDisplayName(p.displayName, code)
         if ('createOnly' in p && (p.createOnly !== true || 'expectedRevision' in p || 'expectedPolicy' in p || 'cancelRange' in p)) invalid(code)
@@ -136,10 +141,15 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
   return structuredClone(p) as HumanSourceParamsMap[M]
 }
 
+function checkBackgroundSource(source: ContextSource, target: ContextSource) {
+  if (target.adapterId === source.adapterId || target.channelId !== source.channelId) invalid()
+}
+
 export function parseHumanSource(value: unknown): HumanSource {
-  const p = rpcRecord(value, ['source', 'displayName', 'revision', 'enabled', 'retention', 'continuous', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
+  const p = rpcRecord(value, ['source', 'displayName', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
   if ('displayName' in p) checkDisplayName(p.displayName, protocol)
+  if ('backgroundSource' in p) checkBackgroundSource(source, parseContextSource(p.backgroundSource))
   id(p.revision)
   checkPolicy(p, protocol)
   if (typeof p.more !== 'boolean' || p.coverage !== 'unknown' && p.coverage !== 'partial') invalid()
@@ -211,6 +221,13 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       seen.add(key)
     }
     if (p.next !== null && (!last || !sameSource(parseContextSource(p.next), last))) invalid()
+  } else if (method === 'context.backgroundSource') {
+    const receipt = rpcRecord(value, undefined, protocol)
+    const { existing, ...record } = receipt
+    const current = parseHumanSource(record)
+    checkBackgroundSource((input as HumanSourceParamsMap['context.backgroundSource']).source, current.source)
+    if ('existing' in receipt ? existing !== true :
+        !current.enabled || !current.continuous || current.retention !== 'metadata') invalid()
   } else if (method === 'context.history') {
     const p = rpcRecord(value, ['source', 'events', 'next'], protocol)
     const request = input as HumanSourceParamsMap['context.history']

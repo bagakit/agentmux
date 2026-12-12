@@ -7,7 +7,7 @@ import { AgentMuxError, type ContextSignal, type ContextSource, type UserContext
 import { FEISHU_MESSAGE_BODY_BYTES, feishuTextBody } from '../adapters/feishu/protocol.js'
 
 const origin = 'https://open.feishu.cn/open-apis'
-async function request(path: string, token: string, signal?: AbortSignal, post?: { kind: 'send' | 'search'; body: string }): Promise<Record<string, unknown>> {
+export async function request(path: string, token: string, signal?: AbortSignal, post?: { kind: 'send' | 'search' | 'metadata'; body: string }): Promise<Record<string, unknown>> {
   const timeout = AbortSignal.timeout(20_000)
   try {
     const response = await fetch(origin + path, {
@@ -46,7 +46,7 @@ export async function verifyFeishuToken(token: string, signal?: AbortSignal) {
   return identity.open_id
 }
 
-async function userIdentity(directory?: string, signal?: AbortSignal, expected?: string) {
+export async function userIdentity(directory?: string, signal?: AbortSignal, expected?: string) {
   signal?.throwIfAborted()
   if (expected !== undefined && !isOpenId(expected))
     throw new AgentMuxError('Select a Feishu user open ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
