@@ -1535,6 +1535,8 @@ export type BrowserSnapshot = {
   id: string
   /** Live Main lease owner. Absent on cold descriptions, never persisted or used as an input grant. */
   presentationOwnerId?: string
+  /** Publication order within this live owner. Reading an existing page does not advance it. */
+  presentationRevision?: number
   source?: import('@agentmux/core').AgentMuxBrowserSource
   mode: import('@agentmux/core').AgentMuxBrowserMode
   /** Durable container provenance, independent of current document authority. */
@@ -1600,6 +1602,10 @@ export type BrowserSnapshot = {
   demonstration?: BrowserDemonstrationState
   taskAssets?: BrowserTaskAssetState
 }
+
+/** Receipts prove only the requested transition. BrowserEvent publishes the live page. */
+export type BrowserControlReceipt = Pick<BrowserSnapshot, 'id' | 'navigationId' | 'control'>
+export type BrowserProfileBinding = Pick<BrowserSnapshot, 'id' | 'navigationId' | 'mode' | 'profileId'>
 
 export type BrowserProfileImportedSource = {
   browserLabel: string
@@ -2470,16 +2476,17 @@ export type AgentMuxDesktopApi = {
     forgetAppLinkScheme(scheme: string, expected: AppLinkSchemeChoice): Promise<void>
     /** Ensure this Browser identity: existing owners keep their actual URL/Profile; absent owners open url. */
     create(id: string, url: string, workspaceId: string | null, rememberedProfileId?: string, mode?: import('@agentmux/core').AgentMuxBrowserMode, viewport?: BrowserViewport, capsuleId?: string, capsuleOpenOperationId?: string): Promise<BrowserSnapshot>
-    navigate(id: string, url: string): Promise<BrowserSnapshot>
-    back(id: string): Promise<BrowserSnapshot>
-    forward(id: string): Promise<BrowserSnapshot>
-    reload(id: string): Promise<BrowserSnapshot>
-    stopLoading(id: string, navigationId: string): Promise<BrowserSnapshot>
+    /** Page commands acknowledge dispatch. Read changed page state from onEvent, never from a command reply. */
+    navigate(id: string, url: string): Promise<void>
+    back(id: string): Promise<void>
+    forward(id: string): Promise<void>
+    reload(id: string): Promise<void>
+    stopLoading(id: string, navigationId: string): Promise<void>
     /** A person's reading zoom; Chromium keeps it for the page's site in the Browser's Profile. */
-    zoom(id: string, step: BrowserZoomStep): Promise<BrowserSnapshot>
+    zoom(id: string, step: BrowserZoomStep): Promise<void>
     findInPage(id: string, text: string, request: BrowserFindInPageRequest): Promise<BrowserFindInPageResult>
     stopFindInPage(id: string, request: { focusPage: boolean }): Promise<void>
-    switchProfile(id: string, profileId: string): Promise<BrowserSnapshot>
+    switchProfile(id: string, profileId: string): Promise<BrowserProfileBinding>
     listProfiles(): Promise<BrowserProfileSummary[]>
     /** The same list with the revision Main committed; edits must name this revision. */
     readProfiles(): Promise<BrowserProfileList>
@@ -2551,7 +2558,7 @@ export type AgentMuxDesktopApi = {
     stopTraffic(captureId: string): Promise<import('./browser-traffic').BrowserTrafficReceipt>
     exportTraffic(captureId: string): Promise<{ path: string; bytes: number } | null>
     openDevTools(id: string): Promise<void>
-    setViewport(id: string, viewport: BrowserViewport): Promise<BrowserSnapshot>
+    setViewport(id: string, viewport: BrowserViewport): Promise<void>
     captureScreenshot(id: string): Promise<BrowserScreenshotCapture>
     /** Human toolbar only; Agent/Core control exposes no recording-start operation. */
     startDemonstration(id: string): Promise<BrowserDemonstrationState>
@@ -2615,8 +2622,8 @@ export type AgentMuxDesktopApi = {
     stopOperationById(operationId: string): Promise<BrowserOperation | null>
     replayPlan(operationId: string): Promise<BrowserReplayPlan | null>
     runReplay(id: string, plan: BrowserReplayPlan, operator?: BrowserOperator, caller?: Pick<import('@agentmux/core').AgentMuxControlCaller, 'agentSessionId'>): Promise<BrowserScriptRunReport>
-    takeControl(id: string): Promise<BrowserSnapshot>
-    returnControl(id: string, input?: BrowserControlHandoff): Promise<BrowserSnapshot>
+    takeControl(id: string): Promise<void>
+    returnControl(id: string, input?: BrowserControlHandoff): Promise<BrowserControlReceipt>
     selectElement(id: string): Promise<BrowserElementSelection | null>
     /**
      * 回答这一页上待答的应用链接。勾选 remember 时独立请求按 scheme 保存，
@@ -2624,11 +2631,11 @@ export type AgentMuxDesktopApi = {
      *
      * 只回传所见提问的身份。Main 持有原地址，拒绝错代、过期或已消费的答案。
      */
-    answerAppLink(id: string, requestId: string, allow: boolean, remember: boolean): Promise<BrowserSnapshot>
-    answerCertificate(id: string, input: { requestId: string; navigationId: string; fingerprint: string; allow: boolean }): Promise<BrowserSnapshot>
-    answerSitePermission(id: string, input: import('./browser-site-permissions.js').BrowserSitePermissionAnswer): Promise<BrowserSnapshot>
-    forgetSitePermission(id: string, input: Pick<import('./browser-site-permissions.js').BrowserSitePermissionDecision, 'origin' | 'embeddingOrigin' | 'permission'>): Promise<BrowserSnapshot>
-    retrySitePermissions(id: string): Promise<BrowserSnapshot>
+    answerAppLink(id: string, requestId: string, allow: boolean, remember: boolean): Promise<void>
+    answerCertificate(id: string, input: { requestId: string; navigationId: string; fingerprint: string; allow: boolean }): Promise<void>
+    answerSitePermission(id: string, input: import('./browser-site-permissions.js').BrowserSitePermissionAnswer): Promise<void>
+    forgetSitePermission(id: string, input: Pick<import('./browser-site-permissions.js').BrowserSitePermissionDecision, 'origin' | 'embeddingOrigin' | 'permission'>): Promise<void>
+    retrySitePermissions(id: string): Promise<void>
     cancelElementSelection(id: string): Promise<void>
     setAnnotationMarkers(id: string, navigationId: string, markers: BrowserAnnotationMarker[]): Promise<void>
     registerPresentation(input: BrowserPresentationRegistration): Promise<BrowserPresentationLease>

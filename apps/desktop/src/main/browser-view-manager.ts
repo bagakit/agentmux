@@ -277,6 +277,7 @@ type BrowserEntry = {
   taskAssets?: BrowserTaskAssetState
   /** Transient resources for this entity; never a second durable binding catalogue. */
   readonly presentationOwnerId: string
+  presentationRevision: number
   presentationLeaseIds: Set<string>
   captureId: string | null
   inputLeaseId: string | null
@@ -564,23 +565,20 @@ export class BrowserViewManager {
     const context = this.permissionContext(entry.view.webContents)
     return context ? owner.state(context) : owner.unavailableState(entry.view.webContents)
   }
-  async answerSitePermission(id: string, input: BrowserSitePermissionAnswer): Promise<BrowserSnapshot> {
+  async answerSitePermission(id: string, input: BrowserSitePermissionAnswer): Promise<void> {
     this.require(id)
     if (!this.sitePermissions) throw new Error('The original Browser site permission service is unavailable. Its page is kept.')
     await this.sitePermissions.answer(id, input)
-    return this.snapshot(this.require(id))
   }
-  async forgetSitePermission(id: string, input: Pick<BrowserSitePermissionDecision, 'origin' | 'embeddingOrigin' | 'permission'>): Promise<BrowserSnapshot> {
+  async forgetSitePermission(id: string, input: Pick<BrowserSitePermissionDecision, 'origin' | 'embeddingOrigin' | 'permission'>): Promise<void> {
     const entry = this.require(id), context = this.permissionContext(entry.view.webContents)
     if (!this.sitePermissions || !context) throw new Error('The original site permission scope is unconfirmed. Keep the page and inspect it again.')
     await this.sitePermissions.forget(context, input)
-    return this.snapshot(this.require(id))
   }
-  async retrySitePermissions(id: string): Promise<BrowserSnapshot> {
+  async retrySitePermissions(id: string): Promise<void> {
     this.require(id)
     if (!this.sitePermissions) throw new Error('The original site permission service is unavailable.')
-    await this.sitePermissions.retryRead()
-    return this.snapshot(this.require(id))
+    await this.sitePermissions.retryRead(id)
   }
   private nativeVisibilityRevision = 0
   onNativeInput: ((owner: NativeBrowserOwner, input: NativeBrowserPageInput) => boolean) | undefined
@@ -1039,8 +1037,7 @@ export class BrowserViewManager {
       entry.storage.capsuleOpenOperationIds.push(operationId)
       changed = true
     }
-    if (changed) this.emit(entry)
-    return this.snapshot(entry)
+    return changed ? this.emitSnapshot(entry) : this.snapshot(entry)
   }
 
   private isCapsuleDocument(entry: BrowserEntry, frame: WebFrameMain | null): boolean {
@@ -2237,7 +2234,7 @@ export class BrowserViewManager {
       inputIsolation: retiredInputShield ? 'unconfirmed' : 'inactive',
       inputShield: retiredInputShield,
       feedbackRevision: 0,
-      presentationOwnerId: mintObjectId(), presentationLeaseIds: new Set(), captureId: null, inputLeaseId: null, firstPress: null,
+      presentationOwnerId: mintObjectId(), presentationRevision: 0, presentationLeaseIds: new Set(), captureId: null, inputLeaseId: null, firstPress: null,
       resourceRisk: new Set(native ? ['document-used'] : []), resourceDocumentConfirmed: false, resourceReads: 0, publishedRetention: null, releaseAttempt: null
     }
     this.entries.set(id, entry)
@@ -2418,7 +2415,7 @@ export class BrowserViewManager {
     }
   }
 
-  async back(id: string): Promise<BrowserSnapshot> {
+  async back(id: string): Promise<void> {
     const entry = this.require(id)
     this.requireHumanInput(entry)
     this.cancelPendingSwitchForNavigation(entry, new Error('Browser profile switch was superseded by navigation'))
@@ -2426,10 +2423,9 @@ export class BrowserViewManager {
       entry.nativeChild?.closing?.settle(false)
       entry.view.webContents.navigationHistory.goBack()
     }
-    return this.snapshot(entry)
   }
 
-  async forward(id: string): Promise<BrowserSnapshot> {
+  async forward(id: string): Promise<void> {
     const entry = this.require(id)
     this.requireHumanInput(entry)
     this.cancelPendingSwitchForNavigation(entry, new Error('Browser profile switch was superseded by navigation'))
@@ -2437,7 +2433,6 @@ export class BrowserViewManager {
       entry.nativeChild?.closing?.settle(false)
       entry.view.webContents.navigationHistory.goForward()
     }
-    return this.snapshot(entry)
   }
 
   async reload(id: string): Promise<BrowserSnapshot> {
@@ -2450,7 +2445,7 @@ export class BrowserViewManager {
     return this.snapshot(entry)
   }
 
-  stopLoading(id: string, navigationId: string): BrowserSnapshot {
+  stopLoading(id: string, navigationId: string): void {
     const entry = this.require(id)
     this.requireHumanInput(entry)
     if (entry.navigationId !== navigationId) throw new Error('The page started another navigation. Use Stop on the current one.')
@@ -2460,7 +2455,6 @@ export class BrowserViewManager {
       try { contents.stop() }
       catch (error) { delete entry.stoppedNavigationId; throw error }
     }
-    return this.snapshot(entry)
   }
 
   /** Chromium's own find on this Browser's current document; the query never enters history, records or logs. */
@@ -2519,8 +2513,7 @@ export class BrowserViewManager {
     if (receipt.status !== 'released') {
       if (this.owns(entry, entry.view)) {
         entry.activity = { ...entry.activity, warning: `Capsule mode reload is ${receipt.status}. The original page is retained (${receipt.reasons.join(', ')}). Complete its current Browser activity or inspect its original close before reloading.` }
-        this.emit(entry)
-        return this.snapshot(entry)
+        return this.emitSnapshot(entry)
       }
       throw new Error('The original Capsule native close is unconfirmed. Its Browser Region is retained; inspect the same owner before retrying.')
     }
@@ -2661,8 +2654,7 @@ export class BrowserViewManager {
       if (previousPreviewScope) void this.recoveryPreviews?.remove(previousPreviewScope)
       this.sampleRecoveryPreview(entry, candidate)
       if (browserViewportSize(entry.viewport)?.device === 'phone') await this.restoreViewportTouch(entry, candidate)
-      this.emit(entry)
-      return this.snapshot(entry)
+      return this.emitSnapshot(entry)
     } finally {
       // Cancellation already attempted cleanup at its original entry point. Keep its failed
       // candidate reference instead of silently retrying or losing it in this late continuation.
@@ -2818,15 +2810,14 @@ export class BrowserViewManager {
       catch (publicationError) { throw new AggregateError([error, publicationError], 'Viewport applied; drawing synchronization and publication failed') }
       throw error
     }
-    this.emit(entry)
-    return this.snapshot(entry)
+    return this.emitSnapshot(entry)
   }
 
   /**
    * A person's reading zoom, which an Agent's control does not hold back. Chromium keeps it for the page's site in
    * the original Profile, so every live page whose zoom followed is refitted and republished.
    */
-  zoom(id: string, step: BrowserZoomStep): BrowserSnapshot {
+  zoom(id: string, step: BrowserZoomStep): void {
     if (step !== 'in' && step !== 'out' && step !== 'reset') throw new Error('Unknown Browser zoom step')
     const entry = this.entries.get(id)
     if (!entry) throw new Error('This page is not open, so its zoom is unchanged.')
@@ -2838,7 +2829,6 @@ export class BrowserViewManager {
       const page = this.entriesByContents.get(view.webContents)
       if (page && this.owns(page, view) && page.zoomFactor !== undefined) this.observeZoom(page)
     }
-    return this.snapshot(entry)
   }
 
   private forgetZoomScope(view: WebContentsView): void {
@@ -4075,22 +4065,21 @@ export class BrowserViewManager {
     return await this.taskAssets.stop(runId)
   }
 
-  private yieldControl(id: string): void {
+  private yieldControl(id: string): BrowserSnapshot | undefined {
     const entry = this.require(id)
     entry.humanControl = true
     ++entry.controlRevision
     this.releaseInputShield(entry)
     entry.driving = false
     entry.activity = { ...entry.activity, control: 'human' }
-    this.emit(entry)
+    return this.emit(entry)
   }
 
   /** Trusted human handoff, including the idle gap after an operation finishes. */
   takeControl(id: string): BrowserSnapshot {
     const entry = this.require(id)
     entry.activeRun?.stop()
-    this.yieldControl(id)
-    return this.snapshot(entry)
+    return this.yieldControl(id) ?? this.snapshot(entry)
   }
 
   /**
@@ -4560,7 +4549,7 @@ export class BrowserViewManager {
   }
 
   /** Consume the exact displayed question once, before either independent host operation can yield. */
-  async answerAppLink(id: string, requestId: string, allow: boolean, remember: boolean): Promise<BrowserSnapshot> {
+  async answerAppLink(id: string, requestId: string, allow: boolean, remember: boolean): Promise<void> {
     const entry = this.require(id)
     const request = entry.appLinkRequest, pending = request?.prompt
     if (!request || !pending || request.requestId !== requestId || !this.currentAppLink(entry, request) ||
@@ -4571,15 +4560,13 @@ export class BrowserViewManager {
     const choice = allow ? 'allow' : 'deny'
     this.applyAppLinkChoice(entry, request, pending.url, pending.scheme, choice, false)
     if (remember) void this.rememberAppLinkChoice(entry, request, pending.scheme, choice)
-    return this.snapshot(entry)
   }
 
   /** Only the trusted App IPC exposes this decision; public Agent control has no answer method. */
-  answerCertificate(id: string, input: BrowserCertificateAnswer): BrowserSnapshot {
+  answerCertificate(id: string, input: BrowserCertificateAnswer): void {
     const entry = this.require(id)
     if (!entry.certificateDecision) throw new Error('No certificate request is waiting on this Browser. Its page and address are retained.')
     entry.certificateDecision.answer(input)
-    return this.snapshot(entry)
   }
 
   async selectElement(id: string, inspectTarget?: (revision: number, inspectionToken: string) => Promise<void>): Promise<BrowserElementSelection | null> {
@@ -5952,6 +5939,7 @@ export class BrowserViewManager {
       mode: entry.storage.mode,
       navigationId: entry.navigationId,
       presentationOwnerId: entry.presentationOwnerId,
+      presentationRevision: entry.presentationRevision,
       dialogTypes: DESKTOP_BROWSER_DIALOG_TYPES,
       faviconDataUrl: entry.faviconDataUrl,
       ...(entry.zoomFactor === undefined ? {} : { zoomFactor: entry.zoomFactor }),
@@ -5988,12 +5976,18 @@ export class BrowserViewManager {
     if (JSON.stringify(this.retention(entry)) !== entry.publishedRetention) this.emit(entry)
   }
 
-  private emit(entry: BrowserEntry, operation?: BrowserOperation): void {
+  /** Direct Main callers still read their original entry when it no longer publishes to the UI. */
+  private emitSnapshot(entry: BrowserEntry): BrowserSnapshot {
+    return this.emit(entry) ?? this.snapshot(entry)
+  }
+
+  private emit(entry: BrowserEntry, operation?: BrowserOperation): BrowserSnapshot | undefined {
     if (entry.activity.control === 'human' || ['waiting', 'failed', 'stopped', 'indeterminate'].includes(entry.activity.operation?.phase ?? '')) void entry.feedback?.clear()
     if (this.entries.get(entry.id) !== entry || entry.view.webContents.isDestroyed()) return
     this.projectInputIsolationNotice(entry)
     void entry.controlFeedback?.synchronize()
     if (entry.activity.operation) entry.activity.operation.control = this.controlState(entry)
+    entry.presentationRevision += 1
     const browser = this.snapshot(entry)
     entry.publishedRetention = JSON.stringify(browser.retention)
     try { this.send({ type: 'updated', browser }) }
@@ -6006,6 +6000,7 @@ export class BrowserViewManager {
       }
     }
     this.publishNativeChildOpening(entry, browser)
+    return browser
   }
 
   private agentOwnsInput(entry: BrowserEntry): boolean { return entry.activity.control === 'agent' && !entry.humanControl }

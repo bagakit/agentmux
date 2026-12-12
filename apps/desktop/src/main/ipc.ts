@@ -236,6 +236,8 @@ import type {
   AgentSessionControl,
   AppConfig,
   BrowserAnnotationMarker,
+  BrowserControlReceipt,
+  BrowserProfileBinding,
   BrowserPresentationGeometry,
   BrowserPresentationRegistration,
   BrowserPresentationCaptureAck,
@@ -2645,9 +2647,9 @@ export async function registerIpc(args: {
     if (mode !== 'private') await browserProfiles.initialize()
     return await browsers.create(id, url, verifiedWorkspaceId, rememberedProfileId, mode, viewport)
   })
-  handle('browser:navigate', async (id: string, url: string) => { await ensureBrowser(id); return await browsers.navigate(id, url) })
-  handle('browser:back', async (id: string) => { await ensureBrowser(id); return await browsers.back(id) })
-  handle('browser:forward', async (id: string) => { await ensureBrowser(id); return await browsers.forward(id) })
+  handle('browser:navigate', async (id: string, url: string) => { await ensureBrowser(id); await browsers.navigate(id, url) })
+  handle('browser:back', async (id: string) => { await ensureBrowser(id); await browsers.back(id) })
+  handle('browser:forward', async (id: string) => { await ensureBrowser(id); await browsers.forward(id) })
   const reloadBrowser = async (id: string) => {
     await ensureBrowser(id)
     const capsuleId = browsers.capsuleId(id)
@@ -2656,7 +2658,7 @@ export async function registerIpc(args: {
       : await browsers.reload(id)
   }
   browsers.contextMenuReload = reloadBrowser
-  handle('browser:reload', reloadBrowser)
+  handle('browser:reload', async (id: string) => { await reloadBrowser(id) })
   handle('browser:stopLoading', (id: string, navigationId: string) => browsers.stopLoading(id, navigationId))
   handle('browser:zoom', (id: unknown, step: unknown) => {
     if (typeof id !== 'string' || !id) throw new TypeError('Browser zoom needs one Browser id.')
@@ -2724,7 +2726,8 @@ export async function registerIpc(args: {
   })
   handleWithEvent('browser:switchProfile', (event, id: string, profileId: string) => ipcResult(async () => {
     await ensureBrowser(id)
-    return await browsers.switchProfile(id, profileId)
+    const page = await browsers.switchProfile(id, profileId)
+    return { id: page.id, navigationId: page.navigationId, mode: page.mode, profileId: page.profileId } satisfies BrowserProfileBinding
   }))
   // Every surface renders Main's one committed list; the manager announces each commit once.
   browserProfiles.onChange(({ revision, sequence, profiles, folders, views, proxyAssets }) => {
@@ -2857,7 +2860,7 @@ export async function registerIpc(args: {
     return actual.profileId === null ? { scope: actual, entries: [] } : await browserInputHistory.clear(actual)
   })
   handle('browser:openDevTools', async (id: string) => { await ensureBrowser(id); return browsers.openDevTools(id) })
-  handle('browser:setViewport', async (id: string, viewport: BrowserViewport) => { await ensureBrowser(id); return browsers.setViewport(id, viewport) })
+  handle('browser:setViewport', async (id: string, viewport: BrowserViewport) => { await ensureBrowser(id); await browsers.setViewport(id, viewport) })
   handle('browser:captureScreenshot', async (id: string) => { await ensureBrowser(id); return await browsers.captureScreenshot(id) })
   /**
    * 跑一段 Agent 写的程序。**授权闸在这里，不在调用方。**
@@ -2928,10 +2931,11 @@ export async function registerIpc(args: {
     return await browsers.replayPlan(operationId)
   })
   handleWithEvent('browser:takeControl', async (event, id: string) => {
-    return browsers.takeControl(id)
+    browsers.takeControl(id)
   })
   handleWithEvent('browser:returnControl', async (event, id: string, input?: import('../shared/contracts.js').BrowserControlHandoff) => {
-    return await browsers.returnControl(id, input)
+    const page = await browsers.returnControl(id, input)
+    return { id: page.id, navigationId: page.navigationId, ...(page.control && { control: page.control }) } satisfies BrowserControlReceipt
   })
   handleWithEvent('browser:runReplay', async (event, id: string, plan: import('@agentmux/browser/model').BrowserReplayPlan, operator?: import('@agentmux/browser/model').BrowserOperator, caller?: Pick<import('@agentmux/core').AgentMuxControlCaller, 'agentSessionId'>) => {
     await browserAutomation(id, caller)
@@ -3003,7 +3007,7 @@ export async function registerIpc(args: {
     return await browsers.stopTaskAsset(id, runId)
   })
   handleWithEvent('browser:answerAppLink', async (event, id: string, requestId: string, allow: boolean, remember: boolean) => {
-    return await browsers.answerAppLink(id, requestId, allow, remember)
+    await browsers.answerAppLink(id, requestId, allow, remember)
   })
   handleWithEvent('browser:answerSitePermission', (_event, id: string, input: Parameters<BrowserViewManager['answerSitePermission']>[1]) => browsers.answerSitePermission(id, input))
   handleWithEvent('browser:forgetSitePermission', (_event, id: string, input: Parameters<BrowserViewManager['forgetSitePermission']>[1]) => browsers.forgetSitePermission(id, input))

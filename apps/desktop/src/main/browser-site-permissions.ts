@@ -78,7 +78,7 @@ export class BrowserSitePermissions {
     })()
   }
 
-  async retryRead(): Promise<void> {
+  async retryRead(requester?: string): Promise<void> {
     const observed = new Map(this.remembering)
     const run = this.writes.then(async () => {
       await this.load()
@@ -86,9 +86,11 @@ export class BrowserSitePermissions {
       this.readable = false
       this.loadSettled = false
       this.warning = undefined
+      // The requester can still need a fresh observation after its native question has settled.
+      if (requester) this.loadingReaders.add(requester)
+      for (const value of this.pending.values()) this.loadingReaders.add(value.context.browserId)
       await this.load()
       if (this.readable) for (const [id, write] of observed) if (this.remembering.get(id) === write) this.remembering.delete(id)
-      for (const value of this.pending.values()) this.notify(value.context.browserId)
     })
     this.writes = run.catch(() => {})
     await run
