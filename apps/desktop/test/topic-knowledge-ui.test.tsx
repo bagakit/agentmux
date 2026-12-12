@@ -918,6 +918,9 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
       topics: f.topics, categorySpaceId, initialView: 'knowledge', visible: true, onRevealDirectory: vi.fn() })
     await mount(view(firstCategorySpaceId))
     const field = host.querySelector<HTMLInputElement>('[aria-label="Search project knowledge"]')!
+    expect(field.placeholder).toBe('Search project knowledge…')
+    expect(host.querySelector('.topic-knowledge-empty')?.textContent).toContain('Find saved knowledge and files in this project.')
+    expect(host.textContent).not.toContain('Search across all Topics')
     await input(field, 'Project scoped')
     await click(button('Search'))
     await settle(() => !!host.querySelector('[data-document-path="outcome/project-scope.md"]'))
