@@ -119,10 +119,15 @@ it('rejoins a draft image after semantic Run replacement and a separate Host pro
       })
     await retry()
     const sent = await prompts()
+    // Restoring the file can race the cold observer between the inline byte
+    // read and the Host reference check. The exact claim freezes which won.
+    const reference = delivered!.admission?.admission?.intent?.imageDelivery === 'file-references'
+    const inline = [{ type: 'text' }, { type: 'image', mimeType: 'image/png', data: png }]
     expect(sent).toMatchObject([{ pid: resume.pid, params: { sessionId: nativeSessionId,
-      prompt: [{ type: 'text' }, { type: 'image', mimeType: 'image/png', data: png }] } }])
+      prompt: reference ? [{ type: 'text' }] : inline } }])
     expect(parseAgentMuxMessageFrame(sent[0]!.params.prompt[0]!.text)).toMatchObject({
-      declaredHumanMessageId: messageId, body: 'Read the original [Image 1]'
+      declaredHumanMessageId: messageId,
+      body: reference ? 'Read the original [Image 1: ' + JSON.stringify(file.path) + ']' : 'Read the original [Image 1]'
     })
     expect(delivered).toMatchObject({ key, admission: { admission: { native: { requestId: sent[0]!.id },
       intent: { messageId, message: { inputImages: [{ upload }] } } } } })
@@ -153,6 +158,18 @@ it('rejoins a draft image after semantic Run replacement and a separate Host pro
     expect(await rpc.call('agent.input.resource', { key: wrong.key, index: 0, revision: unrelated.revision, maxBytes: bytes.length }))
       .toMatchObject({ status: 'unavailable' })
     expect(await prompts()).toEqual(sent)
+
+    // A separate healthy input must still get the actual inline bytes, even
+    // when the unrelated upload remains parked on the same recipient.
+    const healthy = await rpc.call('agent.input.submit', { ...input, operationId: 'independent-after-rejoin' })
+    await until(() => core.inspectAgentInput({ key: healthy.key }), item => item?.status === 'admitted', 'independent original image')
+    const all = await prompts()
+    expect(all).toHaveLength(2)
+    expect(all[0]).toEqual(sent[0])
+    expect(all[1]).toMatchObject({ pid: resume.pid, params: { sessionId: nativeSessionId, prompt: inline } })
+    expect(parseAgentMuxMessageFrame(all[1]!.params.prompt[0]!.text)).toMatchObject({
+      declaredHumanMessageId: promptMessageId(healthy.key), body: 'Read the original [Image 1]'
+    })
   } finally {
     if (current) await core.stopAgent(current.agentSessionId, current.run, { operationId: 'stop-image-conversation' })
   }
