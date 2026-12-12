@@ -905,6 +905,7 @@
     "automation-navigation": "apps/desktop/test/settings-message-tool.test.tsx",
     "automation-fields": "apps/desktop/test/automation-defaults.test.tsx",
     "automation-calendar": "apps/desktop/test/mote-calendar.test.tsx",
+    "schedule-occurrence-inspection": "apps/desktop/test/calendar-schedule-control.test.tsx",
     "automation-calendar-cost": "apps/desktop/test/mote-calendar-related-cost.test.tsx",
     "published-settings": "apps/desktop/test/settings-modules-control.test.ts",
     "recall-card-attribution": "apps/desktop/test/recall-card-update.test.ts",
@@ -1148,6 +1149,8 @@
       "member-event-dispatch",
       "focus-source-isolation",
       "automation-calendar-cost",
+      "automation-hooks-settings",
+      "schedule-occurrence-inspection",
       "published-settings",
       "recall-card-attribution",
       "recall-reading-points",
@@ -1429,6 +1432,7 @@
       "automation-navigation",
       "automation-fields",
       "automation-calendar",
+      "schedule-occurrence-inspection",
       "composer-line-selection",
       "composer-follow-up-refresh",
       "focus-document-consumer",
@@ -1542,5 +1546,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "5d1e356780257110ea4a4d598680901d8d85c7eefa6c8fa0160dc31e0fe922e2"
+  "revision": "b861ccc7e02b31d259d9edcbde962bfdb22723d032f92fd0864334f3b8c5a46c"
 }
