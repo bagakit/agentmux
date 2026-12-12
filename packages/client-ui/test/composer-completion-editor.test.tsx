@@ -172,16 +172,16 @@ it('keeps detailed Agent references in one list without changing exact keyboard 
   const references = [
     { text: '@Same', label: '研究下', description: 'This Mac · Project One · agent-one', group: 'Agents', layout: 'list' as const, searchText: 'Same research one', insertText: agent('agent-one') },
     { text: '@Same', label: '研究下', description: 'This Mac · Project Two · agent-two', group: 'Agents', layout: 'list' as const, searchText: 'Same research two', insertText: agent('agent-two') },
-    { text: '@notes', label: 'notes', description: 'Project One / notes', group: 'Files / Folders', searchText: 'Same notes' }
+    { text: '@notes', label: 'notes', description: 'Project One / notes', group: 'Motes', searchText: 'Same notes' }
   ]
   const { queued } = await mount('@Same', { references }, true)
   await caretAtText('@Same')
   const agentGroup = document.querySelector<HTMLElement>('.composer__suggestion-group[aria-label="Agents"]')!
-  const fileGroup = document.querySelector<HTMLElement>('.composer__suggestion-group[aria-label="Files / Folders"]')!
+  const moteGroup = document.querySelector<HTMLElement>('.composer__suggestion-group[aria-label="Motes"]')!
   expect(agentGroup.dataset.completionLayout).toBe('list')
-  expect(fileGroup.hasAttribute('data-completion-layout')).toBe(false)
+  expect(moteGroup.hasAttribute('data-completion-layout')).toBe(false)
   expect([...agentGroup.querySelectorAll('[role="option"]')]).toHaveLength(2)
-  expect([...fileGroup.querySelectorAll('[role="option"]')]).toHaveLength(1)
+  expect([...moteGroup.querySelectorAll('[role="option"]')]).toHaveLength(1)
   expect(agentGroup.textContent).toContain('Project Two · agent-two')
   await key('ArrowDown'); expect(document.activeElement).toBe(options()[0])
   await key('ArrowDown'); expect(document.activeElement).toBe(options()[1])
@@ -270,11 +270,11 @@ it('navigates actual grouped rows and columns and scrolls only the choice list b
 
 it('continues directory queries but commits final skill/file choices using the maintained insertion handle', async () => {
   const onQuery = vi.fn()
-  const { update, insertion } = await mount('before @sr after', { references: [{ text: '@src/', description: 'Directory', keepOpen: true, insertText: '@src/' }], onCompletionQuery: onQuery })
-  await caretAtText('@sr'); await act(async () => options()[0]!.click())
-  expect(draft()).toBe('before @src/ after'); expect(onQuery).toHaveBeenLastCalledWith({ kind: 'reference', query: 'src/' })
-  const file = { text: '@src/a.ts', description: 'Original file', insertText: encodeSemanticReference({ token: '', kind: 'file', label: 'a.ts', reference: '@src/a.ts' }) }
-  await update({ references: [file] }); await act(async () => options()[0]!.click())
+  const { update, insertion } = await mount('before &sr after', { materials: [{ text: '&src/', description: 'Directory', keepOpen: true, insertText: '&src/' }], onCompletionQuery: onQuery })
+  await caretAtText('&sr'); await act(async () => options()[0]!.click())
+  expect(draft()).toBe('before &src/ after'); expect(onQuery).toHaveBeenLastCalledWith({ kind: 'material', query: 'src/' })
+  const file = { text: '&src/a.ts', description: 'Original file', insertText: encodeSemanticReference({ token: '', kind: 'file', label: 'a.ts', reference: '@src/a.ts' }) }
+  await update({ materials: [file] }); await act(async () => options()[0]!.click())
   expect(draft()).toBe('before ' + file.insertText + '  after')
   const beforeTool = draft()
   await act(async () => insertion().insert(() => '$original-skill ', { separate: true }))
@@ -379,4 +379,81 @@ it('keeps the focused Agent when live activity reorders suggestions', async () =
   await key('Enter')
   expect(draft()).toBe(agent('a') + ' ')
   expect(scene.submitted).not.toHaveBeenCalled()
+})
+
+function pendingChoice() {
+  let finish!: (value: string) => void
+  const result = new Promise<string>(resolve => { finish = resolve })
+  const resolveInsertText = vi.fn(() => result)
+  return { item: { id: 'm1', text: '@Same', description: 'Exact Mote', resolveInsertText }, finish }
+}
+
+it.each(['Escape', 'move', 'scope', 'removed', 'disabled'] as const)(
+  'cancels asynchronous resolution when the original choice no longer owns this caret (%s)', async reason => {
+    const { item, finish } = pendingChoice()
+    const props = { references: [item], completionScope: 'original' }
+    const scene = await mount('before @Sa after', props, true)
+    await caretAtText('@Sa')
+    expect(item.resolveInsertText).not.toHaveBeenCalled()
+    await key('Tab')
+    await key('Tab')
+    expect((await key('Enter')).defaultPrevented).toBe(true)
+    expect(scene.queued).not.toHaveBeenCalled()
+    expect(item.resolveInsertText).toHaveBeenCalledTimes(1)
+    expect(draft()).toBe('before @Sa after')
+    if (reason === 'Escape') await key('Escape')
+    if (reason === 'move') {
+      await caretAtText('before')
+      await caretAtText('@Sa')
+    }
+    if (reason === 'scope') await scene.update({ ...props, completionScope: 'different' })
+    if (reason === 'removed') await scene.update({ ...props, references: [{ ...item, id: 'm2' }] })
+    if (reason === 'disabled') await scene.disable()
+    await act(async () => finish(agent('m1')))
+    expect(draft()).toBe('before @Sa after')
+    expect(scene.changed).not.toHaveBeenCalled()
+    expect(scene.submitted).not.toHaveBeenCalled()
+    expect(document.body.textContent).not.toContain('Preparing reference')
+  }
+)
+
+it('retains source failure beside its original choice and retries the exact item without submitting', async () => {
+  const { item, finish } = pendingChoice()
+  item.resolveInsertText.mockRejectedValueOnce(new Error('Original Host unavailable'))
+  const scene = await mount('before @Sa after', { references: [item] }, true)
+  await caretAtText('@Sa')
+  await key('Tab')
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Original Host unavailable')
+  expect(draft()).toBe('before @Sa after')
+  await act(async () => options()[0]!.click())
+  await act(async () => finish(agent('m1')))
+  expect(item.resolveInsertText).toHaveBeenCalledTimes(2)
+  expect(draft()).toBe('before ' + agent('m1') + '  after')
+  expect(scene.submitted).not.toHaveBeenCalled()
+  await act(async () => editor().commands.undo())
+  expect(draft()).toBe('before @Sa after')
+})
+
+it('keeps URL parameters, email, pasted shell conjunctions and IME text out of both shortcut menus', async () => {
+  const query = vi.fn(), initial = 'a@example.com https://example.com/?a=b&x=c &&'
+  const { update, changed } = await mount(initial, {
+    references: [{ text: '@example.com', description: '' }],
+    materials: [{ text: '&x', description: '' }],
+    onCompletionQuery: query
+  })
+  for (const text of ['a@', 'a@example.com', '?a=b&', 'a=b&x', ' &', ' &&']) {
+    await caretAtText(text)
+    expect(options()).toHaveLength(0)
+  }
+  expect(query.mock.calls.filter(([value]) => value)).toEqual([])
+  expect(changed).not.toHaveBeenCalled()
+  const config = { command: '/', skill: '$', reference: '#', material: '%', keywords: true }
+  await update({ completionConfig: config, materials: [{ text: '&x', description: 'Specification' }], onCompletionQuery: query })
+  await act(async () => { editor().commands.insertContent(' %x') })
+  expect(query).toHaveBeenLastCalledWith({ kind: 'material', query: 'x' })
+  expect(options()).toHaveLength(1)
+  await key('Tab', { isComposing: true })
+  expect(draft()).toBe(initial + ' %x')
+  await update({ completionConfig: { ...config, material: null }, onCompletionQuery: query })
+  expect(query).toHaveBeenLastCalledWith(null)
 })

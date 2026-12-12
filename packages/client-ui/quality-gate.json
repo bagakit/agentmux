@@ -65,6 +65,7 @@
     "recall-message-markdown": "packages/client-ui/test/note-message-markdown.test.ts",
     "composer-line-selection": "apps/desktop/test/composer-paste-selection.test.tsx",
     "composer-editing": "packages/client-ui/test/composer-editing.test.tsx",
+    "composer-completion-editor": "packages/client-ui/test/composer-completion-editor.test.tsx",
     "composer-stream": "apps/desktop/scripts/fixtures/agent-region-identity-menu/composer-stream.cjs",
     "composer-editing-frames": "apps/desktop/scripts/fixtures/composer-editing/benchmark.mjs",
     "note-message-previews": "apps/desktop/test/recall-knowledge-cards.test.tsx",
@@ -111,6 +112,7 @@
       "note-author-visibility",
       "agent-selector-lazy-search",
       "composer-editing",
+      "composer-completion-editor",
       "composer-editing-frames",
       "composer-stream",
       "note-message-previews"
@@ -165,6 +167,7 @@
       "recall-message-markdown",
       "composer-line-selection",
       "composer-editing",
+      "composer-completion-editor",
       "composer-editing-frames",
       "composer-stream",
       "note-message-previews",
@@ -180,7 +183,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "a762476dff7ab4b699e29a784b5fdbf88033351173139e4c5dcf71b484857342",
+  "revision": "6321747e5724ebb1770afeb748b54d9e1ca3d7e4bb501350d7761a8609d903ec",
   "benchmarks": {
     "composer-editing": {
       "config": "packages/client-ui/test/composer-editing.config.mts",

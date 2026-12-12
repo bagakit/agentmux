@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { act, createRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Editor } from '@tiptap/core'
@@ -530,4 +531,37 @@ it('reveals the whole paste when joining the last visible line to the folded mid
   expect(changed).toHaveBeenLastCalledWith('a\nb\nc\nd\nefAFTER')
   expect(field.lastElementChild?.textContent).toContain('efAFTER')
   expect(field.lastElementChild?.classList.contains('composer-long-paste-hidden')).toBe(false)
+})
+
+it('selects only material candidates with & and mentions with @, preserving surrounding text and existing references', async () => {
+  const agent = semantic.encodeSemanticReference({ kind: 'agent', token: '@same', label: 'Same', reference: 'amux://agent/actor' })
+  const file = semantic.encodeSemanticReference({ kind: 'file', token: '&same', label: 'Same', reference: '@same.txt' })
+  const changed = vi.fn()
+  const query = vi.fn()
+  const body = file + ' 开始 @same &same 结束'
+  function Scene() {
+    const [value, setValue] = useState(body)
+    return <ClientUiProvider platform={platform}><ComposerCompletionEditor aria-label="Draft" placeholder="Message" disabled={false}
+      value={value} onValueChange={next => { setValue(next); changed(next) }} onKeyDown={vi.fn()} onCompletionQuery={query}
+      references={[{ id: 'actor', text: '@same', description: 'Mention actor', insertText: agent }]}
+      materials={[{ id: 'file', text: '&same', description: 'Reference file', insertText: file }]} /></ClientUiProvider>
+  }
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => root.render(<Scene />))
+  const field = host.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!
+  const editor = field.editor
+  const options = () => [...document.querySelectorAll('[role="option"]')].map(node => node.textContent)
+  const end = editor.state.doc.content.size - 1 - ' 结束'.length
+  await act(async () => { editor.commands.setTextSelection(end - ' &same'.length) })
+  expect(query).toHaveBeenLastCalledWith({ kind: 'reference', query: 'same' })
+  expect(options()).toEqual(['@sameMention actor'])
+  await act(async () => { editor.commands.setTextSelection(end) })
+  expect(query).toHaveBeenLastCalledWith({ kind: 'material', query: 'same' })
+  expect(options()).toEqual(['&sameReference file'])
+  await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })) })
+  expect(changed).toHaveBeenLastCalledWith(body.replace('&same', file + ' '))
+  await act(async () => { editor.commands.undo() })
+  expect(documentDraft(editor.getJSON())).toBe(body)
 })

@@ -209,7 +209,7 @@ describe('Messages and Connectors settings', () => {
     expect(api.deviceManagement.link).toHaveBeenCalledTimes(1)
   })
   it('in-app conversation reaches the original preference owners and read-only references while keeping input drafts and save baselines', async () => {
-    const completion = { command: '/', skill: '$', reference: '@', keywords: true }
+    const completion = { command: '/', skill: '$', reference: '@', material: '&', keywords: true }
     const before = await api.config.get()
     await api.config.save({ ...before, messageToolInitialLayout: 'one-line', messageToolCompletion: completion }, before)
     const realSave = api.config.save.bind(api.config)

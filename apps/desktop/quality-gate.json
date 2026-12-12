@@ -836,6 +836,9 @@
     "hidden-session-presentation": "apps/desktop/test/hidden-session-presentation.test.tsx",
     "input-correlation": "apps/desktop/test/terminal-input-performance.test.ts",
     "composer-candidate-cost": "apps/desktop/test/composer-candidate-cost.test.tsx",
+    "composer-material-sources": "apps/desktop/test/composer-material-sources.test.tsx",
+    "composer-completion-consumers": "apps/desktop/test/composer-completion-consumers.test.tsx",
+    "composer-mote-mentions": "apps/desktop/test/composer-mote-mentions.test.tsx",
     "terminal-link-demand": "apps/desktop/test/terminal-link-mount.test.tsx",
     "terminal-observation-lifetime": "apps/desktop/test/terminal-incident-product.test.tsx",
     "navigation-layout-reads": "apps/desktop/test/window-overlay-layer-contract.test.tsx",
@@ -1144,6 +1147,9 @@
       "hidden-session-presentation",
       "input-correlation",
       "composer-candidate-cost",
+      "composer-material-sources",
+      "composer-completion-consumers",
+      "composer-mote-mentions",
       "terminal-link-demand",
       "navigation-layout-reads",
       "mote-entry-cost",
@@ -1419,6 +1425,9 @@
       "hidden-session-presentation",
       "input-correlation",
       "composer-candidate-cost",
+      "composer-material-sources",
+      "composer-completion-consumers",
+      "composer-mote-mentions",
       "terminal-observation-lifetime",
       "navigation-layout-reads",
       "mote-entry-cost",
@@ -1598,5 +1607,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "0cca11b393c72cfa2eddc8fbcb0906a1b614ab418fb967da0bc65eb10ae82dae"
+  "revision": "ba5f44230540c077019f4fcb527df3e0404cc6aeb3f13277bcb492d324204a4b"
 }

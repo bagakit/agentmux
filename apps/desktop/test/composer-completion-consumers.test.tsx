@@ -35,6 +35,12 @@ async function choose(find: (button: HTMLButtonElement) => boolean) {
 beforeEach(() => {
   vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
+  vi.spyOn(api.browser, 'listTargets').mockResolvedValue({ targets: [], coverage: 'complete' } as Awaited<ReturnType<typeof api.browser.listTargets>>)
+  vi.spyOn(api.browser, 'onTargetsChanged').mockReturnValue(() => {})
+  vi.spyOn(api.capsules, 'call').mockResolvedValue({ capsules: [], issues: [] })
+  vi.spyOn(api.notebooks, 'readLibrary').mockRejectedValue(new Error('Notes offline'))
+  vi.spyOn(api.notebooks, 'onChange').mockReturnValue(() => {})
+  vi.spyOn(api.files, 'list').mockResolvedValue({ status: 'listed', files: [], complete: true, partialReason: null, omitted: 'none' })
   vi.spyOn(api.files, 'readDirectory').mockResolvedValue([{ path: 'src', name: 'src', isDirectory: true, isSymlink: false }, { path: 'notes.md', name: 'notes.md', isDirectory: false, isSymlink: false }])
   vi.spyOn(api.ui, 'listAgentSkills').mockResolvedValue([{ name: 'review', path: _historyFixturePath("original/skills/review/SKILL.md"), description: 'Original project skill', source: 'project' }])
   vi.spyOn(api.ui, 'listWorkspaceSkills').mockResolvedValue([{ name: 'review', path: _historyFixturePath("original/skills/review/SKILL.md"), description: 'Original project skill', source: 'project' }])
@@ -142,13 +148,19 @@ it('a failed directory read keeps exact Agent choices and ordinary draft editing
   directory.mockRejectedValueOnce(new Error('Original workspace unavailable'))
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   await text('@Review')
+  await wait(() => expect(options()).toHaveLength(2))
+  expect(directory).not.toHaveBeenCalled()
+  expect(api.browser.listTargets).not.toHaveBeenCalled()
+  expect(api.capsules.call).not.toHaveBeenCalled()
+  expect(api.notebooks.readLibrary).not.toHaveBeenCalled()
+  await text('&src')
   await wait(() => expect(document.body.textContent).toContain('Original workspace unavailable'))
-  expect(options()).toHaveLength(2)
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Retry')!.click())
-  await text('@src')
+  expect(options().some(button => button.textContent?.includes('Review Agent'))).toBe(false)
+  const retry = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Retry' && button.parentElement?.textContent?.includes('Original workspace unavailable'))
+  await act(async () => retry!.click())
   await choose(button => button.textContent?.includes('src') ?? false)
   await wait(() => expect(directory).toHaveBeenCalledWith('workspace', 'src'))
-  expect(dom.draft()).toBe('@src/')
+  expect(dom.draft()).toBe('&src/')
 })
 
 it('Launcher consumes the same configured skill and Agent menu without starting an Agent or losing the original launch draft', async () => {
@@ -173,7 +185,7 @@ it('same Session source replacement retires its open skill menu and late files, 
   directory.mockImplementationOnce(() => new Promise(resolve => { oldFiles = resolve }))
     .mockResolvedValue([{ name: 'current.txt', path: 'current.txt', isDirectory: false, isSymlink: false }])
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  await text('@')
+  await text('&')
   await wait(() => expect(directory).toHaveBeenCalledTimes(1))
   await dom.click('.composer-tool--mode')
   await act(async () => dom.container.querySelector('[aria-label="Choose a skill"]')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
@@ -185,7 +197,7 @@ it('same Session source replacement retires its open skill menu and late files, 
   expect(document.querySelector('.search-choice[role="dialog"]')).toBeNull()
   await act(async () => oldFiles([{ name: 'obsolete.txt', path: 'obsolete.txt', isDirectory: false, isSymlink: false }]))
   expect(options().some(option => option.textContent?.includes('obsolete.txt'))).toBe(false)
-  expect(editor()).toBe(retainedEditor); expect(dom.draft()).toBe('@')
+  expect(editor()).toBe(retainedEditor); expect(dom.draft()).toBe('&')
 })
 
 it('an open Agent menu reuses identity projection when unrelated streaming tokens change, then updates a real renamed candidate', async () => {
@@ -274,4 +286,124 @@ it('refreshes an open Agent reference menu from an exact mounted reading without
   await wait(() => expect(options()).toHaveLength(1))
   await choose(button => button.textContent?.includes('Review remote') ?? false)
   expect(expandSemanticReferences(dom.draft()!).trim()).toBe('amux://host/remote-worker/agent/same?runtime=worker-runtime')
+})
+
+it('keeps the same name distinct, inserts a file at the original caret and leaves directory reads idle for mentions and ordinary prose', async () => {
+  const directory = vi.mocked(api.files.readDirectory)
+  directory.mockResolvedValue([{ path: 'Review Agent.md', name: 'Review Agent.md', isDirectory: false, isSymlink: false }])
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  for (const value of ['text', 'contact@example.invalid', 'a && b', 'https://host/?a=x&b=y', 'look @Review']) await text(value)
+  await wait(() => expect(options()).toHaveLength(2))
+  expect(directory).not.toHaveBeenCalled()
+  for (const word of ['&R', '&Re', '&Rev', '&Revi']) await text('look ' + word + ' now', 5 + word.length)
+  await wait(() => expect(options()).toHaveLength(1))
+  await choose(button => button.textContent?.includes('Review Agent.md') ?? false)
+  expect(directory).toHaveBeenCalledOnce()
+  expect(api.files.list).toHaveBeenCalledOnce()
+  expect(api.browser.listTargets).toHaveBeenCalledOnce()
+  expect(api.notebooks.readLibrary).toHaveBeenCalledOnce()
+  expect(expandSemanticReferences(dom.draft()!)).toBe('look @Review Agent.md  now')
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => editor().commands.undo())
+  expect(dom.draft()).toBe('look &Revi now')
+})
+
+it.each(['Session', 'Launcher'])('%s opens References even when typing the prefix is disabled and inserts into the retained selection', async surface => {
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  useAppStore.setState({ config: { ...composerConfig, messageToolCompletion: { command: '/', skill: '$', reference: '@', material: null, keywords: true } } })
+  if (surface === 'Session') {
+    await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+    await dom.click('.composer-tool--mode')
+  } else {
+    useLauncherState.setState({ sections: { workspace: { agents: 'expanded', terminal: 'hidden' } } })
+    useAppStore.setState({ tabs: { launcher: createWorkbenchTab('launcher', { regionId: 'region', kind: 'launcher', workspaceId: 'workspace' }) }, activeWorkspaceId: 'workspace' })
+    await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
+  }
+  await text('before &notes after', 13)
+  expect(api.files.readDirectory).not.toHaveBeenCalled()
+  await act(async () => { editor().commands.setTextSelection({ from: 8, to: 14 }) })
+  await dom.click('[aria-label="Choose a reference"]')
+  const find = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-choice]')].find(button => button.textContent?.includes('notes.md'))
+  await wait(() => expect(find()).toBeDefined())
+  await act(async () => find()!.click())
+  await wait(() => expect(editor().getJSON().content?.[0]?.content).toContainEqual(expect.objectContaining({ type: 'toolReference', attrs: expect.objectContaining({ reference: '@notes.md' }) })))
+  expect(editor().getText()).toMatch(/^before .* after$/u)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('submits only the selected Browser document identity from the original Session, with no URL or title', async () => {
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  const targets = ['first', 'second'].map(id => ({ id, workspaceId: 'workspace', source: 'embedded' as const,
+    status: 'ready' as const, title: 'Quarterly plan', url: 'https://example.org/plan?private=query',
+    navigationId: 'document-' + id, capabilities: [] }))
+  vi.mocked(api.browser.listTargets).mockResolvedValue({ coverage: 'complete', targets })
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('check &quarter')
+  await choose(button => button.textContent?.includes('second') ?? false)
+  const draft = dom.draft()!
+  expect(parseComposerDraft(draft)).toContainEqual(expect.objectContaining({
+    reference: expect.objectContaining({ kind: 'material', label: 'Quarterly plan' })
+  }))
+  await dom.click('[data-tool-reference="material"] .composer-file__name')
+  await wait(() => expect(document.querySelector('.composer-material-detail')?.textContent).toContain('document-second'))
+  expect(document.querySelector('.composer-material-detail')?.textContent).not.toContain('Open file')
+  expect(send).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe(draft)
+  await dom.click('[data-tool-reference="material"] .composer-file__name')
+  await act(async () => editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })))
+  expect(send).toHaveBeenCalledOnce()
+  const body = send.mock.calls[0]![1]
+  expect(body).toBe(expandSemanticReferences(draft))
+  expect(JSON.parse(body.slice('check Browser '.length))).toMatchObject({
+    method: 'browser.targets', params: {}, expected: { browserId: 'second', navigationId: 'document-second' }
+  })
+  expect(body).not.toMatch(/first|private|example.org|Quarterly/)
+})
+
+it('limits a long file list after filtering and navigates mixed-case folders in the picker without editing the draft', async () => {
+  const read = vi.mocked(api.files.readDirectory)
+  const directory = 'Project Notes'
+  const child = 'Decision.md'
+  read.mockResolvedValueOnce([...Array.from({ length: 60 }, (_, i) => ({
+    name: i + '.txt', path: i + '.txt', isDirectory: false, isSymlink: false
+  })), { name: directory, path: directory, isDirectory: true, isSymlink: false }])
+    .mockResolvedValueOnce([{ name: child, path: directory + '/' + child, isDirectory: false, isSymlink: false }])
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('review')
+  await dom.click('.composer-tool--mode')
+  await dom.click('[aria-label="Choose a reference"]')
+  const files = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [aria-label="Files / Folders"] [data-choice]')]
+  await wait(() => expect(files()).toHaveLength(30))
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Find references"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'pRoJ')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(files()).toHaveLength(1)
+  await act(async () => files()[0]!.click())
+  await wait(() => expect(files()[0]?.textContent).toContain(child))
+  expect(read).toHaveBeenLastCalledWith('workspace', directory)
+  expect(input.value).toBe(directory + '/')
+  expect(dom.draft()).toBe('review')
+  await act(async () => files()[0]!.click())
+  await wait(() => expect(expandSemanticReferences(dom.draft()!).trim()).toBe('review @Project Notes/Decision.md'))
+})
+
+it('finds nested names without opening every directory and offers the directory itself after navigation', async () => {
+  const names = vi.mocked(api.files.list)
+  names.mockResolvedValue({ status: 'listed', files: ['src/Nested/Manual.md'], complete: false, partialReason: 'limit', omitted: 'none' })
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('&')
+  expect(names).not.toHaveBeenCalled()
+  await text('&Ma')
+  await text('&manual')
+  await wait(() => expect(document.body.textContent).toContain('Partial search'))
+  await choose(button => button.textContent?.includes('Manual.md') ?? false)
+  expect(names).toHaveBeenCalledOnce()
+  expect(api.files.readDirectory).toHaveBeenCalledOnce()
+  expect(expandSemanticReferences(dom.draft()!).trim()).toBe('@src/Nested/Manual.md')
+  await text('&src/')
+  await choose(button => button.textContent?.includes('Reference this folder') ?? false)
+  expect(expandSemanticReferences(dom.draft()!).trim()).toBe('@src')
 })

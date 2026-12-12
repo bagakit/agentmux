@@ -23,7 +23,8 @@ function alternate(entry: AgentMuxControlSettingEntry) {
   if (entry.kind === 'boolean') return !entry.value
   if (entry.key === 'messageToolCompletion.command') return '!'
   if (entry.key === 'messageToolCompletion.skill') return '%'
-  if (entry.key === 'messageToolCompletion.reference') return '&'
+  if (entry.key === 'messageToolCompletion.reference') return '#'
+  if (entry.key === 'messageToolCompletion.material') return '~'
   if (entry.kind === 'number' && !entry.enum) return entry.value + 1
   if (entry.kind === 'string' && entry.key.startsWith('continuity.') && !entry.enum) return 'Keep the original conversation.\nRespect its confirmed constraints.'
   if (entry.key === 'automation.checkInQuietStart') return ([23, 30].map(value => String(value).padStart(2, '0')).join(':'))

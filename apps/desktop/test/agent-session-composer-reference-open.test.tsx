@@ -7,6 +7,7 @@ import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessio
 import { api } from '../src/renderer/src/lib/api'
 import { encodeSemanticReference } from '@agentmux/client-ui/composer-semantic-reference'
 import { documentKey, fileTabId } from '../src/renderer/src/lib/workbench-tabs'
+import { mainRegionReference } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 
@@ -63,9 +64,9 @@ it('reveals a clicked reference in its Agent Workspace while another Workspace i
     .toEqual({ path, content: 'export const card = true\n', revision: 'r1' }))
 
   const { state, tabId } = expectFilePlaced(path)
-  expect(state.layouts.workspace?.groups.find((group) => group.id === 'target-group')?.activeTabId).toBe(tabId)
+  expect(mainRegionReference(state.workbenchSpaceSelection)?.tabId).toBe(tabId)
   expect(api.files.observe).toHaveBeenCalledTimes(1)
-  expect(api.files.observe).toHaveBeenCalledWith('workspace', path)
+  expect(api.files.observe).toHaveBeenCalledWith('workspace', path, true)
   expect(state.layouts.other).toBe(currentLayout)
   expect(state.activeWorkspaceId).toBe('workspace')
   expect(state.mainSurface).toBe('workbench')
@@ -83,7 +84,7 @@ it('reveals a cached reference without another filesystem read', async () => {
   const read = vi.spyOn(api.files, 'read')
   await clickReference(path)
   const { state, tabId } = expectFilePlaced(path)
-  expect(state.layouts.workspace?.groups.find((group) => group.id === 'target-group')?.activeTabId).toBe(tabId)
+  expect(mainRegionReference(state.workbenchSpaceSelection)?.tabId).toBe(tabId)
   expect(state.activeWorkspaceId).toBe('workspace')
   expect(state.mainSurface).toBe('workbench')
   expect(read).not.toHaveBeenCalled()
@@ -169,7 +170,7 @@ it('retains reference reading, removal and a healthy input when its original Wor
 it.each(['component', 'file'] as const)('a split Session opens a selected %s through its original native or project owner', async kind => {
   const path = 'src/selected.ts', { draft, sessionBefore } = prepareReference(path, kind)
   const project = { ...composerConfig.workspaces[0]!, id: 'project-resource', name: 'Project resources', path: _hygiene_fixturePath('other-project') }
-  const boundSession = { ...sessionBefore!, toolExecution: { bindingId: 'original-reference-binding', resourceHostId: project.hostId, resourceRuntimeId: 'project-runtime', workspacePath: project.path } }
+  const boundSession = { ...sessionBefore!, workPlacement: { agentHostId: sessionBefore!.hostId, resourceHostId: project.hostId }, toolExecution: { bindingId: 'original-reference-binding', resourceHostId: project.hostId, resourceRuntimeId: 'project-runtime', workspacePath: project.path } }
   useAppStore.setState(state => ({ sessions: [boundSession as typeof state.sessions[number]],
     config: { ...state.config!, workspaces: [...state.config!.workspaces, project] }, layouts: { ...state.layouts, [project.id]: createWorkspaceLayout('resource-group') } }))
   const read = vi.spyOn(api.files, 'read').mockImplementation(async (_workspaceId, path) => ({ status: 'read', document: { path, content: 'ORIGINAL OWNER BYTES', revision: 'original-reference' } }))
