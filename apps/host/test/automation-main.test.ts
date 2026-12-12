@@ -37,9 +37,17 @@ it('lets the authenticated private Main watch the exact room through amux, read 
   const address={subscriptionId,sequence:page.events[0].sequence}
   const original=await cli('context','read',address)
   expect(original).toMatchObject({...address,source:f.source,event:{text:body}})
+  const matches={target,receiptId:latest.id}
+  const batch=await cli('automation','hits',matches)
+  expect(batch).toMatchObject({source:f.source,items:[{sequence:address.sequence,truncated:true}],next:null})
+  const hit={...matches,sequence:batch.items[0].sequence}
+  expect((await cli('automation','hit',hit)).event).toEqual(original.event)
+  await expect(f.agent.call('automation.hit',{...hit,after:1})).rejects.toMatchObject(denied)
   await expect(f.agent.call('context.send',{subscriptionId,operationId:'without-approval'})).rejects.toMatchObject(denied)
   const stopped=await cli('automation','hook',{...request,enabled:false,rule:{...request.rule,revision:configured.rules[0].revision}})
   expect(stopped.rules[0]).toMatchObject({enabled:false,revision:2})
+  await expect(f.agent.call('automation.hit',hit)).rejects.toMatchObject(denied)
+  expect((await f.agent.call('context.read',address)).event.text).toBe(body)
   const checked=f.collect.mock.calls.length
   expect(checked).toBeGreaterThan(0)
   await f.arrive('Later update',0)

@@ -40,6 +40,55 @@ async function batch(access?:AutomationHookRule['access'], read:'metadata'|'summ
   return {f,facts,worker,events,ownsInput,start,request,hit,readHit,hooks,dispatch,config,threads,receipt}
 }
 
+it.each(['full','summary','metadata'] as const)('lets only the current private Main read its own %s matches across handoff',async read=>{
+  vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']})
+  const f=fixture(true)
+  // The original private Main delivered this batch before the current Main took over.
+  const main={...person,agent:{hostId:'local',agentSessionId:'private'}}
+  const prior={...person,agent:{hostId:'local',agentSessionId:'previous'}}
+  f.changeMain('previous')
+  const threads={dispatch:async()=>({conversationId:'original',agentSessionId:'previous',messageId:'received'}),
+    isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
+  f.host.runner.start({threads,resource:async()=>({path:'/homes'})})
+  await f.host.owner.call('context.subscribe',{...ref,target,source,userId:'local',scope:{read}},person)
+  await f.host.automationHooks.call('automation.hook',{target,...ref,enabled:false,delegated:true,delegatedObservation:'main'},person)
+  const watch={target,...ref,enabled:true,rule:{event:'mention',destination:{kind:'mote'},
+    prompt:'Check the decision privately.',revision:0,debounceMs:0,maxWaitMs:30000}} as const
+  await f.host.automationHooks.call('automation.hook',watch,prior)
+  f.collect.mockResolvedValueOnce({cursor:'1',more:false,events:Array.from({length:34},(_,i)=>({
+    id:'m'+i,at:Date.now()+1,kind:'text',senderId:'a',text:'message '+i,
+    automationEvent:i===12||i===33?'mention':'group'
+  }))})
+  vi.setSystemTime(Date.now()+10)
+  await f.host.runner.poll()
+  await f.host.runner.poll()
+  const receipt=(await f.host.owner.call('context.sharing',{source},person)).items[0]!.latest!
+  expect(receipt.execution).toMatchObject({status:'accepted',agentSessionId:'previous',count:2})
+  const request={target,receiptId:receipt.id}
+  f.changeMain('private')
+  f.reopen()
+  const hooks=f.host.automationHooks
+  const first=await hooks.call('automation.hits',{...request,limit:1},main)
+  expect(first).toMatchObject({items:[{sequence:13}],next:13})
+  const last=await hooks.call('automation.hits',{...request,after:first.next!},main)
+  expect(last).toMatchObject({items:[{sequence:34}],next:null})
+  const hit={...request,sequence:34}
+  const current=await hooks.call('automation.hit',hit,main)
+  if(read==='full')expect(current.event?.text).toBe('message 33')
+  else {
+    expect(current.event).toBeUndefined()
+    expect(last.items[0]?.preview).toBeUndefined()
+  }
+  await expect(hooks.call('automation.hit',{...hit,sequence:14},main)).rejects.toMatchObject(deny)
+  await expect(hooks.call('automation.hit',{...hit,before:1},main)).rejects.toMatchObject(deny)
+  await expect(hooks.call('automation.hit',{...hit,target:other},main)).rejects.toMatchObject(deny)
+  await expect(hooks.call('automation.hit',hit,prior)).rejects.toMatchObject(deny)
+  expect((await f.host.owner.call('context.events',ref,main)).subscription.reviewed).toBe(0)
+  await hooks.call('automation.hook',{...watch,enabled:false,rule:{...watch.rule,revision:1}},main)
+  await expect(hooks.call('automation.hit',hit,main)).rejects.toMatchObject(deny)
+  expect((await f.host.owner.call('context.events',ref,main)).events).toHaveLength(10)
+})
+
 it('binds only A and C to a paged receipt, keeps B unread, and rechecks access on reopen',async()=>{
   const {f,facts,worker,ownsInput,start,request,readHit,hooks,dispatch,hit}=await batch('hits')
   expect(dispatch.mock.calls[0]?.[1]).toContain('amux automation hits')
