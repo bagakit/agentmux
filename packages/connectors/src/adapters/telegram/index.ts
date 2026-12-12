@@ -7,13 +7,23 @@ import type { ChannelStoragePort } from '../../channel-storage.js'
 import { TelegramClient } from './client.js'
 import { TelegramPublicationAdapter } from './publication.js'
 import { createTelegramApi } from './api.js'
-import { telegramConfig, telegramFailure, telegramId, telegramMessage, telegramTarget, telegramTopicId, type TelegramMessage, type TelegramUpdate, type TelegramUser } from './protocol.js'
+import { telegramConfig, telegramFailure, telegramId, telegramMessage, telegramTarget, telegramTopicId, telegramSucceeded, telegramRejection, type TelegramResponse, type TelegramMessage, type TelegramUpdate, type TelegramUser } from './protocol.js'
 
 type Witness = { raw: string; application: ConnectionConfig['application']; signal: AbortSignal; bot: TelegramUser; sourceBoundaryUnconfirmed: boolean }
 const owners = new Set<string>()
 const applicationKey = (config: ConnectionConfig) => JSON.stringify([config.application.domain, config.application.appId])
 const unknown = (): ConnectionObservation => ({ authentication: { state: 'ready' }, transport: { state: 'unknown', reason: 'not-started' }, intake: { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } })
 const unavailable = { state: 'unavailable', reason: 'platform-unavailable' } as const
+
+function pollFailure(response: TelegramResponse): ConnectionReceiverEnd {
+  const code = telegramRejection(response)
+  // A confirmed conflict belongs to another poller or webhook. Do not replace it.
+  if (code === 401 || code === 403 || code === 409) return { automatic: false, reason: 'native-rejected' }
+  const seconds = response.data.parameters?.retry_after, now = Date.now()
+  const retryAt = code === 429 && typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0
+    ? now + seconds * 1_000 : undefined
+  return { automatic: true, reason: 'check-failed', retryAt: retryAt !== undefined && Number.isSafeInteger(retryAt) ? retryAt : now + 5_000 }
+}
 
 /** Official Bot API long polling. Core input, durable intake and Publication remain the only delivery owners. */
 export class TelegramAdapter implements ConnectionAdapter, IngressAuthenticator {
@@ -75,7 +85,7 @@ export class TelegramAdapter implements ConnectionAdapter, IngressAuthenticator 
     if (owners.has(key)) return telegramFailure('TELEGRAM_RECEIVER_ALREADY_OWNED')
     owners.add(key)
     let bot: TelegramUser
-    try { bot = await this.client.identity(config, credential, input.signal, true) }
+    try { bot = await this.client.identity(config, credential, input.signal, true); input.signal.throwIfAborted() }
     catch (error) { owners.delete(key); throw error }
     const stopped = new AbortController(), ended = new AbortController(), signal = AbortSignal.any([input.signal, stopped.signal])
     let observed = false, connected = false, gaps = false
@@ -86,6 +96,7 @@ export class TelegramAdapter implements ConnectionAdapter, IngressAuthenticator 
     }
     signal.addEventListener('abort', () => finish({ automatic: false, reason: 'sdk-ended' }), { once: true })
     const save = (storage: ChannelStoragePort, name: string, value: unknown) => {
+      signal.throwIfAborted()
       const previous = storage.get(name); storage.put({ key: name, expectedRevision: previous?.revision ?? null, value: { kind: 'json', value } })
     }
     void (async () => {
@@ -98,16 +109,15 @@ export class TelegramAdapter implements ConnectionAdapter, IngressAuthenticator 
           const boundary = input.storage().get('telegram-initial-stream-boundary')
           const live = boundary?.value.kind === 'json' && boundary.value.value === true
           const response = await this.client.call(credential, 'getUpdates', { ...(offset === undefined ? {} : { offset }), timeout: live ? 30 : 0, limit: 100, allowed_updates: ['message'] }, signal)
-          if (response.status !== 200 || response.data.ok !== true || !Array.isArray(response.data.result)) {
-            // 409 includes an existing webhook/other poller. Never delete it or steal the native consumer.
-            finish({ automatic: ![401, 403, 409].includes(response.data.error_code!), reason: 'check-failed', retryAt: Date.now() + 5_000 }); return
-          }
+          if (signal.aborted) return
+          if (!telegramSucceeded(response) || !Array.isArray(response.data.result)) { finish(pollFailure(response)); return }
           connected = true
           // An exact empty short-poll response establishes the initial native cut.
           // Continuing traffic must never be required to fall silent for a long poll.
           if (!live && response.data.result.length === 0) save(input.storage(), 'telegram-initial-stream-boundary', true)
           let previous = (offset ?? 0) - 1
           for (const update of response.data.result as TelegramUpdate[]) {
+            if (signal.aborted) return
             if (!Number.isSafeInteger(update.update_id) || update.update_id <= previous) return telegramFailure('TELEGRAM_CURSOR_UNCONFIRMED')
             previous = update.update_id
             const raw = JSON.stringify(update), acknowledge = () => save(input.storage(), 'telegram-update-offset', update.update_id + 1)
@@ -127,7 +137,7 @@ export class TelegramAdapter implements ConnectionAdapter, IngressAuthenticator 
     return { close: () => finish({ automatic: false, reason: 'sdk-ended' }), closed: ended.signal,
       lifecycle: () => ended.signal.aborted ? { state: 'ended' as const, reason: (ended.signal.reason as ConnectionReceiverEnd).reason } : { state: connected ? 'ready' as const : 'starting' as const },
       observation: (): ConnectionObservation => ({ ...unknown(), transport: { state: ended.signal.aborted ? 'unavailable' : connected ? 'ready' : 'unknown', ...(!connected || ended.signal.aborted ? { reason: 'check-failed' as const } : {}) },
-        intake: gaps ? { state: 'unknown', reason: 'check-failed' } : observed ? { state: 'ready' } : { state: 'unknown', reason: 'not-started' } }) }
+        intake: ended.signal.aborted || gaps ? { state: 'unknown', reason: 'check-failed' } : observed ? { state: 'ready' } : { state: 'unknown', reason: 'not-started' } }) }
   }
   readonly roomDiscovery: RoomDiscoveryAdapter = {
     list: async () => ({ observation: unavailable, rooms: [], next: null }),

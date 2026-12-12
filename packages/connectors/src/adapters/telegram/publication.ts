@@ -2,8 +2,8 @@ import type { PublicationAdapter } from '../../publication-adapter.js'
 import type { PublicationMapping, PublicationOperation, PublicationReceipt } from '../../publication-store.js'
 import { parsePreparedPublication, type PreparedPublication, type PublicationEffectContext } from '../../publication-wire.js'
 import { publicationPlainText } from '../../publication-plain-text.js'
-import { TelegramClient, type TelegramResponse } from './client.js'
-import { telegramFailure, telegramId, telegramMessageId, telegramTarget, telegramTopicId, type TelegramMessage } from './protocol.js'
+import type { TelegramClient } from './client.js'
+import { telegramFailure, telegramId, telegramMessageId, telegramTarget, telegramTopicId, telegramSucceeded, telegramRejection, type TelegramResponse, type TelegramMessage } from './protocol.js'
 import { createHash } from 'node:crypto'
 
 const acceptsMention = (id: string) => /^[1-9][0-9]{0,15}$/u.test(id) && Number.isSafeInteger(Number(id))
@@ -36,8 +36,8 @@ export function prepareTelegramPublication(operation: Readonly<PublicationOperat
       ...(operation.effect === 'withdraw' ? {} : { text: (mention ? '@ ' : '') + publicationPlainText(operation), link_preview_options: { is_disabled: true } }) }) } }
 }
 function failure(response: TelegramResponse): PublicationReceipt {
-  const code = response.data.error_code
-  return response.data.ok === false && response.data.result === undefined && code === response.status && [400, 401, 403, 404, 429].includes(code)
+  const code = telegramRejection(response)
+  return code !== undefined && [400, 401, 403, 404, 429].includes(code)
     ? { state: 'not-applied', reason: code === 429 ? 'rate-limited' : code === 400 ? 'unsupported-format' : 'platform-rejected' }
     : { state: 'unknown', reason: 'effect-unconfirmed' }
 }
@@ -57,7 +57,7 @@ export class TelegramPublicationAdapter implements PublicationAdapter {
     try { bot = await this.client.identity(config, credential, signal) } catch { return { state: 'not-applied', reason: 'adapter-unavailable' } }
     try {
       const response = await this.client.call(credential, prepared.request.path.slice(1), JSON.parse(prepared.request.body!), signal)
-      if (response.status !== 200 || response.data.ok !== true || response.data.error_code !== undefined) {
+      if (!telegramSucceeded(response)) {
         const receipt = failure(response)
         if (receipt.state === 'not-applied' && receipt.reason === 'rate-limited') context?.reportRateLimit?.({ scopeKey: this.rateLimitScopes(prepared, target).request, observedAt: Date.now(),
           ...(typeof response.data.parameters?.retry_after === 'number' ? { resetSeconds: response.data.parameters.retry_after } : {}) })

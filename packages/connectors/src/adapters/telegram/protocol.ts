@@ -3,6 +3,15 @@ import type { ConnectionConfig } from '@agentmux/core/connections'
 import type { VerifiedIngressMessage } from '../../durable-ingress.js'
 
 export const TELEGRAM_ADAPTER_ID = 'telegram', TELEGRAM_DOMAIN = 'telegram.org'
+export type TelegramResponse = { status: number; data: { ok?: boolean; result?: unknown; error_code?: number; parameters?: { retry_after?: number } } }
+/** A contradictory envelope confirms neither an update page nor a platform refusal. */
+export function telegramSucceeded(response: TelegramResponse): boolean {
+  return response.status === 200 && response.data.ok === true && response.data.error_code === undefined
+}
+export function telegramRejection(response: TelegramResponse): number | undefined {
+  const code = response.data.error_code
+  return response.data.ok === false && response.data.result === undefined && code === response.status ? code : undefined
+}
 export function telegramFailure(code = 'TELEGRAM_SOURCE_UNCONFIRMED'): never {
   throw new AgentMuxError('The original Telegram operation is unconfirmed. Existing Agents and their input remain available.', code)
 }

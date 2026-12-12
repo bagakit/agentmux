@@ -1,8 +1,7 @@
 import type { ConnectionConfig } from '@agentmux/core/connections'
 import { readConnectionApiResponse } from '../../connection-api-response.js'
-import { telegramConfig, telegramFailure, telegramId, type TelegramUser } from './protocol.js'
+import { telegramConfig, telegramFailure, telegramId, telegramSucceeded, telegramRejection, type TelegramResponse, type TelegramUser } from './protocol.js'
 
-export type TelegramResponse = { status: number; data: { ok?: boolean; result?: unknown; error_code?: number; parameters?: { retry_after?: number } } }
 /** One native request; no automatic effect retry or secret-bearing exception crosses this boundary. */
 export class TelegramClient {
   private readonly identities = new Map<string, { credential: string; appId: string; user: TelegramUser }>()
@@ -27,14 +26,16 @@ export class TelegramClient {
     if (!refresh && old?.credential === credential && old.appId === config.application.appId) return old.user
     const user = await this.readIdentity(credential, signal)
     if (telegramId(user.id) !== config.application.appId) return telegramFailure('TELEGRAM_APPLICATION_MISMATCH')
+    signal?.throwIfAborted()
     this.identities.set(config.connectionId, { credential, appId: config.application.appId, user })
     return user
   }
   async readIdentity(credential: string, signal?: AbortSignal): Promise<TelegramUser> {
     const response = await this.call(credential, 'getMe', undefined, signal), user = response.data.result as TelegramUser | undefined
     if (user && ['username', 'first_name', 'last_name'].some(key => Object.hasOwn(user, key) && typeof user[key as keyof TelegramUser] !== 'string')) return telegramFailure('TELEGRAM_RESPONSE_UNCONFIRMED')
-    if (response.data.ok === false && [401, 403].includes(response.status) && response.data.error_code === response.status) return telegramFailure('TELEGRAM_AUTHENTICATION_REJECTED')
-    if (response.status !== 200 || response.data.ok !== true || !user) return telegramFailure('TELEGRAM_RESPONSE_UNCONFIRMED')
+    const code = telegramRejection(response)
+    if (code === 401 || code === 403) return telegramFailure('TELEGRAM_AUTHENTICATION_REJECTED')
+    if (!telegramSucceeded(response) || !user) return telegramFailure('TELEGRAM_RESPONSE_UNCONFIRMED')
     if (user.is_bot !== true) return telegramFailure('TELEGRAM_APPLICATION_MISMATCH')
     telegramId(user.id)
     return user
