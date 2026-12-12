@@ -2,7 +2,7 @@
 import { act, Profiler } from 'react'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { FocusTimelineTrack } from '../src/renderer/src/lib/focus-history-timeline'
+import type { FocusTimelineOrderSubject, FocusTimelineTrack } from '../src/renderer/src/lib/focus-history-timeline'
 import { groupFocusTimeline, type FocusInputTrack } from '../src/renderer/src/lib/focus-history-timeline'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
@@ -19,8 +19,8 @@ import { fixtureTime } from '../scripts/lib/fixture-values.mjs'
 
 const initial = useAppStore.getState()
 let host: HTMLDivElement, root: ReturnType<typeof createClientUiRoot>, renders: Record<string, number>, commits: number
-let tracks: Map<string, FocusTimelineTrack>, renderedTracks: string[]
-const selected = vi.fn(), reset = () => { renders = {}; commits = 0; renderedTracks = [] }
+let tracks: Map<string, FocusTimelineTrack>, renderedTracks: string[], orderSubjects: readonly FocusTimelineOrderSubject[]
+const selected = vi.fn(), reset = () => { renders = {}; commits = 0; renderedTracks = []; orderSubjects = [] }
 const observer = () => { commits++ }
 async function render(visible = true, onSelect = selected) { await act(async () => root.render(<Profiler id="actual-focus-subtree" onRender={observer}><GlobalFocusSurface visible={visible} workspaceOpen={false} onSelectContext={onSelect}/></Profiler>)) }
 async function scene(size: number) {
@@ -50,6 +50,7 @@ beforeEach(()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   vi.stubGlobal('__agentmuxFocusTimelineCostRender',(name:string,props:{track?:FocusTimelineTrack}={})=>{
     renders[name]=(renders[name]??0)+1
+    if(name === 'focusTimelineOrderCandidates' && Array.isArray(props)) orderSubjects = props
     if(props.track) {tracks.set(props.track.key,props.track);renderedTracks.push(props.track.sessionId)}
   })
   host=document.createElement('div');document.body.append(host);root=createClientUiRoot(host)
@@ -81,6 +82,7 @@ it.each([4,40])('isolates actual Focus timeline consumers with %i confirmed curr
         :{...state.tabs.noise!,regions:{'noise-region':{...browserSurface,url:'https://example.test/'+index,title:'Other page '+index}}}}})))
       expect(renderedTracks,`${visible}/${noise}`).toEqual([])
       expect(renders.RecentFocusTimeline??0,`${visible}/${noise}`).toBe(0)
+      expect(renders.deriveFocusProjectLanes ?? 0, `${visible}/${noise}`).toBe(0)
     }
   }
   await render()
@@ -180,6 +182,57 @@ it.each([4, 40])('isolates track subscriptions across %i original Sessions and t
     [id]: { agentSessionId: 'other-agent', revision: 4, items: [{ ...prompt, agentSessionId: 'other-agent' }] } } }))
   expect(live()?.getAttribute('aria-label')).not.toContain(prompt.content)
   expect(host.querySelector('[data-focus-timeline-id="track-0"]')).toBe(track)
+})
+
+it('keeps the original name and activity paired after a same-size Session reorder', async () => {
+  await scene(4)
+  const id = 'focus-0', name = 'Renamed after reorder', at = Date.now() - 100
+  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions].reverse() })))
+  await updates(() => useAppStore.setState({ agentNames: { [id]: name } }), 1)
+  expect(orderSubjects.find(row => row.id === id)?.name).toBe(name)
+  expect(host.querySelector('[data-focus-timeline-id="focus-0"] .recent-focus__live')?.getAttribute('aria-label')).toContain(name)
+  await updates(() => useAppStore.setState(state => ({ timelines: { ...state.timelines, [id]: {
+    agentSessionId: id, revision: 2, items: [{ id: 'reply', kind: 'assistant_message', source: 'native-hook',
+      agentSessionId: id, title: 'Reading files', status: 'complete', createdAt: at, updatedAt: at }]
+  } } })), 1)
+  expect(orderSubjects.find(row => row.id === id)).toMatchObject({ name, lastActivityAt: at })
+  expect(orderSubjects.filter(row => row.lastActivityAt === at)).toHaveLength(1)
+})
+
+it.each([4, 40])('updates a working detail without rebuilding directories for %i mounted Focus rows', async size => {
+  const history = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.historySources>>>()
+  vi.spyOn(api.sessions, 'historySources').mockReturnValue(history.promise)
+  await scene(size)
+  await act(async () => useAppStore.setState({ focusTaskLayout: 'list' }))
+  expect(renders.focusTimelineOrderCandidates).toBeGreaterThan(0)
+  expect(renders.focusCreationDirectory).toBeGreaterThan(0)
+  expect(renders.filterFocusScanLanes).toBeGreaterThan(0)
+  const { id, control } = useAppStore.getState().sessions[0]!
+  const row = host.querySelector(`[data-session-id="${id}"].focus-context`)!
+  const detail = (index: number) => 'Reading local files ' + index
+  await updates(index => useAppStore.getState().applyEvent({ type: 'core', hostId: control.hostId, event: {
+    type: 'agent-status', agentSessionId: id, state: 'working', detail: detail(index),
+    evidence: { run: control.run, source: 'native-hook', observedAt: Date.now() + index + 1 }
+  } }), 3, index => expect(row.querySelector('.focus-task-list__summary')?.textContent).toBe(detail(index)))
+  expect.soft(renders.FocusContextCardBody).toBe(3)
+  expect.soft(renders.focusTimelineOrderCandidates ?? 0).toBe(0)
+  expect.soft(renders.focusCreationDirectory ?? 0).toBe(0)
+  expect.soft(renders.filterFocusScanLanes ?? 0).toBe(0)
+
+  const child = composerSession('new-child')
+  await updates(() => useAppStore.setState(state => ({ sessions: [...state.sessions, child] })), 1)
+  expect(renders.focusTimelineOrderCandidates).toBeGreaterThan(0)
+  expect(renders.filterFocusScanLanes).toBeGreaterThan(0)
+  expect(host.querySelector('[data-focus-timeline-id="new-child"]')).not.toBeNull()
+  reset()
+  await act(async () => history.resolve({ warnings: [], sources: [{
+    hostId: child.hostId, agentSessionId: child.id, state: 'active', history: { providerId: child.providerId,
+      executorId: child.executorId, workspacePath: child.workspacePath, createdAt: child.createdAt,
+      creation: { createOperationId: 'spawn-child', initialPrompt: 'not-requested',
+        createdBy: { agentSessionId: id, owner: { kind: 'local' }, run: control.run } } }
+  }] }))
+  expect(renders.focusCreationDirectory).toBeGreaterThan(0)
+  expect(host.querySelector('[data-session-id="new-child"].focus-context')?.getAttribute('aria-description')).toContain('Created by Focus task 0')
 })
 
 it.each([4, 40])('keeps unrelated timeline and name publications out of %i mounted Focus projections', async size => {

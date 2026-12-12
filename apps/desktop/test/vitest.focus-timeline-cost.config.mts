@@ -10,6 +10,8 @@ const observed = new Map([
   ['focus-context.ts', ['FocusProjectionSubject']],
   ['use-focus-card-order.ts', ['FocusCardRankAssignment']],
   ['focus-project-lanes.ts', ['deriveFocusProjectLanes']],
+  ['focus-agent-creations.ts', ['focusCreationDirectory']],
+  ['focus-collection-lanes.ts', ['filterFocusScanLanes']],
   ['focus-history-timeline.ts', ['groupFocusTimeline', 'focusTimelineOrderCandidates']]
 ])
 const mutants = {
