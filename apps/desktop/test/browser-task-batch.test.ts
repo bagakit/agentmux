@@ -1,3 +1,5 @@
+vi.mock('electron', () => ({ WebContentsView: class {}, app: { getPath: () => '' } }))
+import { BrowserViewManager } from '../src/main/browser-view-manager.js'
 import { importTaskRecording } from './helpers/import-task-recording.js'
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -61,6 +63,50 @@ describe('bounded batches consume original item runs and their original durable 
     expect(done.status).toBe('completed'); expect(done.items[0]?.runId).toBe(result.items[0]?.runId)
     expect(f.writes).toEqual([['@e1', 'value-one'], ['@e1', 'value-two']])
   })
+  it('pauses before a later item lacking a value and resumes just that item with fresh input', async () => {
+    const f = await fixture()
+    const items = [f.input.items[0]!, { id: 'second', parameters: {} }]
+    const paused = await runBrowserTaskBatch(f.assets, { ...f.input, items }, f.batchHost)
+    expect(paused).toMatchObject({ status: 'ready', nextItem: 1, operationCount: 1, warning: expect.stringContaining('Item 2') })
+    expect(f.runTask).toHaveBeenCalledTimes(1)
+    expect(f.writes).toEqual([['@e1', 'value-one']])
+    const restored = new BrowserTaskAssets(f.store)
+    f.bindTo(restored)
+    const done = await runBrowserTaskBatch(restored, { ...f.input, batchId: paused.id },
+      { runTask: (item, budget) => runBrowserTaskAsset(restored, item, f.host, budget) })
+    expect(done).toMatchObject({ id: paused.id, status: 'completed', nextItem: 2, operationCount: 2 })
+    expect(done.items[0]).toEqual(paused.items[0])
+    expect(f.writes).toEqual([['@e1', 'value-one'], ['@e1', 'value-two']])
+    expect(JSON.stringify(f.store.document)).not.toMatch(/value-one|value-two/)
+  })
+
+  it('keeps human control and the exact second checkpoint pending until fresh values accompany explicit Continue', async () => {
+    const f = await fixture({ checkpoint: true })
+    const entry = { id: browserId, humanControl: false, activity: { control: 'agent' }, view: { webContents: { isDestroyed: () => false } } }
+    const manager = Object.create(BrowserViewManager.prototype) as BrowserViewManager
+    Object.assign(manager, { entries: new Map([[browserId, entry]]), taskAssets: f.assets, taskExecutions: new Map(),
+      applyAgentControl: vi.fn(() => { entry.humanControl = false; entry.activity.control = 'agent' }),
+      yieldControl: () => { entry.humanControl = true; entry.activity.control = 'human' },
+      runScript: (id: string, code: string, ...args: unknown[]) => f.host.runScript(id, code, (args[5] as { cursor: BrowserTaskStepExecution }).cursor)
+    })
+    const first = await manager.runTaskBatch(f.input)
+    expect(first).toMatchObject({ status: 'waiting-human', nextItem: 0 })
+    const resume = { ...f.input, batchId: first.id }
+    const second = await manager.runTaskBatch(resume)
+    expect(second).toMatchObject({ status: 'waiting-human', nextItem: 1 })
+    expect(f.writes).toEqual([['@e1', 'value-one']])
+    const missing = await manager.runTaskBatch({ ...resume, items: resume.items.map(item => ({ id: item.id, parameters: {} })) })
+    expect(missing).toMatchObject({ status: 'waiting-human', nextItem: 1, items: second.items, warning: expect.stringContaining('Item value') })
+    expect(entry.humanControl).toBe(true)
+    expect((await f.assets.state(browserId)).runs[1]).toMatchObject({ pendingCheckpointId: 'person', humanCheckpoints: [], operationIds: [] })
+    await expect(manager.runControlledTaskBatch(resume)).rejects.toThrow('person')
+    expect(f.writes).toHaveLength(1)
+    const done = await manager.runTaskBatch(resume)
+    expect(done).toMatchObject({ status: 'completed', nextItem: 2, items: second.items })
+    expect(f.writes).toEqual([['@e1', 'value-one'], ['@e1', 'value-two']])
+    expect((await f.assets.state(browserId)).runs.map(run => run.humanCheckpoints?.length)).toEqual([1, 1])
+  })
+
   it('does not count or auto-approve a human checkpoint as a completed item', async () => {
     const f = await fixture({ checkpoint: true }), result = await runBrowserTaskBatch(f.assets, f.input, f.batchHost)
     expect(result).toMatchObject({ status: 'waiting-human', nextItem: 0 }); expect(f.writes).toEqual([])
