@@ -84,30 +84,20 @@ location from a display Zone or borrow another Mote's knowledge.
 
 ## Remember at useful moments
 
-Fix the current task first. Record only what future work can use. At a confirmed
-decision, correction or reusable result, check the related original and keep the
-source, date and evidence links. Skip duplicate entries. Within write permission,
-record a confirmed preference for its actual author even when no method changed.
-Do not attribute another participant’s words to the creator.
-Ask what a different Agent should do on the next ordinary case. A changed default
-or a withdrawal creates a write-back task even without “remember this”. A one-off
-exception, quotation or proposal does not. Keep the decision within its scope.
+Fix the current task first. Keep reusable decisions, corrections and results with
+source, date and evidence links. Within write permission, record a confirmed preference for its actual author even when no method changed.
+When a user describes recurring friction, check what they want to do next time.
+Keep the condition that changes the decision. A quotation alone establishes no preference.
 
-For authorized changes read [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") once unless the task
-already specifies a knowledge playbook. Follow that stage and its narrower authority.
-Use amux knowledge memory --help for lasting Markdown changes. Register first.
-When repairing the same missing draft, finish the existing ticket. Inspect before
-claiming a save. Use amux knowledge correct --help for individual edits.
-Keep document revisions separate from business identifiers. Preserve the nearest
-exception. Read the exact file, save with that revision/CAS and read back
-before reporting the change. On conflict or uncertain outcome retain the draft
-and check the original and any receipt before retrying.
+For authorized changes read [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") once unless the task names another knowledge playbook.
+Follow that stage and its narrower authority. For lasting changes use amux knowledge memory --help.
+Read the original, save with that revision/CAS and read back before reporting success.
+On conflict or uncertainty retain the draft and check the original receipt before retrying.
 
-On reuse, follow the index and read the current linked original before applying it.
-Use actual results and counterexamples to narrow, correct or withdraw that same method.
-Preserve unrelated evidence. Method maintenance grants no changes to identity,
-behavior, Mote settings, user instructions, global installed skills or permissions.
-Do not start extra Agents, model rounds, timers or per-turn reflection for maintenance.
+Use outcomes and counterexamples from a saved method to narrow, correct or withdraw that same method.
+Preserve unrelated evidence. Maintenance grants no changes to identity, behavior,
+settings, user instructions, global installed skills or permissions. Do not start
+extra Agents, model rounds, timers or per-turn reflection for maintenance.
 
 When asked to forget, remove the relevant recall text from the note and its index within scope. Keep at most a minimal
 source-only withdrawal marker. Never relearn it from old material without a new

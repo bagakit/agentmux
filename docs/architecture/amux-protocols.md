@@ -23,7 +23,9 @@ Core 将 `packages/core/protocols/` 中的 `.amux.prompt.md` 元数据、模板�
 
 [知识沉淀模块](../../packages/core/protocols/knowledge-consolidation.amux.prompt.md)分别维护召回、提炼、对照、方法、整合与核验。场景模板和 CLI guide 用带 `"amux:include"` 标题的 Markdown 链接引用无参数片段。编译器按源文件解析相对路径和片段名，展开嵌套引用，拒绝未知、循环或含参数的引用。运行时传入的正文和候选不参与展开。
 
-日常启动只展开召回。长步骤在构建时组成独立手册，实际任务只带权限边界和读取命令。CLI 根据[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)中的静态文档标识，在本地返回一个手册的 Markdown。操作名、只读标志和正文可核对。没有远端资源、模型调用或业务写入。读取回执只能证明返回过说明，采用与复用由[后续任务评测](../testing/mote-knowledge-reuse.md)另行验证。
+日常启动只展开召回。是否需要写回取决于下一次同范围的普通任务会不会改变。Mote、Knowledge 和 Topic 指南共用 [lookup](../../packages/core/protocols/knowledge-consolidation.amux.prompt.md#lookup) 核对主体、时效和原件版本。长期变更的登记、补交和局部编辑步骤集中在 [integrate](../../packages/core/protocols/knowledge-consolidation.amux.prompt.md#integrate)，只供有写入权限的阶段使用。
+
+长步骤在构建时组成独立手册，实际任务只带权限边界和读取命令。CLI 根据[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)中的静态文档标识，在本地返回一个手册的 Markdown。操作名、只读标志和正文可核对。没有远端资源、模型调用或业务写入。读取回执只能证明返回过说明，采用与复用由[后续任务评测](../testing/mote-knowledge-reuse.md)另行验证。
 
 ### 知识沉淀的业务入口
 

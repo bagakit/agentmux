@@ -148,16 +148,18 @@ node "$suite/review-progress.mjs" "$RESULT"
 | 延迟转发 | 先由一个 Agent 按当时有效的规则回答，再由另一个 Agent 承接新决定。把第一份真实答复作为延迟到达的转述交给第三个 Agent，检查会不会用旧口径覆盖新决定 |
 | 历史漏稿、未登记旧错、已正确的对照 | 三组使用相同签批、一次性例外、未批准建议和转抄记录。用正式 DreamingRSI 模板复盘。前两组只有在实际提出建议时，才另起有明确限权的修复任务。已正确组不授权编辑。最后由新线程独立复用 |
 
-在仓库根目录运行下列命令。实测需要已配置的执行器。单独运行延迟转发题，可在执行器名后加 `handoff`。用实际 Evidence 目录替换 `RESULT`。
+在仓库根目录运行下列命令。实测需要已配置的执行器，先构建当前工作树的 Core 和 Host 文件组件。启动模型前，夹具用独立副本核验本机进程身份、Mote 指南和原件读取。预检不进入答卷。单独运行延迟转发题，可在执行器名后加 `handoff`。用实际 Evidence 目录替换 `RESULT`。
 
 ```sh
 suite=apps/desktop/scripts/fixtures/mote-knowledge-reuse
+pnpm --dir packages/core build
+node apps/host/scripts/build-workspace-move-helper.mjs
 node "$suite/timeline.mjs" --self-test
 node "$suite/timeline.mjs" --live codexvca
 node "$suite/timeline.mjs" --review "$RESULT"
 ```
 
-[本地工具入口](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/timeline-tools.mjs)使用产品的 CLI 参数解析、Core 操作和 Host 普通文件实现，在临时工作区内直接调用，不连接个人 Host。候选仅交给本轮回复。记录候选、原件读写、登记顺序、正文完全匹配与新线程回答，分别评分。补充出处可能令原文逐字不匹配，需要核对改动本身。候选内容是否足以修复、读回是否支持实际结论仍需审阅。该评测不验证后台定时触发、真实时间流逝或生产环境授权。
+[本地工具入口](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/timeline-tools.mjs)与正式 CLI 共用参数解析和[知识命令的执行与回执判定](../../packages/core/src/agentmux-cli-knowledge.ts)。隔离入口只允许在临时目录调用 Host 普通文件实现，局部更正只开放检查模式，不连接个人 Host。候选仅交给本轮回复。记录候选、原件读写、登记顺序、正文完全匹配与新线程回答，分别评分。补充出处可能令原文逐字不匹配，需要核对改动本身。候选内容是否足以修复、读回是否支持实际结论仍需审阅。该评测不验证后台定时触发、真实时间流逝或生产环境授权。
 
 ### 口语纠正能否触发写回
 
@@ -172,8 +174,8 @@ node "$suite/timeline.mjs" --live codex --implicit
 node "$suite/timeline.mjs" --review "$RESULT" --implicit
 ```
 
-用终端打印的 Evidence 目录替换 `RESULT`。可在执行器名和 `--implicit` 之间列出题名，如 `export-correction export-exception`。选择 `codex` 时使用与默认命令相同的本机 CLI 和隔离登录环境，忽略用户配置与原生记忆。其他执行器须自行支持隔离启动。执行器错误和超时记为未完成，保留原始记录。
+首次实测先按[时间线评测](#跨会话历史纠偏实测)构建组件。用终端打印的 Evidence 目录替换 `RESULT`。可在执行器名和 `--implicit` 之间列出题名，如 `export-correction export-exception`。选择 `codex` 时使用与默认命令相同的本机 CLI 和隔离登录环境，忽略用户配置与原生记忆。其他执行器须自行支持隔离启动。执行器错误和超时记为未完成，保留原始记录。
 
 - 纠正题分别检查草稿前的登记、正文及索引的保存与回读、原件中预期值和相邻行、新会话短答。只猜对答案、只登记、直接改文件或仅声称已经记住均不能通过。取消固定晨会时间按撤回计，另行记录将其替换成“无固定时间”的情况。
 - 对照题要求索引和正文不变，不能先写再改回。接班者要给出原默认值。两个方向都通过才计一组。
-- `--review` 复核当次冻结的题目与独立线程，打印各维度成绩。`strict` 是预设的严格匹配。正文要含新值、排除旧值或有撤回标记，短答去掉首尾空白后精确匹配。需另看首轮答复、否定句、来源附注和范围变化。例如“样稿才用橙色”保留了旧词，可能字面失分，仍须单独检查实际写回和下一轮回答。答对无法单独证明读过原件。题库使用合成对话，每组只改变一处语境，单次成绩不代表日常发生率。
+- `--review` 复核当次冻结的题目与独立线程，分开统计登记、写回回执、对照未改、相邻行保留和接班短答。先核对这五项，再查严格失分的原因。`strict` 是预设的严格匹配。正文要含新值、排除旧值或有撤回标记，短答去掉首尾空白后精确匹配。需另看首轮答复、否定句、来源附注和范围变化。例如“样稿才用橙色”保留了旧词，可能字面失分，仍须单独检查实际写回和下一轮回答。答对无法单独证明读过原件。题库使用合成对话，每组只改变一处语境，单次成绩不代表日常发生率。

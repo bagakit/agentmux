@@ -20,9 +20,8 @@ Read only the procedure named by the task. Reuse it in this context.
 - [knowledge-learn](../actions/knowledge-learn.md "amux:ref") — apply only the frozen, approved candidate.
 - [knowledge-dream](../actions/knowledge-dream.md "amux:ref") — compare episodes and retain at most a candidate.
 
-For lasting Mote updates read amux knowledge memory --help. Inspect the registered
-scope before reuse. For read-only candidate evaluation use amux knowledge dream --help.
-For ordinary Markdown corrections use amux knowledge correct --help. Only apply
-within explicit authority. Check mode observes the original without saving.
+For lasting Mote updates read amux knowledge memory --help. Review omissions with
+amux knowledge dream --help. For ordinary Markdown use amux knowledge correct --help.
+Check is read-only. Apply requires explicit authority.
 These local documents read no user data. Use the original Mote, Topic and Files owners
 for reads, permissions and write receipts. A method never expands the allowed scope.
