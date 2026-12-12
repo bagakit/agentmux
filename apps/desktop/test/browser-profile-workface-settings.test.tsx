@@ -65,3 +65,23 @@ it('retains the same advanced editor and unsaved input while closing, hiding Set
   expect(input.value).toBe('socks5://proxy.internal:1080')
   expect(port.updateProfile).not.toHaveBeenCalled()
 })
+
+it('does not read diagnostics while the settings pane or the parent section is hidden', async () => {
+  const advanced = container.querySelector<HTMLDetailsElement>('.browser-profile-editor__advanced')!
+  const history = advanced.querySelector<HTMLDetailsElement>('.profile-network-diagnostics__history')!
+  const toggle = async (node: HTMLDetailsElement, open: boolean) => {
+    await act(async () => { node.open = open; node.dispatchEvent(new Event('toggle')) })
+  }
+  expect(port.profileNetworkHistory).not.toHaveBeenCalled()
+  await toggle(advanced, true)
+  expect(port.profileNetworkHistory).not.toHaveBeenCalled()
+  await toggle(history, true)
+  expect(port.profileNetworkHistory).toHaveBeenCalledTimes(1)
+  await toggle(advanced, false)
+  await act(async () => root.render(<BrowserProfilesSettingsPane active={false} />))
+  await toggle(advanced, true)
+  expect(port.profileNetworkHistory).toHaveBeenCalledTimes(1)
+  await act(async () => root.render(<BrowserProfilesSettingsPane active />))
+  expect(port.profileNetworkHistory).toHaveBeenCalledTimes(2)
+  expect(port.probeProfileNetwork).not.toHaveBeenCalled()
+})
