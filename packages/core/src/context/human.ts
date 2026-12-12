@@ -10,6 +10,7 @@ export type ContextCapability = typeof contextCapabilities[number]
 export type ContextRange = { from: number; to: number }
 const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'document', 'other'] as const
 export const contextEvents = ['group', 'mention', 'direct', 'document'] as const
+export const hookStatuses = ['pending','accepted','unknown','cancelled','completed','failed'] as const
 export type ContextSignal = {
   id: string; kind: typeof kinds[number]; senderId: string; at: number; text: string
   /** Native edit evidence even when the reported timestamps coincide. */
@@ -101,14 +102,15 @@ export function parseContextSignal(value: unknown): ContextSignal {
 }
 
 /** Both personal and subscribed previews use the same bounded, strictly advancing cursor. */
-export function checkContextPreviews(events: unknown, next: unknown, after: number, limit = 10, range?: ContextRange): void {
+export function checkContextPreviews(events: unknown, next: unknown, after: number | undefined, limit = 10, range?: ContextRange, descending = false): void {
   if (!Array.isArray(events) || events.length > limit) invalid()
   let last = after
   for (const row of events) {
     const { sequence, truncated, ...event } = rpcRecord(row, undefined, protocol)
     const signal = parseContextSignal(event)
-    const position = integer(sequence)
-    if (typeof truncated !== 'boolean' || position <= last || signal.text.length > 240) invalid()
+    const position = integer(sequence, protocol, 1)
+    if (typeof truncated !== 'boolean' || signal.text.length > 240) invalid()
+    if (last !== undefined && (descending ? position >= last : position <= last)) invalid()
     if (range && (signal.at < range.from || signal.at >= range.to)) invalid()
     if ((signal.deleted || signal.retained) && truncated) invalid()
     last = position

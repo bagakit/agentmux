@@ -3,7 +3,7 @@ import { isMoteScheduleThreadPolicy } from './mote/scheduled-work.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
-import { contextEvents, id, integer, parseContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
+import { contextEvents, hookStatuses, id, integer, parseContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
 
 import type { UserContextCaller } from './context/amux.js'
 
@@ -20,7 +20,7 @@ export type AutomationHookRule = AutomationConversationChoice & {
 export type AutomationHookExecution = {
   destination?: AutomationConversationTarget
   event: AutomationHookEvent; count: number; revision: number
-  status: 'pending' | 'accepted' | 'unknown' | 'cancelled' | 'completed' | 'failed'
+  status: typeof hookStatuses[number]
   threadId?: string; agentSessionId?: string; issue?: string
 }
 /** The original enabled flag controls only calendar recording. Executions require explicit rules. */
@@ -191,7 +191,7 @@ function hook(value: unknown): AutomationHook {
 function execution(value: unknown) {
   const e = rpcRecord(value,['event','count','status','threadId','agentSessionId','revision','issue','destination'],response)
   if (!contextEvents.some(key => e.event === key) ||
-      !['pending','accepted','unknown','cancelled','completed','failed'].some(key => e.status === key)) invalid(response)
+      !hookStatuses.some(key => e.status === key)) invalid(response)
   integer(e.count,response,1)
   integer(e.revision,response,1)
   for (const key of ['threadId','agentSessionId','issue']) if (key in e) id(e[key])

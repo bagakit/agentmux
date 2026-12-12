@@ -2,7 +2,7 @@ import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
 import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
 import { rpcRecord } from '../rpc-data.js'
-import { contextCapabilities, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
+import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
   parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSignal, type ContextSource } from './human.js'
 
 /** Local personal archive. Its collection and retention do not confer a Mote grant. */
@@ -24,6 +24,12 @@ export type HumanSource = {
   /** With partial coverage this is the pending backfill, otherwise the last finished backfill. */
   range: ContextRange | null
 }
+type Preview = ContextSignal & { sequence: number; truncated: boolean }
+/** Evidence for one current saved version. The time belongs to the batch, not to submission or completion. */
+type RecordedHook = {
+  receiptId: number; subscriptionId: string; at: number
+  event: typeof contextEvents[number]; status: typeof hookStatuses[number]
+}
 type ContextAccount = Pick<ContextSource, 'adapterId' | 'accountId'>
 type SourceMutation = { source: ContextSource; expectedRevision?: string }
 type SourcePolicy = Pick<HumanSource, 'enabled' | 'retention'>
@@ -37,11 +43,11 @@ export type HumanSourceParamsMap = {
   'context.accounts': { adapterId: string }
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
-  'context.sources': { after?: ContextSource; source?: never } | { source: ContextSource; after?: never }
+  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { previews?: true }
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
-  'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
+  'context.history': { source: ContextSource; recent?: true; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
 }
 export type HumanSourceResultMap = {
@@ -51,12 +57,12 @@ export type HumanSourceResultMap = {
   'context.accounts': { adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
-  'context.sources': { sources: HumanSource[]; next: ContextSource | null }
+  'context.sources': { sources: (HumanSource & { latest?: Preview })[]; next: ContextSource | null }
   'context.source': HumanSource & { existing?: true }
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
   'context.collect': HumanSource & { page?: { received: number; written: number } }
-  'context.history': { source: ContextSource; events: (ContextSignal & { sequence: number; truncated: boolean })[]; next: number | null }
+  'context.history': { source: ContextSource; events: (Preview & { hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal }
 }
 export type HumanSourceMethod = keyof HumanSourceParamsMap
@@ -73,11 +79,11 @@ const fields = {
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
-  'context.sources': ['after', 'source'],
+  'context.sources': ['after', 'source', 'previews'],
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
-  'context.history': ['source', 'range', 'after', 'limit'],
+  'context.history': ['source', 'range', 'after', 'limit', 'recent'],
   'context.item': ['source', 'sequence']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.query'|'context.around'>, readonly string[]>
 
@@ -111,6 +117,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('accountId' in p) id(p.accountId, code)
       break
     case 'context.sources':
+      if ('previews' in p && p.previews !== true) invalid(code)
       if ('source' in p) {
         if ('after' in p) invalid(code)
         parseContextSource(p.source, code)
@@ -132,7 +139,8 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('restartWindow' in p && (p.restartWindow !== true || 'range' in p)) invalid(code)
       if ('cancelRange' in p) parseContextRange(p.cancelRange, code)
       if ('range' in p) parseContextRange(p.range, code)
-      if ('after' in p) integer(p.after, code)
+      if ('recent' in p && p.recent !== true) invalid(code)
+      if ('after' in p) integer(p.after, code, p.recent ? 1 : 0)
       if ('limit' in p && integer(p.limit, code, 1) > 20) invalid(code)
   }
   return structuredClone(p) as HumanSourceParamsMap[M]
@@ -168,6 +176,28 @@ function connectors(value: unknown) {
     names.add(name)
     for (const capability of capabilities) if (!contextCapabilities.includes(capability)) invalid()
   }
+}
+
+function recentPreview(value: unknown) {
+  const row = rpcRecord(value, undefined, protocol)
+  const { hooks, moreHooks, ...preview } = row
+  if ('moreHooks' in row && (moreHooks !== true || !Array.isArray(hooks) || hooks.length !== 5)) invalid()
+  if ('hooks' in row) {
+    if (!Array.isArray(hooks) || !hooks.length || hooks.length > 5 || preview.deleted) invalid()
+    const subscriptions = new Set<string>()
+    let previous: number | undefined
+    for (const hook of hooks) {
+      const item = rpcRecord(hook, ['receiptId','subscriptionId','at','event','status'], protocol)
+      const subscription = id(item.subscriptionId)
+      const receipt = integer(item.receiptId, protocol, 1)
+      if (subscriptions.has(subscription) || previous !== undefined && previous <= receipt) invalid()
+      if (!contextEvents.some(key => key === item.event) || !hookStatuses.some(key => key === item.status)) invalid()
+      integer(item.at)
+      subscriptions.add(subscription)
+      previous = receipt
+    }
+  }
+  return preview
 }
 
 export function parseHumanSourceResult<M extends HumanSourceMethod>(
@@ -208,12 +238,18 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   } else if (method === 'context.sources') {
     const p = rpcRecord(value, ['sources', 'next'], protocol)
     if (!Array.isArray(p.sources) || p.sources.length > 50) invalid()
-    const { after, source } = input as HumanSourceParamsMap['context.sources']
+    const { after, source, previews } = input as HumanSourceParamsMap['context.sources']
     if (source && (p.sources.length > 1 || p.next !== null)) invalid()
     const seen = new Set<string>()
     let last: ContextSource | undefined
     for (const row of p.sources) {
-      last = parseHumanSource(row).source
+      const entry = rpcRecord(row, undefined, protocol)
+      const { latest, ...metadata } = entry
+      if ('latest' in entry) {
+        if (!previews) invalid()
+        checkContextPreviews([latest], null, 0)
+      }
+      last = parseHumanSource(metadata).source
       const key = JSON.stringify(last)
       if (seen.has(key) || after && sameSource(after, last) || source && !sameSource(source, last)) invalid()
       seen.add(key)
@@ -230,7 +266,10 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     const p = rpcRecord(value, ['source', 'events', 'next'], protocol)
     const request = input as HumanSourceParamsMap['context.history']
     if (!sameSource(parseContextSource(p.source), request.source)) invalid()
-    checkContextPreviews(p.events, p.next, request.after ?? 0, request.limit, request.range)
+    if (request.recent) {
+      if (!Array.isArray(p.events) || p.events.length > (request.limit ?? 10)) invalid()
+      checkContextPreviews(p.events.map(recentPreview), p.next, request.after, request.limit, request.range, true)
+    } else checkContextPreviews(p.events, p.next, request.after ?? 0, request.limit, request.range)
   } else if (method === 'context.item') {
     const p = rpcRecord(value, ['source', 'sequence', 'event'], protocol)
     const request = input as HumanSourceParamsMap['context.item']
