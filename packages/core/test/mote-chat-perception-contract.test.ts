@@ -22,6 +22,29 @@ it('pages events forward after the review mark by default, within one bounded RP
     invalid(() => parseMoteChatParams('space.mote.chat.review', bad), 'INVALID_CONTROL_REQUEST')
 })
 
+it('binds private reply pages to the exact requested home, Host and Session without elevating partial receipts', () => {
+  const method = 'space.mote.chat.replies'
+  const scope = { target, executionHostId: 'execution', agentSessionId: 'recipient' }
+  const input = parseMoteChatParams(method, scope)
+  expect(input).toEqual({ ...scope, limit: 20 })
+  for (const bad of [{ target }, { ...scope, executionHostId: '' }, { ...scope, agentSessionId: '' },
+    { ...scope, limit: 101 }, { ...scope, order: 'recent' }, { ...scope, actor: 'user' }])
+    invalid(() => parseMoteChatParams(method, bad), 'INVALID_CONTROL_REQUEST')
+  const entry = { operationId: 'first', ingressId: 'original-intake', messageId: 'input', body: ' first\nsecond ', observedAt: 7,
+    state: 'unconfirmed', confirmed: 1, total: 2 }
+  const original = { ...scope, replies: [entry], next: 'next-page' }
+  expect(parseMoteChatResult(method, original, input)).toEqual(original)
+  const skipped = { ...scope, replies: [], unavailable: 1, next: 'next-page' }
+  expect(parseMoteChatResult(method, skipped, input)).toEqual(skipped)
+  for (const bad of [{ ...original, executionHostId: 'same-id-other-host' }, { ...original, agentSessionId: 'other' },
+    { ...original, target: { ...target, zoneId: 'other' } }, { ...original, replies: [entry, entry] }, { ...original, replies: [] },
+    { ...original, unavailable: 0 }, { ...original, unavailable: 20 },
+    ...[{ state: 'confirmed' }, { confirmed: 2 }, { confirmed: 0 }, { messageId: '' }, { body: '' }, { payloads: [] }]
+      .map(change => ({ ...original, replies: [{ ...entry, ...change }] }))])
+    invalid(() => parseMoteChatResult(method, bad, input), 'CONTROL_PROTOCOL_ERROR')
+  invalid(() => parseMoteChatResult(method, original, { ...input, cursor: original.next }), 'CONTROL_PROTOCOL_ERROR')
+})
+
 it('accepts only ordered pages of the reported application, with external text in its own field and a bounded count', () => {
   const input = parseMoteChatParams('space.mote.chat.events', { target })
   const parsed = parseMoteChatResult('space.mote.chat.events', page(), input)
