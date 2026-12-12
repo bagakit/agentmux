@@ -127,6 +127,79 @@
           "retainedBytes"
         ]
       }
+    },
+    "captured-storage-cost": {
+      "config": "packages/core/test/captured-history-public.vitest.config.mts",
+      "scenario": "Append twelve tool results, read the full page through a fresh FileStore and recover the same versions from the retained database.",
+      "invariant": "Charge stored bodies, occupied pages, journal writes, reads and the first backup separately against the same serialized input. Replaying the last append writes nothing.",
+      "adversary": "Vary repetition, record size and density at equal commit count. Replace the latest result and require the backup to keep the original.",
+      "samples": {
+        "repeated": [
+          "inputBytes",
+          "storedRatio",
+          "pageRatio",
+          "writeRatio",
+          "readRatio",
+          "backupRatio",
+          "syncs",
+          "replayWriteBytes",
+          "replaceRatio",
+          "writeBytesPerSecond",
+          "readBytesPerSecond"
+        ],
+        "mixed": [
+          "inputBytes",
+          "storedRatio",
+          "pageRatio",
+          "writeRatio",
+          "readRatio",
+          "backupRatio",
+          "syncs",
+          "replayWriteBytes",
+          "replaceRatio",
+          "writeBytesPerSecond",
+          "readBytesPerSecond"
+        ],
+        "shortMixed": [
+          "inputBytes",
+          "storedRatio",
+          "pageRatio",
+          "writeRatio",
+          "readRatio",
+          "backupRatio",
+          "syncs",
+          "replayWriteBytes",
+          "replaceRatio",
+          "writeBytesPerSecond",
+          "readBytesPerSecond"
+        ],
+        "dense": [
+          "inputBytes",
+          "storedRatio",
+          "pageRatio",
+          "writeRatio",
+          "readRatio",
+          "backupRatio",
+          "syncs",
+          "replayWriteBytes",
+          "replaceRatio",
+          "writeBytesPerSecond",
+          "readBytesPerSecond"
+        ],
+        "small": [
+          "inputBytes",
+          "storedRatio",
+          "pageRatio",
+          "writeRatio",
+          "readRatio",
+          "backupRatio",
+          "syncs",
+          "replayWriteBytes",
+          "replaceRatio",
+          "writeBytesPerSecond",
+          "readBytesPerSecond"
+        ]
+      }
     }
   },
   "checks": {
@@ -283,7 +356,9 @@
     "launch-context": "packages/core/test/codex-launch-contract.test.ts",
     "live-session-diagnostics": "packages/core/test/public-rpc-session-refresh.test.ts",
     "native-capture-isolation": "packages/core/test/storage-recovery-coverage.test.ts",
-    "project-template-contract": "packages/core/test/project-template.test.ts"
+    "project-template-contract": "packages/core/test/project-template.test.ts",
+    "captured-storage-cost": "packages/core/test/captured-storage-cost.test.ts",
+    "captured-frame-integrity": "packages/core/test/captured-body.test.ts"
   },
   "coverage": {
     "performance": [
@@ -367,7 +442,8 @@
       "hosted-replay-backpressure",
       "managed-input-protocol",
       "launch-context",
-      "live-session-diagnostics"
+      "live-session-diagnostics",
+      "captured-storage-cost"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -458,7 +534,9 @@
       "project-model",
       "project-topic-target",
       "project-catalog",
-      "project-link-commit"
+      "project-link-commit",
+      "captured-storage-cost",
+      "captured-frame-integrity"
     ],
     "memory": [
       "local-guide-isolation",
