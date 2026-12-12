@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -60,7 +60,7 @@ try {
     }
   }
   const { build } = await import(pathToFileURL(desktopRequire.resolve('vite')).href)
-  const compiled = resolve(temporary, 'compiled')
+  const compiled = resolve(evidence, 'compiled')
   await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' },
     resolve: { alias: aliases }, define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'bind-conversation-channel-renderer', enforce: 'pre', resolveId: browserInstalledDependency,
@@ -68,7 +68,6 @@ try {
         const file = id.split('?')[0]
         if (file.startsWith(root + '/') && !file.includes('/node_modules/')) receipt.inputs[relative(root, file)] = sha(code)
       } }], build: { target: 'esnext', outDir: compiled, emptyOutDir: true } })
-  await cp(compiled, resolve(evidence, 'compiled'), { recursive: true })
   receipt.compiled = Object.fromEntries(await Promise.all((await readdir(compiled, { recursive: true })).filter(name => /\.(?:html|js|css)$/u.test(name))
     .map(async name => [name, sha(await readFile(resolve(compiled, name)))])))
   const visual = resolve(evidence, 'visual'); await mkdir(visual)
