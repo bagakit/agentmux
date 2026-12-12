@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
-import { NativeSelect } from '@agentmux/client-ui/input'
+import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { ContextSource, HumanSource } from '@agentmux/core'
@@ -10,7 +10,7 @@ import { api } from '../../../lib/api'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
 import { ConversationPicker, useConversationPicker, type Conversation } from './ConversationPicker'
-import { validChannelId } from './HumanConnectorCatalog'
+import { larkDocument, validChannelId } from './HumanConnectorCatalog'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
 import './SourceSetup.css'
 
@@ -37,16 +37,20 @@ export function PolicyFields({ adapterId, value, onChange }: { adapterId: string
   useEffect(observe, [observe])
   const connector = connectors?.find(item => item.adapterId === adapterId)
   const manual = connector?.capabilities.includes('on-demand')
+  const document = adapterId === larkDocument.id
   const timing = useId()
   return <div className="context-policy source-policy">
-    <div className="source-policy__retention">
+    {document ? <div className="source-policy__retention">
+      <strong>Latest edit only</strong>
+      <small>Editor and time. No document text or title. Several edits between checks can appear as one.</small>
+    </div> : <div className="source-policy__retention">
       <span>Keep from new messages</span>
       <SegmentedControl aria-label="Keep from new messages" value={value.retention}
         options={[{ value: 'metadata', label: retentionTitles.metadata }, { value: 'full', label: retentionTitles.full }]}
         onValueChange={retention => onChange({ ...value, retention })} />
       <small>{value.retention === 'metadata' ? 'Sender, time, ID and type. No message text.' :
         'Includes text and attachment references.'}</small>
-    </div>
+    </div>}
     <div className="source-policy__timing">
       <label htmlFor={timing}>When to collect</label>
       <NativeSelect id={timing} value={!value.enabled ? 'off' : value.continuous ? 'background' : 'on'}
@@ -56,7 +60,7 @@ export function PolicyFields({ adapterId, value, onChange }: { adapterId: string
         <option value="off">Off</option>
       </NativeSelect>
       <small>{!value.enabled ? 'Pause personal collection. Keep saved history.' :
-        value.continuous ? 'This Host checks for new messages automatically.' :
+        value.continuous ? document ? 'This Host checks the latest edit automatically.' : 'This Host checks for new messages automatically.' :
           manual ? 'Use Collect now or the CLI. Background collection is unavailable.' :
             'Choose Collect now when you’re ready.'}</small>
     </div>
@@ -85,6 +89,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const [verified, setVerified] = useState(original ? undefined : previous)
   const account = verified?.account
   const [chats, setChats] = useState(() => new Map<string, Conversation>(original?.chats.map(item => [item.channelId, item])))
+  const [document, setDocument] = useState(!!original?.document)
   const [manual, setManual] = useState(original?.manual)
   const [policy, setPolicy] = useState(original?.policy ?? defaultPolicy)
   const [errors, setErrors] = useState(new Map<string, string>())
@@ -94,22 +99,26 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const draftOwner = useRef<VerifiedAccount | undefined>(original ?
     { account: { adapterId: original.adapterId, accountId: original.accountId }, fromFile: original.fromFile } : previous)
   const [mismatch, setMismatch] = useState(false)
-  function retain(next: { chats?: Map<string, Conversation>; manual?: string | undefined; policy?: Policy }, flush = false) {
+  function retain(next: { document?: boolean; chats?: Map<string, Conversation>; manual?: string | undefined; policy?: Policy }, flush = false) {
     if (!verified) return
     const choices = next.chats ?? chats
     const input = 'manual' in next ? next.manual : manual
     const settings = next.policy ?? policy
+    const asDocument = next.document ?? document
+    setDocument(asDocument)
     setChats(choices)
     setManual(input)
     setPolicy(settings)
-    const hasEdit = choices.size || input !== undefined || settings.retention !== defaultPolicy.retention ||
+    const hasEdit = choices.size || !!input || asDocument || settings.retention !== defaultPolicy.retention ||
       !settings.enabled || settings.continuous
-    edit(hasEdit ? { ...verified.account, fromFile: verified.fromFile, policy: { ...settings, continuous: !!settings.continuous }, manual: input,
+    edit(hasEdit ? { ...verified.account, fromFile: verified.fromFile, policy: { ...settings, continuous: !!settings.continuous },
+      ...(asDocument && { document: true as const }), ...(input && { manual: input }),
       chats: Array.from(choices.values(), ({ channelId, name }) => ({ channelId, ...(name && { name }) })) } : null, flush)
   }
   useLayoutEffect(() => { if (!active) visit.current++ }, [active])
   function resetDraft() {
     setChats(new Map())
+    setDocument(false)
     setManual(undefined)
     setPolicy(defaultPolicy)
     setErrors(new Map())
@@ -122,13 +131,16 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const connector = connectors?.find(item => item.adapterId === account?.adapterId)
   const picker = useConversationPicker(active ? account : undefined, connector?.capabilities)
   const id = manual?.trim()
-  const valid = !id || account && validChannelId(account.adapterId, id)
+  const supportsDocuments = account?.adapterId === larkDocument.account &&
+    connectors?.some(item => item.adapterId === larkDocument.id && item.capabilities.includes('document'))
+  const valid = document ? supportsDocuments && (!id || /^[a-zA-Z0-9_-]{1,256}$/u.test(id)) :
+    !id || account && validChannelId(account.adapterId, id)
   const count = chats.size + (id && !chats.has(id) ? 1 : 0)
 
   function toggle(chat: Conversation) {
     const next = new Map(chats)
     if (!next.delete(chat.channelId)) next.set(chat.channelId, chat)
-    retain({ chats: next, manual: id === chat.channelId ? undefined : manual })
+    retain({ chats: next, manual: id === chat.channelId ? '' : manual })
     if (errors.has(chat.channelId)) {
       const remaining = new Map(errors)
       remaining.delete(chat.channelId)
@@ -148,7 +160,8 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
       for (const { channelId, name } of selection.values()) {
         try {
           saved.push(await api.userContext.call('context.source', {
-            source: { ...account, channelId }, createOnly: true, ...policy, ...(name && { displayName: name })
+            source: { adapterId: document ? larkDocument.id : account.adapterId, accountId: account.accountId, channelId },
+            createOnly: true, ...policy, ...(document && { retention: 'metadata' as const }), ...(name && { displayName: name })
           }))
         } catch (cause) { failures.set(channelId, presentError(cause)) }
       }
@@ -164,7 +177,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
 
   return <fieldset disabled={action.saving} className="source-setup">
     <ContextScene scene="addSource" />
-    {!account && pending && <p role="status">Check the original account to resume your source draft.</p>}
+    {!account && original && !mismatch && pending && <p role="status">Check the original account to resume your source draft.</p>}
     {mismatch && <p role="alert">This account differs from the draft. Restore the original account or choose Change account to discard the draft.</p>}
     <AccountPicker active={active} initialAdapter={original?.adapterId ?? previous?.account.adapterId ?? initialAdapter}
       initialAccountId={original?.accountId ?? previous?.account.accountId ?? initialAccountId}
@@ -184,8 +197,24 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
         setVerified(draftOwner.current)
       }} />
     {account && <>
-      <ConversationPicker picker={picker} multiple={chats} choice={manual}
-        onSelect={item => typeof item === 'object' ? toggle(item) : retain({ manual: item })} />
+      {(supportsDocuments || document) && <div className="context-actions">
+        <SegmentedControl aria-label="Source type" value={document ? 'document' : 'chat'}
+          options={[{ value: 'chat', label: 'Chats', disabled: document && (!!chats.size || !!id) },
+            { value: 'document', label: 'Documents', disabled: !document && (!!chats.size || !!id) }]}
+          onValueChange={type => retain({ document: type === 'document', manual: undefined })} />
+        {(chats.size > 0 || id) && <small>Save or clear the current selection to switch source types.</small>}
+      </div>}
+      {document ? <div className="context-detail">
+        <label>Document token
+          <TextInput value={manual ?? ''} spellCheck={false} placeholder="Token from /docx/…" aria-label="Document token"
+            onChange={e => retain({ manual: e.target.value })} />
+        </label>
+        <small>Enter the identifier after /docx/ in a Feishu document link. Requires Drive metadata access.</small>
+        {connectors && !supportsDocuments && <p role="alert">Document checks are unavailable on this Host. Your draft is kept.</p>}
+        {id && supportsDocuments && !valid && <p role="alert">Enter the document identifier only.</p>}
+        <div><Button disabled={!id || !valid || chats.has(id)} onClick={() => id && toggle({ channelId: id })}>Add document</Button></div>
+      </div> : <ConversationPicker picker={picker} multiple={chats} choice={manual}
+        onSelect={item => typeof item === 'object' ? toggle(item) : retain({ manual: item })} />}
       {chats.size > 0 && <div className="source-selection">
         <div className="context-line">
           <strong>{chats.size} selected</strong>
@@ -202,7 +231,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
       {savedCount > 0 && <p role="status">{savedCount} confirmed. Only the remaining selection will be saved.</p>}
       {errors.size > 0 && <div role="alert">{[...errors].map(([key, error]) =>
         <p key={key}><code>{key}</code> · {error}</p>)}</div>}
-      <PolicyFields adapterId={account.adapterId} value={policy} onChange={policy => retain({ policy })} />
+      <PolicyFields adapterId={document ? larkDocument.id : account.adapterId} value={policy} onChange={policy => retain({ policy })} />
     </>}
     <div className="source-setup__actions">
       {account && <span>Existing sources keep their settings and progress.</span>}

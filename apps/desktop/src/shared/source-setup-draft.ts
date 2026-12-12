@@ -13,6 +13,7 @@ const schema = z.strictObject({
       adapterId: id,
       accountId: id,
       fromFile: z.boolean(),
+    document: z.literal(true).optional(),
       chats: z.array(z.strictObject({ channelId: id, name: z.string().optional() }).transform(({ channelId, name }) => ({ channelId, ...(name && { name }) }))),
       manual: z.string().optional(),
       policy: z.strictObject({ enabled: z.boolean(), continuous: z.boolean(), retention })

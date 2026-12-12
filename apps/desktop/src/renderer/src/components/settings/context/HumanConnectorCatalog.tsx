@@ -32,15 +32,17 @@ export const slack = {
   chatHelp: 'Use the conversation ID from Slack’s channel details or conversations.list. Channel names and user IDs won’t work.',
   artwork: slackArtwork, id: 'slack', name: 'Slack OpenAPI', mode: 'API', description: 'Workspace account · user token', hint: 'C… / G… / D…', channel: /^[CGD][A-Z0-9]+$/u, token: 'Slack user token (xoxp-…)'
 } as const
+// Documents share the personal OpenAPI account, never its chat identity or grants.
+export const larkDocument = { id: 'feishu-docx', account: larkApi.id, name: 'Lark document' } as const
 export const humanAdapters = [larkCli, larkApi, slack]
 export const humanAdapter = (id: string) => humanAdapters.find(item => item.id === id)
 export const humanConnectorPage = (id: string) => humanAdapter(id)?.page
-export const humanConnectorName = (id: string) => humanAdapter(id)?.name ?? id
+export const humanConnectorName = (id: string) => id === larkDocument.id ? larkDocument.name : humanAdapter(id)?.name ?? id
 export const channelHint = (id: string) => humanAdapter(id)?.hint ?? 'Conversation ID'
 export const validChannelId = (id: string, channelId: string) => humanAdapter(id)?.channel.test(channelId) ?? false
 
 export function HumanConnectorIcon({ adapterId, size = 15 }: { adapterId: string; size?: number }) {
-  const adapter = humanAdapter(adapterId)
+  const adapter = humanAdapter(adapterId === larkDocument.id ? larkDocument.account : adapterId)
   if (!adapter) return null
   return <span className="human-connector-icon" aria-hidden="true" data-mode={adapter.mode}>
     <img src={adapter.artwork} alt="" width={size} height={size} draggable={false} />

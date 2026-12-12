@@ -11,7 +11,7 @@ import { ContextScene } from './ContextScene'
 import { ConversationTitle, sourceKey } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
-import { humanConnectorName, humanConnectorPage } from './HumanConnectorCatalog'
+import { humanConnectorName, humanConnectorPage, larkDocument } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 import { AddSource, PolicyFields, SourcePolicies, retentionTitles, type Policy, type SavedSource, type VerifiedAccount } from './SourceSetup'
@@ -20,10 +20,12 @@ function grantSelection({ source, retention, displayName }: HumanSource) {
   return { source, retention, ...(displayName && { displayName }) }
 }
 
-function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted }: {
+function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
   initial: HumanSource
   receipt: SavedSource | undefined
   selected: boolean
+  onCreated(item: SavedSource): void
+  openAccounts(): void
   onCommitted(before: HumanSource, after: HumanSource): void
   onSelect(item: HumanSource, selected: boolean): void
   visible: boolean
@@ -33,7 +35,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
 }) {
   const [item, update] = useState(initial)
   const { source, enabled, continuous = false, issue, more, range, retention } = item
-  const [tool, setTool] = useState<'account' | 'policy' | 'history' | 'range' | 'cancel'>()
+  const [tool, setTool] = useState<'background' | 'account' | 'policy' | 'history' | 'range' | 'cancel'>()
   const [name, setName] = useState(initial.displayName ?? '')
   const renamed = name.trim() !== (item.displayName ?? '')
   const invalidName = renamed && (!name.trim() || /[\u0000-\u001f\u007f]/u.test(name))
@@ -43,7 +45,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
   const action = useSettingsSave()
   const [observed, setObserved] = useState(initial)
   const [base, setBase] = useState(initial.revision)
-  const editing = tool === 'policy' || tool === 'range'
+  const editing = tool === 'policy' || tool === 'range' || tool === 'background'
   const changed = editing && item.revision !== base
   const keep = editing || action.saving || !!action.error
   useLayoutEffect(() => {
@@ -82,13 +84,23 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       setTool(undefined)
     })
   }
+  const document = source.adapterId === larkDocument.id
   const accountPage = humanConnectorPage(source.adapterId)
+  const target = item.backgroundSource
+  function createBackground() {
+    if (!target || changed) return
+    void action.run(async () => {
+      const saved = await api.userContext.call('context.background-source', { source, expectedRevision: base })
+      onCreated(saved)
+      setTool(undefined)
+    })
+  }
   const pendingRange = range && item.coverage === 'partial'
   return <li data-personal-source={source.channelId} data-just-saved={!!receipt || undefined}>
     {receipt && <p role="status" className="source-receipt">
       {receipt.existing ? 'Already saved' : 'Saved source'}
       {receipt.existing ? '. Settings and progress are unchanged.' :
-        enabled && !continuous && item.collectedAt === null && !issue && '. Choose Collect now to read the last 24 hours.'}
+        enabled && !continuous && item.collectedAt === null && !issue && (document ? '. Choose Collect now to check the latest edit.' : '. Choose Collect now to read the last 24 hours.')}
     </p>}
     <div className="context-line">
       <div className="source-row-title">
@@ -100,7 +112,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
     </div>
     <p>Account <code>{source.accountId}</code> · {retentionTitles[retention]}</p>
     <p>{item.collectedAt === null ? 'No confirmed collection' : 'Last collected ' + new Date(item.collectedAt).toLocaleString()}
-      {' · '}{item.coverage === 'partial' ? 'Partial coverage' : 'Coverage unconfirmed'}{more && ' · More available'}</p>
+      {' · '}{document ? 'Latest edit only' : item.coverage === 'partial' ? 'Partial coverage' : 'Coverage unconfirmed'}{more && ' · More available'}</p>
     {range && <p>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
     {issue && <p role="alert">{issue}</p>}
     {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
@@ -115,11 +127,22 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
         {issue && accountPage && <Button aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</Button>}
         {enabled && issue && more && <Button onClick={() => collect({ restartWindow: true })}>Restart this window</Button>}
         {pendingRange ? <Button aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</Button> :
-          enabled && item.coverage !== 'partial' && <Button aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</Button>}
+          !document && enabled && item.coverage !== 'partial' && <Button aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</Button>}
         <Button aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</Button>
         <Button aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</Button>
+        {target && <Button aria-expanded={tool === 'background'} onClick={() => choose('background')}>Set up background checks</Button>}
         <Button onClick={() => onGrant(item)}>Grant this source to a Mote</Button>
       </div>
+      {tool === 'background' && target && <div className="context-detail">
+        <h3>Check this chat in the background</h3>
+        <p>Use <strong>{humanConnectorName(target.adapterId)}</strong> with account <code>{target.accountId}</code> for <code>{target.channelId}</code>.</p>
+        <p>A new source collects sender, time, ID and type only. Existing settings stay unchanged. History, sharing and Hooks stay with the original source.</p>
+        <div className="context-actions">
+          <Button variant="primary" onClick={createBackground}>Verify and create source</Button>
+          {humanConnectorPage(target.adapterId) && <Button onClick={openAccounts}>Set up account</Button>}
+          <Button onClick={() => choose()}>Cancel</Button>
+        </div>
+      </div>}
       {tool === 'account' && <div className="context-detail">
         <SourceAccount source={source} />
       </div>}
@@ -238,6 +261,14 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   }
   const rows = new Map(visible)
   for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
+  function created(values: SavedSource[]) {
+    if (values.length) setSaved(previous => {
+      const receipts = new Map(previous)
+      for (const value of values) receipts.set(sourceKey(value.source), value)
+      return receipts
+    })
+    reload()
+  }
   function changePage(cursor?: ContextSource) {
     setSaved(new Map())
     filter('')
@@ -247,22 +278,17 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     {issue && <div role="alert">{issue} <Button onClick={() => void session.retry().catch(() => {})}>Retry draft</Button></div>}
     {adding ? <AddSource active={active} edit={edit} pending={draft?.adding ?? null} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId}
       initialFile={navigationRequest?.humanAccountFile} previous={recent}
-      cancel={() => { edit(null, true); remember(undefined); add(false) }}
+      cancel={() => { edit(null, true); session.closeEditor(); remember(undefined); add(false) }}
       onSaved={(values, done, verified) => {
-        if (values.length) setSaved(previous => {
-          const receipts = new Map(previous)
-          for (const value of values) receipts.set(sourceKey(value.source), value)
-          return receipts
-        })
-        if (done) { remember(verified); add(false) }
-        reload()
+        if (done) { session.closeEditor(); remember(verified); add(false) }
+        created(values)
       }} /> : <ContextScene scene="sources" />}
     <section hidden={adding} className="personal-sources">
       <div className="context-line">
         <h3>Personal sources</h3>
         <div className="context-actions">
           <Button onClick={() => { setSaved(new Map()); reload() }}>Refresh</Button>
-          <Button variant="primary" onClick={() => { filter(''); setSaved(new Map()); add(true) }}>{draft?.adding ? 'Resume adding sources' : 'Add source'}</Button>
+          <Button variant="primary" onClick={() => { filter(''); setSaved(new Map()); session.openEditor(); add(true) }}>{draft?.adding ? 'Resume adding sources' : 'Add source'}</Button>
         </div>
       </div>
       {!adding && (query || visible.size > 0) && <SearchInput aria-label="Filter personal sources" placeholder="Filter this page by name, ID or account"
@@ -275,6 +301,11 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         !visible.size && !adding && <p>{query.trim() ? 'No matching sources on this page.' : after ? 'No more sources.' : 'Add a conversation from a personal account to get started.'}</p>}
       <ul>{[...rows].map(([key, item]) =>
         <SourceRow key={key} initial={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
+          onCreated={value => { filter(''); created([value]) }}
+          openAccounts={() => {
+            const page = item.backgroundSource && humanConnectorPage(item.backgroundSource.adapterId)
+            if (page) onNavigate(page)
+          }}
           onGrant={value => onNavigate({ section: 'context-access', humanSource: grantSelection(value) })} />)}</ul>
       <div className="context-actions">
         {after && <Button onClick={() => changePage()}>First page</Button>}
