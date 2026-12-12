@@ -67,8 +67,16 @@ export function createAgentExecutionExecutor(options: {
       await report(key.streamGeneration, code, key)
     }
   }
-  const replyCommitted = async (key: AgentExecutionOperationKey, bytes: Uint8Array, request: Request): Promise<void> => {
+  const readResponse = (request: Request, bytes: Uint8Array): Record<string, unknown> | undefined => {
     const response = JSON.parse(Buffer.from(bytes).toString('utf8')) as Record<string, unknown>
+    // Keep the original bytes in the journal. A malformed initialization cannot
+    // establish the connection or appear successful when the same key is read.
+    if (request.intent.initialize && Object.hasOwn(response, 'result') &&
+        options.protocol.acceptsInitialization?.(request.intent, response.result) === false) return undefined
+    return response
+  }
+  const replyCommitted = async (key: AgentExecutionOperationKey, response: Record<string, unknown> | undefined, request: Request): Promise<void> => {
+    if (!response) return await outcomeUnconfirmed(key, 'NATIVE_INITIALIZATION_UNCONFIRMED')
     const generation = key.streamGeneration
     await channel.send({ type: 'response', generation, payload: options.protocol.projectResponse?.(request, response) ?? response })
     await completed(key)
@@ -78,7 +86,7 @@ export function createAgentExecutionExecutor(options: {
   })
   const settle = async (pending: Pending, state?: Generation): Promise<void> => {
     if (!pending.response) return
-    const payload: unknown = JSON.parse(Buffer.from(pending.response).toString('utf8'))
+    const payload = readResponse(pending.request, pending.response)
     const success = object(payload) && Object.hasOwn(payload, 'result')
     const generation = pending.key.streamGeneration
     try {
@@ -112,7 +120,7 @@ export function createAgentExecutionExecutor(options: {
     const operations = retained.get(generation)
     operations?.delete(requestKey(pending.key.nativeRequestId))
     if (!operations?.size) retained.delete(generation)
-    await replyCommitted(pending.key, pending.response, pending.request)
+    await replyCommitted(pending.key, payload, pending.request)
     if (success && state?.initialized && (pending.request.intent.initialize || state.firstRecoveredResult)) {
       delete state.firstRecoveredResult
       await channel.send({ type: 'native-connection-ready', generation: state.id })
@@ -253,7 +261,7 @@ export function createAgentExecutionExecutor(options: {
           try { result = await options.journal.readResult(key, operation.payloadDigest) }
           catch { await outcomeUnconfirmed(key, 'RESPONSE_READ_UNCONFIRMED'); return }
           if (!result) { await outcomeUnconfirmed(key, 'RESPONSE_READ_UNCONFIRMED'); return }
-          await replyCommitted(key, result, message)
+          await replyCommitted(key, readResponse(message, result), message)
           return
         }
         if (operation.phase !== 'prepared') {
@@ -360,7 +368,13 @@ export function createAgentExecutionExecutor(options: {
       // not authorize this; every retained native child remains owned until now.
       await Promise.all([...children.values()].filter(state => state.alive).map(async state => {
         state.channel.close()
-        await new Promise<void>(resolve => { state.child.once('exit', () => resolve()); state.child.once('error', () => resolve()); state.child.kill('SIGTERM') })
+        await new Promise<void>(resolve => {
+          state.child.once('exit', () => resolve())
+          state.child.once('error', () => resolve())
+          // A native stdio reader can wait for EOF even after receiving SIGTERM.
+          state.child.stdin.end()
+          state.child.kill('SIGTERM')
+        })
       }))
     },
   }

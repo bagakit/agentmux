@@ -27,6 +27,8 @@ export async function runCodexExecutionHelper(context: AgentExecutionHelperConte
   return await runAgentExecutionHelper(context, io, value => {
     const spec = buildCodexNativeExecutorLaunchSpec({ executable: value.executable, cwd: value.workspacePath, concurrentRequests: 32 })
     return { parse: parseCodexExecutionMessage, parseServer: parseCodexExecutionServerMessage,
+      acceptsInitialization: ({ resumeSessionId }, result) => object(result) && text(result.sessionId) &&
+        (resumeSessionId == null || result.sessionId === resumeSessionId),
       executor: { command: spec.program, args: spec.args, cwd: spec.cwd,
         env: { AGENTMUX_TOOL_CONTEXT: 'unconfigured' satisfies AgentToolContextState,
           AGENTMUX_AGENT_SESSION_ID: value.agentSessionId, AGENTMUX_AGENT_CAPABILITY: undefined } } }

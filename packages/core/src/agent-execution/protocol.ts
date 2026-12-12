@@ -29,6 +29,8 @@ export type AgentExecutionMessage =
 export interface AgentExecutionProtocol {
   parse(input: unknown): AgentExecutionMessage
   parseServer(input: unknown): AgentExecutionMessage
+  /** Confirm the Provider's success payload for the correlated initialization, including journal reads. */
+  acceptsInitialization?(intent: AgentExecutionIntent, result: unknown): boolean
   /** Native clients with independent execution connections, such as MCP subagents. */
   concurrentConnections?: true
   /** A fresh native transport can negotiate the same contract for an existing client. */
