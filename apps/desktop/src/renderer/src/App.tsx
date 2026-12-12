@@ -686,8 +686,9 @@ function DesktopApp() {
     return targets
   }, [config?.browser.startPage, moteViewTargets, surveyVisible, surveyPageOpening, surveyProjection, surveySelection, surveyCurrentSelection, layouts, tabs, surveyToolsOpen, narrowControls, selectSurveyReference,
     focusTargetVisible, focusProjection, focusTab, selectFocusReference, ordinaryTargets, recallVisible, recallProjection, recallCurrentSelection, selectRecallReference])
-  const compactSidebars = windowWidth <= 760 && mainSurface === 'workbench' && Boolean(config?.workspaces.some(item => item.id === activeWorkspaceId))
-  const windowSidebars = useWindowSidebarLayout(compactSidebars)
+  const narrowWindow = windowWidth <= 760
+  const compactSidebars = narrowWindow && mainSurface === 'workbench' && Boolean(config?.workspaces.some(item => item.id === activeWorkspaceId))
+  const windowSidebars = useWindowSidebarLayout(compactSidebars, narrowWindow)
   const { projectRailOpen } = windowSidebars
   const globalSurfaceOwnsProjectRail = mainSurface === 'board' || mainSurface === 'agents' || mainSurface === 'survey' || mainSurface === 'recall'
   const executorIdentity = useMemo(() => ({ config }), [config])

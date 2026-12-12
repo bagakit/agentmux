@@ -1,13 +1,16 @@
+import { useContext } from 'react'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { openTopicDirectory } from '../../lib/topic-directory-navigation'
 import { useAppStore } from '../../store'
+import { WindowSidebarLayoutContext } from '../TopRowChrome'
 import type { SettingsPaneProps } from './settings-catalog'
 
 const TopicIcon = semanticIconComponent('object.topic')
 const SpaceIcon = semanticIconComponent('navigation.space')
 
 export function TopicDirectoryAction({ config, onClose, destination = false }: Pick<SettingsPaneProps, 'config' | 'onClose'> & { destination?: boolean }) {
+  const sidebars = useContext(WindowSidebarLayoutContext)
   const workspace = config.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
   const label = workspace ? 'Open Topic directory' : 'Open Space'
   const Icon = workspace ? TopicIcon : SpaceIcon
@@ -18,7 +21,7 @@ export function TopicDirectoryAction({ config, onClose, destination = false }: P
       data-open-topic-directory={workspace ? '' : undefined} onClick={() => {
         onClose()
         const { reportError, setMainSurface } = useAppStore.getState()
-        if (workspace) void openTopicDirectory(workspace).catch(reportError)
+        if (workspace) void openTopicDirectory(workspace, 'topics', undefined, sidebars?.revealTools).catch(reportError)
         else setMainSurface('workbench')
       }}>
       {destination ? <><Icon size={17} aria-hidden="true" /><span><strong>{label}</strong><small>{description}</small></span></> : label}

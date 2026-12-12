@@ -13,7 +13,7 @@ export async function openTopicDirectory(workspace: WorkspaceRecord, view: Topic
     topicDirectoryViewRequest: { workspaceId: workspace.id, view, nonce: (current?.nonce ?? 0) + 1 },
     workbenchSpaceSelection: { spaceId: targetSpaceId, zoneId: null,
       workspaceId: workspace.id, topicId: null, tabId: null, groupId: null, regionId: null },
-    workspaceTool: 'files-branches', toolsOpen: true
+    workspaceTool: 'files-branches', ...(!revealTools && { toolsOpen: true })
   })
   revealTools?.()
 }

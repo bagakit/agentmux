@@ -26,7 +26,7 @@ const ThemeObjectSettingsIcon = semanticIconComponent('object.settings')
 // 共用同一套组件，消除双路径漂移。组件直接从 store 读取，不做 prop drilling。
 
 // A compact window changes presentation only; the original wide-window preferences stay durable.
-export function useWindowSidebarLayout(compact: boolean) {
+export function useWindowSidebarLayout(compact: boolean, narrowWindow = compact) {
   const preferredProjects = useAppStore(state => state.projectRailOpen)
   const preferredTools = useAppStore(state => state.toolsOpen)
   const toggleProjects = useAppStore(state => state.toggleProjectRail)
@@ -39,7 +39,8 @@ export function useWindowSidebarLayout(compact: boolean) {
     toggleProjectRail: () => compact ? setCompactChoice(projectRailOpen ? null : 'projects') : toggleProjects(),
     toggleTools: () => compact ? setCompactChoice(toolsOpen ? null : 'tools') : toggleTools(),
     revealTools: () => {
-      if (compact) setCompactChoice('tools')
+      // The action can return to a workspace from Settings on another surface.
+      if (narrowWindow) setCompactChoice('tools')
       else if (!useAppStore.getState().toolsOpen) toggleTools()
     } }
 }
