@@ -1979,15 +1979,15 @@ function TerminalViewOwner({
     const liveDrainAtBoundary = (): boolean => liveDrainBoundary === 'refresh-merge' ||
       (liveDrainBoundary !== null && cursor >= liveDrainBoundary.throughByte && resizeRevision >= liveDrainBoundary.resizeRevision)
 
-    const drainLiveOutput = async (canWait: boolean): Promise<void> => {
-      const wait = canWait && !visibleRef.current && delivery.waitForBatch(terminalRoot.ownerDocument)
-      if (wait) {
-        await wait
-        if (disposed) return
-      }
-      // On reveal the pending batch is already due. Otherwise share turns
-      // with foreground readers, including when many deadlines coincide.
-      if (!wait || !visibleRef.current) await yieldTerminalWork()
+    const yieldLiveBatch = (): Promise<void> => {
+      const wait = !visibleRef.current && liveDrainBoundary === null && delivery.waitForBatch(terminalRoot.ownerDocument)
+      if (!wait) return yieldTerminalWork()
+      // Reveal is immediate. Coincident background deadlines still share turns.
+      return wait.then(() => disposed || visibleRef.current ? undefined : yieldTerminalWork())
+    }
+
+    const drainLiveOutput = async (): Promise<void> => {
+      await yieldLiveBatch()
       let geometrySteps = 0
       while (!disposed && !liveDrainAtBoundary() && liveOutputQueue.length > 0 && liveOutputCanDrain()) {
         const taken = delivery.take()
@@ -2106,7 +2106,7 @@ function TerminalViewOwner({
         }
         if (!disposed) parserAppliedBytes = nextCursor
         cursor = nextCursor
-        if (liveOutputQueue.length > 0) await yieldTerminalWork()
+        if (liveOutputQueue.length > 0) await yieldLiveBatch()
       }
       // The bounded startup queue can retain only geometry after dropping its byte prefix.
       // Leading owner sizes have now landed even when no live byte batch remains.
@@ -2125,9 +2125,9 @@ function TerminalViewOwner({
     const scheduleLiveOutputDrain = (output?: TerminalLiveChange, continuous = false): void => {
       if (disposed) return
       if (output && 'size' in output && output.resizeRevision <= resizeRevision) return
-      const canWait = output !== undefined && delivery.admit(output, continuous)
+      if (output) delivery.admit(output, continuous)
       if (liveDrain || liveDrainAtBoundary() || !liveOutputCanDrain()) return
-      const drain = drainLiveOutput(canWait).catch((error) => {
+      const drain = drainLiveOutput().catch((error) => {
         if (disposed) return
         readingCutKnown = continuationKnown = false
         incidents?.capture('terminal-continuation-unavailable', 'observation-unavailable', error)
