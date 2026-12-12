@@ -46,7 +46,11 @@ Session ID, Run or the foreground tab. Main can select only the mote destination
 the main grant. Preserve human-selected access and destinations.
 
 Set revision to 0 for creation or the current revision to edit or pause with enabled false.
-List again after uncertain writes. Live checks run independently of Main heartbeats.
+When creating an enabled rule, the local user can copy the subscription’s context from
+`amux automation hooks` into expectedContext alongside rule. This requires receiving
+to be true and archive false, with read and retention unchanged when saved. If any
+check fails, review the subscription before retrying. Older Hosts reject this field.
+Keep the check on retries. List again after uncertain writes. Live checks run independently of Main heartbeats.
 Each input carries the prompt and limited event metadata. Main can check its existing
 subscription separately. Neither recording nor execution marks messages reviewed, grants
 history access or authorizes sending.
