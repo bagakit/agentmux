@@ -145,32 +145,58 @@ export function createMoteAttentionSelector() {
   }
 }
 
-export function focusNavigationSummary(input: Pick<Inputs, 'sessions' | 'config' | 'scratchTopicSnapshots'>, now = Date.now()) {
-  let working = 0, requests = 0, errors = 0
+type NavigationSummary = { working: number; requests: number; errors: number }
+
+function projectNavigation(input: RequestInputs, now: number, delta?: {
+  before: SessionSnapshot; position: number; summary: NavigationSummary; refreshAt: number
+}) {
+  const summary = delta ? { ...delta.summary } : { working: 0, requests: 0, errors: 0 }
+  let refreshAt = delta?.refreshAt ?? Infinity
   const scopeFor = createFocusScopeReader(input)
-  for (const session of input.sessions) {
-    if (session.kind !== 'agent') continue
+  function count(session: SessionSnapshot, amount: 1 | -1) {
+    if (session.kind !== 'agent') return
+    const observation = observeAgentSession(session, now)
+    if (amount === 1) refreshAt = Math.min(refreshAt, agentStatusRefreshAt(session, now, observation))
     // Results and Idle both contribute zero: counts need no conversation result or recap.
-    const bucket = focusBucketForSession(session, false, now)
-    if (bucket !== 'working' && bucket !== 'attention') continue
-    if (scopeFor(session).lane === 'pmo') continue
-    if (bucket === 'working') working++
+    const bucket = focusTaskPresentation(session, observation, false).bucket
+    if (bucket !== 'working' && bucket !== 'attention') return
+    if (scopeFor(session).lane === 'pmo') return
+    if (bucket === 'working') summary.working += amount
     else {
-      if (needsYou(session)) requests++
-      if (session.status.state === 'error') errors++
+      if (needsYou(session)) summary.requests += amount
+      if (session.status.state === 'error') summary.errors += amount
     }
   }
-  return { working, requests, errors }
+  if (delta) {
+    count(delta.before, -1)
+    count(input.sessions[delta.position]!, 1)
+  } else {
+    for (const session of input.sessions) count(session, 1)
+  }
+  return { summary, refreshAt }
 }
+
+export function focusNavigationSummary(input: RequestInputs, now = Date.now()) {
+  return projectNavigation(input, now).summary
+}
+
 export function createFocusNavigationSummarySelector() {
-  type NavigationFacts = Parameters<typeof focusNavigationSummary>[0]
-  let previous: NavigationFacts | undefined
-  let summary = { working: 0, requests: 0, errors: 0 }
-  return ({ sessions, config, scratchTopicSnapshots }: NavigationFacts) => {
-    if (previous && previous.sessions === sessions && previous.config === config && previous.scratchTopicSnapshots === scratchTopicSnapshots) return summary
-    previous = { sessions, config, scratchTopicSnapshots }
-    summary = focusNavigationSummary(previous)
-    return summary
+  let previous: RequestInputs | undefined
+  let projectedAt = 0
+  let projection: ReturnType<typeof projectNavigation>
+  return ({ sessions, config, scratchTopicSnapshots }: RequestInputs) => {
+    const now = Date.now()
+    // The window clock publishes expiry. Another replacement may arrive before its callback.
+    const before = previous && previous.config === config && previous.scratchTopicSnapshots === scratchTopicSnapshots &&
+      projectedAt <= now && now < projection.refreshAt ? previous.sessions : undefined
+    if (before === sessions) return projection.summary
+    const position = before && sessionPresentationReplacementPosition(before, sessions)
+    const input = { sessions, config, scratchTopicSnapshots }
+    projection = projectNavigation(input, now, before && position !== undefined
+      ? { ...projection, before: before[position]!, position } : undefined)
+    previous = input
+    projectedAt = now
+    return projection.summary
   }
 }
 export function focusActivityEntryTime(session: SessionSnapshot): number | undefined {
