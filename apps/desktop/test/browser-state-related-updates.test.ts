@@ -5,7 +5,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createWorkspaceLayout, moveTabToNewGroup, type SplitDirection } from '@agentmux/layout'
 import type { BrowserSnapshot } from '../src/shared/contracts'
 import { reduceBrowserEvent } from '../src/renderer/src/lib/browser-state'
-import { addWorkbenchRegion, createWorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
+import { addWorkbenchRegion, createWorkbenchTab, initialWorkbenchRegionId, titleWorkbenchSurface, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 
 function browser(regionId: string, browserId: string): BrowserWorkbenchSurface {
   return {
@@ -146,6 +146,20 @@ describe('Browser updated projection preserves unrelated work surfaces', () => {
 
 })
 
+
+it('owns Browser update and close convergence across Tab and Layout', () => {
+  const tabId = 'browser-tab'
+  const page = { ...browser(initialWorkbenchRegionId(tabId), 'browser-1'), url: 'about:blank', title: '' }
+  const updated = reduceBrowserEvent({
+    tabs: { [tabId]: createWorkbenchTab(tabId, page) },
+    layouts: { workspace: createWorkspaceLayout('pane', [tabId]) }
+  }, { type: 'updated', browser: { ...page, title: 'Docs', url: 'https://example.test/docs' } })
+  expect(titleWorkbenchSurface(updated.tabs[tabId]!)).toMatchObject({ title: 'Docs', url: 'https://example.test/docs' })
+
+  const closed = reduceBrowserEvent(updated, { type: 'closed', id: page.browserId })
+  expect(closed.tabs[tabId]).toBeUndefined()
+  expect(closed.layouts.workspace?.groups[0]?.tabOrder).toEqual([])
+})
 
 it('confirmed Browser entity closure removes all Group and display placements of its emptied Tab', () => {
   const { state } = fixture('right')

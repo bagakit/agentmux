@@ -4,21 +4,23 @@ import { verifyRendererSourceMutations } from './lib/verify-renderer-source-muta
 // This proves projection identity scope, not GUI scheduling, Core health or asymptotic scanning cost.
 await verifyRendererSourceMutations({
   "name": "browser-state-related-updates-source-mutations",
+  "owningConfig": "apps/desktop/test/vitest.mote-context.config.mts",
   "tests": [
-    "apps/desktop/test/browser-state-related-updates.test.ts",
-    "apps/desktop/test/renderer-state-owners.test.ts"
+    "apps/desktop/test/browser-state-related-updates.test.ts"
   ],
   "sources": [
+    "vitest.config.ts",
+    "apps/desktop/scripts/lib/fixture-values.mjs",
     "apps/desktop/src/renderer/src/lib/browser-state.ts",
     "apps/desktop/src/renderer/src/store.ts",
     "apps/desktop/src/renderer/src/lib/workbench-tabs.ts",
-    "apps/desktop/src/renderer/src/lib/display-name.ts",
+    "packages/client-ui/src/lib/display-name.ts",
     "apps/desktop/src/shared/contracts.ts",
     "apps/host/src/mote-topic-model.ts",
-    "packages/layout/src/workbench-layout.ts",
-    "packages/layout/src/workbench-view-layout.ts",
-    "packages/layout/src/split-tree.ts",
-    "packages/layout/src/split-direction.ts",
+    "packages/core/src/spatial-layout/workbench-layout.ts",
+    "packages/core/src/spatial-layout/workbench-view-layout.ts",
+    "packages/core/src/spatial-layout/split-tree.ts",
+    "packages/core/src/spatial-layout/split-direction.ts",
     "apps/desktop/scripts/lib/verify-renderer-source-mutations.mjs",
     "apps/desktop/scripts/verify-browser-state-related-updates-mutations.mjs"
   ],

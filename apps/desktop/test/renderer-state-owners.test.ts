@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import { AgentMuxMemoryAgentSessionStore, type AgentNativeSessionHandle } from '@agentmux/core'
 import type { AgentTimelineItem, RuntimeEvent, SessionSnapshot } from '../src/shared/contracts.js'
 import { SAVED_TERMINAL_READ_STEP } from '../src/shared/contracts.js'
-import { reduceBrowserEvent } from '../src/renderer/src/lib/browser-state.js'
 import {
   reduceDocumentContent,
   reduceDocumentWritten,
@@ -32,7 +31,6 @@ import {
   documentKey,
   fileTabId,
   initialWorkbenchRegionId,
-  titleWorkbenchSurface,
   workbenchSurfaces
 } from '../src/renderer/src/lib/workbench-tabs.js'
 import {
@@ -687,43 +685,6 @@ describe('Renderer resource state owners', () => {
     }))
 
     expect(state.sessions).toEqual([])
-    expect(state.tabs[tabId]).toBeUndefined()
-    expect(state.layouts['workspace-1']?.groups[0]?.tabOrder).toEqual([])
-  })
-
-  it('owns Browser update and close convergence across Tab and Layout', () => {
-    const tabId = 'browser-tab'
-    const browserRegionId = initialWorkbenchRegionId(tabId)
-    const browserSurface = {
-      id: 'browser-1',
-      navigationId: 'navigation-1',
-      regionId: browserRegionId,
-      kind: 'browser' as const,
-      workspaceId: 'workspace-1',
-      browserId: 'browser-1',
-      url: 'about:blank',
-      title: '',
-      loading: false,
-      canGoBack: false,
-      canGoForward: false,
-      viewport: 'responsive',
-      error: null
-    }
-    const browserTab = createWorkbenchTab(tabId, browserSurface)
-    let state = {
-      tabs: { [tabId]: browserTab },
-      layouts: { 'workspace-1': createWorkspaceLayout('pane', [tabId]) }
-    }
-    state = reduceBrowserEvent(state, {
-      type: 'updated',
-      browser: { ...browserSurface, title: 'Docs', url: 'https://example.com/' }
-    })
-    expect(titleWorkbenchSurface(state.tabs[tabId]!)).toMatchObject({
-      title: 'Docs',
-      url: 'https://example.com/'
-    })
-
-    state = reduceBrowserEvent(state, { type: 'closed', id: 'browser-1' })
     expect(state.tabs[tabId]).toBeUndefined()
     expect(state.layouts['workspace-1']?.groups[0]?.tabOrder).toEqual([])
   })
