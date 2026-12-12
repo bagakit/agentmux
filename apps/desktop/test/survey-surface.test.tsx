@@ -136,7 +136,9 @@ beforeEach(() => {
     documents: { [key]: { path: file.path, content: 'Unsaved file', revision: 'disk' } }, dirtyDocuments: { [key]: true },
     error: null, lastError: null, errorDismissed: true, displacedAgentSessionIds: [], retainedSpatialFocus: null, regionCaretFocus: null })
   vi.spyOn(api.browser, 'create').mockImplementation(async (id, url = 'about:blank', _workspaceId, _profileId, mode = 'normal') => ({ ...browser, id, url, mode, profileId: mode === 'private' ? null : browser.profileId }))
-  vi.spyOn(api.browser, 'navigate').mockImplementation(async (id, url) => ({ ...browser, id, url, navigationId: `navigation-${id}` }))
+  vi.spyOn(api.browser, 'navigate').mockImplementation(async (id, url) => {
+    useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: { ...browser, id, url, navigationId: `navigation-${id}` } })
+  })
   vi.spyOn(api.browser, 'listProfiles').mockResolvedValue([{ id: 'default', label: 'Default', createdAt: _tailFixtureEpoch(0, 0, 1), isDefault: true, source: null }])
   vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined)
@@ -893,19 +895,27 @@ it('controls Tab and Region selection without moving Space focus or the original
 })
 
 it('creates an original temporary Zone from raw central input and navigates the same Browser in Survey', async () => {
-  await renderApp(); await enterSurvey()
-  const before = useAppStore.getState(), createZone = vi.spyOn(before, 'createWorkbenchZone')
+  await realNameOwner(); await renderApp(); await enterSurvey()
+  const createPage = vi.spyOn(useAppStore.getState(), 'createSurveyBrowser')
   await fill(dom.container.querySelector<HTMLInputElement>('.browser-start-page__input input')!, '  protocol notes  ')
   await submit(dom.container.querySelector<HTMLFormElement>('.browser-start-page__input')!)
-  const selection = useAppStore.getState().surveyZoneSelection!, reference = selection.active!
-  expect(createZone).toHaveBeenCalledExactlyOnceWith({ workspaceId: SCRATCH_WORKSPACE_ID, spaceIds: [] })
-  expect(selection.zoneId).not.toBe(originalZoneId())
-  expect(useAppStore.getState().surveyCollectedZones).toEqual({ [selection.zoneId]: true })
-  expect(useAppStore.getState().tabs[reference.tabId]!.space?.zoneId).toBe(selection.zoneId)
-  expect(api.browser.create).toHaveBeenCalledExactlyOnceWith(reference.regionId, '  protocol notes  ', SCRATCH_WORKSPACE_ID, undefined, 'normal')
+  expect(createPage).toHaveBeenCalledOnce()
+  const page = await createPage.mock.results[0]!.value
+  const reference = page.reference!
+  const selection = useAppStore.getState().surveyZoneSelection
+  const browserId = page.createdBrowser!.id
+  expect(selection).toEqual({ kind: 'page', regionId: reference.regionId, browserId })
+  expect(page.zone.zoneId).not.toBe(originalZoneId())
+  expect(useAppStore.getState().surveyCollectedZones).toEqual({})
+  expect(useAppStore.getState().surveyPageReferences).toContainEqual({ regionId: reference.regionId, browserId })
+  expect(useAppStore.getState().tabs[reference.tabId]!.space?.zoneId).toBe(page.zone.zoneId)
+  expect(api.browser.create).toHaveBeenCalledExactlyOnceWith(browserId, '  protocol notes  ', SCRATCH_WORKSPACE_ID, undefined, 'normal')
   expect(useAppStore.getState().layouts[workspace.id]!.groups[0]!.activeTabId).toBe(mixed.id)
-  await fill(address(), '  second raw query  '); await submit(address().form!)
-  expect(api.browser.navigate).toHaveBeenLastCalledWith(reference.regionId, '  second raw query  ')
+  const field = () => dom.container.querySelector<HTMLInputElement>(`.global-survey-surface [data-workbench-region-id="${reference.regionId}"] [aria-label="Browser address"]`)!
+  await vi.waitFor(() => expect(field()).not.toBeNull())
+  await fill(field(), '  second raw query  '); await submit(field().form!)
+  expect(api.browser.navigate).toHaveBeenLastCalledWith(browserId, '  second raw query  ')
+  expect(useAppStore.getState().tabs[reference.tabId]!.regions[reference.regionId]).toMatchObject({ url: '  second raw query  ' })
   expect(useAppStore.getState().surveyZoneSelection).toBe(selection); expect(useAppStore.getState().mainSurface).toBe('survey')
   healthy()
 })
