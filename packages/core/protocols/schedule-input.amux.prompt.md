@@ -65,7 +65,7 @@ Original continuation: {{automation}}.
 ## mote-event
 
 ~~~text
-A private Mote rule matched {{event}} ({{count}} messages). Calendar receipt {{receipt}}, rule {{rule}}, revision {{revision}}. Use this event only within the original delegation. No message body, sender identity, permission to forward or authority to act as the user is included.
+A private Mote rule matched {{event}} ({{count}} events). Calendar receipt {{receipt}}, rule {{rule}}, revision {{revision}}. Use this event only within the original delegation. No message body, sender identity, permission to forward or authority to act as the user is included.
 ~~~
 
 ## mote-event-main

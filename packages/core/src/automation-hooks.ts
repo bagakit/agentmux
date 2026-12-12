@@ -163,7 +163,7 @@ function hook(value: unknown): AutomationHook {
   if ('eventTypes' in item && (!Array.isArray(item.eventTypes) || !item.eventTypes.length ||
       item.eventTypes.length > contextEvents.length || new Set(item.eventTypes).size !== item.eventTypes.length ||
       item.eventTypes.some(value => !contextEvents.some(event => event === value)))) invalid(response)
-  if ('rules' in item && (!Array.isArray(item.rules) || item.rules.length > 3 ||
+  if ('rules' in item && (!Array.isArray(item.rules) || item.rules.length > contextEvents.length ||
       new Set(item.rules.map(rule => checkRule(rule,response))).size !== item.rules.length)) invalid(response)
   id(item.subscriptionId)
   parseContextSource(item.source)
