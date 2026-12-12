@@ -21,7 +21,7 @@ const sourcePaths = ['apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src
   'apps/desktop/src/renderer/src/lib/workbench-session-subscriptions.ts', 'apps/desktop/test/browser-store-consumer-costs.test.tsx']
 const sourceIdentity = () => Object.fromEntries(sourcePaths.map(path => [path,
   createHash('sha256').update(readFileSync(resolve(process.cwd(), path))).digest('hex')]))
-const snapshot = (id: string): BrowserSnapshot => ({ id, navigationId: `navigation-${id}`, profileId: 'profile',
+const snapshot = (id: string): BrowserSnapshot => ({ id, navigationId: `navigation-${id}`, mode: 'normal', profileId: 'profile',
   url: `https://example.test/${id}`, title: id, loading: false, canGoBack: false, canGoForward: false,
   viewport: 'responsive', error: null, driving: false, appLinkPrompt: null })
 const session = (id: string): SessionSnapshot => ({ id, kind: 'agent', providerId: 'codex', executorId: 'codex',
@@ -131,10 +131,10 @@ it('measures the actual existing Workspace consumers without unrelated workspace
     ...['related', 'unrelated'].map(name => createElement(Profiler, { key: name, id: `${name}-workspace`,
       onRender: (id, phase) => record('workspace-commit', id, undefined, phase) },
     createElement(WorkspaceWorkbench, { workspaceId: `${name}-workspace`, viewOwnership: 'projection',
-      projectionTabId: `${name}-tab`, viewHostPrefix: `${name}-projection` })))
+      retainedTabId: `${name}-tab`, viewHostPrefix: `${name}-projection` })))
   )))
   expect(container.querySelectorAll('.workspace-workbench')).toHaveLength(2)
-  expect(container.querySelectorAll('[data-workbench-tab-id]')).not.toHaveLength(0)
+  for (const name of ['related', 'unrelated']) expect(container.querySelector(`[data-workbench-tab-id="${name}-tab"]`)).not.toBeNull()
   await act(async () => updateWindow())
   report.globalStoreNotifications = count('global-store-notify', 'global-store')
   report.samples = ['related', 'unrelated'].map(name => ({ id: `${name}-workspace`, related: name === 'related', commits: count('workspace-commit', `${name}-workspace`) }))
@@ -144,37 +144,45 @@ it('measures the actual existing Workspace consumers without unrelated workspace
   report.passed = true
 })
 
-it('retains this workspace durable orphan Tab outside the current layout membership', async () => {
+it('keeps a cold orphan in the Store and retains its first mounted Region through placement loss and recovery', async () => {
   const sessions = useAppStore.getState().sessions
   const active = createWorkbenchTab('active-launcher', { kind: 'launcher', regionId: 'active-region', workspaceId: 'related-workspace' })
   const orphan = createWorkbenchTab('durable-orphan', { kind: 'launcher', regionId: 'orphan-region', workspaceId: 'related-workspace' })
   const foreign = createWorkbenchTab('foreign-orphan', { kind: 'launcher', regionId: 'foreign-region', workspaceId: 'foreign-workspace' })
-  useAppStore.setState({ tabs: { [active.id]: active, [orphan.id]: orphan, [foreign.id]: foreign },
-    layouts: { 'related-workspace': createWorkspaceLayout('group', [active.id]) } })
-  await act(async () => root.render(createElement(WorkspaceWorkbench, { workspaceId: 'related-workspace', viewHostPrefix: 'orphan-source' })))
-  expect(container.querySelectorAll('.retained-workbench-view')).toHaveLength(2)
+  const tabs = { [active.id]: active, [orphan.id]: orphan, [foreign.id]: foreign }
+  const layout = (placed: boolean) => ({ 'related-workspace': createWorkspaceLayout('group', placed ? [orphan.id, active.id] : [active.id]) })
   const originalRegion = () => container.querySelector('[data-workbench-region-id="orphan-region"]')
+  useAppStore.setState({ tabs, layouts: layout(false) })
+  await act(async () => root.render(createElement(WorkspaceWorkbench, { workspaceId: 'related-workspace', viewHostPrefix: 'orphan-source' })))
+  expect(useAppStore.getState().tabs).toBe(tabs)
+  expect(container.querySelectorAll('.retained-workbench-view')).toHaveLength(1)
+  expect(originalRegion()).toBeNull()
+
+  await act(async () => useAppStore.setState({ layouts: layout(true) }))
   const retained = originalRegion()
   expect(retained).not.toBeNull()
+  expect(retained!.querySelector('.launcher-agents-head')).not.toBeNull()
+
+  await act(async () => useAppStore.setState({ layouts: layout(false) }))
+  expect(container.querySelectorAll('.retained-workbench-view')).toHaveLength(2)
+  expect(originalRegion()).toBe(retained)
   expect(retained!.textContent).toContain('Group placement is not confirmed')
   expect(retained!.textContent).toContain('original Group in Space')
   expect(retained!.querySelector('.launcher-agents-head')).toBeNull()
   expect(container.querySelector('[data-workbench-region-id="foreign-region"]')).toBeNull()
-  const originalTabs = { [active.id]: active, [orphan.id]: orphan, [foreign.id]: foreign }
-  expect(useAppStore.getState().tabs).toEqual(originalTabs)
-  await act(async () => useAppStore.setState({ layouts: {
-    'related-workspace': createWorkspaceLayout('group', [orphan.id, active.id])
-  } }))
+  expect(useAppStore.getState().tabs).toBe(tabs)
+
+  await act(async () => useAppStore.setState({ layouts: layout(true) }))
   expect(originalRegion()).toBe(retained)
   expect(retained!.textContent).not.toContain('Group placement is not confirmed')
   expect(retained!.querySelector('.launcher-agents-head')).not.toBeNull()
-  expect(useAppStore.getState().tabs).toEqual(originalTabs)
+  expect(useAppStore.getState().tabs).toBe(tabs)
   expect(useAppStore.getState().sessions).toBe(sessions)
 })
 
 it('reads the latest global Tab facts at Close and preserves a same Session view added in another workspace', async () => {
   await act(async () => root.render(createElement(WorkspaceWorkbench, { workspaceId: 'unrelated-workspace',
-    viewOwnership: 'projection', projectionTabId: 'agent-tab-one', viewHostPrefix: 'close-source' })))
+    viewOwnership: 'projection', retainedTabId: 'agent-tab-one', viewHostPrefix: 'close-source' })))
   const close = container.querySelector<HTMLButtonElement>('[data-workbench-tab-id="agent-tab-one"] .workbench-tab__close')
   expect(close).not.toBeNull()
   const duplicate = createWorkbenchTab('foreign-session-view', { kind: 'agent', regionId: 'foreign-session-region',
