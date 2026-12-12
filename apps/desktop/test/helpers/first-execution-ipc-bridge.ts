@@ -81,7 +81,13 @@ vi.mock('../../src/main/browser-profile-manager', () => ({ BrowserProfileManager
 vi.mock('../../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private.json',
   BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} async release() {} dispose() {} async flushProfileActivity() {} } }))
+vi.mock('../../src/main/browser-view-manager', () => ({ BrowserViewManager: class {
+  setPresentationWindowOwner() {}
+  resourceTargets() { return [] }
+  async release() {}
+  dispose() {}
+  async flushProfileActivity() {}
+} }))
 vi.mock('../../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { resourceProcessIds() { return [] } dispose() {} } }))
 vi.mock('../../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 vi.mock('../../src/main/notes-storage-owner', async importOriginal => {
