@@ -5,6 +5,7 @@ import { register, registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { mixedToolOutput } from './helpers/captured-history-fixture.ts'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 
 register(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url))
@@ -457,6 +458,7 @@ async function measureProcessRead(db, read) {
           const result = original(...args)
           queries.push(stmt.expandedSQL)
           for (const row of Array.isArray(result) ? result : [result]) {
+            if (row?.item_json instanceof Uint8Array) selected += row.item_json.byteLength
             if (typeof row?.item_json === 'string' && row.item_json.includes(marker)) selected += Buffer.byteLength(row.item_json)
           }
           return result
@@ -481,8 +483,8 @@ async function measureProcessRead(db, read) {
 }
 
 async function proveProcessRead() {
-  for (const size of [48 * 1024, 96 * 1024]) await withIsolatedStore(async ({ client, store, db }) => {
-    const toolOutput = 'ORIGINAL-PROCESS-BYTES' + 'x'.repeat(size)
+  for (const size of [72 * 1024, 112 * 1024]) await withIsolatedStore(async ({ client, store, db }) => {
+    const toolOutput = 'ORIGINAL-PROCESS-BYTES' + mixedToolOutput('large', 1536).slice(0, size)
     const item = { ...reply('original-step', 2).item, kind: 'tool_call', toolName: 'tool', toolOutput }
     // The unselected neighbor is never repaired, even if it has the same original bytes.
     const neighbor = { ...item, id: 'neighbor', createdAt: 0, updatedAt: 0 }
@@ -522,13 +524,15 @@ async function proveProcessRead() {
     const combined = await read({ ...input, limit: 3, maxBytes: size + 16384 })
     assert(combined.page.items.some(entry => entry.kind === 'group'))
     assert(source(combined.page).gaps.some(gap => gap.record?.source.recordId === neighbor.id))
-    assert.equal(combined.cost.selected, combined.cost.decoded)
-    assert(combined.cost.selected > size && combined.cost.selected < size + 2048)
+    const stored = db.prepare('SELECT octet_length(item_json) AS bytes FROM captured_record_versions WHERE record_id=?').get(recordId).bytes
+    assert(stored > 0 && stored < size)
+    assert.equal(combined.cost.selected, stored)
+    assert(combined.cost.decoded > size && combined.cost.decoded < size + 2048)
     db.prepare('DELETE FROM captured_process_headers WHERE record_id=?').run(recordId)
     const recovered = await read({ ...input, maxBytes: size + 16384 })
     assert(recovered.page.items.some(entry => entry.kind === 'group'))
-    assert.equal(recovered.cost.selected, recovered.cost.decoded)
-    assert(recovered.cost.selected > size && recovered.cost.selected < size + 2048)
+    assert.equal(recovered.cost.selected, stored)
+    assert.equal(recovered.cost.decoded, combined.cost.decoded)
     assert(recovered.cost.misses > valid.cost.misses + 5)
     assert.deepEqual(db.prepare('SELECT record_id FROM captured_process_headers').all().map(row => row.record_id), [recordId])
     const reopened = await read(input)
@@ -585,7 +589,7 @@ async function proveProcessRead() {
     const oldBudgetRead = await store[readCapturedProcessHistory](agentSessionId, { epoch: original.stream.epoch,
       throughSequence: original.position.sequence, recordId, recordRevision: original.position.revision }, input.maxBytes)
     assert.equal(db.prepare('SELECT kind FROM captured_record_heads WHERE record_id=?').get(recordId).kind, 'assistant_message')
-    assert.equal(oldBudgetRead.records[0].bodyBytes, recovered.cost.selected)
+    assert.equal(oldBudgetRead.records[0].bodyBytes, recovered.cost.decoded)
     const frozen = await complete(client, exactInput)
     assert.equal(frozen.window.anchor.revision, original.position.revision)
     assert.equal(exactBody(frozen).toolOutput, toolOutput)
@@ -1387,7 +1391,7 @@ async function proveBusyRecovery(replay) {
     let projection, readerLocked = false, nativeBusy
     DatabaseSync.prototype.exec = function (sql) {
       if (/^SAVEPOINT (?:advance|rebuild)_captured_order$/.test(sql) && !projection) projection = this
-      if (this === projection && /^RELEASE\b/.test(sql) && !readerLocked) {
+      if (this === projection && sql === 'COMMIT' && !readerLocked) {
         exec.call(db, 'BEGIN')
         readerLocked = true
         assert.equal(versionCount(db, baseline.stream.epoch, original.item.id), 1,

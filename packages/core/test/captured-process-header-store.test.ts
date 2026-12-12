@@ -106,6 +106,23 @@ it('opens and seeks eligible process versions without reading their overflow pag
   console.info('Captured physical cut', JSON.stringify({ initial, full, preview, recentFull, after800: later }))
 })
 
+it('keeps the original and its summary when order maintenance rolls back, then catches up on replay', async () => {
+  const f = await fixture()
+  const first = await f.write(f.step)
+  const cut = () => f.db.prepare('SELECT indexed_through FROM captured_order_cuts WHERE session_id=?').get(f.id)?.indexed_through
+  f.db.exec("CREATE TRIGGER fail_order BEFORE UPDATE ON captured_order_cuts BEGIN SELECT RAISE(ROLLBACK,'order unavailable'); END")
+  const item = { ...f.step, id: 'next' }
+  const next = await f.write(item)
+  expect(next.stream.sequence).toBe(first.stream.sequence + 1)
+  expect(cut()).toBe(first.stream.sequence)
+  expect(f.db.prepare('SELECT record_id FROM captured_process_headers WHERE session_id=? AND sequence=?').get(f.id, next.stream.sequence))
+    .toEqual({ record_id: item.id })
+  f.db.exec('DROP TRIGGER fail_order')
+  expect(await f.write(item)).toMatchObject({ changed: false, stream: next.stream, position: next.position })
+  expect(cut()).toBe(next.stream.sequence)
+  expect((await f.store.readCapturedHistory(f.id, { recordId: item.id })).records[0]!.item).toEqual(item)
+})
+
 it('keeps mixed reads and older writers faithful to the exact original version, including retirement and damaged or missing projections', async () => {
   const f = await fixture()
   const original = await f.write(f.step)
@@ -179,6 +196,7 @@ it('removes derived versions only with the confirmed deletion of their exact Ses
   for (let i = 0; record.recordDeletion!.phase === 'pending' && i < 20; i++) record = await f.store.cleanRecord(record)
   expect(record.recordDeletion!.phase).toBe('complete')
   expect(f.db.prepare('SELECT session_id FROM captured_process_headers').all()).toEqual([{ session_id: neighbor.agentSessionId }])
+  expect(f.db.prepare('SELECT session_id FROM captured_tool_frames').all()).toEqual([{ session_id: neighbor.agentSessionId }])
 })
 
 it('reads an ordinary page in one original statement with an index, without member headers, and on an old database', async () => {

@@ -42,6 +42,16 @@ it('charges missing summaries to the original bytes and keeps ordering and usage
   expect((await store.readCapturedHistory(id, ref)).records[0]!.item).toEqual(item)
 })
 
+it('replaces a readable version when its size index is missing without changing the stream identity', async ({ onTestFinished }) => {
+  const { db, item, id, store, first, submit } = await fixture(onTestFinished)
+  db.exec('DROP TABLE captured_tool_frames')
+  const toolOutput = item.toolOutput + 'tail'
+  const next = await submit(toolOutput)
+  expect(next.stream).toMatchObject({ epoch: first.stream.epoch, sequence: first.stream.sequence + 1 })
+  expect((await store.readCapturedHistory(id, { recordId: item.id })).records[0]!.item).toEqual({ ...item, toolOutput })
+  expect(db.prepare('SELECT sequence FROM captured_tool_frames').all()).toEqual([{ sequence: next.position.sequence }])
+})
+
 it('rolls back retirement together with a failed frame index and rejects a valid frame from a different revision', async ({ onTestFinished }) => {
   const { store, id, item, db, submit, first, ref } = await fixture(onTestFinished)
   const frame = db.prepare('SELECT item_json FROM captured_record_versions').get()!.item_json!
