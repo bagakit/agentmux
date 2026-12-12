@@ -41,8 +41,8 @@ async function fixture() {
     bindings: [{ zoneId: 'zone', spaceId: 'space' }], layouts: { resource: createWorkspaceLayout('group', ['tab']) },
     tabLayouts: { tab: { root: { type: 'leaf', regionId: 'region' }, activeRegionId: 'region' } }, resources: {}
   } })
-  const options: Parameters<typeof createConnectionServices>[0] = { directory: join(f.root, 'connections'), bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input) },
-    ingress: { core: host => host === 'local' ? f.client : undefined }, publication: createPublicationConversationPort(f.coreClients) }
+  const options = { directory: join(f.root, 'connections'), bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input) },
+    ingress: { core: host => host === 'local' ? f.client : undefined }, publication: createPublicationConversationPort(f.coreClients) } satisfies Parameters<typeof createConnectionServices>[0]
 
   services = await createConnectionServices(options)
   const disk = new DatabaseSync(join(options.directory, 'connections.sqlite'))
@@ -93,8 +93,10 @@ it('delivers a Slack mention only once to the original Agent across reconnect an
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const ingress = (await f.services.ingress!.list({ connectionId: slackConfig.connectionId })).ingresses[0]!
   expect(ingress).toMatchObject({ externalMessageId: 'C300:101.901', actor: { idType: 'user_id', userId: 'U400' }, state: 'claimed' })
+  const claimed = ingress.input
+  if (!claimed || !('messageId' in claimed)) throw Error('Expected a Core message input')
   await until(async () => expect((await f.services.ingress!.inspect({ ingressId: ingress.ingressId })).inputReceipt).toMatchObject({
-    key: { messageId: ingress.input!.messageId, agentSessionId: 'original-agent' }, status: 'terminal-confirmed'
+    key: { messageId: claimed.messageId, agentSessionId: 'original-agent' }, status: 'terminal-confirmed'
   }))
   expect((f.inner.kernel.input as ReturnType<typeof vi.fn>).mock.calls[0]![1].data).toContain('Original Slack input')
   expect(disk.prepare('SELECT raw_payload FROM connection_ingress_event').get()?.raw_payload).not.toContain('deprecated-verification-secret')

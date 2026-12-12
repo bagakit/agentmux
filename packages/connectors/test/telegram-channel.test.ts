@@ -188,8 +188,10 @@ it('default Telegram registration carries native mentions through durable ingres
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const ingress = (await f.services.ingress!.list({ connectionId: telegramConfig.connectionId })).ingresses[0]!
   expect(ingress).toMatchObject({ externalMessageId: '-300:' + update.message!.message_id, actor: { idType: 'user_id', userId: '400' }, state: 'claimed' })
+  const claimed = ingress.input
+  if (!claimed || !('messageId' in claimed)) throw Error('Expected a Core message input')
   await until(async () => expect((await f.services.ingress!.inspect({ ingressId: ingress.ingressId })).inputReceipt).toMatchObject({
-    key: { messageId: ingress.input!.messageId, agentSessionId: 'original-agent' }, status: 'terminal-confirmed'
+    key: { messageId: claimed.messageId, agentSessionId: 'original-agent' }, status: 'terminal-confirmed'
   }))
   expect(f.cursorCustody).toContain(update.update_id)
   expect((f.inner.kernel.input as ReturnType<typeof vi.fn>).mock.calls[0]![1].data).toContain('Original Telegram input')

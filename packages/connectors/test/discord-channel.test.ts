@@ -374,8 +374,10 @@ it('default Desktop registration carries authenticated Gateway input through Cor
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const input = (await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses.find(item => item.externalMessageId === message.id)!
   expect(input.input?.author.actor).toEqual({ application: discordConfig.application, idType: 'snowflake', userId: '400' })
+  const claimed = input.input
+  if (!claimed || !('messageId' in claimed)) throw Error('Expected a Core message input')
   await until(async () => expect((await f.services.ingress!.inspect({ ingressId: input.ingressId })).inputReceipt).toMatchObject({
-    key: { messageId: input.input!.messageId, agentSessionId: 'original-agent' }, status: 'terminal-confirmed'
+    key: { messageId: claimed.messageId, agentSessionId: 'original-agent' }, status: 'terminal-confirmed'
   }))
   const data = (f.inner.kernel.input as ReturnType<typeof vi.fn>).mock.calls[0]![1].data as string
   expect(data).toContain('<amux:channel domain="discord.com" app-id="100" id-type="snowflake" user-id="400"')
@@ -568,23 +570,28 @@ it.each([true, false])('quote selection uses original Discord REST mappings only
   await until(async () => expect((await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses.some(item => item.externalMessageId === '600')).toBe(true))
   await appendFile(f.transcript, JSON.stringify({ type: 'assistant', sessionId: 'original-native', uuid: 'known-discord-reply', message: { role: 'assistant', content: [{ type: 'text', text: 'Same public content' }] } }) + '\n')
   f.services.publication!.refresh()
-  await until(() => expect(f.services.publication!.store.list(f.binding).find(op => op.reference.source.recordId === 'known-discord-reply')?.state).toBe('confirmed'))
-  const published = f.services.publication!.store.list(f.binding).find(op => op.reference.source.recordId === 'known-discord-reply')!
+  const published = await until(() => {
+    const reply = f.services.publication!.store.list(f.binding).find(op =>
+      'recordId' in op.reference.source && op.reference.source.recordId === 'known-discord-reply')
+    expect(reply?.state).toBe('confirmed')
+    return reply!
+  })
   const native = f.wire.messages.get(published.mapping!.messageId)!
   expect(native.id).toBe(published.mapping!.messageId)
   f.wire.historyMessage(String(native.id), 'Same public content', { ...native, type: 0, embeds: [], mentions: [] })
   f.wire.historyMessage('8000', 'Same public content', { author: { id: '800', username: 'Original bot', bot: true }, mentions: [] })
   f.wire.message('9000', 'Current Discord request')
-  let ingress: core.ConnectionIngressRecord | undefined
-  await until(async () => {
-    ingress = (await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses.find(item => item.externalMessageId === '9000')
-    expect(ingress).toBeDefined()
-    const observed = await f.services.ingress!.inspect({ ingressId: ingress!.ingressId }); expect(observed.inputReceipt?.status, JSON.stringify(observed)).toBe('terminal-confirmed')
+  const ingress = await until(async () => {
+    const request = (await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses.find(item => item.externalMessageId === '9000')
+    if (!request) throw Error('Waiting for the current Discord request')
+    const observed = await f.services.ingress!.inspect({ ingressId: request.ingressId })
+    expect(observed.inputReceipt?.status, JSON.stringify(observed)).toBe('terminal-confirmed')
+    return request
   }, { timeout: 15_000 })
-  if (!ingress!.input || !('messageId' in ingress!.input)) throw Error('Original Core input required')
-  expect(ingress!.input.contextSource).toEqual(currentSource ? { providerId: 'claude', nativeSessionId: 'original-native' } : undefined)
+  if (!ingress.input || !('messageId' in ingress.input)) throw Error('Original Core input required')
+  expect(ingress.input.contextSource).toEqual(currentSource ? { providerId: 'claude', nativeSessionId: 'original-native' } : undefined)
   expect([...f.services.publication!.store.knownContextMessages({ application: discordConfig.application, externalConversationId: discordRoomId, hostId: 'local', agentSessionId: 'original-agent', source: { providerId: 'claude', nativeSessionId: 'original-native' } }, [String(native.id)])], JSON.stringify(published)).toEqual([String(native.id)])
-  const original = (await f.client.readMessage({ messageId: ingress!.input.messageId }))!
+  const original = (await f.client.readMessage({ messageId: ingress.input.messageId }))!
   expect(original.envelope.channelQuote!.records.map(record => record.messageId)).toEqual(currentSource ? ['600', '8000'] : ['600', String(native.id), '8000'])
   expect(original.envelope.channelQuote!.coverage).toBe('complete')
   const sent = (f.inner.kernel.input as ReturnType<typeof vi.fn>).mock.calls[0]![1].data as string
