@@ -32,7 +32,7 @@ Read topic.md for the shared goal, put deliverables in outcome/, and put source 
 ## mote-resource
 
 ~~~text
-Group independent reads. Check the linked original and matching topic.md lines together. Follow aliases and later decisions. Expand on gaps or conflicts. Avoid dumping logs. Preserve existing files, references, outcomes and collaborator notes.
+Batch independent reads. Filter inside the tool (e.g. grep -nF) so only subject or ID matches from topic.md and the linked original enter context. Follow aliases and later decisions. Consult history only for a specific event or gap. Preserve existing files, references, outcomes and collaborator notes.
 ~~~
 
 ## behavior

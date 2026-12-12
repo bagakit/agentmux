@@ -497,7 +497,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "topic-context": {
     "workspace": "Scratch Topic context:\nYour working directory is the filesystem-backed Topic at {{directory}}.\n{{instructions}}\nInspect .agents/ to discover collaborators. Keep your own identity file current when your role or durable working context changes.\nThe identity files are shared short memory.",
     "topic-resource": "Read topic.md for the shared goal, put deliverables in outcome/, and put source material in refs/.",
-    "mote-resource": "Group independent reads. Check the linked original and matching topic.md lines together. Follow aliases and later decisions. Expand on gaps or conflicts. Avoid dumping logs. Preserve existing files, references, outcomes and collaborator notes.",
+    "mote-resource": "Batch independent reads. Filter inside the tool (e.g. grep -nF) so only subject or ID matches from topic.md and the linked original enter context. Follow aliases and later decisions. Consult history only for a specific event or gap. Preserve existing files, references, outcomes and collaborator notes.",
     "behavior": "Saved behavior from {{file}} (version {{version}}):\n{{behavior}}\nCurrent user instructions and authorization take priority.",
     "behavior-invalid": "Saved behavior from {{file}} is unconfirmed: {{diagnostic}} Read the original file before relying on its preferences.",
     "behavior-missing": "Saved behavior from {{file}} is unavailable: {{diagnostic}}. Read the original SOUL and settings files before relying on missing preferences.",
