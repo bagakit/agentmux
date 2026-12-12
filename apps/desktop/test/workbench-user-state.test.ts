@@ -11,6 +11,7 @@ import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
 import { terminalRegionReadingRecord, type WorkbenchInputQueueChange } from '../src/shared/workbench-user-state'
 import { knowledgeDraftKey, type SavedKnowledgeDraft } from '../src/shared/topic-knowledge-draft'
+import { sourceSetupDraftSession } from '../src/renderer/src/lib/source-setup-draft'
 import type { SavedSourceSetupDraft } from '../src/shared/source-setup-draft'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../src/shared/side-question-draft'
 import { attentionQuestionDraftAddress, type AttentionQuestionDraftOwner } from '../src/shared/attention-question-draft'
@@ -283,6 +284,40 @@ function knowledgeRecord(root: string): SavedKnowledgeDraft {
     topicId: target.topicId, expectedResource: target.expectedResource, entryId: 'draft-id', ...fields,
     content: 'Frozen submission', sources: [], expectedRevision: null } } }
 }
+
+it.each([false, true])('protects a delayed source setup while a fresh editor opens, changed=%s', async changed => {
+  const { path } = await fixture()
+  const store = new WorkbenchUserStateStore(path)
+  await store.writeSourceSetupDraft(null, setupRecord)
+  let resume!: () => void
+  const paused = new Promise<void>(resolve => { resume = resolve })
+  const observe = store.readSourceSetupDraft.bind(store)
+  vi.spyOn(store, 'readSourceSetupDraft').mockImplementationOnce(async () => { await paused; return observe() })
+  const writes = vi.spyOn(store, 'writeSourceSetupDraft')
+  const session = sourceSetupDraftSession(store)
+  const first = session.load()
+  session.openEditor()
+  resume()
+  await first
+  expect(session.get().draft).toBeNull()
+  expect(session.get().issue).toContain('saved draft')
+  if (changed) {
+    const local = { adding: { ...setupRecord.draft.adding!, accountId: 'TOTHER:UOTHER' }, selected: [] }
+    session.edit(local)
+    await expect(session.retry()).rejects.toThrow('changed elsewhere')
+    expect(session.get().draft).toEqual(local)
+    expect(await observe()).toEqual(setupRecord)
+    session.edit(null)
+    const discard = session.checkpoint()
+    session.closeEditor()
+    await discard
+  } else {
+    session.closeEditor()
+    await session.load()
+  }
+  expect(session.get()).toMatchObject({ draft: setupRecord.draft, issue: null })
+  expect(writes).not.toHaveBeenCalled()
+})
 
 it('reopens the latest source setup in a second process, protects its revision and never resurrects a cancelled draft', async () => {
   const { path } = await fixture()
