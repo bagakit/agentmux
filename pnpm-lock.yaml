@@ -1303,7 +1303,7 @@ packages:
     resolution: {integrity: sha512-SzKYY68rseOrb9KILVzPsl6SjkQtdWw01SRGB5aCVI5kFcHltQsOYV3JB0Ffst72DgkvHCyDQ0NLwxtmCCf97Q==}
 
   '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz':
-    resolution: {integrity: sha512-5pk7JUec1zEveWdyKDE68v4YMbiwQh03lzpmJ3MPYhFu3+fXDfnmS5vTYGDa8FCwRuC5ZyFS1LK+TGER6PwIlw==, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz}
+    resolution: {integrity: sha512-6inLyDqX0MMlefe1ui5eRsFgORU9/WkIlcGDDTMiAQhYv4sjXdck+DRJrLo927f2pcqSwML+Wt1sMQRk3whk0g==, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz}
     version: 0.1.1
     engines: {node: '>=24'}
 

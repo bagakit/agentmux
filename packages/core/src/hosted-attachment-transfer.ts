@@ -24,7 +24,7 @@ export function canInlineHostedAttachment(value: HostedAttachment): boolean {
   if (bytes > RESTORE_PAGE_BYTES) return false
   for (const item of replay) {
     bytes += item.dataBytes.byteLength + 2 * (item.runId.length + item.data.length) +
-      8 * (item.terminalReplies?.queryEndBytes?.length ?? 0)
+      8 * ((item.terminalReplies?.queryEndBytes?.length ?? 0) + (item.terminalReplies?.cancelBytes?.length ?? 0))
     if (bytes > RESTORE_PAGE_BYTES) return false
   }
   return true

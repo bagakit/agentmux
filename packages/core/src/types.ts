@@ -211,13 +211,24 @@ export type AgentMuxRun = AgentMuxRunRef & {
   interruptionReason?: string
 }
 
-export type AgentMuxTerminalReplyProfile = 'native_dsr_da' | 'xterm_sixel_identity'
+type CsiReplyProfile = 'native_dsr_da' | 'xterm_sixel_identity'
+export type AgentMuxTerminalReplyProfile = CsiReplyProfile | 'xterm_sixel_with_default_colors'
+
+/** New Runs can delegate color queries only with the actual presentation palette. */
+export type AgentMuxTerminalReplySelection = CsiReplyProfile | {
+  xterm_sixel_with_default_colors: {
+    foreground: [number, number, number]
+    background: [number, number, number]
+  }
+}
 
 /** Native ownership of live reply decisions on the original Run. */
 export type AgentMuxTerminalReplyProjection = {
   profile: AgentMuxTerminalReplyProfile
   /** Absolute, exclusive query ends. Null indicates missing live classification. */
   queryEndBytes: readonly number[] | null
+  /** Absolute byte positions where a string request must be cancelled before parsing. */
+  cancelBytes?: readonly number[]
 }
 
 export type AgentMuxRunDataEvent = AgentMuxRunRef & {

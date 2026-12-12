@@ -1,7 +1,7 @@
 import type { RunSpec } from '@ctxmux/sdk'
 import type { PreparedRun } from './prepared-run-contract.js'
 import { AgentMuxError } from './errors.js'
-import { isTerminalReplyProfile } from './terminal-native-receipt.js'
+import { isPreparedReplyProfile } from './terminal-native-receipt.js'
 import { rpcRecord } from './rpc-data.js'
 
 /** Internal adapter boundary; Native wire values are never exported from the public Core entry. */
@@ -65,7 +65,7 @@ export function decodePreparedRun(value: unknown, code = 'INVALID_PREPARED_RUN')
     !request.args.every((value) => string(value)) ||
     !array(request.declared_inputs) ||
     request.declared_inputs.length !== 0 ||
-    (request.terminal_replies !== undefined && !isTerminalReplyProfile(request.terminal_replies)) ||
+    (request.terminal_replies !== undefined && !isPreparedReplyProfile(request.terminal_replies)) ||
     !Number.isSafeInteger(size.cols) ||
     (size.cols as number) <= 0 ||
     !Number.isSafeInteger(size.rows) ||

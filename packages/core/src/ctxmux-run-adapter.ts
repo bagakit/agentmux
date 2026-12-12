@@ -53,7 +53,7 @@ import {
   type RuntimeIdentity
 } from '@ctxmux/sdk'
 import { AgentMuxError } from './errors.js'
-import { nativeTerminalRepliesCoverInput } from './terminal-native-receipt.js'
+import { isPreparedReplyProfile, nativeTerminalRepliesCoverInput } from './terminal-native-receipt.js'
 import { parseCreationRuntime, type AgentMuxCreationRuntime } from './terminal-creation-retirement.js'
 import { withCtxmuxStartupDiagnostic } from './ctxmux-startup-diagnostic.js'
 import { projectRunStorageFacts, projectStorageFailure } from './run-storage-observation.js'
@@ -62,7 +62,7 @@ import { classifyReplayGap } from './ctxmux-replay-gap.js'
 import { classifyStreamEnd } from './ctxmux-stream-end.js'
 import { probeSocketLiveness } from './socket-liveness.js'
 import { AGENTMUX_TERMINAL_PROGRAM, missingHostEnvironmentKeys, removeInheritedHostSignals } from './terminal-environment-policy.js'
-import type { AgentMuxRuntimeCompatibilityInput, AgentMuxRunInputData, AgentMuxRuntimeResourceSnapshot, AgentMuxRunAttachmentView, AgentMuxRunAttachmentRequest, AgentMuxTerminalContinuation, AgentMuxNativeService, AgentMuxNativeServiceFailure, AgentMuxTerminalReplyProfile } from './types.js'
+import type { AgentMuxRuntimeCompatibilityInput, AgentMuxRunInputData, AgentMuxRuntimeResourceSnapshot, AgentMuxRunAttachmentView, AgentMuxRunAttachmentRequest, AgentMuxTerminalContinuation, AgentMuxNativeService, AgentMuxNativeServiceFailure, AgentMuxTerminalReplyProfile, AgentMuxTerminalReplySelection } from './types.js'
 import {
   CTXMUX_MANIFEST_SHA256,
   supportedCtxmuxArtifactPlatform,
@@ -705,7 +705,8 @@ function decodeChunk(
 
 function nativeReplyProfile(run: RunInfo): AgentMuxTerminalReplyProfile | undefined {
   const profile = run.spec?.terminal_replies
-  return profile && run.backend.type === 'native' ? profile : undefined
+  if (!profile || run.backend.type !== 'native') return undefined
+  return typeof profile === 'string' ? profile : 'xterm_sixel_with_default_colors'
 }
 
 type OwnerConfirmedSize = { cols: number; rows: number }
@@ -771,7 +772,7 @@ function projectNativeService(service: NativeServiceSnapshot): AgentMuxNativeSer
 }
 
 export class CtxmuxRunAdapter {
-  constructor(private readonly newRunReplyProfile?: AgentMuxTerminalReplyProfile) {}
+  constructor(private readonly newRunReplyProfile?: AgentMuxTerminalReplySelection) {}
 
   readonly socketPath = defaultCtxmuxSocketPath()
   readonly stateDirectory = defaultCtxmuxStateDirectory()
@@ -1362,7 +1363,11 @@ export class CtxmuxRunAdapter {
       args: command.args, cwd: input.cwd, env: command.env,
       initialSize: { cols: input.cols ?? 80, rows: input.rows ?? 24 }
     })
-    return this.newRunReplyProfile === undefined ? request : { ...request, terminal_replies: this.newRunReplyProfile }
+    if (this.newRunReplyProfile === undefined) return request
+    const terminal_replies = structuredClone(this.newRunReplyProfile)
+    if (!isPreparedReplyProfile(terminal_replies)) throw new AgentMuxError(
+      'The requested Native terminal reply profile is invalid.', 'INVALID_PREPARED_RUN')
+    return { ...request, terminal_replies }
   }
 
   async start(input: {
@@ -1379,10 +1384,12 @@ export class CtxmuxRunAdapter {
       if (expected && (parseCreationRuntime(expected).runtimeId !== this.creationRuntimeIdentity().runtimeId ||
           request.env.AGENTMUX_LIFECYCLE_OPERATION_ID !== operationKey)) throw new AgentMuxError(
         'This dispatch did not reach its original prepared Runtime. The original operation remains unconfirmed.', 'PREPARED_START_RUNTIME_MISMATCH')
-      if (request.terminal_replies !== undefined &&
-          this.runtime?.capabilities[RUNTIME_CAPABILITY_NATIVE_TERMINAL_REPLIES] !== NATIVE_TERMINAL_REPLY_VERSION) throw new AgentMuxError(
-        `The prepared launch requires Native terminal replies version ${NATIVE_TERMINAL_REPLY_VERSION} on its original Runtime. Inspect the original operation.`,
-        'PREPARED_START_PROFILE_UNCONFIRMED')
+      if (request.terminal_replies !== undefined) {
+        const required = typeof request.terminal_replies === 'string' ? 1 : NATIVE_TERMINAL_REPLY_VERSION
+        if ((this.runtime?.capabilities[RUNTIME_CAPABILITY_NATIVE_TERMINAL_REPLIES] ?? 0) < required) throw new AgentMuxError(
+          `The prepared launch requires Native terminal replies version ${required} on its original Runtime. Inspect the original operation.`,
+          'PREPARED_START_PROFILE_UNCONFIRMED')
+      }
       // Do not reacquire a connection after source validation or a durable preparation await.
       return this.projectRun(await client.start(request, createOperationKey(operationKey)))
     } catch (error) {
@@ -2036,7 +2043,9 @@ export class CtxmuxRunAdapter {
       const data = decodeChunk(runId, decoder, event.chunk)
       if (profile) {
         // The matching SDK validates any provided positions against these original bytes.
-        data.terminalReplies = { profile, queryEndBytes: event.terminal_query_end_bytes ?? null }
+        const cancelBytes = event.terminal_reply_projection?.cancel_bytes
+        data.terminalReplies = { profile, queryEndBytes: event.terminal_query_end_bytes ?? null,
+          ...(cancelBytes?.length ? { cancelBytes } : {}) }
       }
       return data
     }
