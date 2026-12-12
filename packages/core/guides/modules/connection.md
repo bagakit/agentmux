@@ -47,14 +47,17 @@ For a native business API call, discover an explicit bot identity with
 connection api identities --session ID on its exact hosting endpoint. A managed Agent can list
 only its authenticated original Session. Human-created and Agent-created bot bindings use the
 same identity mechanism; enrollment ownership is not required. Multiple identities require an
-explicit choice of bindingId/bindingRevision and connectionId/connectionRevision. Pausing group
+explicit choice of bindingId/bindingRevision and connectionId/connectionRevision. For a Main bot,
+also copy moteSpaceId. A confirmed private Main can use its bot before any message arrives.
+Rediscover after changing Main. If mainUnconfirmed is present, refresh the original Main role.
+Other returned identities remain usable. Pausing group
 synchronization does not revoke bot use, but detach, replaced/disabled configuration or inactive
 private-chat policy cannot admit a new call. The Host rechecks the original binding and policy.
 This identity grants the bot's effective native platform scope, potentially beyond this group;
 it does not expand Core administration or external input/answer/permission grants.
 
 Use connection api request --input FILE|- with
-{operationId,identity:{bindingId,bindingRevision,connectionId,connectionRevision},
+{operationId,identity:{bindingId,bindingRevision,connectionId,connectionRevision,moteSpaceId?},
  request:{method,path,query?,body?,files?}}. Read the identity's documentationUrl and implemented
 requestFormats/responseFormats. The adapter fixes the API origin and authentication; path is
 relative, query values are string/number/boolean, and body is JSON. Multipart files are
@@ -353,6 +356,9 @@ intents; an unknown refresh is not a guest-policy draft or a reason to stop exis
 Guests keep their independent private lanes. The original Host uses the saved Executor priorities
 to establish Main for the creator’s first message. Admitted messages keep their original recipient.
 Main's input-only relationship does not publish its ordinary output or grant a native API identity.
+Use the trusted External chat bot selection to confirm Main bot use once (confirmMainBot:true).
+An older receive-only setting needs this confirmation in place. Clearing both chat routes ends
+new Main bot calls. Unlinking a private sender only affects that sender's access to Main.
 This original Connector owner also checks its own ordinary sharing relationships, including paused
 ones that can resume and prior dedicated chat lanes. MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE means this
 Main cannot receive a new private input under that owner's existing external audience. Find Main's
