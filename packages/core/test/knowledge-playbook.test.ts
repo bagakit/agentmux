@@ -76,6 +76,21 @@ it('discovers only the requested knowledge procedure and returns its exact order
   expect(await readdir(root)).toEqual([])
 }, 45000)
 
+it('links both module skills to the same offline procedure without inspecting personal notes', async () => {
+  for (const module of ['knowledge', 'browser']) {
+    const guide = await run(module, '--skill')
+    expect(guide.code, guide.stderr).toBe(0)
+    expect(guide.stdout).toContain('amux knowledge playbook site')
+  }
+  const response = await run('knowledge', 'playbook', 'site')
+  expect(response.code, response.stderr).toBe(0)
+  const { result } = JSON.parse(response.stdout)
+  expect(result.readOnly).toBe(true)
+  expect(result.document).toContain('amux knowledge site read --hostname')
+  expect(result.document).toContain('amux knowledge site write --input -')
+  expect(await readdir(root)).toEqual([])
+}, 30000)
+
 it('rejects an unknown stage, extra input or a remote target for a local playbook', async () => {
   for (const args of [['knowledge', 'playbook', 'unknown'], ['knowledge', 'playbook', 'learn', 'extra'],
     ['--source-host', 'remote', 'knowledge', 'playbook', 'consolidate']]) {

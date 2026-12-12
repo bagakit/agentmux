@@ -24,7 +24,9 @@ describe('compiled object CLI through a private RPC transport probe', () => {
     const methods = commands.filter(entry => !entry.composes).map(entry => entry.rpcMethod ?? entry.method)
     expect(commands.filter(entry => entry.composes).map(entry => [entry.method, entry.composes]))
       .toEqual([['knowledge.memory', ['file.read', 'file.write', 'file.create']], ['knowledge.dream', ['file.read']],
-        ['knowledge.correct', ['file.read', 'file.write', 'file.create']]])
+        ['knowledge.correct', ['file.read', 'file.write', 'file.create']],
+        ['knowledge.site.read', ['settings.inspect', 'topic.knowledge.read']],
+        ['knowledge.site.write', ['settings.inspect', 'topic.knowledge.read', 'topic.create', 'topic.knowledge.write']]])
     for (const entry of commands) for (const used of entry.composes ?? []) expect(methods).toContain(used)
     // Learning approval belongs to the actual App. Mobile producer writes belong
     // to the authenticated original phone document, never an Agent CLI impersonation.
