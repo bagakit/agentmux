@@ -3245,9 +3245,32 @@ async function rejoinWriter(fd: number) {
   }
 }
 
-async function cloneSessionCut(handle: FileHandle, generation: number, file: string) {
+// The first synchronous SQLite write and the asynchronous clone split
+// compete for the same physical work. Join settlement before taking any
+// writer lock. Backup failure and verification are not save prerequisites.
+const sessionSplits = new Map<string, Promise<void>>()
+function trackSessionSplit(path: string, completion: Promise<void>) {
+  const prior = sessionSplits.get(path)
+  const settled = prior ? Promise.all([prior, completion]).then(() => {}) : completion
+  sessionSplits.set(path, settled)
+  void settled.then(() => { if (sessionSplits.get(path) === settled) sessionSplits.delete(path) })
+}
+
+async function waitForSessionSplit(split: Promise<void>, signal?: AbortSignal) {
+  if (!signal) return split
+  signal.throwIfAborted()
+  await new Promise<void>((resolve, reject) => {
+    const cancel = () => reject(signal.reason)
+    signal.addEventListener('abort', cancel, { once: true })
+    void split.then(() => { signal.removeEventListener('abort', cancel); resolve() })
+  })
+}
+
+async function cloneSessionCut(path: string, handle: FileHandle, generation: number, file: string) {
   try {
-    const cut = await cloneNativeFile(handle, dirname(file), basename(file), undefined, { dataOnly: true })
+    const cut = await cloneNativeFile(handle, dirname(file), basename(file), undefined, {
+      dataOnly: true, isolateSourceWrites: completion => trackSessionSplit(path, completion)
+    })
     if (cut.dataGeneration === generation) return true
   } catch (error) {
     const code = issueCode(error)
@@ -3279,7 +3302,7 @@ async function sessionRecoveryCut(path: string, db: DatabaseSync, lock: FileHand
     // the raw descriptor: close(2) can discard another SQLite connection's locks.
     const native: { unlock(fd: number): void } = requireNative('fs-native-extensions')
     native.unlock(lock.fd)
-    try { return { incarnation, cloned: await cloneSessionCut(source, generation, file) } }
+    try { return { incarnation, cloned: await cloneSessionCut(path, source, generation, file) } }
     finally { await rejoinWriter(lock.fd) }
   } finally { await source?.close() }
 }
@@ -5799,6 +5822,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const handle = await open(path, 'a+', 0o600)
     try {
       for (let attempt = 0; attempt < attempts; attempt += 1) {
+        const split = sessionSplits.get(this.path)
+        if (split && attempts === 1) break // Nonblocking projection must yield to a busy file.
+        if (split) await waitForSessionSplit(split, signal)
         signal?.throwIfAborted()
         if (native.tryLock(handle.fd)) return handle
         if (attempt + 1 < attempts) {

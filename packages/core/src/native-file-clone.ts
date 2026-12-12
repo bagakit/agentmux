@@ -53,8 +53,8 @@ function onlyProvenanceXattr(file: FileHandle): boolean | undefined {
   if (length === 0) return false
   if (length === names.length && names.equals(provenanceName)) return true
 }
-async function validateDarwinClone(destination: string, dataOnly: boolean): Promise<void> {
-  const file = await open(destination, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+async function validateDarwinClone(destination: string, dataOnly: boolean, isolate?: BigIntStats): Promise<void> {
+  const file = await open(destination, (isolate ? constants.O_RDWR : constants.O_RDONLY) | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const flags = darwinFileFlags(file)
     if ((flags & unsafeCloneFlags) !== 0) {
@@ -76,14 +76,30 @@ async function validateDarwinClone(destination: string, dataOnly: boolean): Prom
       if (darwinRemoveXattr(file.fd, provenanceXattr, 0) !== 0)
         throw new AgentMuxError('The private snapshot inherited source provenance.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
     }
+    if (isolate) await separateCloneWrites(file, isolate)
   } finally { await file.close() }
+}
+
+// A new APFS clone shares an extent map. The first write to either sibling
+// may walk the whole map inside pwrite. Split it on the private descriptor
+// using asynchronous I/O, before a synchronous writer inherits that work.
+async function separateCloneWrites(copy: FileHandle, origin: BigIntStats) {
+  const current = await copy.stat({ bigint: true })
+  if (!current.isFile() || current.nlink !== 1n || current.dev !== origin.dev ||
+      current.ino === origin.ino || current.size !== origin.size)
+    throw new AgentMuxError('The private clone changed before separation.', 'AGENT_SESSION_HISTORY_BUSY')
+  if (!current.size) return
+  const block = Buffer.alloc(Number(current.blksize))
+  const { bytesRead } = await copy.read(block, 0, block.length, 0)
+  if (!bytesRead || (await copy.write(block, 0, bytesRead, 0)).bytesWritten !== bytesRead)
+    throw new AgentMuxError('The private clone could not be separated.', 'AGENT_SESSION_HISTORY_BUSY')
 }
 
 /** The file owner supplies the already-open source FD. No source pathname race,
  * generic-copy fallback, compiler, subprocess or UI dependency is admitted here.
  * The private destination is not published until its caller commits a manifest. */
 export async function cloneNativeFile(source: FileHandle, directory: string, name: string, signal?: AbortSignal,
-  { dataOnly = false }: { dataOnly?: boolean } = {}): Promise<{ origin: BigIntStats; dataGeneration?: number }> {
+  { dataOnly = false, isolateSourceWrites }: { dataOnly?: boolean; isolateSourceWrites?: (settlement: Promise<void>) => void } = {}): Promise<{ origin: BigIntStats; dataGeneration?: number }> {
   signal?.throwIfAborted()
   if (!name || basename(name) !== name || name === '.' || name === '..' || name.includes('\0'))
     throw new AgentMuxError('Invalid private snapshot basename.', 'INVALID_CONTROL_REQUEST')
@@ -109,7 +125,9 @@ export async function cloneNativeFile(source: FileHandle, directory: string, nam
           else if (result !== 0) reject(new AgentMuxError('The filesystem did not confirm an FD-bound copy-on-write clone.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE'))
           else { created = true; resolve() }
         }))
-        await validateDarwinClone(destination, dataOnly)
+        const prepared = validateDarwinClone(destination, dataOnly || !!isolateSourceWrites, isolateSourceWrites ? origin : undefined)
+        isolateSourceWrites?.(prepared.then(() => {}, () => {}))
+        await prepared
       } finally { await target.close() }
       // The native clone's all-or-nothing destination contract alone does not
       // promise a concurrent-write image. The held object's data generation must
@@ -127,7 +145,7 @@ export async function cloneNativeFile(source: FileHandle, directory: string, nam
     // Native calls settle physically before their FDs or owned candidate are closed.
     if (created) await rm(destination, { force: true })
     signal?.throwIfAborted()
-    if (error instanceof AgentMuxError) throw error
+    if (error instanceof AgentMuxError || (created && isolateSourceWrites)) throw error
     throw new AgentMuxError('The filesystem could not confirm the original native snapshot. Ordinary reads and input remain available.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
   }
 }
