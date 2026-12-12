@@ -131,6 +131,25 @@ describe('original native website permissions', () => {
     expect(owner.check(scope, ['notifications'])).toBe(false)
   })
 
+  it.each([true, false])('reuses the page decision %s across an anchor change and asks again after a reload', async allow => {
+    const { owner } = await fixture(), scope = context()
+    const first = vi.fn(), second = vi.fn(), fresh = vi.fn()
+    owner.request(scope, ['notifications'], first)
+    await owner.answer(scope.browserId, { ...current(owner), allow, remember: false })
+    const anchor = context({ navigationId: 'anchor' })
+    owner.rebind(scope.browserId, scope.owner, origin => ({ ...anchor, origin }))
+    owner.request(anchor, ['notifications'], second)
+    expect(first).toHaveBeenCalledExactlyOnceWith(allow)
+    expect(second).toHaveBeenCalledExactlyOnceWith(allow)
+    expect(owner.state(anchor).requests).toEqual([])
+    owner.cancel(scope.browserId, scope.owner)
+    const reload = context({ navigationId: 'reload' })
+    owner.request(reload, ['notifications'], fresh)
+    expect(fresh).not.toHaveBeenCalled()
+    expect(current(owner, reload).navigationId).toBe('reload')
+    owner.dispose()
+  })
+
   it('coalesces equivalent original callbacks and cancels each once on real document loss', async () => {
     const { owner } = await fixture(), first = vi.fn(), second = vi.fn(), scope = context()
     owner.request(scope, ['microphone'], first); owner.request(scope, ['microphone'], second)
@@ -275,13 +294,24 @@ describe('original native website permissions', () => {
   })
 
   it('decodes the original pending permission facts and rejects a mismatched public target', async () => {
-    const { owner } = await fixture(), scope = context()
+    const { owner, path } = await fixture(), scope = context()
+    owner.unavailable(scope.browserId, scope.owner, 'Unsupported request.')
+    expect(owner.unavailableState(scope.owner).canRetryRead).toBeUndefined()
+    await writeFile(path, 'unreadable')
+    await owner.retryRead()
+    expect(owner.unavailableState(scope.owner).canRetryRead).toBe(true)
+    expect(owner.unavailableState(scope.owner).warning).toContain('Unsupported request.')
     owner.request(scope, ['camera'], vi.fn())
     const target = { id: scope.browserId, workspaceId: 'workspace', source: 'embedded', status: 'ready', mode: 'normal',
       profile: { id: scope.profileId!, label: 'Test' }, url: scope.embeddingOrigin, title: 'Page', navigationId: scope.navigationId,
       capabilities: [], sitePermissions: owner.state(scope) }
     const parsed = parseBrowserTargetsResult({ coverage: 'complete', targets: [target] })
     expect(parsed.targets).toHaveLength(1)
+    expect(parsed.targets[0]!.sitePermissions?.canRetryRead).toBe(true)
+    await rm(path)
+    await owner.retryRead()
+    expect(owner.state(scope).canRetryRead).toBeUndefined()
+    expect(owner.state(scope).warning).toBe('Unsupported request.')
     expect(parsed.targets[0]!.sitePermissions?.requests).toEqual([expect.objectContaining({ permissions: ['camera'], requestId: expect.any(String) })])
     expect(() => parseBrowserTargetsResult({ coverage: 'complete', targets: [{ ...target, id: 'wrong-browser' }] })).toThrow()
   })

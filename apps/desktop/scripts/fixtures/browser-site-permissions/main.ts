@@ -65,7 +65,7 @@ const button = (text: string) => `[...document.querySelectorAll('aside[aria-labe
 async function answerVisible(allow: boolean, remember = false) {
   await until(() => evaluate('permissionProof.facts().requests.length'), 'actual BrowserPane permission request')
   if (remember) await click(`document.querySelector('aside[aria-label="Site permissions"] input[type="checkbox"]')`)
-  await click(button(allow ? remember ? 'Allow' : 'Allow once' : remember ? 'Block' : 'Block once'))
+  await click(button(allow ? remember ? 'Allow' : 'Allow for this page' : remember ? 'Block' : 'Block for this page'))
 }
 async function trustedAnswer(id: string, request: NonNullable<ReturnType<typeof pending>>, allow: boolean, remember = false) {
   return evaluate(`globalThis.agentmux.browser.answerSitePermission(${JSON.stringify(id)},${JSON.stringify({ requestId: request.requestId, navigationId: request.navigationId, allow, remember })})`)
@@ -147,7 +147,7 @@ app.whenReady().then(async () => {
     assert.equal(first.origin, new URL(urls.page).origin)
     for (const field of ['requestId', 'navigationId'] as const) await assert.rejects(manager!.answerSitePermission('original', { ...first, [field]: 'foreign', allow: true, remember: false }), /no longer belongs/)
     await assert.rejects(manager!.answerSitePermission('foreign-browser', { ...first, allow: true, remember: false }))
-    await evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent==='Allow once').click()`)
+    await evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent==='Allow for this page').click()`)
     await settle(); assert.equal(pending()?.requestId, first.requestId, 'Synthetic permission clicks cannot approve the native request')
     outsider = new BrowserWindow({ show: false, webPreferences: { preload: join(assets, 'preload.cjs'), sandbox: true, contextIsolation: true } })
     await outsider.loadURL('data:text/html,<title>Foreign permission sender</title>')
@@ -167,7 +167,7 @@ app.whenReady().then(async () => {
       receipt.images.push({ ...shape, file: shape.name + '.png', sha256: createHash('sha256').update(bytes).digest('hex') })
     }
     win.setContentSize(1100, 780); await evaluate('permissionProof.theme("light")'); await settle()
-    await answerVisible(true); await until(async () => await page.executeJavaScript('window.note') === 'granted', 'trusted App Allow once reaches original native callback')
+    await answerVisible(true); await until(async () => await page.executeJavaScript('window.note') === 'granted', 'trusted App Allow for this page reaches original native callback')
     assert.equal(page.id, contentsId); receipt.cases.push('notification-native-sender-nonce-public-gui')
     stage('original notification callback and trusted App UI confirmed')
 
@@ -195,7 +195,7 @@ app.whenReady().then(async () => {
     await assert.rejects(manager!.switchProfile('original', separate.id))
     assert.equal(nativePage(), page, 'Failed candidate keeps the original native page')
     assert.equal(pending()?.requestId, heldOriginal.requestId, 'Failed Profile switch preserves the original pending permission')
-    await answerVisible(true); await until(async () => await page.executeJavaScript('window.camera') === 'allowed', 'retained original Allow once')
+    await answerVisible(true); await until(async () => await page.executeJavaScript('window.camera') === 'allowed', 'retained original Allow for this page')
     await control('hold-next')
     const superseded = manager!.switchProfile('original', separate.id).catch(error => error as Error)
     await until(() => (manager as any).entries.get('original').pendingSwitch?.contents.getURL().startsWith('http:'), 'held candidate')
@@ -212,7 +212,7 @@ app.whenReady().then(async () => {
       await manager!.switchProfile('original', original.profileId)
     }
     await superseded; await control('release')
-    assert.ok(manager!.target('original')!.sitePermissions?.decisions.some(value => value.permission === 'camera' && value.scope === 'document' && value.allow), 'Superseded switch preserves original Allow once')
+    assert.ok(manager!.target('original')!.sitePermissions?.decisions.some(value => value.permission === 'camera' && value.scope === 'document' && value.allow), 'Superseded switch preserves original Allow for this page')
     receipt.cases.push('failed-and-superseded-switch-preserve-original')
     stage('failed and superseded Profile candidates confirmed')
 
