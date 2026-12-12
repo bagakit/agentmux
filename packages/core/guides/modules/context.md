@@ -91,6 +91,14 @@ If the backfill cannot be completed, repeat source with the desired policy and
 `cancelRange` set to the exact pending range. This ends that backfill and keeps
 stored records and the live cursor. A finished page does not establish complete coverage.
 
+On a confirmed collect, `page.received` counts records in the requested window
+on this page. `page.written` counts new or changed versions, including withdrawals.
+A zero received count means an empty page. A nonempty page can have zero writes
+if all versions were already known or older. Counts are absent when joining
+another check, after failure or on older Hosts. Never infer zero from absence.
+The saved source's `collectedAt` is the last committed page time, including empty
+pages. It can predate the latest attempt. Check `more` even on empty pages.
+
 History reads stored previews with the same source and optional range. Keep
 the range and pass next as after until next is null. The default limit is 10,
 maximum 20. For item pass that source and the preview's sequence. A signal
