@@ -76,6 +76,8 @@ it('binds the installed SDK, workspace override and frozen lock to the declared 
   const core = join(import.meta.dirname, '..')
   const { name, version, archive } = source.sdk
   const dependency = 'vendor/ctxmux/darwin-arm64/' + archive.path
+  // A frozen install can reuse a file dependency by name even if its integrity changed.
+  expect(archive.path).toContain(archive.sha256)
   const specifier = 'file:' + dependency
   const tarball = 'file:packages/core/' + dependency
   const pkg = JSON.parse(readFileSync(join(core, 'package.json'), 'utf8'))
