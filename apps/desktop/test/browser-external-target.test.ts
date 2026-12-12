@@ -1,3 +1,4 @@
+import { refusedUpgrade } from '../../../test/helpers/upgrade-peer.js'
 import { browserSourceBuild } from '../../../packages/browser/scripts/source-build.mjs'
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { coldBrowserTargets } from '../src/main/browser-cold-descriptor'
@@ -123,6 +124,12 @@ async function fixture() {
   return { api, bridge, worker, documentEnded, pairing, popup, share, attach, tabs, path, attached,
     select: (id: number) => { selected = id }, get counter() { return counter } }
 }
+
+it('keeps the shared-tab bridge available when a rejected peer disconnects during the response', async () => {
+  const { fixture: f, response } = await refusedUpgrade(fixture)
+  expect(response).toContain('403 Forbidden')
+  await f.share()
+})
 
 describe('person-shared external Browser transport', () => {
   it('advertises only available network functions while retaining ordinary shared-tab capabilities', async () => {

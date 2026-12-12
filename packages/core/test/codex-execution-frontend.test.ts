@@ -1,3 +1,4 @@
+import { refusedUpgrade } from '../../../test/helpers/upgrade-peer.js'
 import { once } from 'node:events'
 import { PassThrough, Writable } from 'node:stream'
 import { WebSocket } from 'ws'
@@ -35,7 +36,8 @@ async function fixture(maxPendingRequests = 8, maxFrameBytes?: number, agentSess
 }
 
 it('opens only an unguessable loopback endpoint and emits pure machine frames', async () => {
-  const f = await fixture()
+  const { fixture: f, response: refusal } = await refusedUpgrade(() => fixture())
+  expect(refusal).toContain('403 Forbidden')
   const url = new URL(f.frontend.url)
   expect(url.hostname).toBe('127.0.0.1')
   expect(url.pathname).toMatch(/^\/[0-9a-f]{64}$/u)
