@@ -58,6 +58,7 @@ import { BrowserTraceReadingHost } from './BrowserTraceReadingHost'
 import { useBrowserCaptureTools } from './BrowserCaptureTools'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { BrowserWorkbenchSurface, WorkbenchSurface } from '../lib/workbench-tabs'
+import { browserOwnerMissing } from '../lib/browser-state'
 import { useAppStore } from '../store'
 import { BrowserPresentationStage, useBrowserPresentationCapture, type WorkbenchBrowserPresentation } from './BrowserPresentationStage'
 import { resolveBrowserAgentControl } from '../../../shared/browser-agent-control'
@@ -217,8 +218,8 @@ function useBrowserOwnerConnection({ tab, visible, presentations = [], released 
   const [restoring, setRestoring] = useState(false)
   const [restoreError, setRestoreError] = useState<string | null>(null)
   const [restoreAttempt, setRestoreAttempt] = useState(0)
-  const [nativeReleased, setNativeReleased] = useState(Boolean(tab.nativeOwnerReleased || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable))
-  const nativeLifecycleRef = useRef<'present' | 'releasing' | 'released' | 'restoring'>(tab.nativeOwnerReleased || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable ? 'released' : 'present')
+  const [nativeReleased, setNativeReleased] = useState(() => browserOwnerMissing(tab))
+  const nativeLifecycleRef = useRef<'present' | 'releasing' | 'released' | 'restoring'>(nativeReleased ? 'released' : 'present')
   const lifecycleTokenRef = useRef(0)
   const mounted = useRef(true)
   const recoveryInputs = useRef({ tab, released, onControlConfirmation })
@@ -227,7 +228,7 @@ function useBrowserOwnerConnection({ tab, visible, presentations = [], released 
     lifecycleTokenRef.current += 1
     setRestoring(false)
     setRestoreError(null)
-    if (tab.nativeOwnerReleased || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable) { setNativeReleased(true); nativeLifecycleRef.current = 'released' }
+    if (browserOwnerMissing(tab)) { setNativeReleased(true); nativeLifecycleRef.current = 'released' }
     else {
       // A live Main snapshot can settle this recovery before the restore IPC returns.
       if (nativeLifecycleRef.current === 'restoring' || nativeLifecycleRef.current === 'released') {
@@ -235,17 +236,14 @@ function useBrowserOwnerConnection({ tab, visible, presentations = [], released 
       }
       setNativeReleased(false); nativeLifecycleRef.current = 'present'
     }
-  }, [tab.nativeOwnerReleased, tab.nativeOwnerDeferred, tab.nativeOwnerUnavailable, tab.navigationId])
+  }, [tab.browserId, tab.presentationOwnerId, tab.nativeOwnerReleased, tab.nativeOwnerDeferred, tab.nativeOwnerUnavailable, tab.navigationId])
   useEffect(() => {
     if (!released || nativeReleased || nativeLifecycleRef.current !== 'present') return
+    const token = ++lifecycleTokenRef.current
     nativeLifecycleRef.current = 'releasing'
     const source = { id: tab.browserId, navigationId: tab.navigationId }
     void api.browser.release(source.id, source.navigationId).then(receipt => {
-      if (!mounted.current || recoveryInputs.current.tab.nativeOwnerReleased) return
-      if (recoveryInputs.current.tab.navigationId !== source.navigationId) {
-        if (!recoveryInputs.current.tab.nativeOwnerReleased) nativeLifecycleRef.current = 'present'
-        return
-      }
+      if (!mounted.current || lifecycleTokenRef.current !== token) return
       if (receipt.browserId !== source.id || receipt.navigationId !== source.navigationId) throw new Error('Browser release returned a different source. The original page is kept.')
       if (receipt.status === 'released') {
         nativeLifecycleRef.current = 'released'
@@ -253,11 +251,11 @@ function useBrowserOwnerConnection({ tab, visible, presentations = [], released 
         applyBrowserEvent({ type: 'released', id: source.id, navigationId: source.navigationId })
       } else nativeLifecycleRef.current = 'present'
     }).catch(error => {
-      if (!mounted.current || recoveryInputs.current.tab.navigationId !== source.navigationId || recoveryInputs.current.tab.nativeOwnerReleased) return
+      if (!mounted.current || lifecycleTokenRef.current !== token) return
       nativeLifecycleRef.current = 'present'
       reportError(error)
     })
-  }, [applyBrowserEvent, nativeReleased, released, reportError, tab.browserId, tab.navigationId])
+  }, [applyBrowserEvent, nativeReleased, released, reportError, tab.browserId, tab.presentationOwnerId, tab.navigationId])
 
   useEffect(() => {
     // nativeReleased can still be true for the commit that confirmed the live owner above.
@@ -351,7 +349,7 @@ function BrowserPaneContent({
   /** Presentation notice from this sole native owner; it never drives lifecycle. */
   onControlConfirmation?: ((regionId: string, unconfirmed: boolean) => void) | undefined
 }) {
-  const applyBrowserEvent = useAppStore((state) => state.applyBrowserEvent)
+  const applyBrowserControl = useAppStore(state => state.applyBrowserControl)
   const executeControl = useAppStore((state) => state.executeControl)
   const reportError = useAppStore((state) => state.reportError)
   const resourceWorkspace = useAppStore(state => state.config?.workspaces.find(workspace => workspace.id === tab.workspaceId))
@@ -397,8 +395,8 @@ function BrowserPaneContent({
     tab.nativeOwnerReleased || tab.nativeOwnerUnavailable ? null : tab.presentationOwnerId)
   const stageRef = useRef<HTMLDivElement>(null)
   const [address, setAddress] = useState(addressDraft.current.value)
-  const observedPageAddress = useRef(tab.objectLink ?? tab.url)
-  observedPageAddress.current = tab.objectLink ?? tab.url
+  const latestPage = useRef(tab)
+  latestPage.current = tab
   const [addressError, setAddressError] = useState<string | null>(null)
   const addressInputs = useRef(new Map<string, ReturnType<typeof createRef<BrowserAddressInputHandle>>>())
   const [inputHistoryNotice, setInputHistoryNotice] = useState<string | null>(null)
@@ -486,12 +484,12 @@ function BrowserPaneContent({
           throw new Error('The selected Agent or its Run changed. The original page and Agents are kept; choose its current identity again.')
         }
       }
-      const snapshot = await api.browser.returnControl(tab.browserId, input)
-      if (snapshot.id !== tab.browserId || snapshot.navigationId !== tab.navigationId || snapshot.control?.owner !== 'agent' ||
-        !sameBrowserAgent(snapshot.control.agent, recipient ?? tab.control?.agent)) {
+      const receipt = await api.browser.returnControl(tab.browserId, input)
+      if (receipt.id !== tab.browserId || receipt.navigationId !== tab.navigationId || receipt.control?.owner !== 'agent' ||
+        !sameBrowserAgent(receipt.control.agent, recipient ?? tab.control?.agent)) {
         throw new Error('Browser handoff is unconfirmed. Keep the original page and inspect its current control before another handoff.')
       }
-      applyBrowserEvent({ type: 'updated', browser: snapshot }, tab.navigationId)
+      applyBrowserControl(receipt)
     } catch (error) { setHandoffNotice(presentError(error)) }
     finally { setHandingOffAgent(false) }
   }
@@ -543,7 +541,7 @@ function BrowserPaneContent({
         fact.control.revision < (current.control?.revision ?? 0)) {
         setHandoffNotice('The original Browser association is still unconfirmed. The page, drafts and healthy Agents are kept; check its original connection again.'); return
       }
-      applyBrowserEvent({ type: 'updated', browser: { ...current, id: current.browserId, control: fact.control } }, observed.navigationId)
+      applyBrowserControl({ id: current.browserId, navigationId: observed.navigationId, control: fact.control })
       setHandoffNotice(fact.control.agent === undefined
         ? 'The Browser owner still cannot confirm its Agent association. The original relationship, page and drafts are kept; check its original Core connection.' : null)
     } catch (error) { setHandoffNotice(`Agent association check failed. The original page and relationship are kept. ${presentError(error)}`) }
@@ -628,20 +626,19 @@ function BrowserPaneContent({
   const { restoring, restoreError, retryConnection, nativeLifecycleRef } = connection
   const reloadPage = () => {
     if (busy || released || restoring) return
-    if (restoreError !== null) retryConnection(); else void run(() => api.browser.reload(tab.browserId))
+    if (restoreError !== null) retryConnection(); else void runCommand(() => api.browser.reload(tab.browserId))
   }
   const loadingPage = tab.loading && !released && !restoring && restoreError === null
-  const stopPage = () => void api.browser.stopLoading(tab.browserId, tab.navigationId)
-    .then(browser => applyBrowserEvent({ type: 'updated', browser }, tab.navigationId)).catch(reportError)
+  const stopPage = () => void api.browser.stopLoading(tab.browserId, tab.navigationId).catch(reportError)
   const mayStopPage = tab.control?.owner !== 'agent'
   const pageNavigationAction = loadingPage ? stopPage : reloadPage
   const pageNavigationDisabled = loadingPage ? !mayStopPage : busy || released || restoring
   const pageZoom = tab.zoomFactor !== undefined && Math.abs(tab.zoomFactor - DEFAULT_BROWSER_ZOOM_FACTOR) > 0.001
     ? `${Math.round(tab.zoomFactor * 100)}%` : null
-  const resetPageZoom = () => void api.browser.zoom(tab.browserId, 'reset').then(browser => applyBrowserEvent({ type: 'updated', browser })).catch(reportError)
+  const resetPageZoom = () => void api.browser.zoom(tab.browserId, 'reset').catch(reportError)
   const canNavigate = { back: tab.canGoBack && !busy, forward: tab.canGoForward && !busy }
   const navigateHistory = (direction: 'back' | 'forward') => {
-    if (canNavigate[direction]) void run(() => api.browser[direction](tab.browserId))
+    if (canNavigate[direction]) void runCommand(() => api.browser[direction](tab.browserId))
   }
   const runPageAction = (key: string, action: BrowserPageShortcutAction) => {
     if (action === 'find') openFind(key)
@@ -730,26 +727,22 @@ function BrowserPaneContent({
     active: !released && !restoring && !tab.nativeOwnerDeferred && !tab.nativeOwnerUnavailable && restoreError === null, nativeOwnerPresent: annotationOwnerPresent
   })
 
-
-
-  async function run(action: () => Promise<BrowserSnapshot>, onFailure?: (cause: unknown) => void): Promise<void> {
-    if (busy) return
-    setBusy(true)
-    try {
-      const browser = await action()
-      applyBrowserEvent({ type: 'updated', browser })
-    } catch (error) {
-      if (onFailure) onFailure(error)
-      else reportError(error)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   function editAddress(value: string) {
     addressDraft.current = { browserId: tab.browserId, value, edited: true }
     setAddress(value)
     setAddressError(null)
+  }
+
+  async function retryFailedNavigation({ reference }: Pick<WorkbenchPresentation, 'reference'>) {
+    if (tab.capsuleId) return api.browser.reload(tab.browserId)
+    const browser = await api.browser.create(tab.browserId, tab.url, tab.workspaceId, tab.profileId || undefined, tab.mode)
+    const state = useAppStore.getState()
+    const current = reference ? state.tabs[reference.tabId]?.regions[tab.regionId] : latestPage.current
+    if (current?.kind !== 'browser' || current.browserId !== tab.browserId || current.navigationId !== tab.navigationId ||
+      current.error !== tab.error || browserOwnerMissing(current)) return
+    if (browser.error) return api.browser.reload(tab.browserId)
+    // An existing owner may return a healthy snapshot without an event. Only fill the unchanged failed surface.
+    if (current === tab) state.applyBrowserEvent({ type: 'updated', browser })
   }
 
   function navigateAddress(submittedAddress: string, origin = windowPresentation?.target ?? primaryPresentation): void | false {
@@ -766,8 +759,9 @@ function BrowserPaneContent({
       if (addressDraft.current !== submitted) reportError(cause)
       else setAddressError(`Page could not open: ${presentError(cause)}. Your input and page are kept; retry here.`)
     }
-    const settled = (pageAddress: string) => {
+    const settled = () => {
       if (addressDraft.current !== submitted) return
+      const pageAddress = latestPage.current.objectLink ?? latestPage.current.url
       addressDraft.current.edited = false
       setAddress(pageAddress === 'about:blank' ? '' : pageAddress)
       setAddressError(null)
@@ -777,7 +771,7 @@ function BrowserPaneContent({
       const occurrence = origin.reference && { ...origin.reference, regionId: tab.regionId }
       void runCommand(async () => {
         await api.ui.openObjectLink(target, { browserId: tab.browserId, occurrence })
-        settled(observedPageAddress.current)
+        settled()
       }, failed)
       return
     }
@@ -785,10 +779,9 @@ function BrowserPaneContent({
       setAddressError('The original page connection is not confirmed. Your input is kept; retry the connection or open the address in your external browser.')
       return false
     }
-    void run(async () => {
-      const browser = await api.browser.navigate(tab.browserId, submittedAddress)
-      settled(browser.objectLink ?? browser.url)
-      return browser
+    void runCommand(async () => {
+      await api.browser.navigate(tab.browserId, submittedAddress)
+      settled()
     }, failed)
   }
 
@@ -1070,7 +1063,7 @@ function BrowserPaneContent({
     } finally { release() }
   }
   const viewportOptions = (presentationId: string) => <BrowserViewportOptions value={tab.viewport} disabled={busy}
-    onSelect={viewport => void run(() => api.browser.setViewport(tab.browserId, viewport))}
+    onSelect={viewport => void runCommand(() => api.browser.setViewport(tab.browserId, viewport))}
     onCustom={() => setCustomViewport(presentationId)} />
   const openExternally = () => void runCommand(() => api.ui.openExternal(tab.url))
   const defaultPresentationVisible = visible
@@ -1119,10 +1112,9 @@ function BrowserPaneContent({
         /> : tab.certificateRequest ? <BrowserCertificateSurface key={tab.certificateRequest.requestId}
           request={tab.certificateRequest} privateMode={tab.mode === 'private'} containerMode={Boolean(tab.capsuleId)} onAnswer={async allow => {
             const request = tab.certificateRequest!
-            const browser = await api.browser.answerCertificate(tab.browserId, {
+            await api.browser.answerCertificate(tab.browserId, {
               requestId: request.requestId, navigationId: request.navigationId, fingerprint: request.fingerprint, allow
             })
-            applyBrowserEvent({ type: 'updated', browser })
           }} /> : capture.selectionOpen ? (
           capture.selectionView
         ) : tab.error ? (
@@ -1133,11 +1125,7 @@ function BrowserPaneContent({
             error={tab.error} busy={busy}
             onEditAddress={() => addressInput.current?.focus()}
             onCopy={text => copyTextToClipboard(text, reportError)}
-            onRetry={() => void run(async () => {
-              if (tab.capsuleId) return api.browser.reload(tab.browserId)
-              const browser = await api.browser.create(tab.browserId, tab.url, tab.workspaceId, tab.profileId || undefined, tab.mode)
-              return browser.error ? await api.browser.reload(tab.browserId) : browser
-            })}
+            onRetry={() => void runCommand(() => retryFailedNavigation(stagePresentation?.target ?? primaryPresentation))}
           />
         ) : tab.url === 'about:blank' ? (
           startPageConfig ? <BrowserStartPage config={startPageConfig} visible={visible} historyRevision={historyRevision}
@@ -1419,9 +1407,9 @@ function BrowserPaneContent({
       {!connectionUnavailable && !tab.certificateRequest ?
         <BrowserAppLink browserId={tab.browserId} prompt={tab.appLinkPrompt} notice={tab.appLinkNotice} /> : null}
       <BrowserSitePermissions key={`${tab.browserId}:${tab.navigationId}`} state={tab.sitePermissions}
-        onAnswer={async input => applyBrowserEvent({ type: 'updated', browser: await api.browser.answerSitePermission(tab.browserId, input) })}
-        onForget={async input => applyBrowserEvent({ type: 'updated', browser: await api.browser.forgetSitePermission(tab.browserId, input) })}
-        onRetry={async () => applyBrowserEvent({ type: 'updated', browser: await api.browser.retrySitePermissions(tab.browserId) })} />
+        onAnswer={input => api.browser.answerSitePermission(tab.browserId, input)}
+        onForget={input => api.browser.forgetSitePermission(tab.browserId, input)}
+        onRetry={() => api.browser.retrySitePermissions(tab.browserId)} />
       {handoffNotice ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: 'Browser Agent handoff needs attention',
         mode: handoffNotice, restore: 'Inspect the same page and Agent before choosing again. No task was sent or replayed.' } }}
         actions={<Button type="button" onClick={() => setHandoffNotice(null)}>Dismiss</Button>} /> : null}
@@ -1638,7 +1626,7 @@ function BrowserPaneContent({
       ) : null}
       </div>
       {customViewport === key ? <BrowserViewportSizeDialog value={tab.viewport} visible={visible}
-        onApply={async viewport => { const browser = await api.browser.setViewport(tab.browserId, viewport); applyBrowserEvent({ type: 'updated', browser }) }}
+        onApply={viewport => api.browser.setViewport(tab.browserId, viewport)}
         onClose={() => setCustomViewport(null)} /> : null}
     </section>
   )

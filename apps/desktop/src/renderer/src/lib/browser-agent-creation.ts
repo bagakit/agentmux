@@ -7,6 +7,7 @@ import type { SplitDirection } from '@agentmux/layout'
 import type { AgentSessionControl } from '../../../shared/contracts'
 import type { SpatialRequestBinding } from '../../../shared/space-addresses'
 import { api } from './api'
+import { sameBrowserAgent } from './browser-agent-handoff'
 import { defaultExecutorChoice, executorsForHost } from './executors'
 import { useLauncherState } from './launcher-state'
 import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
@@ -140,22 +141,23 @@ async function continueOriginal(requestId: string, report: AgentMuxSpaceMutation
   }
   const prior = originalBrowser(intent)
   const completedHandoff = prior.navigationId === intent.navigationId && prior.control?.owner === 'agent' &&
-    prior.control.revision === intent.controlRevision + 1 && prior.control.agent?.hostId === recipient.hostId &&
-    prior.control.agent.agentSessionId === recipient.agentSessionId
+    prior.control.revision === intent.controlRevision + 1 && sameBrowserAgent(prior.control.agent, recipient)
   if (!completedHandoff && !beforeHandoff(intent)) throw new Error(`The Browser changed after this click. Agent ${recipient.agentSessionId} remains available. Check request ${requestId}; no newer human control or page was overridden.`)
-  const snapshot = completedHandoff ? prior : await api.browser.returnControl(intent.browserId,
+  const handoff = completedHandoff ? prior : await api.browser.returnControl(intent.browserId,
     { agent: recipient, navigationId: intent.navigationId, expectedRevision: intent.controlRevision })
   const observed = originalBrowser(intent)
-  if (observed.navigationId !== intent.navigationId || observed.control && snapshot.control && observed.control.revision > snapshot.control.revision) {
+  if (observed.navigationId !== intent.navigationId || observed.control && handoff.control && observed.control.revision > handoff.control.revision) {
     throw new Error(`A newer Browser page or control decision arrived during handoff. The Agent and original request ${requestId} are kept; no task was sent.`)
   }
-  useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: snapshot }, intent.navigationId)
-  const current = originalBrowser(intent)
-  if (snapshot.id !== intent.browserId || snapshot.navigationId !== intent.navigationId || snapshot.control?.owner !== 'agent' ||
-    snapshot.control.agent?.hostId !== recipient.hostId || snapshot.control.agent.agentSessionId !== recipient.agentSessionId ||
-    current.navigationId !== intent.navigationId || current.control?.revision !== snapshot.control.revision || current.control.owner !== 'agent') {
-    throw new Error(`Browser handoff is unconfirmed. The created Agent and request ${requestId} are kept; no initial task was sent.`)
-  }
+  const unconfirmed = () => new Error(`Browser handoff is unconfirmed. The created Agent and request ${requestId} are kept; no initial task was sent.`)
+  if (handoff.id !== intent.browserId || handoff.navigationId !== intent.navigationId ||
+    handoff.control?.owner !== 'agent' || !sameBrowserAgent(handoff.control.agent, recipient)) throw unconfirmed()
+  if (!completedHandoff) useAppStore.getState().applyBrowserControl(handoff)
+  const revision = handoff.control.revision
+  const confirmed = (current: BrowserWorkbenchSurface) => current.navigationId === intent.navigationId &&
+    current.control?.owner === 'agent' && current.control.revision === revision &&
+    sameBrowserAgent(current.control.agent, recipient)
+  if (!confirmed(originalBrowser(intent))) throw unconfirmed()
   const state = useAppStore.getState()
   if (!state.enqueueAgentSteer(recipient.agentSessionId, intent.prompt, undefined, intent.messageOperationId, 'manual', intent.note,
     { browserRecipient: recipient, awaitingExplicitSend: true })) throw new Error(`The Agent exists, but its initial task was not queued. Original task ${intent.messageOperationId} is retained in request ${requestId}.`)
@@ -163,9 +165,7 @@ async function continueOriginal(requestId: string, report: AgentMuxSpaceMutation
   // the original queue above. A refused admission leaves the original input retryable.
   const next = { ...intent, inputStarted: true as const }
   await retainBrowserAgentIntent(requestId, intent, next)
-  const afterSave = originalBrowser(intent)
-  if (afterSave.navigationId !== intent.navigationId || afterSave.control?.owner !== 'agent' ||
-    afterSave.control.revision !== snapshot.control.revision) throw new Error(`Browser control changed before initial input. The Agent and original task in request ${requestId} are kept in its queue.`)
+  if (!confirmed(originalBrowser(intent))) throw new Error(`Browser control changed before initial input. The Agent and original task in request ${requestId} are kept in its queue.`)
   const result = await useAppStore.getState().sendQueuedAgentSteer(recipient.agentSessionId, intent.messageOperationId)
   return result === 'submitted' ? { kind: 'confirmed' } : { kind: 'input-unconfirmed', agentSessionId: recipient.agentSessionId,
     messageOperationId: intent.messageOperationId, runId: recipient.run.runId,
