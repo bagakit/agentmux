@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { AgentMuxClient } from '../../../../../packages/core/src/client'
 import { AgentMuxFileAgentSessionStore } from '../../../../../packages/core/src/agent-session-store'
 import { AgentMuxControlServer } from '../../../../../packages/core/src/public-rpc-server'
-import type { AgentMuxStoredAgentSession } from '../../../../../packages/core/src/types'
+import type { AgentMuxStoredAgentSession, AgentTimelineItem } from '../../../../../packages/core/src/types'
 import { scratchTopicDirectoryName, PMO_TEAMS_TOPIC_ID } from '@agentmux/host/mote-model'
 import { readingSessionId, readingNativeId, readingRunId, readingLines } from './source'
 
@@ -20,7 +20,7 @@ export async function createReadingOwner(root: string) {
     nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: readingNativeId, transcriptPath: transcript } }
   await store.compareAndSwap(null, stored); await store.readCapturedHistory(readingSessionId)
   const originalStore = sha(await readFile(storeFile)), originalNative = sha(await readFile(transcript))
-  let expectedNative = originalNative
+  let expectedNative = originalNative, expectedStore = originalStore
   const controls: { method: string; args: unknown[] }[] = [], calls: { method: string; input: unknown }[] = []
   const client = new AgentMuxClient({ store })
   const kernel = Reflect.get(client, 'kernel')
@@ -43,11 +43,18 @@ export async function createReadingOwner(root: string) {
   const server = new AgentMuxControlServer({ socketPath: join(root, 'reader.sock'), coreClients: () => [{ hostId: 'local', client }] })
   await server.start()
   return { client, server, seed: stored,
+    async publishCaptured(item: AgentTimelineItem) {
+      if (item.agentSessionId !== readingSessionId || sha(await readFile(storeFile)) !== expectedStore)
+        throw new Error('The fixture lost its original Session or an unrelated write changed its store.')
+      await client['persistAndPublishTimeline']({ type: 'upsert', agentSessionId: readingSessionId, item },
+        { source: 'user', observedAt: item.updatedAt, run: stored.run }, stored.hostId)
+      expectedStore = sha(await readFile(storeFile))
+    },
     async append() {
       await appendFile(transcript, readingLines(60, 100)); expectedNative = sha(await readFile(transcript))
       for (const listener of observers) listener({ agentSessionId: readingSessionId, source: { providerId: 'claude', nativeSessionId: readingNativeId }, kind: 'invalidated' })
     },
-    async facts() { return { calls: structuredClone(calls), activeNativeObservers: observers.size, controls: structuredClone(controls), originalStore, store: sha(await readFile(storeFile)),
+    async facts() { return { calls: structuredClone(calls), activeNativeObservers: observers.size, controls: structuredClone(controls), originalStore, expectedStore, store: sha(await readFile(storeFile)),
       originalNative, expectedNative, native: sha(await readFile(transcript)), sessionId: readingSessionId, run: stored.run, nativeHandle: stored.nativeHandle } },
     async close() { await server.stop(); await client.dispose() }
   }

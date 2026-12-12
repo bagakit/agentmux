@@ -4,7 +4,10 @@ import { createRequire } from 'node:module'
 import { mkdtemp, rm, appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { fixturePath, fixtureTime } from '../scripts/lib/fixture-values.mjs'
+import type { ChannelMetadataGetInput, ChannelMetadataResult } from '@agentmux/core/connections'
+import type { MoteChatRepliesInput, MoteChatReplyEntry } from '@agentmux/core/mote-chat'
+import { externalConversationRecordId } from '../../../packages/core/src/external-conversation'
 import { createReadingOwner } from '../scripts/fixtures/mote-reading-continuity/node-owner'
 import { mountReadingScene } from '../scripts/fixtures/mote-reading-continuity/scene'
 import { readingDraft, readingSessionId } from '../scripts/fixtures/mote-reading-continuity/source'
@@ -30,7 +33,12 @@ let restorePopover: () => void, container: HTMLDivElement, closes: Array<() => u
 let extent: number, offsets: WeakMap<HTMLElement, number>, geometryDescriptors: Array<[string, PropertyDescriptor | undefined]>
 const costs: Array<{ unrelated: number; reads: string[]; watchers: number }> = []
 const rect = (y: number, height: number) => ({ x: 0, y, top: y, bottom: y + height, left: 0, right: 700, width: 700, height, toJSON() {} }) as DOMRect
-async function flush() { for (let i = 0; i < 6; i++) await act(async () => { await Promise.allSettled([...pending]); await new Promise(resolve => setTimeout(resolve, 20)) }) }
+async function flush(reads = pending) {
+  for (let i = 0; i < 6; i++) await act(async () => {
+    await Promise.allSettled([...reads])
+    await new Promise(resolve => setTimeout(resolve, 20))
+  })
+}
 async function open() { await act(async () => scene.open()); await vi.waitFor(async () => { await flush(); expect(scene.panel().matches(':popover-open')).toBe(true); expect(scene.facts().nativeIds).toHaveLength(60) }); geometry() }
 function geometry() { expect(scene.feed()).not.toBeNull() }
 async function scroll(value: number) { await act(async () => { scene.feed().scrollTop = value; scene.feed().dispatchEvent(new Event('scroll')) }); await flush() }
@@ -70,7 +78,7 @@ beforeEach(async () => {
   })
   directory = await mkdtemp(join(fixturePath('tmp'), 'mrc-')); owner = await createReadingOwner(directory)
   const bridge = await desktopConversationReadBridge({ root: directory, client: owner.client }, closes)
-  for (const method of ['readAgentConversation', 'readConversationChanges'] as const) vi.mocked(api.conversation[method]).mockImplementation(((...args: any[]) => {
+  for (const method of ['readAgentConversation', 'readConversationChanges', 'releaseConversationView'] as const) vi.mocked(api.conversation[method]).mockImplementation(((...args: any[]) => {
     const promise = (bridge[method] as any)(...args); pending.push(promise); return promise
   }) as never)
   container = document.createElement('div'); document.body.append(container)
@@ -86,16 +94,135 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   try {
-    const facts = await owner.facts(); expect(facts.controls).toEqual([]); expect(facts.store).toBe(facts.originalStore); expect(facts.native).toBe(facts.expectedNative)
+    const facts = await owner.facts(); expect(facts.controls).toEqual([]); expect(facts.store).toBe(facts.expectedStore); expect(facts.native).toBe(facts.expectedNative)
     expect(facts.calls.length).toBeGreaterThan(0); expect(scene.facts().writes).toEqual([])
     expect(scene.facts().drafts[readingSessionId]).toBe(readingDraft); expect(scene.facts().control?.run).toEqual(owner.seed.run)
   } finally {
-    window.getSelection()?.removeAllRanges(); if (scene) await act(async () => scene.close()); container?.remove(); restorePopover?.()
+    window.getSelection()?.removeAllRanges(); if (scene) await act(async () => scene.close()); await Promise.allSettled(pending); container?.remove(); restorePopover?.()
     for (const close of closes.reverse()) await close(); await owner?.close(); if (directory) await rm(directory, { recursive: true, force: true })
     for (const [key, descriptor] of geometryDescriptors) { if (descriptor) Object.defineProperty(HTMLElement.prototype, key, descriptor); else delete (HTMLElement.prototype as any)[key] }
     vi.restoreAllMocks(); vi.unstubAllGlobals()
   }
 })
+function blockNativeRead(phase: 'opening' | 'delta') {
+  const provider = owner.client.providers.get('claude')
+  type Reader = typeof provider
+  function hasReaders(value: Reader): value is Reader & Required<Pick<Reader, 'readSessionHistoryPage' | 'readConversationChanges'>> {
+    return typeof value.readSessionHistoryPage === 'function' && typeof value.readConversationChanges === 'function'
+  }
+  if (!hasReaders(provider)) throw Error('The original provider needs both native page and change readers')
+  const nativePage = provider.readSessionHistoryPage.bind(provider)
+  const nativeChanges = provider.readConversationChanges.bind(provider)
+  const release = Promise.withResolvers<void>()
+  const native = phase === 'opening'
+    ? vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async input => { await release.promise; return nativePage(input) })
+    : vi.spyOn(provider, 'readConversationChanges').mockImplementation(async input => { await release.promise; return nativeChanges(input) })
+  return { native, release }
+}
+
+it.each(['opening', 'delta'] as const)('the live Mote Main shows a committed external input before the original native %s finishes', async phase => {
+  // While native and metadata reads are gated, flush only the renderer and its conversation watch.
+  const flushWhileBlocked = () => flush([])
+  const author = { kind: 'external' as const, connectionId: 'original-connection',
+    actor: { application: { domain: 'example.test', appId: 'application' }, idType: 'user-id' as const, userId: 'author' },
+    externalConversationId: 'room', externalMessageId: 'original-external-message', bindingId: 'binding', bindingRevision: 1,
+    authoritySource: { hostingRuntimeId: 'hosting', executionRuntimeId: 'execution' } }
+  const content = 'An admitted external question before native history catches up'
+  const recordedAt = fixtureTime(200_000)
+  const target = { hostId: 'local', runtimeId: author.authoritySource.hostingRuntimeId }
+  const profileReady = Promise.withResolvers<void>()
+  const avatarUrl = 'https://cdn.example/reader.png'
+  const hosting = vi.spyOn(api.connections, 'hostingTarget').mockResolvedValue(target)
+  const reply: MoteChatReplyEntry = { operationId: 'reply', ingressId: 'inbound', messageId: 'external-input',
+    body: 'The original private reply', observedAt: recordedAt + 2, state: 'confirmed', confirmed: 1, total: 1 }
+  const replyReady = Promise.withResolvers<void>()
+  let inbound = false
+  const readReplies = phase === 'delta' ? vi.spyOn(api.moteChat, 'call').mockImplementation(async (method, input, host) => {
+    if (method !== 'space.mote.chat.replies' || host !== target) throw Error('Unexpected private reply owner')
+    const scope = input as MoteChatRepliesInput
+    if (!inbound) return { ...scope, replies: [], next: null }
+    await replyReady.promise
+    return { ...scope, replies: [reply], next: null }
+  }) : undefined
+  function expectSingleReply() {
+    const rows = [...scene.feed().querySelectorAll('[data-speaker-role="agent"]')].filter(row =>
+      row.querySelector('.log-turn__body')?.textContent?.trim() === reply.body)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.textContent).toContain('私信已送达')
+  }
+  const metadata = vi.spyOn(api.connections, 'call').mockImplementation(async (method, input) => {
+    if (method !== 'connection.metadata.get') throw Error('Only original channel profile reads are expected')
+    const { connectionId, subject } = input as ChannelMetadataGetInput
+    const application = author.actor.application
+    await profileReady.promise
+    return { connectionId, application, connectionRevision: 1, entry: { subject, cacheRevision: 'original', observation: {
+      ...(subject.kind === 'actor' ? { actor: subject.actor } : { application, externalConversationId: subject.externalConversationId }),
+      state: 'observed', freshness: 'current', checkedAt: recordedAt,
+      profile: { name: subject.kind === 'actor' ? 'Original reader' : 'Original room', avatarUrl, observedAt: recordedAt }
+    } } } satisfies ChannelMetadataResult
+  })
+  const externalRow = () => [...scene.feed().querySelectorAll<HTMLElement>('[data-conversation-author]')]
+    .find(item => item.querySelector('.log-turn__body')?.textContent?.trim() === content)
+  if (phase === 'delta') await open()
+  const { native, release } = blockNativeRead(phase)
+  try {
+    await act(async () => { if (phase === 'opening') await scene.open(); else await owner.append() })
+    await vi.waitFor(async () => {
+      await flushWhileBlocked()
+      expect(native).toHaveBeenCalled()
+      expect(scene.facts().consumers.some(value => value.gates.enabled && value.watch.bound)).toBe(true)
+    }, { timeout: 5000 })
+    if (readReplies) {
+      expect(readReplies).toHaveBeenCalled()
+      expect(scene.feed().textContent).not.toContain(reply.body)
+      readReplies.mockClear()
+    }
+    inbound = true
+    const publish = (status: 'waiting' | 'admitted') => owner.publishCaptured({
+      agentSessionId: readingSessionId, id: externalConversationRecordId(author), kind: 'user_message', source: 'user', status: 'recorded',
+      title: 'External message', content, publicContent: 'confirmed', authorExternal: author, sourceChannel: 'agent-message',
+      createdAt: recordedAt, updatedAt: status === 'waiting' ? recordedAt : recordedAt + 1,
+      inputRef: { kind: 'message', messageId: reply.messageId, agentSessionId: readingSessionId, expectedRun: owner.seed.run },
+      inputOrigin: { queueId: 'queue', incarnation: 'original', sequence: 1 },
+      inputSubmission: { status, observation: status === 'waiting' ? 'owned' : 'closed' }
+    })
+    for (const status of ['waiting', 'admitted'] as const) {
+      await act(async () => publish(status))
+      await vi.waitFor(async () => {
+        await flushWhileBlocked()
+        const row = externalRow()
+        expect(row).toBeDefined()
+        expect(JSON.parse(row!.dataset.conversationAuthor!)).toMatchObject({ kind: 'external', actor: author.actor })
+        expect(row!.textContent).not.toContain('来源未核对')
+        expect(row!.querySelector('.conversation-person__face img')).toBeNull()
+        expect(row!.querySelector('[data-receipt-confirmed]')?.getAttribute('data-receipt-confirmed')).toBe(String(status === 'admitted'))
+      }, { timeout: 4000 })
+    }
+    const original = externalRow()!
+    expect(hosting).toHaveBeenCalledWith({ runtimeId: target.runtimeId })
+    expect(metadata).toHaveBeenCalledWith('connection.metadata.get', { connectionId: author.connectionId, subject: { kind: 'actor', actor: author.actor } }, target)
+    await act(async () => profileReady.resolve())
+    expect(externalRow()).toBe(original)
+    expect(original.querySelector('.log-turn__who')?.textContent).toBe('Original reader')
+    expect(original.querySelector('.conversation-person__face img')?.getAttribute('src')).toBe(avatarUrl)
+    if (readReplies) {
+      expect(readReplies).toHaveBeenCalledWith('space.mote.chat.replies', expect.objectContaining({
+        target: scene.target, executionHostId: 'local', agentSessionId: readingSessionId }), target)
+      await act(async () => replyReady.resolve())
+      // The new input wakes this page once. Its receipt and later profile are the same activity.
+      expect(readReplies).toHaveBeenCalledTimes(1)
+      expectSingleReply()
+    }
+    // A newer source can preempt a pending native read. Only its live successor owns work.
+    const pendingNative = native.mock.calls.map(([input]) => !input.signal.aborted)
+    expect(pendingNative.filter(Boolean)).toHaveLength(1)
+    expect(scene.facts().nativeIds).toHaveLength(phase === 'opening' ? 0 : 60)
+  } finally { replyReady.resolve(); profileReady.resolve(); release.resolve(); await flush() }
+  if (readReplies) expectSingleReply()
+  expect(scene.feed().textContent?.split(content)).toHaveLength(2)
+  expect(scene.facts().nativeIds).toHaveLength(phase === 'opening' ? 60 : 160)
+})
+
 it('the actual Mote App follows its same-source latest tail after hiding and native append', async () => {
   await open(); await scroll(1200); await hideAppend()
   expect(scene.feed().scrollTop).toBe(4200); expect(scene.panel().querySelector('[data-message-tool-control="jump-to-latest"]')).toBeNull()
@@ -141,8 +268,12 @@ it.each([0, 24])('only the original Main reader is active with %i unrelated reta
 it('an actually used secondary keeps its own reading beside the original focused Space', async () => {
   await remount({ mainSurface: 'workbench' })
   await act(async () => { expect(useAppStore.getState().selectMainRegion(scene.reference)).toBe(true) }); await flush()
-  await vi.waitFor(async () => { await flush(); expect(container.querySelector('.agent-surface .ProseMirror')).not.toBeNull() })
-  const originalInput = container.querySelector<HTMLElement>('.agent-surface .ProseMirror')!
+  const originalInput = await vi.waitFor(async () => {
+    await flush()
+    const editors = container.querySelectorAll<HTMLElement>('.workbench-context-frame [aria-label="Message Agent"]')
+    expect(editors).toHaveLength(1)
+    return editors[0]!
+  })
   expect(originalInput.getAttribute('contenteditable')).toBe('true')
   // happy-dom lacks the native contenteditable eligibility getter used by the
   // real Workbench's existing focused-primary protection.
@@ -206,8 +337,8 @@ it('current source stays readable through missing or foreign Mote context withou
   const draw = async (scope: typeof scopeA | null, value: MoteDialogueView | null, visible = true, hostId = 'local', sessionId = readingSessionId, native = 'native-A') => {
     const source = JSON.stringify([hostId, sessionId, native])
     await act(async () => root.render(<MoteWorkfaceContext.Provider value={scope}><MoteDialogueViewContext.Provider value={value}>
-      <MoteActivityConversation sessionId={sessionId} executionHostId={hostId} enabled visible={visible} sourceRevision={native}>
-        <section key={source} data-current-source={source}><p>Original source {source}</p><details><summary>Original process</summary>Original expansion</details></section>
+      <MoteActivityConversation sessionId={sessionId} executionHostId={hostId} enabled visible={visible} sourceRevision={native} records={[]} historical={false}>
+        {() => <section key={source} data-current-source={source}><p>Original source {source}</p><details><summary>Original process</summary>Original expansion</details></section>}
       </MoteActivityConversation>
     </MoteDialogueViewContext.Provider></MoteWorkfaceContext.Provider>)); await flush()
   }
