@@ -22,6 +22,12 @@ const mutations: Record<string, [string, string]> = {
   'omit-owner-fence': [
     "  if (coreSpatialPersistence !== spatial) throw new Error('The Core spatial owner changed while saving. The current workface is retained; retry saving through its current owner.')",
     ''
+  ],
+  'capture-transient-browser': [
+    'samePersistedTabs(state.tabs, previous.tabs)', 'state.tabs === previous.tabs'
+  ],
+  'rescan-transient-browser': [
+    'samePersistedTabs(inputs.tabs, previousPersistedInputs.tabs)', 'inputs.tabs === previousPersistedInputs.tabs'
   ]
 }
 if (mutation && !mutations[mutation]) throw new Error('Unknown spatial checkpoint mutation')

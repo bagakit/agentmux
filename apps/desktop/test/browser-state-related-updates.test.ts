@@ -87,6 +87,61 @@ describe('Browser updated projection preserves unrelated work surfaces', () => {
     expect(reduceBrowserEvent(current, { type: 'updated', browser: { ...updated } })).toBe(current)
   })
 
+  it('compares cloned Main facts by value and still delivers changed nested observations', () => {
+    const { state, updated } = fixture('right')
+    const page: BrowserSnapshot = { ...updated, dialogTypes: ['alert', 'confirm', 'beforeunload'],
+      retention: { status: 'retained', reasons: ['loading'] },
+      control: { owner: 'human', revision: 5, inputIsolation: 'inactive', activeOperationId: null },
+      activity: { operation: null, control: 'human' }, presentationRevision: 1 }
+    const before = reduceBrowserEvent(state, { type: 'updated', browser: page })
+    const cloned = structuredClone({ ...page, presentationRevision: 2 })
+    expect(cloned.control).not.toBe(page.control)
+    expect(reduceBrowserEvent(before, { type: 'updated', browser: cloned })).toBe(before)
+    const next = reduceBrowserEvent(before, { type: 'updated', browser: {
+      ...cloned, retention: { status: 'retained', reasons: ['media'] }
+    } })
+    expect(next.tabs.mixed!.regions.mirror).toMatchObject({ retention: { reasons: ['media'] } })
+    expect(next.tabs['related-tab']!.regions['second-tab']).toMatchObject({ retention: { reasons: ['media'] } })
+  })
+
+  it('skips task history when a live field changes and publishes a task-only update', () => {
+    const { state, updated } = fixture('right')
+    const page: BrowserSnapshot = { taskAssets: { assets: [], runs: [] }, ...updated }
+    const before = reduceBrowserEvent(state, { type: 'updated', browser: page })
+    let reads = 0
+    const live = { ...page, loading: false, taskAssets: { get assets() { reads++; return [] }, runs: [] } }
+    const current = reduceBrowserEvent(before, { type: 'updated', browser: live })
+    expect(current.tabs.mixed!.regions.mirror).toMatchObject({ loading: false })
+    expect(reads).toBe(0)
+    const cloned = structuredClone(live)
+    expect(reduceBrowserEvent(current, { type: 'updated', browser: cloned })).toBe(current)
+    const taskAssets = { ...cloned.taskAssets, warning: 'Run history unavailable' }
+    const next = reduceBrowserEvent(current, { type: 'updated', browser: { ...cloned, taskAssets } })
+    expect(next.tabs.mixed!.regions.mirror).toMatchObject({ taskAssets })
+  })
+
+  it('reuses Browser locations only within the same topology, including unplaced and Source Tabs', () => {
+    const { state, updated } = fixture('right')
+    const initial = reduceBrowserEvent(state, { type: 'updated', browser: updated })
+    const source = { reference: { runtimeId: 'runtime', spaceId: 'space' }, workspaceId: 'workspace', zoneId: 'zone', tabId: 'original' }
+    const unplaced = { ...createWorkbenchTab('unplaced', browser('source-region', updated.id)), source }
+    const unrelated = initial.tabs['agent-tab']!
+    let reads = 0
+    const replacement = { ...initial, tabs: { ...initial.tabs, unplaced,
+      'related-tab': createWorkbenchTab('related-tab', browser('second-tab', 'replacement')),
+      'agent-tab': { ...unrelated, get regions() { reads++; return unrelated.regions } } } }
+    const current = reduceBrowserEvent(replacement, { type: 'updated', browser: updated })
+    expect(current.tabs.unplaced!.regions['source-region']).toMatchObject({ title: updated.title })
+    expect(current.tabs['related-tab']).toBe(replacement.tabs['related-tab'])
+    reads = 0
+    const changed = reduceBrowserEvent(current, { type: 'updated', browser: { ...updated, loading: false } })
+    expect(changed.tabs.unplaced!.regions['source-region']).toMatchObject({ loading: false, browserId: updated.id })
+    expect(changed.tabs.mixed!.regions.mirror).toMatchObject({ loading: false })
+    expect(changed.tabs.unplaced!.source).toBe(source)
+    expect(reduceBrowserEvent(changed, { type: 'unavailable', id: 'missing', error: 'No owner' })).toBe(changed)
+    expect(reads).toBe(0)
+  })
+
   it('preserves every Region reference for equal custom dimensions cloned across IPC', () => {
     const { state, updated } = fixture('right')
     const viewport = { width: 412, height: 915, screenPosition: 'mobile' as const }

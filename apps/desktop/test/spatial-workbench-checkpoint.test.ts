@@ -5,12 +5,12 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { hydratePersistedTab } from '../src/renderer/src/lib/workbench-persistence'
 import { desktopSpatialGraph, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
-import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
+import type { AppConfig, BrowserSnapshot, SessionSnapshot } from '../src/shared/contracts'
 
 const workspaceId = 'checkpoint-project'
 const sessionId = 'original-checkpoint-agent'
@@ -210,6 +210,105 @@ async function navigationWorkface(count: number, withSource = false) {
   vi.mocked(api.spatial.commit).mockClear()
   return { files, remote, display, client }
 }
+
+it.each([1, 769].flatMap(count => [false, true].map(withSource => ({ count, withSource }))))(
+  'publishes Browser activity without reading unrelated Regions or capturing spatial state ($count Tabs, Source=$withSource)', async ({ count, withSource }) => {
+    const listen = vi.spyOn(api.browser, 'onEvent')
+    const { client, files, remote } = await navigationWorkface(count, withSource)
+    const publish = listen.mock.calls[0]![0]
+    const page: BrowserSnapshot = {
+      id: 'original-page', navigationId: 'original-navigation', mode: 'normal', profileId: 'original-profile',
+      title: 'Saved page', url: 'https://example.test/start', viewport: 'responsive', error: null,
+      loading: false, canGoBack: false, canGoForward: false, driving: false, appLinkPrompt: null,
+      dialogTypes: ['alert', 'confirm', 'beforeunload'], retention: { status: 'retained', reasons: ['visible'] },
+      activity: { control: 'human', operation: null },
+      control: { owner: 'human', revision: 1, activeOperationId: null, inputIsolation: 'inactive' }
+    }
+    const region = (regionId: string) => ({ ...page, workspaceId, regionId, browserId: page.id, kind: 'browser' as const })
+    const placed = addWorkbenchRegion(createWorkbenchTab('placed', region('page')), 'page', 'right', region('mirror'))
+    const unplaced = createWorkbenchTab('unplaced', region('parked'))
+    store.setState(state => ({ tabs: { ...state.tabs, placed, unplaced },
+      layouts: { ...state.layouts, [workspaceId]: createWorkspaceLayout('group', [...state.layouts[workspaceId]!.groups[0]!.tabOrder, placed.id]) } }))
+    await vi.waitFor(() => expect(client.pendingChanges).toBe(false))
+    const update = (patch: Partial<BrowserSnapshot>) => publish({ type: 'updated', browser: structuredClone({ ...page, ...patch }) })
+    update({ presentationRevision: 1 })
+    const live = store.getState()
+    expect(live.tabs.unplaced!.regions.parked).toMatchObject({ browserId: page.id, navigationId: page.navigationId })
+    expect(live.layouts[workspaceId]!.groups[0]!.tabOrder).not.toContain('unplaced')
+    if (withSource) expect(live.tabs[remote.id]?.source).toEqual(remote.source)
+    const capture = vi.spyOn(client, 'capture')
+    vi.mocked(api.spatial.commit).mockClear()
+    let reads = 0
+    for (const file of files) {
+      const tab = live.tabs[file.id]!, { regions } = tab
+      Object.defineProperty(tab, 'regions', { configurable: true, enumerable: true, get() { reads++; return regions } })
+    }
+    update({ presentationRevision: 2 })
+    expect(store.getState() === live).toBe(true)
+    update({ loading: true, driving: true, activity: { control: 'agent', operation: null } })
+    for (const [tabId, regionId] of [['placed', 'page'], ['placed', 'mirror'], ['unplaced', 'parked']] as const)
+      expect(store.getState().tabs[tabId]!.regions[regionId]).toMatchObject({ loading: true, driving: true, activity: { control: 'agent' } })
+    live.applyBrowserControl({ id: page.id, navigationId: page.navigationId, control: { ...page.control!, revision: 2 } })
+    expect(store.getState().tabs.placed!.regions.page).toMatchObject({ control: { revision: 2 } })
+    publish({ type: 'released', id: page.id, navigationId: page.navigationId })
+    expect(store.getState().tabs.unplaced!.regions.parked).toMatchObject({ nativeOwnerReleased: true })
+    publish({ type: 'unavailable', id: page.id, error: 'Original page unavailable' })
+    expect(store.getState().tabs.placed!.regions.mirror).toMatchObject({ nativeOwnerUnavailable: true, error: 'Original page unavailable' })
+    update({ faviconDataUrl: 'data:image/png;base64,AA==', navigationId: 'next-navigation' })
+    const current = store.getState().tabs.placed!.regions.page
+    expect(current).toMatchObject({ faviconDataUrl: 'data:image/png;base64,AA==', navigationId: 'next-navigation', error: null })
+    expect(current).not.toHaveProperty('nativeOwnerReleased')
+    expect(current).not.toHaveProperty('nativeOwnerUnavailable')
+    expect(capture.mock.calls.length).toBe(0)
+    expect(reads).toBe(0)
+    expect(client.pendingChanges).toBe(false)
+    expect(api.spatial.commit).not.toHaveBeenCalled()
+
+    const durable = { title: 'Next document', url: 'https://example.test/next', navigationId: 'next-navigation' }
+    update(durable)
+    expect(capture.mock.calls.length).toBeGreaterThan(0)
+    await vi.waitFor(() => expect(client.pendingChanges).toBe(false))
+    expect(api.spatial.commit).toHaveBeenCalledTimes(1)
+    const saved = (await new AgentMuxSpatialStateStore(owner.path).readForLayout())!.graph
+    for (const id of ['page', 'mirror', 'parked']) {
+      expect(saved.resources['region:' + id]).toMatchObject({ title: durable.title, url: durable.url, browserId: page.id })
+      expect(saved.resources['region:' + id]).not.toHaveProperty('navigationId')
+    }
+    expect(saved.regions.find(region => region.regionId === 'original-tab-region')).toMatchObject({ agentSessionId: sessionId, runId })
+    expect(store.getState().agentComposerDrafts[sessionId]).toBe('Keep the original unsent text')
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
+
+it('retains private Browser redaction and persists only confirmed control association and viewport changes', async () => {
+  const { client } = await navigationWorkface(1)
+  const page: BrowserSnapshot = {
+    id: 'private-page', navigationId: 'private-document', mode: 'private', profileId: null,
+    title: 'Original private title', url: 'https://example.test/private', viewport: 'responsive', error: null,
+    loading: false, canGoBack: false, canGoForward: false, driving: false, appLinkPrompt: null
+  }
+  const tab = createWorkbenchTab('private', { ...page, workspaceId, regionId: 'private-region', browserId: page.id, kind: 'browser' })
+  store.setState(state => ({ tabs: { ...state.tabs, private: tab } }))
+  await vi.waitFor(() => expect(client.pendingChanges).toBe(false))
+  const capture = vi.spyOn(client, 'capture')
+  const view = { ...page, title: 'New private title', url: 'https://example.test/personal' }
+  const control = { owner: 'human' as const, activeOperationId: null, inputIsolation: 'inactive' as const, revision: 1 }
+  const receipt = { id: page.id, navigationId: page.navigationId, control }
+  const live = store.getState()
+  live.applyBrowserEvent({ type: 'updated', browser: view })
+  live.applyBrowserControl(receipt)
+  expect(store.getState().tabs.private!.regions['private-region']).toMatchObject({ ...view, control })
+  expect(capture.mock.calls.length).toBe(0)
+  const agent = { hostId: session.hostId, agentSessionId: sessionId }
+  live.applyBrowserControl({ ...receipt, control: { ...control, agent } })
+  await vi.waitFor(() => expect(client.pendingChanges).toBe(false))
+  const reader = new AgentMuxSpatialStateStore(owner.path)
+  const readPage = async () => (await reader.readForLayout())!.graph.resources['region:private-region']
+  expect(await readPage()).toMatchObject({ title: 'Private page', url: 'about:blank', agent, viewport: 'responsive' })
+  live.applyBrowserEvent({ type: 'updated', browser: { ...view, viewport: 'desktop', control: { ...control, agent: null, revision: 2 } } })
+  await vi.waitFor(() => expect(client.pendingChanges).toBe(false))
+  expect(await readPage()).toMatchObject({ title: 'Private page', url: 'about:blank', agent: null, viewport: 'desktop' })
+  expect(store.getState().tabs.private!.regions['private-region']).toMatchObject({ url: view.url, title: view.title, viewport: 'desktop' })
+})
 
 it.each([1, 256].flatMap(count => [false, true].map(withSource => ({ count, withSource }))))(
   'reuses spatial entities through activation and Core ACK with $count unrelated Tabs (Source=$withSource)', async ({ count, withSource }) => {

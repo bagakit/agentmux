@@ -69,6 +69,9 @@ if (mode === '--owner') {
     'cross-owner-dispose': 'disposer', 'omit-owner-fence': 'owner replacement' }
   for (const [mutation, failure] of Object.entries(failures)) suite('mutant-' + mutation, config, {
     env: { AGENTMUX_SPATIAL_CHECKPOINT_MUTATION: mutation }, file: 'apps/desktop/test/spatial-workbench-checkpoint.test.ts', failure })
+  for (const mutation of ['capture-transient-browser', 'rescan-transient-browser']) suite('mutant-' + mutation, config, {
+    env: { AGENTMUX_SPATIAL_CHECKPOINT_MUTATION: mutation }, file: 'apps/desktop/test/spatial-workbench-checkpoint.test.ts',
+    test: 'publishes Browser activity.*1 Tabs, Source=true', failure: 'publishes Browser activity' })
 } else if (mode === '--auxiliary') {
   const config = 'apps/desktop/test/vitest.workbench-auxiliary.config.mts'
   suite('native-auxiliary', config)

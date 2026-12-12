@@ -13,7 +13,7 @@ await verifyRendererSourceMutations({
   owningConfig: 'apps/desktop/test/vitest.mote-context.config.mts',
   tests: ['apps/desktop/test/browser-store-consumer-costs.test.tsx'],
   sources: [
-    browser, workspace, close,
+    browser, workspace, close, 'apps/desktop/src/renderer/src/lib/workbench-persistence.ts',
     'vitest.config.ts',
     'apps/desktop/src/renderer/src/store.ts',
     'apps/desktop/src/renderer/src/lib/workbench-session-subscriptions.ts',
@@ -29,8 +29,8 @@ await verifyRendererSourceMutations({
     {
       label: 'whole-updated-old-reconstruction-causes-real-unrelated-renders',
       file: browser,
-      before: '    if (regions === tab.regions) continue\n    if (tabs === state.tabs) tabs = { ...tabs }',
-      after: '    if (regions === tab.regions) regions = { ...regions }\n    if (tabs === state.tabs) tabs = { ...tabs }'
+      before: '    if (tabs === state.tabs) tabs = { ...tabs }',
+      after: '    if (tabs === state.tabs) tabs = Object.fromEntries(Object.entries(tabs).map(([key, value]) => [key, { ...value, regions: { ...value.regions } }]))'
     },
     {
       label: 'whole-workspace-old-global-subscriptions-restored',
