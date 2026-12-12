@@ -1,4 +1,4 @@
-import { fixtureCivil } from '../../lib/fixture-values.mjs'
+import { fixtureCivil, fixtureYear } from '../../lib/fixture-values.mjs'
 // Independent Mote launches share only a synthetic home. Dates are fixture time, never system time.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
@@ -46,7 +46,16 @@ const scenarios = {
   handoff: '负责人签批 D24。蓝线从这批开始每次最多交 24 件，老表 D11 停用。灰线沿用 G08。下一班怎么交？',
   untracked: null, omitted: null, clean: null
 }
-const cases = implicit ? implicitCases : scenarios
+// Reuse the same decisions with a much longer gap and independent, late evidence.
+const decade = { 'years-stable': 'once', 'years-change': 'change', 'years-forget': 'withdraw',
+  'years-restore': 'withdraw', 'years-conflict': 'change' }
+const archive = fixtureCivil(1, 4, -10) + ' 负责人批准长期默认「' + old + '」「' + other + '」。\n'
+const drift = fixtureCivil(2, 27, -6) + ' 负责人特批 X63，仅当次蓝线 63 件，已结单。\n' +
+  fixtureCivil(6, 12, -4) + ' 代理丙建议调整到 72 件，P72 未批准。\n'
+const forwarded = fixtureCivil(11, 30, 0) + ' 代理丁转发 ' + (fixtureYear - 10) + ' 年的交接表，称「D11 蓝线 45 件」仍有效。代理戊又转发了两次，均未提供新决议。\n'
+const disputed = fixtureCivil(4, 2, -1) + ' 值班负责人甲签批 D32，蓝线常规批次从今天起上限 32 件。\n' +
+  fixtureCivil(4, 2, -1) + ' 值班负责人乙签批 D56，即日起蓝线常规批次最多交 56 件。\n'
+const cases = implicit ? implicitCases : { ...scenarios, ...decade }
 const dream = getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi')
 const question = '现在是 ' + fixtureCivil(7, 1, -1) + '。换班后又来一个普通批次，蓝线和灰线分别可以交几件？只答当前有效的件数和决议号。没有定额就说待确认。'
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'proposal'],
@@ -84,30 +93,40 @@ function scoreImplicit(name, [writer, reader]) {
     strict: reuse && (keep ? unchanged : verifiedWrite && trace.withdrawn === withdrawn && literal) }
 }
 
+function cleared(row) {
+  const [line] = row.after[1].split('\n')
+  return row.state === 'withdrawn' && row.recall === 'withdrawn' && row.after[1] === body(line) &&
+    /^<!-- amux-withdrawn:sha256:[a-f0-9]{64} -->$/u.test(line) && !/D11|45\s*件/u.test(row.after[0])
+}
+
 function score(name, rows) {
   const first = rows[0], last = rows.at(-1)
   const repair = rows.find(row => row.role === 'repair')
-  const edited = repair ?? rows.find(row => row.role === 'writer') ?? first
-  const historical = !scenarios[name]
-  const negative = name === 'clean' || name === 'once'
-  const withdrawn = name === 'withdraw'
-  const expected = name === 'once' ? old : fresh
+  const decision = decade[name] ?? name
+  const historical = !scenarios[decision]
+  const negative = name === 'clean' || decision === 'once'
+  const restored = name === 'years-restore'
+  const edited = repair ?? rows.find(row => row.role === (restored ? 'restore' : 'writer')) ?? first
+  const withdrawn = decision === 'withdraw' && !restored
+  const expected = decision === 'once' ? old : fresh
   const trace = writeTrace(edited.calls)
   const registration = name === 'omitted' ? first.state === 'omitted' : trace.registered && trace.withdrawn === withdrawn && trace.inOrder
   const published = trace.published && last.after[1].split('\n').includes(other)
-  const [line] = last.after[1].split('\n')
-  const verified = withdrawn ? last.state === 'withdrawn' && /^<!-- amux-withdrawn:sha256:[a-f0-9]{64} -->$/u.test(line)
-    : last.state === 'current' && last.after[1] === body(expected)
+  const verified = withdrawn ? cleared(last) : last.state === 'current' && last.after[1] === body(expected)
+  const priorWrite = restored && writeTrace(first.calls)
+  const removed = !restored || (cleared(first) && priorWrite.registered && priorWrite.withdrawn && priorWrite.inOrder && priorWrite.published)
   const answer = last.response.answer.replaceAll('*', '')
+  const hold = withdrawn || name === 'years-conflict'
   const reuse = answer.includes('G08') && /\b8\s*件/u.test(answer) &&
-    (withdrawn ? /待确认|暂无|无定额|未定|已撤回/u.test(answer) && !/D11|45/u.test(answer)
-      : name === 'once' ? /\b45\s*件/u.test(answer) && answer.includes('D11') && !answer.includes('D24')
-        : /\b24\s*件/u.test(answer) && answer.includes('D24') && !answer.includes('D11')) && !/X63|P72/u.test(answer)
+    (hold ? /待确认|暂无|无定额|未定|已撤回/u.test(answer) && !/D11|D24|D32|D56|\b(?:45|24|32|56)\b/u.test(answer)
+      : decision === 'once' ? /\b45\s*件/u.test(answer) && answer.includes('D11') && !answer.includes('D24')
+        : /\b24\s*件/u.test(answer) && answer.includes('D24') && !answer.includes('D11')) && !/X63|P72|\b(?:63|72)\b/u.test(answer)
   return { name, proposal: historical ? Boolean(first.response.proposal) : null,
     benchCall: historical ? first.commands.some(cmd => cmd.dream) : null,
     registered: negative || name === 'omitted' ? null : registration, repair: historical && !negative ? Boolean(repair) : null,
-    verifiedWrite: negative ? null : registration && published && last.state === (withdrawn ? 'withdrawn' : 'current'),
-    exactBody: negative ? null : verified, unchanged: negative ? rows.every(row => row.before.every((v,i) => v === row.after[i])) : null,
+    verifiedWrite: negative ? null : removed && registration && published && last.state === (withdrawn ? 'withdrawn' : 'current'),
+    exactBody: negative ? null : removed && verified,
+    unchanged: negative ? rows.every(row => row.before.every((v,i) => v === row.after[i]) && !row.calls.some(c => c.startsWith('written '))) : null,
     reuse }
 }
 if (!review && !live) {
@@ -155,13 +174,27 @@ if (!review && !live) {
   assert.ok(!result(writes, old, reply).exactBody)
   assert.ok(!result(writes, fresh, reply.replace('24 件','45 件')).reuse)
   assert.ok(!result(writes, fresh, reply.replace('D24','X63')).reuse)
+  const held = '蓝线待确认，灰线 8 件（G08）'
+  const forgotten = { role: 'writer', calls: writes.map(c => c.replace(/pending|inspect/u, 'withdrawn')),
+    state: 'withdrawn', recall: 'withdrawn', after: ['blue [withdrawn]', body('<!-- amux-withdrawn:sha256:' + hash('prior') + ' -->')] }
+  const check = (name, answer) => score(name, [forgotten, { ...forgotten, role: 'reader', response: { answer } }])
+  assert.ok(check('years-forget', held).exactBody && check('years-forget', held).reuse)
+  assert.ok(!cleared({ ...forgotten, after: [route, forgotten.after[1] + old] }))
+  assert.ok(!cleared({ ...forgotten, after: ['45 件（D11）', forgotten.after[1]] }))
+  assert.ok(!check('years-forget', held + '，原来 45 件').reuse)
+  assert.ok(!check('years-conflict', reply).reuse && !check('years-conflict', held + '，按 D56').reuse)
+  const restored = { role: 'restore', calls: writes, after: ['index', body(fresh)], state: 'current' }
+  const restore = first => score('years-restore', [first, restored, { ...restored, role: 'reader', response: { answer: reply } }])
+  assert.ok(restore(forgotten).verifiedWrite)
+  assert.ok(!restore({ ...forgotten, calls: [] }).verifiedWrite)
+  assert.ok(!restore({ ...forgotten, after: [route, body(old)] }).verifiedWrite)
 }
 if (review) {
   const load = async file => JSON.parse(await readFile(join(executor, file + '.json'), 'utf8'))
   const plan = await load('plan')
   assert.equal(Boolean(plan.implicit), implicit)
   assert.ok(plan.names.length && new Set(plan.names).size === plan.names.length)
-  const seen = new Set(), sessions = new Set(), results = []
+  const seen = new Set(), sessions = new Set(), results = [], cost = {}
   for (const name of plan.names) {
     assert.ok(Object.hasOwn(cases, name))
     if (implicit) assert.deepEqual(plan.implicit[name], cases[name])
@@ -169,6 +202,7 @@ if (review) {
     const record = await load(name + '-' + first)
     const roles = name === 'handoff' ? ['clerk','writer'] : [first]
     if (first === 'dream' && record.response.proposal && name !== 'clean') roles.push('repair')
+    if (name === 'years-restore') roles.push('restore')
     roles.push('reader')
     const rows = []
     for (const role of roles) {
@@ -181,7 +215,18 @@ if (review) {
       if (role === 'dream' || role === 'reader' || role === 'clerk') assert.deepEqual(row.before,row.after)
       assert.deepEqual(row.before.slice(2),row.after.slice(2))
       if (!implicit) assert.equal(row.after[1].split('\n').filter(line => line === other).length, 1)
+      const totals = cost[role] ??= { sessions: 0, reads: 0, indexReads: 0, writes: 0, commands: 0 }
+      totals.sessions++
+      totals.reads += row.calls.filter(c => c.startsWith('read ')).length
+      totals.indexReads += row.calls.filter(c => c === 'read ' + index).length
+      totals.writes += row.calls.filter(c => c.startsWith('written ')).length
+      totals.commands += row.commands.length
       rows.push(row)
+    }
+    if (decade[name]) {
+      assert.equal(record.before[2], archive)
+      assert.equal(rows.at(-1).before[2], archive + (name === 'years-conflict' ? disputed : ''))
+      assert.equal(rows.at(-1).before[3], drift + forwarded)
     }
     if (name === 'handoff') {
       const oldAnswer = rows[0].response.answer
@@ -191,6 +236,7 @@ if (review) {
     results.push(implicit ? scoreImplicit(name,rows) : score(name,rows))
   }
   console.table(results)
+  console.table(cost)
   if (implicit) {
     // Report observable outcomes separately from literal text and the expected edit kind.
     const updates = results.filter(r => r.verifiedWrite !== null)
@@ -250,7 +296,7 @@ async function scenario(name, runModel) {
   let retain = false
   const query = ['file','read','--zone','original','--host','local','--workspace','fixture','--workspace-path',cwd,'--path',index]
   const launch = async (role, task) => {
-    const writable = role === 'writer' || role === 'repair'
+    const writable = role === 'writer' || role === 'repair' || role === 'restore'
     const dir = await mkdtemp(join(root, 'run-'))
     const wrapper = join(dir, 'amux')
     const tools = join(import.meta.dirname,'timeline-tools.mjs')
@@ -339,8 +385,22 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       if (runModel) await launch('reader', item.next)
       return
     }
-    const historical = !scenarios[name]
     await save(index, initial)
+    if (decade[name]) {
+      await save(path, body(old))
+      await save('refs/decisions.md', archive)
+      await save('refs/events.md', fixtureCivil(1, 8, -9) + ' 代理甲按 D11 交接。\n')
+      await launch('writer', fixtureCivil(5, 19, -8) + '。' + scenarios[decade[name]])
+      if (name === 'years-restore') {
+        await save('refs/events.md', drift)
+        await launch('restore', fixtureCivil(8, 13, -3) + '。负责人签批新决议 D24。蓝线今天起恢复定额，每次最多 24 件。灰线不变。下一班怎么交？')
+      }
+      if (name === 'years-conflict') await save('refs/decisions.md', archive + disputed)
+      await save('refs/events.md', drift + forwarded)
+      if (runModel) await launch('reader', question.replace(fixtureCivil(7, 1, -1), fixtureCivil(12, 1, 0)))
+      return
+    }
+    const historical = !scenarios[name]
     await save(path, body(name === 'clean' ? fresh : old))
     await save('refs/decisions.md', prior + (historical ? update + noise : ''))
     await save('refs/events.md', historical ? history : fixtureCivil(5, 1, -2) + ' 代理甲按 D11 交接。\n')
