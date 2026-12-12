@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useMemo } from 'react'
+import { type CSSProperties, type ReactNode, useContext, useMemo } from 'react'
 import type { TopicCategory } from '@agentmux/core/control'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -6,6 +6,8 @@ import { SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath, type ScratchTopicSnapsh
 import { isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { originalTopicAddress } from '../../../shared/space-addresses'
+import { WindowSidebarLayoutContext } from './TopRowChrome'
+import { openTopicDirectory } from '../lib/topic-directory-navigation'
 import { useAppStore } from '../store'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { projectOverviewIconTarget, topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
@@ -78,12 +80,6 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
   }, [workspace, topicsBySpace, countKnown, bindings, pinnedIds, query, catalog])
 }
 
-export function openTopicProject(workspace: WorkspaceRecord, category: ProjectOverview) {
-  useAppStore.setState({ activeWorkspaceId: workspace.id, mainSurface: 'workbench', workspaceTool: 'files-branches', toolsOpen: true,
-    workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: workspace.id, topicId: null, tabId: null, groupId: null, regionId: null },
-    retainedSpatialFocus: null, workbenchNavigationInputPolicy: null })
-}
-
 export function TopicProjectEntry({ entry, workspace, parentId, active, icons, onChangeIcon, onRename, folder }: {
   folder?: { depth: number; render(overview: ReactNode, target?: SpaceIconTarget): ReactNode }
   entry: TopicProject; workspace: WorkspaceRecord; parentId: string; active: boolean; icons: SpaceIconOverrides
@@ -97,6 +93,8 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
   const openTopic = useAppStore(state => state.openScratchTopic)
   const togglePinned = useAppStore(state => state.togglePinnedItem)
   const reportError = useAppStore(state => state.reportError)
+  const sidebars = useContext(WindowSidebarLayoutContext)
+  const openOverview = () => void openTopicDirectory(workspace, 'topics', category.spaceId, sidebars?.revealTools).catch(reportError)
   const categoryNavigationId = folder ? category.spaceId : local ? `topic-category:${category.categoryId}` : `topic-project:${category.spaceId}`
   const actions = { target, ...(local && category.categoryId !== undefined ? { onChangeIcon, onRename: () => onRename(category) } : {}),
     onCopyLink: () => void copyTextToClipboard(formatSpaceAddress({ spaceId: category.spaceId }), useAppStore.getState().reportError) }
@@ -107,7 +105,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
       {folder ? folder.render(
         <button type="button" className="project-topic-overview" data-project-entry-space={category.spaceId}
           title={count === 0 ? `${category.title} overview` : overviewLabel} aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
-          onClick={() => openTopicProject(workspace, category)}>
+          onClick={openOverview}>
           <ThemeObjectTopicIcon size={13} aria-hidden="true" />{visibleCount}
         </button>, category.categoryId === undefined ? undefined : target
       ) : <TopicCategoryContextMenu {...actions}>
@@ -117,7 +115,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
             aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
             data-project-entry-space={category.spaceId} data-space-nav={categoryNavigationId}
             data-space-parent={parentId} data-space-icon-target={target.key}
-            onClick={() => openTopicProject(workspace, category)}>
+            onClick={openOverview}>
             <SpaceObjectIcon kind="category" name={category.title} manualIcon={icons[target.key] ?? null} imageTarget={target.imageTarget} />
             <span className="project-rail-row__identity"><strong>{category.title}</strong>
               {visibleCount !== null ? <small className="project-rail-row__path">{visibleCount}</small> : null}

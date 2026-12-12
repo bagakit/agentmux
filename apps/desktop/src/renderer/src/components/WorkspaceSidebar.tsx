@@ -33,7 +33,8 @@ import { openProjectBranches } from '../lib/project-branch-navigation'
 import { originalSpaceWorkspace } from '../lib/original-space-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
-import { type TopicProject, TopicProjectEntry, useTopicProjects, openTopicProject } from './TopicProjectEntry'
+import { openTopicDirectory } from '../lib/topic-directory-navigation'
+import { type TopicProject, TopicProjectEntry, useTopicProjects } from './TopicProjectEntry'
 import { SpaceTopicsTree } from './SpaceTopicsTree'
 import { SpaceCreateMenu } from './SpaceCreateMenu'
 import { DeviceSectionHeader } from './DeviceSectionHeader'
@@ -81,6 +82,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const [dissolving, setDissolving] = useState(false)
   const [dissolveIssue, setDissolveIssue] = useState<string | null>(null)
   const reportError = useAppStore((state) => state.reportError)
+  const sidebars = useContext(WindowSidebarLayoutContext)
   const [removeRequest, setRemoveRequest] = useState<GroupProject | null>(null)
   const [removing, setRemoving] = useState(false)
   const [query, setQuery] = useState('')
@@ -428,7 +430,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           changeQuery('')
           const parent = folderSectionKey(category.hostId)
           if (useAppStore.getState().collapsedProjectGroups[parent]) toggleProjectGroup(parent)
-          openTopicProject(scratch, category)
+          void openTopicDirectory(scratch, 'topics', category.spaceId, sidebars?.revealTools).catch(reportError)
         }} />
       {folderHost ? <HostFolderDialog {...folderHost} onClose={() => setFolderHost(null)} /> : null}
       {groupDialog ? <ProjectGroupDialog projects={groupProjects} onOpen={openProject} {...groupDialog} related={associations.related}

@@ -91,9 +91,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const archivedCount = motes.filter(topic => topic.moteArchive?.state === 'archived').length
   const archiveLabel = `${showArchived ? 'Hide' : 'Show'} archived Motes`
 
-  async function openOverview(): Promise<void> {
-    try { await openTopicDirectory(workspace) } catch (cause) { reportError(cause) }
-  }
+  const openOverview = () => void openTopicDirectory(workspace, 'topics', undefined, sidebars?.revealTools).catch(reportError)
   const pendingOpen = useRef<AbortController | null>(null)
   useEffect(() => () => pendingOpen.current?.abort(), [])
   async function openMote(id: string, action: 'persona' | 'materials' | 'discussion' = 'discussion'): Promise<boolean> {
@@ -254,7 +252,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
           <ThemeActionRefreshIcon size={13} animation={reading ? 'spin' : 'none'} />
         </IconButton> : null}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
-        onOpen={() => void openOverview()} navigationId={key} collapsible={false} /></div>
+        onOpen={openOverview} navigationId={key} collapsible={false} /></div>
       {results.map(result => <div key={result.id} className="project-rail-entry" data-space-entry>
         <button type="button" className={`project-rail-row space-topic-row${result.selected ? ' project-rail-row--active' : ''}`}
           data-space-nav={`topic-match:${result.id}`} data-space-parent={key} style={{ '--rail-depth': 1 } as CSSProperties}
