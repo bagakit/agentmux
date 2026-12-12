@@ -480,12 +480,21 @@ it('returns from Subscriptions to the same Mote, even when Access kept another m
   await act(async () => { chooser.selectedIndex = 2; chooser.dispatchEvent(new Event('change', { bubbles: true })) })
   const second = calls.at(-1)
   expect(second?.[1]).not.toEqual(calls[0]![1])
-  await dom.click('[data-settings-pane=context-subscriptions] [aria-label="Reading permissions"] button')
+  const reading = () => dom.container.querySelector('[data-settings-pane=context-subscriptions] [aria-label="Reading permissions"]')!
+  await click('Access & Permissions', reading())
   expect(calls.filter(([method]) => method === 'context.ls').at(-1)).toEqual(second)
   const pane = dom.container.querySelector('[data-settings-pane=context-access]:not([hidden])')!
   expect(pane.querySelector('select')?.selectedIndex).toBe(2)
   expect(pane.querySelector('[aria-label="Conversation ID"]')).toBeNull()
   expect(pane.textContent).not.toContain('["local"')
+  await dom.click('nav [data-settings-target="context-subscriptions"]')
+  await click('Choose sources', reading())
+  const sources = dom.container.querySelector('[data-settings-pane=context-sources]:not([hidden])')!
+  await click('Grant this source to a Mote', sources)
+  expect(pane.querySelector('select')?.selectedIndex).toBe(2)
+  expect(pane.querySelector('.context-grant-target')?.textContent).toContain(source.channelId)
+  expect(calls.some(([name]) => name === 'context.subscribe')).toBe(false)
+  await click('Check a new account', pane)
   await select(1)
   expect(pane.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe('oc_first')
 })
