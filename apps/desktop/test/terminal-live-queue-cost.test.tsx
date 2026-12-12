@@ -705,6 +705,80 @@ it('renders split original UTF-8 from byte-only Desktop events', async () => {
 
 const noNativeQueries = { profile: 'native_dsr_da', queryEndBytes: [] } as const
 
+it.each([
+  'deadline', 'urgent query', 'overdue packet', 'rejected wait'
+] as const)('drains a hidden document on %s and preserves the next batch', async reason => {
+  const terminal = await ready(replay(''))
+  await render(session, false)
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  const classified = { profile: 'xterm_sixel_identity', queryEndBytes: [] } as const
+  const first = Promise.withResolvers<void>(), tail = Promise.withResolvers<void>()
+  const wait = vi.spyOn(api, 'waitForTerminalBatch').mockReturnValueOnce(first.promise).mockReturnValueOnce(tail.promise)
+  let now = Math.ceil(performance.now())
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const before = fixture.writes.length
+  // While hidden, advance xterm callbacks without reaching the document timer's deadline.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const settle = async () => {
+    for (let i = 0; i < 2; i++) {
+      await yieldTerminalWork(undefined, 'hidden-live')
+      await vi.advanceTimersByTimeAsync(1)
+    }
+  }
+  try {
+    await act(async () => {
+      receive(output(0, 'A', classified))
+      await settle()
+      expect(contents(terminal).trim()).toBe('A')
+      expect(wait).not.toHaveBeenCalled()
+      now += 10
+      receive(output(1, 'B', classified))
+      await settle()
+      now += 50
+      receive(output(2, 'C', classified))
+      await settle()
+      expect(fixture.writes.length - before).toBe(1)
+      expect(wait).toHaveBeenCalledExactlyOnceWith(70)
+
+      const urgent = reason === 'urgent query', overdue = reason === 'overdue packet'
+      if (overdue || reason === 'deadline') now += 20
+      if (urgent) receive(output(3, 'D\x1b[5n', { ...classified, queryEndBytes: [8] }))
+      else if (overdue) receive(output(3, 'D', classified))
+      else if (reason === 'rejected wait') first.reject(new Error('Batch clock unavailable'))
+      else first.resolve()
+      await settle()
+      const pending = urgent || overdue
+      expect(contents(terminal).trim()).toBe(pending ? 'ABCD' : 'ABC')
+
+      // Restore only the window. The hidden Region's next wait must survive a late Main reply.
+      if (pending) {
+        visibility.mockReturnValue('visible')
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      now += 10
+      const middle = urgent ? 'BCD\x1b[5\x18' : overdue ? 'BCD' : 'BC'
+      receive(output(1 + middle.length, 'E', classified))
+      await settle()
+      expect(wait.mock.calls).toEqual(pending ? [[70]] : [[70], [70]])
+      now += 10
+      if (pending) first.resolve()
+      await settle()
+      expect(fixture.writes.length - before).toBe(2)
+      now += 60
+      if (pending) await vi.advanceTimersByTimeAsync(70)
+      else tail.resolve()
+      await settle()
+      expect(contents(terminal).trim()).toBe(pending ? 'ABCDE' : 'ABCE')
+      expect(fixture.writes.slice(before).map(bytes => new TextDecoder().decode(bytes))).toEqual(['A', middle, 'E'])
+      expect(write).not.toHaveBeenCalled()
+      expect(rendererPerformance.snapshot().terminals[0]!.liveDelivery.evictedBytes).toBe(0)
+    })
+  } finally {
+    first.resolve(); tail.resolve()
+    vi.useRealTimers()
+  }
+})
+
 it.each(['ordinary', 'unclassified'] as const)(
   'keeps the hidden batch decision for %s bytes admitted during a parser write', async kind => {
     const terminal = await ready(replay(''))
