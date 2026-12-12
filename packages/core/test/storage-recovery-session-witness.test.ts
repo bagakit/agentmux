@@ -24,13 +24,13 @@ async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'unavailabl
   const transcript = (id: string) => join(root, id + '.jsonl')
   const summary = join(root, 'wanted-summary.json')
   let phase: 'complete' | 'old-provider-cut' | 'session-witness' | 'busy' = 'complete'
-  const sessions: RecoverySource = { ...sessionOwner, async capture(directory) {
+  const confirm = vi.fn(sessionOwner.confirmProviderCoverage!)
+  const sessions: RecoverySource = { ...sessionOwner, confirmProviderCoverage: confirm, async capture(directory) {
     if (phase === 'busy' || phase === 'session-witness' && mode === 'older') {
       return { revision: 'unavailable', members: [], gaps: [{ sourceId: 'core.sessions', code: 'RECOVERY_SQLITE_STALLED' }] }
     }
     return await sessionOwner.capture(directory)
   } }
-  const confirm = vi.spyOn(sessions, 'confirmProviderCoverage')
   const native: RecoverySource = {
     id: 'provider.native',
     restoreMissing: member => restoreMissingRecoveryFile(member.file, member.target, member.sha256),
@@ -182,8 +182,12 @@ it.for([16, 1024])('retains only two needed cohorts among %i covered peers and r
   const wanted = [file('first'), file('second')]
   const original = cut(1, [...wanted, ...others])
   const current = cut(2, others.map(member => ({ ...member, sha256: recoveryDigest('new-' + member.id) })))
-  const plan = (entries: ReturnType<typeof entry>[]) =>
-    planRecoveryCoverage(entries, new Set([current.manifest.generationId]), async () => true)
+  const plan = async (entries: ReturnType<typeof entry>[]) => {
+    const retained = new Set([current.manifest.generationId])
+    const result = await planRecoveryCoverage(entries, retained, async () => true)
+    expect(retained.has(original.manifest.generationId)).toBe(false)
+    return result
+  }
   const { publications } = await plan([current, original])
   expect(publications).toHaveLength(1)
   const [published] = publications
@@ -192,7 +196,10 @@ it.for([16, 1024])('retains only two needed cohorts among %i covered peers and r
   // Publication reached disk, but its acknowledgement was lost. The second Session now has a newer copy.
   const retry = await plan([cut(3, [wanted[1]!]), current, original, entry(published!)])
   expect(retry.publications).toEqual(publications)
+  const objects = new Map(retained.map(file => [file.sha256, file.bytes]))
+  const retainedBytes = [...objects.values()].reduce((total, bytes) => total + bytes, 0)
+  expect(retainedBytes).toBe(wanted.reduce((total, file) => total + file.bytes, 0))
   Object.assign(task.meta, { benchmark: { ['covered-' + peers]: {
-    coveredSessions: peers, retainedFiles: retained.length, retainedBytes: retained.reduce((n, file) => n + file.bytes, 0)
+    coveredSessions: peers, retainedFiles: retained.length, retainedBytes
   } } })
 })
