@@ -237,7 +237,9 @@ it('binds existing direct chat search to a single explicit keyword and minimised
   const page = { ...account, conversations: [{ channelId: 'oc_peer', name: 'Alex' }], next: null, refine: true }
   expect(result('context.discover', page, input)).toEqual(page)
   expect(() => result('context.discover', page, account)).toThrow()
-  for (const bad of [{ next: 'cursor' }, { refine: 'true' }, { conversations: [{ channelId: 'oc_p', email: 'private' }] },
+  const partial = { ...page, partial: true }
+  expect(result('context.discover', partial, input)).toEqual(partial)
+  for (const bad of [{ partial: 1 }, { partial: true, conversations: [] }, { next: 'cursor' }, { refine: 'true' }, { conversations: [{ channelId: 'oc_p', email: 'private' }] },
     { conversations: Array.from({ length: 31 }, (_, i) => ({ channelId: 'oc_' + i })) }])
     expect(() => result('context.discover', { ...page, ...bad }, input)).toThrow()
 })

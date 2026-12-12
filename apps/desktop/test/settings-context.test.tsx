@@ -100,8 +100,8 @@ beforeEach(() => {
     if (method === 'context.connectors') result = pendingCatalog ?? { connectors: [
       { adapterId: 'feishu-docx', identity: 'human', capabilities: ['account','document','automation'] },
       { adapterId: profile.adapterId, identity: 'human', capabilities: ['account', 'history', 'range', 'on-demand'] },
-      { adapterId: 'feishu', identity: 'human', capabilities: ['send', 'account', 'history', 'range', 'automation', 'search-groups', 'search-direct'] },
-      { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'automation'] },
+      { adapterId: 'feishu', identity: 'human', capabilities: ['send', 'account', 'discover', 'history', 'range', 'automation', 'search-groups', 'search-direct'] },
+      { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'automation'] },
       { adapterId: 'slack', identity: 'agent', capabilities: ['send'] }
     ] }
     else if (method === 'context.sources') result = { sources: [{

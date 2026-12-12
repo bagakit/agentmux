@@ -339,17 +339,33 @@ it('paginates an exact personal source without scanning unrelated channels or wr
   } finally { db.close() }
 })
 
-it('compiled local CLI selects a Lark profile, keeping OpenAPI permissions and records independent', async () => {
+it('offers only enabled discovery methods and enforces the same set on calls', async () => {
+  const f = fixture()
+  const searchGroups = vi.fn(async () => ({ conversations: [], next: null }))
+  const channel: UserContextChannel = {
+    adapterId: 'test', capabilities: ['account', 'history', 'discover', 'search-direct'],
+    account: async () => 'one', collect: f.collect, searchGroups
+  }
+  const owner = new ContextMux({ path: f.path, authorize: f.authorize, profile: vi.fn(), channels: [channel] })
+  cleanup.push(() => owner.close())
+  const { connectors } = await owner.call('context.connectors', {}, person)
+  expect(connectors.find(c => c.adapterId === 'test')?.capabilities).toEqual(['account', 'history'])
+  for (const query of [{}, { directQuery: 'name' }, { groupQuery: 'team' }]) {
+    await expect(owner.call('context.discover', { adapterId: 'test', accountId: 'one', ...query }, person))
+      .rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  }
+  expect(searchGroups).not.toHaveBeenCalled()
+})
+
+it('follows one CLI private search hit through collection and scoped reading, keeping OpenAPI independent', async () => {
   const f = fixture()
   const id = 'ou_person'
   const profile = { brand:'feishu',profile:'work',appId:'cli_demo',identity:'user',identitySource:'flag',
     available:true,onBehalfOf:{openId:id} }
   const account = { adapterId:'feishu-cli',accountId:'feishu:work:cli_demo:ou_person' }
-  const source = { ...account,channelId:'oc_team' }
-  const direct = { adapterId:'feishu',accountId:id,channelId:source.channelId }
   const at = historySecond * 1000
   const range = { from:at, to:at + 1000 }
-  const item = { chat_id:source.channelId,message_id:'om_copy',create_time:String(at),sender:{id:'ou_sender'},
+  const item = { chat_id:'oc_private',message_id:'om_copy',create_time:String(at),sender:{id:'ou_sender'},
     msg_type:'text',body:{content:JSON.stringify({text:'Shared original'})} }
   writeFileSync(join(f.root,'config.json'),'fixture')
   writeFileSync(join(f.root,'lark-cli'),`#!${process.execPath}
@@ -364,9 +380,14 @@ else if (command==='im' && method==='+chat-search') {
   const args = process.argv.slice(2)
   if (!args.includes('--has-chatted') || args[args.indexOf('--query')+1] !== 'Chen') process.exit(1)
   console.log(JSON.stringify({ok:true, identity:'user', data:{users:[
-    {open_id:'ou_chen',localized_name:'陈',has_chatted:true,p2p_chat_id:'oc_private',email:'hidden'}
+    {open_id:'ou_chen',localized_name:'陈',has_chatted:true,p2p_chat_id:'oc_private',email:'hidden'},
+    {has_chatted:true,p2p_chat_id:'',open_id:'ou_wrong'}
   ],has_more:true}}))
 } else if (command==='api' && method==='GET') {
+  if (path.endsWith('/messages')) {
+    const input = JSON.parse(require('node:fs').readFileSync(0,'utf8'))
+    if (input.container_id_type !== 'chat' || input.container_id !== 'oc_private') process.exit(1)
+  }
   const data = path.endsWith('/user_info') ? {open_id:'ou_person'} :
     path.endsWith('/chats') ? {items:[{chat_id:'oc_team',name:'Team'}],has_more:false} :
     {items:[${JSON.stringify(item)}],has_more:false}
@@ -393,16 +414,19 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.discover',{...account,groupQuery:'sheji'},agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   const directSearch = { ...account, directQuery: 'Chen' }
   await expect(owner.call('context.discover',directSearch,agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
-  expect(await cli('discover',directSearch)).toEqual({
-    ...account, conversations:[{channelId:'oc_private',name:'陈'}],next:null,refine:true
+  const hit = await cli('discover',directSearch)
+  expect(hit).toEqual({
+    ...account, conversations:[{channelId:'oc_private',name:'陈'}],next:null,refine:true,partial:true
   })
   expect(await cli('discover',{...account,groupQuery:'sheji'})).toEqual({
     ...account, conversations:[{channelId:'oc_design',name:'设计'}],next:null
   })
+  const source = { ...account,channelId:hit.conversations[0].channelId }
+  const direct = { adapterId:'feishu',accountId:id,channelId:source.channelId }
   const policy = {source,enabled:true,retention:'full' as const}
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('sources',{})).toEqual({sources:[],next:null})
-  const originalPolicy = await cli('source',{...policy,displayName:'Team'})
+  const originalPolicy = await cli('source',{...policy,createOnly:true,displayName:hit.conversations[0].name})
   expect(originalPolicy.backgroundSource).toEqual(direct)
   expect(await cli('source',{...policy,createOnly:true,continuous:true})).toEqual({ ...originalPolicy, existing:true })
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
@@ -412,9 +436,12 @@ else if (command==='im' && method==='+chat-search') {
   await owner.call('context.source',{...policy,source:direct,displayName:'OpenAPI copy'},person)
   await owner.call('context.collect',{source:direct,range},person)
   expect(fetch).toHaveBeenCalledTimes(2)
+  const reopened = f.open(true)
+  expect((await reopened.call('context.sources',{source},person)).sources[0]).toMatchObject({source,displayName:'陈'})
+  expect((await reopened.call('context.history',{source},person)).events[0]).toMatchObject({text:'Shared original'})
   const sources = [direct,source]
   const first = await cli('query',{sources,limit:1})
-  expect(first.sources).toMatchObject([{source:direct,displayName:'OpenAPI copy'},{source,displayName:'Team'}])
+  expect(first.sources).toMatchObject([{source:direct,displayName:'OpenAPI copy'},{source,displayName:'陈'}])
   expect(first).toMatchObject({through:1,more:true,items:[{ref:{source,sequence:1},event:{text:'Shared original'}}]})
   expect(await cli('query',{sources,limit:1,after:first.through})).toMatchObject({items:[],copies:1,through:2,more:false})
   expect(await cli('item',{source:direct,sequence:2})).toMatchObject({source:direct,event:{id:'om_copy'}})

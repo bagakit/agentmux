@@ -77,7 +77,9 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect(sources.querySelector('.context-policy')).toBeNull()
     expect(verify.mock.calls.at(-1)).toEqual([{ adapterId }])
     await click('Check again')
-    expect(sources.textContent).toContain('Browse conversations')
+    // This fixture enables the directory only for Slack. Both can still use an exact chat ID.
+    expect(sources.textContent?.includes('Browse conversations')).toBe(adapterId === 'slack')
+    expect(sources.textContent).toContain('Enter ID')
     expect(sources.querySelector('.context-policy [data-option=metadata][aria-checked=true]')).not.toBeNull()
     expect(sources.querySelector<HTMLButtonElement>('.source-setup__actions .primary-button')?.disabled).toBe(true)
     expect(bot).not.toHaveBeenCalled()
@@ -274,6 +276,7 @@ it('distinguishes both Lark transports by label and badge, without routing CLI c
   await dom.click('[data-connector-type="human-lark-cli"]')
   expect(secret()).toBeNull()
   expect(dom.container.querySelector('.human-token-setup')).toBeNull()
+  expect(dom.container.textContent).toContain('lark-cli auth check --profile NAME --scope "contact:user:search"')
   await click('Check account')
   expect(verify).not.toHaveBeenCalled()
   const field = dom.container.querySelector<HTMLSelectElement>('[data-account-editor] select')!

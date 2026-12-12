@@ -188,6 +188,9 @@ it('searches chatted contacts by name and exposes only native private chats in t
     '--json', '--jq', '.', '--query', 'ming', '--has-chatted', '--page-size', '30']])
   await expect(search(async () => { throw Error('revoked') })).rejects.toThrow('revoked')
   expect(invocations()).toHaveLength(1)
+  contacts([row, { ...row, p2p_chat_id: '' }, { ...row, p2p_chat_id: 'ou_peer' },
+    { ...row, has_chatted: false, p2p_chat_id: 'oc_unconfirmed' }])
+  await expect(search()).resolves.toEqual({ conversations: [{ name: '同名', channelId: 'oc_peer' }], partial: true })
   contacts([])
   await expect(search()).resolves.toEqual({ conversations: [] })
   for (const users of [[{ ...row, has_chatted: false }], [{ ...row, p2p_chat_id: 'ou_peer' }], Array(31).fill(row)]) {

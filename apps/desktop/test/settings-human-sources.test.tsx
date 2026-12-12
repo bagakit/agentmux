@@ -78,7 +78,7 @@ beforeEach(async () => {
     let value: unknown
     if (method === 'context.sources') value = 'after' in input ? { sources: [], next: null } : { sources: items, next: null }
     else if (method === 'context.connectors') value = { connectors: ['feishu','slack','feishu-docx'].map(adapterId =>
-      ({ adapterId, identity: 'human', capabilities: adapterId === 'feishu-docx' ? ['account','document','automation'] : ['account','history','range','automation',...(adapterId === 'feishu' ? directSearch ? ['search-groups','search-direct'] : ['search-groups'] : [])] })) }
+      ({ adapterId, identity: 'human', capabilities: adapterId === 'feishu-docx' ? ['account','document','automation'] : ['account','discover','history','range','automation',...(adapterId === 'feishu' ? directSearch ? ['search-groups','search-direct'] : ['search-groups'] : [])] })) }
     else if (method === 'context.accounts') value = { ...input, accountIds: [], hasDefault: true, custom: false }
     else if (method === 'context.account') value = 'adapterId' in input && input.adapterId === 'feishu' ? groupsAccount : directoryAccount
     else if (method === 'context.discover') value = { adapterId: source.adapterId, accountId: source.accountId,
@@ -511,6 +511,30 @@ async function openGroupSearch() {
 }
 const discoverCalls = () => vi.mocked(api.userContext.call).mock.calls.filter(([name]) => name === 'context.discover')
 
+it('keeps confirmed chats usable and retries only the incomplete side of a search', async () => {
+  directSearch = true
+  const directory = await openGroupSearch()
+  const group = { ...groupsAccount, conversations: [{ channelId: 'oc_team' }], next: null }
+  const peer = { ...groupsAccount, conversations: [{ channelId: 'oc_peer' }], next: null }
+  directory.mockResolvedValueOnce({ ...group, partial: true }).mockResolvedValueOnce({ ...peer, partial: true })
+    .mockResolvedValueOnce(peer).mockResolvedValueOnce(group)
+  await change(searchBox(), 'Chen')
+  await key('Enter')
+  expect(options()).toEqual(['Group · oc_team', 'Direct · oc_peer'])
+  expect(dom.container.textContent).toContain('Some direct chats')
+  await dom.click('[aria-label="Direct · oc_peer"]')
+  await click('Retry direct chats')
+  expect(dom.container.textContent).not.toContain('Some direct chats')
+  expect(dom.container.textContent).toContain('Some group results')
+  await click('Retry groups')
+  expect(dom.container.textContent).not.toContain('Some group results')
+  expect(dom.container.querySelector('.source-selection__items')?.textContent).toContain('oc_peer')
+  expect(discoverCalls().map(([, input]) => input)).toEqual([
+    { ...groupsAccount, groupQuery: 'Chen' }, { ...groupsAccount, directQuery: 'Chen' },
+    { ...groupsAccount, directQuery: 'Chen' }, { ...groupsAccount, groupQuery: 'Chen' }
+  ])
+})
+
 it('combines two native searches on submit, preserves both rankings and pages groups alone', async () => {
   directSearch = true
   const directory = await openGroupSearch()
@@ -781,6 +805,17 @@ it.each([{ accountId: 'TOTHER:U12345' }, { adapterId: 'feishu' }])('rejects a mi
   expect(dom.container.textContent).toContain('Account changed')
   expect(dom.container.textContent).not.toContain('Wrong room')
   expect(dom.container.textContent).not.toContain('Load more')
+  expect(options()).toEqual([])
+
+  // A mismatched continuation must also retire the already loaded pages of this request.
+  await click('Close list')
+  vi.mocked(api.userContext.call)
+    .mockResolvedValueOnce({ ...directoryAccount, conversations: [{ channelId: 'CONE' }], next: 'second' })
+    .mockResolvedValueOnce({ ...directoryAccount, ...mismatch, conversations: [{ channelId: 'CTWO' }], next: null })
+  await click('Browse conversations')
+  expect(options()).toEqual(['CONE'])
+  await click('Load more')
+  expect(dom.container.textContent).toContain('Account changed')
   expect(options()).toEqual([])
 })
 

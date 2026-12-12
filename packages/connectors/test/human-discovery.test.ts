@@ -115,15 +115,21 @@ it.each([feishu, slack])('reports $adapterId expiry and scope denial without lea
   expect(transport).toHaveBeenCalledTimes(5)
 })
 
-it.each([feishu, slack])('rejects malformed $adapterId identities and pagination without partial results', async p => {
+it.each([feishu, slack])('rejects unconfirmed $adapterId pages and retains independently confirmed rows', async p => {
   const discover = channel(p.adapterId).discover!
   const rows = Array.from({ length: 51 }, (_, i) => p.row(i))
-  for (const data of [p.page(rows), p.page([p.row(0), { id: 'U1', chat_id: 'ou_1' }]), p.page([], cursor), p.page([], 42)]) {
+  for (const data of [p.page(rows), p.page([{ id: 'U1', chat_id: 'ou_1' }]), p.page([], cursor), p.page([], 42)]) {
     ack(p.auth)
     ack(data)
     await expect(discover(p.accountId, cursor, current)).rejects.toMatchObject({ code: 'CONTEXT_DISCOVERY_INVALID' })
   }
-  expect(transport).toHaveBeenCalledTimes(8)
+  ack(p.auth)
+  ack(p.page([p.row(0), { id: 'U1', chat_id: 'ou_1' }, p.row(0)]))
+  const page = await discover(p.accountId, cursor, current)
+  expect(page.partial).toBe(true)
+  expect(page.conversations).toHaveLength(1)
+  expect(page.conversations[0]!.channelId).toBe(p === feishu ? 'oc_0' : 'D0')
+  expect(transport).toHaveBeenCalledTimes(10)
 })
 
 it('keeps Slack channels and group DMs without rendering peer names, and respects an empty cursor', async () => {
@@ -277,4 +283,15 @@ it('queries only existing direct chats using the verified person without reading
   ack(feishu.denied, 403)
   await expect(search(feishu.accountId, 'Alex', current)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PERMISSION_DENIED' })
   expect(channel('slack').searchDirect).toBeUndefined()
+})
+
+it('saves a confirmed chat without a corrupt optional name and isolates unrelated private hits', async () => {
+  ack(feishu.auth)
+  ack({ code: 0, data: { items: [
+    { meta_data: { chat_id: 'oc_ok', i18n_names: { zh_cn: '\ud800' } } },
+    { meta_data: { chat_id: 'ou_invalid' } }, null, { meta_data: { chat_id: 'oc_ok' } }
+  ], has_more: true } })
+  expect(await channel('feishu').searchDirect!(feishu.accountId, 'Chen', current)).toEqual({
+    conversations: [{ channelId: 'oc_ok' }], partial: true, refine: true
+  })
 })

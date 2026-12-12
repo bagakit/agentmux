@@ -902,6 +902,7 @@
     "settings-human-sources": "apps/desktop/test/settings-human-sources.test.tsx",
     "settings-profile-draft": "apps/desktop/test/settings-profile-draft.test.tsx",
     "settings-context-consumption": "apps/desktop/test/settings-context.test.tsx",
+    "settings-private-chat": "apps/desktop/test/settings-private-chat.test.tsx",
     "settings-context-ipc": "apps/desktop/test/settings-context-ipc.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
     "focus-source-lifecycle": "apps/desktop/test/focus-history-lifecycle.test.tsx",
@@ -1175,6 +1176,7 @@
       "derive-recipient-routes",
       "settings-human-sources",
       "settings-context-consumption",
+      "settings-private-chat",
       "settings-context-ipc",
       "focus-source-discovery",
       "focus-source-lifecycle",
@@ -1607,5 +1609,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "3c9223efbac50ad4df2badb440ab6fe3fe85aea97c94b3b3eac9a7a9df3a035d"
+  "revision": "96a41b51d86afdb220f3be5f11023cad5f8bc4bcd2cf97fe7dedddb78a341cb7"
 }
