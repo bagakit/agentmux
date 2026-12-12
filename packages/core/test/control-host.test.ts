@@ -926,24 +926,32 @@ describe('external Control control', () => {
     expect(core.inner.kernel.stop).not.toHaveBeenCalled()
   })
 
-  it.each(['wire ID', 'legacy operation field'] as const)('rejects an error response with a mismatched %s', async identity => {
+  it.each([
+    ['unrelated error then disconnect', 'CONTROL_CONNECTION_FAILED'],
+    ['unrelated error then matching error', 'BROWSER_AUTOMATION_DISABLED'],
+    ['legacy operation field', 'CONTROL_PROTOCOL_ERROR']
+  ] as const)('correlates multiplexed errors by the original wire ID: %s', async (scenario, code) => {
     const root = await mkdtemp(fixturePath("tmp/amx-control-correlation-")); roots.push(root)
     const path = join(root, 'control.sock')
     const server = createServer(socket => {
       const lines = new AgentMuxRpcLines()
       socket.on('data', chunk => lines.accept(chunk, value => {
         const request = value as { id: string }
-        socket.end(JSON.stringify({ jsonrpc: '2.0', id: identity === 'wire ID' ? 'another-request' : request.id,
-          ...(identity === 'legacy operation field' ? { operation: 'stop' } : {}),
-          error: { code: -32000, message: 'Another request failed.', data: { code: 'REGION_NOT_OPEN' } }
-        }) + '\n')
+        const legacy = scenario === 'legacy operation field'
+        const response = (id: string, failure: string) => JSON.stringify({
+          jsonrpc: '2.0', id, ...(legacy ? { operation: 'stop' } : {}),
+          error: { code: -32000, message: 'Request failed.', data: { code: failure } }
+        }) + '\n'
+        socket.write(response(legacy ? request.id : 'another-request', 'REGION_NOT_OPEN'))
+        if (scenario === 'unrelated error then matching error') socket.write(response(request.id, 'BROWSER_AUTOMATION_DISABLED'))
+        socket.end()
       }))
     })
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(path, resolve) })
     cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())))
     const client = await publicClient(path)
     await expect(client.call('browser.inspect', { operationId: 'expected-operation' }))
-      .rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+      .rejects.toMatchObject({ code })
   })
 })
 
@@ -1135,30 +1143,9 @@ describe('Control 等待预算与慢操作判据只有一处', () => {
     }
   })
 
-  it('public RPC client and dispatcher use the existing owner budget for mapped methods', () => {
-    const clientSource = readFileSync(new URL('../src/public-rpc-client.ts', import.meta.url), 'utf8')
-    const wireSource = readFileSync(new URL('../src/public-rpc-wire.ts', import.meta.url), 'utf8')
-    const serverSource = readFileSync(new URL('../src/public-rpc-server.ts', import.meta.url), 'utf8')
-    const importShape = /import\s*\{[^}]*\bagentMuxControlTimeoutMs\b[^}]*\}\s*from\s*'\.\/control\.js'/
-    for (const source of [clientSource, wireSource]) {
-      expect(importShape.test(source)).toBe(true)
-      expect(source).toContain('agentMuxControlTimeoutMs(AGENTMUX_RPC_CONTROL_METHODS[method')
-    }
-    // Native methods have their explicit manifest classification; mapped methods
-    // must use the original DTO owner, never another prefix-based long predicate.
-    const mapped = Object.entries(AGENTMUX_RPC_CONTROL_METHODS)
-    expect(mapped.length).toBeGreaterThan(10)
-    expect(mapped.map(([method, operation]) => [method, agentMuxControlTimeoutMs(operation)]))
-      .toContainEqual(['agent.open', AGENTMUX_CONTROL_LONG_REQUEST_TIMEOUT_MS])
-    expect(mapped.map(([method, operation]) => [method, agentMuxControlTimeoutMs(operation)]))
-      .toContainEqual(['browser.follow', AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS])
-    // The socket only owns the pre-request deadline. Once decoded, the
-    // dispatcher owns each method's handshake; a subscription has no idle timeout.
-    const delays = [...serverSource.matchAll(/socket\.setTimeout\(([^,)]+)/g)].map(match => match[1]!.trim())
-    expect(delays).toEqual(['AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS', '0'])
-    expect(clientSource).toContain("timeout(method) + (route.endpoint.transport === 'ssh' ? AGENTMUX_RPC_SSH_TRANSPORT_BUDGET_MS : 0)")
-    expect(wireSource).toContain('}, duration)')
-    expect(importShape.test("import { agentMuxControlTimeoutMs } from './control.js'")).toBe(true)
+  it('keeps the public operation mappings on their original control budgets', () => {
+    expect(agentMuxControlTimeoutMs(AGENTMUX_RPC_CONTROL_METHODS['agent.open'])).toBe(AGENTMUX_CONTROL_LONG_REQUEST_TIMEOUT_MS)
+    expect(agentMuxControlTimeoutMs(AGENTMUX_RPC_CONTROL_METHODS['browser.follow'])).toBe(AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS)
   })
 })
 
@@ -1244,6 +1231,24 @@ describe('Browser 公共 RPC 订阅：唯一 response 后按序 notification，�
     expect(subscription.subscriptionId).not.toBe('')
     return { ...initial, dispose: () => subscription.dispose() }
   }
+
+  it('expires an idle handshake while an established reader on the same server still delivers', async () => {
+    const fake = streamingHost(), { path } = await serve(fake.host)
+    const event = vi.fn()
+    const opened = await follow(path, { operationId: 'op-stream' }, { onEvent: event })
+    const idle = createConnection(path)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        idle.once('error', reject)
+        idle.once('end', resolve)
+      })
+      fake.emit({ sequence: 1, event: { type: 'operation-started' } })
+      await vi.waitFor(() => expect(event).toHaveBeenCalledOnce())
+    } finally {
+      idle.destroy()
+      await opened.dispose()
+    }
+  })
 
   it('流出按序的多条事件，不是只在终局来一条', async () => {
     const fake = streamingHost(), { path } = await serve(fake.host)

@@ -172,41 +172,27 @@ describe('login shell exported environment', () => {
     expect(started).toEqual(['-ilc', '-lc'])
   })
 
-  /**
-   * 预算是**整次 hydration** 的，不是每条臂各给一份。
-   *
-   * 把共享预算改成每臂一份，在上面那条用例里是绿的——两条臂各自都会超时，结论一样。要打红它，判据
-   * 只能是**墙钟总量**：两条臂加起来不能超过一个预算。用户等的是窗口，等两遍就是等两倍。
-   */
-  it('spends one budget across both arms rather than one budget per arm', async () => {
-    const startedAtMs = Date.now()
-    const result = await hydrateProcessEnvironmentFromLoginShell({
-      platform: 'darwin',
-      env: { PATH: '/bin' },
-      timeoutMs: 60,
-      runner: () => new Promise<string>(() => {})
-    })
-    const elapsedMs = Date.now() - startedAtMs
-    expect(result).toEqual({ ok: false, reason: 'probe-failed' })
-    expect(elapsedMs, `两条臂各等了一个完整预算（${elapsedMs}ms），预算没有共享`).toBeLessThan(120)
-  })
-
-  /** Both modes start together, each bounded by the same default deadline. */
-  it('starts both modes together under the full default deadline', async () => {
+  it.each([undefined, 60])('starts both shell probes together and spends one deadline (%s)', async timeoutMs => {
     vi.useFakeTimers()
     try {
-      const handed: Array<{ arm: string; timeoutMs: number }> = []
+      const budget = timeoutMs ?? 30_000
+      const handed: Array<[string, number]> = []
+      const settled = vi.fn()
       const pending = hydrateProcessEnvironmentFromLoginShell({
         platform: 'darwin',
         env: { PATH: '/bin' },
-        runner: (_shell, args, _env, timeoutMs) => {
-          handed.push({ arm: args[0]!, timeoutMs })
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        runner: (_shell, args, _env, duration) => {
+          handed.push([args[0]!, duration])
           return new Promise<string>(() => {})
         }
-      })
-      expect(handed).toEqual([{ arm: '-ilc', timeoutMs: 30_000 }, { arm: '-lc', timeoutMs: 30_000 }])
-      await vi.advanceTimersByTimeAsync(30_000)
-      expect(await pending).toEqual({ ok: false, reason: 'probe-failed' })
+      }).then(settled)
+      expect(handed).toEqual([['-ilc', budget], ['-lc', budget]])
+      await vi.advanceTimersByTimeAsync(budget - 1)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toHaveBeenCalledWith({ ok: false, reason: 'probe-failed' })
+      await pending
     } finally { vi.useRealTimers() }
   })
 
