@@ -57,7 +57,7 @@ async function fixture() {
   const attached = new Set<number>()
   const api = {
     storage: { session: { get: vi.fn(async () => structuredClone(state)), set: vi.fn(async (value) => { state = structuredClone(value) }) } },
-    runtime: { onMessage: new Signal(), getURL: (name: string) => `${origin}/${name}` },
+    runtime: { onMessage: new Signal(), onConnect: new Signal(), getURL: (name: string) => `${origin}/${name}` },
     tabs: { onRemoved: new Signal(), onUpdated: new Signal(),
       query: vi.fn(async () => [tabs.get(selected)]),
       get: vi.fn(async (id: number) => { const tab = tabs.get(id); if (!tab) throw new Error('Tab closed'); return { ...tab } }),
@@ -242,6 +242,68 @@ describe('person-shared external Browser transport', () => {
     expect(f.api.debugger.sendCommand).toHaveBeenCalledTimes(count)
     expect(session.endedReason).toBeNull()
   })
+  it.each(['fragment', 'historyApi'])('keeps shared iframe commands through main-frame %s navigation until document replacement', async navigationType => {
+    const f = await fixture(), { binding, session } = await f.attach()
+    const tab = { tabId: 1 }
+    f.api.debugger.onEvent.emit(tab, 'Target.attachedToTarget', { sessionId: 'child', targetInfo: { type: 'iframe' } })
+    await vi.waitFor(() => expect(session.frames.has('child')).toBe(true))
+    const child = session.frames.get('child')!, original = binding.navigationId
+    const url = navigationType === 'fragment' ? 'https://fixture.invalid/form#section' : 'https://fixture.invalid/form?page=2'
+    f.api.debugger.onEvent.emit(tab, 'Page.navigatedWithinDocument', { frameId: 'main-document', navigationType, url })
+    await vi.waitFor(() => expect(binding.url).toBe(url))
+    expect(binding.navigationId).toBe(original)
+    expect(f.worker.grants.get(1).frames.has('child')).toBe(true)
+    expect(session.frames.get('child')).toBe(child)
+    await expect(child('Runtime.evaluate', { expression: 'counter' })).resolves.toEqual({ result: { value: 0 } })
+    f.api.debugger.onEvent.emit(tab, 'Page.frameNavigated', { frame: { id: 'next-frame', loaderId: 'next-document', url } })
+    await vi.waitFor(() => expect(binding.navigationId).toBe('next-document'))
+    expect(f.worker.grants.get(1).frames.size).toBe(0)
+    expect(session.frames.size).toBe(0)
+    const next = url + '#again'
+    f.api.debugger.onEvent.emit(tab, 'Page.navigatedWithinDocument', { frameId: 'next-frame', navigationType, url: next })
+    await vi.waitFor(() => expect(binding.url).toBe(next))
+  })
+
+  it('updates the open popup on share, revoke and disconnect, releasing the observer on close', async () => {
+    const f = await fixture(), { Window } = await import('happy-dom')
+    const window = new Window()
+    vi.stubGlobal('document', window.document)
+    vi.stubGlobal('window', window)
+    window.document.body.innerHTML = '<form id="pair"></form><p id="status"></p><button id="share" disabled></button><ul id="tabs"></ul>'
+    const message = new Signal(), closed = new Signal()
+    const post = vi.fn((status: unknown) => message.emit(status))
+    const open = (url: string) => f.api.runtime.onConnect.emit({
+      name: 'popup-status', sender: { url }, postMessage: post, onDisconnect: closed
+    })
+    const disconnect = vi.fn(() => closed.emit())
+    Object.assign(f.api.runtime, { sendMessage: f.popup, connect: ({ name }: { name: string }) => {
+      expect(name).toBe('popup-status')
+      open(origin + '/popup.html')
+      return { onMessage: message, onDisconnect: closed, disconnect }
+    } })
+    open(origin + '/other.html')
+    await Promise.resolve()
+    expect(post).not.toHaveBeenCalled()
+    await import('../browser-extension/popup.js')
+    const share = window.document.querySelector('button')!
+    const tabs = window.document.querySelector('#tabs')!
+    await vi.waitFor(() => expect(share.disabled).toBe(false))
+    const first = await f.share()
+    expect(tabs.textContent).toContain(first.id)
+    f.api.tabs.onRemoved.emit(1)
+    expect(tabs.textContent).toBe('')
+    await f.share(2)
+    f.worker.disconnect('Transport closed')
+    expect(share.disabled).toBe(true)
+    expect(window.document.querySelector('#status')!.textContent).toContain('Disconnected')
+    window.dispatchEvent(new window.Event('pagehide'))
+    expect(disconnect).toHaveBeenCalledOnce()
+    post.mockClear()
+    f.api.tabs.onRemoved.emit(2)
+    expect(post).not.toHaveBeenCalled()
+    await window.happyDOM.close()
+  })
+
   it('accepts only actual iframe descendants, retains them on same-process child navigation, and removes an entire detached subtree', async () => {
     const f = await fixture()
     const { session } = await f.attach()

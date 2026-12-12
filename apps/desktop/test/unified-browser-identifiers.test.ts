@@ -19,7 +19,7 @@ async function fixture(legacy = false) {
   const bridge = new ExternalBrowserBridge(join(directory, 'bindings.json'))
   const signal = new Signal()
   const chrome = { storage: { session: { get: async () => structuredClone(state), set: async (next: any) => { state = structuredClone(next) } } },
-    runtime: { onMessage: signal, getURL: (name: string) => 'chrome-extension://' + 'a'.repeat(32) + '/' + name },
+    runtime: { onMessage: signal, onConnect: signal, getURL: (name: string) => 'chrome-extension://' + 'a'.repeat(32) + '/' + name },
     tabs: { onRemoved: signal, onUpdated: signal, get: async () => tab, query: async () => [tab] },
     debugger: { onDetach: signal, onEvent: signal, attach: vi.fn(), detach: vi.fn() } }
   class Socket extends WebSocket { constructor(url: string) { super(url, { origin: 'chrome-extension://' + 'a'.repeat(32) }) } }
