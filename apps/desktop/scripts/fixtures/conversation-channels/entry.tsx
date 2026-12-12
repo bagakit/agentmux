@@ -98,17 +98,20 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   if (method === 'context.discover') return { ...account,
     conversations: [{ name: 'Design review', channelId: conversation.channelId }], next: 'next-page' } as UserContextResultMap[M]
   if (method === 'context.source' && 'enabled' in input) {
-    if (JSON.stringify(input.source) !== JSON.stringify(conversation) || input.retention !== 'metadata' || input.continuous || !input.enabled)
-      throw new Error('Unexpected conversation or policy')
+    const isCli = input.source.adapterId === cli.adapterId && input.source.accountId === cli.accountId
+    const expected = isCli ? ['a','d'].some(value => input.source.channelId === 'oc_' + value.repeat(32))
+      : JSON.stringify(input.source) === JSON.stringify(conversation)
+    if (!expected || input.displayName !== 'Design review' || input.retention !== (isCli ? 'full' : 'metadata')
+      || !input.createOnly || input.continuous || !input.enabled) throw new Error('Unexpected conversation or policy')
     const saved: UserContextResultMap['context.source'] = { ...input as UserContextParamsMap['context.source'], revision: 'demo-selected',
       more: false, issue: null, collectedAt: null, coverage: 'unknown', range: null }
     return saved as UserContextResultMap[M]
   }
   if (method === 'context.sources') {
     const sources: UserContextResultMap['context.sources']['sources'] = [
-      { source: slack, revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
-      { source: { ...cli, channelId: 'oc_design_history' }, revision: 'demo-cli', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
-      { source: pausedSource, revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
+      { source: slack, displayName: 'Release notes', revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
+      { source: { ...cli, channelId: 'oc_design_history' }, displayName: 'Design history', revision: 'demo-cli', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
+      { source: pausedSource, displayName: 'Research reviews', revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
     ]
     const exact = (input as UserContextParamsMap['context.sources']).source
     if (!exact) return { sources, next: null } as UserContextResultMap[M]
@@ -156,7 +159,7 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
       { subscription: live, hook: rule, latest: activity },
       { subscription: paused, hook: { ...rule, subscriptionId: paused.subscriptionId, source: pausedSource,
         context: { receiving: false, read: 'full', retention: 'metadata', archive: false } },
-        personal: { source: pausedSource, revision: 'demo-backfill', enabled: true, retention: 'metadata',
+        personal: { source: pausedSource, displayName: 'Research reviews', revision: 'demo-backfill', enabled: true, retention: 'metadata',
           more: true, issue: 'Check account', collectedAt: note.at, coverage: 'partial', range } }
     ], next: null }
     return page as UserContextResultMap[M]
