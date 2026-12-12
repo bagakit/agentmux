@@ -55,7 +55,10 @@ check('profile projection preserves raw source, no-profile reference, regressive
   const waiting = { ...raw, admission: null, status: 'waiting' as const,
     control: { ref: raw.ref, state: 'enabled' as const, at: 1 } }
   expect(projectInputReceipt(raw, waiting)).toEqual(plain)
-  const later = { ...waiting, ref: { ...waiting.ref, waitGeneration: 3 } }
+  const ref = { ...waiting.ref, waitGeneration: 3 }
+  const mixed = { ...waiting, ref }
+  expect(() => projectInputReceipt(waiting, mixed)).toThrowError(expect.objectContaining({ code: 'CONTROL_REQUEST_CONFLICT' }))
+  const later = { ...mixed, control: { ...waiting.control, ref } }
   expect(projectInputReceipt(waiting, later)).toBe(later)
   expect(() => projectInputReceipt(raw, later)).toThrowError(expect.objectContaining({ code: 'CONTROL_REQUEST_CONFLICT' }))
   for (const mutate of [

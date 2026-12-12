@@ -56,6 +56,8 @@ it('actual source CLI rediscovers an offline stopped and rejoined original input
   const changed = await cli({ after: initial.checkpoint })
   expect(changed.changes.map(item => item.key)).toEqual([original.key])
   expect(changed.changes[0]!.controlSequence).toBeGreaterThan(initial.checkpoint!.sequence)
+  expect((await h.client.inspectAgentInput({ key: original.key }))?.controlPosition).toEqual({
+    ...changed.source, sequence: changed.changes[0]!.controlSequence })
   expect(Object.keys(changed.changes[0]!)).toEqual(['key', 'controlSequence'])
   expect(JSON.stringify(changed)).not.toContain('Private original body')
   expect(await h.client.readAgentInputChanges({ agentSessionId: 'recipient', after: changed.checkpoint! })).toMatchObject({ changes: [], nextCursor: null })
@@ -116,7 +118,7 @@ it('reauthorizes every original page and preserves input after foreign, revoked 
   }
   await expect(h.client.readAgentInputChanges({ agentSessionId: 'other', after: start.checkpoint! })).rejects.toMatchObject({ code: 'INVALID_AGENT_INPUT_READ' })
   await expect(h.client.readAgentInputChanges({ agentSessionId: 'recipient', after: start.checkpoint! }, { ...h.credentials, capability: 'revoked' })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
-  const stored = (await h.store.load()).find(session => session.agentSessionId === 'recipient')!
+  const stored = (await h.store.readMetadata('recipient'))!
   await h.store.compareAndSwap(stored, { ...stored, capabilityHash: hashAgentCapability('replacement-capability') })
   await expect(h.client.readAgentInputChanges({ agentSessionId: 'recipient', after: start.checkpoint! }, h.credentials)).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
   expect((await h.client.inspectAgentInput({ key: original.key }))?.status).toBe('waiting')

@@ -11,6 +11,12 @@ function barrier() {
   return { pending, resolve, reject }
 }
 
+// Intake checks authority before the wait exists. Hold the live restriction
+// transferred to the accepted input so Stop targets a real durable generation.
+function retained(assertCurrent: () => Promise<void>) {
+  return { retainAcceptedInputAuthority: async () => ({ assertCurrent, release() {} }) }
+}
+
 async function eventually<T>(read: () => T | Promise<T>, expected: T): Promise<void> {
   try { await expect.poll(read).toBe(expected) }
   catch {
@@ -44,7 +50,7 @@ async function fixture() {
 it.each(['resolve', 'reject'] as const)('Stop releases a held author read and its late %s cannot dispatch the old input', async late => {
   const h = await fixture(), entered = barrier(), held = barrier()
   try {
-    const first = await h.client.submitAgentPrompt(h.input('A'), { assertCurrent: async () => { entered.resolve(); await held.pending } }) as AgentInputSubmissionReceipt
+    const first = await h.client.submitAgentPrompt(h.input('A'), retained(async () => { entered.resolve(); await held.pending })) as AgentInputSubmissionReceipt
     await entered.pending
     expect(await h.client.stopAgentInputWaiting({ ref: first.ref, cancelOperationId: 'stop-A' }))
       .toMatchObject({ outcome: 'stopped-before-dispatch' })
@@ -65,8 +71,7 @@ it.each(['resolve', 'reject'] as const)('Stop releases a held author read and it
 it('SDK observation cancellation releases a held read without cancelling the next input or replaying the original', async () => {
   const h = await fixture(), entered = barrier(), held = barrier(), controller = new AbortController()
   try {
-    await h.client.submitAgentPrompt({ ...h.input('A'), signal: controller.signal }, {
-      assertCurrent: async () => { entered.resolve(); await held.pending } })
+    await h.client.submitAgentPrompt({ ...h.input('A'), signal: controller.signal }, retained(async () => { entered.resolve(); await held.pending }))
     await entered.pending; controller.abort(new Error('Original SDK reader stopped.'))
     await h.client.submitAgentPrompt(h.input('B'), { assertCurrent: async () => {} })
     await eventually(async () => (await h.read('B')).status, 'terminal-confirmed')
@@ -78,7 +83,7 @@ it('SDK observation cancellation releases a held read without cancelling the nex
 it('disposing Core abandons only its held pre-gate author observation', async () => {
   const h = await fixture(), entered = barrier(), held = barrier()
   try {
-    await h.client.submitAgentPrompt(h.input('A'), { assertCurrent: async () => { entered.resolve(); await held.pending } })
+    await h.client.submitAgentPrompt(h.input('A'), retained(async () => { entered.resolve(); await held.pending }))
     await entered.pending
     let disposed = false
     const disposing = h.client.dispose().then(() => { disposed = true })
@@ -92,11 +97,11 @@ it('disposing Core abandons only its held pre-gate author observation', async ()
 it('the next input still needs its own current author after the stopped read releases', async () => {
   const h = await fixture(), entered = barrier(), held = barrier()
   try {
-    const first = await h.client.submitAgentPrompt(h.input('A'), { assertCurrent: async () => { entered.resolve(); await held.pending } }) as AgentInputSubmissionReceipt
+    const first = await h.client.submitAgentPrompt(h.input('A'), retained(async () => { entered.resolve(); await held.pending })) as AgentInputSubmissionReceipt
     await entered.pending
     await h.client.stopAgentInputWaiting({ ref: first.ref, cancelOperationId: 'stop-A' })
     const denied = vi.fn(async () => { throw new AgentMuxError('Current author revoked.', 'AGENT_CAPABILITY_INVALID') })
-    await h.client.submitAgentPrompt(h.input('B'), { assertCurrent: denied })
+    await h.client.submitAgentPrompt(h.input('B'), retained(denied))
     await eventually(async () => (await h.read('B')).control.waiting?.phase, 'authorization')
     expect(denied).toHaveBeenCalled()
     expect(h.dispatch).not.toHaveBeenCalled()
@@ -106,11 +111,14 @@ it('the next input still needs its own current author after the stopped read rel
 
 it('Stop after the dispatch gate does not cancel the operation through its held final author read', async () => {
   const h = await fixture(), entered = barrier(), held = barrier()
-  let checks = 0
+  const queue = Reflect.get(h.client, 'messageQueue') as import('../src/agent-global-message-queue.js').DurableAgentMuxMessageQueue
   try {
-    const first = await h.client.submitAgentPrompt(h.input('A'), { assertCurrent: async () => {
-      if (++checks === 3) { entered.resolve(); await held.pending }
-    } }) as AgentInputSubmissionReceipt
+    const input = h.input('A')
+    const first = await h.client.submitAgentPrompt(input, retained(async () => {
+      const saved = await queue.inspectInput({ key: { kind: 'prompt', agentSessionId: input.agentSessionId,
+        expectedRun: input.expectedRun, submissionId: input.operationId } })
+      if (saved?.control.state === 'dispatch-authorized') { entered.resolve(); await held.pending }
+    })) as AgentInputSubmissionReceipt
     await entered.pending
     expect(await h.client.stopAgentInputWaiting({ ref: first.ref, cancelOperationId: 'stop-after-gate' }))
       .toMatchObject({ outcome: 'observation-stopped' })
@@ -127,7 +135,7 @@ it('the actual public input owner releases a stopped transport authority before 
   const input = (id: string) => ({ target: { kind: 'agent-session' as const, agentSessionId: 'recipient' },
     operationId: id, messageId: 'message-' + id, execution: 'immediate' as const, text: 'Public body ' + id })
   try {
-    const first = await service.call('agent.send', input('A'), { assertCurrent: async () => { entered.resolve(); await held.pending } })
+    const first = await service.call('agent.send', input('A'), retained(async () => { entered.resolve(); await held.pending }))
     await entered.pending
     await service.call('agent.input.stop', { ref: first.inputReceipt!.ref, cancelOperationId: 'stop-public-A' },
       { principal: { kind: 'user', id: 'private-local-user' } })
