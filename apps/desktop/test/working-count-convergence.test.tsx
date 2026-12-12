@@ -7,7 +7,9 @@ import { expect, it, vi } from 'vitest'
 import type { AgentDisplayState } from '@agentmux/core'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import type { SessionSnapshot } from '../src/shared/contracts'
-import { createFocusProjectionSelector, focusBucketForSession, focusNavigationSummary } from '../src/renderer/src/lib/focus-context'
+import * as observations from '../src/renderer/src/lib/agent-observation'
+import { replaceSessionPresentationAt } from '../src/renderer/src/lib/session-presentation'
+import { createFocusNavigationSummarySelector, createFocusProjectionSelector, focusBucketForSession, focusNavigationSummary } from '../src/renderer/src/lib/focus-context'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { moteConfig, moteSessions, moteTopics, scratchWorkspace, ordinaryTopicId } from './fixtures/mote-workface'
 import * as scratchTopics from '../src/renderer/src/lib/scratch-topic-snapshots'
@@ -129,4 +131,58 @@ it('a pending interaction on a working Session moves both navigation and the tas
   expect(summary(working)).toMatchObject({ working: 1, requests: 0 })
   expect(focusBucketForSession(pending, false)).toBe('attention')
   expect(summary(pending)).toMatchObject({ working: 0, requests: 1 })
+})
+
+it('updates mounted navigation without observing unrelated interrupted Agents', async () => {
+  const observe = vi.spyOn(observations, 'observeAgentSession')
+  try {
+    for (const size of [0, 512]) {
+      const background = Array.from({ length: size }, (_, i) => ({ ...agent('held-' + i, 'done'), processState: 'interrupted' as const }))
+      let sessions: SessionSnapshot[] = [...background, agent('target', 'working')]
+      await act(() => useAppStore.setState({ sessions, config: composerConfig, scratchTopicSnapshots: {} }))
+      await dom.render(<FocusNavigationButton aria-label="Focus">Focus</FocusNavigationButton>)
+      const label = () => dom.container.querySelector('button')?.getAttribute('aria-label')
+      expect(label()).toContain('1 working, 0 requests, 0 failed')
+      observe.mockClear()
+      for (const [state, expected] of [['waiting', '0 working, 1 requests, 0 failed'], ['error', '0 working, 0 requests, 1 failed']] as const) {
+        sessions = replaceSessionPresentationAt(sessions, size, agent('target', state))
+        await act(() => useAppStore.setState({ sessions }))
+        expect(label()).toContain(expected)
+      }
+      expect(observe.mock.calls.filter(([session]) => session.id !== 'target')).toHaveLength(0)
+    }
+  } finally {
+    observe.mockRestore()
+  }
+})
+
+it('recounts across expiry, clock reversal, missed replacements and changes of Mote ownership', () => {
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  try {
+    const select = createFocusNavigationSummarySelector()
+    const worker = agent('worker', 'working')
+    const local = { ...moteSessions[2]!, status: agent('request', 'waiting').status }
+    const remote = { ...local, hostId: 'remote', control: { ...local.control, hostId: 'remote' } }
+    const topics = { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: moteTopics, error: null, reading: false } }
+    const input = { config: moteConfig, scratchTopicSnapshots: topics, sessions: [worker, local] as SessionSnapshot[] }
+    expect(select(input)).toEqual({ working: 1, requests: 0, errors: 0 })
+    expect(select({ ...input, scratchTopicSnapshots: {} }).requests).toBe(1)
+    expect(select(input).requests).toBe(0)
+    expect(select({ ...input, config: null }).requests).toBe(1)
+    expect(select(input).requests).toBe(0)
+    input.sessions = replaceSessionPresentationAt(input.sessions, 1, remote)
+    expect(select(input).requests).toBe(1)
+    clock.mockReturnValue(now + msUntilSemanticStatusStale(worker.status, now))
+    input.sessions = replaceSessionPresentationAt(input.sessions, 1, local)
+    expect(select(input).working).toBe(0)
+    clock.mockReturnValue(now)
+    input.sessions = replaceSessionPresentationAt(input.sessions, 1, remote)
+    expect(select(input).working).toBe(1)
+    const skipped = replaceSessionPresentationAt(input.sessions, 0, agent('worker', 'error'))
+    input.sessions = replaceSessionPresentationAt(skipped, 1, local)
+    expect(select(input)).toEqual({ working: 0, requests: 0, errors: 1 })
+  } finally {
+    clock.mockRestore()
+  }
 })

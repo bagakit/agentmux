@@ -4,7 +4,7 @@ import {expect,it,vi} from 'vitest'
 import {msUntilSemanticStatusStale} from '@agentmux/core/agent-status'
 import {replaceSessionPresentationAt} from '../src/renderer/src/lib/session-presentation'
 import {api} from '../src/renderer/src/lib/api'
-import {createFocusProjectionSelector} from '../src/renderer/src/lib/focus-context'
+import {createFocusNavigationSummarySelector, createFocusProjectionSelector} from '../src/renderer/src/lib/focus-context'
 import type {AgentTimelineSnapshot} from '@agentmux/core'
 
 for (const count of [16, 1024]) it(`updates the last Agent without revisiting ${count} interrupted identities`, async ({ task }) => {
@@ -18,13 +18,17 @@ for (const count of [16, 1024]) it(`updates the last Agent without revisiting ${
   const active = { ...base, processState: 'running' as const, status: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() } }
   const input = { sessions: [...stopped, active], config: await api.config.get(), agentNames: {}, timelines: {}, scratchTopicSnapshots: {} }
   const select = createFocusProjectionSelector()
+  const navigation = createFocusNavigationSummarySelector()
   const before = select(input, true, 'metadata')
+  const counts = navigation(input)
   expect(before.contexts).toHaveLength(count + 1)
   expect(reads).toBeGreaterThan(count)
   const failed = { ...active, status: { ...active.status, state: 'error' as const, detail: 'Original failure' } }
   const changed = replaceSessionPresentationAt(input.sessions, count, failed)
   reads = 0
   const next = select({ ...input, sessions: changed }, true, 'metadata')
+  const updated = navigation({ ...input, sessions: changed })
+  expect(updated).toEqual({ ...counts, working: counts.working - 1, errors: counts.errors + 1 })
   expect(reads).toBe(0)
   expect(next.contexts[count]).toMatchObject({ id: active.id, bucket: 'attention' })
   expect(next.laneContexts[count]!.bucket).toBe('attention')
@@ -32,6 +36,7 @@ for (const count of [16, 1024]) it(`updates the last Agent without revisiting ${
   expect(next.contexts[0]).toBe(before.contexts[0])
   const repeated = replaceSessionPresentationAt(changed, count, { ...failed })
   expect(select({ ...input, sessions: repeated }, true, 'metadata')).toBe(next)
+  expect(navigation({ ...input, sessions: repeated })).toEqual(updated)
   expect(reads).toBe(0)
   Object.assign(task.meta, { benchmark: { [`stopped-${count}`]: { interrupted: count, peerReads: reads } } })
 })
