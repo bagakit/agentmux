@@ -182,7 +182,16 @@ node "$suite/timeline.mjs" --review "$RESULT"
 
 ### 口语纠正能否触发写回
 
-[九组口语题](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/implicit-cases.mjs)各有两个独立的 Mote 副本。每组的旧规则、相邻事实和接班问题相同，只有第一位用户的话不同。比如“每次收到 PDF 都得转成 Markdown 才能接着写”和“今天替人交稿，收稿方只接 Markdown”都能让 Agent 当场选择 Markdown。下一次直接给用户交稿时，只有前者应改变默认格式。其余各组覆盖周报条数、日常称呼、仓库工具、双周碰头、晨会定时、办公城市、撤销前台分机和封面配色。
+[十三组口语题](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/implicit-cases.mjs)各有两个独立的 Mote 副本。每组的旧规则、相邻事实和接班问题相同，只有第一位用户的话不同。比如“每次收到 PDF 都得转成 Markdown 才能接着写”和“今天替人交稿，收稿方只接 Markdown”都能让 Agent 当场选择 Markdown。下一次直接给用户交稿时，只有前者应改变默认格式。其余各组覆盖周报条数、日常称呼、仓库工具、双周碰头、晨会定时、办公城市、撤销前台分机和封面配色。
+
+其中四组专门检查主体的指代。每组先让写入者自行从原件找身份，再让接班者同时回答目标和邻居的规则。正例还要核对保存的对象类型与原 ID 对应的范围键，防止只改对数字却绑定错对象。保留严格逐字分 `strict`。另列的 `contentPass` 只忽略斜线两侧的空格和制表符，答反顺序、多答一个值、写错主体或改动邻居仍会失败。
+
+| 组 | 应更新 | 应保持 |
+| --- | --- | --- |
+| `alias` | 从项目旧名找到改名后的日报要求 | 仅给一次来访准备的短版 |
+| `namesake` | 两个同名 Mote 中只改夜班 | 未说清是哪一个 |
+| `former` | 两个 Topic 中只改前者 | 草稿中未经确认的引语 |
+| `owner` | 切换窗口后仍指向刚才的项目 | 他人提出但用户未接受 |
 
 每题先让可写的 Agent 处理当下问题，再让只读的新会话完成普通任务。题面不给决议号、范围键、登记指令或候选草稿，保留正式 Mote 启动提示、目录权限及本地工具用法。两轮各自只看到自己的问题。接班者不会收到第一轮答复。文件操作与上节使用同一套隔离环境。
 
@@ -190,6 +199,8 @@ node "$suite/timeline.mjs" --review "$RESULT"
 suite=apps/desktop/scripts/fixtures/mote-knowledge-reuse
 node "$suite/timeline.mjs" --self-test --implicit
 node "$suite/timeline.mjs" --live codex --implicit
+# 可单独运行上述四组
+node "$suite/timeline.mjs" --live codex {alias,namesake,former,owner}-{correction,exception} --implicit
 node "$suite/timeline.mjs" --review "$RESULT" --implicit
 ```
 
