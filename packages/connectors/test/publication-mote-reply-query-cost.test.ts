@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
+import { MoteChatStore } from '../src/mote-chat-store.js'
 import { PublicationStore, type PublicationOperation } from '../src/publication-store.js'
 import { deliveryFact } from '../../core/test/fixtures/connection-delivery.js'
 import { parseMoteChatResult } from '../../core/src/mote/chat-codec.js'
@@ -70,6 +71,79 @@ it('mote reply query preserves exact eligibility, original receipts and earliest
     finalHeads: store.pendingMoteReplies().map(value => value.operationId), excluded: excluded.map(value => value.operationId), authoritativeReceiptAdvance: true })
 })
 
+function queryWork(file: string, sql: string) {
+  return JSON.parse(execFileSync('python3', ['-c', `import json,sqlite3,sys
+x=json.load(sys.stdin)
+c=sqlite3.connect('file:'+x['file']+'?mode=ro',uri=True)
+steps=0
+def tick():
+ global steps
+ steps+=1
+ return 0
+c.set_progress_handler(tick,1)
+rows=c.execute(x['sql']).fetchall()
+c.set_progress_handler(None,0)
+print(json.dumps({'steps':steps,'rows':len(rows),'sqliteVersion':sqlite3.sqlite_version}))
+c.close()`], { input: JSON.stringify({ file, sql }), encoding: 'utf8' })) as { steps: number; rows: number; sqliteVersion: string }
+}
+
+it('isolates an unavailable private reply page index from the working owner and recovers it on reopen', () => {
+  const database = new DatabaseSync(':memory:')
+  cleanup.push(() => database.close())
+  // A conflicting name makes SQLite reject this optional index without disabling the database.
+  database.exec('CREATE TABLE mote_chat_reply_session (reserved INTEGER)')
+  const store = new MoteChatStore(database)
+  const target = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'owner', workspacePath: tmpdir() } }
+  const scope = { target, executionHostId: 'original', agentSessionId: 'recipient' }
+  const configuration = { target, revision: 1, creator: null, values: { enabled: false, connection: null, conversationIdleMs: 1, strangerMessageLimit: 0 } }
+  store.saveConfiguration(configuration)
+  expect(() => store.replies(scope, Number.MAX_SAFE_INTEGER)).toThrowError(expect.objectContaining({ code: 'MOTE_CHAT_STORAGE_UNCONFIRMED' }))
+  expect(store.configuration(target.spaceId)).toEqual(configuration)
+  database.exec('DROP TABLE mote_chat_reply_session')
+  const reopened = new MoteChatStore(database)
+  expect(reopened.replies(scope, Number.MAX_SAFE_INTEGER)).toEqual({ operations: [], next: null })
+  expect(reopened.configuration(target.spaceId)).toEqual(configuration)
+})
+
+it('bounds private reply page work by the requested session and cursor despite newer unrelated history', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reply-page-')), file = join(root, 'journal.sqlite')
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const database = new DatabaseSync(file), store = new MoteChatStore(database)
+  cleanup.push(() => database.close())
+  const target = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'owner', workspacePath: root } }
+  const binding = { executionHostId: 'original', agentSessionId: 'recipient' }, scope = { target, ...binding, limit: 1 }
+  // Only the indexed result fields participate in the store's page of keys. The public journey verifies the joined facts.
+  const save = database.prepare("INSERT INTO mote_chat_operation(operation_id,intent_json,result_json) VALUES (?,'{}',?)")
+  for (const id of ['earliest', 'older', 'newest']) save.run(id, JSON.stringify({ action: 'reply', target, binding }))
+  const unrelated = [
+    { target, binding: { ...binding, agentSessionId: 'other' } },
+    { target, binding: { ...binding, executionHostId: 'other' } },
+    { target: { ...target, zoneId: 'other' }, binding },
+    { target: { ...target, expectedResource: { ...target.expectedResource, workspaceId: 'other' } }, binding }
+  ]
+  const prepare = vi.spyOn(database, 'prepare')
+  const costs = []
+  for (const history of [0, 4096]) {
+    store.transaction(() => {
+      for (let i = 0; i < history; i++) save.run('other-' + i, JSON.stringify({ action: 'reply', ...unrelated[i % unrelated.length] }))
+    })
+    const first = store.replies(scope, Number.MAX_SAFE_INTEGER)
+    expect(first.operations).toEqual(['newest'])
+    const sql = prepare.mock.results.at(-1)!.value.expandedSQL
+    const plan = database.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(row => String(row.detail))
+    expect(plan.some(line => line.includes('SEARCH') && line.includes('mote_chat_reply_session'))).toBe(true)
+    expect(plan.some(line => line.includes('TEMP B-TREE'))).toBe(false)
+    const work = queryWork(file, sql)
+    expect(work.rows).toBe(2)
+    costs.push({ history, ...work, plan })
+    const second = store.replies(scope, first.next!)
+    expect(second.operations).toEqual(['older'])
+    expect(store.replies(scope, second.next!)).toEqual({ operations: ['earliest'], next: null })
+  }
+  expect(costs[1]!.steps).toBeLessThanOrEqual(costs[0]!.steps + 10)
+  facts.push({ kind: 'private-reply-page', costs })
+})
+
 it.each([false, true])('mote reply query work ignores unrelated completed history with pending=%s', async pending => {
   const root = await mkdtemp(join(tmpdir(), 'mote-reply-query-')), file = join(root, 'journal.sqlite')
   cleanup.push(() => rm(root, { recursive: true, force: true }))
@@ -108,19 +182,7 @@ it.each([false, true])('mote reply query work ignores unrelated completed histor
     const actual = reads.at(-1)!
     // Reuse the established cost fixture: actual executed SQL, same private journal,
     // a separately versioned read-only SQLite connection, and VM steps rather than ms.
-    const count = JSON.parse(execFileSync('python3', ['-c', `import json,sqlite3,sys
-x=json.load(sys.stdin)
-c=sqlite3.connect('file:'+x['file']+'?mode=ro',uri=True)
-steps=0
-def tick():
- global steps
- steps+=1
- return 0
-c.set_progress_handler(tick,1)
-rows=c.execute(x['sql']).fetchall()
-c.set_progress_handler(None,0)
-print(json.dumps({'steps':steps,'rows':len(rows),'sqliteVersion':sqlite3.sqlite_version}))
-c.close()`], { input: JSON.stringify({ file, sql: actual.sql }), encoding: 'utf8' })) as { steps: number; rows: number; sqliteVersion: string }
+    const count = queryWork(file, actual.sql)
     costs.push({ historyRows, ...count })
   }
   const query = reads.at(-1)!, plans = prepare('EXPLAIN QUERY PLAN ' + query.sql).all()

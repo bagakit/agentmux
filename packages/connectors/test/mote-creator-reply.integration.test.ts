@@ -15,7 +15,8 @@ import { runSourceObjectCli } from '../../core/test/helpers/source-object-cli.js
 
 const fixture = (protocol: 'feishu' | 'signed-room' = 'feishu') => journey(4, 60_000, 'headless', false, 'grok', undefined, 'bound', protocol)
 
-async function connectionReplyCli(f: Awaited<ReturnType<typeof fixture>>, path: string, args: string[], run = runCompiledObjectCli) {
+async function connectionReplyCli(f: Awaited<ReturnType<typeof fixture>>, path: string, args: string[],
+  run: (args: string[], env: NodeJS.ProcessEnv) => ReturnType<typeof runCompiledObjectCli> = runCompiledObjectCli) {
   const { agentSessionId, capability } = f.credentials(0)
   const result = await run(['--endpoint', 'unix:' + path, 'connection', 'reply', ...args],
     objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: capability, NODE_NO_WARNINGS: '1' }))
@@ -39,10 +40,8 @@ it('discovers the exact reply capability in trusted input and sends through the 
   const mid = source.input!.messageId
   await delivered(f, source.ingressId)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
-  const wire = vi.mocked(f.inner.kernel.input).mock.calls[0]![1].data
-  expect(wire).toContain('amux connection reply --source ' + mid)
-  expect(wire).toContain(`amux connection reply inspect --source ${mid} --operation-id ID`)
-  expect(wire).toContain('Reply like a colleague in chat')
+  for (const text of ['amux connection reply --source ' + mid, `amux connection reply inspect --source ${mid} --operation-id ID`, 'Reply like a colleague in chat'])
+    expect(f.inner.kernel.input).toHaveProperty('mock.calls.0.1.data', expect.stringContaining(text))
   await f.reply('original-main', 'private-internal-result', 'Internal Main work stays private')
   await f.services.publication!.refresh()
   const speechEffects = () => f.feishu!.messageCalls().filter(call => !/\/reactions(?:\/|$)/u.test(call.path))
@@ -72,6 +71,9 @@ it('discovers the exact reply capability in trusted input and sends through the 
   expect(inspection!.operation).not.toHaveProperty('configuration')
   expect(inspection!.operation.deliveryOperationIds).toEqual(reply.result.deliveries.map((delivery: { operationId: string }) => delivery.operationId))
   expect(inspection!.deliveries[0].reference.source).toEqual({ kind: 'mote-chat-reply', operationId: input.operationId, ingressId: source.ingressId })
+  expect((await f.sdk.call('space.mote.chat.replies', { target: f.target, executionHostId: source.input!.hostId,
+    agentSessionId: source.input!.agentSessionId })).replies).toEqual([{ ...input, messageId: mid,
+    observedAt: inspection!.deliveries[0].receiptObservedAt, state: 'confirmed', confirmed: 1, total: 1 }])
   await f.restart()
   expect((await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body, '--mention-back'])).result.deliveryOperationIds)
     .toEqual(inspection!.operation.deliveryOperationIds)
@@ -79,6 +81,90 @@ it('discovers the exact reply capability in trusted input and sends through the 
   expect(changed.code).not.toBe(0); expect(changed.stdout + changed.stderr).toContain('MOTE_CHAT_OPERATION_CONFLICT')
   expect(speechEffects()).toHaveLength(1)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+})
+
+it('pages only original explicit private replies across a restart and refuses Agents and crossed scopes', async () => {
+  const f = await fixture('signed-room')
+  expect(await f.wire.post(f.message('private-source'))).toBe(202)
+  const source = await f.claimed('private-source'), ingressId = source.ingressId
+  await delivered(f, ingressId)
+  const { hostId: executionHostId, agentSessionId, messageId } = source.input!
+  const scope = { target: f.target, executionHostId, agentSessionId }, method = 'space.mote.chat.replies'
+  await f.reply(agentSessionId, 'unrelated-native', 'Private work is not an explicit reply')
+  expect(await f.sdk.call(method, scope)).toEqual({ ...scope, replies: [], next: null })
+  const send = (operationId: string, body: string) =>
+    f.sdk.call('space.mote.chat.reply', { operationId, ingressId, body }, { credentials: f.credentials(0) })
+  const body = '  first\n' + '原文'.repeat(1400) + '\nlast  '
+  const first = await send('multi-fragment', body)
+  expect(first.operation.deliveryOperationIds).toHaveLength(2)
+  await send('second-reply', 'Another explicit reply')
+  const read = () => f.sdk.call(method, { ...scope, limit: 1 })
+  await vi.waitFor(async () => expect((await read()).replies[0]?.state).toBe('confirmed'))
+  const latest = await read()
+  expect(latest.replies).toEqual([{ operationId: 'second-reply', messageId, ingressId, body: 'Another explicit reply',
+    state: 'confirmed', confirmed: 1, total: 1, observedAt: expect.any(Number) }])
+  expect(latest.next).toEqual(expect.any(String))
+  await f.restart()
+  const cursor = latest.next!
+  const older = await f.sdk.call(method, { ...scope, cursor })
+  const deliveries = (await f.sdk.call('space.mote.chat.inspect', { operationId: 'multi-fragment' })).deliveries!
+  expect(older).toEqual({ ...scope, next: null, replies: [{ operationId: 'multi-fragment', messageId, ingressId, body, state: 'confirmed',
+    confirmed: 2, total: 2, observedAt: Math.min(...deliveries.map(d => d.receiptObservedAt!)) }] })
+  const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpoint.path, 'space', 'mote', 'chat', 'replies', '--input', '-'],
+    objectCliEnvironment(f.root), JSON.stringify({ ...scope, limit: 1 }))
+  expect(cli.code, cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result).toEqual(latest)
+  for (const other of [{ ...scope, executionHostId: 'other' }, { ...scope, agentSessionId: 'other' }]) {
+    expect((await f.sdk.call(method, other)).replies).toEqual([])
+    await expect(f.sdk.call(method, { ...other, cursor })).rejects.toMatchObject({ code: 'MOTE_CHAT_CURSOR_INVALID' })
+  }
+  await expect(f.sdk.call(method, { ...scope, target: { ...scope.target, zoneId: 'other' } })).rejects.toThrow()
+  await expect(f.sdk.call(method, scope, { credentials: f.credentials(0) })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(f.services.moteChat!.replies(scope, { actor: { kind: 'agent', id: agentSessionId } })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(await f.services.moteChat!.replies({ ...scope, limit: 1 }, { actor: { kind: 'device', id: 'trusted' } })).toEqual(latest)
+  const expired = new Error('Device disconnected')
+  const assertCurrent = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(expired)
+  await expect(f.services.moteChat!.replies(scope, { actor: { kind: 'device', id: 'trusted' }, assertCurrent })).rejects.toBe(expired)
+  expect(f.wire.effects).toHaveLength(3)
+})
+
+it('refuses a crossed saved reply source, actor, payload or delivery without publishing or guessing', async () => {
+  const f = await fixture('signed-room')
+  expect(await f.wire.post(f.message('verified'))).toBe(202)
+  const source = await f.claimed('verified'), ingressId = source.ingressId
+  await delivered(f, ingressId)
+  await f.sdk.call('space.mote.chat.reply', { operationId: 'verified-neighbor', ingressId, body: 'Other reply' }, { credentials: f.credentials(0) })
+  const input = { operationId: 'original-verified', ingressId, body: 'Private reply' }
+  const { operation } = await f.sdk.call('space.mote.chat.reply', input, { credentials: f.credentials(0) })
+  const scope = { target: f.target, executionHostId: source.input!.hostId, agentSessionId: source.input!.agentSessionId }
+  const read = () => f.sdk.call('space.mote.chat.replies', scope)
+  await vi.waitFor(async () => expect((await read()).replies.map(row => row.state)).toEqual(['confirmed', 'confirmed']))
+  const verified = await read(), neighbor = verified.replies[1]!
+  const db = f.services.database!
+  for (const [table, column, path, id] of [
+    ['mote_chat_operation', 'intent_json', '$.actor.id', input.operationId],
+    ['mote_chat_operation', 'intent_json', '$.input.body', input.operationId],
+    ['mote_chat_reply', 'snapshot_json', '$.source.input.messageId', input.operationId],
+    ['mote_chat_reply', 'snapshot_json', '$.proof.key.messageId', input.operationId],
+    ['connector_publication_operation', 'operation_json', '$.payload.text', operation.deliveryOperationIds[0]!],
+    ['connector_publication_operation', 'operation_json', '$.reference.source.ingressId', operation.deliveryOperationIds[0]!]
+  ] as const) {
+    const saved = db.prepare(`SELECT ${column} AS original FROM ${table} WHERE operation_id=?`).get(id)!
+    db.prepare(`UPDATE ${table} SET ${column}=json_set(${column},?,'unrelated') WHERE operation_id=?`).run(path, id)
+    try {
+      expect(await read(), path).toEqual({ ...scope, replies: [neighbor], unavailable: 1, next: null })
+      const page = await f.sdk.call('space.mote.chat.replies', { ...scope, limit: 1 })
+      expect(page).toEqual({ ...scope, replies: [], unavailable: 1, next: expect.any(String) })
+      expect(await f.sdk.call('space.mote.chat.replies', { ...scope, cursor: page.next! })).toEqual({ ...scope, replies: [neighbor], next: null })
+    }
+    finally { db.prepare(`UPDATE ${table} SET ${column}=? WHERE operation_id=?`).run(String(saved.original), id) }
+  }
+  const outbox = f.services.publication!.store, inspect = outbox.inspect.bind(outbox)
+  const missing = vi.spyOn(outbox, 'inspect').mockImplementation(id => id === operation.deliveryOperationIds[0] ? null : inspect(id))
+  try { expect((await read()).replies).toEqual([{ ...input, messageId: source.input!.messageId, state: 'unconfirmed', confirmed: 0, total: 1, observedAt: null }, neighbor]) }
+  finally { missing.mockRestore() }
+  expect(await read()).toEqual(verified)
+  expect(f.wire.effects).toHaveLength(2)
 })
 
 it('keeps the exact renamed Main author in Feishu private replies while its optional avatar is slow or missing', async () => {
@@ -339,8 +425,11 @@ it('keeps an applied reply with lost ACK inspect-only across owner restart witho
   await delivered(f, source.ingressId)
   let readable = false
   const effects = vi.spyOn(adapter, 'dispatch').mockImplementation(async (...args) => { await dispatch(...args); throw new Error('Original platform ACK lost') })
-  const observations = vi.spyOn(adapter, 'inspect').mockImplementation(async (...args) => readable ? await inspect(...args) : null)
+  const observations = vi.fn<typeof inspect>(async (...args) => readable ? await inspect(...args) : null)
+  adapter.inspect = observations
   const input = { operationId: 'original-unknown-reply', ingressId: source.ingressId, body: 'One original external effect' }
+  const replies = async () => (await f.sdk.call('space.mote.chat.replies', { target: f.target, executionHostId: source.input!.hostId,
+    agentSessionId: source.input!.agentSessionId })).replies
   const reply = await f.cli('reply', input, f.credentials(0))
   await vi.waitFor(() => expect(f.wire.effects).toHaveLength(1))
   await vi.waitFor(async () => expect((await f.cli('inspect', { operationId: input.operationId }, f.credentials(0))).deliveries).toMatchObject([{ state: 'unknown' }]))
@@ -352,12 +441,12 @@ it('keeps an applied reply with lost ACK inspect-only across owner restart witho
   const rows = async () => (await f.cli('diagnose', { target: f.target })).incoming.rows
   expect(await rows()).toEqual(expect.arrayContaining([
     expect.objectContaining({ key: originalKey, reply: { state: 'unconfirmed', confirmed: 0, total: 1 } }),
-    expect.objectContaining({ key: neighborKey })
+    expect.objectContaining({ key: neighborKey, reply: { state: 'not-started' } })
   ]))
-  expect((await rows()).find((row: { key: string }) => row.key === neighborKey)).not.toHaveProperty('reply')
   const redacted = await f.cli('diagnose', { target: f.target }, f.credentials(0))
   expect(redacted.incoming.rows.every((row: { reply?: unknown }) => row.reply === undefined)).toBe(true)
   await f.restart()
+  expect(await replies()).toEqual([{ ...input, messageId: source.input!.messageId, observedAt: null, state: 'unconfirmed', confirmed: 0, total: 1 }])
   expect((await f.cli('reply', input, f.credentials(0))).operation).toEqual(reply.operation)
   expect(effects).toHaveBeenCalledOnce()
   readable = true; f.services.publication!.refresh()
@@ -366,6 +455,7 @@ it('keeps an applied reply with lost ACK inspect-only across owner restart witho
     .toMatchObject([{ state: 'confirmed' }]), { timeout: 8000 })
   expect((await rows()).find((row: { key: string }) => row.key === originalKey))
     .toHaveProperty('reply', { state: 'confirmed', confirmed: 1, total: 1 })
+  expect(await replies()).toEqual([{ ...input, messageId: source.input!.messageId, observedAt: expect.any(Number), state: 'confirmed', confirmed: 1, total: 1 }])
   expect(effects).toHaveBeenCalledOnce(); expect(f.wire.effects).toHaveLength(1)
   expect(observations).toHaveBeenCalled()
   expect(observations.mock.calls.every(([prepared]) => reply.operation.deliveryOperationIds.includes(prepared.requestKey))).toBe(true)
