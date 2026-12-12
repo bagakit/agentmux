@@ -104,6 +104,24 @@
           "acceptedBytes"
         ]
       }
+    },
+    "backup-session-witness": {
+      "config": "packages/core/test/storage-recovery-coverage.config.mts",
+      "scenario": "Retain missing native history while newer captures cover unrelated sessions.",
+      "invariant": "Only the required complete file groups survive in a new supplement. Retrying publication reproduces its original hash.",
+      "adversary": "Grow the covered population, split a required file group across newer captures and pin a superseded file during restore.",
+      "samples": {
+        "covered-16": [
+          "coveredSessions",
+          "retainedFiles",
+          "retainedBytes"
+        ],
+        "covered-1024": [
+          "coveredSessions",
+          "retainedFiles",
+          "retainedBytes"
+        ]
+      }
     }
   },
   "checks": {
@@ -257,7 +275,8 @@
     "project-knowledge-scope": "packages/core/test/topic-cui.test.ts",
     "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts",
     "launch-context": "packages/core/test/codex-launch-contract.test.ts",
-    "live-session-diagnostics": "packages/core/test/public-rpc-session-refresh.test.ts"
+    "live-session-diagnostics": "packages/core/test/public-rpc-session-refresh.test.ts",
+    "native-capture-isolation": "packages/core/test/storage-recovery-coverage.test.ts"
   },
   "coverage": {
     "performance": [
@@ -285,6 +304,8 @@
       "source-member-identity",
       "local-input-reader-isolation",
       "backup-integrity-and-incremental-cost",
+      "backup-session-witness",
+      "native-capture-isolation",
       "pending-interaction-metadata",
       "cli-imports",
       "conversation-background-admission",
@@ -399,6 +420,7 @@
       "cold-startup-predecessor-recheck",
       "native-owner-restart",
       "backup-integrity-and-incremental-cost",
+      "native-capture-isolation",
       "pending-interaction-metadata",
       "cold-cli-history",
       "a2a-idle-retry",
@@ -453,5 +475,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "5a81c61d89fc27f822e53053a1b7090309f3f6a928200b231a47ac5c9c4e9688"
+  "revision": "008895cf6e39ae88c1811e9bf9ca30b6584629aa8cf2bff35f27f1de31d734c1"
 }
