@@ -26,8 +26,14 @@ export function validRetainedProviderCoverage(manifest: RecoveryManifest): boole
     manifest.gaps.some(retainedProviderCoverageGap)
 }
 
-function sessionDatabase(manifest: RecoveryManifest): RecoveryMember | undefined {
-  if (manifest.gaps.some(gap => gap.sourceId === sessionSource)) return undefined
+function sessionDatabase(manifest: RecoveryManifest, role: 'original' | 'witness'): RecoveryMember | undefined {
+  const gaps = manifest.gaps.filter(gap => gap.sourceId === sessionSource)
+  // A verified cut can identify its own bindings even if the live database
+  // changed during capture. It cannot attest coverage for another cut.
+  if (gaps.length) {
+    const [gap] = gaps
+    if (role === 'witness' || gaps.length !== 1 || gap?.code !== 'RECOVERY_SOURCE_CHANGED' || gap.memberId !== undefined) return
+  }
   const cuts = manifest.sources.filter(source => source.id === sessionSource)
   if (cuts.length === 1) return cuts[0]?.members.find(member => member.id === 'database' && member.kind === 'session-database')
 }
@@ -126,7 +132,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     // A cut kept for ordinary retention, a restore pin, or another required source
     // survives independently of whether any Provider-only cut can be reduced.
     if (!sessionWitness && (retained.has(manifest.generationId) || sources.some(source => source.sourceId !== providerSource))) {
-      const database = sessionDatabase(manifest)
+      const database = sessionDatabase(manifest, 'witness')
       if (database) sessionWitness = { createdAt: manifest.createdAt, database }
     }
     if (!sources.length) continue
@@ -136,7 +142,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     const provider = providerCuts.length === 1 ? providerCuts[0] : undefined
     // Old v1 readers order ties by generation ID. Replacing a tied point could move its cut.
     const originalDatabase = sources.length === 1 && sources[0]!.sourceId === providerSource && !manifest.retainedProviderCoverage &&
-      dateCounts.get(manifest.createdAt) === 1 ? sessionDatabase(manifest) : undefined
+      dateCounts.get(manifest.createdAt) === 1 ? sessionDatabase(manifest, 'original') : undefined
     // The original database is released only after confirming all bindings, including superseded peers.
     const ids = groups && [...groups.keys()]
     const newerDatabase = sessionWitness && sessionWitness.createdAt > manifest.createdAt ? sessionWitness.database : undefined
