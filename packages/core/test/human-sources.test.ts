@@ -15,6 +15,7 @@ import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli
 
 const source = { adapterId: 'example', accountId: 'person', channelId: 'discussion' }
 const other = { ...source, accountId: 'different' }
+const backgroundSource = { ...source, adapterId: 'independent', accountId: 'verified' }
 const range = { from: 1000, to: 2000 }
 const policy = { source, enabled: true, retention: 'metadata' } as const
 const status: HumanSource = { ...policy, revision: 'current', collectedAt: null, issue: null, more: false, coverage: 'unknown', range: null }
@@ -28,6 +29,7 @@ const inputs = {
   'context.accounts': { adapterId: source.adapterId },
   'context.account': { adapterId: source.adapterId, accountId: source.accountId },
   'context.connectors': {},
+  'context.background-source': { source, expectedRevision: 'current' },
   'context.source': { ...policy, expectedPolicy: { enabled: false, retention: 'full' }, cancelRange: range },
   'context.sources': {},
   'context.collect': { source, range, expectedRevision: 'before' },
@@ -45,6 +47,7 @@ const outputs = {
     { adapterId: 'example', identity: 'human', capabilities: ['account', 'history', 'range', 'edits', 'deletions', 'send'] }
   ] },
   'context.source': status,
+  'context.background-source': { ...status, source: backgroundSource, continuous: true },
   'context.sources': { sources: [status], next: source },
   'context.collect': { ...status, range, more: true, coverage: 'partial' },
   'context.history': history,
@@ -64,6 +67,24 @@ it('checks one exact source independently of pagination, including a missing sou
   expect(() => result('context.sources', { sources: [status], next: source }, input)).toThrow()
   expect(() => params('context.sources', { source, after: other })).toThrow()
   expect(() => params('context.sources', { source: { channelId: 'discussion' } })).toThrow()
+})
+
+it('checks the observed revision and a separate metadata-only source for the exact conversation', () => {
+  const method = 'context.background-source'
+  const request = inputs[method]
+  const created = outputs[method]
+  const page = { sources: [{ ...status, backgroundSource }], next: null }
+  expect(result('context.sources', page, { source })).toEqual(page)
+  const existing = { ...created, continuous: false, enabled: false, retention: 'full', existing: true }
+  expect(result(method, existing, request)).toEqual(existing)
+  for (const wrong of [source, other, { ...backgroundSource, channelId: 'wrong' }, { ...backgroundSource, accountId: '' }]) {
+    expect(() => result(method, { ...created, source: wrong }, request)).toThrow()
+    expect(() => result('context.source', { ...status, backgroundSource: wrong }, policy)).toThrow()
+  }
+  for (const bad of [{ source }, { ...request, expectedRevision: '' }, { ...request, backgroundSource }, { ...request, retention: 'full' }])
+    expect(() => params(method, bad)).toThrow()
+  for (const extra of [{ continuous: false }, { retention: 'full' }, { enabled: false }, { existing: false }])
+    expect(() => result(method, { ...created, ...extra }, request)).toThrow()
 })
 
 it('discovers each local-only source method in the group, offline help and module guide', () => {

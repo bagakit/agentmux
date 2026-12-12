@@ -115,6 +115,11 @@ it('isolates the two transports and enumerates only available CLI users without 
   expect(native).toEqual({ namespace: 'feishu', accountId: 'ou_owner' })
   expect(channel.nativeAccount!(accountId)).toEqual(native)
   expect(channel.nativeAccount!(intl)).not.toEqual(native)
+  expect(channel.backgroundSource!(source)).toEqual({adapterId:'feishu',accountId:'ou_owner',channelId:source.channelId})
+  for (const wrong of [{accountId:intl}, {accountId:'ou_owner'}, {adapterId:'feishu'}, {channelId:'unverified'}]) {
+    expect(channel.backgroundSource!({...source,...wrong})).toBeUndefined()
+  }
+  expect(calls()).toHaveLength(5)
   expect(channel.nativeAccount!('ou_owner')).toBeUndefined()
   expect(createFeishuContextChannel().nativeAccount!(accountId)).toBeUndefined()
   await expect(createHumanAccounts(dir).save({ adapterId: source.adapterId, token: 'private' }))
