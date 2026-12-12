@@ -176,6 +176,7 @@ const request = async (body) => {
   }
 }
 
+if (process.env.AGENTMUX_FAKE_CLEAN_SHUTDOWN === '1') process.once('SIGTERM', () => process.exit(0))
 process.stdin.setRawMode?.(true)
 process.stdin.setEncoding('utf8')
 let protocolInput = ''

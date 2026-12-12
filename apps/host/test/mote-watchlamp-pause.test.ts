@@ -86,6 +86,7 @@ it('an internal pause uses an explicit owner reason while public callers cannot 
   const f=await fixture()
   const internal=(await f.manager.call('schedule.pause',{scheduleId:'original',expectedRevision:1,operationId:'opaque-internal'},undefined,'execution-ended')).schedule!
   expect(internal.pause!.reason).toBe('execution-ended');expect(internal.lastMutation!.action).toBe('pause')
+  expect(internal.lastDecision).toBe('Maintenance paused after the original Agent ended.')
   expect(()=>parseScheduleRpcParams('schedule.pause',{scheduleId:'original',expectedRevision:1,operationId:'opaque',pauseReason:'manual'})).toThrow()
 })
 it('a pre-dispatch persistence failure leaves a healthy due schedule eligible to retry',async()=>{

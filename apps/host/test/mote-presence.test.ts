@@ -83,7 +83,7 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   const configurationPath=join(f.env.AGENTMUX_STATE_DIRECTORY!,'original-configuration.json')
   const capabilityReceipt = join(f.root, 'private-main-credential.json')
   const configuration={workspaces:[workspace],executors:{codex:{providerId:'codex',label:'Private original',command:resolve(import.meta.dirname,'../../../packages/core/test/fixtures/fake-codex-cli.mjs'),args:[],env:{CODEX_HOME:join(f.root,'home'),AGENTMUX_FAKE_READY_MODE:'before',AGENTMUX_FAKE_NATIVE_RECORD:'1',AGENTMUX_FAKE_NATIVE_PRESERVE:'1',AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY:join(f.root,'native'),AGENTMUX_FAKE_NATIVE_CONTEXT:'Original private main decisions'},injectAgentMuxGuide:false}},appearance:{}}
-  Object.assign(configuration.executors.codex.env, { AGENTMUX_FAKE_CAPABILITY_RECEIPT: capabilityReceipt })
+  Object.assign(configuration.executors.codex.env, { AGENTMUX_FAKE_CAPABILITY_RECEIPT: capabilityReceipt, AGENTMUX_FAKE_CLEAN_SHUTDOWN: '1' })
   await writeFile(configurationPath,JSON.stringify(configuration));await writeFile(join(topic.physicalDirectoryPath!,'MOTE.md'),'---\nversion: 1\ndefaults:\n  executorId: codex\n  recovery: on-open\n---\nKeep original user notes.\n')
   const spaceId=directoryIdentity('local',topic.identityDirectoryPath!),zoneId=homeZoneId(spaceId),tabId='original-tab',regionId='original-region',groupId='original-group'
   const target={spaceId,zoneId,expectedResource:{hostId:'local',workspaceId:workspace.id,workspacePath:workspace.path}}
@@ -210,6 +210,36 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   expect((await fresh.call('schedule.inspect',{scheduleId:scheduled.schedule.loopId})).schedule).toMatchObject({status:'stopped',lastMutation:{operationId:'close-private-due-probe',action:'cancel'}})
   expect(await readFile(join(topic.physicalDirectoryPath!,'MOTE.md'),'utf8')).toContain('Keep original user notes.')
   expect(await readFile(join(topic.physicalDirectoryPath!,'MOTE.md'),'utf8')).toContain('recovery: on-open')
+
+  // A machine shutdown can leave a clean terminal record while the Host is offline.
+  const active = (await fresh.call('schedule.resume', { scheduleId: schedule.loopId,
+    expectedRevision: retained.maintenance!.schedule!.revision!, operationId: 'resume-original-heartbeat' })).schedule!
+  expect(active.status).toBe('active')
+  await f.stopOwner()
+  process.kill(after.run.pid!, 'SIGTERM')
+  await until(() => {
+    try { process.kill(after.run.pid!, 0); return false }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; return true }
+  }, gone => gone, 'private provider shut down while the Host was offline')
+  await f.restartNativeDaemon()
+  await f.restart()
+  client = await f.client()
+  const ended = (await client.readRunReplay(after.session.run)).run
+  expect(ended).toMatchObject({ state: 'exited', exitCode: 0 })
+  expect(ended.exitSignal).toBeUndefined()
+  const restored = await until(async () => {
+    try { return await client.statusAgent(sid) }
+    catch (error) { if (!(error instanceof core.AgentMuxError) || error.code !== 'STALE_AGENT_SESSION') throw error }
+  }, value => value?.run.state === 'running' && value.observation.readiness === 'ready', 'original Main recovered on boot')
+  expect(restored!.session.run).not.toEqual(after.session.run)
+  expect(restored!.session.nativeHandle).toEqual(original.session.nativeHandle)
+  expect(restored!.session.continuity).toMatchObject({ kind: 'resumed', reason: 'standing-intent',
+    previousRun: after.session.run, standingIntent: { intentId: active.futureIntentId } })
+  await until(async () => (await client.readRunReplay(restored!.session.run)).replay.map(value => value.data).join(''),
+    output => output.includes('Original private main decisions'), 'original native context after boot')
+  const boot = await cli(f, ['space', 'mote', 'preferences', 'read'], { kind: 'quick', target })
+  expect(boot.maintenance).toMatchObject({ status: 'active', schedule: {
+    loopId: schedule.loopId, agentSessionId: sid, futureIntentId: active.futureIntentId, status: 'active' } })
 }, 120_000)
 
 async function managedFixture(initialSaveBusy=false, retainedPrompt?: string, retainedNote?: string) {
@@ -328,9 +358,9 @@ it('an unavailable original source is reobserved without a page open, file rewri
   expect(f.presence.read(f.target)).toMatchObject({status:'active',schedule:{loopId:id,creationOperationId:operation}})
   expect(f.sent).toHaveLength(0)
 })
-it('an active original main without an output Attachment is observed by the existing scheduler before its next heartbeat',async()=>{
+it.each([0, 1])('recovers the original Main before its next heartbeat after exit code %i without stop intent',async code=>{
   const f=await managedFixture(), original=await f.f.client.statusAgent('main')
-  f.f.inner.kernel.status=vi.fn(async (id:string)=>({...f.f.run(id),state:{type:'exited',code:1,signal:null}}))
+  f.f.inner.kernel.status=vi.fn(async (id:string)=>({...f.f.run(id),state:{type:'exited',code,signal:null}}))
   const recover=vi.spyOn(f.f.client,'ensureAgentContinuity').mockResolvedValue({kind:'reattachable'} as any)
   await f.manager.check(100001)
   expect(recover).toHaveBeenCalledOnce()
@@ -342,7 +372,8 @@ it('disabling the original main pauses its same arrangement and explicit reenabl
   f.enabled(false);await f.manager.check(100001)
   expect(f.presence.read(f.target)).toMatchObject({status:'disabled',schedule:{loopId:id,status:'paused'}})
   f.enabled(true);await f.manager.check(100002)
-  expect(f.presence.read(f.target)).toMatchObject({status:'paused',schedule:{loopId:id,status:'paused'}})
+  expect(f.presence.read(f.target)).toMatchObject({status:'paused',issue:'The original standing maintenance was disabled.',
+    schedule:{loopId:id,status:'paused',pause:{reason:'source-disabled'}}})
   await f.manager.call('schedule.resume',{scheduleId:id,expectedRevision:f.loop().revision!,operationId:'explicit-original-resume'})
   await f.manager.check(100003)
   expect(f.loop()).toMatchObject({loopId:id,status:'active'})
@@ -363,7 +394,29 @@ async function idleMain() {
   cleanup.push(async () => { vi.useRealTimers() })
   return managedFixture()
 }
-it.each(['active', 'paused', 'paused after normal exit'])('keeps %s idle Main probes independent of maintenance history without dropping the original records', async state => {
+// Core records the intention separately from the Runtime exit result.
+function recordedStop(owner: Awaited<ReturnType<typeof managedFixture>>['f'], runId: string, code: number) {
+  const exit = { ...owner.run(runId), state: { type: 'exited' as const, code, signal: null } }
+  owner.client['stopRequestedRuns'].add(runId)
+  owner.client['backfillEndedRuns']([exit])
+  return exit
+}
+
+it('keeps a historical execution pause on restart and explains it using the saved cause', async () => {
+  const f = await managedFixture(), original = f.loop()
+  const paused = (await f.manager.call('schedule.pause', { scheduleId: original.loopId,
+    expectedRevision: original.revision!, operationId: 'original-maintenance-stop' }, undefined, 'execution-ended')).schedule!
+  const legacy = { ...paused, lastDecision: 'Explicitly paused.' }
+  await f.store.save([legacy])
+  const recover = vi.spyOn(f.f.client, 'ensureAgentContinuity')
+  await f.restart()
+  expect(f.presence.read(f.target)).toMatchObject({ status: 'paused', schedule: legacy,
+    issue: 'Maintenance paused after the original Agent ended.' })
+  expect(recover).not.toHaveBeenCalled()
+  expect(f.sent).toHaveLength(0)
+})
+
+it.each(['active', 'paused', 'paused after explicit stop'])('keeps %s idle Main probes independent of maintenance history without dropping the original records', async state => {
   const pause = state === 'active' ? undefined : await faultPausedMain()
   const h = pause?.f ?? await idleMain(), { client, store, inner, run } = h.f
   const loop = h.loop(), id = loop.agentSessionId
@@ -371,7 +424,7 @@ it.each(['active', 'paused', 'paused after normal exit'])('keeps %s idle Main pr
   const intent = await client.readAgentFuturePromptIntent(id, loop.futureIntentId!)
   expect(intent).toMatchObject({ active: true, operationId: loop.creationOperationId })
   const status = vi.fn(async (runId: string) => run(runId))
-  if (state === 'paused after normal exit') status.mockImplementation(async id => ({ ...run(id), state: { type: 'exited', code: 0, signal: null } }))
+  if (state === 'paused after explicit stop') status.mockResolvedValue(recordedStop(h.f, client.agentSession(id).run.runId, 0))
   inner.kernel.status = status
   let second = 1
   const tick = pause?.tick ?? ((seconds: number) => h.manager.check(h.at(100000 + seconds * 1000)))
@@ -399,7 +452,7 @@ it.each(['active', 'paused', 'paused after normal exit'])('keeps %s idle Main pr
         result.type === 'return' && result.value ? [result.value] : [])
       const bindings = get.mock.results.filter(result => result.type === 'return' && typeof result.value?.json === 'string' &&
         JSON.parse(result.value.json).agentSessionId === id)
-      expect(bindings).toHaveLength(state === 'paused after normal exit' ? 4 : 2)
+      expect(bindings).toHaveLength(state === 'paused after explicit stop' ? 4 : 2)
       const copies = clone.mock.calls.filter(([value]) => value && typeof value === 'object' &&
         'continuityOperations' in value && value.continuityOperations && Object.hasOwn(value.continuityOperations, 'prior-0'))
       return { bytes: Buffer.byteLength(JSON.stringify(rows)), copies: copies.length }
@@ -411,7 +464,7 @@ it.each(['active', 'paused', 'paused after normal exit'])('keeps %s idle Main pr
     }
   }
   const small = await measure(1), large = await measure(48)
-  if (state === 'paused after normal exit') expect(h.presence.read(h.target)).toMatchObject({ status: 'paused', issue: expect.stringContaining('exited normally') })
+  if (state === 'paused after explicit stop') expect(h.presence.read(h.target)).toMatchObject({ status: 'paused', issue: expect.stringContaining('was stopped') })
   if (pause) expect(pause.recover).not.toHaveBeenCalled()
   expect(h.loop()).toEqual(loop)
   expect(h.sent).toHaveLength(pause ? 1 : 0)
@@ -457,6 +510,7 @@ async function faultPausedMain() {
 }
 it.each([
   { type: 'interrupted', reason: 'daemon_restart' },
+  { type: 'exited', code: 0, signal: null },
   { type: 'exited', code: 0, signal: 'SIGKILL' }
 ] as const)('a fault pause observes a later silent Main failure ($type) without releasing or repeating the held input', async state => {
   const { f, held, tick, recover, reads } = await faultPausedMain()
@@ -490,13 +544,10 @@ it('a fault pause reports a silent user stop on the original Main without touchi
   const status = vi.fn(async (id: string) => f.f.run(id))
   f.f.inner.kernel.status = status
   // Only Core knows the stop intent. The Runtime reports the same exit as a failed Run.
-  const exit = { ...f.f.run(run.runId), state: { type: 'exited' as const, code: 1, signal: null } }
-  f.f.client['stopRequestedRuns'].add(run.runId)
-  f.f.client['backfillEndedRuns']([exit])
-  status.mockResolvedValue(exit)
+  status.mockResolvedValue(recordedStop(f.f, run.runId, 1))
   await tick(2)
   expect(f.presence.read(f.target)).toMatchObject({ status: 'paused', schedule: held,
-    issue: 'The original Agent exited normally or was cancelled. Resume the original arrangement explicitly.' })
+    issue: 'The original Agent was stopped or its recovery was cancelled. Resume the original arrangement explicitly.' })
   await tick(3)
   const original = (await f.f.store.readMetadata('main'))!, replacement = { runId: 'resumed-main' }
   await f.f.store.compareAndSwapMetadata(original, { ...original, run: replacement,
@@ -597,7 +648,7 @@ it.each([false, true])('a fault pause sees a cancellation committed during the o
   expect(recover).not.toHaveBeenCalled()
   expect(f.sent).toHaveLength(1)
 })
-it('a fault pause backs off unknown Run observations and respects a later normal exit without rereading files', async () => {
+it('a fault pause backs off unknown Run observations then recovers a clean exit without repeating the held input', async () => {
   const { f, held, tick, recover, reads } = await faultPausedMain()
   const status = vi.fn(async (id: string) => f.f.run(id)).mockRejectedValue(new Error('Original Run unavailable'))
   f.f.inner.kernel.status = status
@@ -608,10 +659,12 @@ it('a fault pause backs off unknown Run observations and respects a later normal
   status.mockImplementation(async id => ({ ...f.f.run(id), state: { type: 'exited', code: 0, signal: null } }))
   await tick(5)
   expect(f.presence.read(f.target)).toMatchObject({ status: 'paused', schedule: held })
+  expect(recover).toHaveBeenCalledOnce()
+  status.mockImplementation(async id => f.f.run(id))
   reads.mockClear()
   await tick(6); await tick(7)
   expect(reads).not.toHaveBeenCalled()
-  expect(recover).not.toHaveBeenCalled()
+  expect(recover).toHaveBeenCalledOnce()
   expect(f.loop()).toEqual(held)
   expect(f.sent).toHaveLength(1)
 })
@@ -717,11 +770,15 @@ it.each(['restart-stopping', 'restart-starting'] as const)('keeps the standing h
   f.f.inner.kernel.status = vi.fn(async (id: string) => f.f.run(id))
   await f.manager.check(f.at(110000))
   expect(f.presence.read(f.target)).toMatchObject({ status: 'active', issue: null, schedule: { loopId: loop.loopId } })
-  // The saved Restart belongs to the previous Run. A later normal exit still pauses this arrangement.
+  // The previous Restart cannot block standing recovery of the adopted Run.
+  const { session, run } = await f.f.client.statusAgent('main')
+  recover.mockResolvedValue({ kind: 'reattachable', session, previousRun: replacement, run,
+    evidence: { kind: 'run-running', observedAt: run.observedAt } })
   f.f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.f.run(id), state: { type: 'exited', code: 0, signal: null } }))
   await f.manager.check(f.at(111000))
-  expect(f.loop()).toMatchObject({ status: 'paused', pause: { reason: 'execution-ended' } })
-  expect(recover).not.toHaveBeenCalled()
+  expect(f.loop()).toMatchObject({ loopId: loop.loopId, status: 'active', revision: loop.revision })
+  expect(recover).toHaveBeenCalledOnce()
+  expect(recover).toHaveBeenCalledWith(expect.objectContaining({ expectedRun: replacement, trigger: 'standing-maintenance' }))
   expect(f.sent).toHaveLength(0)
 })
 it.each(['timer', 'change'])('an idle main retries unavailable Runtime observations on %s without losing the original Run', async wake => {
@@ -756,8 +813,9 @@ it.each(['timer', 'change'])('an idle main retries unavailable Runtime observati
     await tick()
   }
   expect(f.presence.read(f.target)).toMatchObject({ status: 'active', issue: null, schedule: { loopId: loop.loopId } })
-  // No Attachment or event wakes the main when it exits normally after recovery.
-  f.f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.f.run(id), state: { type: 'exited', code: 0, signal: null } }))
+  // No Attachment or event wakes the main when a user stops it after recovery.
+  const exit = recordedStop(f.f, run.runId, 0)
+  f.f.inner.kernel.status = vi.fn(async () => exit)
   second++
   await tick()
   expect(f.loop()).toMatchObject({ loopId: loop.loopId, status: 'paused', pause: { reason: 'execution-ended' } })
