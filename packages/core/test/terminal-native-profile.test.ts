@@ -5,11 +5,11 @@ import { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { decodePreparedRun } from '../src/prepared-run.js'
 import { parseRawTerminalRun } from '../src/terminal-observation.js'
 import { parseTerminalRecoveryResult } from '../src/terminal-recovery.js'
-import type { AgentMuxTerminalReplyProfile } from '../src/types.js'
+import type { AgentMuxTerminalReplySelection } from '../src/types.js'
 import { fixturePath } from './helpers/fixture-values.js'
 
 const workspacePath = fixturePath('private/native-reply')
-async function prepare(terminalReplyProfile?: AgentMuxTerminalReplyProfile) {
+async function prepare(terminalReplyProfile?: AgentMuxTerminalReplySelection) {
   const core = new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore(),
     ...(terminalReplyProfile === undefined ? {} : { terminalReplyProfile }) })
   try {
@@ -31,19 +31,45 @@ it('keeps original requests unchanged and opts in only during a new Core prepara
   expect(decodePreparedRun(original.prepared).request).toEqual(original.request)
 })
 
-it('does not dispatch a frozen profile to an unqualified Runtime or upgrade an old request on retry', async () => {
+it('binds the palette to the original request and checks the capability of that selection', async () => {
   const selected = await prepare('native_dsr_da')
   const original = await prepare()
+  const colors: AgentMuxTerminalReplySelection = { xterm_sixel_with_default_colors: {
+    foreground: [255, 240, 200], background: [0, 10, 12]
+  } }
+  const palette = await prepare(colors)
+  const input = { program: 'shell', args: [], cwd: workspacePath }
+  const prepared = new CtxmuxRunAdapter(colors).prepareStart(input)
+  colors.xterm_sixel_with_default_colors.foreground[0] = 0
+  expect(prepared.terminal_replies).toEqual(palette.request.terminal_replies)
+  expect(palette.request.terminal_replies).toEqual({ xterm_sixel_with_default_colors: {
+    foreground: [255, 240, 200], background: [0, 10, 12]
+  } })
+  for (const invalid of ['xterm_sixel_with_default_colors', { xterm_sixel_with_default_colors: {
+    foreground: [256, 0, 0], background: [0, 0, 0]
+  } }]) {
+    const frozen = JSON.parse(palette.prepared.launch)
+    expect(() => new CtxmuxRunAdapter(invalid as AgentMuxTerminalReplySelection).prepareStart(input))
+      .toThrow('profile is invalid')
+    frozen.request.terminal_replies = invalid
+    expect(() => decodePreparedRun({ ...palette.prepared, launch: JSON.stringify(frozen) })).toThrow('original Run preparation')
+  }
   const adapter = new CtxmuxRunAdapter('xterm_sixel_identity')
   const start = vi.fn(async () => { throw new Error('stop at SDK dispatch') })
-  for (const capabilities of [{}, { 'native.terminal_replies': 2 }]) {
-    Object.assign(adapter, { client: { start }, runtime: { capabilities } })
-    await expect(adapter.startPrepared(selected.request, selected.prepared.createOperationId))
-      .rejects.toMatchObject({ code: 'PREPARED_START_PROFILE_UNCONFIRMED' })
+  for (const version of [0, 1, 5]) {
+    Object.assign(adapter, { client: { start }, runtime: { capabilities: version ? { 'native.terminal_replies': version } : {} } })
+    for (const [source, required] of [[original, 0], [selected, 1], [palette, 5]] as const) {
+      start.mockClear()
+      const attempt = adapter.startPrepared(source.request, source.prepared.createOperationId)
+      if (version < required) {
+        await expect(attempt).rejects.toMatchObject({ code: 'PREPARED_START_PROFILE_UNCONFIRMED' })
+        expect(start).not.toHaveBeenCalled()
+      } else {
+        await expect(attempt).rejects.toThrow('stop at SDK dispatch')
+        expect(start).toHaveBeenCalledExactlyOnceWith(source.request, expect.anything())
+      }
+    }
   }
-  expect(start).not.toHaveBeenCalled()
-  await expect(adapter.startPrepared(original.request, original.prepared.createOperationId)).rejects.toThrow('stop at SDK dispatch')
-  expect(start).toHaveBeenCalledExactlyOnceWith(original.request, expect.anything())
 })
 
 it('checks the original Native profile on raw Terminal inspection and recovery', () => {
@@ -53,7 +79,8 @@ it('checks the original Native profile on raw Terminal inspection and recovery',
     acceptedInputBytes: 0, nativeService: null }
   const recover = (run: unknown) => parseTerminalRecoveryResult({ expectedRun: input.expectedRun, runtimeId: input.runtimeId,
     operationId: input.operationId, kind: 'reattachable', run }, input)
-  for (const run of [raw, { ...raw, terminalReplyProfile: 'native_dsr_da' }, { ...raw, terminalReplyProfile: 'xterm_sixel_identity' }]) {
+  for (const run of [raw, { ...raw, terminalReplyProfile: 'native_dsr_da' }, { ...raw, terminalReplyProfile: 'xterm_sixel_identity' },
+    { ...raw, terminalReplyProfile: 'xterm_sixel_with_default_colors' }]) {
     expect(parseRawTerminalRun(run, raw.runId)).toEqual(run)
     expect(recover(run)).toMatchObject({ run })
   }

@@ -118,3 +118,88 @@ it.skipIf(!['darwin-arm64', 'linux-x64'].includes(platform))(
     }
   }, 15000
 )
+
+it.skipIf(!['darwin-arm64', 'linux-x64'].includes(platform))(
+  'keeps the original Native reply owner across a detached query, split DCS, replay and keyboard input',
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'reply-'))
+    vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', directory)
+    const stateDir = defaultCtxmuxStateDirectory()
+    const socketPath = defaultCtxmuxSocketPath()
+    const profile = 'xterm_sixel_with_default_colors'
+    const client = new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore(),
+      terminalReplyProfile: { [profile]: { foreground: [255, 240, 200], background: [0, 10, 12] } } })
+    let runtime: Awaited<ReturnType<typeof activateRuntime>> | undefined
+    let native: CtxmuxClient | undefined
+    let hosted: Awaited<ReturnType<typeof hostedTestClient>> | undefined
+    let runId: string | undefined
+    try {
+      await mkdir(stateDir, { recursive: true, mode: 0o700 })
+      runtime = await activateRuntime({ executable: resolve(import.meta.dirname, '../vendor/ctxmux', platform, 'bin/ctxmuxd'),
+        socketPath, stateDir })
+      const endpoint = native = new CtxmuxClient({ socketPath, expectedRuntimeIdentity: runtime.runtime })
+      await client.connectRuntime()
+      // The child waits for the exact bytes, not a delay or the presence of a view.
+      const child = String.raw`
+        process.stdin.setRawMode(true)
+        const steps = [['\x1b[?1;1R', 'ok'], ['s', '\x1bP$qm\x1b'], ['t', '\\'], ['\x1bP1$r0m\x1b\\', 'done'],
+          ['c', '\x1b]10;?;?\x07'], ['\x1b]10;rgb:ffff/f0f0/c8c8\x1b\\\x1b]11;rgb:0000/0a0a/0c0c\x1b\\', 'colors'], ['k', 'K']]
+        let pending = ''
+        process.stdin.on('data', bytes => {
+          pending += bytes
+          while (steps.length && pending.startsWith(steps[0][0])) {
+            const [expected, output] = steps.shift()
+            pending = pending.slice(expected.length)
+            process.stdout.write(output)
+          }
+        })
+        process.stdout.write('\x1b[?6n')
+      `
+      const run = await client.createTerminal({ command: process.execPath, args: ['-e', child], workspacePath: directory })
+      runId = run.runId
+      const ref = { runId }
+      const head = '\x1b[?6nok'
+      await vi.waitFor(async () => expect(await endpoint.status(run.runId)).toMatchObject({
+        pid: run.pid, latest_output_bytes: head.length, applied_input_bytes: 7
+      }))
+      hosted = await hostedTestClient(client)
+      const { sdk } = hosted
+      const events: Extract<AgentMuxClientEvent, { type: 'terminal-output' }>[] = []
+      sdk.onRunEvent(run.runId, event => { if (event.type === 'terminal-output') events.push(event) })
+      const initial = await sdk.attachTerminal(run.runId, 0, 'terminal')
+      expect(initial.run).toMatchObject({ ...ref, pid: run.pid, terminalReplyProfile: profile })
+      const waitFor = (text: string) => vi.waitFor(() =>
+        expect(Buffer.concat(events.map(e => e.dataBytes)).toString()).toBe(text))
+      const write = async (key: string, startByte: number) => {
+        expect(await sdk.writeTerminalBytes(ref, key)).toMatchObject({
+          ...ref, appliedByteRange: { startByte, endByte: startByte + 1 }
+        })
+      }
+      await write('s', 7)
+      const first = '\x1bP$qm\x1b'
+      await waitFor(first)
+      await write('t', 8)
+      const dcs = first + '\\done'
+      await waitFor(dcs)
+      await write('c', 18)
+      const query = '\x1b]10;?;?\x07'
+      const live = dcs + query + 'colors'
+      await waitFor(live)
+      expect(events.flatMap(e => e.terminalReplies?.cancelBytes ?? [])).toEqual([
+        head.length + first.length - 1, head.length + dcs.length + query.length - 1
+      ])
+      expect(events.every(e => e.terminalReplies?.profile === profile && e.terminalReplies.queryEndBytes?.length === 0)).toBe(true)
+      const replay = await sdk.readRunReplay(ref, 0, 'terminal')
+      expect(replay.run).toMatchObject({ ...ref, pid: run.pid, latestOutputBytes: head.length + live.length })
+      expect(replay.replay.every(chunk => !chunk.terminalReplies)).toBe(true)
+      await write('k', 19 + '\x1b]10;rgb:ffff/f0f0/c8c8\x1b\\\x1b]11;rgb:0000/0a0a/0c0c\x1b\\'.length)
+      await waitFor(live + 'K')
+    } finally {
+      try { await hosted?.dispose(); await client.dispose() }
+      finally {
+        try { if (runId && native) await native.stop(await native.prepareStop(runId)) }
+        finally { await runtime?.shutdown(); await rm(directory, { recursive: true, force: true }) }
+      }
+    }
+  }, 15000
+)
