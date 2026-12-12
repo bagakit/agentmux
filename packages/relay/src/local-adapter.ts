@@ -1,8 +1,7 @@
-import { rejectUpgrade } from './upgrade.js'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { WebSocket } from 'ws'
-import { attachRelayRouter, type RelayConnectionInfo } from './routing-server.js'
+import { createRelayRouter, type RelayConnectionInfo } from './routing-server.js'
 
 export type LocalRelayConnectionInfo = RelayConnectionInfo
 export { CLIENT_SOCKET_MAX_PAYLOAD, RELAY_FORWARD_HIGH_WATER_MARK, RELAY_FORWARD_LOW_WATER_MARK,
@@ -21,17 +20,13 @@ export async function startLocalRelay(options: {
       response.end('Mobile page unavailable. Existing Agent Sessions remain available.')
     })
   })
-  const router = attachRelayRouter(server, {
+  const router = createRelayRouter({
     acceptsServer: serverId => serverId === options.serverId,
     authorizePublisher: request => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '') &&
       request.headers.authorization === `Bearer ${controlToken}`,
     publisherCollision: 'replace',
   })
-  server.on('upgrade', (request, socket) => {
-    let path: string
-    try { path = new URL(request.url ?? '/', 'http://localhost').pathname } catch { path = '' }
-    if (path !== '/ws') rejectUpgrade(socket)
-  })
+  router.attach(server, { unmatched: 403 })
   await new Promise<void>((resolve, reject) => {
     const failed = (error: Error) => { server.removeListener('listening', listening); reject(error) }
     const listening = () => { server.removeListener('error', failed); resolve() }

@@ -28,6 +28,13 @@ export interface RelayRouterOptions {
   publisherChanged?(serverId: string, generation: string | null): void
 }
 
+type Upgrade = (request: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => void
+type ListenerOptions = {
+  /** Omit on borrowed listeners. Their host owns all unmatched requests. */
+  unmatched?: 403 | 404
+  upgradeRoutes?: ReadonlyMap<string, (path: URL, ...args: Parameters<Upgrade>) => void>
+}
+
 type Pair = {
   client: WebSocket; data?: WebSocket; pending: { data: RawData; binary: boolean }[]
   bytes: number; timer: NodeJS.Timeout; info: RelayConnectionInfo
@@ -44,7 +51,7 @@ export function createRelayRouter(options: RelayRouterOptions) {
   const routes = new Map<string, Publisher>()
   const forwarded = new WeakMap<WebSocket, number>()
   const drainTimers = new Set<NodeJS.Timeout>()
-  const attachments = new Set<Server>()
+  const attachments = new Map<Server, Upgrade>()
   const bridges = new Set<() => void>()
   let disposed = false
   const byteLength = (data: RawData) => Array.isArray(data) ? data.reduce((sum, part) => sum + part.byteLength, 0) : data.byteLength
@@ -125,14 +132,19 @@ export function createRelayRouter(options: RelayRouterOptions) {
     })
     ws.once('close', () => drop(route, key))
   }
-  // Keep this listener separately so releasing the router leaves its host's other services intact.
-  const onUpgrade = (request: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+  const listener = ({ unmatched, upgradeRoutes }: ListenerOptions): Upgrade => (request, socket, head) => {
+    let url: URL
+    try { url = new URL(request.url ?? '/', 'http://localhost') }
+    catch { if (unmatched) rejectUpgrade(socket, 400); return }
+    if (url.pathname !== '/ws') {
+      const handle = upgradeRoutes?.get(url.pathname)
+      if (handle) {
+        try { handle(url, request, socket, head) } catch { socket.destroy() }
+      } else if (unmatched) rejectUpgrade(socket, unmatched)
+      return
+    }
     let handedOff = false
     void (async () => {
-      let url: URL
-      try { url = new URL(request.url ?? '/', 'http://localhost') } catch { return }
-      // An embedded gateway owns /ws only; another service may own other upgrade paths.
-      if (url.pathname !== '/ws') return
       const role = url.searchParams.get('role'), id = url.searchParams.get('connectionId'), serverId = url.searchParams.get('serverId')
       const originPeerId = url.searchParams.get('originPeerId')
       if (originPeerId !== null && (role !== 'client' || !/^[0-9a-f]{64}$/u.test(originPeerId))) { rejectUpgrade(socket); return }
@@ -202,11 +214,17 @@ export function createRelayRouter(options: RelayRouterOptions) {
     })
   }
   return {
-    attach(server: Server) {
+    attach(server: Server, options: ListenerOptions = {}) {
       if (disposed) throw new Error('Relay router is stopped.')
       if (attachments.has(server)) throw new Error('Relay router is already attached.')
-      attachments.add(server); server.on('upgrade', onUpgrade)
-      return { detach() { attachments.delete(server); server.removeListener('upgrade', onUpgrade) } }
+      const onUpgrade = listener(options)
+      attachments.set(server, onUpgrade)
+      server.on('upgrade', onUpgrade)
+      return { detach() {
+        if (attachments.get(server) !== onUpgrade) return
+        attachments.delete(server)
+        server.off('upgrade', onUpgrade)
+      } }
     },
     acceptClient, bridge,
     revokePublisher(serverId: string) { const route = routes.get(serverId); if (!route) return; for (const id of [...route.pairs.keys()]) drop(route,id); route.control?.terminate() },
@@ -218,7 +236,7 @@ export function createRelayRouter(options: RelayRouterOptions) {
     async stop(): Promise<void> {
       if (disposed) return
       disposed = true
-      for (const server of attachments) server.removeListener('upgrade', onUpgrade)
+      for (const [server, onUpgrade] of attachments) server.removeListener('upgrade', onUpgrade)
       attachments.clear()
       for (const close of [...bridges]) close()
       for (const timer of drainTimers) clearInterval(timer)

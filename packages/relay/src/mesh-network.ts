@@ -1,5 +1,5 @@
 import { rejectUpgrade } from './upgrade.js';
-import type { IncomingMessage, Server } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { SERVER_SOCKET_MAX_PAYLOAD } from './routing-server.js';
@@ -124,7 +124,6 @@ export class RelayMeshNetwork {
   private readonly retries = new Map<string, NodeJS.Timeout>();
   private readonly retryCounts = new Map<string, number>();
   private readonly dialFailures = new Map<string, RelayMeshDialFailure>();
-  private readonly attachments = new Set<Server>();
   private readonly chosen = new Map<string, RelayMeshRoute>();
   private revision = 0;
   private stopped = false;
@@ -916,15 +915,7 @@ export class RelayMeshNetwork {
       catch (error) { ws.terminate(); throw error; }
     } catch (error) { lease.cancel(); throw error; }
   }
-  private upgrade = (request: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
-    let path: URL;
-    try { path = new URL(request.url ?? '/', 'http://localhost'); }
-    catch {
-      rejectUpgrade(socket, 400);
-      return;
-    }
-    if (path.pathname !== '/mesh' && path.pathname !== '/mesh/data' && path.pathname !== MESH_ADMISSION_PATH)
-      return;
+  private upgrade = (path: URL, request: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     const config = this.config, peerId = request.headers['x-agentmux-mesh-peer'];
     if (path.pathname === MESH_ADMISSION_PATH) {
       const destination = !this.stopped && !path.search && config?.membership?.acceptMembers ? this.ports.admission?.() : undefined;
@@ -970,8 +961,9 @@ export class RelayMeshNetwork {
     socket.on('error', () => socket.terminate());
     socket.once('close', () => this.dataSockets.delete(socket));
   }
-  attach(server: Server) { if (this.stopped || this.attachments.has(server))
-    throw new Error('Mesh listener already attached.'); this.attachments.add(server); server.on('upgrade', this.upgrade); return { detach: () => { this.attachments.delete(server); server.removeListener('upgrade', this.upgrade); } }; }
+  readonly upgradeRoutes = new Map([
+    ['/mesh', this.upgrade], ['/mesh/data', this.upgrade], [MESH_ADMISSION_PATH, this.upgrade],
+  ]);
   inspect(options?: { deviceAccess?: true }): RelayMeshObservation {
     const c = this.config;
     const publishedNodes = c ? this.publishedNodes() : [];
@@ -998,9 +990,6 @@ export class RelayMeshNetwork {
     for (const lease of this.openings.values()) lease.cancel();
     for (const dial of this.dataDials) dial.socket.terminate();
     for (const socket of sockets) socket.terminate();
-    for (const server of this.attachments)
-      server.removeListener('upgrade', this.upgrade);
-    this.attachments.clear();
     for (const timer of this.retries.values())
       clearTimeout(timer);
     this.retries.clear();

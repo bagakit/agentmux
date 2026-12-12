@@ -1,9 +1,7 @@
-import { rejectUpgrade } from './upgrade.js'
 import { createServer, type Server } from 'node:http'
 import { createRelayRouter } from './routing-server.js'
 import { RelayMeshNetwork, type RelayMeshPorts } from './mesh-network.js'
 import { parseRelayMeshConfiguration, type RelayMeshConfiguration, type RelayMeshNodeProfile } from './mesh-protocol.js'
-import { MESH_ADMISSION_PATH } from './mesh-admission.js'
 import { createPublisherAdmission } from './publisher-admission.js'
 import type { RelayPublisherGrant } from './gateway-types.js'
 
@@ -64,10 +62,9 @@ export function createRelayGateway(
     for (const publisher of changed) router.revokePublisher(publisher.serverId)
   }
   return {
-    attach(server: Server) {
-      const local = router.attach(server)
-      try { const network = mesh!.attach(server); return { detach() { local.detach(); network.detach() } } }
-      catch(error) { local.detach(); throw error }
+    attach(server: Server, { owned = false } = {}) {
+      if (stopped) throw new Error('Relay gateway is stopped.')
+      return router.attach(server, { upgradeRoutes: mesh!.upgradeRoutes, ...(owned ? { unmatched: 404 } : {}) })
     },
     async configure(next: RelayGatewayOptions): Promise<void> {
       const candidate = createPublisherAdmission(next.publishers)
@@ -107,12 +104,8 @@ export async function startRelayGateway(input: RelayGatewayConfiguration) {
     response.end(JSON.stringify({ service: 'agentmux-relay', protocol: 2,
       ...(mesh.state === 'active' ? { mesh: { state: mesh.state, connectedPeers: mesh.peers.filter(p => p.state === 'connected').length, publisherRoutes: mesh.routes.length } } : {}) }))
   })
-  const gateway = attachRelayGateway(server, options)
-  server.on('upgrade', (request, socket) => {
-    let path: string
-    try { path = new URL(request.url ?? '/', 'http://localhost').pathname } catch { path = '' }
-    if (!['/ws','/mesh','/mesh/data', MESH_ADMISSION_PATH].includes(path)) rejectUpgrade(socket, 404)
-  })
+  const gateway = createRelayGateway(options)
+  gateway.attach(server, { owned: true })
   await new Promise<void>((resolve, reject) => {
     const failed = (error: Error) => { server.removeListener('listening', listening); reject(error) }
     const listening = () => { server.removeListener('error', failed); resolve() }

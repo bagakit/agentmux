@@ -223,7 +223,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
     this.attachment?.detach(); this.attachment = undefined
     this.activeListener = next
     if (next) {
-      this.attachment = this.runtime!.attach(next.server)
+      this.attachment = this.runtime!.attach(next.server, { owned: next.owned })
       const unavailable = () => { if (!this.shutdown.signal.aborted && this.activeListener === next) this.unavailable('RELAY_GATEWAY_LISTENER_UNAVAILABLE', 'The original network listener is unavailable. Other Core services and Sessions are retained.') }
       next.server.on('close', unavailable); next.server.on('error', unavailable)
       this.releaseObservation = () => { next.server.off('close', unavailable); next.server.off('error', unavailable) }
@@ -365,7 +365,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
         this.runtime!.configurePublishers(publishers)
         this.endpointListener ??= await this.listener({ host: '127.0.0.1', port: 0 }, 'private-original-endpoint')
         this.shutdown.signal.throwIfAborted()
-        this.endpointAttachment ??= this.runtime!.attach(this.endpointListener.server)
+        this.endpointAttachment ??= this.runtime!.attach(this.endpointListener.server, { owned: this.endpointListener.owned })
         await this.publishEndpoint(value, this.endpointListener)
       }).catch(() => {
         if (!this.shutdown.signal.aborted && this.activeRevision === revision) this.endpointObservation = { state: 'unavailable', issue: { code: 'MESH_ENDPOINT_UNAVAILABLE', message: 'The optional original RPC endpoint is unavailable. Original network forwarding, Unix Core and Sessions remain available.' } }
