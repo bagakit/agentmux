@@ -706,11 +706,20 @@ it('renders split original UTF-8 from byte-only Desktop events', async () => {
 const noNativeQueries = { profile: 'native_dsr_da', queryEndBytes: [] } as const
 
 it.each([
-  'deadline', 'urgent query', 'overdue packet', 'rejected wait'
+  'deadline', 'adoption into a visible window', 'urgent query', 'overdue packet', 'rejected wait'
 ] as const)('drains a hidden document on %s and preserves the next batch', async reason => {
   const terminal = await ready(replay(''))
   await render(session, false)
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  if (reason === 'adoption into a visible window') {
+    // Moving the retained view changes its ownerDocument, but its JS timers still run in the original window.
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const child = frame.contentDocument!
+    child.body.append(child.adoptNode(container))
+    expect(terminal.element!.parentElement!.ownerDocument).toBe(child)
+    expect(child.visibilityState).toBe('visible')
+  }
   const classified = { profile: 'xterm_sixel_identity', queryEndBytes: [] } as const
   const first = Promise.withResolvers<void>(), tail = Promise.withResolvers<void>()
   const wait = vi.spyOn(api, 'waitForTerminalBatch').mockReturnValueOnce(first.promise).mockReturnValueOnce(tail.promise)
