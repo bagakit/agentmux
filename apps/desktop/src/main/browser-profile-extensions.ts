@@ -21,7 +21,7 @@ export type BrowserProfileExtensionPorts = {
   session(profileId: string): Session
   existingSession(profileId: string): Session | undefined
 }
-type Preparation = { review: BrowserProfileExtensionReview; package: PreparedExtensionPackage; source: BrowserProfileExtensionInputSource; requestedSource: BrowserProfileExtensionPreparationSource }
+type Preparation = { staging: string; review: BrowserProfileExtensionReview; package: PreparedExtensionPackage; source: BrowserProfileExtensionInputSource; requestedSource: BrowserProfileExtensionPreparationSource }
 const unavailable = (message: string, code = 'BROWSER_PROFILE_EXTENSION_UNAVAILABLE', detail?: unknown): never => {
   throw new AgentMuxError(message, code, detail === undefined ? undefined : JSON.stringify(detail))
 }
@@ -171,7 +171,7 @@ export class BrowserProfileExtensions {
         const review: BrowserProfileExtensionReview = { reviewId: operationId, profileId, expectedRevision, extensionId: admitted.id, name: pkg.name, version: pkg.version,
           sha256: pkg.sha256, source: pkg.source, permissions: pkg.permissions, addedPermissions: permissionSet(pkg.permissions).filter(permission => !oldPermissions.has(permission)),
           ...(previous ? { previousVersion: previous.version } : {}) }
-        this.prepared.set(operationId, { review, package: pkg, source: structuredClone(source), requestedSource: structuredClone(requestedSource) }); published = true
+        this.prepared.set(operationId, { staging, review, package: pkg, source: structuredClone(source), requestedSource: structuredClone(requestedSource) }); published = true
         return structuredClone(review)
       })
     } catch (error) { failure = error; throw error }
@@ -179,6 +179,21 @@ export class BrowserProfileExtensions {
       if (!published) try { await rm(staging, { recursive: true, force: true }) }
       catch { return unavailable('Extension preparation did not complete and private staging cleanup is unconfirmed. No native action was sent; original Profile data remains. Restore storage before preparing again.', failure instanceof AgentMuxError ? failure.code : 'BROWSER_PROFILE_EXTENSION_SOURCE_UNAVAILABLE') }
     }
+  }
+  /** Only Main knows the staging root. Serialize with apply, including human review and native dispatch. */
+  async discard(profileId: string, reviewId: string): Promise<void> {
+    return this.ports.change(profileId, async () => {
+      const prepared = this.prepared.get(reviewId)
+      if (!prepared) return // Already discarded or committed.
+      if (prepared.review.profileId !== profileId) return unavailable('This extension review belongs to a different Profile.')
+      // After promotion the package may be installed or its dispatch unconfirmed.
+      // Its path must never be used for review cleanup, even if the receipt was lost.
+      const { staging, package: pkg } = prepared
+      if (pkg.directory !== staging && dirname(pkg.directory) !== staging) return
+      try { await rm(staging, { recursive: true, force: true }) }
+      catch { return unavailable('Could not confirm cleanup of this temporary package. Check storage and close this review again.') }
+      this.prepared.delete(reviewId)
+    })
   }
   async apply(profileId: string, expectedRevision: string, reviewId: string) {
     return this.ports.change(profileId, async () => {

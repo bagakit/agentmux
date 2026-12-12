@@ -1631,6 +1631,7 @@ const mockApi: AgentMuxDesktopApi = {
     listProfileExtensions: async () => { throw new Error('Extension management requires the Desktop Browser host.') },
     checkProfileExtensionUpdate: async () => { throw new Error('Extension management requires the Desktop Browser host.') },
     prepareProfileExtension: async () => { throw new Error('Extension management requires the Desktop Browser host.') },
+    discardProfileExtensionReview: async () => { throw new Error('Extension management requires the Desktop Browser host.') },
     applyProfileExtension: async () => { throw new Error('Extension human review requires the Desktop Browser host.') },
     removeProfileExtension: async () => { throw new Error('Extension human review requires the Desktop Browser host.') },
     loadProfileExtension: async () => { throw new Error('Extension loading requires the Desktop Browser host.') },
@@ -1679,7 +1680,12 @@ const mockApi: AgentMuxDesktopApi = {
     setProfileTrashRetention: async () => { throw new Error('Retention approval requires the Desktop Main Profile owner.') },
     purgeProfile: async () => { throw new Error('Permanent deletion requires the Desktop Main Profile owner.') },
     inspectProfilePurge: async () => { throw new Error('Original deletion receipts require the Desktop Main Profile owner.') },
-    deleteProfile: async () => { throw new Error('Recycling original Profile data requires the Desktop Main owner.') },
+    deleteProfile: async (profileId, approval: BrowserProfileDeleteApproval) => {
+      if (approval?.kind !== 'user-confirmed' || approval.operation !== 'delete-profile' || approval.scope !== 'profile' || approval.profileId !== profileId) {
+        throw Object.assign(new Error('Profile recycling requires approval for this exact Profile'), { code: 'BROWSER_DESTRUCTIVE_APPROVAL_REQUIRED' })
+      }
+      throw new Error('Recycling original Profile data requires the Desktop Main owner.')
+    },
     inspectProfileStorage: async () => { throw new Error('Offline cache disk observations require the original Desktop Profile owner.') },
     clearProfileStorage: async () => { throw new Error('Offline cache clearing requires the original Desktop Profile owner and human confirmation.') },
     listProfileSites: async (profileId) => structuredClone(mockBrowserProfileSites.get(profileId) ?? []),

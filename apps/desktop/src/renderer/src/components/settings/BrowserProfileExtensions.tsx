@@ -23,7 +23,38 @@ export function BrowserProfileExtensions({ profile }: { profile: BrowserProfileS
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null)
   const revision = useRef(profile.revision), mounted = useRef(true), latest = useRef(profile)
   latest.current = profile
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const owned = useRef<BrowserProfileExtensionReview | null>(null)
+  const discard = (item: BrowserProfileExtensionReview) => api.browser.discardProfileExtensionReview(item.profileId, item.reviewId)
+  const releaseAbandoned = (item: BrowserProfileExtensionReview) => {
+    void discard(item).catch(cause => {
+      if (mounted.current) setError(presentError(cause))
+      else console.warn('Temporary extension review cleanup is unconfirmed.')
+    })
+  }
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (owned.current) releaseAbandoned(owned.current)
+    }
+  }, [])
+  const showReview = (prepared: BrowserProfileExtensionReview) => {
+    if (!mounted.current || latest.current.id !== prepared.profileId) {
+      releaseAbandoned(prepared)
+      return
+    }
+    if (owned.current && owned.current.reviewId !== prepared.reviewId) releaseAbandoned(owned.current)
+    owned.current = prepared
+    setReview(prepared)
+  }
+  const closeReview = async () => {
+    if (!review) return
+    await discard(review)
+    if (owned.current === review) {
+      owned.current = null
+      if (mounted.current) setReview(null)
+    }
+  }
   const refresh = async () => {
     const result = await api.browser.listProfileExtensions(profile.id)
     if (mounted.current && latest.current.id === result.profileId) {
@@ -43,12 +74,13 @@ export function BrowserProfileExtensions({ profile }: { profile: BrowserProfileS
     if (!path || !mounted.current) return
     const operationId = mintObjectId()
     const prepared = await api.browser.prepareProfileExtension(profile.id, revision.current, operationId, { kind: 'local', path }, extensionId)
-    if (mounted.current && latest.current.id === prepared.profileId) setReview(prepared)
+    showReview(prepared)
   }
   const prepareOnline = async () => {
     const source: BrowserProfileExtensionInputSource = onlineKind === 'package-url' ? { kind: onlineKind, url: onlineUrl.trim() } : { kind: onlineKind, url: onlineUrl.trim(), addonId: addonId.trim() }
     const prepared = await api.browser.prepareProfileExtension(profile.id, revision.current, mintObjectId(), source, onlineExtensionId)
-    if (mounted.current && latest.current.id === prepared.profileId) { setReview(prepared); setOnline(false) }
+    showReview(prepared)
+    if (mounted.current && latest.current.id === prepared.profileId) setOnline(false)
   }
   const checkUpdate = async (extensionId: string) => {
     const check = await api.browser.checkProfileExtensionUpdate(profile.id, extensionId)
@@ -56,13 +88,14 @@ export function BrowserProfileExtensions({ profile }: { profile: BrowserProfileS
   }
   const prepareUpdate = async (check: BrowserProfileExtensionUpdateCheck) => {
     const prepared = await api.browser.prepareProfileExtension(profile.id, check.profileRevision, mintObjectId(), { kind: 'installed-update' }, check.extensionId)
-    if (mounted.current && latest.current.id === prepared.profileId) setReview(prepared)
+    showReview(prepared)
   }
   const apply = async () => {
     if (!review) return
     const result = await api.browser.applyProfileExtension(profile.id, review.expectedRevision, review.reviewId)
     if (!mounted.current) return
     if (result.outcome === 'cancelled') { setNotice('Nothing changed. The prepared package remains available for review.'); return }
+    owned.current = null
     setReview(null); setNotice('Extension saved. Load status is shown with the installed item.'); await refresh(); await browserProfiles.refresh()
   }
   return <section className="browser-profile-editor__section browser-profile-extensions" aria-label="Extensions">
@@ -111,7 +144,7 @@ export function BrowserProfileExtensions({ profile }: { profile: BrowserProfileS
         <ExtensionScope item={review} />
         {review.previousVersion ? <p className="browser-profile-extensions__scope">{review.addedPermissions.length ? `Added scope: ${review.addedPermissions.join(' · ')}` : 'No added permission scope.'}</p> : null}
         <p className="browser-profile-editor__quiet">The host asks you to confirm these exact bytes and permissions. File access stays off.</p>
-        <div className="browser-profile-extensions__actions"><button type="button" disabled={busy} onClick={() => setReview(null)}>Close review</button>
+        <div className="browser-profile-extensions__actions"><button type="button" disabled={busy} onClick={() => void run(closeReview)}>Close review</button>
           <button type="button" className="browser-profile-extensions__primary" disabled={busy} onClick={() => void run(apply)}>{review.previousVersion ? 'Review and update…' : 'Review and install…'}</button></div>
       </div> : null}
       {notice ? <p className="browser-profile-extensions__notice" role="status">{notice}</p> : null}
