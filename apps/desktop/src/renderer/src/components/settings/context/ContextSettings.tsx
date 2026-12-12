@@ -1,14 +1,14 @@
 import { useLayoutEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { NativeSelect, Switch } from '@agentmux/client-ui/input'
-import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { MessageApproval, ReceiptLookup } from './ContextApproval'
-import { ConversationTitle, GrantTarget } from './ContextConversation'
-import { ContextRange, parseRange, RangeLabel } from './ContextRange'
+import { ConversationTitle, GrantTarget, sourceKey } from './ContextConversation'
+import { parseRange } from './ContextRange'
+import { BatchGrant, type BatchDrafts, type SavedSelection } from './BatchGrant'
+import { defaultPolicy, GrantLimits, GrantPolicy, levels, ReadingScope, subscribe } from './BatchGrantPolicy'
 import { selectedSubscription } from './ContextHome'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
@@ -21,12 +21,7 @@ import './ContextAccess.css'
 
 type View = 'access' | 'subscriptions'
 type ReceiptRef = UserContextParamsMap['context.inspect']
-export const levels = { metadata: 'Metadata only', summary: 'Text previews', full: 'Full messages' }
-const limits = {
-  metadata: 'Shares sender, time, message ID and type. No message content.',
-  summary: 'Adds a short preview for plain text messages. No originals or attachments.',
-  full: 'Includes saved originals, mentions and resource references when available.'
-}
+export { levels }
 export function contextRetentionNotice(current: HumanSource['retention'] | undefined, read: ContextReadScope['read']) {
   if (!current)
     return `Source retention is separate from this grant. The Host may keep full messages locally, while this Mote can read ${levels[read].toLowerCase()} within the grant.`
@@ -37,18 +32,17 @@ export function contextRetentionNotice(current: HumanSource['retention'] | undef
 
 // In-memory drafts belong to one Settings session, the exact Home and the selected input method.
 function emptyGrant() {
-  return { saved: undefined as Pick<HumanSource, 'source' | 'retention'> | undefined, receiving: false,
+  return { ...defaultPolicy(), saved: undefined as SavedSelection | undefined,
     account: undefined as Omit<ContextSource, 'channelId'> | undefined, fromFile: false, rechecking: false, chat: undefined as ConversationChoice,
-    read: 'metadata' as ContextReadScope['read'], history: false, draft: { from: '', to: '' }, request: crypto.randomUUID() }
+    request: crypto.randomUUID() }
 }
-type Submission = Promise<{ item: ContextSubscription } | { error: string }>
+type Submission = ReturnType<typeof subscribe>
 type GrantDraft = ReturnType<typeof emptyGrant> & { pending?: Submission | undefined; error?: string | undefined }
 type Drafts = Map<string, GrantDraft>
-type SavedSelection = Pick<HumanSource, 'source' | 'retention'>
 
 function draftKey(home: string, savedMode: boolean, source?: ContextSource) {
   if (!savedMode) return home + '/manual'
-  return home + '/saved:' + (source ? JSON.stringify([source.adapterId, source.accountId, source.channelId]) : 'empty')
+  return home + '/saved:' + (source ? sourceKey(source) : 'empty')
 }
 
 function restoreGrant(drafts: Drafts, home: string, savedMode: boolean, saved?: SavedSelection): GrantDraft {
@@ -77,13 +71,8 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const key = draftKey(home.id, savedMode, saved?.source)
   const adapterId = savedMode ? saved?.source.adapterId : account?.adapterId
   const connector = connectors?.find(item => item.adapterId === adapterId)
-  const archiveOnly = connector?.capabilities.includes('on-demand')
+  const archiveOnly = !!connector?.capabilities.includes('on-demand')
   const history = archiveOnly || form.history
-  const receivingLabel = history ? 'Allow archive reading now' : 'Start receiving now'
-  const receivingHint = history
-    ? receiving ? 'Read saved messages in the selected dates only.' : 'Save with archive reading paused. Enable it later in Subscriptions.'
-    : !receiving ? 'Save the grant paused. Turn it on later in Subscriptions.'
-    : connector?.capabilities.includes('automation') ? 'Allow reading, subscription sync and enabled hooks.' : 'Allow reading within this grant.'
   useLayoutEffect(() => {
     // submit owns the entry until settlement, including when this editor remounts.
     if (form.pending) return
@@ -109,12 +98,11 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
 
   function submit() {
     if (!source || drafts.get(key)?.pending) return
-    const pending: Submission = api.userContext.call('context.subscribe', {
+    const pending = subscribe({
       subscriptionId: request, target: home.target, userId: 'local', source, receiving,
       ...(saved && { expectedRetention: saved.retention }),
       scope: { read, ...(range && { range }) }
-    }).then(item => item.active ? { item } : { error: 'This grant was revoked. Check the current access list.' },
-      cause => ({ error: presentError(cause) }))
+    })
     const submitting = { ...form, pending, error: undefined }
     drafts.set(key, submitting)
     // Settle the original draft even if its editor has gone away. A later visit reads current grants.
@@ -152,7 +140,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
       </div>
       {savedMode ? <>
         {saved ? <div className="context-line">
-          <div><ConversationTitle source={saved.source} /><p>Account <code>{saved.source.accountId}</code></p>
+          <div><ConversationTitle source={saved.source} displayName={current?.displayName ?? saved.displayName} /><p>Account <code>{saved.source.accountId}</code></p>
             {current ? <>
               <p>{current.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
                 'New records may include full messages.'}</p>
@@ -163,8 +151,8 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
               <Button onClick={check.reload}>Retry source</Button>
             </p> : <p role="status">Checking saved source…</p>}</div>
           <Button onClick={() => edit(emptyGrant())}>Change source</Button>
-        </div> : <SavedSourcePicker active={active} onSelect={({ source, retention }) =>
-          setForm(restoreGrant(drafts, home.id, true, { source, retention }))} />}
+        </div> : <SavedSourcePicker active={active} onSelect={item =>
+          setForm(restoreGrant(drafts, home.id, true, item))} />}
       </> : <AccountPicker active={active} initialAdapter={form.account?.adapterId} initialAccount={account?.accountId}
         initialAccountId={form.rechecking ? form.account?.accountId : undefined} initialFile={form.fromFile || undefined}
         onReset={reason => setForm(reason === 'check' && form.account ? { ...form, rechecking: true } : emptyGrant())}
@@ -174,26 +162,8 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
         }} />}
       {(saved || account) && <fieldset>
         <ConversationPicker picker={picker} choice={chat} onSelect={chat => edit({ chat })}>
-          <div className="context-policy">
-            <label>Reading level
-              <NativeSelect aria-label="Reading level" value={read} onChange={e => edit({ read: e.target.value as ContextReadScope['read'] })}>
-                <option value="metadata">{levels.metadata}</option>
-                <option value="summary">{levels.summary}</option>
-                <option value="full">{levels.full}</option>
-              </NativeSelect>
-            </label>
-            {!connector ? <p role="status">Confirm connector capabilities to grant access.</p> : archiveOnly ? <p>Share only messages you’ve collected locally, within the dates you choose.</p> : <label>History access
-              <NativeSelect aria-label="History access" value={history ? 'range' : 'live'} onChange={e => edit({ history: e.target.value === 'range' })}>
-                <option value="live">Shared history and new messages</option>
-                <option value="range">Specific dates only</option>
-              </NativeSelect>
-            </label>}
-          </div>
-          {history && <ContextRange value={draft} onChange={draft => edit({ draft })} />}
-          <div className="context-line">
-            <div><h3>{receivingLabel}</h3><p>{receivingHint}</p></div>
-            <Switch aria-label={receivingLabel} checked={receiving} onChange={() => edit({ receiving: !receiving })} />
-          </div>
+          <GrantPolicy form={form} edit={edit} available={!!connector} archiveOnly={archiveOnly}
+            automation={!!connector?.capabilities.includes('automation')} />
           <p className="context-policy-note" data-context-boundary="retention">
             {saved && !current ? check.error || check.page ? 'Current source retention could not be confirmed.' : 'Checking the current source retention…'
               : contextRetentionNotice(current?.retention, read)}
@@ -201,9 +171,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
           <div className="context-line context-grant-review">
             <div>
               {source && <GrantTarget name={home.name} source={source} />}
-              <p>{limits[read]}</p>
-              {connector && <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync or Hook runs.'
-                : 'Includes shared history. New live collections start with the last 24 hours.'}</p>}
+              <GrantLimits read={read} history={history} available={!!connector} />
             </div>
             <Button variant="primary" disabled={!confirmed || !connector || !source || (history && !range)} onClick={submit}>
               {form.pending ? 'Granting…' : 'Grant read access'}
@@ -216,15 +184,9 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   </section>
 }
 
-function ReadingScope({ item }: { item: ContextSubscription }) {
-  const range = item.scope?.range
-  return <p>{levels[item.scope?.read ?? 'full']} · {range
-    ? <>History only · <RangeLabel range={range} /></>
-    : 'Shared history and new messages'}</p>
-}
-
-function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
+function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts, batches, batch, closeBatch, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
   home: Home & { id: string }; drafts: Drafts; view: View; active: boolean; remember(ref: ReceiptRef): void
+  batches: BatchDrafts; batch: { sources: readonly SavedSelection[]; visit: number }; closeBatch(): void
 }) {
   const access = view === 'access'
   const requestedSaved = navigationRequest?.humanSource
@@ -248,6 +210,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   const [selected, setSelected] = useState<{ id: string; tool: 'approve' | 'revoke' }>()
   const [subject, setSubject] = useState<ContextSubscription>()
   const [grant, setGrant] = useState<ContextSubscription>()
+  const [revoked, setRevoked] = useState('')
 
   const [changing, setChanging] = useState<Set<ContextSubscription>>(new Set())
   useLayoutEffect(() => { if (!active) setGrant(undefined) }, [active])
@@ -271,6 +234,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
       try {
         if (method === 'context.revoke') {
           await api.userContext.call(method, { subscriptionId })
+          setRevoked(subscriptionId)
           setGrant(undefined)
         } else {
           await api.userContext.call(method, { subscriptionId, ...(restart && { restartWindow: true as const }) })
@@ -284,11 +248,15 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   }
 
   return <>
-    {access && !home.archived && !focus && <GrantAccess connectors={discovery.connectors}
-      key={mode.visit} home={home} active={active}
-      savedMode={mode.saved} toggle={() => setMode({ ...mode, initial: undefined, saved: !mode.saved, visit: mode.visit + 1 })}
-      drafts={drafts} initialSaved={mode.saved ? mode.initial ?? latestSavedSource(drafts, home.id) : undefined}
-      onGranted={item => { clear(navigationRequest); go(null); setGrant(item) }} />}
+    {access && !home.archived && !focus && (batch.sources.length ? active && <BatchGrant
+      key={batch.visit + '/' + revoked} selection={batch.sources} home={home} drafts={batches} connectors={discovery.connectors}
+      subscriptions={page?.subscriptions} paginated={!!after || !!page?.next} reload={reload} retryConnectors={discovery.reload}
+      change={() => onNavigate('context-sources')} close={closeBatch} /> :
+      <GrantAccess connectors={discovery.connectors}
+        key={mode.visit} home={home} active={active}
+        savedMode={mode.saved} toggle={() => setMode({ ...mode, initial: undefined, saved: !mode.saved, visit: mode.visit + 1 })}
+        drafts={drafts} initialSaved={mode.saved ? mode.initial ?? latestSavedSource(drafts, home.id) : undefined}
+        onGranted={item => { clear(navigationRequest); go(null); setGrant(item) }} />)}
     <section>
       <div className="context-line">
         <h3>{access ? 'Read access' : 'Subscribed conversations'}</h3>
@@ -374,6 +342,13 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
 
 export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }: SettingsPaneProps & { view: View }) {
   const [drafts] = useState<Drafts>(() => new Map())
+  const [batches] = useState<BatchDrafts>(() => new Map())
+  // Navigation metadata is transient. Keep the selection while visiting another Settings page.
+  const [batch, setBatch] = useState(() => ({ request: navigationRequest, sources: navigationRequest?.humanSources ?? [], visit: 0 }))
+  if (batch.request !== navigationRequest) {
+    const sources = navigationRequest?.humanSource ? [] : navigationRequest?.humanSources ?? batch.sources
+    setBatch({ request: navigationRequest, sources, visit: navigationRequest?.humanSources ? batch.visit + 1 : batch.visit })
+  }
   // Keep only receipt identifiers, even if the original Home or draft is gone.
   const [receipts, setReceipts] = useState<ReceiptRef[]>([])
   function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }
@@ -383,6 +358,7 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
         <div><h3>Reading permissions</h3><p>Grant access to a conversation or change how much a Mote can read.</p></div>
         <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
       </section>}>
-    {home => <SubscriptionPage drafts={drafts} navigationRequest={navigationRequest} key={home.id} home={home} active={active} view={view} remember={remember} onNavigate={onNavigate} />}
+    {home => <SubscriptionPage key={home.id} drafts={drafts} batches={batches} batch={batch} closeBatch={() => setBatch({ ...batch, sources: [] })}
+      navigationRequest={navigationRequest} home={home} active={active} view={view} remember={remember} onNavigate={onNavigate} />}
   </LocalMotePane>
 }
