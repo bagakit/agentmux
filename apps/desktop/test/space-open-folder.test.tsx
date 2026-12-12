@@ -23,7 +23,11 @@ it('opens a plain Folder through the Space menu without a Topic or duplicate reg
   expect(trigger).not.toBeNull()
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-  expect(items.map((item) => item.textContent)).toEqual(['Open Folder As a Project', 'Create Another Topic', 'Create Mote'])
+  expect(items.map((item) => item.textContent)).toEqual(['Open Folder As a Project', 'New Topic in default project', 'Create Mote'])
+  expect(items[0]!.hasAttribute('data-disabled')).toBe(false)
+  expect(items[1]!.hasAttribute('data-disabled')).toBe(true)
+  expect(items[2]!.hasAttribute('data-disabled')).toBe(true)
+  expect(document.body.textContent).toContain('Topic workspace unavailable')
   await act(async () => items[0]!.click())
   expect(api.workspaces.chooseLocalFolder).toHaveBeenCalledOnce()
   expect(select).toHaveBeenCalledWith('folder')

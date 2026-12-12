@@ -6,6 +6,7 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { composerConfig } from './helpers/composer-dom-fixture'
+import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
 import { topicCategory } from './fixtures/topics-navigation-quality'
 import { originalTopicAddress } from '../src/shared/space-addresses'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -109,7 +110,7 @@ it('creates each category through its existing owner without toggling or selecti
   await act(async () => button('[aria-label="Open Folder"]').click())
   await openSpaceCreateMenu()
   const createTopic = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(node => node.textContent?.trim() === 'Create Another Topic')
+    .find(node => node.textContent?.trim() === 'New Topic in default project')
   expect(createTopic).not.toBeUndefined()
   await selectMenuItem(createTopic!)
   expect(create.mock.calls).toEqual([['mote'], []])
@@ -129,6 +130,16 @@ it('keeps project creation in the global Space menu without a duplicate Topics a
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find(node => node.textContent?.trim() === 'Create project')
   expect(item).not.toBeUndefined()
+  await act(async () => useAppStore.setState({ topicCategories: [topicCategory, {
+    ...topicCategory, categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID,
+    spaceId: 'space:inbox', title: 'Inbox', directoryPath: _hygiene_fixturePath('projects/inbox')
+  }] }))
+  const items = () => [...document.querySelectorAll('[role="menuitem"]')].map(node => node.textContent)
+  expect(items()).toContain('New Topic in Inbox')
+  await act(async () => useAppStore.setState(state => ({ topicCategories: [
+    { ...topicCategory, title: 'Inbox' }, state.topicCategories[1]!
+  ] })))
+  expect(items()).toContain('New Topic in Inbox (default)')
 })
 
 it('opens, saves and returns focus from the global Create project entry', async () => {

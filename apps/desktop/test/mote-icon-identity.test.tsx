@@ -91,7 +91,7 @@ describe('Mote vector identity', () => {
     expect(trigger).not.toBeNull()
     await act(async () => { trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false })) })
     const items = [...document.querySelectorAll('[role="menuitem"]')]
-    expect(items.map((item) => item.textContent)).toEqual(['Open Folder As a Project', 'Create Another Topic', 'Create Mote'])
+    expect(items.map((item) => item.textContent)).toEqual(['Open Folder As a Project', 'New Topic in default project', 'Create Mote'])
     const creation = items.find((item) => item.textContent === 'Create Mote')!
     expect(creation.querySelector('svg use')?.getAttribute('href')).toBe(contour)
   })

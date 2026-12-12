@@ -251,7 +251,7 @@ app.whenReady().then(async () => {
     result.pinNavigation=await read('window.spaceTreeOpenCalls')
     assert.deepEqual(result.pinNavigation,[{kind:'folder',id:'alpha-review'}],'actual branch pin reaches its registered worktree')
     await read('window.spaceTreeOpenCalls.length=0')
-    for (const label of ['Create Mote', 'Create Another Topic']) {
+    for (const label of ['Create Mote', 'New Topic in default project']) {
       await click('[aria-label="Add Space"]')
       await clickMenuItem(label)
     }
