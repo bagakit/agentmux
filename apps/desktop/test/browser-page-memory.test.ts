@@ -31,6 +31,32 @@ afterEach(async () => {
 })
 
 describe('Browser page memory in the last-seen appearance owner', () => {
+  it('never treats a queued change, cold owner, different workspace or removal as a known miss', async () => {
+    const { store, directory } = await fixture(), wanted = new Set(['https://page.invalid/new'])
+    const candidates = () => Array.from(store.historyCandidates([scope, privateScope], wanted))
+    await store.recordPage(scope, memory(), () => true)
+    await store.flush()
+    expect(candidates()).toEqual([])
+    const foreign = { ...scope, workspaceId: 'different' }
+    expect([...store.historyCandidates([foreign], wanted)]).toEqual([foreign])
+    const cold = new BrowserRecoveryPreviewStore(directory)
+    stores.push(cold)
+    expect([...cold.historyCandidates([scope], wanted)]).toEqual([scope])
+    await cold.readPage(scope)
+    await cold.flush()
+    expect([...cold.historyCandidates([scope], wanted)]).toEqual([])
+    const pending = store.recordPage(scope, memory(), () => true)
+    expect(candidates()).toEqual([scope])
+    await pending
+    await store.remove(scope)
+    await store.flush()
+    expect(candidates()).toEqual([scope])
+    await store.recordPage(scope, memory(), () => true)
+    await store.clearProfile(scope.profileId!)
+    await store.flush()
+    expect(candidates()).toEqual([scope])
+  })
+
   it('keeps a normal page memory across a new owner instance without a live page', async () => {
     const f = await fixture()
     expect(await f.store.readPage(scope)).toEqual({ status: 'missing' })

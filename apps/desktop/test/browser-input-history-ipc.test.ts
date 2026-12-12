@@ -217,6 +217,33 @@ describe('existing history reads real saved page memories through Main', () => {
     } finally { await f.dispose() }
   })
 
+  it('skips known unrelated files in the same Profile and sees a later matching write', async () => {
+    const f = await fixture(), url = 'https://page.invalid/requested'
+    try {
+      await f.api.recordInputHistory(f.target, url)
+      const pages = Array.from({ length: 20 }, (_, index) => ({
+        ...f.scope, browserId: 'other-' + index, mode: 'normal' as const
+      }))
+      bridge.graph = savedHistoryGraph(pages)
+      for (const page of pages) {
+        const address = 'https://page.invalid/' + page.browserId
+        await f.previews.recordPage(page, browserPageMemory(page, address, undefined, {
+          index: 0, entries: [{ url: address, title: 'Other' }]
+        })!, () => true)
+      }
+      const read = vi.spyOn(f.previews, 'readPage')
+      expect((await f.api.listInputHistory(f.target)).entries[0]?.appearance).toBeUndefined()
+      expect(read.mock.calls.map(([page]) => page.browserId)).toEqual(['history-page'])
+      const changed = pages[2]!
+      await f.previews.recordPage(changed, browserPageMemory(changed, url, undefined, {
+        index: 0, entries: [{ url, title: 'Arrived' }]
+      })!, () => true)
+      read.mockClear()
+      expect((await f.api.listInputHistory(f.target)).entries[0]?.appearance?.title).toBe('Arrived')
+      expect(read.mock.calls.map(([page]) => page.browserId)).toEqual(['history-page', changed.browserId])
+    } finally { await f.dispose() }
+  })
+
   it('stops reading the Profile queue once the requested title and favicon are complete', async () => {
     const f = await fixture(), url = 'https://page.invalid/observed', icon = 'data:image/png;base64,AA=='
     try {
