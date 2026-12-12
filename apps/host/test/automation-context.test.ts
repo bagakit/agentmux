@@ -47,7 +47,8 @@ it.each(['full','summary','metadata'] as const)('lets only the current private M
   const main={...person,agent:{hostId:'local',agentSessionId:'private'}}
   const prior={...person,agent:{hostId:'local',agentSessionId:'previous'}}
   f.changeMain('previous')
-  const threads={dispatch:async()=>({conversationId:'original',agentSessionId:'previous',messageId:'received'}),
+  const dispatch=vi.fn(async (_work:unknown,_note:string)=>({conversationId:'original',agentSessionId:'previous',messageId:'received'}))
+  const threads={dispatch,
     isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
   f.host.runner.start({threads,resource:async()=>({path:'/homes'})})
   await f.host.owner.call('context.subscribe',{...ref,target,source,userId:'local',scope:{read}},person)
@@ -64,7 +65,12 @@ it.each(['full','summary','metadata'] as const)('lets only the current private M
   await f.host.runner.poll()
   const receipt=(await f.host.owner.call('context.sharing',{source},person)).items[0]!.latest!
   expect(receipt.execution).toMatchObject({status:'accepted',agentSessionId:'previous',count:2})
-  const request={target,receiptId:receipt.id}
+  const wire=dispatch.mock.calls[0]![1]
+  expect(wire).not.toContain('message 33')
+  const input=/amux automation hits --input -[^\n]*\n([^\n]+)/.exec(wire)
+  expect(input).toBeTruthy()
+  const request=JSON.parse(input![1]!)
+  expect(request).toEqual({target,receiptId:receipt.id})
   f.changeMain('private')
   f.reopen()
   const hooks=f.host.automationHooks

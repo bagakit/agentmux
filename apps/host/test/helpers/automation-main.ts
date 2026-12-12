@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { expect, onTestFinished, vi } from 'vitest'
 import { AgentMuxSpatialStateStore, type ContextSignal, type UserContextChannel } from '@agentmux/core'
+import { MoteDialogueStore } from '@agentmux/core/mote-dialogue-store'
 import { AgentMuxNotesStorage } from '@agentmux/core/notebook-store'
 import { createConnectionServices } from '@agentmux/connectors'
 import { AgentMuxControlServer } from '../../../../packages/core/src/public-rpc-server.js'
@@ -10,7 +11,7 @@ import { runCompiledObjectCli } from '../../../../packages/core/test/helpers/obj
 import { createHostContent } from '../../src/content-owner.js'
 import { createHostContext } from '../../src/context/index.js'
 import { createHostMoteChat } from '../../src/mote-chat.js'
-import { createHostMoteMainReader } from '../../src/mote-dialogue.js'
+import { createHostMoteMainReader, createHostMoteDialogue } from '../../src/mote-dialogue.js'
 import { createMoteScheduleThreads } from '../../src/mote-schedule-threads.js'
 
 /** Real MOTE role, private membership, RPC, durable input and Context stores.
@@ -56,7 +57,10 @@ export async function automationMainFixture() {
   const resource = async()=>({path,moteId:original.identity!.moteId,executors:()=>[]})
   const threads = createMoteScheduleThreads({path:join(f.root,'threads.sqlite'),resource,
     client:()=>f.client,owners:{main,agents:{resolve:unexpected}},launch:unexpected})
+  const moteDialogue = createHostMoteDialogue({main,spatial,store:new MoteDialogueStore(join(f.root,'main.sqlite')),
+    clientForHost:host=>host==='local' ? f.client : unexpected()})
   const server = new AgentMuxControlServer({socketPath:join(f.root,'work.sock'),coreClients:f.coreClients,
+    files:content.files!,spatialState:spatial,moteDialogue,
     userContext:context.owner,automationHooks:context.automationHooks})
   await server.start()
   onTestFinished(()=>server.stop())
@@ -65,6 +69,17 @@ export async function automationMainFixture() {
   onTestFinished(()=>user.dispose())
   const agent = await connectAgentMuxRpc({endpoint,credentials:{agentSessionId:'primary',capability:f.capability}})
   onTestFinished(()=>agent.dispose())
+  const submit = async (prompt:string,operationId:string)=>{
+    await user.call('space.mote.dialogue.input.submit',{target,expectedRoleRevision:original.roleRevision!,input:{
+      agentSessionId:'primary',operationId,prompt,expectedRun:{runId:prior.run.runId},execution:'immediate',
+      admissionIntent:{kind:'native-conversation',source:{providerId:'codex',nativeSessionId:'primary-native'}}
+    }})
+    return vi.waitFor(()=>{
+      const entry=f.writes.find(item=>item.key?.kind==='prompt' && item.key.submissionId===operationId)
+      if (!entry) throw Error('Original private Main submission not yet visible')
+      return entry
+    },{timeout:10000})
+  }
   const ref = {target,subscriptionId}
   const grant = {...ref,source,userId:'local' as const}
   await user.call('context.subscribe',{...grant,subscriptionId:'older-room',source:{...source,channelId:'release-v1'}})
@@ -102,5 +117,5 @@ export async function automationMainFixture() {
     return {latest,entry}
   }
   context.runner.start({threads,resource})
-  return {target,ref,source,delegate,user,agent,cli,arrive,delivered,collect,send,unexpected,writes:f.writes}
+  return {path,submit,target,ref,source,delegate,user,agent,cli,arrive,delivered,collect,send,unexpected,writes:f.writes}
 }

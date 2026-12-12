@@ -31,6 +31,12 @@ it('lets the authenticated private Main watch the exact room through amux, read 
   expect(entry.thread).toBe('primary-native')
   expect(entry.wire).toContain(request.rule.prompt)
   expect(entry.wire).not.toContain('Thursday 16:00')
+  expect(entry.wire).toContain('amux mote playbook watch')
+  const input=/amux automation (hit) --input -[^\n]*\n([^\n]+)/.exec(entry.wire)
+  expect(input).toBeTruthy()
+  const evidence=await cli('automation',input![1]!,JSON.parse(input![2]!))
+  expect(evidence).toMatchObject({receiptId:latest.id,source:f.source,event:{text:body}})
+  expect((await f.user.call('context.sharing',{source:f.source})).items[0]?.latest?.execution?.status).toBe('accepted')
   const page=await cli('context','events',{subscriptionId})
   expect(page.events).toMatchObject([{id:'arrival-1',truncated:true}])
   expect(page.events[0].text).not.toContain('Thursday 16:00')
@@ -41,7 +47,8 @@ it('lets the authenticated private Main watch the exact room through amux, read 
   const batch=await cli('automation','hits',matches)
   expect(batch).toMatchObject({source:f.source,items:[{sequence:address.sequence,truncated:true}],next:null})
   const hit={...matches,sequence:batch.items[0].sequence}
-  expect((await cli('automation','hit',hit)).event).toEqual(original.event)
+  expect(JSON.parse(input![2]!)).toEqual(hit)
+  expect(evidence.event).toEqual(original.event)
   await expect(f.agent.call('automation.hit',{...hit,after:1})).rejects.toMatchObject(denied)
   await expect(f.agent.call('context.send',{subscriptionId,operationId:'without-approval'})).rejects.toMatchObject(denied)
   const stopped=await cli('automation','hook',{...request,enabled:false,rule:{...request.rule,revision:configured.rules[0].revision}})
@@ -60,4 +67,24 @@ it('lets the authenticated private Main watch the exact room through amux, read 
   expect(f.writes).toHaveLength(1)
   expect(f.send).not.toHaveBeenCalled()
   expect(f.unexpected).not.toHaveBeenCalled()
+},60000)
+
+it('delivers the ordinary Mote entry and opens the same Home through the private CLI',async()=>{
+  const f=await automationMainFixture()
+  const prompt='Follow this week’s release. Tell me here only if the confirmed time changes.'
+  const input=await f.submit(prompt,'original-request')
+  expect(input.wire).toContain(prompt)
+  expect(input.thread).toBe('primary-native')
+  const entry=input.wire.match(/amux (mote --skill)/)?.[1]
+  expect(entry).toBeDefined()
+  const guide=await f.cli(entry!.split(' '))
+  expect(guide.code,guide.stderr).toBe(0)
+  expect(guide.stdout).toContain('amux mote playbook matter')
+  const {zoneId,expectedResource:r}=f.target
+  const source=await f.cli(['file','read','--zone',zoneId,'--path','MOTE.md','--host',r.hostId,
+    '--workspace',r.workspaceId,'--workspace-path',r.workspacePath])
+  expect(source.code,source.stderr).toBe(0)
+  expect(JSON.parse(source.stdout).result).toMatchObject({resource:{zonePath:f.path},result:{status:'read'}})
+  expect(f.writes).toHaveLength(1)
+  expect(f.collect).not.toHaveBeenCalled()
 },60000)
