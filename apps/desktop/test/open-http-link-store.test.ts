@@ -162,6 +162,9 @@ describe('HTTP link routing ownership', () => {
 
   it('atomically publishes a Launcher Tab in the exact origin group before creating its Browser', async () => {
     const origin = setupOrigin()
+    const source = useAppStore.getState().tabs[origin.tabId!]!
+    const location = { space: { spaceId: 'source-space', zoneId: 'source-zone' }, topicId: 'source-topic' }
+    useAppStore.setState({ tabs: { [source.id]: { ...source, ...location } } })
     const pending = deferred<BrowserSnapshot>()
     const create = vi.spyOn(api.browser, 'create').mockImplementation(async (regionId, url) => {
       const state = useAppStore.getState()
@@ -178,11 +181,13 @@ describe('HTTP link routing ownership', () => {
     const opening = useAppStore.getState().openHttpLink(origin, 'https://example.com/docs', 'tab')
     const pendingTab = Object.values(useAppStore.getState().tabs).find((tab) => tab.id !== origin.tabId)!
     const regionId = pendingTab.layout.activeRegionId
+    expect(pendingTab).toMatchObject(location)
     expect(pendingTab.regions[regionId]).toMatchObject({ kind: 'launcher', workspaceId: 'workspace' })
 
     pending.resolve(browserSnapshot(regionId, 'https://example.com/docs'))
     await opening
 
+    expect(useAppStore.getState().tabs[pendingTab.id]).toMatchObject(location)
     expect(create).toHaveBeenCalledWith(regionId, 'https://example.com/docs', origin.workspaceId, undefined, undefined)
     expect(useAppStore.getState().tabs[pendingTab.id]?.regions[regionId]).toMatchObject({
       kind: 'browser',
