@@ -38,6 +38,30 @@ async function command(label?: string) {
   return { root, path }
 }
 
+it.runIf(process.platform === 'darwin')('abandons a stalled declaration but keeps a slow export that is producing schema files', async () => {
+  const f = await command()
+  const script = `#!/bin/sh
+if [ "$1" = app-server ]; then
+  for directory in "$@"; do :; done
+  echo "$directory" >> probes
+  if [ ! -f ready ]; then exec sleep 60; fi
+  echo '{}' > "$directory/First.json"
+  sleep 6
+fi
+` + codexLaunchCli()
+  await writeFile(f.path, script)
+  const prompt = 'Original request'
+  const plan = { command: f.path, args: ['--', prompt], env: {} }
+  const start = () => prepareFixtureLaunch(plan, 'original', { kind: 'create', prompt })
+  expect(await start()).toEqual({ plan, managedLaunchRelease: { state: 'unconfirmed', reason: 'probe-failed' } })
+  await writeFile(join(f.root, 'ready'), '')
+  const prepared = await Promise.all([start(), start()])
+  for (const result of prepared) expect(result.nativeActor?.launch).toEqual({ command: plan.command, args: plan.args })
+  const directories = (await readFile(join(f.root, 'probes'), 'utf8')).trim().split('\n')
+  expect(directories).toHaveLength(2)
+  for (const directory of directories) await expect(readFile(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 25_000)
+
 it.runIf(process.platform === 'darwin')('qualifies create, preserving the original Provider invocation and Electron Node contract in the final launch plan', async () => {
   const f = await command(), original = { command: f.path, args: ['--no-alt-screen', '--model', 'original-model', '--dangerously-bypass-hook-trust', '--', 'Original initial prompt'], env: { ORIGINAL_FIXTURE: 'kept' } }
   const prepared = await prepareFixtureLaunch(original, 'original-lifecycle', { kind: 'create', prompt: 'Original initial prompt' })
