@@ -76,9 +76,9 @@ import { SurveyOpeningPage } from './components/SurveyOpeningPage'
 import { workbenchNavigationTabs, workbenchSessionCatalog, workbenchSessionSelector } from './lib/workbench-navigation-catalog'
 import { mainRegionReference, workbenchZoneProjection } from './lib/desktop-focus-navigation'
 import { layoutForLogicalRegionFocus } from './lib/region-focus'
-import { effectiveSessionViewMode, sessionPresentationById } from './lib/session-presentation'
+import { effectiveSessionViewMode, sessionPresentationById, uniqueSessionPresentation } from './lib/session-presentation'
 import type { WorkfaceClickTiming } from './lib/renderer-event-clock'
-import { tabSwitchObservation } from './lib/tab-switch-observation'
+import { tabSwitchIdentity, tabSwitchObservation } from './lib/tab-switch-observation'
 import { isSessionSurface } from './lib/workbench-surface-kinds'
 import { SpaceContentPresentationContext, useSpaceContentPresentationOwner } from './lib/space-content-presentation'
 import { MoteSpaceFrame } from './components/MoteSpaceFrame'
@@ -409,7 +409,8 @@ function DesktopApp() {
     return true
   }, [workbenchSpaceSelection])
   const selectFocusContext = useCallback((id: string, reference?: WorkbenchProjectionSelection, click?: WorkfaceClickTiming) => {
-    const selected = useAppStore.getState().focusExecutionSession(id, reference, { placeRunning: !spatialDirectory.issue })
+    const before = useAppStore.getState()
+    const selected = before.focusExecutionSession(id, reference, { placeRunning: !spatialDirectory.issue })
     setFocusWorkfaceView(selected ? 'tab' : 'unconfirmed')
     if (!click || !selected) return selected
     const state = useAppStore.getState()
@@ -419,7 +420,9 @@ function DesktopApp() {
     if (!surface || !isSessionSurface(surface) || surface.sessionId !== id) return selected
     const target = { ...selection, presentationId: FOCUS_WORKBENCH_PRESENTATION_ID }
     const mode = surface.kind === 'terminal' ? 'terminal' : effectiveSessionViewMode(state, id)
-    const observation = tabSwitchObservation.begin(target, mode, click.eventTimestamp, click.start, 'focus-card-click')
+    const session = mode === 'terminal' && uniqueSessionPresentation(before.sessions, id)
+    const identity = session ? tabSwitchIdentity(session) : null
+    const observation = tabSwitchObservation.begin(target, mode, identity, click.eventTimestamp, click.start, 'focus-card-click')
     tabSwitchObservation.selected(target, 'selection-owner')
     tabSwitchObservation.actionEnded(observation, 'returned')
     return selected

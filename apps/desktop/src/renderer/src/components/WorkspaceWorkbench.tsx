@@ -15,7 +15,7 @@ import { TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { motePinnedTab, moteTabOrder } from '../lib/mote-quick-preferences'
 import { layoutForLogicalRegionFocus, logicalRegionId } from '../lib/region-focus'
-import { tabSwitchObservation } from '../lib/tab-switch-observation'
+import { tabSwitchIdentity, tabSwitchObservation } from '../lib/tab-switch-observation'
 import { trustedRendererEventTimestamp } from '../lib/renderer-event-clock'
 import { workbenchProjectionTabReference } from '../lib/workbench-projection'
 import { projectedNameRevision } from '../lib/name-authority'
@@ -44,7 +44,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { createPortal } from 'react-dom'
 import { lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { effectiveSessionViewMode, sessionPresentationById } from '../lib/session-presentation'
+import { effectiveSessionViewMode, sessionPresentationById, uniqueSessionPresentation } from '../lib/session-presentation'
 import { useWorkbenchActivityPresentation, useWorkbenchRegionLabels, useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
 import { Panel, PanelGroup, type ImperativePanelGroupHandle } from 'react-resizable-panels'
 import { WorkbenchSplitHandle } from './WorkbenchSplitHandle'
@@ -413,9 +413,13 @@ function SortableWorkbenchTab({
           onClick={event => {
             const handlerStartMonoMs = performance.now()
             const selectedSurface = tab.regions[switchTarget.regionId]
-            const mode = selectedSurface?.kind === 'agent' ? effectiveSessionViewMode(useAppStore.getState(), selectedSurface.sessionId)
+            const state = useAppStore.getState()
+            const mode = selectedSurface?.kind === 'agent' ? effectiveSessionViewMode(state, selectedSurface.sessionId)
               : selectedSurface?.kind === 'terminal' ? 'terminal' : selectedSurface ? 'other' : 'unknown'
-            const observationId = tabSwitchObservation.begin(switchTarget, mode, trustedRendererEventTimestamp(event.nativeEvent, window), handlerStartMonoMs)
+            const session = mode === 'terminal' && selectedSurface && isSessionSurface(selectedSurface) &&
+              uniqueSessionPresentation(state.sessions, selectedSurface.sessionId)
+            const identity = session ? tabSwitchIdentity(session) : null
+            const observationId = tabSwitchObservation.begin(switchTarget, mode, identity, trustedRendererEventTimestamp(event.nativeEvent, window), handlerStartMonoMs)
             let actionResult: 'returned' | 'threw' = 'threw'
             try {
               if (projection) selectWorkbenchProjectionTab(projection, group.id, tab)

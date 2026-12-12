@@ -1,14 +1,24 @@
 import type { RendererTabSwitchCost, RendererTabSwitchTarget, RendererTabSwitchTerminal } from '@agentmux/core/control'
+import type { TerminalSessionSnapshot } from '../../../shared/contracts'
 
 const key = (target: RendererTabSwitchTarget) => JSON.stringify([target.presentationId, target.displayWorkspaceId, target.groupId, target.tabId, target.regionId])
+
+/** A display Session can be an alias. Keep only the original control identity for the lifetime of the click. */
+export function tabSwitchIdentity({ id, hostId, control }: Pick<TerminalSessionSnapshot, 'id' | 'hostId' | 'control'>) {
+  return { sessionId: id, runId: control.run.runId, hostId, controlHostId: control.hostId, kind: control.kind,
+    controlId: control.kind === 'agent' ? control.agentSessionId : control.runId }
+}
+type Identity = ReturnType<typeof tabSwitchIdentity>
+export type TabSwitchReader = () => (RendererTabSwitchTerminal & Identity) | null
+
 /** A local frame and an open input gate are observations, never paint or input acknowledgements. */
 export function createTabSwitchObservation(now = () => performance.now(), wall = Date.now,
   requestFrame = (callback: FrameRequestCallback) => requestAnimationFrame(callback),
   cancelFrame = (id: number) => cancelAnimationFrame(id)) {
   const records: RendererTabSwitchCost[] = []
   const placements = new Map<string, Set<() => boolean>>()
-  const terminals = new Map<string, Set<() => RendererTabSwitchTerminal | null>>()
-  let serial = 0, active: { record: RendererTabSwitchCost; key: string; start: number } | null = null
+  const terminals = new Map<string, Set<TabSwitchReader>>()
+  let serial = 0, active: { record: RendererTabSwitchCost; key: string; start: number; original: Identity | null } | null = null
   let frame: number | null = null
   const cancel = () => { if (frame !== null) cancelFrame(frame); frame = null }
   const elapsed = () => active!.record.elapsedMs = Math.max(active!.record.elapsedMs, 0, now() - active!.start)
@@ -26,22 +36,28 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
     if (matches?.size !== 1) return undefined
     try { return matches.values().next().value!() } catch { return undefined }
   }
-  function originalTerminal(facts: RendererTabSwitchTerminal): boolean {
-    const previous = active?.record.terminal
-    if (previous && (previous.sessionId !== facts.sessionId || previous.runId !== facts.runId)) {
-      finish('superseded'); return false
+  function readTerminal(): RendererTabSwitchTerminal | undefined {
+    // The first reader can arrive after an independent Resume at the same Region.
+    if (!active?.original) return
+    const original = active.original
+    const current = readOne(terminals, active.key)
+    if (!current) return
+    const { hostId, controlHostId, kind, controlId, ...facts } = current
+    if (original.hostId !== hostId || original.controlHostId !== controlHostId || original.kind !== kind || original.controlId !== controlId ||
+        original.sessionId !== facts.sessionId || original.runId !== facts.runId) {
+      finish('superseded'); return
     }
-    return true
+    return facts
   }
   function observe(): void {
     if (!active || active.record.state !== 'pending' || active.record.mode !== 'terminal') return
     const record = active.record
-    const facts = readOne(terminals, active.key)
-    if (facts && !originalTerminal(facts)) return
+    const facts = readTerminal()
+    if (active?.record !== record) return
     const placed = readOne(placements, active.key) === true
     if (placed) record.placedMs ??= elapsed()
     if (facts) {
-      record.terminal = { ...facts }
+      record.terminal = facts
       if (facts.visible) record.terminalVisibleMs ??= elapsed()
       if (facts.visible && facts.revealed) record.terminalMs ??= elapsed()
       if (facts.visible && facts.revealed && facts.acceptsInput) record.inputReadyMs ??= elapsed()
@@ -55,13 +71,13 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
       frame = requestFrame(() => {
         if (active?.record !== record) return
         frame = null
-        const current = readOne(terminals, active.key)
-        if (current && !originalTerminal(current)) return
+        const current = readTerminal()
+        if (active?.record !== record) return
         const placed = readOne(placements, active.key) === true
         if (!placed || !current?.visible || !current.revealed) {
           record.pendingStage = !placed ? 'placement' : 'terminal'; return
         }
-        record.terminal = { ...current }; record.frameMs = elapsed(); record.pendingStage = 'input-gate'
+        record.terminal = current; record.frameMs = elapsed(); record.pendingStage = 'input-gate'
         if (current.acceptsInput) record.inputReadyMs ??= elapsed()
         if (current.acceptsInput || current.readOnly) finish('observed')
       })
@@ -83,7 +99,7 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
     }
   }
   return {
-    begin(target: RendererTabSwitchTarget, mode: RendererTabSwitchCost['mode'], eventTimestamp: number | null, start = now(),
+    begin(target: RendererTabSwitchTarget, mode: RendererTabSwitchCost['mode'], original: Identity | null, eventTimestamp: number | null, start = now(),
       source: RendererTabSwitchCost['source'] = 'tab-click') {
       finish('superseded')
       const eventAtMonoMs = eventTimestamp !== null && Number.isFinite(eventTimestamp) && eventTimestamp > 0 && eventTimestamp <= start
@@ -94,7 +110,7 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
         selectedMs: null, placedMs: null, terminalVisibleMs: null, terminalMs: null, frameMs: null, inputReadyMs: null,
         elapsedMs: 0, pendingStage: 'selection', state: 'pending', mode, terminal: null }
       if (records.length === 16) records.shift()
-      records.push(record); active = { record, key: key(target), start }
+      records.push(record); active = { record, key: key(target), start, original }
       observe()
       return record.id
     },
@@ -115,7 +131,7 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
     },
     observe(target: RendererTabSwitchTarget) { if (matches(target)) observe() },
     registerPlacement(target: RendererTabSwitchTarget, read: () => boolean) { return register(placements, target, read) },
-    registerTerminal(target: RendererTabSwitchTarget, read: () => RendererTabSwitchTerminal | null) { return register(terminals, target, read) },
+    registerTerminal(target: RendererTabSwitchTarget, read: TabSwitchReader) { return register(terminals, target, read) },
     omitted(): number { return serial - records.length },
     snapshot(): RendererTabSwitchCost[] {
       if (active) elapsed()

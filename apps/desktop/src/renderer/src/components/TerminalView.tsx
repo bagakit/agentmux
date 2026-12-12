@@ -10,11 +10,11 @@ import { clientIncidentDispatcher, createClientIncidentRecorder } from '../lib/c
 import { createTerminalInteractionObservation } from '../lib/terminal-interaction-observation'
 import { observeTerminalAttachment } from '../lib/terminal-attachment-observation'
 import type { TerminalSessionSource } from '../lib/terminal-session-source'
-import { tabSwitchObservation } from '../lib/tab-switch-observation'
+import { tabSwitchIdentity, tabSwitchObservation, type TabSwitchReader } from '../lib/tab-switch-observation'
 import { useWorkbenchBrowserPresentation, type WorkbenchPresentation } from '../lib/workbench-presentation'
 import { subscribeTerminalInput } from '@agentmux/client-ui/terminal/input'
 import { activateTerminalImages } from '@agentmux/client-ui/terminal/images'
-import type { AgentMuxTerminalViewObservation, RendererTabSwitchTerminal, RendererTerminalCleanupContext, RendererTerminalWriteContext } from '@agentmux/core/control'
+import type { AgentMuxTerminalViewObservation, RendererTerminalCleanupContext, RendererTerminalWriteContext } from '@agentmux/core/control'
 import type { AgentMuxRunAttachment, AgentMuxTerminalReplyProfile, AgentMuxTerminalResize } from '@agentmux/core'
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
@@ -309,7 +309,7 @@ function TerminalViewOwner({
   const rootRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const observationReaderRef = useRef<(() => AgentMuxTerminalViewObservation | undefined) | null>(null)
-  const switchReaderRef = useRef<(() => RendererTabSwitchTerminal | null) | null>(null)
+  const switchReaderRef = useRef<TabSwitchReader | null>(null)
   const presentation = useWorkbenchBrowserPresentation()
   const reference = presentation.reference
   const displayOrigin: OpenHttpLinkOrigin | undefined = sessionSource ? undefined : linkOrigin && reference ? { ...linkOrigin,
@@ -1184,13 +1184,16 @@ function TerminalViewOwner({
       }
     }
     observationReaderRef.current = readObservation
-    const readSwitch = (): RendererTabSwitchTerminal | null => disposed || terminalRef.current !== terminal ? null : ({
-      sessionId: session.id, runId: session.control.run.runId, readySinceAt,
+    const switchIdentity = tabSwitchIdentity(session)
+    const readSwitch: TabSwitchReader = () => disposed || terminalRef.current !== terminal ? null : ({
+      ...switchIdentity, readySinceAt,
       visible: visibleRef.current && terminalRoot.isConnected && !terminalRoot.closest('[hidden], [inert]'),
       revealed, liveReady: readyForLiveOutput, acceptsInput: acceptsCurrentInput(), readOnly: readOnlyRef.current,
       replaying: replayingContinuation
     })
+    // The initial layout effect registered an empty reader. Publish visibility before awaiting attachment.
     switchReaderRef.current = readSwitch
+    if (switchTarget) tabSwitchObservation.observe(switchTarget)
     const currentInputElement = () =>
       !disposed && terminalRef.current === terminal && visibleRef.current &&
       Boolean(terminal.element?.isConnected && !terminal.element.closest('[hidden], [inert]'))
