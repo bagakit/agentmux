@@ -67,6 +67,14 @@ Hooks 允许按已保存配置预演群消息、原生群提及或私聊，说�
 
 同一 Mote 的时间与事件入口并列。执行规则可选择共用或专属工作位置，配置指令和事件条件，确认后可查看、暂停、恢复和停用。用户单独决定是否委托 Main 配置，按订阅选择只允许计数、允许唤醒主对话，或允许专属 Thread 读命中及可选的前后文。日历可按批次查命中和可见预览。仅查看、编辑或保存不启动 Agent。参见[时间与事件共用执行 Thread](motes-and-coordination.md#时间与事件共用执行-thread)。
 
+### 跨会话跟进一件事
+
+需要持续跟进的决定、风险或承诺，可从[观察指南](../../../packages/core/guides/actions/mote-watch.md)进入 `amux mote playbook matter`。先核对上次决定、相关人和时间范围。同一群里可以有几件事，同一件事也可以在不同对话里推进。一次性提问直接回答。只有满足用户约定的提醒条件时，才在约定的对话里说明变化、影响和下一步。
+
+[事项指南与模板](../../../packages/core/guides/actions/mote-matter.md)可离线读取。优先沿用现有记录。首次获准保存且需要新建时，在原 Mote Home 的 `wiki/matters/` 下先写一页 Markdown，再在 `index.md` 加一行相对链接。单页保留当前判断、决定依据、等待中的承诺和下次核对条件。中断后查原页补链，结案或重启跟进沿用同一页。
+
+观察、保存和安排下次检查分别受权。共享页及索引只能使用其读者可见的依据，标题和链接也遵守同一范围。读取指南或写笔记不会启用 Hook、创建 Schedule 或发送消息。实际执行以原规则和回执为准。
+
 ### Automation 设置分组
 
 Automation 归入 Infra。Schedules 配置新安排的默认时区，具体时间规则由原目标的安排入口管理。Hooks 按本机 Mote Home 展示已授权来源和对应的事件开关，只改变这个来源的触发规则。授权或撤销访问仍在 Human Context，已有订阅沿 Mote 下的 Agent Context 查看。未授权时提供授权入口，读取失败时允许原地重试。事件含义与记录范围见[Mote 安排日历](motes-and-coordination.md#mote-安排日历)。Agent CLI 的[受管 Hooks](agent-hooks.md)仍由 Provider 配置。

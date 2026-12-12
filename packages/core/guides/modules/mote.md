@@ -52,6 +52,7 @@ establishes neither a role nor actual use of the guide.
 | --- | --- |
 | Club messages, discussions, membership or Group files | [Group](../actions/mote-group.md "amux:ref code") |
 | Watch a subscribed conversation for changes, suggest a private next step or stop watching | [Watch](../actions/mote-watch.md "amux:ref code") |
+| Follow one matter across chats, update a decision or revisit a commitment | [Matter](../actions/mote-matter.md "amux:ref code") |
 | Private messages between Motes | [Direct](../actions/mote-direct.md "amux:ref code") |
 | Assign or link work, check member input, follow reports or act on a heartbeat | [Team](../actions/mote-team.md "amux:ref code") |
 | Inspect Thread history, Main setup, rollover, recovery or input receipts | [Main](../actions/mote-main.md "amux:ref code") |
