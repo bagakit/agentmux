@@ -65,17 +65,15 @@ type Opening = {
 };
 type Reservation = {
   link: Link;
-  token: string;
   requestId: string;
-  timer: NodeJS.Timeout;
+  claimed: boolean;
   accept(ws: WebSocket): void;
-  fail(error: Error): void;
+  fail(): void;
 };
 type Pending = {
   link: Link;
-  timer: NodeJS.Timeout;
   resolve(token: string): void;
-  reject(error: Error): void;
+  fail(): void;
 };
 export interface RelayMeshPorts {
   publishers(): {
@@ -351,18 +349,8 @@ export class RelayMeshNetwork {
         this.publish();
       }
       this.cancelInvalidOpenings();
-      for (const [id, pending] of this.pending)
-        if (pending.link === link) {
-          clearTimeout(pending.timer);
-          this.pending.delete(id);
-          pending.reject(failure());
-        }
-      for (const [id, reservation] of this.reservations)
-        if (reservation.link === link) {
-          clearTimeout(reservation.timer);
-          this.reservations.delete(id);
-          reservation.fail(failure());
-        }
+      for (const pending of this.pending.values()) if (pending.link === link) pending.fail();
+      for (const reservation of this.reservations.values()) if (reservation.link === link) reservation.fail();
       this.retry(peerId);
     });
     return link;
@@ -466,23 +454,17 @@ export class RelayMeshNetwork {
     const requestId = meshString(frame.requestId);
     if (frame.type === 'reserved') {
       const pending = this.pending.get(requestId);
-      if (!pending || pending.link !== link)
-        throw failure();
-      clearTimeout(pending.timer);
-      this.pending.delete(requestId);
-      pending.resolve(meshString(frame.token));
+      // A cancelled request can race its reply. Only its original link may settle it.
+      if (pending?.link !== link) return;
+      try { pending.resolve(meshString(frame.token)); }
+      catch { pending.fail(); }
       return;
     }
     if (frame.type === 'failed') {
       const pending = this.pending.get(requestId);
-      if (pending?.link === link) {
-        clearTimeout(pending.timer);
-        this.pending.delete(requestId);
-        pending.reject(failure());
-      }
-      for (const [token, reservation] of this.reservations) if (reservation.link === link && reservation.requestId === requestId) {
-        clearTimeout(reservation.timer); this.reservations.delete(token); reservation.fail(failure());
-      }
+      if (pending?.link === link) pending.fail();
+      for (const reservation of this.reservations.values())
+        if (reservation.link === link && reservation.requestId === requestId) reservation.fail();
       return;
     }
     if (frame.type !== 'open')
@@ -818,12 +800,17 @@ export class RelayMeshNetwork {
     if ([...this.reservations.values()].filter(r => r.link === link).length >= 128)
       throw failure();
     if (signal.aborted) throw failure();
-    const cleanup = () => { clearTimeout(timer); this.reservations.delete(token); signal.removeEventListener('abort', abort); };
-    const abort = () => { cleanup(); fail(failure()); };
+    const cleanup = () => {
+      if (!this.reservations.delete(token)) return false;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      return true;
+    };
+    const abort = () => { if (cleanup()) fail(failure()); };
     const token = nonce(), timer = setTimeout(abort, 10000).unref();
-    this.reservations.set(token, { link, requestId, token, timer,
-      accept: ws => { cleanup(); if (signal.aborted) ws.terminate(); else accept(ws); },
-      fail: error => { cleanup(); fail(error); },
+    this.reservations.set(token, { link, requestId, claimed: false,
+      accept: ws => { if (!cleanup() || signal.aborted) ws.terminate(); else accept(ws); },
+      fail: abort,
     });
     signal.addEventListener('abort', abort, { once: true });
     return token;
@@ -861,7 +848,7 @@ export class RelayMeshNetwork {
         const cleanup = () => { clearTimeout(timer); this.pending.delete(requestId); signal.removeEventListener('abort', abort); };
         const abort = () => { cleanup(); reject(failure()); };
         const timer = setTimeout(abort, 10000).unref();
-        this.pending.set(requestId, { link, timer, resolve: token => { cleanup(); resolve(token); }, reject: error => { cleanup(); reject(error); } });
+        this.pending.set(requestId, { link, resolve: token => { cleanup(); resolve(token); }, fail: abort });
         signal.addEventListener('abort', abort, { once: true });
         this.send(link, { type: 'open', requestId, open: wire });
       });
@@ -963,13 +950,19 @@ export class RelayMeshNetwork {
     }
     else {
       const authorization = request.headers.authorization, token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '', r = this.reservations.get(token);
-      if (!r || r.link.peerId !== peerId || this.links.get(peerId) !== r.link || !r.link.active) {
+      if (!r || r.claimed || r.link.peerId !== peerId || this.links.get(peerId) !== r.link || !r.link.active) {
         rejectUpgrade(socket);
         return;
       }
-      this.reservations.delete(token);
-      clearTimeout(r.timer);
-      this.data.handleUpgrade(request, socket, head, ws => { this.ownDataSocket(ws, peerId); ws.pause(); r.accept(ws); });
+      // Claim once, but keep cancellation and expiry until ws actually accepts the socket.
+      r.claimed = true;
+      socket.once('close', r.fail);
+      this.data.handleUpgrade(request, socket, head, ws => {
+        socket.off('close', r.fail);
+        this.ownDataSocket(ws, peerId);
+        ws.pause();
+        r.accept(ws);
+      });
     }
   };
   private ownDataSocket(socket: WebSocket, peerId: string): void {
@@ -1015,16 +1008,8 @@ export class RelayMeshNetwork {
       l.ws.terminate();
     for (const c of this.circuits.values())
       c.socket.terminate();
-    for (const r of this.reservations.values()) {
-      clearTimeout(r.timer);
-      r.fail(failure());
-    }
-    this.reservations.clear();
-    for (const p of this.pending.values()) {
-      clearTimeout(p.timer);
-      p.reject(failure());
-    }
-    this.pending.clear();
+    for (const reservation of this.reservations.values()) reservation.fail();
+    for (const pending of this.pending.values()) pending.fail();
     for (const server of [this.controls, this.data])
       for (const ws of server.clients)
         ws.terminate();
