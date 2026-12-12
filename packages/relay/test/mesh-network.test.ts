@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { createServer } from 'node:net';
-import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpServer, request as requestHttp } from 'node:http';
 import { connect as connectSocket } from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -270,8 +270,8 @@ async function encryptedSocket(ws: WebSocket, publicKey: Uint8Array) {
   await vi.waitFor(() => expect(opened).toBe(true), { timeout: 10000 });
   return { ws, channel, messages };
 }
-async function rawPeer(port: number, identity: RelayMeshIdentity, networkId = 'private-three-gateway', replayedProof?: string) {
-  const ws = new WebSocket('ws://127.0.0.1:' + port + '/mesh', { headers: { 'x-agentmux-mesh-peer': identity.peerId } });
+async function rawPeer(endpoint: number | WebSocket, identity: RelayMeshIdentity, networkId = 'private-three-gateway', replayedProof?: string) {
+  const ws = typeof endpoint === 'number' ? new WebSocket('ws://127.0.0.1:' + endpoint + '/mesh', { headers: { 'x-agentmux-mesh-peer': identity.peerId } }) : endpoint;
   cleanup.push(() => ws.terminate());
   ws.on('error', () => { });
   const local = { type: 'hello', networkId, peerId: identity.peerId, epoch: identity.epoch, nonce: randomBytes(24).toString('base64url') };
@@ -288,8 +288,9 @@ async function rawPeer(port: number, identity: RelayMeshIdentity, networkId = 'p
       ws.send(JSON.stringify({ type: 'proof', signature: replayedProof ?? proof }));
     }
   });
-  ws.once('open', () => ws.send(JSON.stringify(local)));
-  await once(ws, 'open');
+  const hello = () => ws.send(JSON.stringify(local));
+  if (ws.readyState === WebSocket.OPEN) hello();
+  else { ws.once('open', hello); await once(ws, 'open'); }
   return { ws, frames, get remote() { return remote; }, get proof() { return proof; }, get connectionId() { return connectionId; },
     record(body: Omit<RelayMeshRecord, 'signature'>, signer = identity) { ws.send(JSON.stringify({ type: 'record', record: { ...body, signature: signMesh(body, signer) } })); } };
 }
@@ -426,7 +427,7 @@ it.each(['revoke', 'stop'])('cancels the original held data upgrade before %s ca
     await vi.waitFor(() => expect(localOriginal.messages).toEqual(['original-local-publisher-still-usable']));
   }
 }, 30000);
-it('atomically claims pending circuit identity and consumes each data reservation only once', async () => {
+async function circuitFixture() {
   const t = await topology(), alpha = await publisher(t.c.port, 'alpha'), identity = keys();
   await vi.waitFor(() => expect(t.a.resolvePublisher('alpha')?.hops).toBe(2));
   await addRawMember(t, identity);
@@ -442,6 +443,75 @@ it('atomically claims pending circuit identity and consumes each data reservatio
   });
   const circuitId = 'same-original-circuit', open = { circuitId, route, edges, index: 1,
     signature: signMesh({ purpose: 'agentmux-relay-mesh-circuit/1', networkId: 'private-three-gateway', circuitId, route, edges }, identity) };
+  return { t, alpha, identity, peer, circuitId, open };
+}
+it('releases the original circuit after a refused data handshake without reopening the consumed token', async () => {
+  const { t, alpha, identity, peer, open } = await circuitFixture();
+  const reserve = async (requestId: string) => {
+    peer.ws.send(JSON.stringify({ type: 'open', requestId, open }));
+    const answer = () => peer.frames.find(frame => frame.requestId === requestId);
+    await vi.waitFor(() => expect(answer()).toBeDefined());
+    expect(answer()).toMatchObject({ type: 'reserved', token: expect.any(String) });
+    return answer().token as string;
+  };
+  const headers = (token: string) => ({ authorization: 'Bearer ' + token, 'x-agentmux-mesh-peer': identity.peerId });
+  // The HTTP upgrade reaches the data listener but ws cannot accept this incomplete handshake.
+  const incomplete = async (token: string) => {
+    const request = requestHttp({ host: '127.0.0.1', port: t.a.port, path: '/mesh/data', agent: false,
+      headers: { ...headers(token), connection: 'Upgrade', upgrade: 'websocket' } });
+    request.end();
+    const [response] = await once(request, 'response');
+    response.resume();
+    return response.statusCode;
+  };
+  const token = await reserve('interrupted');
+  expect(await incomplete(token)).toBe(400);
+  expect(await incomplete(token)).toBe(403);
+  const replacement = await reserve('retry');
+  expect(replacement).not.toBe(token);
+  const resumed = await encryptedSocket(new WebSocket('ws://127.0.0.1:' + t.a.port + '/mesh/data', { headers: headers(replacement) }), alpha.daemon.publicKey);
+  await resumed.channel.send('new-attempt');
+  await vi.waitFor(() => expect(resumed.messages).toEqual(['new-attempt']));
+});
+it.each(['late', 'invalid'])('isolates %s reservation replies to the original request on the shared control link', async mode => {
+  const [local, remote] = [keys(), keys()] as const;
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  cleanup.push(() => new Promise<void>(resolve => {
+    for (const socket of server.clients) socket.terminate();
+    server.close(() => resolve());
+  }));
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('Missing peer listener');
+  const accepted = once(server, 'connection');
+  const gateway = await startRelayGateway({ port: 0, publishers: [], mesh: {
+    networkId: 'private-three-gateway', identity: local, members: [local, remote].map(({ peerId, publicKey }) => ({ peerId, publicKey })),
+    peers: [{ peerId: remote.peerId, endpoints: [{ endpoint: '127.0.0.1:' + address.port, useTls: false }] }]
+  } });
+  cleanup.push(() => gateway.stop());
+  const peer = await rawPeer((await accepted)[0], remote);
+  await vi.waitFor(() => expect(peer.frames.some(frame => frame.type === 'record')).toBe(true));
+  const announce = (revision: number) => peer.record({ ...rawRecord(peer, remote, revision), publishers: [{ serverId: 'alpha', generation: 'active' }] });
+  announce(1);
+  await vi.waitFor(() => expect(gateway.resolvePublisher('alpha')?.hops).toBe(1));
+  const client = new WebSocket(buildRelayWebSocketUrl({ endpoint: '127.0.0.1:' + gateway.port, useTls: false, serverId: 'alpha', role: 'client' }));
+  cleanup.push(() => client.terminate());
+  await once(client, 'open');
+  const request = () => peer.frames.find(frame => frame.type === 'open');
+  await vi.waitFor(() => expect(request()).toBeDefined());
+  const { requestId } = request();
+  if (mode === 'late') {
+    peer.ws.send(JSON.stringify({ type: 'failed', requestId }));
+    await vi.waitFor(() => expect(client.readyState).toBe(WebSocket.CLOSED));
+  }
+  peer.ws.send(JSON.stringify({ type: 'reserved', requestId, token: mode === 'late' ? 'expired' : null }));
+  announce(2);
+  await vi.waitFor(() => expect(client.readyState).toBe(WebSocket.CLOSED));
+  await vi.waitFor(() => expect(gateway.inspectMesh().records.find(r => r.originPeerId === remote.peerId)?.revision).toBe(2));
+  expect(gateway.inspectMesh().peers[0]?.connectionId).toBe(peer.connectionId);
+});
+it('atomically claims pending circuit identity and consumes each data reservation only once', async () => {
+  const { t, alpha, identity, peer, circuitId, open } = await circuitFixture();
   peer.ws.send(JSON.stringify({ type: 'open', requestId: 'first-reservation', open }));
   peer.ws.send(JSON.stringify({ type: 'open', requestId: 'duplicate-reservation', open }));
   await vi.waitFor(() => expect(peer.frames.some(frame => frame.type === 'failed' && frame.requestId === 'duplicate-reservation')).toBe(true));
