@@ -5283,12 +5283,16 @@ export class BrowserViewManager {
       this.applyViewport(entry, view)
       document.resolve()
     })
+    // did-fail-load has no navigation identity. A predecessor can still fail
+    // while its replacement is loading, even on a retry of the same URL.
+    let pendingFailure: (() => void) | undefined
     contents.on('did-start-navigation', (details) => {
       if (details.isMainFrame && !details.isSameDocument && entry.pendingSwitch?.view === view && entry.pendingSwitch.token === entry.switchRevision) {
         this.sitePermissions?.cancel(entry.id, contents)
         entry.pendingSwitch.navigationId = mintObjectId()
       }
       if (!details.isMainFrame || !this.owns(entry, view)) return
+      pendingFailure = undefined
       resetNativeClose()
       if (!details.isSameDocument) this.sitePermissions?.cancel(entry.id, contents)
       entry.certificateDecision?.settle(false)
@@ -5359,6 +5363,8 @@ export class BrowserViewManager {
     })
     contents.on('did-stop-loading', () => {
       if (!this.owns(entry, view)) return
+      if (entry.stoppedNavigationId !== entry.navigationId) pendingFailure?.()
+      pendingFailure = undefined
       entry.certificateDecision?.settle(false)
       if (entry.committedNavigationId === entry.navigationId && !entry.error) delete entry.restoredTitle
       this.sampleRecoveryPreview(entry, view)
@@ -5373,6 +5379,7 @@ export class BrowserViewManager {
     })
     contents.on('did-navigate', (_event, url) => {
       if (!this.owns(entry, view)) return
+      pendingFailure = undefined
       this.indexZoomScope(entry)
       entry.nativeChild?.closing?.settle(false)
       const document = entry.initialDocument
@@ -5392,6 +5399,7 @@ export class BrowserViewManager {
     })
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame || !this.owns(entry, view)) return
+      pendingFailure = undefined
       this.indexZoomScope(entry)
       entry.nativeChild?.closing?.settle(false)
       entry.committedNavigationId = entry.navigationId
@@ -5419,9 +5427,17 @@ export class BrowserViewManager {
     })
     contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3 || !this.owns(entry, view) || entry.stoppedNavigationId === entry.navigationId) return
-      this.cancelRecoveryPreview(entry)
-      entry.requestedUrl = validatedURL || entry.requestedUrl
-      entry.error = `${errorDescription} (${errorCode})`
+      const fail = () => {
+        this.cancelRecoveryPreview(entry)
+        entry.requestedUrl = validatedURL || entry.requestedUrl
+        entry.error = `${errorDescription} (${errorCode})`
+      }
+      if (contents.isLoadingMainFrame()) {
+        pendingFailure = fail
+        return
+      }
+      pendingFailure = undefined
+      fail()
       this.emit(entry)
     })
     contents.on('dom-ready', () => this.profileActivity.resume(view))
