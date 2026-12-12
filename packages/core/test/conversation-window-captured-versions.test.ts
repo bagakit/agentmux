@@ -46,7 +46,7 @@ it('an older page keeps the live version of a captured record the window already
   const capturedRead = vi.spyOn(store, 'readCapturedHistory')
   const live = await complete(value => client.readConversationChanges({ ...value, checkpoint: opened.window.checkpoint, view: opened.window.view! }), input)
   const cut = opened.window.checkpoint.frontier.cuts.find(value => value.kind === 'captured')!
-  expect(capturedRead).toHaveBeenCalledExactlyOnceWith(ref.agentSessionId, { epoch: cut.epoch, afterSequence: cut.sequence, limit: 100 })
+  expect(capturedRead).toHaveBeenCalledExactlyOnceWith(ref.agentSessionId, { epoch: cut.epoch, afterSequence: cut.sequence, limit: 100 }, undefined)
   expect(items(live).get('captured-40')).toMatchObject({ content: 'Task finished' })
   // The older page was frozen before the update, so it still holds the running version.
   const older = await read(live.window.navigation.older!)
@@ -98,7 +98,7 @@ it('opens one captured SQLite snapshot whose originals precede a late append and
   captured.mockClear()
   const transactions = vi.spyOn(f.store as unknown as { withCapturedRead(): Promise<unknown> }, 'withCapturedRead')
   const live = await complete(value => f.rpc.call('agent.conversation.changes', { ...value, view: first.window.view!, checkpoint: first.window.checkpoint }), f.input)
-  expect(captured).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, { epoch: stream.epoch, afterSequence: stream.sequence, limit: 100 })
+  expect(captured).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, { epoch: stream.epoch, afterSequence: stream.sequence, limit: 100 }, expect.any(AbortSignal))
   expect(transactions).toHaveBeenCalledOnce()
   expect(live.window.id).toBe(first.window.id)
   expect(live.window.checkpoint.frontier.cuts).toContainEqual({ ...cut, sequence: stream.sequence + 2 })
@@ -128,7 +128,8 @@ it('pages captured changes through the original frozen upper cut and rejects a d
   expect(originals).toEqual([['inside-one'], ['inside-two']])
   expect([first.more, second.more]).toEqual([true, false])
   const request = { epoch: stream.epoch, afterSequence: stream.sequence, throughSequence: upperStream.sequence, limit: 1 }
-  expect(captured.mock.calls).toEqual([[f.ref.agentSessionId, request], [f.ref.agentSessionId, { ...request, afterSequence: stream.sequence + 1 }]])
+  expect(captured.mock.calls).toEqual([[f.ref.agentSessionId, request, expect.any(AbortSignal)],
+    [f.ref.agentSessionId, { ...request, afterSequence: stream.sequence + 1 }, expect.any(AbortSignal)]])
   expect(second.checkpoint.frontier.cuts.find(value => value.kind === 'captured')).toEqual(through.frontier.cuts.find(value => value.kind === 'captured'))
 
   captured.mockImplementationOnce((id, input) => {
@@ -220,7 +221,7 @@ it('opens the same captured cut when the first native page fails and keeps froze
 
     const frozen = await f.rpc.call('agent.conversation.checkpoint', f.ref)
     expect(frozen.checkpoint.frontier.cuts).toContainEqual(expect.objectContaining(cut))
-    expect(captured).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, { limit: 1 })
+    expect(captured).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, { limit: 1 }, expect.any(AbortSignal))
     expect(opening).toHaveBeenCalledTimes(1)
   } finally { await rename(f.path + '.retained', f.path) }
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
