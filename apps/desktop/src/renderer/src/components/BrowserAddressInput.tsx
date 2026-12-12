@@ -53,10 +53,13 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   const [completion, setCompletion] = useState<{ key: string; prefix: string; text: string } | null>(null)
   const preview = open && completion?.key === currentTarget && completion.prefix === value ? completion : null
   const id = useId()
-  useEffect(() => onHistoryNotice(notice), [notice, onHistoryNotice])
+  // The open panel owns its recovery control. Its host takes over on dismissal.
+  const externalNotice = open ? null : notice
+  useEffect(() => onHistoryNotice(externalNotice), [externalNotice, onHistoryNotice])
   // A current URL is context, not a query. Filter only once the person edits it.
   const suggest = useMemo(() => browserAddressSuggestions(history), [history])
   const suggestions = suggest(filtering ? value : '')
+  const matches = useMemo(() => suggestions.filter(row => row.source === 'history').length, [suggestions])
   const entries = retainSelectedAddress(suggestions, history, selectedText)
   const selected = entries.findIndex(entry => entry.text === selectedText)
   const live = (key: string, token: number) => targetKey.current === key && request.current === token
@@ -158,6 +161,14 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
     void reload()
   }
 
+  function choose(index: number) {
+    const { text, source } = entries[index]!
+    setOpen(true)
+    setCompletion(null)
+    // Even a repeated page key at the boundary is a new request to reveal this item.
+    setChoice({ text, source })
+  }
+
   // A new query or keyboard action owns the scroll. Repositioning and late artwork do not.
   useLayoutEffect(() => {
     if (open && list.current) list.current.scrollTop = 0
@@ -208,6 +219,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   async function remove(text?: string): Promise<void> {
     const target = historyTarget, snapshot = history, key = currentTarget, token = ++request.current
     if (!target || !snapshot) return
+    if (panel.current?.contains(panel.current.ownerDocument.activeElement)) input.current?.focus()
     setCompletion(null); setChoice(null)
     try {
       const result = text === undefined ? await api.browser.clearInputHistory(target, snapshot.scope) : await api.browser.removeInputHistory(target, snapshot.scope, text)
@@ -220,8 +232,8 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   }
 
   return <>
-    <TextInput {...props} ref={input} role="combobox" aria-autocomplete="both" aria-description={open ? "Use arrows or Page Up and Page Down to choose. F2 edits a recent input. Shift+Delete removes it." : undefined} aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && selected >= 0 && entries[selected] ? `${id}-${selected}` : undefined}
-      value={composerRenderValue(!editing && pageAddress ? pageAddress : preview?.text ?? value, composition)} autoComplete="off"
+    <TextInput {...props} ref={input} role="combobox" aria-autocomplete="both" aria-description={open ? "Use arrows or Page Up and Page Down to choose. Tab enters the selected row actions. Alt+Down focuses history controls. F2 edits a recent input. Shift+Delete removes it." : undefined} aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && selected >= 0 && entries[selected] ? `${id}-${selected}` : undefined}
+      value={composerRenderValue(!editing && !open && pageAddress ? pageAddress : preview?.text ?? value, composition)} autoComplete="off"
       onChange={event => {
         setEditing(true)
         const next = event.currentTarget.value, native = event.nativeEvent as InputEvent
@@ -283,6 +295,16 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
           }
           dismiss(); return
         }
+        if (open && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+          const controls = event.altKey && event.key === 'ArrowDown'
+          const row = !event.altKey && event.key === 'Tab' && !preview && choice?.source === 'history'
+          if (controls || row) {
+            if (row) list.current?.toggleAttribute('data-keyboard', true)
+            const button = panel.current?.querySelector<HTMLButtonElement>(row
+              ? '[aria-selected="true"] button[name="edit"]' : notice ? '[role="status"] button' : 'header button')
+            if (button && !button.disabled) { event.preventDefault(); button.focus(); return }
+          }
+        }
         if (event.key === 'Tab') { dismiss(); return }
         if (open && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
           if (event.key === 'F2' && entries[selected]?.source === 'history') {
@@ -290,34 +312,36 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
           }
           if ((event.key === 'PageDown' || event.key === 'PageUp') && list.current && entries.length) {
             event.preventDefault()
-            setCompletion(null)
-            setChoice(entries[pageOptionIndex(list.current, selected, event.key === 'PageDown' ? 1 : -1)]!)
+            choose(pageOptionIndex(list.current, selected, event.key === 'PageDown' ? 1 : -1))
             return
           }
         }
-        if (event.key === 'Delete' && event.shiftKey && open && selected >= 0 && entries[selected]?.source === 'history') {
+        if (event.key === 'Delete' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && open && entries[selected]?.source === 'history') {
           event.preventDefault(); void remove(entries[selected]!.text); return
         }
         if (preview && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === 'ArrowRight' || event.key === 'End')) {
           event.preventDefault(); onValueChange(preview.text); setCompletion(null); setChoice(null)
           input.current?.setSelectionRange(preview.text.length, preview.text.length); return
         }
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
           event.preventDefault()
-          setCompletion(null)
           if (!entries.length) { showSuggestions(); return }
           const step = event.key === 'ArrowDown' ? 1 : -1
           const index = selected < 0 ? step === 1 ? 0 : entries.length - 1 : (selected + step + entries.length) % entries.length
-          setOpen(true); setChoice(entries[index]!); return
+          choose(index); return
         }
         if (event.key === 'Enter') {
           event.preventDefault()
           submit()
         }
       }} />
-    {open ? <WindowOverlayPortal><div ref={panel} className="browser-address-history" role="dialog" aria-label="Browser input history" style={{ visibility: 'hidden' }}>
-      <header><span>Addresses &amp; searches</span>{entries.length > 0 && <span className="browser-address-history__count">{entries.length}</span>}
-        <button type="button" disabled={!history?.entries.length} onPointerDown={event => event.preventDefault()} onClick={() => void remove()}>Clear history</button></header>
+    {open ? <WindowOverlayPortal><div ref={panel} className="browser-address-history" role="dialog" aria-label="Browser input history" style={{ visibility: 'hidden' }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); input.current?.focus() }
+      }}>
+      <header><span>Addresses &amp; searches</span>{history && <span className="browser-address-history__count">{matches}</span>}
+        <button type="button" disabled={!history?.entries.length} title="Clear all saved inputs in this history"
+          onPointerDown={event => event.preventDefault()} onClick={() => void remove()}>Clear all{history?.entries.length ? ` (${history.entries.length})` : ''}</button></header>
       {notice ? <p role="status">{notice}<button type="button" onPointerDown={event => event.preventDefault()} onClick={() => { input.current?.focus(); void reload() }}>Retry history</button></p> : null}
       <BrowserAddressList ref={list} id={id} entries={entries} selected={selected} query={filtering ? value.trim() : ''}
         onOpen={submit} onEdit={edit} onRemove={remove} onCopyError={onDeferredHistoryFailure} />

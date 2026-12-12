@@ -66,7 +66,7 @@ const AddressOption = memo(function AddressOption({ id, entry, query, selected, 
   const recent = entry.source === 'history'
   const Icon = entry.kind === 'search' ? SearchIcon : entry.kind === 'address' ? BrowserIcon : HistoryIcon
   return <li id={id} role="option" aria-selected={selected}>
-    <button type="button" name="open" value={text} className="browser-address-history__choose"
+    <button type="button" name="open" value={text} tabIndex={-1} className="browser-address-history__choose"
       aria-label={`${recent ? 'Open recent input' : entry.kind === 'search' ? 'Search' : 'Open'} ${text}`} title={text}>
       <span className="browser-address-history__icon" aria-hidden="true">
         <Icon size={15} />
@@ -78,11 +78,11 @@ const AddressOption = memo(function AddressOption({ id, entry, query, selected, 
       </span>
     </button>
     {recent && <span className="browser-address-history__actions">
-      <button type="button" name="edit" value={text} aria-label={`Edit input ${text}`} title="Edit in address bar (F2)"><EditIcon size={14} /></button>
-      <button type="button" name="copy" value={text} aria-label={`Copy input ${text}`} title={copied ? 'Copied' : 'Copy input'}>
+      <button type="button" name="edit" value={text} tabIndex={selected ? 0 : -1} aria-label={`Edit input ${text}`} title="Edit in address bar (F2)"><EditIcon size={14} /></button>
+      <button type="button" name="copy" value={text} tabIndex={selected ? 0 : -1} aria-label={`Copy input ${text}`} title={copied ? 'Copied' : 'Copy input'}>
         {copied ? <CopiedIcon size={14} /> : <CopyIcon size={14} />}
       </button>
-      <button type="button" name="remove" value={text} className="browser-address-history__delete"
+      <button type="button" name="remove" value={text} tabIndex={selected ? 0 : -1} className="browser-address-history__delete"
         aria-label={`Remove input ${text}`} title="Remove from history (Shift+Delete)"><RemoveIcon size={13} /></button>
     </span>}
   </li>
