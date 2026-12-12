@@ -41,7 +41,7 @@ it('the Prompt editor uses separate saved/unsaved/invalid glyphs while retaining
 })
 it('the real notification inbox themes its icon and single unread badge without marking its notice read or changing health facts', async () => {
   const sessions = useAppStore.getState().sessions
-  await dom.render(<GlobalSystemNotices nativeOverlayWarning="Original floating overlay unavailable"/>)
+  await dom.render(<GlobalSystemNotices nativeOverlayWarning="Wheel scrolling could not load. Keyboard input remains available."/>)
   const button = dom.container.querySelector<HTMLButtonElement>('.global-system-notices__trigger')!, icon = button.querySelector<SVGSVGElement>('svg')!
   const badge = button.querySelector<HTMLElement>('.global-system-notices__badge')!
   expect(badge, 'nonempty unread notice consumer').not.toBeNull()
@@ -67,7 +67,8 @@ it('the real notification inbox themes its icon and single unread badge without 
   const notice = dom.container.querySelector<HTMLElement>('.notification-item[data-notice-id="floating-chrome"]')!
   expect(notice).not.toBeNull()
   await toggleNotificationDetails(notice)
-  expect(notice.textContent).toContain('Original floating overlay unavailable')
+  expect(notice.textContent).toContain('Native floating content needs attention')
+  expect(notice.textContent).toContain('Wheel scrolling could not load. Keyboard input remains available.')
   expect(notice.textContent).toContain('Existing Browser pages and Agents remain available')
   expect(notice.getAttribute('data-kind')).toBe('process-degraded')
   expect(useAppStore.getState().sessions).toBe(sessions)
