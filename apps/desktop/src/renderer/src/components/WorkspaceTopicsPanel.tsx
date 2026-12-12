@@ -1,5 +1,5 @@
 import { useProjectTopicLifecycle } from './ProjectTopicLifecycleMenu'
-import { directoryTopicLabel, openDirectoryTopic, useDesktopProjectCatalog, visibleManagedTopics } from '../lib/project-topic-navigation'
+import { directoryTopicLabel, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { InlineRenameField } from '@agentmux/client-ui/components/InlineRenameField'
 import { formatZoneAddress } from '@agentmux/core/sharing'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
@@ -132,13 +132,12 @@ export function WorkspaceTopicsPanel({
   // 文件系统仍是 Topic 存在与否的真相；用户顺序只决定怎么排。
   // 先 orderTopics 定拖拽序，再 partitionPinned 把 pin 的提到前面——是一次**分区**不是排序：
   // pin 段按 pin 的先后、未 pin 段保留拖拽序原样。两者组合而不是取代（见 topic-order.ts）。
-  const byId = useMemo(() => visibleManagedTopics(workspace, topics, bindings, categorySpaceId),
-    [topics, bindings, categorySpaceId, workspace])
+  const catalog = useDesktopProjectCatalog()
+  const byId = topics && catalog.members(categorySpaceId)
   const projected = useMemo(() => {
     if (!byId) return null
     return partitionPinned(orderTopics([...byId.keys()], topicOrder), pinnedTopics).flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
   }, [byId, topicOrder, pinnedTopics])
-  const catalog = useDesktopProjectCatalog()
   const category = categorySpaceId ? catalog.overviewById.get(categorySpaceId) : undefined
   const lifecycle = useProjectTopicLifecycle()
   const directories = useMemo(() => categorySpaceId === undefined ? catalog.directories

@@ -4,7 +4,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { projectCatalog, type ProjectGraph, type ProjectTopicFact } from '@agentmux/core/spatial-graph'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { categoryResource, isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
-import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
+import type { ScratchTopicSnapshot } from '../../../shared/contracts'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { matchesSpaceQuery } from './space-tree-navigation'
 import { useAppStore } from '../store'
@@ -12,23 +12,11 @@ import type { NavigationState } from './desktop-focus-navigation'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import { workbenchNavigationSources } from './workbench-navigation-catalog'
 
-/** Project membership can be unknown even when the original Topic is readable. */
-export function visibleManagedTopics(workspace: WorkspaceRecord, topics: readonly ScratchTopicSnapshot[] | null | undefined,
-  bindings: NavigationState['spaceZoneBindings'], spaceId?: string) {
-  if (!topics) return null
-  const visible = new Map<string, ScratchTopicSnapshot>()
-  for (const topic of topics) {
-    const address = originalTopicAddress(workspace, topic, bindings)
-    const binding = address ? bindings[address.zoneId] : undefined
-    if (isTopicVisibleInBinding(topic, binding, bindings, spaceId)) visible.set(topic.id, topic)
-  }
-  return visible
-}
-
 export type ProjectOverview = TopicCategory | (
   Pick<TopicCategory, 'spaceId' | 'title' | 'hostId' | 'directoryPath' | 'readError'> & { categoryId?: never }
 )
 
+const EMPTY_TOPICS = new Map<string, ScratchTopicSnapshot>()
 type Sources = ReturnType<typeof workbenchNavigationSources>
 const projections = new WeakMap<Sources, ReturnType<typeof projectNavigation>>()
 
@@ -41,11 +29,23 @@ function projectNavigation(state: NavigationState, sources: Sources, snapshots: 
     resources['zone:' + zoneId] = { spaceId, workspaceId, ...(directoryPath !== undefined ? { directoryPath } : {}),
       ...(ownerSpaceId !== undefined ? { ownerSpaceId } : {}), ...(contentKind ? { contentKind } : {}), ...(topicId ? { topicId } : {}) }
   }
+  // A readable Topic can be present in All Topics before any Project owns it.
+  const managed = new Map<string, ScratchTopicSnapshot>()
+  const managedBySpace = new Map<string, Map<string, ScratchTopicSnapshot>>()
   const metadata = new Map<string, { topicId: string; title: string }>()
   const scratch = state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
   if (scratch && snapshots) for (const topic of snapshots) {
     const address = originalTopicAddress(scratch, topic, bindings)
     if (address) metadata.set(address.zoneId, { topicId: topic.id, title: topic.title })
+    const binding = address ? bindings[address.zoneId] : undefined
+    if (!isTopicVisibleInBinding(topic, binding, bindings)) continue
+    managed.set(topic.id, topic)
+    for (const [spaceId, bound] of Object.entries(binding?.relations ?? {})) {
+      if (bound !== true) continue
+      const members = managedBySpace.get(spaceId) ?? new Map<string, ScratchTopicSnapshot>()
+      members.set(topic.id, topic)
+      managedBySpace.set(spaceId, members)
+    }
   }
   const catalog = projectCatalog({ ...sources, resources }, metadata)
   const byZone = new Map<string, ProjectTopicFact>()
@@ -76,7 +76,11 @@ function projectNavigation(state: NavigationState, sources: Sources, snapshots: 
   }
   const projectLabel = (project: ProjectOverview) => (names.get(project.title) ?? 0) > 1
     ? `${project.title} — ${project.hostId} · ${project.directoryPath}` : project.title
-  return { ...catalog, bySpace, byZone, directories, overviewById, projectLabel, projectsById: new Map(catalog.projects.map(item => [item.spaceId, item])) }
+  const members = (spaceId?: string): ReadonlyMap<string, ScratchTopicSnapshot> =>
+    spaceId === undefined ? managed : managedBySpace.get(spaceId) ?? EMPTY_TOPICS
+  const topicCount = (spaceId: string) => members(spaceId).size +
+    (bySpace.get(spaceId)?.filter(topic => topic.source === 'directory').length ?? 0)
+  return { ...catalog, bySpace, byZone, directories, members, topicCount, overviewById, projectLabel, projectsById: new Map(catalog.projects.map(item => [item.spaceId, item])) }
 }
 
 /** Share the structural navigation publication. Session updates and focus changes do not rebuild the index. */

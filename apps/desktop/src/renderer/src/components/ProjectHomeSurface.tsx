@@ -2,7 +2,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { projectWorkspaces } from '../lib/workspace-projects'
-import { focusProjectZone, openDirectoryTopic, useDesktopProjectCatalog, visibleManagedTopics } from '../lib/project-topic-navigation'
+import { focusProjectZone, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import type { ProjectOverview } from '../lib/project-topic-navigation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { WorkspaceRecord } from '../../../shared/contracts'
@@ -38,7 +38,10 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
   const { complete, status, discoveryError } = useScratchTopics(scratchWorkspace.id)
   const refresh = useAppStore(state => state.refreshScratchTopics)
   const folders = new Map(projectWorkspaces(config?.workspaces ?? []).map(project => [project.id, project]))
-  const projects = catalog.projects.filter(project => project.topicZoneIds.length)
+  const projects = catalog.projects.flatMap(project => {
+    const count = catalog.topicCount(project.spaceId)
+    return count || !complete && project.topicZoneIds.length ? [{ project, count }] : []
+  })
   return <section className="project-home-surface" aria-label="Projects with Topics">
     <header className="project-home__hero">
       <div className="project-home__hero-copy">
@@ -53,8 +56,8 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
         : status === 'loading' ? 'Loading Topics…' : 'Topics not confirmed'}
     </p> : null}
     {projects.length ? <div className="project-home__grid">
-      {projects.map(project => {
-        const { spaceId, name, topicZoneIds } = project
+      {projects.map(({ project, count }) => {
+        const { spaceId, name } = project
         const workspaceId = folders.get(spaceId)?.preferredWorkspaceId
         const zoneId = workspaceId && workspaceZoneId(spaceId, workspaceId)
         const open = () => {
@@ -64,7 +67,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
         }
         return <section className="project-home__card" key={spaceId} aria-label={name}>
           <div className="project-home__card-heading"><span><FolderIcon size={14} />{project.hostId}</span>
-            {complete ? <small>{topicZoneIds.length} {topicZoneIds.length === 1 ? 'Topic' : 'Topics'}</small> : null}
+            {complete ? <small>{count} {count === 1 ? 'Topic' : 'Topics'}</small> : null}
           </div>
           <button type="button" className="project-home__recent-item" onClick={open} title={project.directoryPath}>
             <span className="project-home__recent-icon"><TopicIcon size={13} /></span>
@@ -73,7 +76,10 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
           </button>
         </section>
       })}
-    </div> : complete ? <p className="project-home__notice">No Topics yet. Start one in a project to group related discussions and files.</p> : null}
+    </div> : complete ? <p className="project-home__notice">
+      {catalog.members().size ? 'Project membership is unconfirmed. You can still open these Topics from the list.'
+        : 'No Topics yet. Start one in a project to group related discussions and files.'}
+    </p> : null}
   </section>
 }
 
@@ -85,7 +91,6 @@ type ProjectHomeSurfaceProps = {
 
 export function ProjectHomeSurface({ category, scratchWorkspace, visible = true }: ProjectHomeSurfaceProps) {
   const config = useAppStore(state => state.config)
-  const bindings = useAppStore(state => state.spaceZoneBindings)
   const { topics, complete: topicsKnown, discoveryError: topicDiscoveryError } = useTopicDirectorySnapshot(scratchWorkspace)
   const sessions = useAppStore(state => state.sessions)
   const recoveryCandidates = useAppStore(state => state.recoveryCandidates)
@@ -95,8 +100,8 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const reportError = useAppStore(state => state.reportError)
   const catalog = useDesktopProjectCatalog()
   const directories = (catalog.bySpace.get(category.spaceId) ?? []).filter(topic => topic.source === 'directory')
-  const topicList = useMemo(() => Array.from(visibleManagedTopics(scratchWorkspace, topics, bindings, category.spaceId)?.values() ?? []),
-    [scratchWorkspace, topics, bindings, category.spaceId])
+  const topicList = useMemo(() => topics ? Array.from(catalog.members(category.spaceId).values()) : [],
+    [catalog, topics, category.spaceId])
   const sidebars = useContext(WindowSidebarLayoutContext)
   const topicReadErrors = topicList.flatMap(topic => topic.readError ? [topic.readError] : [])
   const creationIssue = topicCreationIssue(category, scratchWorkspace, config, true, topicDiscoveryError)

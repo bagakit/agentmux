@@ -3,9 +3,7 @@ import type { TopicCategory } from '@agentmux/core/control'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
-import { isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
 import type { WorkspaceRecord } from '../../../shared/contracts'
-import { originalTopicAddress } from '../../../shared/space-addresses'
 import { WindowSidebarLayoutContext } from './TopRowChrome'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
 import { useAppStore } from '../store'
@@ -28,25 +26,9 @@ const NO_PINNED_TOPIC_IDS: readonly string[] = []
 /** Reuse the original directory observation. Never infer membership from the name or path. */
 export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, query: string) {
   const catalog = useDesktopProjectCatalog()
-  const { topics, complete: countKnown } = useTopicDirectorySnapshot(workspace)
+  const { complete: countKnown } = useTopicDirectorySnapshot(workspace)
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const pinnedIds = useAppStore(state => state.pinnedItems[SCRATCH_WORKSPACE_ID] ?? NO_PINNED_TOPIC_IDS)
-  const topicsBySpace = useMemo(() => {
-    const bySpace = new Map<string, ScratchTopicSnapshot[]>()
-    if (!workspace || !topics) return bySpace
-    for (const topic of topics) {
-      const address = originalTopicAddress(workspace, topic, bindings)
-      const binding = address && bindings[address.zoneId]
-      if (!binding?.relations || !isTopicVisibleInBinding(topic, binding, bindings)) continue
-      for (const [spaceId, bound] of Object.entries(binding.relations)) {
-        if (bound !== true) continue
-        const entries = bySpace.get(spaceId) ?? []
-        entries.push(topic)
-        bySpace.set(spaceId, entries)
-      }
-    }
-    return bySpace
-  }, [workspace, topics, bindings])
   return useMemo(() => {
     const byHost = new Map<string, TopicProject[]>()
     const bySpace = new Map<string, TopicProject>()
@@ -55,15 +37,14 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
     for (const category of catalog.overviewById.values()) {
       if (bySpace.has(category.spaceId)) continue
       const matches = matchesSpaceQuery(query, 'Projects', 'Topics', category.title, category.hostId, category.directoryPath)
-      const categoryTopics = topicsBySpace.get(category.spaceId) ?? []
       const directories = catalog.bySpace.get(category.spaceId)?.filter(topic => topic.source === 'directory') ?? []
-      const entry = { category, count: countKnown ? categoryTopics.length + directories.length : null,
+      const entry = { category, count: countKnown ? catalog.topicCount(category.spaceId) : null,
         matches: matches || directories.some(topic => matchesDirectoryTopic(query, catalog, topic)), pinnedTopics: [] as PinnedTopic[] }
       bySpace.set(category.spaceId, entry)
       const group = byHost.get(category.hostId) ?? []
       group.push(entry)
       byHost.set(category.hostId, group)
-      for (const topic of categoryTopics) {
+      for (const topic of catalog.members(category.spaceId).values()) {
         const topicMatches = matchesSpaceQuery(query, 'Topics', entry.category.title, topic.title, topic.summary,
           scratchTopicPhysicalPath(workspace, topic), workspace.hostId)
         if (!entry.matches && topicMatches) entry.matches = true
@@ -74,7 +55,7 @@ export function useTopicProjects(workspace: WorkspaceRecord | null | undefined, 
       }
     }
     return { byHost, bySpace }
-  }, [workspace, topicsBySpace, countKnown, bindings, pinnedIds, query, catalog])
+  }, [workspace, countKnown, bindings, pinnedIds, query, catalog])
 }
 
 export function TopicProjectEntry({ entry, workspace, parentId, active, icons, onChangeIcon, onRename, folder }: {

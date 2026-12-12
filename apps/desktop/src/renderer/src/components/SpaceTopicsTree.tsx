@@ -16,7 +16,7 @@ import { orderTopics, partitionPinned } from '../lib/topic-order'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { useAppStore } from '../store'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
-import { directoryTopicLabel, matchesDirectoryTopic, openDirectoryTopic, useDesktopProjectCatalog, visibleManagedTopics } from '../lib/project-topic-navigation'
+import { directoryTopicLabel, matchesDirectoryTopic, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import { topicSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -66,8 +66,8 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const current = selection?.workspaceId === workspace.id ? selection.topicId : layout ? activeTopicIdFromLayout(layout, tabs) : undefined
   const filtering = Boolean(query.trim())
   // One pass through Sessions, using the same host/path owner predicate as the Board.
-  const entries = useMemo(() => Array.from(visibleManagedTopics(workspace, topics, bindings)?.values() ?? []),
-    [workspace, topics, bindings])
+  const catalog = useDesktopProjectCatalog()
+  const entries = useMemo(() => Array.from(catalog.members().values()), [catalog])
   const motes = useMemo(() => scratchMoteTopics(topics), [topics])
   const sessionPaths = useTopicSessionPaths(workspace, motes)
   const topicPaths = useMemo(() => motes.flatMap(topic => sessionPaths.get(topic.id) ?? []), [motes, sessionPaths])
@@ -118,7 +118,6 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
     finally { if (pendingOpen.current === controller) pendingOpen.current = null }
   }
 
-  const catalog = useDesktopProjectCatalog()
   const uncategorized = useMemo(() => {
     const known = catalog.overviewById
     return new Set(entries.filter(topic => {
