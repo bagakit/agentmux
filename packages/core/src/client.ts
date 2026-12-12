@@ -6559,9 +6559,10 @@ export class AgentMuxClient {
 
   async prepareTerminalStop(ref: AgentMuxRunRef, operationId?: string): Promise<AgentMuxPreparedTerminalStop> {
     this.requireConnected()
-    await this.assertRawTerminal(ref)
-    const operation = await this.kernel.prepareStop(ref.runId, operationId)
-    return parsePreparedTerminalStop({ run: { ...ref }, ownerInstanceId: operation.daemonInstance, operationId: operation.operationKey })
+    const run = runRef(ref.runId)
+    await this.assertRawTerminal(run)
+    const operation = await this.kernel.prepareStop(run.runId, operationId)
+    return parsePreparedTerminalStop({ run, ownerInstanceId: operation.daemonInstance, operationId: operation.operationKey })
   }
 
   async stopPreparedTerminal(value: AgentMuxPreparedTerminalStop): Promise<TerminalStopResult> {
