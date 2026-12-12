@@ -286,6 +286,7 @@ type BrowserEntry = {
   // A quiet document is observed from native creation. Usage is sticky for this WC: navigation
   // IDs and even commits cannot distinguish a new document from a BFCache return.
   resourceRisk: Set<AgentMuxBrowserRetentionReason>
+  activeDownloads?: Set<Electron.DownloadItem>
   resourceDocumentConfirmed: boolean
   resourceReads: number
   publishedRetention: string | null
@@ -1897,6 +1898,7 @@ export class BrowserViewManager {
     if (entry.pendingSwitch) reasons.add('profile-switch')
     if (entry.selectionOperation !== null || entry.firstPress) reasons.add('selection')
     if (contents.isLoading()) reasons.add('loading')
+    if (entry.activeDownloads?.size) reasons.add('download')
     if (contents.isCurrentlyAudible?.()) reasons.add('media')
     if (this.uploads?.hasRetained(entry.id)) reasons.add('upload')
     if ((contents.debugger?.isAttached?.() && !BrowserCdpSession.hasOnlyBackgroundLeases(contents)) ||
@@ -2624,6 +2626,7 @@ export class BrowserViewManager {
       entry.nativeChild?.closing?.settle(false)
       this.sitePermissions?.cancel(entry.id, authoritativeView.webContents)
       entry.view = candidate
+      delete entry.activeDownloads
       delete entry.pendingHide
       entry.appLinkRequest = null
       entry.zoomFactor = candidate.webContents.getZoomFactor()
@@ -5720,9 +5723,19 @@ export class BrowserViewManager {
         resolveHidOwner: resolveOwner
       })
       const releaseAccounts = registerBrowserWebAuthnAccounts(session, resolveOwner)
-      const downloading = (_event: Electron.Event, _item: Electron.DownloadItem, contents: WebContents): void => {
-        const entry = [...this.entries.values()].find(candidate => candidate.view.webContents === contents)
-        if (entry) this.markResourceRisk(entry, entry.view, 'download')
+      const downloading = (_event: Electron.Event, item: Electron.DownloadItem, contents: WebContents): void => {
+        const entry = this.entriesByContents.get(contents)
+        if (!entry || !this.owns(entry, entry.view) || entry.view.webContents !== contents) return
+        const active = entry.activeDownloads ??= new Set<Electron.DownloadItem>()
+        if (active.has(item)) return
+        active.add(item)
+        // An interrupted update can resume. Only the original item's done event is terminal.
+        item.once?.('done', (_event, state) => {
+          if (state !== 'completed' && state !== 'cancelled' && state !== 'interrupted') return
+          active.delete(item)
+          if (!active.size && entry.activeDownloads === active) this.emitRetentionChange(entry)
+        })
+        if (active.size === 1) this.emitRetentionChange(entry)
       }
       session.on('will-download', downloading)
       this.webAuthnSessions.set(session, () => { releaseAccess(); releaseAccounts(); session.removeListener('will-download', downloading) })
