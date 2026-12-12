@@ -99,7 +99,8 @@ export function memberStatus(activity: 'saving' | 'checking' | undefined, pendin
 /** Disambiguate same-name accounts without comparing every pair of people. */
 export function memberLabels(rows: Iterable<{ name: string; actor: ConnectionActor }>) {
   const names = new Map<string, number>(), suffixes = new Map<string, number>()
-  const suffixKey = (name: string, actor: ConnectionActor) => JSON.stringify([name, actor.userId.slice(-4)])
+  const accountName = (name: string, actor: ConnectionActor) => name === actor.userId ? 'Account' : name
+  const suffixKey = (name: string, actor: ConnectionActor) => JSON.stringify([accountName(name, actor), actor.userId.slice(-4)])
   for (const { name, actor } of rows) {
     names.set(name, (names.get(name) ?? 0) + 1)
     const key = suffixKey(name, actor)
@@ -108,6 +109,6 @@ export function memberLabels(rows: Iterable<{ name: string; actor: ConnectionAct
   return (name: string, actor: ConnectionActor) => {
     if (name !== actor.userId && names.get(name) === 1) return name
     const suffix = suffixes.get(suffixKey(name, actor)) === 1 ? '…' + actor.userId.slice(-4) : actor.idType + ' ' + actor.userId
-    return (name === actor.userId ? 'Account' : name) + ' · ' + suffix
+    return accountName(name, actor) + ' · ' + suffix
   }
 }

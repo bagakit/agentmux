@@ -168,20 +168,21 @@ export function ConnectorMemberAccess(props: Props) {
       const change = (capability: ConnectionGrant['capabilities'][number], enabled: boolean) => props.changeDrafts(previous => editConnectorMemberDraft(previous, binding, row.actor, observed?.local.kind === 'review-required' && !previous[key] ? undefined : grant, enabled ? [...desired, capability] : desired.filter(value => value !== capability), 'room'))
       const changeSource = (source: 'room' | 'application') => props.changeDrafts(previous => editConnectorMemberDraft(previous, binding, row.actor, observed?.local.kind === 'review-required' && !previous[key] ? undefined : grant, source === 'room' && inheriting ? draft?.capabilities ?? savedMemberCapabilities(grant) : desired, source))
       const identityKey = JSON.stringify([facts.identity, key])
+      const label = displayName(row.name, row.actor)
       return <ConnectorMemberRow key={identityKey} identityKey={identityKey} scope="group" actor={row.actor}
-        name={row.name !== row.actor.userId ? row.name : profile?.name} label={displayName(row.name, row.actor)}
+        name={row.name !== row.actor.userId ? row.name : profile?.name} label={label}
         avatarUrl={profile?.avatarUrl} profileRead={profileRead} offPage={!row.observed}
         creator={props.creator?.idType === row.actor.idType && props.creator.userId === row.actor.userId}
         state={state} summary={accessSummary} status={status} needsAttention={unresolved}>
-        <label className="connector-member-row__source">Access source<select aria-label={`Access source for ${row.name}`} value={desiredSource} onChange={event => changeSource(event.target.value as 'room' | 'application')}><option value="" disabled>Source unconfirmed</option><option value="application">Bot defaults</option><option value="room">Only this group</option></select></label>
+        <label className="connector-member-row__source">Access source<select aria-label={`Access source for ${label}`} value={desiredSource} onChange={event => changeSource(event.target.value as 'room' | 'application')}><option value="" disabled>Source unconfirmed</option><option value="application">Bot defaults</option><option value="room">Only this group</option></select></label>
         {!inheriting ? <>
           {unknown && desiredSource === 'application' ? <p className="agent-connector-note">To set a local rule, choose Only this group.</p> :
-            <ConnectorMemberChoices name={row.name} value={desired} change={change} scope="group" />}
+            <ConnectorMemberChoices name={label} value={desired} change={change} scope="group" />}
           {desiredSource === 'room' && !desired.length && <p className="agent-connector-note">No access in this group, even if the bot allows it.</p>}
         </> : null}
         {inheriting || resumeInheritance ? <BotInheritance
           key={JSON.stringify([props.hostingTarget, key, grant?.grantId, grant?.revision, resumeInheritance?.input.operationId])}
-          hostingTarget={props.hostingTarget} binding={binding} actor={row.actor} name={row.name} continuing={!!resumeInheritance}
+          hostingTarget={props.hostingTarget} binding={binding} actor={row.actor} name={label} continuing={!!resumeInheritance}
           save={busy ? undefined : resumeInheritance ? () => props.resume(resumeInheritance)
             : canSave && grant ? () => props.save(row.actor, [], grant, 'application') : undefined} /> : null}
         {observed?.local.kind === 'review-required' ? <p className="agent-connector-note">The original group decision needs a current review. Its saved choices do not grant access until you explicitly save or inherit.</p> : null}

@@ -191,12 +191,13 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
       const status = memberStatus(activity, pending?.phase, needsReview, dirty, 'Unsaved · all groups')
       const summary = grant === undefined ? 'Access unconfirmed'
         : (readIssue || !value ? 'Last confirmed · ' : dirty || needsReview || pending ? 'Saved · ' : '') + capabilitySummary(savedMemberCapabilities(grant))
+      const label = displayName(row.name, row.actor)
       return <ConnectorMemberRow key={JSON.stringify([scope, key])} identityKey={key} scope="application" actor={row.actor}
         profileRead={visibleProfiles.get(channelMetadataSubjectKey({ kind: 'actor', actor: row.actor }))}
-        name={row.named ? row.name : undefined} label={displayName(row.name, row.actor)} avatarUrl={row.avatar} creator={creator}
+        name={row.named ? row.name : undefined} label={label} avatarUrl={row.avatar} creator={creator}
         state={pending ? 'pending' : dirty || needsReview ? 'dirty' : value ? 'saved' : 'unconfirmed'}
         summary={summary} status={status} needsAttention={dirty || needsReview || !!pending || reviewRequired || !!activity}>
-        <ConnectorMemberChoices name={row.name} value={desired} change={change} scope="application" />
+        <ConnectorMemberChoices name={label} value={desired} change={change} scope="application" />
         {pending ? <p className="agent-connector-note">Original requested access: {capabilitySummary(pending.input.capabilities)}. These controls remain your editable draft.</p> : null}
         <div className="connector-member-row__actions">
           {pending ? <button className="small-button" disabled={!!activity} data-application-member-inspect onClick={() => void work(pending)}>Check original result</button> : null}
