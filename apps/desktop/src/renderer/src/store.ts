@@ -43,6 +43,8 @@ import type { SpaceSnapshot } from '@agentmux/core'
 import { parseSpaceCloseReceipt, parseSpaceCloseResult, spaceCloseDecisions, type SpaceClosePrepare, type SpaceCloseReceipt, type SpaceCloseCommitResult } from '@agentmux/core/space-close'
 import { isWorkbenchCloseRendererRequest, type WorkbenchCloseRendererRequest, type WorkbenchCloseRendererResult } from '../../shared/workbench-close-control'
 import { captureWorkbenchClose, validateWorkbenchClose, reconcileWorkbenchClose, workbenchCloseBrowsersAlreadyApplied } from './lib/workbench-close-owner'
+import { acknowledgedBrowserPages, closingBrowserPages, lastClosedPage, type ClosedBrowserPage, type ReopenTarget } from './lib/browser-reopen'
+import { BROWSER_PAGE_MEMORY_MAX_ENTRIES } from '../../shared/browser-page-memory'
 import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
 import { refreshGoalDelegations } from './lib/goal-delegation-work'
 import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOpen } from './lib/pmo-teams-topic-floating'
@@ -1873,6 +1875,8 @@ export type AppState = GitReadingActions & {
   }): string | undefined
   prepareWorkbenchClose(input: Omit<SpaceClosePrepare, 'operationId'> & { operationId?: string }): Promise<SpaceCloseReceipt>
   applyWorkbenchClose(record: SpaceCloseReceipt): Promise<boolean>
+  closedBrowserPages: readonly ClosedBrowserPage[]
+  reopenClosedBrowser(target: ReopenTarget): Promise<void>
   executeWorkbenchClose(request: WorkbenchCloseRendererRequest): Promise<WorkbenchCloseRendererResult>
   /** Human close admission, repeated by closeTab when a confirmation is committed. */
   checkTabClose(workspaceId: string, tabGroupId: string, tabId: string, regionId?: string): boolean
@@ -11239,7 +11243,36 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!result.operation || !__AGENTMUX_WEB_PREVIEW__ && result.operation.diskDurability !== 'confirmed') throw new Error('The original close plan has no confirmed save. Its ID, workface and drafts are retained; inspect the same operation.')
     return result.operation
   },
+  closedBrowserPages: [],
+  async reopenClosedBrowser(target) {
+    const before = get(), page = lastClosedPage(before.closedBrowserPages, target)
+    if (!page) return
+    // Claim once even if another shortcut arrives before Main confirms creation.
+    set({ closedBrowserPages: before.closedBrowserPages.filter(item => item !== page) })
+    let prepared = false
+    try {
+      if (!target.survey) {
+        await before.createBrowser(target.groupId, undefined, page.url, undefined, page.workspaceId, target.displayWorkspaceId, 'normal', undefined, page.profileId)
+        return
+      }
+      const result = await before.createSurveyBrowser({ workspaceId: page.workspaceId, profileId: page.profileId,
+        url: page.url, entry: 'page', preparation: null, onPrepared(value) {
+          prepared = true
+          const current = get()
+          if (value.createdBrowser && value.reference && value.admission?.outcome !== 'unknown' &&
+            current.mainSurface === before.mainSurface && current.surveyZoneSelection === before.surveyZoneSelection &&
+            current.surveyProfileView === before.surveyProfileView) {
+            current.setSurveyZoneSelection({ kind: 'page', regionId: value.reference.regionId, browserId: value.createdBrowser.id })
+          }
+        } })
+      for (const issue of result.admission?.issues ?? []) get().reportError(new Error(issue.message))
+    } catch (error) {
+      if (!prepared) set(state => ({ closedBrowserPages: [page, ...state.closedBrowserPages] }))
+      get().reportError(error)
+    }
+  },
   async applyWorkbenchClose(record) {
+    const closingPages = closingBrowserPages(get(), record)
     const request = { operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: spaceCloseDecisions(record.plan) }
     const inspect = `Inspect with amux space close inspect --operation-id <ID>. Pass the exact operation ID as one argument; its JSON data value is ${JSON.stringify(request.operationId)}.`
     let result: SpaceCloseReceipt
@@ -11254,6 +11287,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       get().reportError(new Error(`Original close is ${result.outcome}${result.diskDurability === 'confirmed' ? '' : ' with unconfirmed disk durability'}; retained Regions: ${result.clientProjection.retainedRegions.join(', ') || 'see original projection'}. ${inspect} ${issues}`), { kind: 'indeterminate' })
       return false
     }
+    const closed = acknowledgedBrowserPages(closingPages, result)
+    // Retain at most one page history's worth of addresses in this Renderer.
+    if (closed.length) set(state => ({ closedBrowserPages: [...closed, ...state.closedBrowserPages].slice(0, BROWSER_PAGE_MEMORY_MAX_ENTRIES) }))
     return true
   },
   async executeWorkbenchClose(request) {

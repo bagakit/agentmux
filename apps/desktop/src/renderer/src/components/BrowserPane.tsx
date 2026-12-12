@@ -16,6 +16,7 @@ import { CapsuleInteractionChrome } from './CapsuleInteractionChrome'
 import { BrowserFindBar } from './BrowserFindBar'
 import { DEFAULT_BROWSER_ZOOM_FACTOR } from '../../../shared/browser-zoom'
 import { browserShortcutTitle, browserSurfaceShortcut, claimBrowserToolbar } from '../lib/browser-shortcuts'
+import { lastClosedPage, type ReopenTarget } from '../lib/browser-reopen'
 import type { BrowserPageShortcutAction } from '../../../shared/browser-page-shortcuts'
 import type { SplitDirection } from '@agentmux/layout'
 import { WORKBENCH_TAB_SPLIT_ACTIONS } from '../lib/workbench-tab-actions'
@@ -91,6 +92,14 @@ const ThemeActionStopIcon = semanticIconComponent('action.stop')
 const ThemeObjectBrowserIcon = semanticIconComponent('object.browser')
 const ThemeActionOpenExternalIcon = semanticIconComponent('action.open-external')
 const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
+
+function ReopenClosedPageItem({ target }: { target: ReopenTarget }) {
+  const available = useAppStore(state => Boolean(lastClosedPage(state.closedBrowserPages, target)))
+  if (!available) return null
+  return <DropdownMenu.Item className="browser-menu__item" onSelect={() => void useAppStore.getState().reopenClosedBrowser(target)}>
+    <ThemeActionRefreshIcon size={12} /><span>{browserShortcutTitle('reopen')}</span>
+  </DropdownMenu.Item>
+}
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
@@ -637,11 +646,13 @@ function BrowserPaneContent({
   const navigateHistory = (direction: 'back' | 'forward') => {
     if (canNavigate[direction]) void runCommand(() => api.browser[direction](tab.browserId))
   }
-  const runPageAction = (key: string, action: BrowserPageShortcutAction) => {
+  const runPageAction = (key: string, action: BrowserPageShortcutAction, reopen: ReopenTarget | null) => {
     if (action === 'find') openFind(key)
     else if (action === 'focus-address') addressInputs.current.get(key)?.current?.focus()
     else if (action === 'reload') reloadPage?.()
-    else navigateHistory(action)
+    else if (action === 'reopen') {
+      if (reopen) void useAppStore.getState().reopenClosedBrowser(reopen)
+    } else navigateHistory(action)
   }
   const recoveryVisible = (visible || presentations.some(presentation => presentation.visible)) && Boolean(tab.error || connectionUnavailable)
   const previewKey = JSON.stringify([tab.browserId, tab.profileId, tab.mode, tab.workspaceId, tab.navigationId])
@@ -1096,6 +1107,11 @@ function BrowserPaneContent({
       ? browserToolbarValue(savedToolbar, toolbarEdit.record) : savedToolbar
     const regionSurface = presentation?.target.surface ?? regionSplitSurface
     const inSurvey = regionSurface === 'survey'
+    const location = presentation?.target.reference ?? primaryPresentation.reference
+    const reopen: ReopenTarget | null = tab.mode !== 'normal' || !tab.profileId ? null
+      : inSurvey ? { survey: true, profileId: tab.profileId }
+      : location ? { survey: false, profileId: tab.profileId, workspaceId: tab.workspaceId,
+        groupId: location.groupId, displayWorkspaceId: location.displayWorkspaceId } : null
     const startPageConfig = presentation ? presentation.target.browserStartPage : startPage
     const regionSplitAllowed = regionSurface !== undefined && regionSurface !== 'survey'
     const regionSplitItems = regionSplitAllowed && onRegionSplit ? <WorkbenchLayoutMenuRows
@@ -1164,7 +1180,7 @@ function BrowserPaneContent({
         const action = browserSurfaceShortcut(target, event.nativeEvent)
         if (!action) return
         event.preventDefault()
-        runPageAction(key, action)
+        runPageAction(key, action, reopen)
       }}>
       <form
         ref={claimBrowserToolbar}
@@ -1338,10 +1354,11 @@ function BrowserPaneContent({
                 <DropdownMenu.Item className="browser-menu__item" aria-label="Forward" disabled={!canNavigate.forward} onSelect={() => navigateHistory('forward')}>
                   <ThemeNavigationForwardIcon size={12} /><span>Forward</span>
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className="browser-menu__item" disabled={!pageNavigationAction} onSelect={pageNavigationAction}>
+                <DropdownMenu.Item className="browser-menu__item" disabled={!pageNavigationAction} onSelect={() => pageNavigationAction?.()}>
                   {loadingPage ? <ThemeActionStopIcon size={12} /> : <ThemeActionRefreshIcon size={12} />}
                   <span>{loadingPage ? 'Stop loading' : connectionUnavailable ? 'Retry browser connection' : 'Reload page'}</span>
                 </DropdownMenu.Item>
+                {reopen ? <ReopenClosedPageItem target={reopen} /> : null}
                 <DropdownMenu.Item className="browser-menu__item" onSelect={() => openFind(key)}>
                   <ThemeActionSearchIcon size={12} /><span>Find in page…</span>
                 </DropdownMenu.Item>
@@ -1454,7 +1471,7 @@ function BrowserPaneContent({
         control={tab.control} preferences={resolveBrowserAgentControl(agentAppearance)}
         inputSelected={stagePresentation.occurrence.presentationId === selectedPresentationId}
         onInputSelected={() => onPresentationInputSelected?.(stagePresentation.target)}
-        onPageKey={action => runPageAction(key, action)}
+        onPageKey={action => runPageAction(key, action, reopen)}
         blocked={blocked} media={media} noticeHost={previewNoticeHost}
         stageRef={!presentation || presentation.stageHostId === presentations[0]?.stageHostId ? stageRef : undefined}>{stageContent}</BrowserPresentationStage>
         : <div className="browser-stage" data-native-browser-stage={tab.browserId} ref={stageRef}>{stageContent}</div>}

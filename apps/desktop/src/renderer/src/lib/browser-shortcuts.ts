@@ -16,13 +16,14 @@ function isHistory(action: BrowserPageShortcutAction | null): boolean {
   return action === 'back' || action === 'forward'
 }
 
-function ownsHistory(event: ShortcutEvent): boolean {
-  return isHistory(browserShortcutAction(event, isMacPlatform()))
+function ownsBrowserNavigation(event: ShortcutEvent): boolean {
+  const action = browserShortcutAction(event, isMacPlatform())
+  return isHistory(action) || action === 'reopen'
 }
 
 /** Window capture yields only these chords, even when the current page has no history. */
 export function claimBrowserToolbar(node: HTMLFormElement | null) {
-  if (node) return claimSurfaceChords(node, ownsHistory)
+  if (node) return claimSurfaceChords(node, ownsBrowserNavigation)
 }
 
 export function browserSurfaceShortcut(target: Element, event: KeyboardEvent): BrowserPageShortcutAction | null {
@@ -30,8 +31,8 @@ export function browserSurfaceShortcut(target: Element, event: KeyboardEvent): B
   if (!action) return null
   const owner = surfaceChordOwner(target)
   // Portal menus bubble through React but have no claim from the toolbar in the actual document.
-  if (isHistory(action)) return owner === ownsHistory ? action : null
-  return owner && owner !== ownsHistory && owner(event) ? null : action
+  if (isHistory(action)) return owner === ownsBrowserNavigation ? action : null
+  return owner && owner !== ownsBrowserNavigation && owner(event) ? null : action
 }
 
 export function browserShortcutTitle(action: BrowserPageShortcutAction): string {

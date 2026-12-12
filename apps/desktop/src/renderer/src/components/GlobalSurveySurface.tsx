@@ -61,6 +61,8 @@ import { SURVEY_SIDEBAR_DEFAULT_WIDTH, surveySidebarBounds } from '../lib/survey
 import { clampSidebarResizeWidth, useSidebarResize } from '../hooks/useSidebarResize'
 import { SidebarResizeHandle } from './SidebarResizeHandle'
 import { isMacPlatform } from '../lib/host-platform'
+import { browserShortcutAction, browserShortcutTitle } from '../lib/browser-shortcuts'
+import { lastClosedPage } from '../lib/browser-reopen'
 import { api } from '../lib/api'
 import { useLauncherState } from '../lib/launcher-state'
 import { directoryIdentity } from '../../../shared/space-addresses'
@@ -788,6 +790,19 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
             (tabsByZone.get(zone.zoneId) ?? []).length > 0 && (tabsByZone.get(zone.zoneId) ?? []).every(tabId => !!tabs[tabId] && workbenchSurfaces(tabs[tabId]!).every(surface => surface.kind === 'file' && pages.some(member => member.resource.workspaceId === surface.workspaceId && member.resource.path === surface.path))))).map(zone => [zone.zoneId, zone]))
   const defaultProfileId = profiles.profiles?.find(profile => profile.isDefault)?.id
   const finderProfileId = profileViewRecovery ? undefined : profileView.kind === 'profile' ? profileView.profileId : defaultProfileId
+  const canReopen = useAppStore(state => Boolean(finderProfileId &&
+    lastClosedPage(state.closedBrowserPages, { survey: true, profileId: finderProfileId })))
+  useEffect(() => {
+    if (!visible || controlsCoverPage || !canReopen || !finderProfileId) return
+    const reopen = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || browserShortcutAction(event, isMacPlatform()) !== 'reopen') return
+      if (event.target !== ownerDocument.body && !surfaceRef.current?.contains(event.target as Node)) return
+      event.preventDefault()
+      void useAppStore.getState().reopenClosedBrowser({ survey: true, profileId: finderProfileId })
+    }
+    ownerDocument.addEventListener('keydown', reopen)
+    return () => ownerDocument.removeEventListener('keydown', reopen)
+  }, [canReopen, finderProfileId, visible, controlsCoverPage, ownerDocument])
   const profileReferences = useMemo(() => surveyProfileReferences(profileView, pageReferences, Object.keys(collected), tabs, defaultProfileId, catalog),
     [profileView, pageReferences, collected, tabs, defaultProfileId, catalog])
   const pageBrowsers = useMemo(() => new Map(profileReferences.pages.map(page =>
@@ -950,6 +965,10 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
           <Menu.Trigger asChild><button type="button" className="survey-icon-button" aria-label="New browser options" title="New browser options" disabled={opening}><ThemeNavigationDisclosureIcon size={12} /></button></Menu.Trigger>
           <Menu.Portal><Menu.Content className="tab-context-menu" align="start" side="top" sideOffset={4} collisionPadding={8}>
             <Menu.Item className="tab-context-menu__item" onSelect={() => void openBrowser('about:blank', true, 'private')}><ThemeObjectBrowserIcon size={14} /><span>New private page</span></Menu.Item>
+            {canReopen && finderProfileId ? <Menu.Item className="tab-context-menu__item"
+              onSelect={() => void useAppStore.getState().reopenClosedBrowser({ survey: true, profileId: finderProfileId })}>
+              <ThemeObjectBrowserIcon size={14} />{browserShortcutTitle('reopen')}
+            </Menu.Item> : null}
           </Menu.Content></Menu.Portal>
         </Menu.Root>
       </div>

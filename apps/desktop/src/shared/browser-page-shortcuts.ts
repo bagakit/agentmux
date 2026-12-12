@@ -17,6 +17,8 @@ export const BROWSER_PAGE_SHORTCUTS = [
   { id: 'browser.back', action: 'back', label: 'Back', ...historyKeys('[', 'arrowleft') },
   { id: 'browser.forward', action: 'forward', label: 'Forward', ...historyKeys(']', 'arrowright') },
   { id: 'browser.reload', action: 'reload', label: 'Reload page', ...primaryLetter('r') },
+  { id: 'browser.reopen', action: 'reopen', label: 'Reopen closed page', keyClass: 'letter',
+    mac: { key: 't', primary: true, shift: true, alt: false }, other: { key: 't', primary: true, shift: true, alt: false } },
   { id: 'browser.find', action: 'find', label: 'Find in page', ...primaryLetter('f') }
 ] as const
 
