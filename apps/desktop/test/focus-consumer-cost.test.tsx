@@ -22,6 +22,7 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { chooseFocusFilter, openFocusFilters } from './fixtures/focus-filter-menu'
 import { focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
+import { useFocusCollectionLanes } from '../src/renderer/src/lib/use-focus-collection-lanes'
 import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
 import * as focusProjects from '../src/renderer/src/lib/focus-project-lanes'
 import * as focusOrigin from '../src/renderer/src/lib/focus-lane-origin'
@@ -613,13 +614,18 @@ it.each([0, 100, 1000])('visible original Focus ignores separate terminal and fi
   expect(readers.map(spy => spy.mock.calls.length)).toEqual(readerCounts); expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0])
 })
 
-it.each([0, 100, 1000])('a real local filter inspection rerenders visible Focus while reusing its warm directory index (%i extra sources)', async noise => {
+it.each([0, 100, 1000])('a real local filter inspection and a permission update reuse the warm directory index (%i extra sources)', async noise => {
   seed(noise); await render(); expect(reads()).toBeGreaterThan(0)
   const original = card('alpha'), before = useAppStore.getState()
   observed.reset(); await openFocusFilters(host)
+  expect(observed.counts.renders).toBeGreaterThan(0); expect(observed.counts.project).toBe(0)
+  expect(card('alpha')).toBe(original); expect(observed.counts.index).toBe(0); expect(reads()).toBe(0)
+  // An actual lane change must still query the same warm index.
+  observed.reset(); await requireOriginalPermission()
+  expect(card('alpha')?.dataset.bucket).toBe('attention')
   const counts = observed.snapshot(); console.log('FOCUS_COST ' + JSON.stringify({ phase: 'warm-visible-render', noise, counts }))
   expect(counts.renders).toBeGreaterThan(0); expect(counts.project).toBeGreaterThan(0); expect(counts.index).toBe(0); expect(reads()).toBe(0)
-  expect(card('alpha')).toBe(original); expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
 
 it.each([0, 100, 1000])('initial hidden Focus preserves inputs and consumes the latest related metadata on reveal (%i extra sources)', async noise => {
@@ -687,6 +693,27 @@ it('actual related Agent state, Topic title, Topic membership and Category membe
   expect(useAppStore.getState().tabs['cost-original-tab']).toBe(initialTab); expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
 })
 
+it.each([8, 128])('does not reread %i committed Collection members on an unrelated render', async count => {
+  const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state)
+  const content = { bindings: state.spaceZoneBindings, categories }
+  const context = agentContextForSession(state.sessions[0]!, undefined, undefined, scratchWorkspace, topics[0]!.id)
+  const lanes = focusProjects.deriveFocusProjectLanes([context], config, undefined, undefined, Date.now(), state.scratchTopicSnapshots)
+  let reads = 0
+  lanes[0]!.contextRefs = Array.from({ length: count }, (_, i) => ({ hostId: 'local', get id() { reads++; return i ? 'member-' + i : context.id } }))
+  function Board({ revision }: { revision: number }) {
+    const rows = useRef<HTMLDivElement>(null), pressed = useRef(false)
+    const groups = useFocusCollectionLanes(lanes, catalog, content, rows, pressed, true)
+    return <div ref={rows}>{revision}/{groups[0]!.name}/{groups[0]!.contextRefs.length}</div>
+  }
+  await act(async () => root.render(<Board revision={1} />))
+  expect(host.textContent).toBe(`1/Category alpha/${count}`)
+  expect(reads).toBeGreaterThanOrEqual(count)
+  reads = 0
+  await act(async () => root.render(<Board revision={2} />))
+  expect(host.textContent).toBe(`2/Category alpha/${count}`)
+  expect(reads).toBe(0)
+})
+
 it('held reparenting preserves the actual Agent editor, draft, selection and focus until release', async () => {
   seed(100); await render(); const original = card('alpha')!, originalLane = lane('alpha'), drafts = useAppStore.getState().agentComposerDrafts
   await act(async () => { original.focus(); original.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 30, clientY: 30 })) })
@@ -700,6 +727,14 @@ it('held reparenting preserves the actual Agent editor, draft, selection and foc
   expect(originalLane.contains(input)).toBe(true); expect(host.querySelector('.focus-context--renaming input')).toBe(input)
   expect(input.value).toBe('Original pending name'); expect([input.selectionStart, input.selectionEnd]).toEqual([2, 10]); expect(document.activeElement).toBe(input)
   expect(originalLane.querySelector('[role="status"]')?.textContent).toBe('Update pending')
+  // The new Agent has no held placement, even in the same Topic as the editor.
+  const joined = { ...composerSession('joined'), workspacePath: topics.at(-2)!.directoryPath }
+  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, joined] })))
+  expect(lane('joined')).toBe(lane('beta'))
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== joined.id) })))
+  expect(card('joined')).toBeNull()
+  expect(originalLane.contains(input)).toBe(true); expect(document.activeElement).toBe(input)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 10])
   await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })))
   const later = document.createElement('input'); document.body.append(later)
   await act(async () => { later.focus(); document.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Tab' })) })
