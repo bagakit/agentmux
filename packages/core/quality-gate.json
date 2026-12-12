@@ -243,7 +243,8 @@
     "hosted-replay-backpressure": "packages/core/test/terminal-attachment-transfer.test.ts",
     "terminal-read-position": "packages/core/test/client-terminal-read-position.integration.test.ts",
     "run-tool-metrics": "packages/core/test/run-tool-metrics.test.ts",
-    "project-knowledge-scope": "packages/core/test/topic-cui.test.ts"
+    "project-knowledge-scope": "packages/core/test/topic-cui.test.ts",
+    "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts"
   },
   "coverage": {
     "performance": [
@@ -321,7 +322,8 @@
       "creation-path-restart",
       "original-takeover-endpoints",
       "raw-input-recovery-cost",
-      "hosted-replay-backpressure"
+      "hosted-replay-backpressure",
+      "managed-input-protocol"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -363,7 +365,8 @@
       "raw-input-recovery-cost",
       "terminal-read-position",
       "hosted-replay-backpressure",
-      "project-knowledge-scope"
+      "project-knowledge-scope",
+      "managed-input-protocol"
     ],
     "disk": [
       "terminal-readiness",
@@ -433,5 +436,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "d240540c4198d74f4fad240ccf6012a2b5718edb0f9c427470162b594a87af53"
+  "revision": "d0ea463aebe498a019bfae72d59283e8f10070023c6cba6c0f3303f886b7bfe8"
 }
