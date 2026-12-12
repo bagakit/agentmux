@@ -24,6 +24,7 @@ subscription. Agent Sessions cannot perform them, even for a subscribed channel.
 <!-- amux:generated command:context.connectors -->
 <!-- amux:generated command:context.sources -->
 <!-- amux:generated command:context.source -->
+<!-- amux:generated command:context.background-source -->
 <!-- amux:generated command:context.collect -->
 <!-- amux:generated command:context.history -->
 <!-- amux:generated command:context.item -->
@@ -48,6 +49,19 @@ identify the conversation by the three IDs in `source`.
 Choose full to keep content or metadata to omit bodies and attachments. Setting
 enabled to false stops personal collection and keeps saved history. Managing
 a source does not authorize a Mote to read it or act on your behalf.
+
+A saved source may offer a separate `backgroundSource`. To create it explicitly,
+pass the original `source` and `expectedRevision` to `context.background-source`.
+Both accounts must verify as the same person. This creates a separate enabled
+source with background checks and metadata retention. Review an existing
+target as-is. History, grants and Hooks never transfer.
+
+To observe the latest edit to a Feishu document, use `feishu-docx` with the
+same verified OpenAPI account and the exact docx token as `channelId`.
+Use `retention: "metadata"`. This records the latest editor and modification
+time only. No body, titles, edit history, date backfill or sending. Multiple
+edits between checks can collapse to one observation. The `document` Hook
+matches observed edits by other people after activation.
 
 When adding a source, send `createOnly: true` with the source and policy to
 `context.source`. If the source already exists, the result includes
