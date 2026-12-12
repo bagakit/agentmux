@@ -70,7 +70,8 @@ const ThemeActionPinIcon = semanticIconComponent('action.pin')
 const NO_PINNED_TOPICS: readonly string[] = []
 const NO_TOPICS: readonly ScratchTopicSnapshot[] = []
 const NO_SURFACES: readonly import('../lib/scratch-topic-layout').TopicTabSurface[] = []
-type PendingOperation = 'create' | `open:${string}` | `rename:${string}` | `wiki:${string}`
+type PendingOperation = `open:${string}` | `rename:${string}` | `wiki:${string}`
+type TopicOperation = PendingOperation | `create:${string}`
 
 export function WorkspaceTopicsPanel({
   workspace,
@@ -150,7 +151,8 @@ export function WorkspaceTopicsPanel({
   const creationIssue = useAppStore(state => topicCreationIssue(category, workspace, state.config, Boolean(categorySpaceId), discoveryError))
   const creationTitle = creationIssue ?? (topicsComplete ? `Create a Topic in ${category?.title ?? defaultProject}` : 'Waiting for Topics')
   const isPending = (operation: PendingOperation): boolean => pendingOperations.current.has(operation)
-  const { creating, createTopic: requestCreation } = useProjectTopicCreation(workspace, categorySpaceId)
+  const { creating, createTopic: requestCreation, creationKey } = useProjectTopicCreation(workspace, categorySpaceId)
+  const creation = `create:${creationKey}` as const
   const creationDisabled = creating || !topicsComplete || Boolean(creationIssue)
   const topicReadErrorCount = projected?.filter(topic => topic.readError).length ?? 0
   const paths = useTopicSessionPaths(workspace, topics ?? NO_TOPICS)
@@ -164,8 +166,8 @@ export function WorkspaceTopicsPanel({
     pendingOperations.current = next
     setPending(next)
   }
-  const operationError = (operation: PendingOperation): string | undefined => operationErrors[operation]
-  const setOperationError = (operation: PendingOperation, error: string | null): void => {
+  const operationError = (operation: TopicOperation): string | undefined => operationErrors[operation]
+  const setOperationError = (operation: TopicOperation, error: string | null): void => {
     setOperationErrors(current => {
       if (error === null) {
         if (!Object.hasOwn(current, operation)) return current
@@ -199,11 +201,11 @@ export function WorkspaceTopicsPanel({
 
   async function createTopic(): Promise<void> {
     if (creationDisabled) return
-    setOperationError('create', null)
+    setOperationError(creation, null)
     try {
       await requestCreation()
     } catch (cause) {
-      setOperationError('create', presentError(cause))
+      setOperationError(creation, presentError(cause))
     }
   }
 
@@ -332,7 +334,7 @@ export function WorkspaceTopicsPanel({
           </IconButton>
         </>}
       />
-      {operationError('create') ? <div className="surface-inline-error" role="alert" data-topic-operation="create">{operationError('create')}</div> : null}
+      {operationError(creation) ? <div className="surface-inline-error" role="alert" data-topic-operation="create">{operationError(creation)}</div> : null}
       {creationIssue && category && !category.readError && !discoveryError ?
         <div className="workspace-topic-category-status" role="status"><span>{creationIssue}</span></div> : null}
       {categorySpaceId && (!category || category.readError) ? <div className="workspace-topic-category-status" role="status">

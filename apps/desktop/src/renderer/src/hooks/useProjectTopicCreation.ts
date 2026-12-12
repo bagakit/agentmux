@@ -42,5 +42,5 @@ export function useProjectTopicCreation(workspace: WorkspaceRecord | undefined, 
     }
   }
 
-  return { creating, createTopic }
+  return { creating, createTopic, creationKey: key }
 }
