@@ -1,5 +1,6 @@
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
+import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
 import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
   parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSignal, type ContextSource } from './human.js'
@@ -46,7 +47,7 @@ export type HumanSourceParamsMap = {
 export type HumanSourceResultMap = {
   'context.query': ContextQueryResult
   'context.around': ContextAroundResult
-  'context.discover': { adapterId:string; accountId:string; conversations:{channelId:string; name?:string}[]; next:string|null; refine?:true }
+  'context.discover': ContextAccount & ConversationPage & { refine?: true }
   'context.accounts': { adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
@@ -79,11 +80,6 @@ const fields = {
   'context.item': ['source', 'sequence']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.query'|'context.around'>, readonly string[]>
 
-// A lone surrogate would be silently replaced when bound to SQLite TEXT.
-function checkDisplayName(value: unknown, code: Code) {
-  if (/\p{Surrogate}/u.test(id(value, code))) invalid(code)
-}
-
 function checkPolicy(p: Record<string, unknown>, code: Code) {
   if ('continuous' in p && (typeof p.continuous !== 'boolean' || p.continuous && !p.enabled)) invalid(code)
   if (typeof p.enabled !== 'boolean' || p.retention !== 'full' && p.retention !== 'metadata') invalid(code)
@@ -103,7 +99,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       for (const key of ['groupQuery', 'directQuery'] as const) {
         if (!(key in p)) continue
         const term = p[key]
-        if (typeof term !== 'string' || !term.trim() || Array.from(term.trim()).length > (key === 'directQuery' ? 50 : 64) ||
+        if (typeof term !== 'string' || !term.trim() || Array.from(term.trim()).length > discoveryLimits[key] ||
           /[\0-\x1f\x7f]/u.test(term)) invalid(code)
         p[key] = term.trim()
       }
@@ -126,7 +122,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       parseContextSource(p.source, code)
       if ('expectedRevision' in p || method === 'context.background-source') id(p.expectedRevision, code)
       if (method === 'context.source') {
-        if ('displayName' in p) checkDisplayName(p.displayName, code)
+        if ('displayName' in p && !isConversationName(p.displayName)) invalid(code)
         if ('createOnly' in p && (p.createOnly !== true || 'expectedRevision' in p || 'expectedPolicy' in p || 'cancelRange' in p)) invalid(code)
         checkPolicy(p, code)
         if ('expectedPolicy' in p) checkPolicy(rpcRecord(p.expectedPolicy, ['enabled', 'retention'], code), code)
@@ -148,7 +144,7 @@ function checkBackgroundSource(source: ContextSource, target: ContextSource) {
 export function parseHumanSource(value: unknown): HumanSource {
   const p = rpcRecord(value, ['source', 'displayName', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
-  if ('displayName' in p) checkDisplayName(p.displayName, protocol)
+  if ('displayName' in p && !isConversationName(p.displayName)) invalid()
   if ('backgroundSource' in p) checkBackgroundSource(source, parseContextSource(p.backgroundSource))
   id(p.revision)
   checkPolicy(p, protocol)
@@ -180,18 +176,19 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   if (method==='context.around') return parseAroundResult(value,input as ContextAround) as HumanSourceResultMap[M]
   if (method==='context.discover') {
     const request = input as HumanSourceParamsMap['context.discover']
-    const page = rpcRecord(value,['adapterId','accountId','conversations','next','refine'],protocol)
+    const page = rpcRecord(value,['adapterId','accountId','conversations','next','refine','partial'],protocol)
     const direct = request.directQuery !== undefined
     if (direct && page.next !== null || 'refine' in page && (!direct || page.refine !== true)) invalid()
     if (page.adapterId!==request.adapterId || page.accountId!==request.accountId ||
-      !Array.isArray(page.conversations) || page.conversations.length > (direct ? 30 : 50) || page.next!==null && discoveryPosition(page.next)===request.after) invalid()
+      !Array.isArray(page.conversations) || page.conversations.length > (direct ? discoveryLimits.directPageSize : discoveryLimits.pageSize) || page.next!==null && discoveryPosition(page.next)===request.after) invalid()
+    if ('partial' in page && (page.partial !== true || !page.conversations.length)) invalid()
     const seen = new Set<string>()
     for (const raw of page.conversations) {
       const item = rpcRecord(raw,['channelId','name'],protocol)
       const channel = id(item.channelId)
       if (seen.has(channel)) invalid()
       seen.add(channel)
-      if ('name' in item) id(item.name)
+      if ('name' in item && !isConversationName(item.name)) invalid()
     }
   } else if (method === 'context.accounts') {
     const p = rpcRecord(value, ['adapterId', 'accountIds', 'custom', 'hasDefault', 'unconfirmed'], protocol)

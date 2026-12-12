@@ -7,13 +7,14 @@ const larkArtwork = new URL('../../../assets/connector-icons/feishu.ico', import
 const slackArtwork = new URL('../../../assets/connector-icons/slack.png', import.meta.url).href
 
 const lark = {
+  directScope: 'contact:user:search',
   artwork: larkArtwork, hint: 'oc_…', channel: /^oc_[\w-]+$/u,
   conversationGuide: 'https://open.feishu.cn/document/server-docs/group/chat/intro',
   chatHelp: 'Use the chat_id returned by Lark for this conversation. For a group, look it up in the list of chats you belong to.'
 }
 export const larkApi = {
   ...lark, id: 'feishu', page: 'human-lark', name: 'Lark OpenAPI', mode: 'API', description: 'Feishu account · user token',
-  chatHelp: 'Browse lists groups. For direct messages, enter the exact oc_ chat ID or choose Lark CLI to browse group and direct conversations.',
+  chatHelp: 'Browse lists joined groups. You can also enter the exact oc_ chat ID for a group or direct chat.',
   keywords: 'feishu lark account credentials 飞书个人账号 飞书账号 令牌',
   tokenGuide: 'https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token',
   tokenHelp: 'Use a user_access_token granted to your account through a Feishu app on open.feishu.cn. An app or tenant token cannot verify you.',
@@ -67,9 +68,16 @@ export function SetupHelp({ title, text, guide }: { title: string; text: ReactNo
   </details>
 }
 
-export function ConversationIdHelp({ adapterId }: { adapterId: string }) {
+export function DirectSearchHelp({ adapterId }: { adapterId: string }) {
   const adapter = humanAdapter(adapterId)
-  return adapter && <SetupHelp title="Where do I find the conversation ID?" text={adapter.chatHelp} guide={adapter.conversationGuide} />
+  return adapter && 'directScope' in adapter &&
+    <p>To search by name, check <code>{adapter.directScope}</code> for this app and account.</p>
+}
+
+export function ConversationIdHelp({ adapterId, search }: { adapterId: string; search: string | undefined }) {
+  const adapter = humanAdapter(adapterId)
+  return adapter && <SetupHelp title="Where do I find the conversation ID?" guide={adapter.conversationGuide}
+    text={<>{search && <>Use {search} to find an existing direct chat by name. </>}{adapter.chatHelp}</>} />
 }
 
 export type TokenAdapter = Extract<HumanAdapter, { mode: 'API' }>

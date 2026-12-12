@@ -1,3 +1,4 @@
+import { discoveryLimits } from '@agentmux/core/context-discovery'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
@@ -82,28 +83,34 @@ export function groupSearchPage(data: Record<string, unknown>, after: string | u
 
 // Contact search has no continuation in the CLI. Both transports return
 // existing chats only. Never retain the directory record or substitute a peer ID.
-export const directSearchSize = 30
+export const directSearchSize = discoveryLimits.directPageSize
 export function directSearchPage(data: Record<string, unknown>, transport: 'cli' | 'api') {
   const hits = transport === 'cli' ? data.users : data.items
   if (typeof data.has_more !== 'boolean' || data.notice || !Array.isArray(hits) || hits.length > directSearchSize) invalidDiscovery()
+  const cli = transport === 'cli'
   const rows = []
   for (const hit of hits) {
-    const cli = transport === 'cli'
     const meta = cli ? hit : hit?.meta_data
-    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) invalidDiscovery()
-    const chat_id = cli ? meta.p2p_chat_id : meta.chat_id
-    if (chat_id === '' || chat_id == null) {
-      if (cli && meta.has_chatted !== false) invalidDiscovery()
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+      rows.push(null)
       continue
     }
-    if (cli && meta.has_chatted !== true) invalidDiscovery()
+    const chat_id = cli ? meta.p2p_chat_id : meta.chat_id
+    // Ignore an ordinary contact without a chat. Keep contradictory evidence
+    // as a rejected row so the page cannot be mistaken for a complete result.
+    if ((chat_id === '' || chat_id == null) && (!cli || meta.has_chatted === false)) continue
+    if (cli && meta.has_chatted !== true) {
+      rows.push(null)
+      continue
+    }
     const names = meta.i18n_names
-    const name = cli ? meta.localized_name : names?.zh_cn || names?.en_us || Object.values(names ?? {})[0]
+    const name = cli ? meta.localized_name : names && typeof names === 'object' && !Array.isArray(names)
+      ? names.zh_cn || names.en_us || Object.values(names)[0] : undefined
     // The CLI falls back to the peer's open ID if there is no localized name.
     rows.push({ chat_id, name: name === (cli ? hit.open_id : hit.id) ? undefined : name })
   }
-  const { conversations } = discoveryPage(rows, null, undefined, 'chat_id', /^oc_[\w-]+$/u)
-  return { conversations, ...(data.has_more && { refine: true as const }) }
+  const { conversations, partial } = discoveryPage(rows, null, undefined, 'chat_id', /^oc_[\w-]+$/u)
+  return { conversations, ...(partial && { partial }), ...(data.has_more && { refine: true as const }) }
 }
 
 export function messagePage(source: ContextSource, cursor: string | null) {

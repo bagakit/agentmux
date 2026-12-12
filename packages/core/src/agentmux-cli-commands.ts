@@ -1,3 +1,4 @@
+import { discoveryLimits } from './context/discovery.js'
 import { parseMemoryRequest } from './knowledge-memory.js'
 import { parseMemoryReview } from './knowledge-memory-bench.js'
 import { parseKnowledgeCorrection } from './knowledge-correction.js'
@@ -1171,7 +1172,7 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
     { '--input': 'data' }, async f => parseAutomationHookParams(`automation.${action}`, await readControlJsonInput(value(f, '--input', true)!, 'Automation input')),
     `JSON {target:${MOTE_TARGET_INPUT},${fields}}. ${details}`)),
   ...([
-    ['discover','Browse or search joined groups and existing direct chats for a checked human account.', 'Local user only. JSON {adapterId,accountId} browses. Add groupQuery (search-groups, up to 64 characters) or directQuery (search-direct, up to 50) to send a keyword to the platform. For direct chats narrow the search on refine=true. For groups or browsing pass next as after with the same account and search, even on empty pages. No grants or collection.'],
+    ['discover','Browse or search joined groups and existing direct chats for a checked human account.', `Local user only. JSON {adapterId,accountId} browses. Add groupQuery (search-groups, up to ${discoveryLimits.groupQuery} characters) or directQuery (search-direct, up to ${discoveryLimits.directQuery}) to send a keyword to the platform. On partial=true use confirmed hits and retry the same request for missing results. On refine=true narrow the direct search. For groups or browsing pass next as after with the same account and search, even on empty pages. No grants or collection.`],
     ['query','Scan a bounded increment of saved personal history.', 'Local user only. JSON {sources,range?,after?,limit?,read?,mention?,threadId?,parentId?}. Supply 1–8 sources. Default summary, max 20 items. Optional copies counts identical native duplicates skipped on this page. Continue with through as after even on empty pages.'],
     ['around','Read nearby saved messages for one current reference.', 'Local user only. JSON {ref:{source,sequence},before?,after?}. Defaults to two each side in local arrival order, maximum five.'],
     ['connectors', 'List Agent and Human connector capabilities.', 'Local user only. JSON {}. Capabilities describe adapter support. On-demand connectors require manual collection and share only dated local archives.'],

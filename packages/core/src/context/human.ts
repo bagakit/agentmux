@@ -1,3 +1,4 @@
+import type { ConversationPage, DirectChatPage } from './discovery.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
 
@@ -18,7 +19,6 @@ export type ContextSignal = {
   automationEvent?: typeof contextEvents[number]
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
 }
-type ConversationPage = { conversations: { channelId: string; name?: string }[]; next: string | null }
 export type UserContextChannel = {
   adapterId: string
   readonly capabilities?: readonly ContextCapability[]
@@ -41,7 +41,7 @@ export type UserContextChannel = {
   searchGroups?(accountId: string, query: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<ConversationPage>
   /** Find existing direct conversations by peer. A truncated result must be narrowed by the user. */
   searchDirect?(accountId: string, query: string, assertCurrent: () => Promise<void>, signal?: AbortSignal):
-    Promise<Pick<ConversationPage, 'conversations'> & { refine?: true }>
+    Promise<DirectChatPage>
   /** Build a durable first-page cursor, or reopen the same unfinished window without its page token. No I/O. */
   openWindow?(source: ContextSource, cursor: string | null, range?: ContextRange): string
   /** Freeze an initial live window from this inclusive UTC millisecond. Unlike a backfill,

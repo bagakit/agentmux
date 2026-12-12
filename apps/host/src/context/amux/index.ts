@@ -4,7 +4,7 @@ import { AgentMuxError, isHumanSourceMethod, type HumanSource, type HumanSourceM
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { PersonalChecks } from '../human/checks.js'
 import { HumanContext, type HumanContextOptions } from '../human/index.js'
-import { humanChannels } from '../connectors/human.js'
+import { humanChannels, supportsDiscovery } from '../connectors/human.js'
 import { denied, ContextStore } from '../store.js'
 
 type SharedMethod = Exclude<UserContextMethod,HumanSourceMethod | 'context.sharing'>
@@ -78,11 +78,11 @@ export class ContextMux implements UserContextPort {
         const channel = this.adapters.channel(adapterId)
         const current = () => caller.assertCurrent()
         if (directQuery !== undefined) {
-          if (!channel.searchDirect || !channel.capabilities?.includes('search-direct'))
+          if (!supportsDiscovery(channel, 'search-direct'))
             throw new AgentMuxError('Direct chat search unavailable. Browse conversations or enter an exact ID.', 'CONTROL_UNAVAILABLE')
-          const { conversations, refine } = await channel.searchDirect(accountId, directQuery, current, caller.signal)
+          const { conversations, refine, partial } = await channel.searchDirect(accountId, directQuery, current, caller.signal)
           await current()
-          return { adapterId, accountId, conversations, next: null, ...(refine && { refine }) }
+          return { adapterId, accountId, conversations, next: null, ...(refine && { refine }), ...(partial && { partial }) }
         }
         const scope = groupQuery === undefined ? [adapterId, accountId] : [adapterId, accountId, 'search-groups', groupQuery]
         let cursor: string | undefined
@@ -97,17 +97,17 @@ export class ContextMux implements UserContextPort {
         }
         let page
         if (groupQuery !== undefined) {
-          if (!channel.searchGroups || !channel.capabilities?.includes('search-groups'))
+          if (!supportsDiscovery(channel, 'search-groups'))
             throw new AgentMuxError('Group search unavailable. Browse conversations or enter an exact ID.', 'CONTROL_UNAVAILABLE')
           page = await channel.searchGroups(accountId, groupQuery, cursor, current, caller.signal)
         } else {
-          if (!channel.discover || !channel.capabilities?.includes('discover'))
+          if (!supportsDiscovery(channel, 'discover'))
             throw new AgentMuxError('Conversation directory unavailable. Enter an exact conversation ID.', 'CONTROL_UNAVAILABLE')
           page = await channel.discover(accountId, cursor, current, caller.signal)
         }
         await current()
         if (page.next !== null && (!page.next || page.next === cursor)) denied()
-        return { adapterId, accountId, conversations: page.conversations,
+        return { adapterId, accountId, conversations: page.conversations, ...(page.partial && { partial: page.partial }),
           next: page.next === null ? null : JSON.stringify([...scope, page.next]) }
       }
       case 'context.connectors': return this.adapters.connectors()

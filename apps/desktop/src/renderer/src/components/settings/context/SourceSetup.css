@@ -95,6 +95,7 @@
   border-radius: var(--radius);
 }
 .source-setup__actions { bottom: 0; }
+.source-setup .source-policy { scroll-margin-block-end: 6rem; }
 .source-grant-actions { top: 0; margin-top: var(--sp-3); }
 .source-grant-actions .source-selection__items { margin-top: var(--sp-3); max-height: min(10rem, 26vh); }
 .source-grant-actions .source-selection__items button { text-align: start; justify-content: space-between; }

@@ -2,6 +2,24 @@ import { dirname, isAbsolute } from 'node:path'
 import { AgentMuxError, type ContextCapability, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { agentContextCapabilities, createUserContextChannels } from '@agentmux/connectors'
 
+const discoveryMethods = {
+  discover: 'discover',
+  'search-groups': 'searchGroups',
+  'search-direct': 'searchDirect'
+} as const satisfies Partial<Record<ContextCapability, keyof UserContextChannel>>
+
+type Discovery = keyof typeof discoveryMethods
+
+/** A method alone never opts the user into a directory lookup. */
+export function supportsDiscovery<K extends Discovery>(channel: UserContextChannel, operation: K):
+  channel is UserContextChannel & Required<Pick<UserContextChannel, (typeof discoveryMethods)[K]>> {
+  return !!channel.capabilities?.includes(operation) && typeof channel[discoveryMethods[operation]] === 'function'
+}
+
+function isDiscovery(capability: ContextCapability): capability is Discovery {
+  return Object.hasOwn(discoveryMethods, capability)
+}
+
 /** Resolve only user-identity adapters, even when an Agent connector has the same platform ID. */
 export function humanChannels(path: string, channels: readonly UserContextChannel[] =
   createUserContextChannels(isAbsolute(path) ? dirname(path) : undefined)) {
@@ -32,7 +50,9 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
     },
     connectors() {
       return { connectors: [...agentContextCapabilities(), ...channels.map(channel => {
-        const capabilities: ContextCapability[] = channel.capabilities ? [...channel.capabilities] : ['account','history']
+        const capabilities: ContextCapability[] = channel.capabilities?.filter(
+          capability => !isDiscovery(capability) || supportsDiscovery(channel, capability)
+        ) ?? ['account', 'history']
         if (channel.send && !capabilities.includes('send')) capabilities.push('send')
         return { adapterId: channel.adapterId, identity: 'human' as const, capabilities }
       })] }

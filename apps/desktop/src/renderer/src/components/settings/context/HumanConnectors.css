@@ -16,6 +16,15 @@
 .human-token-setup { border-top: 1px solid var(--line-soft); padding-top: var(--sp-3); margin-top: var(--sp-3); }
 .human-guide-link { color: var(--text); padding: 0; background: none; border: 0; font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .human-setup-help[open] { overflow-wrap: anywhere; }
+.human-scope-check {
+  display: block;
+  margin-block: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  user-select: all;
+}
+.human-scope-check span { white-space: nowrap; }
 .context-settings fieldset > .human-setup-help { margin-top: 0; }
 
 .human-connector-icon {

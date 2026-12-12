@@ -1,6 +1,7 @@
 import { AgentMuxError } from '@agentmux/core'
+import { discoveryLimits, isConversationName, type ConversationPage, type HumanConversation } from '@agentmux/core/context-discovery'
 
-export const discoverySize = 50
+export const discoverySize = discoveryLimits.pageSize
 export function invalidDiscovery(): never {
   throw new AgentMuxError('The conversation page is unconfirmed. Retry discovery with the original account.', 'CONTEXT_DISCOVERY_INVALID')
 }
@@ -10,14 +11,18 @@ export function discoveryCursor(value: unknown): string {
   return value
 }
 
-/** Expose only native conversation IDs and optional labels, never owner, topic or peer details. */
-export function discoveryPage(rows: unknown, next: string | null, after: string | undefined, key: string, pattern: RegExp) {
+// The envelope and cursor describe the whole page. An unconfirmed row only affects that hit.
+export function discoveryPage(rows: unknown, next: string | null, after: string | undefined, key: string, pattern: RegExp): ConversationPage {
   if (!Array.isArray(rows) || rows.length > discoverySize || next === after) invalidDiscovery()
-  const conversations = rows.map((row: Record<string, unknown>) => {
+  const conversations: HumanConversation[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
     const channelId = row?.[key]
-    if (typeof channelId !== 'string' || !pattern.test(channelId)) invalidDiscovery()
+    if (typeof channelId !== 'string' || !pattern.test(channelId) || seen.has(channelId)) continue
+    seen.add(channelId)
     const name = row.name
-    return typeof name === 'string' && name.trim() && name.length <= 4096 && !/[\0-\x1f\x7f]/u.test(name) ? { channelId, name } : { channelId }
-  })
-  return { conversations, next }
+    conversations.push(isConversationName(name) ? { channelId, name } : { channelId })
+  }
+  if (rows.length && !conversations.length) invalidDiscovery()
+  return { conversations, next, ...(conversations.length < rows.length && { partial: true }) }
 }
