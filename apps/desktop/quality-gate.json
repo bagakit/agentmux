@@ -1002,7 +1002,9 @@
     "space-folder-action": "apps/desktop/test/space-open-folder.test.tsx",
     "space-mote-actions": "apps/desktop/test/space-role-product-name.test.tsx",
     "space-overview-density": "apps/desktop/test/space-topic-folder-visual.test.tsx",
-    "topic-loading-feedback": "apps/desktop/test/topic-reading-motion.test.tsx"
+    "topic-loading-feedback": "apps/desktop/test/topic-reading-motion.test.tsx",
+    "project-topic-creation": "apps/desktop/test/project-topic-creation.test.tsx",
+    "space-topic-discovery": "apps/desktop/test/space-topic-discovery-entry.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1550,7 +1552,9 @@
       "space-folder-action",
       "space-mote-actions",
       "space-overview-density",
-      "topic-loading-feedback"
+      "topic-loading-feedback",
+      "project-topic-creation",
+      "space-topic-discovery"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1614,5 +1618,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "914844e4c633a034c5f8ba44713bda64a3ef2f63c14f31b5d945db78de464b4b"
+  "revision": "fac05803e707b9a633d95f6e1414d1daa109f77af9b812dc4deb919e3247c093"
 }
