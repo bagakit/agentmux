@@ -1,3 +1,4 @@
+import './helpers/hosted-stop-private-state.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CtxmuxClient, CtxmuxProtocolError, CtxmuxRuntimeIdentityMismatchError } from '@ctxmux/sdk'
 import { mkdir } from 'node:fs/promises'
@@ -35,10 +36,50 @@ describe('Core to Native Attachment fault isolation', () => {
     expect(h.sdk.list).not.toHaveBeenCalled(); expect(h.sdk.status).not.toHaveBeenCalled()
   })
 
-  it('preserves exact raw cursor, suffix and UTF-8 carry across a failed and successful refresh', async () => {
-    const h = await fixture(); await h.core.attachTerminal('run-a')
+  it.each(['terminal', 'terminal-read'] as const)('reads each %s replay and live payload only once across a split character', async kind => {
+    const h = await fixture()
+    const data = bytes('Xabc😀\x1b[6n')
+    h.add('run-a', data.slice(0, 5))
+    const attachment = await h.sdk.attachTerminal('run-a', 0)
+    const { snapshot } = attachment
+    if (snapshot.terminal.type !== 'basic_vt' || !snapshot.run.spec) throw new Error('Expected a native terminal checkpoint')
+    const position = { seedId: 'seed', throughByte: 1, resizeRevision: 3 }
+    const native = { seed_id: 'seed', through_byte: 1, resize_revision: 3 }
+    snapshot.terminal.checkpoint.through_byte = 1
+    if (kind === 'terminal-read') snapshot.terminal.checkpoint.read_position = native
+    snapshot.run.spec.terminal_replies = 'native_dsr_da'
+    // Count original SDK payload accesses independently of the adapter's copy strategy.
+    let reads = 0
+    function chunk(start: number, end: number) {
+      const payload = data.subarray(start, end)
+      return { start_byte: start, end_byte: end, get data() { reads++; return payload } }
+    }
+    snapshot.replay.chunks = [chunk(1, 4), chunk(4, 5)]
+    const open = vi.fn(async () => attachment)
+    h.adapterInner.client = { ...h.sdk, attachTerminal: open, attachTerminalRead: open }
+    const first = await h.core.attachTerminal('run-a', 0, kind === 'terminal' ? kind : { kind, position })
+    expect(open).toHaveBeenCalledWith('run-a', kind === 'terminal' ? 0 : native)
+    if (kind === 'terminal-read') expect(first.terminal).toMatchObject({ checkpoint: { readPosition: position } })
+    expect(first.replay.map(part => part.data)).toEqual(['abc', ''])
+    expect(reads).toBe(2)
+    const stream = h.latest('run-a')
+    stream.push({ type: 'output', chunk: chunk(5, 7), terminal_query_end_bytes: [] })
+    stream.push({ type: 'output', chunk: chunk(7, data.length), terminal_query_end_bytes: [data.length] })
+    await vi.waitFor(() => expect(h.adapter.continuationByte('run-a')).toBe(data.length))
+    const live = h.events.filter(event => event.type === 'terminal-output')
+    expect(live.map(part => part.data)).toEqual(['', '😀\x1b[6n'])
+    expect(live.map(part => part.evidence.outputByteRange)).toEqual([{ startByte: 5, endByte: 7 }, { startByte: 7, endByte: data.length }])
+    expect(live.map(part => part.terminalReplies?.queryEndBytes)).toEqual([[], [data.length]])
+    expect(Buffer.concat([...first.replay, ...live].map(part => part.dataBytes))).toEqual(Buffer.from(data.subarray(1)))
+    expect(reads).toBe(4)
+  })
+
+  it.each([0, 2])('preserves exact raw cursor, suffix and UTF-8 carry across a failed and successful refresh (%i replay bytes)', async replayBytes => {
+    const h = await fixture()
     const first = Uint8Array.from([0x41, 0xe4, 0xb8])
-    h.append('run-a', first)
+    h.add('run-a', first.slice(0, replayBytes))
+    const initial = await h.core.attachTerminal('run-a')
+    h.append('run-a', first.subarray(replayBytes))
     await vi.waitFor(() => expect(h.adapter.continuationByte('run-a')).toBe(3))
     h.latest('run-a').end(new Error('private stream failed'))
     await vi.waitFor(() => expect(observations(h.events)).toHaveLength(1))
@@ -54,7 +95,8 @@ describe('Core to Native Attachment fault isolation', () => {
     await vi.waitFor(() => expect(h.events.filter(event => event.type === 'terminal-output').at(-1)).toMatchObject({ data: '😀B' }))
     expect(observations(h.events).map(event => event.state)).toEqual(['unavailable', 'restored'])
     expect(h.sdk.attach.mock.calls.map(call => call.slice(0, 2))).toEqual([['run-a', 0], ['run-a', 3], ['run-a', 3]])
-    expect(h.events.filter(event => event.type === 'terminal-output').map(event => event.data).join('')).toBe('A😀B')
+    const live = h.events.filter(event => event.type === 'terminal-output')
+    expect([...initial.replay, ...live].map(event => event.data).join('')).toBe('A😀B')
   })
 
   it.each(['中', '😀', '\ufeff', 'A\ufeff'])( 'does not repeat complete published text or lose an initial/interior BOM (%s)', async text => {
