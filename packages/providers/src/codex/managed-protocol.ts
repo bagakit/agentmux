@@ -1,6 +1,23 @@
+export type CodexManagedThreadConfiguration = { sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; approvalPolicy?: 'on-request' | 'never'; model?: string; cwd?: string }
+export type CodexManagedResume = CodexManagedThreadConfiguration & { threadId: string }
+export type CodexManagedRunPlan = { command: string; serverConfig: string[]; frontendArgs: string[]; steer?: false } &
+  ({ create: CodexManagedThreadConfiguration; historyMode?: 'legacy'; resume?: never } |
+    { resume: CodexManagedResume; create?: never; historyMode?: never })
+
+export const codexFrontendJoinParams = (threadId: string) => ({ threadId, excludeTurns: true })
+
+// Discovery and the actual request use the same parameters. A terminal join
+// does not carry the workspace or overrides of the initial resume request.
+export function codexManagedThreadParams(plan: CodexManagedRunPlan, cwd: string) {
+  return { ...(plan.resume ?? plan.create), cwd,
+    ...(plan.frontendArgs.includes('--dangerously-bypass-hook-trust') ? { config: { bypass_hook_trust: true } } : {}),
+    ...(plan.resume ? codexFrontendJoinParams(plan.resume.threadId) :
+      { threadSource: 'user', ...(plan.historyMode ? { historyMode: plan.historyMode } : {}) }) }
+}
+
 /** The launch contract is narrower than the whole app-server API. Optional
  * operations (images, queue, settings) still have their own live checks. */
-export type CodexLaunchCapabilities = { create: boolean; resume: boolean }
+export type CodexLaunchCapabilities = { create: boolean; resume: boolean; steer: boolean }
 
 type Schema = {
   properties?: Record<string, Schema>
@@ -21,17 +38,17 @@ const permits = (field: Schema | undefined, type: string) =>
 /** Read generated v2 request/response declarations, never human help text.
  * New optional fields are harmless. A new mandatory parameter we do not send
  * makes only that operation unavailable. Runtime identity and ACKs stay live. */
-export function codexLaunchCapabilities(document: unknown): CodexLaunchCapabilities {
+export function codexLaunchCapabilities(document: unknown, plan?: CodexManagedRunPlan): CodexLaunchCapabilities {
   const defs = (document as { definitions?: Record<string, Schema> } | null)?.definitions
-  const none = { create: false, resume: false } as const
+  const none = { create: false, resume: false, steer: false } as const
   if (!defs || !Array.isArray(defs.ClientRequest?.oneOf)) return none
   const requests = defs.ClientRequest.oneOf
   const has = (name: string, ...fields: string[]) =>
     fields.every(key => Object.hasOwn(defs[name]?.properties ?? {}, key))
-  const rpc = (method: string, name: string, sent: string[], optional: string[] = []) => {
+  const rpc = (method: string, name: string, sent: string[]) => {
     const params = name + 'Params'
     return requests.some(item => item.properties?.method?.enum?.includes(method) && refers(item.properties?.params, params)) &&
-      has(params, ...sent, ...optional) && (defs[params]?.required ?? []).every(key => sent.includes(key))
+      has(params, ...sent) && (defs[params]?.required ?? []).every(key => sent.includes(key))
   }
   const input = (name: string) => {
     const params = defs[name]?.properties
@@ -49,18 +66,35 @@ export function codexLaunchCapabilities(document: unknown): CodexLaunchCapabilit
       !rpc('account/read', 'GetAccount', ['refreshToken']) || !has('GetAccountResponse', 'account', 'requiresOpenaiAuth') ||
       !rpc('thread/read', 'ThreadRead', ['threadId', 'includeTurns']) || !refers(defs.ThreadReadResponse?.properties?.thread, 'Thread') ||
       !rpc('turn/start', 'TurnStart', ['threadId', 'input', 'clientUserMessageId']) ||
-      !rpc('turn/steer', 'TurnSteer', ['threadId', 'expectedTurnId', 'input', 'clientUserMessageId']) ||
-      !input('TurnStartParams') || !input('TurnSteerParams') ||
-      !refers(defs.TurnStartResponse?.properties?.turn, 'Turn') || !permits(defs.Turn?.properties?.id, 'string') ||
-      !permits(defs.TurnSteerResponse?.properties?.turnId, 'string')) return none
+      !input('TurnStartParams') ||
+      !refers(defs.TurnStartResponse?.properties?.turn, 'Turn') || !permits(defs.Turn?.properties?.id, 'string')) return none
 
-  const options = ['approvalPolicy', 'sandbox', 'model', 'config']
-  const response = (name: string) => refers(defs[name]?.properties?.thread, 'Thread') &&
-    has(name, 'cwd', 'approvalPolicy', 'sandbox', 'model')
-  const resume = rpc('thread/resume', 'ThreadResume', ['threadId', 'cwd', 'excludeTurns'], options) && response('ThreadResumeResponse')
-  const create = rpc('thread/start', 'ThreadStart', ['cwd', 'threadSource', 'historyMode'], options) && response('ThreadStartResponse') &&
-    defs.ThreadHistoryMode?.enum?.includes('legacy') &&
-    defs.ThreadStartParams?.properties?.historyMode?.anyOf?.some(s => refers(s, 'ThreadHistoryMode')) &&
-    thread.historyMode?.allOf?.some(s => refers(s, 'ThreadHistoryMode'))
-  return { create: Boolean(create), resume }
+  const resumeParams = defs.ThreadResumeParams?.properties
+  if (!rpc('thread/resume', 'ThreadResume', Object.keys(codexFrontendJoinParams(''))) ||
+      !permits(resumeParams?.threadId, 'string') || !permits(resumeParams?.excludeTurns, 'boolean') ||
+      !refers(defs.ThreadResumeResponse?.properties?.thread, 'Thread')) return none
+
+  const steer = rpc('turn/steer', 'TurnSteer', ['threadId', 'expectedTurnId', 'input', 'clientUserMessageId']) &&
+    input('TurnSteerParams') && permits(defs.TurnSteerParams?.properties?.expectedTurnId, 'string') &&
+    permits(defs.TurnSteerResponse?.properties?.turnId, 'string')
+  const configured = (candidate: CodexManagedRunPlan) => {
+    const name = candidate.resume ? 'ThreadResume' : 'ThreadStart'
+    const params = codexManagedThreadParams(candidate, '')
+    const response = name + 'Response'
+    const echoed = ['cwd', 'model', 'approvalPolicy', 'sandbox'].filter(key => Object.hasOwn(params, key))
+    return rpc(candidate.resume ? 'thread/resume' : 'thread/start', name, Object.keys(params)) &&
+      refers(defs[response]?.properties?.thread, 'Thread') && has(response, ...echoed)
+  }
+  // A diagnostic without a specific launch reports the two default operations.
+  const base = { command: '', serverConfig: [], frontendArgs: [] }
+  const resume = configured(plan?.resume ? plan : { ...base, resume: { threadId: '' } })
+  const start = defs.ThreadStartParams?.properties
+  const accepts = (schema: Schema | undefined, value: string) => {
+    const field = schema?.anyOf?.find(item => item.type !== 'null') ?? (schema?.allOf?.length === 1 ? schema.allOf[0] : schema)
+    const definition = field?.$ref?.startsWith('#/definitions/') ? defs[field.$ref.slice('#/definitions/'.length)] : field
+    return !!definition && (definition.enum ? definition.enum.includes(value) : permits(definition, 'string'))
+  }
+  const create = configured(plan?.create ? plan : { ...base, create: {}, historyMode: 'legacy' }) &&
+    accepts(start?.threadSource, 'user') && accepts(start?.historyMode, 'legacy') && accepts(thread.historyMode, 'legacy')
+  return { create, resume, steer }
 }

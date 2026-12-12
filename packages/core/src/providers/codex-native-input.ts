@@ -26,20 +26,21 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   const prepared = context.kind === 'resume' ? nativeResumePlan(plan.args, context.prompt) : undefined
   if (context.kind === 'resume' && !prepared) return { plan }
   const carriesPrompt = Boolean(context.prompt?.trim() && plan.args.at(-2) === '--' && plan.args.at(-1) === context.prompt)
-  const creation = context.kind === 'create' ? nativeServerConfig(carriesPrompt ? plan.args.slice(0, -2) : plan.args) : undefined
+  // Without a first prompt there is no rollout for the terminal to join.
+  if (context.kind === 'create' && !carriesPrompt) return { plan }
+  const creation = context.kind === 'create' ? nativeServerConfig(plan.args.slice(0, -2)) : undefined
   if (!prepared && !creation) return { plan }
   const { serverConfig, frontendArgs } = (prepared ?? creation)!
-  const { release: managedLaunchRelease, capabilities } = await observeCodexLaunch(plan.command, plan.env, context.workspacePath)
-  if (!capabilities || (prepared ? !capabilities.resume : !capabilities.create)) return { plan, managedLaunchRelease }
-  // The first admitted prompt materializes the rollout that the TUI joins.
-  if (creation && !carriesPrompt) return { plan, managedLaunchRelease }
-  const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
-    initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   const managed: CodexManagedRunPlan = { command: plan.command, serverConfig, frontendArgs,
     ...(prepared ? { resume: prepared.resume } : { create: creation!.configuration,
       // The CLI's remote frontend and AgentMux's original history reader both
       // consume the same materialized rollout.
       historyMode: 'legacy' as const }) }
+  const { release: managedLaunchRelease, capabilities } = await observeCodexLaunch(plan.command, plan.env, context.workspacePath, managed)
+  if (!capabilities || !(prepared ? capabilities.resume : capabilities.create)) return { plan, managedLaunchRelease }
+  if (!capabilities.steer) managed.steer = false
+  const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
+    initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   return { nativeActor, managedLaunchRelease, promptDelivery: 'post-launch', plan: { ...plan, command: process.execPath,
     args: [fileURLToPath(new URL('./codex-managed-run.js', import.meta.url)), JSON.stringify(managed)],
     env: { ...plan.env, ELECTRON_RUN_AS_NODE: '1', [CODEX_NATIVE_TOKEN_ENV]: nativeActor.token, [CODEX_ACTOR_ID_ENV]: nativeActor.actorId, [CODEX_ACTOR_LIFECYCLE_ENV]: lifecycleOperationId } } }
@@ -50,6 +51,7 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
   if (target.providerId !== 'codex' || context.nativeActor.protocolId !== PROTOCOL_ID || target.idleOnly && target.expectedTurnId !== undefined) throw unavailable()
   const { processId, nativeActor, signal } = context
   const listener = await originalCodexListener({ processId, nativeActor, signal }, listenerUnavailable)
+  if (target.expectedTurnId !== undefined && listener.steer === false) throw unavailable()
   // Discovery and the read-only RPC share one observation. Core alone knows
   // whether a dispatch claim already exists. Never wrap the input mutation.
   let disconnected = false

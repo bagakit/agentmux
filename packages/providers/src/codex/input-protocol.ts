@@ -1,14 +1,10 @@
 import { isDeepStrictEqual } from 'node:util'
 import { JSONRPCErrorException } from 'json-rpc-2.0'
 import type { connectCodexNativeActor } from './native-rpc.js'
+import type { CodexManagedThreadConfiguration, CodexManagedResume, CodexManagedRunPlan } from './managed-protocol.js'
 
-export { codexLaunchCapabilities, type CodexLaunchCapabilities } from './managed-protocol.js'
-
-export type CodexManagedThreadConfiguration = { sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; approvalPolicy?: 'on-request' | 'never'; model?: string; cwd?: string }
-export type CodexManagedResume = CodexManagedThreadConfiguration & { threadId: string }
-export type CodexManagedRunPlan = { command: string; serverConfig: string[]; frontendArgs: string[] } &
-  ({ create: CodexManagedThreadConfiguration; historyMode?: 'legacy'; resume?: never } |
-    { resume: CodexManagedResume; create?: never; historyMode?: never })
+export { codexLaunchCapabilities, codexManagedThreadParams, codexFrontendJoinParams, type CodexLaunchCapabilities,
+  type CodexManagedThreadConfiguration, type CodexManagedResume, type CodexManagedRunPlan } from './managed-protocol.js'
 
 // Persisted contract identity, not the currently installed CLI version.
 // Qualified releases use this exact actor/input wire; old claims keep their ID.

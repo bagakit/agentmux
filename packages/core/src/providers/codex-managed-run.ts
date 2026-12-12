@@ -9,8 +9,7 @@ import { CODEX_NATIVE_TOKEN_ENV, CODEX_ACTOR_ID_ENV, CODEX_ACTOR_LIFECYCLE_ENV, 
 import type { AgentTerminalFrontendObservation, AgentTerminalInitialization } from '../agent-terminal-frontend.js'
 import { resolve } from 'node:path'
 import { nativeProcessBirth, nativeProcessTcpListeners } from '../agent-native-process.js'
-import type { CodexManagedRunPlan } from '@agentmux/providers/codex/input-protocol'
-import { isCodexLoadedThread } from '@agentmux/providers/codex/input-protocol'
+import { codexManagedThreadParams, isCodexLoadedThread, type CodexManagedRunPlan } from '@agentmux/providers/codex/input-protocol'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
 import { codexDiagnosticStream, formatCodexManagedDiagnostic } from '@agentmux/providers/codex/managed-diagnostics'
 import { createCodexConfigurationSource, codexConfigurationText } from './codex-configuration-source.js'
@@ -260,16 +259,14 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
             throw new ManagedNativeLaunchError('The native account preflight did not confirm its required authentication.')
           }
           if (!live()) return
-          const expected = { ...options, cwd: workspacePath,
-            ...(plan.frontendArgs.includes('--dangerously-bypass-hook-trust') ? { config: { bypass_hook_trust: true } } : {}) }
+          const expected = codexManagedThreadParams(plan, workspacePath)
           nativeRequested = true
           initializationStep = 'native-session'
           setInitialization({ lifecycleOperationId, phase: 'creating', native: { state: 'unknown' } })
           // This one native request is retained even after an observer times out.
           // There is no thread/start idempotency key; retrying a reader cannot repeat it.
           const prepared = await nativeConnection.request(plan.resume ? 'thread/resume' : 'thread/start',
-            { ...expected, ...(plan.resume ? { excludeTurns: true } : { threadSource: 'user',
-              ...(plan.historyMode ? { historyMode: plan.historyMode } : {}) }) }, { retainPending: true }).catch(error => {
+            expected, { retainPending: true }).catch(error => {
             // A settled resume rejection may follow loading the original thread.
             // Continuing this exact resume rejoins that backend's object; it does
             // not prove not-applied. Creation and uncertain transport stay latched.
@@ -328,7 +325,7 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
         const listener = backendListener
         if (!listener || !live()) return
         const birth = await listener.readBirth()
-        if (birth && live()) return { processId: listener.processId, endpoint: listener.endpoint, birth }
+        if (birth && live()) return { processId: listener.processId, endpoint: listener.endpoint, birth, steer: plan.steer }
       },
       current: () => ({ ...frontend, initialization }),
       configuration: expectedId => {

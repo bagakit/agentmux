@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import type { AgentProvider } from '../agent-provider.js'
 import { AgentMuxError } from '../errors.js'
 import { nativeProcessBirth, nativeProcessTcpListeners, verifyNativeLoopbackListener } from '../agent-native-process.js'
-import { CODEX_NATIVE_INPUT_PROTOCOL } from '@agentmux/providers/codex/input-protocol'
+import { CODEX_NATIVE_INPUT_PROTOCOL, codexFrontendJoinParams } from '@agentmux/providers/codex/input-protocol'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
 import { parseTerminalFrontendObservation, type AgentTerminalFrontendObservation, type AgentTerminalFrontendRecoveryRequest } from '../agent-terminal-frontend.js'
 import { parseCodexConfigurationPacket, type CodexConfigurationPacket } from './codex-configuration-source.js'
@@ -26,6 +26,7 @@ function writeObservation(socket: Socket, frame: string): void {
   }
   socket.write(frame)
 }
+type Listener = { processId: number; endpoint: string; birth: string; steer?: false | undefined }
 type Identity = { actorId: string; lifecycleOperationId: string; processId: number }
 // Keep the declared native-session wire stable for already running actors.
 // The new initialization action has its own frozen capability and target field.
@@ -34,7 +35,7 @@ type Request = Identity & { token: string; method: 'observe' | 'observe-configur
 
 /** Private Provider control only. Runtime remains the sole Run/PTY/byte owner. */
 export async function openCodexFrontendControl(token: string, identity: Identity, handlers: {
-  listener?(): Promise<{ processId: number; endpoint: string; birth: string } | undefined>
+  listener?(): Promise<Listener | undefined>
   current(): AgentTerminalFrontendObservation
   reconnect(request: AgentTerminalFrontendRecoveryRequest): Promise<AgentTerminalFrontendObservation>
   configuration?(nativeSessionId: string): Promise<CodexConfigurationPacket>
@@ -177,14 +178,15 @@ export async function readCodexConfigurationControl(context: Parameters<typeof o
 export async function originalCodexListener(context: Pick<Parameters<NonNullable<AgentProvider['observeTerminalFrontend']>>[0], 'nativeActor' | 'processId' | 'signal'>, unconfirmed: () => AgentMuxError = unavailable) {
   const { processId, nativeActor, signal } = context
   const birth = await nativeProcessBirth(processId, signal)
-  let original: { processId: number; endpoint: string; birth: string }
+  let original: Listener
   if (nativeActor.listenerControl) {
     let receipt: typeof original | undefined
     const control = await connect(context, 'read-listener', {}, packet => {
       const candidate = packet.listener as Partial<typeof original> | undefined
       if (!candidate || !Number.isSafeInteger(candidate.processId) || candidate.processId! <= 0 || typeof candidate.endpoint !== 'string' ||
           !/^ws:\/\/127\.0\.0\.1:[1-9]\d*$/u.test(candidate.endpoint) || typeof candidate.birth !== 'string' || !candidate.birth) throw unconfirmed()
-      receipt = { processId: candidate.processId!, endpoint: candidate.endpoint, birth: candidate.birth }
+      if (candidate.steer !== undefined && candidate.steer !== false) throw unconfirmed()
+      receipt = { processId: candidate.processId!, endpoint: candidate.endpoint, birth: candidate.birth, steer: candidate.steer }
     }, () => {}).catch(error => {
       if (error instanceof AgentMuxError && error.code === 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED') throw unconfirmed()
       throw error
@@ -219,7 +221,7 @@ export async function joinCodexNativeFrontend(connection: Pick<Awaited<ReturnTyp
       typeof loaded.thread.sessionId !== 'string' || !loaded.thread.sessionId ||
       target.runtimeSessionId !== undefined && loaded.thread.sessionId !== target.runtimeSessionId) throw unavailable()
   await assertCurrent()
-  const joined = await connection.request('thread/resume', { threadId: target.sessionId, excludeTurns: true })
+  const joined = await connection.request('thread/resume', codexFrontendJoinParams(target.sessionId))
   if (joined?.thread?.id !== target.sessionId || joined.thread.sessionId !== loaded.thread.sessionId ||
       joined.thread.canAcceptDirectInput !== true) throw unavailable()
 }
