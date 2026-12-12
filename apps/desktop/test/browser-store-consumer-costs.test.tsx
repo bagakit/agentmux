@@ -18,6 +18,7 @@ import { useAppStore } from '../src/renderer/src/store'
 const baseline = useAppStore.getState()
 const sourcePaths = ['apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/lib/browser-state.ts',
   'apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx',
+  'apps/desktop/src/renderer/src/lib/workbench-close-owner.ts',
   'apps/desktop/src/renderer/src/lib/workbench-session-subscriptions.ts', 'apps/desktop/test/browser-store-consumer-costs.test.tsx']
 const sourceIdentity = () => Object.fromEntries(sourcePaths.map(path => [path,
   createHash('sha256').update(readFileSync(resolve(process.cwd(), path))).digest('hex')]))

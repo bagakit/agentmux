@@ -14,7 +14,7 @@ export function rendererMutationInputs({ tests, sources, owningConfig }) {
 }
 
 /** Run exact Renderer tests against private copied sources; never mutate the shared worktree. */
-export async function verifyRendererSourceMutations({ name, tests, sources, mutations, evidenceRoot, owningConfig, workspacePackages, desktopSources = true }) {
+export async function verifyRendererSourceMutations({ name, tests, sources, mutations, evidenceRoot, owningConfig, workspacePackages, desktopSources = true, phaseEnv }) {
   const root = resolve(import.meta.dirname, '../../../..')
   const evidence = evidenceRoot ? join(evidenceRoot, name) : join(root, '.tmp', name)
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -69,7 +69,7 @@ export async function verifyRendererSourceMutations({ name, tests, sources, muta
     let result
     try {
       result = await new Promise((yes, no) => {
-        const child = spawn('pnpm', args, { cwd: copy, env: { ...process.env, TMPDIR: cache, TEMP: cache, TMP: cache, pnpm_config_verify_deps_before_run: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] })
+        const child = spawn('pnpm', args, { cwd: copy, env: { ...process.env, ...phaseEnv?.(label, evidence), TMPDIR: cache, TEMP: cache, TMP: cache, pnpm_config_verify_deps_before_run: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] })
         let output = ''
         child.stdout.on('data', bytes => { output += bytes }); child.stderr.on('data', bytes => { output += bytes })
         child.on('error', no); child.on('close', (code, signal) => yes({ code, signal, output }))
