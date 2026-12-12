@@ -299,13 +299,14 @@ it.runIf(process.env.AGENTMUX_MAILBOX_COMPILED === '1')('compiled SDK and CLI co
   const script = `const core = await import(${JSON.stringify(entry)}); const client = new core.AgentMuxClient({store:new core.AgentMuxFileAgentSessionStore(process.env.AGENTMUX_AGENT_SESSION_STORE)}); try { console.log(JSON.stringify(await client.readAgentInputMailbox({agentSessionId:${JSON.stringify(f.input.agentSessionId)}}))); } finally { await client.dispose(); }`
   const independent = await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', script], { env: objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_STORE: f.store.path, AGENTMUX_MESSAGE_QUEUE_PATH: f.client.agentMessageQueuePath() }), timeout: 15_000 })
   const reopened = JSON.parse(independent.stdout)
-  const originalFacts = (items: any[]) => items.map(entry => {
-    const copy = structuredClone(entry)
-    if (copy.kind === 'item' && copy.item.receipt) delete copy.item.receipt.observation
-    return copy
-  })
-  expect(originalFacts(reopened.items)).toEqual(originalFacts([...sdk.items]))
-  expect(reopened.items.map((entry: any) => entry.item.receipt.observation)).toEqual(['rejoin-needed', 'rejoin-needed'])
+  // A new reader can rejoin these two unclaimed waits, but owns neither
+  // original observer. Every persisted field must still match the live SDK.
+  expect(reopened.items).toEqual(sdk.items.map(entry => {
+    if (entry.kind !== 'item' || entry.item.kind !== 'controlled' || !entry.item.receipt) throw Error('Missing original wait')
+    expect(entry.item.receipt.observation).toBe('owned')
+    expect(entry.item.receipt.continuation).toBeUndefined()
+    return { ...entry, item: { ...entry.item, receipt: { ...entry.item.receipt, observation: 'rejoin-needed', continuation: 'rejoin-wait' } } }
+  }))
   expect(reopened.queueId).toBe(sdk.queueId); expect(reopened.cut).toEqual(sdk.cut)
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })

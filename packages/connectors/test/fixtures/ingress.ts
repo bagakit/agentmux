@@ -21,7 +21,8 @@ export async function ingressFixture(running = false, config: ConnectionConfig =
     // native input transport whose actor/channel this journal fixture never supplies.
     const provider = h.client.providers.get('claude')
     const { nativeConversationInput: _native, asyncQuestionReply: _reply, ...capabilities } = provider.catalog.capabilities
-    h.client.providers.replace({ ...provider, catalog: { ...provider.catalog, capabilities }, prepareNativeInput: undefined,
+    const { prepareNativeInput: _prepare, ...terminal } = provider
+    h.client.providers.replace({ ...terminal, catalog: { ...provider.catalog, capabilities },
       planPromptInput: text => ({ kind: 'single-phase', data: text + '\r' }) })
     const current = (await h.store.readMetadata('original-agent'))!
     await h.store.compareAndSwapMetadata(current, { ...current,

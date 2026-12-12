@@ -82,9 +82,23 @@ it('keeps multiple selected images in order and retains original delivery identi
   await f.send(prompt, inputImages)
   await vi.waitFor(() => { expect(f.feishu.uploads).toEqual([png, png]); expect(f.discord.uploads).toEqual([png, png]); expect(f.operations().filter(op => op.payload.kind === 'image')).toHaveLength(4); expect(f.operations().every(op => op.state === 'confirmed')).toBe(true) }, { timeout: 30000 })
   for (const bindingId of ['feishu-binding', 'discord-binding']) {
-    const operations = f.operations().filter(op => op.bindingId === bindingId)
+    const history = f.operations().filter(op => op.bindingId === bindingId)
+    // Text may publish before the resource read. Its replacement must edit
+    // fragment zero of that same delivery, never create a second first post.
+    const operations = history.filter(op => op.fragment.count === 5)
     expect(operations.map(op => op.payload.kind)).toEqual(['speech', 'image', 'speech', 'image', 'speech'])
-    expect(operations.filter(op => op.payload.kind === 'speech').map(op => op.payload.text)).toEqual(['First ', ' Middle ', ' Last'])
+    expect(operations.map(op => op.fragment.ordinal)).toEqual([0, 1, 2, 3, 4])
+    expect(new Set(history.map(op => op.projectionId)).size).toBe(1)
+    if (history.length !== operations.length) {
+      expect(history).toHaveLength(6)
+      const initial = history[0]!
+      expect(initial).toMatchObject({ fragment: { ordinal: 0, count: 1 }, payload: { kind: 'speech',
+        text: 'First \n\n[Image not shared]\n\n Middle \n\n[Image not shared]\n\n Last' } })
+      expect(operations[0]!.predecessorOperationId).toBe(initial.operationId)
+      expect(initial.mapping?.messageId).toBeTruthy()
+      expect(operations[0]!.mapping?.messageId).toBe(initial.mapping!.messageId)
+    }
+    expect(operations.flatMap(op => op.payload.kind === 'speech' ? [op.payload.text] : [])).toEqual(['First ', ' Middle ', ' Last'])
   }
   const original = f.operations().map(op => ({ id: op.operationId, payload: op.payload, prepared: op.prepared, uploads: op.uploads, attempt: op.attempt }))
   await f.restart(); await f.send('Fresh input after reopening', undefined, 'after-reopening')

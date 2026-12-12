@@ -18,6 +18,8 @@ test.each(['local','D-in-B'])('the public original %s member checks exact C befo
  const receipt={key:ref.key,ref,control:{ref,state:'enabled' as const,at:1},persistence:'confirmed' as const,status:'waiting' as const,admission:null,observation:'owned' as const}
  const rejoin=vi.spyOn(owner.core,'rejoinAgentInputWaiting').mockResolvedValue(receipt)
  expect(await pinned.rejoinAgentInputWaiting({ref})).toEqual(receipt);expect(rejoin.mock.calls[0]?.[0]).toEqual({ref})
+ expect(await pinned.rejoinAgentInputWaiting({ref,scope:'wake-only'})).toEqual(receipt)
+ expect(rejoin.mock.calls[1]?.[0]).toEqual({ref,scope:'wake-only'})
  expect(await pinned.inspectAgentInput({key:ref.key})).toBeNull()
  const wrong=await connectSpaceMember(f.b.rpc,{...target,expectedAdmission:{kind:'creation' as const,operationId:two.requestId}});cleanups.push(()=>wrong.dispose())
  const refused=await wrong.writeAgent({agentSessionId:session.agentSessionId,expectedRun:session.run,data:'wrong-C',source:'user'}).then(value=>({value}),error=>({code:error.code}))
@@ -27,13 +29,14 @@ test.each(['local','D-in-B'])('the public original %s member checks exact C befo
  expect(write).toHaveBeenCalledTimes(2);expect(await owner.core.readAgentSession(session.agentSessionId)).toMatchObject({run:session.run})
 })
 test('member rejoin accepts only one original prompt ref with its own SID/Run and generation',()=>{
- expectTypeOf<Parameters<SpaceMemberClient['rejoinAgentInputWaiting']>>().toEqualTypeOf<[{ref:import('../src/agent-input-wait.js').AgentInputWaitRef}]>()
+ expectTypeOf<Parameters<SpaceMemberClient['rejoinAgentInputWaiting']>>().toEqualTypeOf<[{ref:import('../src/agent-input-wait.js').AgentInputWaitRef;scope?:'wake-only'}]>()
  const target={reference:{runtimeId:'B',spaceId:'project'},regionId:'region',runtimeId:'D',agentSessionId:'SID',expectedRun:{runId:'Run'},expectedAdmission:{kind:'creation' as const,operationId:'C'}}
  const ref={key:{kind:'prompt' as const,agentSessionId:'SID',expectedRun:{runId:'Run'},submissionId:'original-OP'},waitGeneration:1}
  const envelope=(args:unknown[])=>({target,call:{method:'runtime.invoke',params:{consumerId:'reader',fence:{runtimeId:'D',ownerInstanceId:'D-instance'},invocation:encodeHostedValue({method:'rejoinAgentInputWaiting',args})}}})
  const parsed=()=>parseSpaceMemberParams('space.member.call',envelope([{ref}]))
+ expect(()=>parseSpaceMemberParams('space.member.call',envelope([{ref,scope:'wake-only'}]))).not.toThrow()
  expect(parsed).not.toThrow();expect(parsed().target.expectedAdmission).toEqual(target.expectedAdmission)
- for(const args of [[{ref},{}],[{ref,caller:{agentSessionId:'SID',capability:'forged'}}],[{ref,scope:'wake-only'}],[{ref:{...ref,waitGeneration:0}}],[{ref:{...ref,key:{...ref.key,agentSessionId:'other-SID'}}}],[{ref:{...ref,key:{...ref.key,expectedRun:{runId:'other-Run'}}}}]])expect(()=>parseSpaceMemberParams('space.member.call',envelope(args))).toThrow()
+ for(const args of [[{ref},{}],[{ref,caller:{agentSessionId:'SID',capability:'forged'}}],[{ref,scope:'retry-latest'}],[{ref:{...ref,waitGeneration:0}}],[{ref:{...ref,key:{...ref.key,agentSessionId:'other-SID'}}}],[{ref:{...ref,key:{...ref.key,expectedRun:{runId:'other-Run'}}}}]])expect(()=>parseSpaceMemberParams('space.member.call',envelope(args))).toThrow()
 })
 
 test('association L pin is checked without opening reverse input or borrowing a B namesake',async()=>{

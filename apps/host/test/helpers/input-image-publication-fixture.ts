@@ -6,6 +6,7 @@ import { DefaultRestOptions } from '@discordjs/rest'
 import * as core from '@agentmux/core'
 import * as connectors from '@agentmux/connectors'
 import { fileUploadRevision } from '@agentmux/core/files'
+import { settledConversationOpening } from '../../../../packages/core/test/helpers/settled-conversation-opening.js'
 import { rpcOwnerFixture } from '../../../../packages/core/test/helpers/public-rpc-owner.js'
 import { feishuConfig, feishuSdkTransport } from '../../../../packages/connectors/test/fixtures/feishu.js'
 import { feishuMediaPlatform } from '../../../../packages/connectors/test/fixtures/feishu-media-platform.js'
@@ -28,7 +29,7 @@ export async function inputImagePublicationFixture() {
   let host: Awaited<ReturnType<typeof startAgentMuxHost>> | undefined
   const socketPath = join(original.root, 'image-publication.sock')
   const start = async () => {
-    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockImplementationOnce(async function () {
+    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockImplementationOnce(async function (this: core.AgentMuxClient) {
       const inner = this as unknown as typeof original.inner; await inner.registry.load('local'); inner.connected = true; inner.kernel.isConnected = () => false
     })
     try { host = await startAgentMuxHost({ store: original.store, socketPath, desktopSocketPath: join(original.root, 'absent-desktop.sock'), mobileBuildDirectory: join(original.root, 'absent-mobile'), connections: { directory: join(original.root, 'connections') } }) }
@@ -50,5 +51,5 @@ export async function inputImagePublicationFixture() {
     opened.at(-1)!.publication!.refresh()
   }
   const operations = () => ['feishu-binding', 'discord-binding'].flatMap(bindingId => opened.at(-1)!.publication!.store.list({ bindingId, revision: 1 })).filter(operation => operation.payload.kind !== 'binding-lifecycle')
-  return { socketPath, original, feishu, discord, upload, source, send, get rpc() { return rpc }, operations, services: () => opened.at(-1)!, conversation: () => host!.client.readAgentConversation({ hostId: 'local', agentSessionId: 'image-agent' }), async restart() { await rpc.dispose(); await stop(); await start(); rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } }) } }
+  return { socketPath, original, feishu, discord, upload, source, send, get rpc() { return rpc }, operations, services: () => opened.at(-1)!, conversation: () => settledConversationOpening(input => host!.client.readAgentConversation(input), { hostId: 'local', agentSessionId: 'image-agent' }), async restart() { await rpc.dispose(); await stop(); await start(); rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } }) } }
 }
