@@ -97,24 +97,35 @@ function isCapsuleOrigin(value: string): boolean {
   catch { return false }
 }
 
-/** Discovery never acquires a native page and never replaces an existing Main fact. */
-/** labelOf reads Main's committed Profile list; an id it cannot name leaves profile out instead of guessing. */
-export function coldBrowserTargets(graph: AgentMuxSpatialGraph | null, live: readonly AgentMuxBrowserTarget[],
-  labelOf: (profileId: string) => string | undefined = () => undefined): AgentMuxBrowserTarget[] {
-  if (!graph) return []
-  const known = new Set(live.map(target => target.id))
+/** Resolve all unknown owners in one graph pass, preserving ambiguity per Browser. */
+export function* coldBrowserDescriptors(graph: AgentMuxSpatialGraph, known: Pick<ReadonlySet<string>, 'has'>) {
   const occurrences = new Map<string, AgentMuxSpatialGraph['regions'][number] | null>()
   for (const region of graph.regions) {
     const id = region.browserId
     if (region.kind !== 'browser' || !id || known.has(id)) continue
     occurrences.set(id, occurrences.has(id) ? null : region)
   }
+  if (!occurrences.size) return
   const members = new Map(graph.tabs.map(tab => [tab.tabId, new Set(tab.regionIds)]))
-  return Array.from(occurrences, ([id, region]): AgentMuxBrowserTarget => {
+  for (const [id, region] of occurrences) {
     try {
       if (!region) throw new Error(ambiguousBrowserRegion)
       const saved = readColdBrowserDescriptor(id, graph.resources['region:' + region.regionId],
         members.get(region.tabId)?.has(region.regionId) === true)
+      yield { id, saved }
+    } catch (error) { yield { id, error } }
+  }
+}
+
+/** Discovery never acquires a native page and never replaces an existing Main fact.
+ * labelOf reads Main's committed Profile list. Unknown labels stay absent. */
+export function coldBrowserTargets(graph: AgentMuxSpatialGraph | null, live: readonly AgentMuxBrowserTarget[],
+  labelOf: (profileId: string) => string | undefined = () => undefined): AgentMuxBrowserTarget[] {
+  if (!graph) return []
+  const known = new Set(live.map(target => target.id))
+  return Array.from(coldBrowserDescriptors(graph, known), ({ id, saved, error }): AgentMuxBrowserTarget => {
+    try {
+      if (!saved) throw error
       const objectLink = browserObjectLink(saved)
       const label = saved.mode === 'normal' && !saved.capsuleId && saved.profileId ? labelOf(saved.profileId) : undefined
       return projectBrowserTargetAddress({ id, workspaceId: saved.workspaceId, source: 'embedded', mode: saved.mode,

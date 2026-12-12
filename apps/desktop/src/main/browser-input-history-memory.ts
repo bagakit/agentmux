@@ -3,7 +3,7 @@ import type { BrowserInputHistoryAppearance, BrowserInputHistoryScope, BrowserIn
 import type { BrowserPageMemoryReadResult } from '../shared/browser-page-memory.js'
 import type { BrowserRecoveryPreviewScope } from '../shared/browser-recovery-preview.js'
 import { resolveBrowserInput } from '../shared/browser-address.js'
-import { browserColdDescriptor } from './browser-cold-descriptor.js'
+import { coldBrowserDescriptors } from './browser-cold-descriptor.js'
 import type { BrowserInputHistoryStore } from './browser-input-history.js'
 
 type Sources = {
@@ -36,16 +36,10 @@ export async function listBrowserInputHistoryWithAppearance(scope: BrowserInputH
   const sameScope = (candidate: BrowserRecoveryPreviewScope) => candidate.mode === 'normal' &&
     candidate.workspaceId === scope.workspaceId && candidate.profileId === scope.profileId
   for (const [id, candidate] of known ?? []) if (candidate && sameScope(candidate)) scopes.set(id, candidate)
-  const coldIds = new Set(graph?.regions.filter(region => region.kind === 'browser' && region.browserId).map(region => region.browserId!) ?? [])
-  for (const id of coldIds) {
-    if (!known || known.has(id)) continue
-    try {
-      const saved = browserColdDescriptor(graph, id)
-      if (saved.mode === 'normal' && !saved.capsuleId && saved.profileId) {
-        const candidate: BrowserRecoveryPreviewScope = { browserId: id, workspaceId: saved.workspaceId, mode: 'normal', profileId: saved.profileId }
-        if (sameScope(candidate)) scopes.set(id, candidate)
-      }
-    } catch { /* The original saved identity is unknown; do not borrow a default or a display binding. */ }
+  if (graph && known) for (const { id, saved } of coldBrowserDescriptors(graph, known)) {
+    if (saved?.mode !== 'normal' || saved.capsuleId || !saved.profileId) continue
+    const candidate: BrowserRecoveryPreviewScope = { browserId: id, workspaceId: saved.workspaceId, mode: 'normal', profileId: saved.profileId }
+    if (sameScope(candidate)) scopes.set(id, candidate)
   }
 
   const patches = new Map<string, BrowserInputHistoryAppearance>()
