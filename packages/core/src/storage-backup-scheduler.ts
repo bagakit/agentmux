@@ -14,10 +14,11 @@ const retryableCaptureIssues = new Set([
   'RECOVERY_SPACE_UNAVAILABLE', 'ENOSPC', 'EDQUOT',
   'RECOVERY_SQLITE_UNCONFIRMED', 'RECOVERY_SQLITE_TIMEOUT', 'RECOVERY_SQLITE_STALLED', 'RECOVERY_SOURCE_CHANGED'
 ])
-type CaptureRetry = { delay: number; due: number }
+type CaptureRetry = { due: number; delay: number }
+type CaptureSchedule = CaptureRetry | { due: number; cooldown: number }
 type Subscription = { stop: RecoverySubscription; attempt?: object }
-function deferCaptureRetry(previous?: CaptureRetry, maximum = maximumRetryDelay, cost = 0): CaptureRetry {
-  const delay = Math.min(maximum, Math.max(cost, previous?.delay ? previous.delay * 2 : captureDelay))
+function deferCaptureRetry(previous?: CaptureSchedule, maximum = maximumRetryDelay, cost = 0): CaptureRetry {
+  const delay = Math.min(maximum, Math.max(cost, previous && 'delay' in previous ? previous.delay * 2 : captureDelay))
   return { delay, due: performance.now() + delay }
 }
 
@@ -30,7 +31,7 @@ export class BackupScheduler {
   private readonly subscriptions = new Map<string, Subscription>()
   readonly failedSubscriptions = new Map<string, string>()
   private readonly dirtySources = new Set<string>()
-  private readonly sourceSchedule = new Map<string, CaptureRetry>()
+  private readonly sourceSchedule = new Map<string, CaptureSchedule>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private timerDue = 0
   private ownerRetry: CaptureRetry | undefined
@@ -77,13 +78,32 @@ export class BackupScheduler {
     for (const id of sourceId ? [sourceId] : this.sources.keys()) this.dirtySources.add(id)
     this.scheduleCapture()
   }
+
+  // The Session binding and its native history can alternate pending cuts
+  // indefinitely. Join them only if another full interval would overlap.
+  private sourceDue(id: string): number {
+    const own = this.sourceSchedule.get(id)
+    if (!own) return 0
+    if (!('cooldown' in own) || !digestPacedSources.includes(id)) return own.due
+    const peerId = id === sessionSource ? providerSource : sessionSource
+    const peer = this.dirtySources.has(peerId) && this.sourceSchedule.get(peerId)
+    if (!peer || !('cooldown' in peer)) return own.due
+    const first = own.due < peer.due ? own : peer
+    const last = first === own ? peer : own
+    if (first.due + first.cooldown <= last.due) return own.due
+    // Neither cut can be pushed beyond its original maximum retry window.
+    return Math.min(last.due, first.due - first.cooldown + maximumRetryDelay)
+  }
+
   private scheduleCapture(): void {
     if (this.running || !this.pending) return
     const now = performance.now()
     let firstSourceDue = Infinity
-    for (const id of this.dirtySources) firstSourceDue = Math.min(firstSourceDue, this.sourceSchedule.get(id)?.due ?? now)
-    const due = Math.max(now + captureDelay, this.ownerRetry?.due ?? now, firstSourceDue === Infinity ? now : firstSourceDue)
-    if (this.timer && this.timerDue <= due) return
+    for (const id of this.dirtySources) firstSourceDue = Math.min(firstSourceDue, this.sourceDue(id))
+    // A new dirty peer can change the joint deadline, not restart the batch.
+    const batchDue = this.timer ? Math.min(this.timerDue, now + captureDelay) : now + captureDelay
+    const due = Math.max(batchDue, this.ownerRetry?.due ?? 0, firstSourceDue)
+    if (this.timer && this.timerDue === due) return
     if (this.timer) clearTimeout(this.timer)
     this.timerDue = due
     this.timer = setTimeout(() => {
@@ -108,7 +128,7 @@ export class BackupScheduler {
     }
     const now = performance.now()
     const selected = changedOnly
-      ? new Set([...this.dirtySources].filter(id => !automatic || (this.sourceSchedule.get(id)?.due ?? now) <= now))
+      ? new Set([...this.dirtySources].filter(id => !automatic || this.sourceDue(id) <= now))
       : undefined
     if (selected) for (const id of selected) this.dirtySources.delete(id)
     else this.dirtySources.clear()
@@ -133,7 +153,8 @@ export class BackupScheduler {
       } else {
         // Allow an expensive owner to rest for up to one retry window.
         // Never schedule work solely because a cooldown has elapsed.
-        if (cost > captureDelay) this.sourceSchedule.set(id, { delay: 0, due: performance.now() + Math.min(cost, maximumRetryDelay) })
+        const cooldown = Math.min(cost, maximumRetryDelay)
+        if (cooldown > captureDelay) this.sourceSchedule.set(id, { cooldown, due: performance.now() + cooldown })
         else this.sourceSchedule.delete(id)
       }
     }
