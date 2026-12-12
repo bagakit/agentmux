@@ -12,7 +12,7 @@ const evidence = resolve(process.env.AGENTMUX_MESSAGE_RECOVERY_EVIDENCE ?? join(
 await mkdir(evidence, { recursive: true, mode: 0o700 })
 const digest = value => createHash('sha256').update(value).digest('hex')
 const queuePath = 'packages/core/src/agent-global-message-queue.ts', journalPath = 'packages/core/src/agent-message-journal.ts'
-const sourcePaths = [queuePath, journalPath, 'packages/core/src/agent-message-journal-wait-stacks.ts',
+const sourcePaths = [queuePath, journalPath, 'packages/core/src/native-file-clone.ts', 'packages/core/src/agent-message-journal-wait-stacks.ts',
   'packages/core/test/message-journal-payload.test.ts', 'packages/core/src/storage-snapshot.ts',
   'packages/core/test/message-journal-namespace.test.ts','packages/core/test/helpers/message-journal-crash-loader.mjs','packages/core/test/message-journal-recovery.test.ts', 'packages/core/test/agent-global-message-queue.test.ts',
   'packages/core/test/helpers/message-journal-recovery-worker.mjs', 'packages/core/test/helpers/prompt-receipt-source-loader.mjs',
@@ -20,7 +20,7 @@ const sourcePaths = [queuePath, journalPath, 'packages/core/src/agent-message-jo
   'packages/core/scripts/verify-message-journal-recovery.mjs']
 const sources = new Map(await Promise.all(sourcePaths.map(async path => [path, await readFile(join(root, path), 'utf8')])))
 const receipt = { kind: 'agentmux.message-journal-recovery.v1', root, startedAt: new Date().toISOString(),
-  scope: 'Original Queue owner, online SQLite main/mutex/private tables and archives; real second source processes; isolated namespaces only. No production access, Runtime or business input.',
+  scope: 'Original Queue owner, cloned and online SQLite main/mutex/private tables and archives; real second source processes; isolated namespaces only. No production access, Runtime or business input.',
   head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
   sourceHashes: Object.fromEntries([...sources].map(([path, source]) => [path, digest(source)])), tests: [], mutations: [] }
 async function save(name, value) { const path = join(evidence, name); await writeFile(path, value, { mode: 0o600 }); await chmod(path, 0o600); return path }
@@ -57,7 +57,7 @@ async function tests(label, pattern, overlay) {
     runtimeErrors: parsed.numRuntimeErrorTestSuites ?? 0, failures: failures.map(value => ({ name: value.fullName, messages: value.failureMessages })),
     results, loads }
 }
-function green(result) { if (result.code !== 0 || result.total !== 38 || result.passed !== 38 || result.failed !== 0 || result.runtimeErrors) throw Error('Message source gate was not a nonempty 38/38 pass: ' + JSON.stringify(result)) }
+function green(result) { if (result.code !== 0 || result.total !== 43 || result.passed !== 43 || result.failed !== 0 || result.runtimeErrors) throw Error('Message source gate was not a nonempty 43/43 pass: ' + JSON.stringify(result)) }
 function replace(source, from, to) { if (source.split(from).length !== 2) throw Error('Mutation anchor changed: ' + from); return source.replace(from, to) }
 const mutations = [
   {id:'create-replacement-original-mutex',path:journalPath,pattern:'second-process original writer',edit:s=>replace(s,"if (prefix?.equals(sqliteHeader) || await hasOriginalMessageArchive(path)) {",'if (false) {')},
@@ -77,24 +77,38 @@ const mutations = [
   {id:'strand-original-publication-after-crash',path:journalPath,pattern:'resumes the exact',edit:s=>replace(s,
     'const candidate = new DatabaseSync(path, { readOnly: true })', "throw new Error('pending original publication may never resume')\n    const candidate = new DatabaseSync(path, { readOnly: true })")},
   { id: 'raw-copy-uncommitted-journal', path: journalPath, pattern: 'spilled uncommitted SQLite', edit: source => {
-    return replace(source, 'await backupRecoverySqlite(db, file)', "if (id === 'journal') await snapshotRecoveryFile(target, file); else await backupRecoverySqlite(db, file)")
+    return replace(source, "const cloned = id === 'journal' && original && mutex && mutexIdentity &&",
+      "const cloned = id === 'journal' ? (await snapshotRecoveryFile(target, file), true) : false &&")
   } },
+  ...process.platform === 'darwin' ? [
+    { id: 'recopy-whole-journal', path: journalPath, pattern: 'shares untouched physical journal pages', edit: source => replace(source,
+      "const cloned = id === 'journal' &&", "const cloned = false &&") },
+    { id: 'clone-read-only-journal', path: 'packages/core/src/storage-snapshot.ts', pattern: 'online backup for a read-only', edit: source => replace(source,
+      '(held.mode & 0o200n) === 0n || ', '') },
+    { id: 'bypass-alias-queue', path: queuePath, pattern: 'closes the raw journal descriptor', edit: source => replace(source,
+      'trackQueueTail(mutexIdentity, tail)', '/* ignore shared identity */') },
+    { id: 'lose-journal-generation', path: 'packages/core/src/storage-snapshot.ts', pattern: 'fresh online journal cut', edit: source => replace(source,
+      'if (cut.dataGeneration !== generation)', 'if (false)') },
+    { id: 'release-live-journal-lock', path: 'packages/core/src/storage-snapshot.ts', pattern: 'closes the raw journal descriptor', edit: source => replace(source,
+      'await betweenWrites(() => source.close())', 'await source.close()') }
+  ] : [],
   { id: 'hold-original-writer-mutex', path: queuePath, pattern: 'second real source process save', edit: source => replace(source,
-    'await captureMessageJournalRecovery(this.path, output)', 'await this.withLock(() => captureMessageJournalRecovery(this.path, output))') },
+    'await captureMessageJournalRecovery(this.path, output, inProcessQueue)',
+    'await this.withLock(() => captureMessageJournalRecovery(this.path, output, inProcessQueue))') },
   { id: 'drop-private-mutex-cut', path: journalPath, pattern: 'complete original main/mutex', edit: source => replace(source,
     "['mutex', mutex, path + '.mutex.sqlite'], ['journal', journal, path]", "['journal', journal, path]") },
   { id: 'ignore-original-incarnation-pair', path: journalPath, pattern: 'contradictory incarnations', edit: source => replace(source,
     'if (journal && mutex && incarnation !== acknowledged)', 'if (false)') },
   { id: 'initialize-lost-source', path: journalPath, pattern: 'first-launch missing namespaces', edit: source => replace(replace(source,
     "    const attributes = await lstat(target)\n    if (!attributes.isFile() || (attributes.mode & 0o077) !== 0) throw new Error('The original message recovery source is not a protected regular file.')",
-    "    await mkdir(dirname(target), { recursive: true })"), 'new DatabaseSync(target, { readOnly: true })', 'new DatabaseSync(target)') },
+    "    await mkdir(dirname(target), { recursive: true }); const attributes = await lstat(dirname(target))"), 'new DatabaseSync(target, { readOnly: true })', 'new DatabaseSync(target)') },
   { id: 'skip-directory-confirmation', path: 'packages/core/src/storage-snapshot.ts', pattern: 'directory sync failure', edit: source => replace(source,
-    '    checkVolume(0n)\n    await syncFile(destination)', '    checkVolume(0n)\n    await syncPath(destination)') }
+    '    checkVolume(0n)\n    await syncFile(destination)', '    checkVolume(0n)\n    await syncPath(destination)').replace('  await syncFile(destination)\n  return true', '  await syncPath(destination)\n  return true') }
 ]
 try {
   const types = await run('types', ['node_modules/typescript/bin/tsc', '--project', 'packages/core/test/tsconfig.message-journal-recovery.json', '--pretty', 'false'])
   if (types.code !== 0) throw Error('Narrow storage RPC type check failed.')
-  const baseline = await tests('baseline'); green(baseline); receipt.tests.push(baseline); console.log('baseline: 38/38 source-bound message recovery tests passed')
+  const baseline = await tests('baseline'); green(baseline); receipt.tests.push(baseline); console.log('baseline: 43/43 source-bound message recovery tests passed')
   for (const mutation of mutations) {
     const path = join(root, mutation.path), original = sources.get(mutation.path)
     if (await readFile(path, 'utf8') !== original) throw Error('Candidate changed before mutation: ' + path)
@@ -111,7 +125,7 @@ try {
   }
   const restored = await tests('restored'); green(restored); receipt.tests.push(restored)
   for (const [path, source] of sources) if (await readFile(join(root, path), 'utf8') !== source) throw Error('Source was not restored: ' + path)
-  receipt.verdict = 'pass'; console.log('restored: 38/38; '+mutations.length+'/'+mutations.length+' causal mutations rejected')
+  receipt.verdict = 'pass'; console.log('restored: 43/43; '+mutations.length+'/'+mutations.length+' causal mutations rejected')
 } catch (error) { receipt.verdict = 'fail'; receipt.failure = error.stack ?? String(error); process.exitCode = 1; console.error(receipt.failure) }
 finally {
   receipt.endedAt = new Date().toISOString()

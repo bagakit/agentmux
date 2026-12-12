@@ -1,13 +1,24 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, writeFile, copyFile, lstat, rm, unlink } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, open, readFile, writeFile, copyFile, lstat, rm, symlink, unlink, type FileHandle } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 
 const control = vi.hoisted(() => ({ beforeBackup: undefined as undefined | ((target: string) => Promise<void>),
+  beforeClone: undefined as undefined | (() => Promise<void>), afterClone: undefined as undefined | ((source: FileHandle) => Promise<void>),
   afterStat: undefined as undefined | ((path: string) => void), directoryFailure: '' }))
+vi.mock('../src/native-file-clone.js', async original => {
+  const native = await original<typeof import('../src/native-file-clone.js')>()
+  return { ...native, async cloneNativeFile(...args: Parameters<typeof native.cloneNativeFile>) {
+    await control.beforeClone?.()
+    const result = await native.cloneNativeFile(...args)
+    await control.afterClone?.(args[0])
+    return result
+  } }
+})
 vi.mock('node:sqlite', async original => {
   const sqlite = await original<typeof import('node:sqlite')>()
   return { ...sqlite, backup: async (db: any, target: string, ...args: any[]) => { await control.beforeBackup?.(target); return (sqlite.backup as any)(db, target, ...args) } }
@@ -21,9 +32,11 @@ vi.mock('node:fs/promises', async original => {
 })
 import { DatabaseSync } from 'node:sqlite'
 import { DurableAgentMuxMessageQueue, type AgentMuxMessageAppendInput } from '../src/agent-global-message-queue.js'
+import { AgentMuxStorageRecovery } from '../src/storage-recovery.js'
 
 const roots: string[] = []
 afterEach(async () => { control.beforeBackup = undefined; control.afterStat = undefined; control.directoryFailure = ''; vi.restoreAllMocks()
+  control.beforeClone = undefined; control.afterClone = undefined
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
 async function fixture() { const root = await mkdtemp(join(tmpdir(), 'amux-journal-recovery-')); roots.push(root)
   return { root, queue: new DurableAgentMuxMessageQueue(join(root, 'messages.ndjson')) } }
@@ -83,6 +96,121 @@ it('lets a second real source process save while online backup is paused without
   const journal = new DatabaseSync(captured.members.find(member => member.id === 'journal')!.file, { readOnly: true })
   try { expect(journal.prepare("SELECT count(*) AS n FROM records WHERE json_extract(json,'$.kind')='message'").get()?.n).toBe(2) } finally { journal.close() }
 }, 25_000)
+
+it('shares untouched physical journal pages across published cuts and retains both committed receipts', async () => {
+  const { queue, root } = await fixture()
+  await queue.append(input())
+  const db = new DatabaseSync(queue.path)
+  try { db.exec('CREATE TABLE unrelated(payload BLOB); INSERT INTO unrelated VALUES(zeroblob(2097152))') }
+  finally { db.close() }
+  const online: string[] = []
+  control.beforeBackup = async file => { if (file.endsWith('/journal.sqlite')) online.push(file) }
+  const recovery = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original', [queue.storageRecoverySource()], 2)
+  const capture = async () => {
+    const generation = await recovery.capture()
+    expect(generation.gaps).toEqual([])
+    const { manifest } = await recovery.readManifest(generation.generationId, true)
+    return recovery.blobPath(manifest.sources[0]!.members.find(member => member.id === 'journal')!.sha256)
+  }
+  try {
+    const first = await capture()
+    await queue.append(input('later'))
+    const second = await capture()
+    expect([first, second].map(path => {
+      const saved = new DatabaseSync(path, { readOnly: true })
+      try { return saved.prepare('SELECT message_id FROM messages ORDER BY message_sequence').all().map(row => row.message_id) }
+      finally { saved.close() }
+    })).toEqual([['original-message'], ['original-message', 'later']])
+    if (process.platform !== 'darwin') { expect(online).toHaveLength(2); return }
+    expect(online).toHaveLength(0)
+    const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
+    const fcntl = koffi.load('/usr/lib/libSystem.B.dylib').func('int fcntl(int fd, int command, ...)')
+    const offsets = async (path: string) => {
+      const handle = await open(path, 'r')
+      try {
+        return [512n, 1024n, 1536n].map(kib => {
+          const extent = Buffer.alloc(20)
+          extent.writeBigInt64LE(4096n, 4); extent.writeBigInt64LE(kib * 1024n, 12)
+          expect(fcntl(handle.fd, 65, 'void *', extent)).toBe(0) // Darwin F_LOG2PHYS_EXT
+          return extent.readBigInt64LE(12)
+        })
+      } finally { await handle.close() }
+    }
+    expect(await offsets(first)).toEqual(await offsets(second))
+    expect(await offsets(first)).toEqual(await offsets(queue.path))
+  } finally { await recovery.dispose() }
+})
+
+it('takes a fresh online journal cut when a second process commits between the read and native clone', async () => {
+  const { queue, root } = await fixture()
+  await queue.append(input())
+  let committed = false, online = false
+  const write = async () => { await child('append', queue.path); committed = true }
+  control.beforeClone = write
+  control.beforeBackup = async file => {
+    if (!file.endsWith('/journal.sqlite')) return
+    if (!committed) await write()
+    online = true
+  }
+  const result = await queue.storageRecoverySource().capture(join(root, 'capture'))
+  expect(result.gaps).toEqual([])
+  expect({ committed, online }).toEqual({ committed: true, online: true })
+  const saved = new DatabaseSync(result.members.find(member => member.id === 'journal')!.file, { readOnly: true })
+  try { expect(saved.prepare('SELECT count(*) AS n FROM messages').get()?.n).toBe(2) } finally { saved.close() }
+})
+
+it('closes the raw journal descriptor between local writer transactions through a different directory alias', async () => {
+  const { queue, root } = await fixture()
+  await queue.append(input())
+  const alias = join(root, 'alias')
+  await symlink(root, alias, 'dir')
+  let writer: DatabaseSync | undefined, closedWhileWriting: boolean | undefined, saving: Promise<unknown> | undefined
+  control.afterClone = async source => {
+    const exec = DatabaseSync.prototype.exec
+    vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+      exec.call(this, sql)
+      if (sql === 'BEGIN IMMEDIATE') writer = this
+    })
+    const close = source.close.bind(source)
+    source.close = async () => { closedWhileWriting = writer?.isOpen && writer.isTransaction; await close() }
+    let entered!: () => void
+    const admission = new Promise<void>(resolve => { entered = resolve })
+    saving = new DurableAgentMuxMessageQueue(join(alias, 'messages.ndjson')).append(input('concurrent'), { reauthorize: async () => {
+      expect(writer?.isTransaction).toBe(true)
+      entered()
+      await new Promise(resolve => setImmediate(resolve))
+    } })
+    await Promise.race([admission, saving])
+  }
+  const result = await queue.storageRecoverySource().capture(join(root, 'capture'))
+  expect(result.gaps).toEqual([])
+  if (process.platform !== 'darwin') return
+  await expect(saving).resolves.toHaveProperty('messageId', 'concurrent')
+  expect(closedWhileWriting).toBe(false)
+  const saved = new DatabaseSync(result.members.find(member => member.id === 'journal')!.file, { readOnly: true })
+  try { expect(saved.prepare('SELECT count(*) AS n FROM messages').get()?.n).toBe(1) } finally { saved.close() }
+})
+
+it.each(['read-only', 'WAL'])('uses online backup for a %s journal without changing the original', async mode => {
+  const { queue, root } = await fixture()
+  await queue.append(input())
+  const writer = new DatabaseSync(queue.path)
+  try {
+    if (mode === 'WAL') writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0')
+    writer.exec("CREATE TABLE evidence(receipt TEXT); INSERT INTO evidence VALUES('original-ack')")
+    if (mode === 'read-only') await chmod(queue.path, 0o400)
+    const copies: string[] = []
+    control.beforeBackup = async file => { if (file.endsWith('/journal.sqlite')) copies.push(file) }
+    const captured = await queue.storageRecoverySource().capture(join(root, 'capture'))
+    expect(captured.gaps).toEqual([])
+    const journal = captured.members.find(member => member.id === 'journal')!
+    expect(copies).toEqual([journal.file])
+    if (mode === 'read-only') expect((await lstat(queue.path)).mode & 0o777).toBe(0o400)
+    const saved = new DatabaseSync(journal.file, { readOnly: true })
+    try { expect(saved.prepare('SELECT receipt FROM evidence').get()?.receipt).toBe('original-ack') }
+    finally { saved.close() }
+  } finally { writer.close() }
+})
 
 it('never turns spilled uncommitted SQLite pages into a retained message receipt', async () => {
   const f = await fixture(); await f.queue.append(input())
