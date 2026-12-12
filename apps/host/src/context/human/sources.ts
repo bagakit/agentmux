@@ -8,7 +8,7 @@ export const personalSchema = `
     source TEXT PRIMARY KEY REFERENCES channels(source), enabled INTEGER NOT NULL, retention TEXT NOT NULL,
     generation INTEGER NOT NULL DEFAULT 1, cursor TEXT, collected INTEGER, more INTEGER NOT NULL DEFAULT 0, issue TEXT,
     range_start INTEGER, range_end INTEGER, replay_cursor TEXT,
-    requires_confirmation INTEGER NOT NULL DEFAULT 0);
+    requires_confirmation INTEGER NOT NULL DEFAULT 0, display_name TEXT);
   CREATE TABLE IF NOT EXISTS personal_checks (
     source TEXT PRIMARY KEY REFERENCES personal_sources(source), due INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS by_due_check ON personal_checks(due);
@@ -29,13 +29,14 @@ type SourceRow = {
   continuous:number; source: string; enabled: number; retention: HumanSource['retention']; generation: number
   cursor: string | null; collected: number | null; more: number; issue: string | null
   range_start: number | null; range_end: number | null; replay_cursor: string | null
-  requires_confirmation: number
+  requires_confirmation: number; display_name: string | null
 }
 
 // The private row includes both cursors and the generation bumped on cancel.
 // An equality check survives a Host restart without exporting either cursor.
 function revision(row: SourceRow) {
-  return hash('sha256', JSON.stringify(row), 'hex')
+  // Existing unnamed sources keep their pre-migration revision.
+  return hash('sha256', JSON.stringify({ ...row, display_name: row.display_name ?? undefined }), 'hex')
 }
 
 function describe(row: SourceRow): HumanSource {
@@ -46,6 +47,7 @@ function describe(row: SourceRow): HumanSource {
   const partial = pendingBackfill || !!row.more || issue !== null
   return {
     ...(row.continuous ? {continuous:true} : {}), source: JSON.parse(row.source), revision: revision(row), enabled: !!row.enabled, retention: row.retention,
+    ...(row.display_name !== null ? { displayName: row.display_name } : {}),
     collectedAt: row.collected, issue, more: !!row.more,
     range: row.range_start !== null && (pendingBackfill || !partial) ? { from: row.range_start, to: row.range_end! } : null,
     coverage: partial ? 'partial' : 'unknown'
@@ -84,11 +86,11 @@ export class PersonalSources {
         if (!cancelled.changes) sourceConflict()
       }
       db.prepare('INSERT OR IGNORE INTO channels(source) VALUES (?)').run(key)
-      db.prepare(`INSERT INTO personal_sources(source,enabled,retention,requires_confirmation) VALUES (?,?,?,0)
+      db.prepare(`INSERT INTO personal_sources(source,enabled,retention,display_name,requires_confirmation) VALUES (?,?,?,?,0)
         ON CONFLICT(source) DO UPDATE SET
-          enabled=excluded.enabled,retention=excluded.retention,
+          enabled=excluded.enabled,retention=excluded.retention,display_name=COALESCE(excluded.display_name,display_name),
           generation=generation+CASE WHEN enabled<>excluded.enabled OR retention<>excluded.retention THEN 1 ELSE 0 END,
-          requires_confirmation=0`).run(key,Number(enabled),retention)
+          requires_confirmation=0`).run(key,Number(enabled),retention,input.displayName ?? null)
       if (input.continuous!==undefined || !enabled) {
         const changed = enabled && input.continuous
           ? db.prepare('INSERT OR IGNORE INTO personal_checks VALUES (?,0)').run(key)

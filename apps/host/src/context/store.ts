@@ -163,6 +163,8 @@ export class ContextStore {
       `)
       if (!db.prepare("SELECT 1 FROM pragma_table_info('personal_sources') WHERE name='requires_confirmation'").get())
         db.exec('ALTER TABLE personal_sources ADD COLUMN requires_confirmation INTEGER NOT NULL DEFAULT 0')
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('personal_sources') WHERE name='display_name'").get())
+        db.exec('ALTER TABLE personal_sources ADD COLUMN display_name TEXT')
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_ready'").get())
         db.exec('CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id)')
       let incarnation = db.prepare('SELECT incarnation FROM context_identity LIMIT 1').get()?.incarnation

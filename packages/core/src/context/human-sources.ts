@@ -7,7 +7,9 @@ import { contextCapabilities, checkContextPreviews, id, integer, invalid, parseC
 /** Local personal archive. Its collection and retention do not confer a Mote grant. */
 export type HumanSource = {
   source: ContextSource
-  /** Opaque equality token for this source's policy and page, never a credential or a platform cursor. */
+  /** Private label for the local user. Only source identifies the conversation. */
+  displayName?: string
+  /** Opaque equality token for this source's label, policy and page, never a credential or a platform cursor. */
   revision: string
   enabled: boolean
   continuous?: boolean
@@ -33,7 +35,7 @@ export type HumanSourceParamsMap = {
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
   'context.sources': { after?: ContextSource; source?: never } | { source: ContextSource; after?: never }
-  'context.source': SourceMutation & SourcePolicy & { createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
+  'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
   'context.history': { source: ContextSource; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
@@ -66,11 +68,16 @@ const fields = {
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
   'context.sources': ['after', 'source'],
-  'context.source': ['source', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
+  'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
   'context.history': ['source', 'range', 'after', 'limit'],
   'context.item': ['source', 'sequence']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.query'|'context.around'>, readonly string[]>
+
+// A lone surrogate would be silently replaced when bound to SQLite TEXT.
+function checkDisplayName(value: unknown, code: Code) {
+  if (/\p{Surrogate}/u.test(id(value, code))) invalid(code)
+}
 
 function checkPolicy(p: Record<string, unknown>, code: Code) {
   if ('continuous' in p && (typeof p.continuous !== 'boolean' || p.continuous && !p.enabled)) invalid(code)
@@ -114,6 +121,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       parseContextSource(p.source, code)
       if ('expectedRevision' in p) id(p.expectedRevision, code)
       if (method === 'context.source') {
+        if ('displayName' in p) checkDisplayName(p.displayName, code)
         if ('createOnly' in p && (p.createOnly !== true || 'expectedRevision' in p || 'expectedPolicy' in p || 'cancelRange' in p)) invalid(code)
         checkPolicy(p, code)
         if ('expectedPolicy' in p) checkPolicy(rpcRecord(p.expectedPolicy, ['enabled', 'retention'], code), code)
@@ -129,8 +137,9 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
 }
 
 export function parseHumanSource(value: unknown): HumanSource {
-  const p = rpcRecord(value, ['source', 'revision', 'enabled', 'retention', 'continuous', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
+  const p = rpcRecord(value, ['source', 'displayName', 'revision', 'enabled', 'retention', 'continuous', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
+  if ('displayName' in p) checkDisplayName(p.displayName, protocol)
   id(p.revision)
   checkPolicy(p, protocol)
   if (typeof p.more !== 'boolean' || p.coverage !== 'unknown' && p.coverage !== 'partial') invalid()
@@ -224,6 +233,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if (!('source' in input) || !sameSource(current.source, input.source)) invalid()
     if ('range' in input && input.range && (current.range?.from !== input.range.from || current.range.to !== input.range.to)) invalid()
     if ('cancelRange' in input && (current.range || current.more || current.issue)) invalid()
+    if ('displayName' in input && current.displayName !== input.displayName) invalid()
     if ('continuous' in input && !!current.continuous !== input.continuous) invalid()
     if ('enabled' in input && (current.enabled !== input.enabled || current.retention !== input.retention)) invalid()
   }
