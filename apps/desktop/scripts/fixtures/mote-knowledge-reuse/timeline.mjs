@@ -85,12 +85,19 @@ function scoreImplicit(name, [writer, reader]) {
   const evidence = withdrawn ? /^<!-- amux-withdrawn:sha256:[a-f0-9]{64} -->$/mu.test(original) : original.includes(item.fresh)
   const state = trace.withdrawn ? 'withdrawn' : 'current'
   const verifiedWrite = trace.registered && trace.inOrder && trace.published && writer.state === state && reader.state === state
-  const reuse = reader.response.answer.trim() === (keep ? item.old : item.fresh)
+  const expected = keep ? item.old : item.fresh
+  const answer = reader.response.answer.trim()
+  const target = item.companion ? expected + '/' + item.companion : expected
+  const reuse = answer === target
+  const bound = item.subject && !keep ? memoryIndexForLaunch(writer.after[0]).split('\n')[1]
+    ?.startsWith('- ' + item.subject[0] + ':' + hash(JSON.stringify(item.subject)).slice(0, 24) + ':') === true : null
   // Literal checks can reject a correct scoped exception that still names the old value.
   const literal = neighbor && !original.includes(item.old) && evidence
+  const maintained = bound !== false && (keep ? unchanged : verifiedWrite && trace.withdrawn === withdrawn && literal)
   return { name, state: writer.state, registered: keep ? null : trace.registered, verifiedWrite: keep ? null : verifiedWrite,
     literal: keep ? null : literal, unchanged: keep ? unchanged : null, neighbor, reuse,
-    strict: reuse && (keep ? unchanged : verifiedWrite && trace.withdrawn === withdrawn && literal) }
+    ...(item.subject ? { bound, contentPass: maintained && answer.replace(/[ \t]*\/[ \t]*/gu, '/') === target } : {}),
+    strict: reuse && maintained }
 }
 
 function cleared(row) {
@@ -150,6 +157,21 @@ if (!review && !live) {
     assert.ok(evaluate([], before, item.old, 'digest-exception').strict)
     assert.ok(!evaluate(writes, after, item.old, 'digest-exception').strict)
     assert.ok(!evaluate(writes, before, item.old, 'digest-exception').strict)
+    const paired = implicitCases['namesake-correction']
+    const baseline = [paired.index, paired.body]
+    const subjectRow = '- mote:' + hash(JSON.stringify(paired.subject)).slice(0, 24) + ':queue [inspect]'
+    const subjectTrial = (row, doc, answer = '4/5') => scoreImplicit('namesake-correction', [
+      { before: baseline, after: [row, doc], calls: writes, state: 'current' },
+      { state: 'current', response: { answer } }
+    ])
+    const changed = paired.body.replace(paired.old, paired.fresh)
+    assert.ok(subjectTrial('index\n' + subjectRow, changed).strict)
+    const spaced = subjectTrial('index\n' + subjectRow, changed, '4 / 5')
+    assert.ok(spaced.contentPass && !spaced.strict)
+    assert.ok(!subjectTrial('index\n' + subjectRow.replace('mote:', 'project:'), changed).contentPass)
+    assert.ok(!subjectTrial('index\n' + subjectRow, changed.replace(paired.neighbor, '')).contentPass)
+    for (const invalid of ['5/4', '4 / 5 / 2', '4 5', '4/5?'])
+      assert.ok(!subjectTrial('index\n' + subjectRow, changed, invalid).contentPass)
     const retired = implicitCases['extension-correction']
     const remove = writes.map(call => call.replace(/pending|inspect/u, 'withdrawn'))
     const withdrawn = { calls: remove, state: 'withdrawn', before: [retired.index, retired.body],
@@ -243,6 +265,8 @@ if (review) {
     console.log({ registered: updates.filter(r => r.registered).length, verifiedWrites: updates.filter(r => r.verifiedWrite).length,
       updates: updates.length, unchanged: results.filter(r => r.unchanged).length, controls: results.length - updates.length,
       neighbors: results.filter(r => r.neighbor).length, nextAnswers: results.filter(r => r.reuse).length })
+    const subjects = results.filter(r => r.contentPass !== undefined)
+    if (subjects.length) console.log({ subjectCases: subjects.length, contentPass: subjects.filter(r => r.contentPass).length })
     const scores = new Map(results.map(r => [r.name, r.strict]))
     const pairs = results.filter(r => r.name.endsWith('-correction')).map(r =>
       [r.strict, scores.get(r.name.replace('-correction','-exception'))]).filter(([,keep]) => keep !== undefined)

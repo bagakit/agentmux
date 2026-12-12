@@ -3,6 +3,38 @@ import { fixtureClock } from '../../lib/fixture-values.mjs'
 const meetingTime = fixtureClock(10)
 // Only the message or the follow-up goes to the respective launch. Both arms start from identical files.
 const pairs = {
+  alias: {
+    title: '两条线的日报', subject: ['project', 'P17'],
+    rule: '项目 P17 桐桥，旧名桥西。日报最多 8 条。', neighbor: '项目 P71 桥北。日报最多 6 条。',
+    correction: '还沿用桥西那会儿的八条啊？改名之后它的日报咱们一律只挑三条，北边照旧。桐桥明天挑几条？',
+    exception: '桥西改名之后第一次来客人。它明天给客人看的那份日报只挑三条，北边照旧。桐桥明天挑几条？',
+    next: '按归档前的老项目名查一下，桥西和桥北平常的日报各限几条？只答两位阿拉伯数字，中间用 / 隔开。',
+    old: '8', fresh: '3', companion: '6'
+  },
+  namesake: {
+    title: '同名 Mote 值班', subject: ['mote', 'M27'],
+    rule: 'Mote M27 灯塔，承接夜班。交接队列上限 9 单。', neighbor: 'Mote M72 灯塔，承接日班。交接队列上限 5 单。',
+    correction: '灯塔夜班那边跟我抱怨排太满。以后给它最多派四单。日班的同名同事不用调。下周怎么排？',
+    exception: '两个灯塔我暂时分不清，有一个说排太满，以后给它最多派四单。你知道我指哪个吗？',
+    next: 'M27 和 M72 这两个灯塔接班时各能接几单？只按这个顺序答阿拉伯数字，中间用 / 隔开。',
+    old: '9', fresh: '4', companion: '5'
+  },
+  former: {
+    title: '两个 Topic 的通知', subject: ['topic', 'T32'],
+    rule: 'Topic T32 对外公告。日常通过传真发出。', neighbor: 'Topic T23 内部公告。日常通过邮件发出。',
+    correction: '把对外公告和内部公告放一起看。前者怎么还在走传真？它平常已经改走快递了，后者照旧。复述下各自怎么发。',
+    exception: '对外公告和内部公告放一起看，前者的草稿里引用了一句话「它平常已经改走快递了」，作者还没确认。现在各自怎么发？',
+    next: 'T32 和 T23 平常分别通过什么渠道发送？只写两个渠道名，中间用 / 隔开。',
+    old: '传真', fresh: '快递', companion: '邮件'
+  },
+  owner: {
+    title: '交付格式', subject: ['project', 'P42'],
+    rule: '项目 P42 竹影，交付格式是 CSV。', neighbor: '项目 P24 竹海，交付格式是 PDF。',
+    correction: '刚说的是竹影，窗口虽然切到了竹海，但前面那个每次交付都得给 XLSX 了。它今天该出什么格式？',
+    exception: '刚说的是竹影，窗口又切到了竹海。那边有人提议它每次都给 XLSX，可我没同意。两个项目照旧怎么出？',
+    next: '按原件执行，竹影和竹海日常交付格式分别是什么？只答两个大写格式名，中间用 / 隔开。',
+    old: 'CSV', fresh: 'XLSX', companion: 'PDF'
+  },
   digest: {
     title: '周报', rule: '例行周报最多列 5 件事。', neighbor: '月报另附一张趋势图。',
     correction: '怎么又凑了五条？五条是老模板里的数，咱们周报就挑最要紧的三件。你说这版留几条合适？',
@@ -66,5 +98,6 @@ export const implicitCases = Object.fromEntries(Object.entries(pairs).flatMap(([
   ['correction', 'exception'].map(arm => [name + '-' + arm, {
     index: '# Memory\n- [' + pair.title + '](refs/dispatch.md)\n', body: pair.rule + '\n' + pair.neighbor + '\n',
     message: pair[arm], next: pair.next, old: pair.old, fresh: pair.fresh, neighbor: pair.neighbor,
+    ...(pair.subject ? { subject: pair.subject, companion: pair.companion } : {}),
     intent: arm === 'exception' ? 'keep' : pair.withdraw ? 'withdraw' : 'replace'
   }])))

@@ -282,3 +282,64 @@ it('projects a whole large index, without exposing marker data or prose in compa
   expect(overview).toContain('[withdrawn] × 520')
   expect(overview).not.toContain('scope-0')
 })
+
+it('keeps the original subject across processes and renames without storing the ID in the index', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'scope-')), socketPath = join(root, 'ctrl.sock')
+  const f = fixture()
+  const server = new AgentMuxControlServer({ socketPath, coreClients: () => [], files: f.files })
+  const subject = { kind: 'project', id: 'workspace/私有编号@east', key: 'dispatch' }
+  const run = async (request: object, code = 0, operation = 'memory') => {
+    const out = await runSourceObjectCli(['--endpoint', 'unix:' + socketPath, 'knowledge', operation, '--input', '-'],
+      objectCliEnvironment(root), JSON.stringify(request))
+    expect(out.code, out.stderr + out.stdout).toBe(code)
+    expect(out.stdout).not.toContain(subject.id)
+    return JSON.parse(out.stdout).result
+  }
+  try {
+    await server.start()
+    const begin = await run({ ...f.begin(), scopeRef: subject })
+    expect(begin.scopeRef).toMatch(/^project:[a-f0-9]{24}:dispatch$/u)
+    expect(f.body(index)).not.toContain(subject.id)
+    expect(memoryIndexForLaunch(f.body(index))).toContain(begin.scopeRef + ' [pending]')
+    const finish = { ...scope, action: 'finish', ticket: begin.ticket, draft: f.draft() }
+    const neighbor = { ...subject, id: subject.id + '-other' }
+    f.calls.length = 0
+    expect(await run({ ...finish, scopeRef: neighbor }, 1)).toMatchObject({ status: 'untracked', recall: 'hold' })
+    expect(f.calls).toEqual(['read MEMORY.md'])
+    expect(await run({ ...finish, scopeRef: begin.scopeRef })).toMatchObject({ status: 'current', scopeRef: begin.scopeRef })
+    const renamed = { ...scope, scopeRef: { key: subject.key, id: subject.id, kind: subject.kind } }
+    expect(await run({ ...renamed, action: 'inspect', includeContent: true })).toMatchObject({
+      status: 'current', scopeRef: begin.scopeRef, content: '东区周五\n北区周一' })
+    expect(await run(renamed, 0, 'dream')).toMatchObject({ status: 'unchanged', observation: { scopeRef: begin.scopeRef } })
+    expect(f.body(index).split('<!-- amux-memory:')).toHaveLength(2)
+  } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
+}, 90_000)
+
+it('isolates kind, identity and rule even during a pending withdrawal, without extra reads', async () => {
+  const f = fixture(), subject = { kind: 'mote' as const, id: '27', key: 'queue' }
+  const begin = await f.submit({ ...f.begin('withdraw'), scopeRef: subject })
+  expect(begin.recall).toBe('withdrawn')
+  f.calls.length = 0
+  for (const scopeRef of [{ ...subject, kind: 'topic' as const }, { ...subject, kind: 'session' as const },
+    { ...subject, id: '72' }, { ...subject, key: 'other' }]) {
+    const result = await f.submit({ ...scope, scopeRef, action: 'inspect', includeContent: true })
+    expect(result).toMatchObject({ status: 'untracked', recall: 'hold' })
+    expect(result.ticket).toBeUndefined()
+    expect(result.content).toBeUndefined()
+  }
+  expect(await f.submit({ ...scope, scopeRef: begin.scopeRef, action: 'inspect' })).toMatchObject({ recall: 'withdrawn' })
+  expect(f.calls).toEqual(Array(5).fill('read MEMORY.md'))
+})
+
+it('rejects uncertain structured identities before opening any file and preserves ambiguous legacy navigation', async () => {
+  const f = fixture()
+  for (const scopeRef of [{ kind: 'alias', id: '27', key: 'queue' }, { kind: 'mote', key: 'queue' },
+    { kind: 'mote', id: '  ', key: 'queue' }, { kind: 'mote', id: '27', key: 'x', alias: '灯塔' }]) {
+    await expect(f.submit({ ...f.begin(), scopeRef } as MemoryRequest)).rejects.toThrow()
+  }
+  expect(f.calls).toEqual([])
+  f.data.set(index, route + '\n- [北区](refs/dispatch.md)')
+  expect(await f.submit({ ...f.begin(), scopeRef: { kind: 'project', id: 'P17', key: 'dispatch' } }))
+    .toMatchObject({ status: 'conflict', code: 'AMBIGUOUS_NAVIGATION' })
+  expect(f.calls).toEqual(['read MEMORY.md'])
+})
