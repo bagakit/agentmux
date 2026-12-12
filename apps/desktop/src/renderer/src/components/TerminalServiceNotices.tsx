@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import type { RenderableServiceNotice } from '../lib/service-window-notice'
 import type { TerminalHistoryRead } from '../lib/terminal-replay'
 import type { ServiceNoticeItem } from '../lib/use-service-notices'
-import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
+import { SessionStatusDisclosure } from './ContinuitySupervisionNotice'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { AgentLifecycleNoticeActions, useAgentLifecycleNotice, type AgentLifecycleFeedbackProps } from './AgentLifecycleFeedback'
 
@@ -50,7 +50,7 @@ export function TerminalServiceNotices({ scope, visible = true, available = true
   const notices = resume ? [resume, ...terminal] : terminal
   // Keep the public receipt owner mounted even with no current notices: confirmed recovery clears
   // acknowledgements, while an unavailable observation retains them. No empty track is rendered.
-  return <ServiceNoticeDisclosure scope={scope} visible={visible} available={available} notices={notices}
+  return <SessionStatusDisclosure active={Boolean(resumeFeedback)} scope={scope} visible={visible} available={available} notices={notices}
     compact className="terminal-service-window session-status-float" detailsTitle="Session notices"
     title={notices.length === 1 ? notices[0]!.notice.notice.step : `Session notices (${notices.length})`}
     actions={<>
@@ -85,5 +85,5 @@ export function TerminalServiceNotices({ scope, visible = true, available = true
       <summary>Storage details</summary>
       {storage}
     </details> : storage}
-  </ServiceNoticeDisclosure>
+  </SessionStatusDisclosure>
 }

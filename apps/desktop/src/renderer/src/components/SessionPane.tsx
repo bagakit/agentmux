@@ -1351,20 +1351,22 @@ export function SessionPane({
   } }} /> : null
   const frontendObservationCause = originalReadError?.source === activitySourceKey ? originalReadError.message
     : frontendNotice?.diagnostic ?? (session.kind === 'agent' ? session.terminalFrontend?.message ?? frontendNotice?.detail : frontendNotice?.detail)
-  const frontendObservationNotice = frontendNotice?.kind === 'unknown' || frontendNotice?.kind === 'connecting' ? <ServiceWindowNotice
-    title={frontendNotice.title}
-    disclosure={{ scope: JSON.stringify(['frontend-observation', session.control.hostId, session.id, session.control.run.runId]),
-      id: 'frontend-observation', cause: frontendObservationCause ?? frontendNotice.detail, visible }}
-    notice={{ kind: 'indeterminate', notice: {
-      step: frontendObservationCause ?? frontendNotice.title,
-      mode: frontendNotice.kind === 'connecting'
-        ? 'The original Run is running. Existing input paths are retained while its terminal connects.'
-        : 'The last Run observation is running. Existing terminal and input paths are retained; the frontend connection state is unknown.',
-      restore: frontendNotice.detail
-    } }}
-    actions={projectionPolicy.allowsRecovery ? <Button type="button" disabled={refreshing}
-      onClick={() => void refreshOriginal()}><ThemeActionRefreshIcon size={12} /> {refreshing ? 'Checking…' : 'Refresh observation'}</Button> : undefined}
-  /> : null
+  const frontendObservation = frontendNotice?.kind === 'unknown' || frontendNotice?.kind === 'connecting'
+    ? { kind: 'indeterminate' as const, notice: {
+        step: frontendObservationCause ?? frontendNotice.title,
+        mode: frontendNotice.kind === 'connecting'
+          ? 'The original Run is running. Existing input paths are retained while its terminal connects.'
+          : 'The last Run observation is running. Existing terminal and input paths are retained; the frontend connection state is unknown.',
+        restore: frontendNotice.detail
+      } } : null
+  const frontendSection = frontendObservation && frontendNotice ? {
+    scope: JSON.stringify(['frontend-observation', session.control.hostId, session.id, session.control.run.runId]),
+    title: frontendNotice.title,
+    item: { id: 'frontend-observation', cause: frontendObservationCause ?? frontendNotice.detail, notice: frontendObservation },
+    details: <ServiceWindowNotice notice={frontendObservation} />,
+    actions: projectionPolicy.allowsRecovery ? <Button type="button" disabled={refreshing}
+      onClick={() => void refreshOriginal()}><ThemeActionRefreshIcon size={12} /> {refreshing ? 'Checking…' : 'Refresh observation'}</Button> : undefined
+  } : undefined
   const readOriginalOutputAction = <Button type="button"
     onClick={() => { setRetainedOutputKey(readingRetainedOutput ? null : activitySourceKey); setHistoryOpen(false); useAppStore.getState().setViewMode(sessionId, 'terminal') }}>
     {readingRetainedOutput ? 'Back to recovery' : 'Read original output'}
@@ -1557,10 +1559,9 @@ export function SessionPane({
       {takeoverSurface}
       {launchNotice}
       {nativeRepairReceipt}
-      {session.kind === 'agent' ? <ContinuitySupervisionNotice key={activitySourceKey} session={session} readOnly={!projectionPolicy.allowsRecovery} /> : null}
+      <ContinuitySupervisionNotice session={session.kind === 'agent' ? session : null} readOnly={!projectionPolicy.allowsRecovery} frontend={frontendSection}>
       {resumeFeedback && !terminalNoticeSurface ? <AgentLifecycleFeedback {...resumeFeedback}
         {...(observationMounted ? { refreshObservation: () => void refresh(true) } : {})} /> : null}
-      {frontendObservationNotice}
       {session.kind === 'agent' && session.toolExecution ? <AgentToolExecutionNotice session={session} visible={visible} /> : null}
       {session.kind === 'agent' && mailboxOrigin.tabId && mailboxOrigin.regionId ? <SourceCoordinatorRequests active={visible} coordinatorControls={!pendingLaunch} origin={{ tabId: mailboxOrigin.tabId, regionId: mailboxOrigin.regionId }} /> : null}
       <div ref={bodyRef} className="agent-body" data-pending-interaction={session.kind === 'agent' && session.pendingInteraction ? '' : undefined} style={{ anchorName: resultSurfaceAnchor }} data-observation-surface={session.kind === 'agent' && activityShown ? 'workflow' : undefined}>
@@ -1649,6 +1650,7 @@ export function SessionPane({
           </div>
           ) : null}
       </div>
+      </ContinuitySupervisionNotice>
       <OpenDestinationPopover
         request={linkRequest}
         canSplit={canSplit}

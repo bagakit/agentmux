@@ -171,6 +171,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     if (handoffFocus.current || menuObservation.dialogOpen || stop.dialog !== null || laterFocus) event.preventDefault()
     handoffFocus.current = false
   }
+  const sourceLabel = nativeSession && nativeSourceLabel(nativeSession)
   const header = <header className="agent-region-header"
     data-agent-session-id={sessionKind === 'agent' ? sessionId : undefined} data-owner-region-id={regionId}
     data-session-kind={sessionKind}
@@ -191,9 +192,9 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     {sessionKind === 'agent' && nativeSession ? <RegionCurrentDemand agentSessionId={nativeSession.control.agentSessionId} hostId={nativeSession.control.hostId} /> : null}
     <DropdownMenu.Root open={menuObservation.moreOpen ?? localMenuOpen} onOpenChange={changeMenu}>
       <DropdownMenu.Trigger ref={moreTrigger} className="agent-region-header__more"
-        aria-label={`More actions for ${name}${nativeSession && nativeSourceLabel(nativeSession) ? `; ${nativeSourceLabel(nativeSession)}` : ''}`} title={`${name}; ${executorLabel}; ${executionHost.label}`}
+        aria-label={`More actions for ${name}${sourceLabel ? `; ${sourceLabel}` : ''}`} title={[name, executorLabel, executionHost.label, sourceLabel].filter(Boolean).join('; ')}
         onPointerDown={event => event.stopPropagation()}>
-        {nativeSession && nativeSourceLabel(nativeSession) ? <span className="agent-region-header__source" data-native-source-marker="">{nativeSourceLabel(nativeSession)}</span> : null}
+        {sourceLabel ? <span className="agent-region-header__source" data-native-source-marker="">{sourceLabel}</span> : null}
         <ThemeActionMoreIcon size={14} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="tab-context-menu agent-region-menu"

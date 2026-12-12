@@ -2,7 +2,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { lifecycleNotification } from '../store'
 import { useObservedAppStore } from '../lib/use-observed-app-store'
 import { agentLifecycleFailureNotice, lifecycleFeedbackOwnerKey, type AgentLifecycleFeedbackOwner } from '../lib/agent-lifecycle-feedback'
-import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
+import { SessionStatusDisclosure } from './ContinuitySupervisionNotice'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 
 export type AgentLifecycleFeedbackProps = {
@@ -41,10 +41,10 @@ export function AgentLifecycleFeedback(props: AgentLifecycleFeedbackProps) {
   const scope = `local:lifecycle:${identity}`
   const launch = 'regionId' in owner
   return <div className={launch ? (item ? 'agent-launch-notice' : 'service-disclosure-home') : 'agent-resume-notice'}>
-    <ServiceNoticeDisclosure scope={scope} notices={item ? [item] : []} visible={visible} available={!loading || Boolean(item)}
+    <SessionStatusDisclosure active={!launch} scope={scope} notices={item ? [item] : []} visible={visible} available={!loading || Boolean(item)}
       {...(launch ? {} : { compact: true, className: 'session-status-float', detailsTitle: 'Session recovery' })}
       actions={item ? <AgentLifecycleNoticeActions {...props} /> : null}>
       <ServiceWindowNotice notice={item?.notice ?? null} />
-    </ServiceNoticeDisclosure>
+    </SessionStatusDisclosure>
   </div>
 }
