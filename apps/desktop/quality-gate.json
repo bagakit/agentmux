@@ -566,6 +566,7 @@
     "takeover-first-run-exit-flow": "apps/desktop/test/takeover-flow.test.tsx",
     "takeover-first-run-exit-restart": "apps/desktop/scripts/fixtures/takeover-flow/capture.mjs",
     "local-render-work": "apps/desktop/test/browser-store-consumer-costs.test.tsx",
+    "browser-projection-relevance": "apps/desktop/test/browser-state-related-updates.test.ts",
     "conversation-reading-alignment": "apps/desktop/scripts/fixtures/conversation-reading-density/main.cjs",
     "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
     "attachment-receipt-gallery": "apps/desktop/scripts/fixtures/conversation-reading-density/capture.mjs",
@@ -708,6 +709,7 @@
     "browser-native-registration": "apps/desktop/test/browser-presentation-registration-recovery.test.tsx",
     "browser-preview-coverage": "apps/desktop/test/browser-presentation-native-coverage.test.tsx",
     "browser-address-editing": "apps/desktop/test/browser-address-input-callers.test.tsx",
+    "browser-recovery-dispatch": "apps/desktop/scripts/verify-browser-recovery-surface.mjs",
     "survey-page-finder": "apps/desktop/test/survey-profile-workface.test.tsx",
     "terminal-refresh-stream": "apps/desktop/test/terminal-checkpoint-continuation.test.tsx",
     "terminal-refresh-pty": "apps/desktop/test/terminal-initial-observation-recovery.test.tsx",
@@ -982,6 +984,7 @@
       "native-permission-card",
       "visible-conversation-latest",
       "local-render-work",
+      "browser-projection-relevance",
       "browser-window-return",
       "browser-host-placement",
       "window-presentation-demand",
@@ -1280,6 +1283,7 @@
       "browser-native-registration",
       "browser-preview-coverage",
       "browser-address-editing",
+      "browser-recovery-dispatch",
       "survey-page-finder",
       "terminal-refresh-stream",
       "terminal-refresh-pty",
@@ -1547,5 +1551,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "dfa891407a9b2f745c9b26155ac87430c8d6b8da6ed1ae9508ef6c8447b15f38"
+  "revision": "fc49a3eef0b02ce988492068c4ca73ab41874cdc37074c2cf3f162fbfff6edc8"
 }
