@@ -1,4 +1,4 @@
-# Watch a subscribed conversation
+# Watch a subscribed source
 
 <!-- amux:content -->
 ## Set up a private watch
@@ -34,6 +34,10 @@ Allow Main to manage hooks → What Main can set up**. With delegated true the s
   when adjacent previews matter.
 - Omission allows count-only Threads. Keep the requested audience and reading limits.
   Changing this choice pauses Main’s rules outside the new scope.
+
+Check eventTypes when present. A feishu-docx source supports document only. It can
+report the latest observed edit by someone else. Never infer what changed or claim a
+complete edit history. Use the original document subscription and its approved scope.
 
 Choose group for group messages, mention for native mentions of the account or direct for
 inbound private messages. Mention takes precedence over group. Check the same event before

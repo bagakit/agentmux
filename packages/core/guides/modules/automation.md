@@ -33,6 +33,9 @@ Include rule to run on new arrivals. For example, use
 `{"event":"group","thread":"shared","prompt":"Review the event count","debounceMs":30000,"maxWaitMs":120000,"revision":0}`.
 Use group for group messages, mention for native mentions of the account or direct for
 inbound private messages. A matching mention rule takes precedence over group.
+Choose only an event listed in eventTypes when present. For a Feishu document source,
+use document. It reports the most recent observed edit by someone else. Multiple edits
+between checks can collapse into one. The event supplies no document text or title.
 
 Choose shared for this Mote’s Automation Thread, reuse for a dedicated Thread or
 per-occurrence for a new Thread each time. The user may replace thread with destination.
