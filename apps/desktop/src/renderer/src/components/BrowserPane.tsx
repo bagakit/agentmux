@@ -778,6 +778,7 @@ function BrowserPaneContent({
     void runCommand(async () => {
       await api.browser.navigate(tab.browserId, submittedAddress)
       settled()
+      useAppStore.getState().recordSurveyPageOpen({ regionId: tab.regionId, browserId: tab.browserId })
     }, failed)
   }
 
