@@ -83,4 +83,8 @@ it('keeps the original create callback and real create waiting feedback after di
   expect(button.disabled).toBe(false)
   expect(dom.container.querySelector('[data-icon-animation="spin"]')).toBeNull()
   expect(dom.container.textContent).toContain('Original create failed')
+  await dom.render(<WorkspaceTopicsPanel workspace={workspace} categorySpaceId="another-project" onRevealDirectory={vi.fn()} />)
+  expect(dom.container.textContent).not.toContain('Original create failed')
+  await dom.render(<WorkspaceTopicsPanel workspace={workspace} onRevealDirectory={vi.fn()} />)
+  expect(dom.container.textContent).toContain('Original create failed')
 })
