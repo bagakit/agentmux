@@ -21,6 +21,20 @@ export type HookDestination = {
 type Execution = Pick<ReturnType<ContextStore['hooks']['execution']>, 'id'|'schedule'|'at'|'threadId'|'status'|'agentSessionId'>
 type Check = ReturnType<AutomationRules['due']>[number]
 type Batch = ReturnType<AutomationRules['ready']>[number]
+type Original = ReturnType<AutomationRules['originals']>[number]
+type VersionCheck = {
+  after: number
+  groups: Original[][]
+  window?: {
+    cursor: string
+    checkpoint: string
+    pages: number
+    expected: Map<string, Original>
+    missing: Set<string>
+  }
+}
+const versionPagesPerTurn = 32
+const versionProgressLimit = 16
 const destinationFor = (mote: MotePreferencesTarget, rule: AutomationHookRule): MoteAutomationWork =>
   rule.destination ? { kind:'internal',mote,destination:rule.destination } :
     { kind:'internal',mote,thread:rule.thread,...(rule.access ? { readsMessages:true } : {}) }
@@ -53,6 +67,7 @@ export class HookRunner {
   private inspectAfter = 0
   private inspectAt = 0
   private readonly delivering = new Set<number>()
+  private readonly versions = new Map<number,VersionCheck>()
   private readonly historyObservations = new Map<number,HistoryObservation>()
   private historyObservationCursor = 0
 
@@ -115,6 +130,7 @@ export class HookRunner {
   close() {
     this.stop.abort()
     clearTimeout(this.timer)
+    this.versions.clear()
     this.historyObservations.clear()
     this.historyObservationCursor = 0
   }
@@ -256,49 +272,66 @@ export class HookRunner {
   private async recheck(rules:AutomationRules,batch:Batch,sub:ContextSubscription,check:()=>Promise<void>) {
     const adapter = this.owner.automationChannel(sub.source.adapterId)
     const capabilities = adapter.capabilities
-    if (!capabilities?.some(c=>c==='edits' || c==='deletions')) return
+    if (!capabilities?.some(c=>c==='edits' || c==='deletions')) return true
     if (!adapter.openWindow || !capabilities.includes('range')) return versionUnavailable()
-    let after = 0
-    for (;;) {
-      const originals = rules.originals(batch,after)
-      if (!originals.length) return
-      // Native history uses whole seconds. Never scan the time between
-      // sparse hits: a burst in an unrelated minute must cost no extra pages.
-      const groups: (typeof originals)[] = []
-      let last = -Infinity
-      for (const item of [...originals].sort((a,b)=>a.at-b.at)) {
-        const second = Math.floor(item.at/1000)
-        if (second>last+1) groups.push([])
-        groups.at(-1)!.push(item)
-        last = second
-      }
-      for (const group of groups) {
-        const expected = new Map(group.map(item=>[item.id,item]))
-        const missing = new Set(expected.keys())
-        const times = group.map(item=>item.at)
-        const range = {from:Math.min(...times),to:Math.max(...times)+1}
-        let cursor = adapter.openWindow(sub.source,null,range)
-        for (;;) {
-          const signal = AbortSignal.any([this.stop.signal,AbortSignal.timeout(30000)])
-          const current = async()=>{await check();signal.throwIfAborted()}
-          await current()
-          const result = await adapter.collect({...sub.source},cursor,current,signal)
-          await current()
-          const page = verifiedPage(result,cursor,range)
-          // An edit or tombstone on a later page wins over the original.
-          rules.changes(sub,page.events.filter(event=>{
-            const hit = expected.get(event.id)
-            if (!hit || event.at!==hit.at || event.senderId!==hit.sender) return false
-            missing.delete(event.id)
-            return true
-          }))
-          if (!page.more) break
-          cursor = page.cursor
+    // A frozen batch owns these cursors. Never keep response bodies, promises
+    // or credentials. A failure, eviction or restart simply rechecks from zero.
+    const state: VersionCheck = this.versions.get(batch.id) ?? { after:0, groups:[] }
+    this.versions.delete(batch.id)
+    const signal = AbortSignal.any([this.stop.signal,AbortSignal.timeout(30000)])
+    const yieldAt = Date.now()+15000
+    const current = async()=>{ await check(); signal.throwIfAborted() }
+    for (let pages=0;;pages++) {
+      if (!state.groups.length) {
+        const originals = rules.originals(batch,state.after)
+        if (!originals.length) return true
+        state.after = originals.at(-1)!.seq
+        // Group contiguous native seconds only. A burst between sparse hits
+        // must cost no extra pages.
+        let last = -Infinity
+        for (const item of originals.sort((a,b)=>a.at-b.at)) {
+          const second = Math.floor(item.at/1000)
+          if (second>last+1) state.groups.push([])
+          state.groups.at(-1)!.push(item)
+          last = second
         }
-        if (missing.size) return versionUnavailable()
       }
-      if (originals.length<50) return
-      after = originals.at(-1)!.seq
+      if (pages>=versionPagesPerTurn || pages>0 && Date.now()>=yieldAt) {
+        if (this.versions.size>=versionProgressLimit) this.versions.delete(this.versions.keys().next().value!)
+        this.versions.set(batch.id,state)
+        return false
+      }
+      const group = state.groups[0]!
+      const range = {from:group[0]!.at,to:group.at(-1)!.at+1}
+      if (!state.window) {
+        const cursor = adapter.openWindow(sub.source,null,range)
+        const expected = new Map(group.map(item=>[item.id,item]))
+        state.window = {cursor, checkpoint:cursor, pages:0, expected, missing:new Set(expected.keys())}
+      }
+      const window = state.window
+      await current()
+      const result = await adapter.collect({...sub.source},window.cursor,current,signal)
+      await current()
+      const page = verifiedPage(result,window.cursor,range)
+      // Apply confirmed edits and tombstones even if the continuation loops.
+      rules.changes(sub,page.events.filter(event=>{
+        const hit = window.expected.get(event.id)
+        if (!hit || event.at!==hit.at || event.senderId!==hit.sender) return false
+        window.missing.delete(event.id)
+        return true
+      }))
+      if (page.more) {
+        // Brent's cycle check. Compare against one cursor for successively
+        // longer runs. Long healthy chains need neither a Set nor a page cap.
+        if (page.cursor===window.checkpoint) return versionUnavailable()
+        window.pages++
+        if (window.pages>=2 && Number.isInteger(Math.log2(window.pages))) window.checkpoint = page.cursor
+        window.cursor = page.cursor
+      } else {
+        if (window.missing.size) return versionUnavailable()
+        delete state.window
+        state.groups.shift()
+      }
     }
   }
 
@@ -322,7 +355,10 @@ export class HookRunner {
         if (!claimed && !rules.claim(batch)) return
         claimed = true
         checkingVersions = true
-        await this.recheck(rules,batch,sub,checkRule)
+        if (!await this.recheck(rules,batch,sub,checkRule)) {
+          rules.settlePreparation(id,false,'Checking the remaining original messages.',Date.now()+1000)
+          return
+        }
         checkingVersions = false
         if (batch.status==='pending' || !threads.inspectOccurrence(scheduleId,occurrenceAt)) rules.prune(batch)
         const sequence = rules.verify(batch)
