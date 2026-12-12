@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { deferred } from './helpers/deferred'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { act, useState } from 'react'
 import { type Root } from 'react-dom/client'
@@ -38,7 +39,7 @@ beforeEach(async () => {
   useLauncherState.setState({ drafts: {}, sections: {} })
   vi.spyOn(api.browser, 'listInputHistory').mockResolvedValue(snapshot)
   vi.spyOn(api.browser, 'recordInputHistory').mockResolvedValue({ ...snapshot, outcome: 'recorded' })
-  vi.spyOn(api.browser, 'navigate').mockResolvedValue(tab)
+  vi.spyOn(api.browser, 'navigate').mockResolvedValue(undefined)
 })
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
@@ -114,7 +115,7 @@ it('selects the current address on the first plain click only, preserving drag a
 
 it('shows the current page outside editing and returns the exact draft selection after history navigation', async () => {
   const previous = { ...tab, url: 'https://previous.test/', navigationId: 'previous' }
-  const back = vi.spyOn(api.browser, 'back').mockResolvedValue(previous)
+  const back = vi.spyOn(api.browser, 'back').mockResolvedValue(undefined)
   await act(async () => root.render(<BrowserPane tab={{ ...tab, canGoBack: true }} visible />))
   const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
   await act(async () => input.focus())
@@ -136,8 +137,8 @@ it('shows the current page outside editing and returns the exact draft selection
 })
 
 it.each(['first query', 'new query'])('does not record or silently resend “%s” while an earlier navigation is unconfirmed', async draft => {
-  let finish!: (result: typeof tab) => void
-  vi.mocked(api.browser.navigate).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const pending = deferred<void>()
+  vi.mocked(api.browser.navigate).mockReturnValueOnce(pending.promise)
   await act(async () => root.render(<BrowserPane tab={tab} visible />))
   const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
   const enter = () => act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
@@ -149,7 +150,7 @@ it.each(['first query', 'new query'])('does not record or silently resend “%s�
   expect(input.value).toBe(draft)
   expect(container.textContent).toContain('Address not sent')
   expect(document.querySelector('[aria-label="Browser input history"]')).toBeNull()
-  await act(async () => finish(tab))
+  await act(async () => pending.resolve())
   expect(input.value).toBe(draft)
   expect(container.textContent).toContain('Address not sent')
   expect(api.browser.navigate).toHaveBeenCalledExactlyOnceWith(tab.browserId, 'first query')

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { deferred } from './helpers/deferred'
 import { act } from 'react'
 import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,10 +16,14 @@ const fixture = vi.hoisted(() => {
     browserAnnotationsByBrowserId: {}, noticeReadReceipts: {}, addBrowserAnnotation: vi.fn(),
     toolsOpen: false, config: null as AppConfig | null } }
 })
-vi.mock('../src/renderer/src/store', () => ({ useAppStore: Object.assign(
-  (selector: (state: typeof fixture.state) => unknown) => selector(fixture.state),
-  { getState: () => fixture.state, setState: vi.fn() }
-) }))
+vi.mock('../src/renderer/src/store', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/store')>()
+  const read = () => ({ ...actual.useAppStore.getInitialState(), ...fixture.state })
+  return { ...actual, useAppStore: Object.assign(
+    (selector: (state: ReturnType<typeof read>) => unknown) => selector(read()),
+    { getState: read, getInitialState: read, setState: vi.fn(), subscribe: () => () => {} }
+  ) }
+})
 
 import { BrowserPane } from '../src/renderer/src/components/BrowserPane'
 import { api } from '../src/renderer/src/lib/api'
@@ -43,27 +48,24 @@ afterEach(async () => {
   for (const complete of settle.splice(0)) await act(async () => complete())
   vi.restoreAllMocks()
 })
-function deferred<T>() {
-  let resolve!: (value: T) => void, reject!: (cause: unknown) => void
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
-  return { promise, resolve, reject }
-}
 async function mount(viewport: BrowserViewport = 'responsive') {
   const container = document.createElement('div'), root = createRoot(container)
   let current: BrowserWorkbenchSurface = { ...tab, viewport }
-  let alive = true, visible = true
+  let visible = true
   document.body.append(container)
+  await api.browser.create(tab.browserId, tab.url, tab.workspaceId, tab.profileId, tab.mode, viewport)
   fixture.state.applyBrowserEvent.mockImplementation((event: { type: string; browser: BrowserSnapshot }) => {
-    if (!alive || event.type !== 'updated' || event.browser.id !== tab.browserId) return
+    if (event.type !== 'updated' || event.browser.id !== tab.browserId) return
     current = { ...current, ...event.browser }
     root.render(<BrowserPane tab={current} visible={visible} />)
   })
+  const unsubscribe = api.browser.onEvent(fixture.state.applyBrowserEvent)
   await act(async () => root.render(<BrowserPane tab={current} visible />))
   visibility.set(container, async (value, laterFocus) => { visible = value; await act(async () => {
     flushSync(() => root.render(<BrowserPane tab={current} visible={visible} />))
     laterFocus?.focus()
   }) })
-  disposals.push(async () => { alive = false; await act(async () => root.unmount()); container.remove() })
+  disposals.push(async () => { unsubscribe(); await api.browser.close(tab.browserId); await act(async () => root.unmount()); container.remove() })
   return container
 }
 const tool = (container: HTMLElement, label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
@@ -116,21 +118,27 @@ async function submit(dialog: HTMLElement) {
 }
 
 describe('the actual Browser viewport entries and original page command', () => {
-  it.each(['direct', 'more'] as const)('uses the same grouped options through the %s entry and publishes only the Main reply', async entry => {
-    const request = deferred<BrowserSnapshot>(), viewport = { width: 393, height: 852, screenPosition: 'mobile' as const }
-    settle.push(() => request.resolve({ ...tab, viewport }))
-    const apply = vi.spyOn(api.browser, 'setViewport').mockImplementationOnce(() => request.promise)
+  it.each(['direct', 'more'] as const)('uses the same grouped options through the %s entry and reads only the viewport event', async entry => {
+    const request = deferred<void>(), viewport = { width: 393, height: 852, screenPosition: 'mobile' as const }
+    settle.push(() => request.resolve())
+    const publish = api.browser.setViewport
+    const apply = vi.spyOn(api.browser, 'setViewport').mockImplementationOnce(async (id, next) => {
+      await publish(id, next)
+      await request.promise
+    })
     const container = await mount()
     await openMenu(container, entry)
     const groups = [...document.querySelectorAll<HTMLElement>('.browser-viewport-menu [role="group"][aria-label]')].map(node => node.getAttribute('aria-label'))
-    expect(groups).toEqual(['Common sizes', 'Phones', 'Tablets', 'Desktop screens'])
+    expect(groups).toEqual(['Common sizes', 'Phone sizes', 'Tablet sizes', 'Desktop sizes'])
     expect(item('Responsive')?.getAttribute('aria-checked')).toBe('true')
     await click(item('iPhone 16')!)
     expect(apply).toHaveBeenCalledExactlyOnceWith(tab.browserId, viewport)
-    expect(fixture.state.applyBrowserEvent).not.toHaveBeenCalled()
+    expect(fixture.state.applyBrowserEvent).toHaveBeenCalledExactlyOnceWith({
+      type: 'updated', browser: expect.objectContaining({ id: tab.browserId, viewport })
+    })
     expect(document.querySelector('.browser-menu')).toBeNull()
-    await act(async () => request.resolve({ ...tab, viewport }))
-    expect(fixture.state.applyBrowserEvent).toHaveBeenCalledExactlyOnceWith({ type: 'updated', browser: { ...tab, viewport } })
+    await act(async () => request.resolve())
+    expect(fixture.state.applyBrowserEvent).toHaveBeenCalledOnce()
     await openMenu(container, entry)
     expect(item('iPhone 16')?.getAttribute('aria-checked')).toBe('true')
     expect(item('Portrait')?.getAttribute('aria-checked')).toBe('true')
@@ -138,7 +146,7 @@ describe('the actual Browser viewport entries and original page command', () => 
 
   it('rotates actual applied dimensions by keyboard and returns to Responsive from the submenu', async () => {
     const initial = { width: 412, height: 915, screenPosition: 'mobile' as const }
-    const apply = vi.spyOn(api.browser, 'setViewport').mockImplementation(async (_id, viewport) => ({ ...tab, viewport }))
+    const apply = vi.spyOn(api.browser, 'setViewport')
     const container = await mount(initial)
     await openMenu(container, 'more')
     expect(item('Pixel 7')?.getAttribute('aria-checked')).toBe('true')
@@ -156,7 +164,7 @@ describe('the actual Browser viewport entries and original page command', () => 
   })
 
   it('validates custom dimensions in the real dialog, retains a native error and retries without changing the page target', async () => {
-    const apply = vi.spyOn(api.browser, 'setViewport').mockRejectedValueOnce(new Error('Native size rejected')).mockImplementation(async (_id, viewport) => ({ ...tab, viewport }))
+    const apply = vi.spyOn(api.browser, 'setViewport').mockRejectedValueOnce(new Error('Native size rejected'))
     const container = await mount(), dialog = await openCustom(container, 'more')
     const width = await input(dialog, 'Width', '0')
     await submit(dialog)
@@ -172,12 +180,14 @@ describe('the actual Browser viewport entries and original page command', () => 
     await submit(dialog)
     expect(apply.mock.calls).toEqual([[tab.browserId, { width: 1600, height: 1000, screenPosition: 'desktop' }], [tab.browserId, { width: 1600, height: 1000, screenPosition: 'desktop' }]])
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    expect(fixture.state.applyBrowserEvent).toHaveBeenCalledExactlyOnceWith({ type: 'updated', browser: { ...tab, viewport: { width: 1600, height: 1000, screenPosition: 'desktop' } } })
+    expect(fixture.state.applyBrowserEvent).toHaveBeenCalledExactlyOnceWith({
+      type: 'updated', browser: expect.objectContaining({ id: tab.browserId, viewport: { width: 1600, height: 1000, screenPosition: 'desktop' } })
+    })
   })
 
   it('keeps Cancel usable during application and a late old completion cannot close a later dialog', async () => {
-    const request = deferred<BrowserSnapshot>(), viewport = { width: 1280, height: 800, screenPosition: 'desktop' as const }
-    settle.push(() => request.resolve({ ...tab, viewport }))
+    const request = deferred<void>(), viewport = { width: 1280, height: 800, screenPosition: 'desktop' as const }
+    settle.push(() => request.resolve())
     const apply = vi.spyOn(api.browser, 'setViewport').mockImplementationOnce(() => request.promise)
     const container = await mount(), first = await openCustom(container)
     await submit(first)
@@ -188,7 +198,7 @@ describe('the actual Browser viewport entries and original page command', () => 
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     const later = await openCustom(container, 'more')
     await input(later, 'Width', '1440')
-    await act(async () => request.resolve({ ...tab, viewport }))
+    await act(async () => request.resolve())
     expect(document.querySelector('[role="dialog"]')).toBe(later)
     expect(later.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('1440')
     await click(textButton('Cancel'))
@@ -220,8 +230,8 @@ describe('the actual Browser viewport entries and original page command', () => 
   })
 
   it('hiding a pending viewport dialog preserves later input focus and its late completion cannot reopen it', async () => {
-    const request = deferred<BrowserSnapshot>(), viewport = { width: 1280, height: 800, screenPosition: 'desktop' as const }
-    settle.push(() => request.resolve({ ...tab, viewport }))
+    const request = deferred<void>()
+    settle.push(() => request.resolve())
     vi.spyOn(api.browser, 'setViewport').mockImplementationOnce(() => request.promise)
     const container = await mount(), dialog = await openCustom(container)
     await submit(dialog)
@@ -231,7 +241,7 @@ describe('the actual Browser viewport entries and original page command', () => 
     await visibility.get(container)!(false, later)
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement).toBe(later)
-    await act(async () => request.resolve({ ...tab, viewport }))
+    await act(async () => request.resolve())
     expect(document.activeElement).toBe(later)
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     await visibility.get(container)!(true)

@@ -1,5 +1,6 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { deferred } from './helpers/deferred'
 import { previewMedia } from './helpers/browser-preview-media'
 import { act, createElement } from 'react'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -188,9 +189,25 @@ it('uses Survey window coverage for its live page even when the main window has 
   } finally { width.mockRestore(); rect.mockRestore(); select.mockRestore(); preview.mockRestore() }
 })
 
+it.each(['title', 'navigation'])('retries only the original failed navigation when its %s changes', async changed => {
+  await withPane('error', true, async ({ host, browser, publish, create }) => {
+    const acquired = deferred<BrowserSnapshot>()
+    create.mockReturnValueOnce(acquired.promise)
+    const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
+    try {
+      const retry = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Retry')!
+      await act(async () => retry.click())
+      await publish({ error: browser.error, title: 'Updated title', navigationId: changed === 'title' ? browser.navigationId : 'later' })
+      await act(async () => acquired.resolve(browser))
+      if (changed === 'title') expect(reload).toHaveBeenCalledExactlyOnceWith(browser.id)
+      else expect(reload).not.toHaveBeenCalled()
+    } finally { reload.mockRestore() }
+  })
+})
+
 it.each([null, 'Earlier document unavailable'])('does not replace or reload a recovered page when Retry returns %s late', async error => {
   await withPane('error', true, async ({ host, render, browser, publish, create }) => {
-    const acquired = Promise.withResolvers<BrowserSnapshot>()
+    const acquired = deferred<BrowserSnapshot>()
     create.mockReturnValueOnce(acquired.promise)
     const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
     try {
@@ -211,7 +228,7 @@ it.each([
   ['new question', 'before'], ['new question', 'after'],
   ['answered question', 'before'], ['answered question', 'after']
 ] as const)('preserves the %s when zoom completes %s the live update', async (phase, order) => {
-  const reply = Promise.withResolvers<BrowserSnapshot>()
+  const reply = deferred<BrowserSnapshot>()
   // Inject an unrelated whole-page payload at the bridge. The command must never publish it.
   const zoom = vi.spyOn(api.browser, 'zoom').mockImplementation(vi.fn().mockReturnValue(reply.promise))
   try {
@@ -249,7 +266,7 @@ it('[browser-app-link] keeps the original page interactive and scopes each answe
   const recovery = vi.spyOn(api.browser, 'getRecoveryPreview')
   const reload = vi.spyOn(api.browser, 'reload')
   const navigate = vi.spyOn(api.browser, 'navigate')
-  const acknowledgement = Promise.withResolvers<void>()
+  const acknowledgement = deferred<void>()
   const answer = vi.spyOn(api.browser, 'answerAppLink').mockReturnValue(acknowledgement.promise)
   try {
     await withPane('page', true, async ({ host, primary, publish, browser, create }) => {
