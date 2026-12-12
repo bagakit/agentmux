@@ -761,6 +761,7 @@
     "recall-history-receipt": "apps/desktop/test/note-file-session.test.ts",
     "run-service-membership": "apps/desktop/test/run-service-projection.test.ts",
     "terminal-viewport-cost": "apps/desktop/scripts/verify-terminal-render-visibility.mjs",
+    "terminal-hidden-scheduling": "apps/desktop/scripts/verify-terminal-work-yield.mjs",
     "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx",
     "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts",
     "recall-settings": "apps/desktop/test/settings-recall.test.tsx",
@@ -1077,6 +1078,7 @@
       "recall-history-receipt",
       "run-service-membership",
       "terminal-viewport-cost",
+      "terminal-hidden-scheduling",
       "terminal-live-queue",
       "terminal-live-pressure",
       "recall-survey-capture",
@@ -1338,6 +1340,7 @@
       "run-service-membership",
       "terminal-viewport-cost",
       "retained-session-notification-cost",
+      "terminal-hidden-scheduling",
       "terminal-live-queue",
       "terminal-live-pressure",
       "recall-settings",
@@ -1553,5 +1556,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "accc1ac027f2fabda3af5813854eaacc5326028d7091f5b6b20f3ef59f8b6dd3"
+  "revision": "2cdac39e1d3aeab63aa284014b1960c9a321c0c68ac54fe912cac2a8b57489a8"
 }
