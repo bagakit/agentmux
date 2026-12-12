@@ -217,6 +217,22 @@ describe('existing history reads real saved page memories through Main', () => {
     } finally { await f.dispose() }
   })
 
+  it('stops reading the Profile queue once the requested title and favicon are complete', async () => {
+    const f = await fixture(), url = 'https://page.invalid/observed', icon = 'data:image/png;base64,AA=='
+    try {
+      await f.api.recordInputHistory(f.target, url)
+      const match: BrowserRecoveryPreviewScope = { ...f.scope, browserId: 'first', mode: 'normal' }
+      bridge.graph = savedHistoryGraph([match, { ...match, browserId: 'later' }])
+      await f.previews.recordPage(match, browserPageMemory(match, url, icon, {
+        index: 0, entries: [{ url, title: 'Original' }]
+      })!, () => true)
+      const read = vi.spyOn(f.previews, 'readPage')
+      const result = await f.api.listInputHistory(f.target)
+      expect(result.entries[0]?.appearance).toEqual({ url, title: 'Original', faviconDataUrl: icon })
+      expect(read.mock.calls.map(([page]) => page.browserId)).not.toContain('later')
+    } finally { await f.dispose() }
+  })
+
   it('[existing-appearance] an input known only in back-forward memory needs no current URL match or favicon borrowing', async () => {
     const f = await fixture(), past = 'https://page.invalid/only-past', current = 'https://page.invalid/unsubmitted-current'
     try {
