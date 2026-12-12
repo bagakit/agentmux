@@ -52,7 +52,10 @@ app.whenReady().then(async () => {
       await capture('conversation-' + (narrow ? 'narrow' : 'wide'))
       const suffix = narrow ? 'narrow' : 'wide'
       const button = (pane, text) => 'js:[...document.querySelectorAll("[data-settings-pane=' + pane + '] button")].find(b => b.textContent === "' + text + '")'
-      const theme = mode => read('window.conversationChannelsProof.theme("' + mode + '")')
+      const theme = async mode => {
+        await read('window.conversationChannelsProof.theme("' + mode + '")')
+        await settle()
+      }
       async function bothThemes(name, selector) {
         await read('document.querySelector(' + JSON.stringify(selector) + ').scrollIntoView({block:"center"})')
         await capture(name + '-' + suffix)
@@ -70,6 +73,11 @@ app.whenReady().then(async () => {
           await until('document.querySelector("' + control + '")')
           const reads = 'window.conversationChannelsProof.calls.filter(c=>/^(automation|context)\\./.test(c.method)).length'
           const before = await read(reads)
+          const doc = '.hook-source:nth-child(2)'
+          await bothThemes('document-hook', doc + ' .hook-preview')
+          await click('[aria-label="Set up Document edits"]')
+          await bothThemes('document-rule', doc + ' [aria-label="Hook prompt"]')
+          await click(button(page, 'Cancel'))
           const preview = '.hook-source:first-child .hook-preview'
           for (const [i, name, outcome] of [
             [1, 'group', '240 characters'], [2, 'mention', 'Mote main conversation'], [3, 'direct', 'Existing internal Thread']
@@ -199,6 +207,19 @@ app.whenReady().then(async () => {
           const subscribeCalls = 'window.conversationChannelsProof.calls.filter(call=>call.method==="context.subscribe").length'
           const deliveryCalls = 'window.conversationChannelsProof.calls.filter(call=>call.method==="context.delivery").length'
           const beforeSubscribe = await read(subscribeCalls)
+          if (!narrow) {
+            await click(button(page, 'Resume adding sources'))
+            await until('document.querySelector("' + panel + ' [data-account-editor=feishu-cli]")')
+            assert.equal(await read('document.querySelector("' + panel + '").textContent.includes("oc_sketch")'), false)
+            await bothThemes('draft-check', panel + ' .source-setup')
+            await click(button(page, 'Check account'))
+            await until('document.querySelector("' + panel + ' .source-selection")?.textContent.includes("oc_sketch")')
+            await bothThemes('draft-restored', panel + ' .source-selection')
+            await click(button(page, 'Cancel'))
+          }
+          await click(button(page, 'Set up background checks'))
+          await bothThemes('background-source', panel + ' [data-personal-source=oc_design_history] .context-detail')
+          await click(button(page, 'Cancel'))
           const beforeDelivery = await read(deliveryCalls)
           await until('!!document.querySelector("' + sourceRow + '")')
           await click(sourceRow + ' [role=checkbox]')
@@ -229,6 +250,7 @@ app.whenReady().then(async () => {
           await navigate('context-sources', narrow)
           await until('!!document.querySelector("' + sourceRow + '")')
           await click(button(page, 'Add source'))
+          if (await read('!!document.querySelector("' + panel + ' .verified-account")')) await click(button(page, 'Change account'))
           await click(panel + ' [data-connector-type=human-lark-cli]')
           await until('!!document.querySelector("' + panel + ' [data-account-editor] select")')
           await click(button(page, 'Check account'))
@@ -283,6 +305,13 @@ app.whenReady().then(async () => {
           await click(button(page, 'Verify and connect'))
           await until('document.querySelector("' + panel + ' [role=status] code")')
           assert.equal(await read('!!document.querySelector("' + panel + ' input[type=password]")'), false)
+          await click(button(page, 'Documents'))
+          const docToken = panel + ' [aria-label="Document token"]'
+          await type(docToken,'D2f9Proposal1')
+          await click(button(page, 'Add document'))
+          await bothThemes('document-source', panel + ' .source-selection')
+          await click(button(page, 'Clear selection'))
+          await click(button(page, 'Chats'))
           await click(button(page, 'Enter ID'))
           await until('document.activeElement?.getAttribute("aria-label") === "Conversation ID"')
           await click(panel + ' .human-setup-help summary')

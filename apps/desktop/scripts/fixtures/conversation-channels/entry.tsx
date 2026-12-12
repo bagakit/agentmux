@@ -33,6 +33,16 @@ useAppStore.setState({ config, sessions: [], refreshScratchTopics: async () => {
 api.connections.hostingTarget = async () => ({ hostId: 'local', runtimeId: 'preview-runtime' })
 const cli = { adapterId: 'feishu-cli', accountId: 'feishu:work:cli_demo:ou_11111111111111111111111111111111' }
 const account = { adapterId: 'feishu', accountId: 'ou_11111111111111111111111111111111' }
+let sourceDraft: Awaited<ReturnType<typeof api.ui.readSourceSetupDraft>> = {
+  revision: 'resume', draft: { adding: { ...cli, fromFile:false, chats:[{channelId:'oc_sketch',name:'Release review'}],
+    policy:{enabled:true,continuous:false,retention:'full'} }, selected:[] }
+}
+api.ui.readSourceSetupDraft = async () => structuredClone(sourceDraft)
+api.ui.writeSourceSetupDraft = async (expected, next) => {
+  if ((sourceDraft?.revision ?? null) !== expected) throw new Error('Unexpected draft revision')
+  sourceDraft = structuredClone(next)
+  return next?.revision ?? null
+}
 const conversation = { ...account, channelId: 'oc_22222222222222222222222222222222' }
 const slack = { adapterId: 'slack', accountId: 'T2G6K170S:U8R752A01', channelId: 'C0821RTL6W' }
 const note = { id: 'memo-516', senderId: 'U95384', kind: 'text' as const, text: 'Please keep the release notes in the project folder. I’ll review the screenshots this afternoon.', at: Date.now() - 5400000 }
@@ -56,6 +66,7 @@ api.userContext.configureAccount = async ({ adapterId, token }) => {
 api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
   if (method === 'context.connectors') return { connectors: [
+    { adapterId: 'feishu-docx', identity: 'human', capabilities: ['account','document','automation'] },
     { adapterId: cli.adapterId, identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'on-demand'] },
     { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
     { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] }
@@ -110,7 +121,7 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   if (method === 'context.sources') {
     const sources: UserContextResultMap['context.sources']['sources'] = [
       { source: slack, displayName: 'Release notes', revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
-      { source: { ...cli, channelId: 'oc_design_history' }, displayName: 'Design history', revision: 'demo-cli', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
+      { source: { ...cli, channelId: 'oc_design_history' }, displayName: 'Design history', backgroundSource: {...account, channelId:'oc_design_history'}, revision: 'demo-cli', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
       { source: pausedSource, displayName: 'Research reviews', revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
     ]
     const exact = (input as UserContextParamsMap['context.sources']).source
@@ -207,7 +218,10 @@ api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M
     }
     const paused = { ...rule, subscriptionId: 'paused-preview', source: pausedSource,
       context: { receiving: false, read: 'full', retention: 'metadata', archive: false } }
-    return { hooks: [rule, paused].filter(row => !('subscriptionId' in input) || row.subscriptionId === input.subscriptionId),
+    const document: AutomationHook = {subscriptionId:'document',enabled:false,executable:true,delegated:false,rules:[],
+      source:{...account,adapterId:'feishu-docx',channelId:'D2f9Proposal1'},eventTypes:['document'],
+      context:{receiving:true,read:'metadata',retention:'metadata',archive:false}}
+    return { hooks: [rule, document, paused].filter(row => !('subscriptionId' in input) || row.subscriptionId === input.subscriptionId),
       next: null } as AutomationHookResultMap[M]
   }
   if (method === 'automation.hook' && 'enabled' in input && input.subscriptionId === rule.subscriptionId) {
