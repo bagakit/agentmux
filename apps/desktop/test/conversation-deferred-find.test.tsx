@@ -180,16 +180,23 @@ it.each([false, true])('keeps diagram code searchable when its original renderer
 })
 
 it('searches opened captured inputs and outputs through the accepted Core frame', async () => {
-  await fixture.store.applyTimelineMutation({ type: 'append', agentSessionId: reference.agentSessionId, item: { id: 'captured-tool', agentSessionId: reference.agentSessionId, kind: 'tool_call', title: 'Original tool',
+  const cut = await fixture.publishCaptured([{ id: 'captured-tool', agentSessionId: reference.agentSessionId, kind: 'tool_call', title: 'Original tool',
     toolName: 'fixture', toolInput: 'captured input needle', toolOutput: 'captured output needle', source: 'native-hook', status: 'complete',
-    createdAt: fixtureEpoch(0, 0, 8), updatedAt: fixtureEpoch(0, 0, 8) } })
+    createdAt: fixtureEpoch(0, 0, 8), updatedAt: fixtureEpoch(0, 0, 8) }])
   await render()
-  const head = host.querySelector<HTMLButtonElement>('.conversation-record-process .wf-head')!
-  await click(head)
-  const row = host.querySelector<HTMLButtonElement>('[data-captured-process-id="captured-tool"] [aria-controls]')!
+  await vi.waitFor(async () => { await tick(); expect(fixture.acceptedCaptured(cut)).toBe(true) })
+  await click(host.querySelector<HTMLButtonElement>('[data-conversation-process-group] .wf-head')!)
+  const row = await vi.waitFor(async () => {
+    await tick()
+    const tool = host.querySelector<HTMLButtonElement>('[data-observation-step-id="captured-tool"]')
+    expect(tool).not.toBeNull()
+    return tool!
+  })
   await click(row)
   await click(button('Find in loaded conversation')); await query('captured input needle')
-  expect(count()).toBe('1 / 1'); expect(current()?.toString()).toBe('captured input needle')
+  // Detail arrives through a separate Core read. An already open search must pick it up.
+  await vi.waitFor(async () => { await tick(); expect(count()).toBe('1 / 1') })
+  expect(current()?.toString()).toBe('captured input needle')
   await query('captured output needle'); expect(count()).toBe('1 / 1')
   await click(row); await query('captured input needle'); expect(count()).toBe('0 / 0')
 })
