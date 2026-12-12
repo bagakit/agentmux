@@ -45,7 +45,7 @@ provePerformanceOwner({ name: 'terminal-navigation-pending', owners: [owner,
       '[switchTarget, kind, projection?.entity.kind, host]', '[kind, projection?.entity.kind, host]',
       ['apps/desktop/test/tab-switch-placement-lifetime.test.tsx']],
     ['terminal-observer-disconnected', 'apps/desktop/src/renderer/src/components/TerminalView.tsx',
-      '() => switchReaderRef.current?.() ?? null', '() => null', ['apps/desktop/test/terminal-webgl-visibility.test.tsx']],
+      'const facts = switchReaderRef.current?.()', 'const facts = null', ['apps/desktop/test/terminal-webgl-visibility.test.tsx']],
     ['public-elapsed-unchecked', 'packages/core/src/metrics.ts', 'elapsedMs: number, pendingStage:', 'elapsedMs: () => {}, pendingStage:', codec],
     ['public-pending-stage-unchecked', 'packages/core/src/metrics.ts',
       "if (!['selection', 'placement', 'terminal', 'frame', 'input-gate'].includes(v as string)) invalid()", 'if (false) invalid()', codec]

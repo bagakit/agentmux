@@ -142,6 +142,7 @@ vi.mock('../src/renderer/src/lib/api', () => ({ api: { sessions: {
   detach: fixture.detach,
   resize: fixture.resize,
   write: fixture.write,
+  readHistory: async (owner: { hostId: string; agentSessionId: string }) => ({ ...owner, source: 'captured', items: [], nextCursor: null }),
   onEvent: (receive: (event: RuntimeEvent) => void) => {
     fixture.subscribe(receive)
     fixture.receive = receive
@@ -372,6 +373,58 @@ it.each([false, true])('observes a cold Terminal switch before attachment settle
       terminalVisibleMs: before.terminalVisibleMs, terminalMs: expect.any(Number), terminal: { liveReady: true } }))
   } finally { release() }
 })
+
+it.each(['display Host', 'control kind', 'Agent Session', 'terminal control', 'same owner'] as const)(
+  'checks the warm Terminal switch owner between frames without replacing xterm: %s', async change => {
+    const agent = terminalAgentFixture()
+    const original = change === 'Agent Session' ? agent : session
+    const replacement: SessionSnapshot = change === 'display Host' ? { ...session, hostId: 'other-host' }
+      : change === 'control kind' ? { ...agent, control: { ...agent.control, agentSessionId: session.control.run.runId } }
+      : change === 'Agent Session' ? { ...agent, control: { ...agent.control, agentSessionId: 'other-agent' } }
+      : change === 'terminal control' ? { ...session, control: { ...session.control, runId: 'other-terminal' } }
+      : structuredClone(original)
+    terminalOwnerAttach(original)
+    const display = async (value: SessionSnapshot, readOnly: boolean) => act(async () => {
+      root!.render(<WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, reference, surface: 'space' }}>
+        <TerminalView session={value} themeId="graphite" interactiveResize={false} visible readOnly={readOnly} autoFocus={false} linkOrigin={linkOrigin} />
+      </WorkbenchPresentationContext.Provider>)
+    })
+    await display(original, true)
+    await act(async () => vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain('before ')))
+    const terminal = fixture.terminals[0]!
+    const release = tabSwitchObservation.registerPlacement(switchTarget, () => true)
+    const begin = () => {
+      tabSwitchObservation.begin(switchTarget, 'terminal', tabSwitchIdentity(original), performance.now())
+      tabSwitchObservation.selected(switchTarget, 'layout-effect')
+    }
+    const latest = () => rendererPerformance.snapshot().tabSwitches.at(-1)!
+    const frames: FrameRequestCallback[] = []
+    const schedule = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback))
+    try {
+      begin()
+      expect(latest()).toMatchObject({ state: 'pending', pendingStage: 'frame', frameMs: null, inputReadyMs: null })
+      frames.shift()!(performance.now())
+      const stale = frames.shift()!
+      schedule.mockRestore()
+      await display(replacement, false)
+      stale(performance.now())
+      if (change === 'same owner') {
+        expect(latest()).toMatchObject({ state: 'observed', frameMs: expect.any(Number), inputReadyMs: expect.any(Number) })
+      } else {
+        expect(latest()).toMatchObject({ state: 'superseded', frameMs: null, inputReadyMs: null })
+        // A later click carrying the old identity cannot use a retained attachment on the new display.
+        begin()
+        expect(latest()).toMatchObject({ terminal: null, inputReadyMs: null })
+        await display(original, false)
+        begin()
+        await vi.waitFor(() => expect(latest()).toMatchObject({ state: 'observed', inputReadyMs: expect.any(Number) }))
+      }
+      expect(fixture.terminals).toEqual([terminal])
+      expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('before ')
+      expect(fixture.attach).toHaveBeenCalledTimes(1)
+      expect(fixture.detach).not.toHaveBeenCalled()
+    } finally { schedule.mockRestore(); release() }
+  })
 
 it('reports a warm Terminal switch through its actual visibility hook without attaching again', async () => {
   await render(true); await render(false)

@@ -38,7 +38,8 @@ for (const mutant of focusMutants) run('mutation-' + mutant, clickRoutes, mutant
 run('mutation-focus-project-all-tabs', exactFocus, 'focus-project-all-tabs')
 run('mutation-terminal-visibility-disconnected', [...args, 'apps/desktop/test/tab-switch-observation.test.ts'], 'terminal-visibility-disconnected')
 run('mutation-replacement-run-signs', cold, 'replacement-run-signs')
-run('mutation-cold-visibility-unreported', terminal, 'cold-visibility-unreported')
+const terminalMutants = ['cold-visibility-unreported', 'stale-display-owner', 'stale-attachment-signs']
+for (const mutant of terminalMutants) run('mutation-' + mutant, terminal, mutant)
 writeFileSync(resolve(evidence, 'result.json'), JSON.stringify({ passed: true,
   mutants: [...mutants, ...focusMutants, 'focus-project-all-tabs', 'terminal-visibility-disconnected',
-    'replacement-run-signs', 'cold-visibility-unreported'] }, null, 2) + '\n')
+    'replacement-run-signs', ...terminalMutants] }, null, 2) + '\n')
