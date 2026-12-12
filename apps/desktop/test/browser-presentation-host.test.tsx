@@ -188,6 +188,59 @@ it('uses Survey window coverage for its live page even when the main window has 
   } finally { width.mockRestore(); rect.mockRestore(); select.mockRestore(); preview.mockRestore() }
 })
 
+it.each([null, 'Earlier document unavailable'])('does not replace or reload a recovered page when Retry returns %s late', async error => {
+  await withPane('error', true, async ({ host, render, browser, publish, create }) => {
+    const acquired = Promise.withResolvers<BrowserSnapshot>()
+    create.mockReturnValueOnce(acquired.promise)
+    const reload = vi.spyOn(api.browser, 'reload').mockResolvedValue(undefined)
+    try {
+      const retry = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Retry')!
+      await act(async () => retry.click())
+      expect(create).toHaveBeenCalledOnce()
+      const prompt = { requestId: 'current', scheme: 'example-app', url: 'example-app://current' }
+      await publish({ error: null, appLinkPrompt: prompt })
+      await act(async () => acquired.resolve({ ...browser, error }))
+      await render()
+      expect(host.querySelector('.browser-app-link code')?.textContent).toBe(prompt.url)
+      expect(reload).not.toHaveBeenCalled()
+    } finally { reload.mockRestore() }
+  })
+})
+
+it.each([
+  ['new question', 'before'], ['new question', 'after'],
+  ['answered question', 'before'], ['answered question', 'after']
+] as const)('preserves the %s when zoom completes %s the live update', async (phase, order) => {
+  const reply = Promise.withResolvers<BrowserSnapshot>()
+  // Inject an unrelated whole-page payload at the bridge. The command must never publish it.
+  const zoom = vi.spyOn(api.browser, 'zoom').mockImplementation(vi.fn().mockReturnValue(reply.promise))
+  try {
+    await withPane('page', true, async ({ host, render, browser, publish }) => {
+      const prompt = { requestId: 'question', scheme: 'example-app', url: 'example-app://open' }
+      const answered = phase === 'answered question'
+      const appLinkPrompt = answered ? prompt : null
+      const message = 'You chose not to open this link.'
+      const offered = () => host.querySelector('.browser-app-link code')?.textContent ?? null
+      await publish({ zoomFactor: 1.25, appLinkPrompt })
+      expect(offered()).toBe(appLinkPrompt?.url ?? null)
+      await act(async () => host.querySelector<HTMLButtonElement>('button.browser-zoom')!.click())
+      expect(zoom).toHaveBeenCalledExactlyOnceWith(browser.id, 'reset')
+      const complete = async () => {
+        await act(async () => reply.resolve({ ...browser, zoomFactor: 0.9, appLinkPrompt, appLinkNotice: null }))
+        await render()
+      }
+      if (order === 'before') await complete()
+      await publish({ zoomFactor: 0.9, appLinkPrompt: answered ? null : prompt,
+        appLinkNotice: answered ? { requestId: prompt.requestId, message } : null })
+      if (order === 'after') await complete()
+      expect(offered()).toBe(answered ? null : prompt.url)
+      if (answered) expect(host.querySelector('.browser-app-link [role="status"]')?.textContent).toBe(message)
+      expect(host.querySelector('button.browser-zoom')).toBeNull()
+      expect(zoom).toHaveBeenCalledOnce()
+    })
+  } finally { zoom.mockRestore() }
+})
+
 it('[browser-app-link] keeps the original page interactive and scopes each answer to the exact question', async () => {
   expect(__AGENTMUX_WEB_PREVIEW__).toBe(false)
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 80, 720, 360))
@@ -196,8 +249,8 @@ it('[browser-app-link] keeps the original page interactive and scopes each answe
   const recovery = vi.spyOn(api.browser, 'getRecoveryPreview')
   const reload = vi.spyOn(api.browser, 'reload')
   const navigate = vi.spyOn(api.browser, 'navigate')
-  let acknowledge!: (snapshot: BrowserSnapshot) => void
-  const answer = vi.spyOn(api.browser, 'answerAppLink').mockImplementation(() => new Promise(resolve => { acknowledge = resolve }))
+  const acknowledgement = Promise.withResolvers<void>()
+  const answer = vi.spyOn(api.browser, 'answerAppLink').mockReturnValue(acknowledgement.promise)
   try {
     await withPane('page', true, async ({ host, primary, publish, browser, create }) => {
       const stage = host.querySelector('[data-native-browser-stage]')
@@ -232,7 +285,7 @@ it('[browser-app-link] keeps the original page interactive and scopes each answe
       const appLinkNotice = { requestId: 'next', message }
       await publish({ appLinkNotice })
       // An earlier IPC acknowledgement may follow the authoritative system result.
-      await act(async () => acknowledge({ ...browser, appLinkNotice: null }))
+      await act(async () => acknowledgement.resolve())
       expect(useAppStore.getState().tabs['original-tab']?.regions[browser.regionId]).toMatchObject({ appLinkNotice })
       expect(host.querySelector('.browser-app-link-prompt')).toBeNull()
       expect(host.textContent).toContain(message)
@@ -292,7 +345,7 @@ it('[browser-app-link] keeps an unconfirmed answer reviewable without replaying 
       expect(deny.disabled).toBe(false)
       await act(async () => host.querySelector<HTMLInputElement>('.browser-app-link input')!.click())
       expect(actions().map(button => button.textContent)).toEqual(['Block', 'Allow'])
-      answer.mockResolvedValue(browser)
+      answer.mockResolvedValue(undefined)
       await act(async () => actions()[0]!.click())
       expect(answer.mock.calls[1]).toEqual([browser.browserId, 'compose', false, true])
       const result = 'You chose not to open this other+app: link. Could not confirm saving your choice. Check Settings › Browser.'
