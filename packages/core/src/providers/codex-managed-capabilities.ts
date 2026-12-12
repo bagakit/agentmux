@@ -12,7 +12,7 @@ type LaunchProbe = NonNullable<AgentProvider['readManagedLaunchRelease']>
 type Observation = { release: AgentManagedLaunchRelease; capabilities?: CodexLaunchCapabilities }
 type Declaration = { label: string | undefined; schema: unknown }
 
-async function inspectProtocol(executable: string, env: Parameters<LaunchProbe>[1], cwd: string) {
+export async function readCodexLaunchProtocol(executable: string, env: Parameters<LaunchProbe>[1], cwd: string) {
   const options = { env, cwd, maxOutputBytes: 128 * 1024 }
   const address = 'ws://127.0.0.1:0'
   // Exercise the option parser without connecting a frontend or starting a server.
@@ -60,7 +60,7 @@ async function identify(command: string, env: Parameters<LaunchProbe>[1], cwd: s
 async function discover(executable: string, env: Parameters<LaunchProbe>[1], cwd: string): Promise<Declaration> {
   const version = await runProcess(executable, ['--version'], { env, cwd, timeoutMs: 2000, maxOutputBytes: 4096 }).catch(() => undefined)
   const label = version?.exitCode === 0 ? version.stdout.trim() : undefined
-  const schema = await inspectProtocol(executable, env, cwd)
+  const schema = await readCodexLaunchProtocol(executable, env, cwd)
   return { label, schema }
 }
 
