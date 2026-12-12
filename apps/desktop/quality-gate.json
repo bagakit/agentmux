@@ -99,7 +99,7 @@
     "focus-projection-cost": {
       "config": "apps/desktop/test/vitest.focus-composable-filters.config.mts",
       "scenario": "Change one Agent status after projecting all retained identities.",
-      "invariant": "Read no interrupted peers and show the new attention state in its original row.",
+      "invariant": "Update the original row and Focus navigation counts without reading interrupted peers.",
       "adversary": "Replace the last Agent and repeat the same status with a different snapshot.",
       "samples": {
         "stopped-16": [
@@ -1607,5 +1607,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "ba5f44230540c077019f4fcb527df3e0404cc6aeb3f13277bcb492d324204a4b"
+  "revision": "798fed592d282ed784a2a66768268dadcfccbdaf058512b47cab55a78481c001"
 }
