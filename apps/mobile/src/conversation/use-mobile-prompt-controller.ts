@@ -400,6 +400,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     if (readOnly) action.allowUpdate()
     try {
       const source = originalManualClient(original), input = original.manualInput!
+      const selected = original.inputReceipt
       const observed = await inspectOriginalManual(source, original)
       if (action.cancelled) return
       if (observed && !observeInputReceipt(key, original, observed)) throw Object.assign(
@@ -409,7 +410,16 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         if (!observed) throw new Error('暂未读到原输入回执，投递结果仍待核实。')
         return
       }
-      if (original.movedToDraft || observed && !(originalInputCanRejoin(observed) ||
+      // A click authorizes the displayed wait, not a newer generation or a
+      // concurrent Stop. An empty refresh cannot turn a saved input into intake.
+      const stillSelected = () => {
+        const current = original.inputReceipt
+        if (!observed) return !selected && !current
+        if (!current || current.ref.waitGeneration !== observed.ref.waitGeneration || current.status !== observed.status) return false
+        return selected ? selected.ref.waitGeneration === observed.ref.waitGeneration && selected.status === observed.status
+          : observed.status === 'waiting'
+      }
+      if (!stillSelected() || original.movedToDraft || observed && !(originalInputCanRejoin(observed) ||
           observed.status === 'stopped' && observed.persistence === 'confirmed')) return
       if (!observed && original.moteMain && original.inputRequested !== false) { original.message = '已核对，主对话消息仍没确认送达，不会重复发送。'; await local.save(); return }
       if (!await savePendingAction(action) || attempts.current.get(key) !== original) return
@@ -429,8 +439,9 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         }
         return
       }
-      if (!retained || attempts.current.get(key) !== original) return
-      const pending = observed ? mobileCapability(source, 'rejoinAgentInputWaiting')({ ref: observed.ref })
+      if (!retained || attempts.current.get(key) !== original || !stillSelected()) return
+      const pending = observed ? mobileCapability(source, 'rejoinAgentInputWaiting')({ ref: observed.ref,
+        ...(observed.status === 'waiting' || observed.continuation === 'continue-handoff' ? { scope: 'wake-only' as const } : {}) })
         : sendOriginalPrompt(source, original, { agentSessionId: input.agentSessionId, operationId: original.operationId,
           expectedRun: input.expectedRun, admissionIntent: original.admissionIntent ?? { kind: 'manual-actor' }, prompt: expandSemanticReferences(original.draft),
           ...(original.moteSource ? { moteSource: structuredClone(original.moteSource) } : {}),

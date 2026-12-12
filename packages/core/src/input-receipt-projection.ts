@@ -41,6 +41,17 @@ function receiptIdentity(record: NonNullable<AgentInputSubmissionReceipt['admiss
       : plan?.kind === 'payload-then-submit' ? [plan.payload, plan.payloadText, plan.submit, plan.minimumSubmitDelayMs] : undefined])
 }
 
+/** Only the original preparation failure can identify an image with no input effect. */
+export function originalInputUnavailableImage(receipt: AgentInputSubmissionReceipt | undefined): number | undefined {
+  if (receipt?.status !== 'waiting' || receipt.control.state !== 'enabled' || receipt.admission ||
+      receipt.admissionFailure || receipt.nativeAdoption?.state === 'observed') return
+  const waiting = receipt.control.waiting
+  const failure = waiting && 'failure' in waiting ? waiting.failure : undefined
+  const ordinal = Number(failure?.detail)
+  return failure?.code === 'AGENT_PROMPT_IMAGE_UNAVAILABLE' && failure.controlFailure?.disposition === 'not_applied' &&
+    failure.controlFailure.confirmedInputBytes === 0 && Number.isSafeInteger(ordinal) && ordinal > 0 ? ordinal : undefined
+}
+
 /** A client can request continuation only for the exact recorded input. Core rechecks its authority. */
 export function originalInputCanRejoin(receipt: AgentInputSubmissionReceipt): boolean {
   return receipt.persistence === 'confirmed' && (receipt.continuation !== undefined ||
@@ -133,13 +144,18 @@ export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefin
   }
   if (settled(prior) && prior.persistence === 'confirmed' && next.persistence === 'observed') return prior
   if (prior.persistence === 'observed' && next.persistence === 'confirmed') return next
+  // A failed admission read can be superseded by a confirmed read of the same
+  // unclaimed wait. Never turn an unresolved dispatch or native adoption into a retry.
+  const recoveredRead = prior.control.state === 'enabled' && prior.admission === null && prior.admissionFailure &&
+    next.persistence === 'confirmed' && next.admission === null && !next.admissionFailure &&
+    next.control.state !== 'dispatch-authorized' && next.nativeAdoption?.state !== 'observed'
   if (prior.admission && !next.admission || settled(prior) && next.status !== prior.status ||
       oldNative?.transport === 'native' && oldNative.native.turnId !== undefined && newNative?.transport === 'native' && newNative.native.turnId === undefined ||
       oldPhases && (!newPhases || oldPhases.payload.acknowledged && !newPhases.payload.acknowledged || oldPhases.submit.acknowledged && !newPhases.submit.acknowledged) ||
       oldPhases?.payloadConsumption?.receipt && !newPhases?.payloadConsumption?.receipt ||
       prior.control.state === 'dispatch-authorized' && next.control.state !== 'dispatch-authorized' ||
       prior.control.state === 'stopped-before-dispatch' && next.control.state !== 'stopped-before-dispatch' ||
-      prior.status === 'unknown' && (next.status === 'waiting' || next.status === 'stopped')) {
+      prior.status === 'unknown' && !recoveredRead && (next.status === 'waiting' || next.status === 'stopped')) {
     if (next.persistence === 'observed' && !settled(prior)) {
       const { continuation: _continuation, ...original } = prior
       return { ...original, persistence: 'observed' }

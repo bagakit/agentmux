@@ -1206,7 +1206,11 @@ export class DurableAgentMuxMessageQueue {
       JOIN records original ON original.sequence=i.intent_sequence WHERE b.delivery_id=?`).get(agentInputJournalKey(key))
     if (!owner) return key
     // The physical index stores only original identities, never another copy of input content or outcome.
-    return validateAgentPromptInputKey(JSON.parse(String(owner.key)))
+    const original = validateAgentPromptInputKey(JSON.parse(String(owner.key)))
+    // A physical attempt ID is exclusive, but cannot identify its logical producer on its own.
+    try { validateAgentInputDeliveryKey(original, key) }
+    catch { throw new AgentMuxError('Another original input owns this delivery.', 'AGENT_PROMPT_OPERATION_CONFLICT') }
+    return original
   }
 
   /** Resolve the original journal owner of an actual delivery, without preparing or dispatching. */
@@ -1371,10 +1375,7 @@ export class DurableAgentMuxMessageQueue {
     const key = validateAgentPromptInputKey(keyValue)
     await this.withLock(async () => {
       const owner = this.inputOwnerKey(key)
-      if (!isDeepStrictEqual(owner, key)) {
-        if (owner.kind !== key.kind) throw new AgentMuxError('Another producer owns this original delivery.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-        return
-      }
+      if (!isDeepStrictEqual(owner, key)) return
       const existing = this.db.prepare('SELECT original.json AS json FROM input_intents i JOIN records original ON original.sequence=i.intent_sequence WHERE input_id=?').get(agentInputJournalKey(key))
       if (existing) {
         const original = JSON.parse(String(existing.json)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-submission' }>

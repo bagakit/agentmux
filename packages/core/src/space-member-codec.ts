@@ -136,7 +136,8 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
   if (!('expectedRun' in target)) throw new AgentMuxError('This original member target grants conversation reading only, without Native or input control.', 'CONTROL_PERMISSION_DENIED')
   if (invocation.method === 'rejoinAgentInputWaiting') {
     if (invocation.args.length !== 1) throw new AgentMuxError('Member rejoin accepts only its original waiting reference.', 'INVALID_CONTROL_REQUEST')
-    const input = rpcRecord(first, ['ref']), ref = validateAgentInputWaitRef(input.ref)
+    const input = rpcRecord(first, ['ref', 'scope']), ref = validateAgentInputWaitRef(input.ref)
+    if (input.scope !== undefined && input.scope !== 'wake-only') throw new AgentMuxError('Invalid member input continuation scope.', 'INVALID_CONTROL_REQUEST')
     if (ref.key.kind !== 'prompt' || ref.key.agentSessionId !== target.agentSessionId) mismatch()
     run(ref.key.expectedRun); return
   }

@@ -392,7 +392,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'agent.input.inspect': import('./agent-input-wait.js').AgentInputSelector & { activity?: true }
   'agent.input.observation': {agentSessionId:string;observationId:string}
   'agent.input.stop': { ref: import('./agent-input-wait.js').AgentInputWaitRef; cancelOperationId: string }
-  'agent.input.rejoin': { ref: import('./agent-input-wait.js').AgentInputWaitRef }
+  'agent.input.rejoin': { ref: import('./agent-input-wait.js').AgentInputWaitRef; scope?: 'wake-only' }
   'agent.send': { target: AgentMuxMessageTarget; text: string; operationId: string; recipientInputEpoch?:string;
     expectedRecipientRuntimeId?: string;
     application?: import('./agent-message-envelope.js').AgentMuxMessageApplication;

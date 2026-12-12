@@ -3,6 +3,7 @@ import { fork, type ChildProcess } from 'node:child_process'
 import { chmod, link, lstat, mkdir, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { Socket } from 'node:net'
+import { URL as NodeURL } from 'node:url'
 import { findPackageJSON } from 'node:module'
 import { AgentMuxError } from './errors.js'
 import { probeSocketLiveness } from './socket-liveness.js'
@@ -90,7 +91,7 @@ export class ControlEndpointPublication {
     do { path = join(dirname(this.path), mintObjectId().slice(0, Math.min(12, Buffer.byteLength(basename(this.path))))) } while (path === this.path)
     // Resolve the public package above the internal JS scope. The listener belongs to
     // that package in both a workspace checkout and an installed consumer.
-    const packagePath = findPackageJSON('@agentmux/core', new URL('../package.json', import.meta.url))
+    const packagePath = findPackageJSON('@agentmux/core', new NodeURL('../package.json', import.meta.url))
     if (!packagePath) throw new AgentMuxError('The installed Core listener asset is unavailable.', 'CONTROL_UNAVAILABLE')
     const worker = join(dirname(packagePath), 'dist/control-endpoint-listener-worker.js')
     return await new Promise<Listener>((resolve, reject) => {

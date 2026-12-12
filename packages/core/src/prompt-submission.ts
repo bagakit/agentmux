@@ -4,7 +4,8 @@ import type { AgentInputCarrier, AgentInputHandoff } from './agent-input-handoff
 import type { InputPerformanceHandle, InputPerformanceStage } from './performance-diagnostics.js'
 import { readAgentPromptPreparationWait, type AgentPromptPreparationRetryFence } from './prompt-preparation.js'
 import { createHash } from 'node:crypto'
-import { prepareInputImages, type AgentInputResourceOwner } from './agent-input-resource.js'
+import { fileUploadRevision } from './public-rpc-files.js'
+import { prepareInputImages, inputImageMembership, type AgentInputResourceOwner } from './agent-input-resource.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentProviderRegistry, type AgentProviderPromptExecutionContext, type AgentProviderPreparedPromptTransport } from './agent-provider.js'
 import { agentTurnCompletionIdentity, agentTurnEndBoundary, restoredInputOrigin, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
@@ -629,6 +630,20 @@ export class AgentPromptSubmissionCoordinator {
       provider.catalog.capabilities.promptExecution?.immediate === 'terminal-submit' && !frozenPreparation
     if (currentTerminal && plan.kind === 'render-then-submit' && plan.prepare) throw new AgentMuxError(
       'Current-terminal input cannot prepare, interrupt or refresh the original TUI.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+    // A fresh human input can use a draft that predates this semantic resume.
+    // Recheck the witnessed lineage around the asynchronous Host read and claim.
+    const imageSession = message?.authorHuman && message.inputImages?.some(image =>
+      image.upload.expectedRun.runId !== identity.original.expectedRun.runId) ? session : undefined
+    const checkImageSource = (current: AgentMuxAgentSession) => {
+      if (!imageSession || !message?.inputImages || message.userContent === undefined) return
+      const eligible = inputImageMembership(identity.original, current)
+      const body = message.userContent
+      const revision = fileUploadRevision(new TextEncoder().encode(body))
+      if (current.hostId !== imageSession.hostId || current.executorId !== imageSession.executorId ||
+          current.providerId !== imageSession.providerId || message.inputImages.some(image => !eligible(image, body, revision))) {
+        throw new AgentMuxError('The original image source changed before dispatch.', 'AGENT_PROMPT_SOURCE_CHANGED')
+      }
+    }
     const carrier = control?.handoff?.carrier
     if (carrier?.kind === 'pty' || carrier?.kind === 'native') plan = carrier.plan
     let selectedCarrier: AgentInputCarrier = { kind: 'pty', plan: plan as AgentPromptInputPlan }
@@ -687,7 +702,11 @@ export class AgentPromptSubmissionCoordinator {
       preclaim.claimStarted = true
     }
     const claimSession: PromptSubmissionDeps['updateExactAgentSession'] = async (id, expectedRun, update) => {
-      if (control?.authorizeDispatch && !inputDispatch) assertAdmission(await refreshSession(id, expectedRun))
+      if (control?.authorizeDispatch && !inputDispatch) {
+        const current = await refreshSession(id, expectedRun)
+        assertAdmission(current)
+        checkImageSource(current)
+      }
       if (recoveryIdle) await assertNativeIdle()
       await observeInput(diagnostic, 'input-authority', async () => { await control?.authority?.assertCurrent() })
       if (signal?.aborted) throw agentMuxCancellationError('Prompt delivery was cancelled before admission.', 'AGENT_PROMPT_CANCELLED', signal.reason)
@@ -720,6 +739,7 @@ export class AgentPromptSubmissionCoordinator {
         try {
           control?.recoveryInput?.assertSession(stored)
           control?.authority?.assertSession?.(stored)
+          checkImageSource(stored)
           next = update(stored)
         }
         catch (error) {
@@ -997,7 +1017,7 @@ export class AgentPromptSubmissionCoordinator {
         const capabilities = await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
         const selectedImages = message.inputImages
         const imagePacket = selectedImages?.length ? await observeInput(diagnostic, 'provider-prepare', () => prepareInputImages(this.deps.inputResources, {
-          prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: identity.original,
+          prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: identity.original, session: imageSession,
           supportsImages: Boolean(prepared.images || capabilities?.images), frozen: control?.frozenImageWire, signal
         })) : undefined
         // The exact Provider queue arbitrates idle dispatch atomically; a screen cannot renew a consumed boundary.
@@ -1101,7 +1121,7 @@ export class AgentPromptSubmissionCoordinator {
     const selectedImages = message?.inputImages
     const terminalImages = selectedImages?.length && message && (!rejoiningFrozenPlan || control?.frozenImageWire?.imageDelivery)
       ? await observeInput(diagnostic, 'provider-prepare', () => prepareInputImages(this.deps.inputResources, {
-        prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: identity.original,
+        prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: identity.original, session: imageSession,
         supportsImages: false, frozen: control?.frozenImageWire, signal: renderSignal ?? signal
       })) : undefined
     if (terminalImages && !rejoiningFrozenPlan) {

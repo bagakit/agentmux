@@ -631,7 +631,7 @@ const NATIVE_FIELDS = {
   'agent.input.resource': ['key', 'index', 'revision', 'maxBytes', 'purpose'],
   'agent.input.inspect': ['key', 'kind', 'originalControlOperationId', 'activity', 'inspectNativeAdoption'],
   'agent.input.observation': ['agentSessionId','observationId'],
-  'agent.input.stop': ['ref', 'cancelOperationId'], 'agent.input.rejoin': ['ref'],
+  'agent.input.stop': ['ref', 'cancelOperationId'], 'agent.input.rejoin': ['ref', 'scope'],
   'agent.send': ['recipientInputEpoch', 'target', 'text', 'messageId', 'threadId', 'correlationId', 'replyTo', 'operationId', 'execution', 'expectedRun', 'sourceChannel', 'admissionIntent', 'application', 'expectedRecipientRuntimeId'],
   [MOTE_GROUP_THREAD_CALL]: ['proof', 'request'],
   'agent.broadcast': ['recipientInputEpochs','operationId', 'recipientSessionIds', 'text', 'sourceChannel'],
@@ -2651,10 +2651,11 @@ export class AgentMuxRpcService {
         schedules: this.ports.schedules,
         readContext: (source, scope) => this.takeoverContextAt(scope, source, context),
         rejoin: async (scope,ref) => {
-          if (scope.client.forwardRpc) return await scope.client.forwardRpc('agent.input.rejoin',{ref},await this.inputForwardContext(context))
+          const wake = { ref, scope: 'wake-only' as const }
+          if (scope.client.forwardRpc) return await scope.client.forwardRpc('agent.input.rejoin',wake,await this.inputForwardContext(context))
           if (scope.hostId === 'local' && this.ports.callOriginalCore)
-            return await this.ports.callOriginalCore('local','agent.input.rejoin',{ref},await this.inputForwardContext(context))
-          return await scope.client.rejoinAgentInputWaiting({ref},this.inputCallContext(context))
+            return await this.ports.callOriginalCore('local','agent.input.rejoin',wake,await this.inputForwardContext(context))
+          return await scope.client.rejoinAgentInputWaiting(wake,this.inputCallContext(context))
         },
         submit: (scope,input) => this.submitInputAt(scope,input,context)
       })
@@ -5524,6 +5525,8 @@ export class AgentMuxRpcService {
       }
       case 'agent.input.stop': case 'agent.input.rejoin': {
         const ref = validateAgentInputWaitRef(p.ref)
+        if (method === 'agent.input.rejoin' && p.scope !== undefined && p.scope !== 'wake-only') throw new AgentMuxError(
+          'Unknown original input continuation scope.', 'INVALID_AGENT_INPUT_CONTROL')
         const scope = method === 'agent.input.stop' ? await this.originalInputOwner(ref.key.agentSessionId, caller)
           : await this.owner(ref.key.agentSessionId)
         if ('agentSessionId' in scope && scope.agentSessionId !== ref.key.agentSessionId) throw new AgentMuxError('Input control requires the exact original Session.', 'INVALID_AGENT_INPUT_CONTROL')
@@ -5544,7 +5547,7 @@ export class AgentMuxRpcService {
           }
         }
         result = method === 'agent.input.stop' ? await scope.client.stopAgentInputWaiting({ ref, cancelOperationId: validateAgentInputControlId(p.cancelOperationId), ...author })
-          : await scope.client.rejoinAgentInputWaiting({ ref, ...author }, inputContext)
+          : await scope.client.rejoinAgentInputWaiting({ ref, ...(p.scope === 'wake-only' ? { scope: 'wake-only' as const } : {}), ...author }, inputContext)
         break
       }
       case 'message.federation.dispatch-intake': {

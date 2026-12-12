@@ -1,3 +1,4 @@
+import { sessionSemanticResumeSourceRuns, type SemanticResumeIdentity } from './agent-session-resume-sources.js'
 import { imageBytes } from './session-history-resource.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
@@ -74,13 +75,15 @@ type InputImagePacket = { prompt: string; images?: AgentProviderPromptImage[]; i
 /** Prepare one representation before the durable input claim. */
 export async function prepareInputImages(owner: AgentInputResourceOwner | undefined, input: {
   prompt: string; body: string | undefined; selected: readonly AgentInputImageReference[]; hostId: string; key: AgentPromptInputKey
+  session?: SemanticResumeIdentity | undefined
   supportsImages: boolean; frozen: { imageDelivery: 'file-references' | undefined } | undefined; signal: AbortSignal | undefined
 }): Promise<InputImagePacket> {
   const { prompt, body, selected, key, hostId, supportsImages, frozen, signal } = input
   if (frozen?.imageDelivery) return { prompt, imageDelivery: frozen.imageDelivery }
   if (body === undefined) throw unavailableImage()
   const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
-  const mismatched = selected.findIndex(image => image.upload.hostId !== hostId || !inputImageMatches(image, key, body, bodyRevision))
+  const eligible = inputImageMembership(key, input.session)
+  const mismatched = selected.findIndex(image => image.upload.hostId !== hostId || !eligible(image, body, bodyRevision))
   if (mismatched !== -1) throw unavailableImage(mismatched + 1)
 
   // The private actor encodes the input in one bounded JSON frame, including its envelope and per-image metadata.
@@ -137,8 +140,31 @@ export function parseAgentInputResourceRead(value: unknown): AgentInputResourceR
 }
 /** Original membership is checked before the Host is asked to inspect any bytes. */
 export function inputImageMatches(image: AgentInputImageReference, key: AgentPromptInputKey, body: string, bodyRevision = fileUploadRevision(new TextEncoder().encode(body))): boolean {
-  return key.kind === 'prompt' && image.upload.agentSessionId === key.agentSessionId && image.upload.expectedRun.runId === key.expectedRun.runId &&
-    image.end <= body.length && image.bodyRevision === bodyRevision
+  return image.upload.expectedRun.runId === key.expectedRun.runId && inputImageContentMatches(image, key, body, bodyRevision)
+}
+
+/** Content comparison only. Neither a matching span nor a preview path grants resource access. */
+export function inputImageContentMatches(image: AgentInputImageReference, key: AgentPromptInputKey, body: string,
+  bodyRevision = fileUploadRevision(new TextEncoder().encode(body))): boolean {
+  return key.kind === 'prompt' && image.upload.agentSessionId === key.agentSessionId &&
+    image.start >= 0 && image.start < image.end && image.end <= body.length && image.bodyRevision === bodyRevision
+}
+
+/** Only ancestors of the logical input may contribute a draft upload. Never use a
+ * later delivery Run or a retiredRuns entry as evidence. The Host still resolves
+ * the immutable original upload, including its own Run and operation ID. */
+export function inputImageMembership(key: AgentPromptInputKey, session?: SemanticResumeIdentity) {
+  let ancestors: Set<string> | undefined
+  return (image: AgentInputImageReference, body: string, bodyRevision = fileUploadRevision(new TextEncoder().encode(body))) => {
+    if (inputImageMatches(image, key, body, bodyRevision)) return true
+    if (session?.agentSessionId !== key.agentSessionId || !inputImageContentMatches(image, key, body, bodyRevision)) return false
+    if (!ancestors) {
+      const chain = sessionSemanticResumeSourceRuns(session)
+      const origin = chain.indexOf(key.expectedRun.runId)
+      ancestors = new Set(origin < 0 ? [] : chain.slice(origin + 1))
+    }
+    return ancestors.has(image.upload.expectedRun.runId)
+  }
 }
 /** An ordered native image observation can only represent this exact original selection. */
 export function inputImagesMatchNative(selected: readonly AgentInputImageReference[], actual: readonly ConversationNativeInputImage[],
@@ -149,7 +175,9 @@ export function inputImagesMatchNative(selected: readonly AgentInputImageReferen
   const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
   return selected.every((image, index) => {
     const observed = actual[index]!, upload = image.upload
-    return inputImageMatches(image, key, body, bodyRevision) && upload.hostId === hostId &&
+    // Both callers already have the exact durable claim or its accepted event.
+    // Reconstruct content, never grant a fresh read or delivery from today's Run.
+    return inputImageContentMatches(image, key, body, bodyRevision) && upload.hostId === hostId &&
       upload.revision === observed.revision && upload.byteLength === observed.byteLength && upload.mimeType === observed.mimeType
   })
 }

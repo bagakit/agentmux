@@ -1,4 +1,4 @@
-import { inputImageMatches, parseAgentInputResourceResult, type AgentTimelineItem } from '@agentmux/core'
+import { inputImageContentMatches, parseAgentInputResourceResult, type AgentTimelineItem } from '@agentmux/core'
 import type { ConversationRef } from '@agentmux/core/conversation'
 import { splitPastedImageReferences } from '@agentmux/core/pasted-images'
 import { FILE_UPLOAD_MAX_BYTES, fileUploadRevision } from '@agentmux/core/files'
@@ -23,7 +23,9 @@ export async function publicationInputImages(item: AgentTimelineItem, reference:
   const bodyRevision = selected.length ? fileUploadRevision(new TextEncoder().encode(body)) : undefined
   for (let index = 0; index < selected.length; index++) {
     const image = selected[index]!
-    if (!key || image.start < offset || !inputImageMatches(image, key, body, bodyRevision)) continue
+    // Only the original Core input resource reader can verify the upload's
+    // Run against a resumed Session. No preview or local path grants a read.
+    if (!key || image.start < offset || !inputImageContentMatches(image, key, body, bodyRevision)) continue
     parts.push({ text: redact(body.slice(offset, image.start)) })
     let resolved = false
     if (images && read) try {

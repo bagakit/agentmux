@@ -1,4 +1,5 @@
 import { AgentMuxError } from './errors.js'
+import { originalInputUnavailableImage } from './input-receipt-projection.js'
 import { rpcRecord } from './rpc-data.js'
 import type { AgentInputSubmissionReceipt } from './agent-input-wait.js'
 
@@ -12,12 +13,7 @@ export type AgentInputSubmissionObservation = Pick<AgentInputSubmissionReceipt, 
 export function projectAgentInputSubmissionObservation(receipt: AgentInputSubmissionReceipt): AgentInputSubmissionObservation {
   const { status, observation } = receipt
   const imageDelivery = receipt.admission?.admission?.intent?.imageDelivery
-  const waiting = receipt.control.waiting
-  const failure = waiting && 'failure' in waiting ? waiting.failure : undefined
-  const ordinal = Number(failure?.detail)
-  const unavailableImage = status === 'waiting' && failure?.code === 'AGENT_PROMPT_IMAGE_UNAVAILABLE' &&
-    failure.controlFailure?.disposition === 'not_applied' && failure.controlFailure.confirmedInputBytes === 0 &&
-    Number.isSafeInteger(ordinal) && ordinal > 0 ? ordinal : undefined
+  const unavailableImage = originalInputUnavailableImage(receipt)
   return { status, observation, ...((status === 'admitted' || status === 'terminal-confirmed') && imageDelivery ? { imageDelivery } : {}),
     ...(unavailableImage === undefined ? {} : { unavailableImage }) }
 }

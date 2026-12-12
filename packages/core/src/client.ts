@@ -52,7 +52,7 @@ import { AgentExecutionHelperStore } from './agent-execution-helper-store.js'
 import { parseAgentToolExecutionBinding } from './agent-tool-execution.js'
 import { parsePreparedAuthorProfile, publicAuthorProfile } from './author-profile.js'
 import { parseAgentInputChangesRead, type AgentInputChangesRead, type AgentInputChangesPage } from './agent-input-changes.js'
-import { normalizeSelectedInputImages, readOriginalInputImage, parseAgentInputResourceRead, inputImageMatches, type AgentInputResourceOwner, type AgentInputResourceRead, type AgentInputResourceResult } from './agent-input-resource.js';
+import { normalizeSelectedInputImages, readOriginalInputImage, parseAgentInputResourceRead, inputImageMatches, inputImageMembership, type AgentInputResourceOwner, type AgentInputResourceRead, type AgentInputResourceResult } from './agent-input-resource.js';
 import { projectAgentInputSubmissionObservation } from './agent-input-conversation.js';
 import { originalMessageInputKey, parseMessageParticipantSelection, messageHasParticipant } from './agent-message-query.js'
 import { validateMessageFieldRead } from './agent-message-field.js'
@@ -554,6 +554,7 @@ type InputWaitingContext = {
   observedTarget?: string
   requested: boolean
   active: boolean
+  rejoinRequested?: true
   sequence: number
   backgroundOrder: 'ordinary' | 'priority' | 'protected'
   confirmPersistence?: true
@@ -8663,7 +8664,12 @@ export class AgentMuxClient {
             mimeType: original.mimeType, byteLength: original.byteLength, width: original.width, height: original.height, dataBase64: original.dataBase64 }
         } catch { return unavailable('INPUT_AUTHOR_AVATAR_UNAVAILABLE') }
       }
-      if (!image || body === undefined || image.upload.revision !== input.revision || !inputImageMatches(image, key, body)) return unavailable('INPUT_IMAGE_MEMBERSHIP_UNCONFIRMED')
+      if (!image || body === undefined || image.upload.revision !== input.revision) return unavailable('INPUT_IMAGE_MEMBERSHIP_UNCONFIRMED')
+      if (!inputImageMatches(image, key, body)) {
+        if (!(source?.authorHuman ?? message?.authorHuman)) return unavailable('INPUT_IMAGE_MEMBERSHIP_UNCONFIRMED')
+        const session = await this.currentStoredAgentSession(key.agentSessionId)
+        if (session.hostId !== image.upload.hostId || !inputImageMembership(key, session)(image, body)) return unavailable('INPUT_IMAGE_MEMBERSHIP_UNCONFIRMED')
+      }
       const original = await readOriginalInputImage(this.inputResources, image.upload, input.maxBytes)
       return original.status === 'available' ? { key, index: input.index, name: image.upload.name, revision: input.revision, ...original }
         : unavailable(original.code)
@@ -9304,7 +9310,12 @@ export class AgentMuxClient {
     const active = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     // A definitive refusal can be visible before the old observer releases.
     // The journal CAS, not that observer's cleanup, owns the successor.
-    if (!refused && active?.active && isDeepStrictEqual(active.ref, ref)) return (await this.inspectAgentInput({ key: ref.key }))!
+    if (!refused && active?.active && isDeepStrictEqual(active.ref, ref)) {
+      // The running probe may already have read stale facts. Coalesce clicks
+      // into one fresh pass on this exact wait, never interrupt an active write.
+      if (saved.control.state === 'enabled' && !active.controller.signal.aborted) active.rejoinRequested = true
+      return (await this.inspectAgentInput({ key: ref.key }))!
+    }
     // A wake can only attach to the original generation. retainOriginalInputWait
     // checks it after authorization without issuing an author's re-enable.
     const next = refused ? await this.retryRefusedInput(saved.control, async () => {
@@ -9781,6 +9792,13 @@ export class AgentMuxClient {
               if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
             } finally {
               context.active = false
+              if (context.rejoinRequested) {
+                delete context.rejoinRequested
+                if (!context.controller.signal.aborted && !context.storageRetry) {
+                  context.requested = true
+                  state.again = true
+                }
+              }
             }
             if (state.again) break
           }
@@ -9835,7 +9853,8 @@ export class AgentMuxClient {
         evidence: { source: 'agentmux', observedAt: Date.now(), run: key.expectedRun } })
       // No event can advance this observation. Keep the durable waiting ref,
       // and release its credentials until an explicitly authorized rejoin.
-      if (!context.runtimeWake && !context.sessionWake) release()
+      const rechecking = recorded && context.rejoinRequested && reason.phase !== 'authorization' && reason.phase !== 'observer'
+      if (!context.runtimeWake && !context.sessionWake && !rechecking) release()
     }
     if (!this.connected || !this.kernel.isConnected()) {
       await waiting({ phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored' })
@@ -9971,6 +9990,7 @@ export class AgentMuxClient {
             context.controller.signal.throwIfAborted()
             if (!sameRun(current.run, attemptRun)) throw new AgentMuxError('The original terminal changed before retry.', 'STALE_AGENT_SESSION')
           })
+          delete context.rejoinRequested
           context.requested = true
           void this.scheduleInputWaiting(key.agentSessionId)
           return
@@ -10038,7 +10058,7 @@ export class AgentMuxClient {
     // this wait out of the recipient queue until a fact changes or its timer
     // expires. A known original human wait can stay parked for a real
     // Session change after the bounded probes, without polling or replay.
-    if (recheckTarget && !context.controller.signal.aborted && !context.requested) {
+    if (recheckTarget && !context.controller.signal.aborted && !context.requested && !context.rejoinRequested) {
       const retries = context.targetRetries ?? 0, delay = INPUT_TARGET_RECHECK_DELAYS[retries]
       if (delay === undefined) {
         if (!context.nativeWakeRun) release()
