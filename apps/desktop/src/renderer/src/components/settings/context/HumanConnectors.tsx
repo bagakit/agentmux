@@ -118,13 +118,13 @@ export function AccountPicker({ initialAdapter, initialAccountId, initialFile, .
     acknowledge(target)
     select(initialSelection())
   }
-  const changeAccount = () => { props.onReset(); acknowledge(target); select(undefined) }
+  const changeAccount = () => { props.onReset('change'); acknowledge(target); select(undefined) }
   return selected ? <div className="context-account-picker">
     {!props.initialAccount && <div><Button onClick={changeAccount}>Change account</Button></div>}
     {requested && <p role="status">Your {selected.adapter.name} draft is still open. Choose Change account to switch to {requested.name}{initialAccountId && <> <code>{initialAccountId}</code></>}.</p>}
     <AccountEditor selection={selected} changeAccount={changeAccount} {...props}
       onVerified={(adapterId, accountId, fromFile) => {
-        // A retry clears the grant draft, but the same file selection must still verify the original account.
+        // Rechecking the same file selection must still verify the original account.
         if (fromFile || selected.file) select(accountSelection(selected.adapter, accountId, fromFile))
         props.onVerified(adapterId, accountId, fromFile)
       }} />

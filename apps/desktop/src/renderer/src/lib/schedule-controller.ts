@@ -90,6 +90,12 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
           setHeld(previous => {
             const prior = previous?.key === key ? previous : undefined
             if (!finished && !readError && prior?.observed) return prior
+            // Only a complete previous list with a newer receipt for every row supersedes
+            // a failed first page. A continuation or another row can still be unconfirmed.
+            if (readError && !cursor && prior?.observed && flight.concurrent.length) {
+              const received = new Set(flight.concurrent)
+              if (prior.records.every(record => received.has(record))) return prior
+            }
             const partial = observedScope?.status === 'unconfirmed'
             const ids = finished ? new Set(incoming.map(record => record.loopId)) : undefined
             const retained = prior?.records

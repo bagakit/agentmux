@@ -6,6 +6,7 @@ import { hookLabels, hookStatus } from '../../../lib/mote-automation'
 import { GrantTarget } from '../context/ContextConversation'
 
 type Grant = Pick<ContextSubscription, 'target' | 'subscriptionId' | 'source'> & { name: string }
+type PageRequest = { before?: number }
 
 function Receipt({ event }: { event: AutomationHookReceipt }) {
   const { execution } = event
@@ -29,10 +30,16 @@ function Receipt({ event }: { event: AutomationHookReceipt }) {
   </li>
 }
 
-export function HookActivity({ target, subscriptionId, source, name }: Grant) {
+export function HookActivity(grant: Grant) {
+  return <ActivityPages key={JSON.stringify([grant.target, grant.subscriptionId])} {...grant} />
+}
+
+function ActivityPages({ target, subscriptionId, source, name }: Grant) {
   const home = JSON.stringify(target)
-  const [request, read] = useState<{ before?: number }>()
-  const [page, show] = useState<AutomationHookResultMap['automation.history']>()
+  const [request, read] = useState<PageRequest>()
+  const [confirmed, show] = useState<{ request: PageRequest; page: AutomationHookResultMap['automation.history'] }>()
+  const page = confirmed?.page
+  const changingPage = confirmed && confirmed.request.before !== request?.before
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   useEffect(() => {
     if (!request) return
@@ -41,19 +48,19 @@ export function HookActivity({ target, subscriptionId, source, name }: Grant) {
     void api.automation.call('automation.history', {
       target, subscriptionId, from: 0, to: Number.MAX_SAFE_INTEGER, limit: 5, ...request
     }).then(result => {
-      if (current) { show(result); setState('ready') }
+      if (current) { show({ request, page: result }); setState('ready') }
     }, () => { if (current) setState('failed') })
     return () => { current = false }
   }, [home, subscriptionId, request])
 
-  function changePage(next?: { before?: number }) {
+  function toggle() {
     show(undefined)
-    read(next)
+    read(request ? undefined : {})
   }
 
   return <div className="hook-activity">
     <div className="context-actions">
-      <Button aria-expanded={!!request} onClick={() => changePage(request ? undefined : {})}>
+      <Button aria-expanded={!!request} onClick={toggle}>
         {request ? 'Hide activity' : 'View activity'}
       </Button>
       {request && <Button disabled={state === 'loading'} onClick={() => read({ ...request })}>Refresh activity</Button>}
@@ -61,12 +68,16 @@ export function HookActivity({ target, subscriptionId, source, name }: Grant) {
     {request && <section aria-label="Activity for this subscription">
       <GrantTarget name={name} source={source} />
       {state === 'loading' && <p role="status">Checking receipts…</p>}
-      {state === 'failed' && <p role="alert">Activity unconfirmed. {page && 'Showing the last confirmed page. '}Refresh activity to check again.</p>}
+      {state === 'failed' && <p role="alert">
+        {changingPage ? request.before === undefined ? 'Latest receipts unavailable.' : 'Older receipts unavailable.' : 'Activity unconfirmed.'}
+        {page && ' Showing the last confirmed page.'} Refresh activity to check again.
+      </p>}
       {page && (page.events.length ? <ul>{page.events.map(event => <Receipt key={event.id} event={event} />)}</ul>
-        : <p>{request.before ? 'No older receipts.' : 'No activity recorded for this subscription.'}</p>)}
+        : <p>{confirmed.request.before !== undefined ? 'No older receipts.' : 'No activity recorded for this subscription.'}</p>)}
       <div className="context-actions">
-        {request.before && <Button onClick={() => changePage({})}>Latest receipts</Button>}
-        {page?.next && <Button onClick={() => changePage({ before: page.next! })}>Older receipts</Button>}
+        {request.before !== undefined && <Button onClick={() => read({})}>Latest receipts</Button>}
+        {page?.next != null && page.next !== request.before &&
+          <Button onClick={() => read({ before: page.next! })}>Older receipts</Button>}
       </div>
     </section>}
   </div>

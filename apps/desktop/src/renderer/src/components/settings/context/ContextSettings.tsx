@@ -38,7 +38,7 @@ export function contextRetentionNotice(current: HumanSource['retention'] | undef
 // In-memory drafts belong to one Settings session, the exact Home and the selected input method.
 function emptyGrant() {
   return { saved: undefined as Pick<HumanSource, 'source' | 'retention'> | undefined, receiving: false,
-    account: undefined as Omit<ContextSource, 'channelId'> | undefined, fromFile: false, chat: undefined as ConversationChoice,
+    account: undefined as Omit<ContextSource, 'channelId'> | undefined, fromFile: false, rechecking: false, chat: undefined as ConversationChoice,
     read: 'metadata' as ContextReadScope['read'], history: false, draft: { from: '', to: '' }, request: crypto.randomUUID() }
 }
 type Submission = Promise<{ item: ContextSubscription } | { error: string }>
@@ -60,7 +60,8 @@ function restoreGrant(drafts: Drafts, home: string, savedMode: boolean, saved?: 
 
 function latestSavedSource(drafts: Drafts, homeId: string) {
   const prefix = homeId + '/saved:'
-  return [...drafts].reverse().find(([key, value]) => key.startsWith(prefix) && !!value.saved)?.[1].saved
+  // The empty picker is itself the last selection after Change source.
+  return [...drafts].reverse().find(([key]) => key.startsWith(prefix))?.[1].saved
 }
 
 function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, connectors, initialSaved }: {
@@ -70,7 +71,9 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   initialSaved: SavedSelection | undefined
 }) {
   const [form, setForm] = useState(() => restoreGrant(drafts, home.id, savedMode, initialSaved))
-  const { saved, receiving, account, chat, read, draft, request } = form
+  const { saved, receiving, chat, read, draft, request } = form
+  // Keep the original request across visits, but don't expose it until its identity is verified again.
+  const account = form.rechecking ? undefined : form.account
   const key = draftKey(home.id, savedMode, saved?.source)
   const adapterId = savedMode ? saved?.source.adapterId : account?.adapterId
   const connector = connectors?.find(item => item.adapterId === adapterId)
@@ -162,9 +165,13 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
           <Button onClick={() => edit(emptyGrant())}>Change source</Button>
         </div> : <SavedSourcePicker active={active} onSelect={({ source, retention }) =>
           setForm(restoreGrant(drafts, home.id, true, { source, retention }))} />}
-      </> : <AccountPicker active={active} initialAdapter={account?.adapterId} initialAccount={account?.accountId}
-        initialFile={form.fromFile || undefined} onReset={() => edit(emptyGrant())}
-        onVerified={(adapterId, accountId, fromFile) => edit({ account: { adapterId, accountId }, fromFile })} />}
+      </> : <AccountPicker active={active} initialAdapter={form.account?.adapterId} initialAccount={account?.accountId}
+        initialAccountId={form.rechecking ? form.account?.accountId : undefined} initialFile={form.fromFile || undefined}
+        onReset={reason => setForm(reason === 'check' && form.account ? { ...form, rechecking: true } : emptyGrant())}
+        onVerified={(adapterId, accountId, fromFile) => {
+          const same = form.account?.adapterId === adapterId && form.account.accountId === accountId && form.fromFile === fromFile
+          setForm(same ? { ...form, rechecking: false } : { ...emptyGrant(), account: { adapterId, accountId }, fromFile })
+        }} />}
       {(saved || account) && <fieldset>
         <ConversationPicker picker={picker} choice={chat} onSelect={chat => edit({ chat })}>
           <div className="context-policy">

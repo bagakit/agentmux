@@ -13,7 +13,7 @@ export type Selection = { adapter: HumanAdapter; accountId?: string; file?: bool
 export type AccountEvents = {
   initialAccount?: string | undefined
   onVerified(adapterId: string, accountId: string, fromFile: boolean): void
-  onReset(): void
+  onReset(reason: 'check' | 'change'): void
 }
 
 type EditorProps = Partial<AccountEvents> & { selection: Selection; active: boolean; original?: Account; openSources?(accountId: string, file: boolean): void; onChooseProfile?(): void; changeAccount?(): void }
@@ -47,7 +47,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
     }
     if (token.current) token.current.value = ''
     const request = ++generation.current
-    onReset?.()
+    onReset?.('check')
     setPending(true)
     setVerified(undefined)
     setFailure(undefined)
