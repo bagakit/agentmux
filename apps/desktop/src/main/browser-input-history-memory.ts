@@ -43,24 +43,30 @@ export async function listBrowserInputHistoryWithAppearance(scope: BrowserInputH
   }
 
   const patches = new Map<string, BrowserInputHistoryAppearance>()
-  await Promise.all([...scopes.values()].map(async candidate => {
+  function addDetail(patch: BrowserInputHistoryAppearance) {
+    patches.set(patch.url, patch)
+    if (patch.title && patch.faviconDataUrl) wanted.delete(patch.url)
+  }
+  // The preview owner serializes these reads per Profile. Leave room for live page writes.
+  for (const candidate of scopes.values()) {
+    if (!wanted.size) break
     try {
       const result = await sources.readPage(candidate)
       if (result.warning) failed = true
-      if (result.status === 'unavailable') { failed = true; return }
-      if (result.status !== 'available') return
+      if (result.status === 'unavailable') failed = true
+      if (result.status !== 'available') continue
       const memory = result.memory
       for (const entry of memory.history?.entries ?? []) if (wanted.has(entry.url) && entry.title) {
         const patch = patches.get(entry.url) ?? { url: entry.url, title: '' }
-        if (!patch.title) patches.set(entry.url, { ...patch, title: entry.title })
+        if (!patch.title) addDetail({ ...patch, title: entry.title })
       }
       // A historical navigation entry has its own title, never the current document's favicon.
       if (wanted.has(memory.url) && memory.favicon) {
         const patch = patches.get(memory.url) ?? { url: memory.url, title: '' }
-        if (!patch.faviconDataUrl) patches.set(memory.url, { ...patch, faviconDataUrl: memory.favicon.dataUrl })
+        if (!patch.faviconDataUrl) addDetail({ ...patch, faviconDataUrl: memory.favicon.dataUrl })
       }
     } catch { failed = true }
-  }))
+  }
 
   let current: BrowserInputHistorySnapshot
   try { current = await sources.history.fillAppearance(scope, [...patches.values()]) }
