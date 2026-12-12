@@ -2,7 +2,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { SessionSnapshot } from '../../../shared/contracts'
-import { browserAnnotationDisplayNumber, type BrowserAnnotation } from '../lib/browser-annotations'
+import { browserAnnotationDisplayNumbers, type BrowserAnnotation } from '../lib/browser-annotations'
 import { composerSubmitMode } from '../lib/composer-submit-mode'
 
 const ThemeActionCreateConversationIcon = semanticIconComponent('action.create-conversation')
@@ -28,6 +28,7 @@ export function BrowserAnnotationsPanel({
   const eligibleAgents = useMemo(() => agentSessions.filter((session) => composerSubmitMode(session).canType), [agentSessions])
   const [targetSessionId, setTargetSessionId] = useState('')
   const target = eligibleAgents.find(session => session.id === targetSessionId)
+  const numbers = useMemo(() => browserAnnotationDisplayNumbers(annotations), [annotations])
   const currentAnnotations = annotations.filter((annotation) => (
     currentNavigationByBrowserId[annotation.browserId] === annotation.navigationId
   ))
@@ -48,7 +49,7 @@ export function BrowserAnnotationsPanel({
             const current = currentNavigationByBrowserId[annotation.browserId] === annotation.navigationId
             return (
               <article key={annotation.id} className={current ? '' : 'stale'}>
-                <b>{browserAnnotationDisplayNumber(annotations, index)}</b>
+                <b>{numbers[index]}</b>
                 <span>
                   <strong>{annotation.selection.accessibleName || `<${annotation.selection.tagName}>`}</strong>
                   <small>{current ? annotation.note || annotation.selection.selector : 'Page changed · annotation is stale'}</small>

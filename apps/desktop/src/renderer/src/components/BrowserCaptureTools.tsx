@@ -46,7 +46,8 @@ export function useBrowserCaptureTools(
   const previousSource = useRef(browserIdentity.current)
   if (previousSource.current !== browserIdentity.current) {
     previousSource.current = browserIdentity.current
-    if (screenshot?.kind !== 'open') screenshotToken.current += 1
+    // Navigation retires an in-flight request. An open editor already owns its frozen image.
+    if (!screenshot) screenshotToken.current += 1
     selectionToken.current += 1
   }
   const screenshotEditor = useRef<ScreenshotEditorHandle>(null)
@@ -63,9 +64,7 @@ export function useBrowserCaptureTools(
   }, [])
 
   useEffect(() => {
-    if (screenshot?.kind !== 'open') { setScreenshot(null); setScreenshotBusy(false) }
-    setElementSelection(null)
-    setAnnotationNote('')
+    if (!screenshot) setScreenshotBusy(false)
     setSelectionBusy(false)
     void api.browser.cancelElementSelection(tab.browserId).catch(() => {})
   }, [tab.browserId, tab.navigationId])
@@ -117,17 +116,19 @@ export function useBrowserCaptureTools(
     void api.browser.cancelElementSelection(tab.browserId).catch(reportError)
   }
 
+  const staleSelection = elementSelection !== null && !browserCaptureMatchesIdentity(elementSelection, browserIdentity.current)
+
   async function copyElementContext(): Promise<void> {
     if (!elementSelection) return
     // 成功才收起选区：复制失败要把选区留着让用户重试，而不是既没进剪贴板又丢了选中目标。
     const token = selectionToken.current
-    if (await copyTextToClipboard(formatBrowserElementContext(elementSelection), reportError) && selectionToken.current === token) {
+    if (await copyTextToClipboard(formatBrowserElementContext(elementSelection, annotationNote, staleSelection), reportError) && selectionToken.current === token) {
       cancelElementSelection()
     }
   }
 
   function addElementAnnotation(): void {
-    if (!elementSelection) return
+    if (!elementSelection || !browserCaptureMatchesIdentity(elementSelection, browserIdentity.current)) return
     addBrowserAnnotation({
       id: mintObjectId(),
       workspaceId: tab.workspaceId,
@@ -240,6 +241,7 @@ export function useBrowserCaptureTools(
     selectionView: elementSelection ? (
       <section className="browser-selection-result" aria-label="Selected element context">
         <header><ThemeActionInspectIcon size={17} /><span><strong>{elementSelection.accessibleName || `<${elementSelection.tagName}>`}</strong><small>{elementSelection.pageTitle || elementSelection.pageUrl}</small></span></header>
+        {staleSelection ? <p role="status">This selection is from a previous page. Copy the original context or cancel and select again on the current page.</p> : null}
         <dl>
           <div><dt>Element</dt><dd>{`<${elementSelection.tagName}>${elementSelection.role ? ` · ${elementSelection.role}` : ''}`}</dd></div>
           <div><dt>Selector</dt><dd>{elementSelection.selector || 'No stable selector'}</dd></div>
@@ -252,13 +254,13 @@ export function useBrowserCaptureTools(
             value={annotationNote}
             maxLength={1_000}
             placeholder="What should the Agent notice about this element?"
-            onValueChange={setAnnotationNote}
+            onValueChange={value => { selectionToken.current += 1; setAnnotationNote(value) }}
           />
         </label>
         <footer>
           <Button type="button" onClick={cancelElementSelection}>Cancel</Button>
           <Button type="button" onClick={() => void copyElementContext()}><ThemeActionCopyIcon size={12} /> Copy context</Button>
-          <Button variant="primary" type="button" onClick={addElementAnnotation}><ThemeActionAddAnnotationIcon size={12} /> Add annotation</Button>
+          <Button variant="primary" type="button" disabled={staleSelection} onClick={addElementAnnotation}><ThemeActionAddAnnotationIcon size={12} /> Add annotation</Button>
         </footer>
       </section>
     ) : null,
