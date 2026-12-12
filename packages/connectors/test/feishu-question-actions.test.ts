@@ -176,7 +176,10 @@ it('unknown native answer delivery preserves the original action and refuses a c
   inspection.mockRestore()
   await f.sdk.receive({ ...wire, header: { ...wire.header, event_id: 'changed-repeat' }, event: { ...wire.event, action: { ...wire.event.action, form_value: { question_0_text: 'Changed answer', question_1_text: 'Changed next step' } } } })
   await vi.waitFor(async () => expect((await f.services.ingress!.list({ connectionId: 'feishu-connection' })).ingresses.find(r => r.eventId === 'changed-repeat')).toMatchObject({ state: 'refused', code: 'INGRESS_AUTHORITY_REVISED' }))
-  await f.services.ingress!.dispatch(first.ingressId); await f.services.ingress!.rejoin(first.ingressId)
+  await f.services.ingress!.dispatch(first.ingressId)
+  await expect(f.services.ingress!.rejoin({ ingressId: first.ingressId, operationId: 'reject-question-rejoin',
+    source: { kind: 'received', preparationRevision: 1 } }, { actor: { kind: 'user', id: 'fixture-user' } }))
+    .rejects.toMatchObject({ code: 'INGRESS_REJOIN_SOURCE_UNAVAILABLE' })
   expect(f.send).toHaveBeenCalledOnce(); expect(f.original.inner.kernel.input).not.toHaveBeenCalled()
   f.services.publication!.refresh()
   await vi.waitFor(() => expect(JSON.stringify(f.card())).toContain('Answer delivery is unconfirmed'), { timeout: 8_000 })
@@ -199,7 +202,8 @@ it('original live Hook question preserves the same unavailable route as local Co
     .rejects.toHaveProperty('code', 'AGENT_INTERACTION_UNCONFIRMED')
   expect(f.send).not.toHaveBeenCalled(); expect(f.original.inner.kernel.input).not.toHaveBeenCalled()
   await f.original.client.writeAgent({ agentSessionId: 'original-agent', expectedRun: { runId: 'run-original-agent' }, source: 'user', data: 'Original terminal answer' })
-  expect(f.original.rawInput).toHaveBeenCalledExactlyOnceWith('run-original-agent', 'Original terminal answer')
+  expect(f.original.inner.kernel.input).toHaveBeenCalledExactlyOnceWith('run-original-agent', expect.objectContaining({ data: 'Original terminal answer' }))
+  expect(f.original.rawInput).not.toHaveBeenCalled()
 }, 25_000)
 
 it('application access answers original questions through the same native owner without materializing room grants', async () => {
@@ -252,7 +256,7 @@ it.each(['partial', 'empty', 'invalid-select', 'unknown-option'] as const)('corr
   const form = originalQuestionForm(f, wire), before = structuredClone(f.card()), beforeEffects = f.effects.length
   const database = f.services.database!, prepare = database.prepare.bind(database), mappingQueries: string[] = []
   const prepared = vi.spyOn(database, 'prepare').mockImplementation(sql => {
-    if (sql.startsWith('SELECT operation_json FROM connector_publication_operation') && sql.includes('payload.actionRef')) mappingQueries.push(sql)
+    if (sql.includes('FROM connector_publication_operation') && sql.includes('payload.actionRef')) mappingQueries.push(sql)
     return prepare(sql)
   })
   await f.sdk.receive(wire)
@@ -260,9 +264,11 @@ it.each(['partial', 'empty', 'invalid-select', 'unknown-option'] as const)('corr
   prepared.mockRestore()
   expect(response).toMatchObject({ toast: { type: 'warning', content: expect.stringContaining('every question') } })
   expect(mappingQueries).toHaveLength(1)
-  const queryPlan = database.prepare('EXPLAIN QUERY PLAN ' + mappingQueries[0]!).all(f.binding.bindingId, f.binding.revision, form.actionRef)
-  expect(queryPlan.some(row => String(row.detail).includes('(binding_id=? AND binding_revision=?)'))).toBe(true)
-  if (process.env.QUESTION_FORM_PROOF && shape === 'partial') await writeFile(join(process.env.QUESTION_FORM_PROOF, 'question-mapping-query.json'), JSON.stringify({ sql: mappingQueries[0], plan: queryPlan, scope: 'original Binding only, exact Question actionRef retained; actual intake query captured' }, null, 2) + '\n')
+  const queryPlan = database.prepare('EXPLAIN QUERY PLAN ' + mappingQueries[0]!).all(f.binding.bindingId, f.binding.revision, form.actionRef, form.sourceMessageId)
+  for (const index of ['connector_publication_question_message', 'connector_publication_withdrawn_message']) {
+    expect(queryPlan.some(row => String(row.detail).startsWith('SEARCH ') && String(row.detail).includes(index + ' (binding_id=? AND binding_revision=? AND '))).toBe(true)
+  }
+  if (process.env.QUESTION_FORM_PROOF && shape === 'partial') await writeFile(join(process.env.QUESTION_FORM_PROOF, 'question-mapping-query.json'), JSON.stringify({ sql: mappingQueries[0], plan: queryPlan, scope: 'original Binding, action and message with indexed withdrawal check' }, null, 2) + '\n')
   expect(response.card).toBeUndefined()
   const list = await f.cli(['connection', 'ingress', 'ls', '--connection', 'feishu-connection']), rejected = list.ingresses[0]
   expect(rejected).toMatchObject({ kind: 'action', state: 'refused', code: 'INGRESS_QUESTION_ANSWER_INVALID' })

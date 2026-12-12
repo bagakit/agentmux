@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { agentInteractionIntentDigest, agentInteractionRequestDigest } from '../../core/dist/index.js'
+import { feishuCardElements } from './fixtures/feishu-publication.js'
 import { permissionActionsFixture } from './fixtures/permission-actions.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -330,7 +331,7 @@ it('an adapter without an explicit permission declaration retains original local
     response: { kind: 'permission', requestId: original.request.id, decision: { outcome: 'selected', optionId: 'reject-once' } } })
   expect(result.delivery).toBe('hook-written'); await original.callback
   await appendFile(join(f.original.root, 'native.jsonl'), JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Original ordinary reply' }] } }) + '\n')
-  await vi.waitFor(() => expect(f.effects.some(value => value.body.msg_type === 'interactive' && JSON.parse(value.body.content).elements?.[0]?.text?.content === 'Original ordinary reply')).toBe(true), { timeout: 6_000 })
+  await vi.waitFor(() => expect(f.effects.some(value => value.body.msg_type === 'interactive' && feishuCardElements(JSON.parse(value.body.content)).some(element => element.tag === 'markdown' && element.content === 'Original ordinary reply'))).toBe(true), { timeout: 6_000 })
   const deliveries = await f.cli(['connection', 'delivery', 'ls', '--connection', 'feishu-connection', '--binding', f.binding.bindingId, '--binding-revision', '1'])
   const conversation = deliveries.deliveries.filter(value => value.reference.source.kind !== 'binding-operation')
   expect(conversation).toHaveLength(1); expect(conversation[0].state).toBe('confirmed')
