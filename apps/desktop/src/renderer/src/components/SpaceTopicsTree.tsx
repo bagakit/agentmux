@@ -250,7 +250,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
     return <nav className="space-section space-topics-section" aria-label={heading}>
       <div className="space-category-heading"><SpaceSectionHeader label={heading} count={count} countLabel={countLabel} icon={<ThemeObjectTopicIcon size={14} />}
         actions={discoveryError ? <IconButton type="button" aria-label="Retry Topic discovery" title={`Retry Topic discovery\n${discoveryError}`}
-          onClick={() => void useAppStore.getState().refreshScratchTopics(workspace.id, !reading)}>
+          aria-busy={reading || undefined} onClick={() => void useAppStore.getState().refreshScratchTopics(workspace.id, true)}>
           <ThemeActionRefreshIcon size={13} animation={reading ? 'spin' : 'none'} />
         </IconButton> : null}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
