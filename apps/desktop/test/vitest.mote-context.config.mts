@@ -65,8 +65,9 @@ export default defineConfig({
   ssr: { noExternal: ['@agentmux/client-ui'] },
   test: {
     ...original.test, globalSetup: [], passWithNoTests: false, maxWorkers: 1, fileParallelism: false,
+    setupFiles: [resolve(root, 'apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs')],
     include: process.env.AGENTMUX_MOTE_CONTEXT_ADJACENT ? ['apps/desktop/test/desktop-focus-navigation.test.tsx']
-      : ['apps/desktop/test/mote-context-preparation.test.tsx', 'apps/desktop/test/mote-navigation-context.test.tsx',
+      : ['apps/desktop/test/mote-context-files.test.ts', 'apps/desktop/test/mote-context-preparation.test.tsx', 'apps/desktop/test/mote-navigation-context.test.tsx',
       'apps/desktop/test/mote-directory-short-birth.test.tsx', 'apps/desktop/test/mote-context-service-status.test.tsx'], testTimeout: 15000
   }
 })

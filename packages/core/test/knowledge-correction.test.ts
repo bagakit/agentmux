@@ -200,3 +200,79 @@ it('retains the Agent caller on both Files writes and never turns a source refer
     } finally { await rpc.dispose() }
   } finally { await server.stop(); await h.close(); await rm(root, { recursive: true, force: true }) }
 })
+
+const history = 'HISTORY.md'
+const closed = '- [一号单](refs/one.md)\n- [二号单](refs/two.md#review)'
+const pointer = '- [历史](HISTORY.md)'
+const live = '- [年末复核](refs/annual.md)'
+function cooling(f: ReturnType<typeof fixture>, body = live + '\n' + closed + '\n') {
+  f.data.set(index, body)
+  return { ...plan(), cooling: true as const,
+    entry: { path: history, expectedResource: resource(history), expectedRevision: null, before: null, after: closed },
+    index: { path: index, expectedResource: resource(index), expectedRevision: hash(body), before: closed, after: pointer } }
+}
+
+it('checks and cools through the real CLI, verifies history first and reuses one route on later moves', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cooling-')), socketPath = join(root, 'ctrl.sock')
+  const f = fixture(), request = cooling(f)
+  const server = new AgentMuxControlServer({ socketPath, coreClients: () => [], files: f.files })
+  try {
+    await server.start()
+    const run = (mode: string) => runSourceObjectCli(['--endpoint', 'unix:' + socketPath, 'knowledge', 'correct', '--input', '-'],
+      objectCliEnvironment(root), JSON.stringify({ ...request, mode }))
+    const preview = await run('check')
+    expect(preview.code, preview.stderr).toBe(1)
+    expect(JSON.parse(preview.stdout).result).toMatchObject({ status: 'review', entry: { status: 'different' }, index: { status: 'different' } })
+    expect(f.calls.splice(0)).toEqual(['read HISTORY.md', 'read MEMORY.md'])
+    const saved = await run('apply')
+    expect(saved.code, saved.stderr).toBe(0)
+    expect(JSON.parse(saved.stdout).result).toMatchObject({ status: 'verified', entry: { readBackRevision: hash(closed) } })
+    expect(f.calls.splice(0)).toEqual(['read MEMORY.md', 'read HISTORY.md', 'save HISTORY.md', 'read HISTORY.md',
+      'read MEMORY.md', 'save MEMORY.md', 'read MEMORY.md'])
+    expect(f.data.get(history)).toBe(closed)
+    expect(f.data.get(index)).toBe(live + '\n' + pointer + '\n')
+    expect((await correctKnowledge(f.client, request)).status).toBe('current')
+    expect(f.calls.splice(0)).toEqual(['read MEMORY.md', 'read HISTORY.md'])
+    const later = '- [三号单](refs/three.md)'
+    const body = f.data.get(index)! + later
+    f.data.set(index, body)
+    const another = { ...request,
+      entry: { ...request.entry, expectedRevision: hash(closed), before: closed, after: closed + '\n' + later },
+      index: { ...request.index, expectedRevision: hash(body), before: later, after: '', keep: [pointer] } }
+    expect((await correctKnowledge(f.client, another)).status).toBe('verified')
+    expect(f.data.get(index)).toBe(live + '\n' + pointer + '\n')
+    expect(f.data.get(history)).toBe(closed + '\n' + later)
+    expect(f.data.get(path)).toBe(original)
+  } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
+}, 60_000)
+
+it('keeps live navigation after a partial cooling and resumes from the verified exact copy only', async () => {
+  const f = fixture('index'), request = cooling(f)
+  expect(await correctKnowledge(f.client, request)).toMatchObject({ status: 'partial', entry: { status: 'verified' }, index: { status: 'conflict' } })
+  const retry = fixture()
+  retry.data.set(index, f.data.get(index)!)
+  retry.data.set(history, f.data.get(history)! + ' drift')
+  expect((await correctKnowledge(retry.client, request)).status).toBe('review')
+  expect(retry.data.get(index)).toContain(closed)
+  retry.data.set(history, f.data.get(history)!)
+  expect((await correctKnowledge(retry.client, request)).status).toBe('verified')
+  expect(retry.calls.filter(s => s.startsWith('save'))).toEqual(['save MEMORY.md'])
+  expect(retry.data.get(index)).toContain(pointer)
+})
+
+it('rejects loss, managed state, external links and non-unique or partial navigation before copying', async () => {
+  const f = fixture(), request = cooling(f)
+  await expect(correctKnowledge(f.client, { ...request, entry: { ...request.entry, after: 'summary' } })).rejects.toThrow()
+  for (const before of ['<!-- amux-memory:v1 {} -->', '- [外链](../a.md)', '- [外链](https://example.com/a.md)', '未完事项']) {
+    await expect(correctKnowledge(f.client, { ...request, index: { ...request.index, before },
+      entry: { ...request.entry, after: before } })).rejects.toThrow()
+  }
+  for (const body of [closed + ' 待处理', '正文 ' + closed, closed + '\n' + closed, '- [旧档](HISTORY.md)\n' + closed]) {
+    expect((await correctKnowledge(f.client, cooling(f, body))).status).toBe('review')
+  }
+  cooling(f)
+  f.data.set(index, live + '\n' + closed)
+  expect((await correctKnowledge(f.client, request)).index?.status).toBe('conflict')
+  expect(f.calls.every(s => s === 'read MEMORY.md')).toBe(true)
+  expect(f.data.has(history)).toBe(false)
+})

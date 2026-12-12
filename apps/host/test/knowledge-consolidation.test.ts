@@ -85,8 +85,8 @@ it('resolves the official weekly Dreaming definition as candidate-only and leave
   const registry = new AgentMuxPluginRegistry([createBuiltInAgentMuxPlugin()])
   const catalog = registry.scheduleCatalog()
   const entry = catalog.find(item => item.reference.scheduleId === 'dreaming-rsi')!
-  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.4.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
-  for (const version of ['1.0.0', '1.1.0', '1.2.0', '1.3.0']) expect(registry.scheduleDefinition({ ...entry.reference, version })).toBeUndefined()
+  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.5.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
+  for (const version of ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0']) expect(registry.scheduleDefinition({ ...entry.reference, version })).toBeUndefined()
   expect(registry.scheduleDefinition({ ...entry.reference, digest: '0'.repeat(64) })).toBeUndefined()
   const prompt = registry.scheduleDefinition(entry.reference)!.prompt
   expect(prompt).toBe(getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi'))
@@ -98,6 +98,8 @@ it('resolves the official weekly Dreaming definition as candidate-only and leave
   expect(prompt).toContain('a verified mismatch with an effective decision')
   for (const name of steps) expect(prompt).not.toContain(step(name))
   expect(prompt).toContain('permits a candidate only')
+  expect(prompt).toContain('reversible history navigation candidate')
+  expect(prompt).toContain('Never edit live files')
   expect(prompt).toContain('why there is no candidate')
   const weekly = catalog.find(item => item.reference.scheduleId === 'weekly-work-review')!
   expect(registry.scheduleDefinition(weekly.reference)!.prompt).not.toContain(step('extract'))

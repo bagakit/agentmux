@@ -61,9 +61,11 @@ async function fixture() {
   })
   const stop = vi.fn()
   Object.assign(inner.kernel, { isConnected: () => true, identity: () => ({ daemonInstanceId: 'fixture', protocolVersion: 21, buildIdentity: 'fixture' }),
-    start, stop, list: async () => runs, inspectCreation: async (key: string) => runs.find(run => run.lifecycleOperationId === key) ?? null, status: async () => runs[0] })
+    creationRuntimeIdentity: () => ({ runtimeId: 'target-runtime', instanceId: 'fixture', protocolVersion: 21, buildIdentity: 'fixture' }),
+    startPrepared: (request: Omit<Parameters<typeof start>[0], 'operationKey'>, operationKey: string) => start({ ...request, operationKey }),
+    start, stop, list: async () => runs, inspectPreparedStart: async (_request: unknown, key: string) => runs.find(run => run.lifecycleOperationId === key) ?? null, status: async () => runs[0] })
   inner.hookServer.isRunning = () => true
-  inner.hookServer.createBinding = () => ({ bindingId: 'b'.repeat(43), endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
+  inner.hookServer.createBinding = (_sessionId: string, _providerId: string, bindingId: string) => ({ bindingId, endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
   inner.ensureManagedHooks = async () => {}
   inner.ensureTerminalHandshakeOrDegrade = async (session: AgentMuxAgentSession) => session
   const probe = vi.spyOn(target as unknown as { probePreparedAgent: typeof target.probeAgent }, 'probePreparedAgent').mockImplementation(async providerId => ({ providerId, executable: '/bin/sh', installed: true,
@@ -237,7 +239,7 @@ describe('remote initial creation admission', () => {
     const source = await hostedTestClient(f.source), target = await hostedTestClient(f.target)
     const optionalContext = [
       { text: 'Small original source <&> complete.', omittedText: 'Small original was not loaded; read /small.md.' },
-      { text: '<&>'.repeat(20000), omittedText: 'Large original was not loaded; read /large.md.' }
+      { text: '<&>'.repeat(20000), compactText: 'Compact navigation for the original.', omittedText: 'Large original was not loaded; read /large.md.' }
     ]
     const original = { ...f.input, optionalContext }
     try {
@@ -249,13 +251,15 @@ describe('remote initial creation admission', () => {
       const timeline = await f.target.sessionTimeline(receipt.session.agentSessionId)
       const system = timeline.items.filter(item => item.kind === 'system_message').map(item => item.content).join('\n\n')
       expect(system).toContain(optionalContext[0]!.text)
-      expect(system).toContain(optionalContext[1]!.omittedText)
+      expect(system).toContain(optionalContext[1]!.compactText!)
+      expect(system).not.toContain(optionalContext[1]!.omittedText)
       expect(system).not.toContain(optionalContext[1]!.text)
       expect(timeline.items.filter(item => item.kind === 'user_message').map(item => item.content).join()).toContain(f.input.prompt!)
       expect((await target.sdk.createHostAgentWithDelivery(request)).session.run).toEqual(receipt.session.run)
       for (const changed of [
         optionalContext.map((part, i) => i ? part : { ...part, text: part.text + 'changed' }),
         optionalContext.map((part, i) => i ? part : { ...part, omittedText: part.omittedText + 'changed' }),
+        optionalContext.map((part, i) => i ? { ...part, compactText: 'Another navigation.' } : part),
         [...optionalContext].reverse()
       ]) await expect(target.sdk.createHostAgentWithDelivery({ ...request, optionalContext: changed })).rejects.toBeInstanceOf(Error)
       expect(f.start).toHaveBeenCalledTimes(1); expect(f.stop).not.toHaveBeenCalled()
@@ -320,7 +324,7 @@ describe('remote initial creation admission', () => {
     vi.spyOn(inner.kernel, 'isConnected').mockImplementation(() => connected)
     const native = vi.spyOn(inner.kernel, 'connect').mockRejectedValue(new AgentMuxError('Private original Native temporarily unavailable', 'CTXMUX_io'))
     const list = vi.spyOn(inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory is unavailable'))
-    const observation = vi.spyOn(inner.kernel, 'inspectCreation')
+    const observation = vi.spyOn(inner.kernel, 'inspectPreparedStart')
     const input = vi.spyOn(inner.kernel, 'input').mockRejectedValue(new Error('Inspection must not input'))
     const global = vi.spyOn(f.target, 'connect').mockRejectedValue(new Error('Unrelated private recovery is unavailable'))
     const h = await hostedTestClient(f.target)
@@ -331,8 +335,10 @@ describe('remote initial creation admission', () => {
       expect(list).not.toHaveBeenCalled()
       native.mockImplementation(async () => { connected = true })
       const recovered = await h.sdk.inspectAgentCreation(request.agentSessionId!)
-      expect(recovered).toMatchObject({ agentSessionId: request.agentSessionId, run: { runId: 'target-run' }, creation: { initialPrompt: 'unknown' } })
-      expect(native).toHaveBeenCalledTimes(2); expect(list).not.toHaveBeenCalled(); expect(observation).toHaveBeenCalledExactlyOnceWith(seed!.operationId)
+      expect(recovered).toMatchObject({ agentSessionId: request.agentSessionId, kind: 'prepared-agent-creation',
+        observation: { runtimeId: 'target-runtime', retainedRun: { runId: 'target-run' } }, creation: { initialPrompt: 'unknown' } })
+      expect(native).toHaveBeenCalledTimes(2); expect(list).not.toHaveBeenCalled(); expect(observation).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ cwd: request.workspacePath }), seed!.operationId, undefined, seed!.preparedDispatch!.runtime)
       expect(f.start).toHaveBeenCalledOnce(); expect(input).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(global).not.toHaveBeenCalled()
     } finally { await h.dispose() }
   })
@@ -346,7 +352,7 @@ describe('remote initial creation admission', () => {
       creation: { executorRevision: f.input.executorRevision, initialMessageOrigin: { source: { runtimeId: 'source-runtime', agentSessionId: 'source-session', runId: 'source-run' } } } })
     expect(first.session.forkedFrom).toBeUndefined()
     expect(f.start).toHaveBeenCalledTimes(1)
-    expect(f.start.mock.calls[0]![0].args[0]).toContain('from="source-session" />')
+    expect(f.start.mock.calls[0]![0].args.join(' ')).toContain('from="source-session" />')
     expect(JSON.stringify(f.start.mock.calls[0])).not.toContain(f.capability)
     const journal = await new DurableAgentMuxMessageQueue(f.target.agentMessageQueuePath()).listAfter()
     expect(journal).toHaveLength(1)
@@ -395,10 +401,12 @@ describe('remote initial creation admission', () => {
     await expect(f.target.createHostAgentWithDelivery(request)).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
     expect(f.start).toHaveBeenCalledTimes(1)
     const inspected = await f.target.inspectAgentCreation('target-session')
-    expect(inspected).toMatchObject({ run: { runId: 'target-run' }, creation: { createOperationId: request.createOperationId, initialPrompt: 'unknown',
+    expect(inspected).toMatchObject({ kind: 'prepared-agent-creation',
+        observation: { runtimeId: 'target-runtime', retainedRun: { runId: 'target-run' } }, creation: { createOperationId: request.createOperationId, initialPrompt: 'unknown',
       initialMessageOrigin: { source: { runtimeId: 'source-runtime', agentSessionId: 'source-session' } } } })
     const recovered = await f.target.createHostAgentWithDelivery(request)
-    expect(recovered.session.run).toEqual(inspected.run)
+    if (inspected.kind !== 'prepared-agent-creation') throw new Error('Expected the original preparation')
+    expect(recovered.session.run).toEqual(inspected.observation?.retainedRun)
     expect(recovered.promptConfirmed).toBe(false)
     expect(f.start).toHaveBeenCalledTimes(1); expect(f.stop).not.toHaveBeenCalled()
     const messages = await new DurableAgentMuxMessageQueue(f.target.agentMessageQueuePath()).listAfter()
@@ -432,7 +440,8 @@ describe('remote initial creation admission', () => {
     const core = resolve('packages/core/src'), modulePath = join(f.root, 'recover.mjs')
     await build({ stdin: { contents: `import {AgentMuxClient} from ${JSON.stringify(join(core, 'client.ts'))};import {AgentMuxFileAgentSessionStore} from ${JSON.stringify(join(core, 'agent-session-store.ts'))};
 const client=new AgentMuxClient({store:new AgentMuxFileAgentSessionStore(process.argv[2])}),runs=JSON.parse(process.argv[3]);await client.registry.load('local');client.connected=true;
-client.kernel.inspectCreation=async key=>runs.find(run=>run.lifecycleOperationId===key)??null;client.kernel.list=async()=>{throw Error('recovery must not list')};client.kernel.isConnected=()=>true;for(const action of ['start','stop','input'])client.kernel[action]=async()=>{throw Error('recovery must not '+action)};
+client.kernel.creationRuntimeIdentity=()=>({ runtimeId:'target-runtime',instanceId:'fixture',protocolVersion:21,buildIdentity:'fixture' });
+client.kernel.inspectPreparedStart=async (_request,key)=>runs.find(run=>run.lifecycleOperationId===key)??null;client.kernel.list=async()=>{throw Error('recovery must not list')};client.kernel.isConnected=()=>true;for(const action of ['start','startPrepared','stop','input'])client.kernel[action]=async()=>{throw Error('recovery must not '+action)};
 client.hookServer.isRunning=()=>true;client.hookServer.createBinding=(sid,provider,bindingId,token)=>({bindingId,endpoint:{url:'http://127.0.0.1:0',token},bindRun:async()=>{},close:async()=>{}});
 const session=await client.inspectAgentCreation('target-session');console.log(JSON.stringify({pid:process.pid,session}));await client.dispose();`, resolveDir: core, loader: 'ts' },
       outfile: modulePath, bundle: true, platform: 'node', format: 'esm', packages: 'external' })
@@ -442,7 +451,8 @@ const session=await client.inspectAgentCreation('target-session');console.log(JS
     expect((await once(child, 'exit'))[0], error).toBe(0)
     const restored = JSON.parse(output)
     expect(restored.pid).not.toBe(process.pid)
-    expect(restored.session).toMatchObject({ run: { runId: 'target-run' }, creation: { createOperationId: request.createOperationId,
+    expect(restored.session).toMatchObject({ kind: 'prepared-agent-creation',
+        observation: { runtimeId: 'target-runtime', retainedRun: { runId: 'target-run' } }, creation: { createOperationId: request.createOperationId,
       initialPrompt: 'unknown', initialMessageOrigin: { source: { runtimeId: 'source-runtime', agentSessionId: 'source-session', runId: 'source-run' } } } })
     expect(f.start).toHaveBeenCalledTimes(1); expect(f.stop).not.toHaveBeenCalled()
   })

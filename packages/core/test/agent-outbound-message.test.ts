@@ -337,3 +337,19 @@ it('reuses exact platform entries without deduplicating author text or optional 
   const messaging = AGENTMUX_AGENT_MESSAGING_ENTRY
   expect(composeAgentResumePrompt(messaging, messaging).systemContext).toBe(messaging)
 })
+
+it('chooses a complete compact alternative only if it fits the final escaped wire', () => {
+  const body = 'x'.repeat(24000)
+  const source = { text: 'original'.repeat(7000), compactText: 'scope [withdrawn]', omittedText: 'Read the original index.' }
+  const compose = (request: string, compactText = source.compactText) =>
+    composeAgentLaunchPrompt(request, false, 'Required.', [{ ...source, compactText }])
+  expect(compose('small').systemContext).toContain(source.text)
+  const bounded = compose(body)
+  expect(bounded.systemContext).toContain(source.compactText)
+  expect(bounded.systemContext).not.toContain(source.omittedText)
+  expect(agentLaunchContextExceedsBudget(bounded.text)).toBe(false)
+  const escaped = compose(body, '<&>'.repeat(6000))
+  expect(escaped.systemContext).toContain(source.omittedText)
+  expect(escaped.text.endsWith(body)).toBe(true)
+  expect(agentLaunchContextExceedsBudget(escaped.text)).toBe(false)
+})

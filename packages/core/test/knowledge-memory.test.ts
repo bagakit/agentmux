@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import * as memory from '../src/knowledge-memory.js'
-import { manageKnowledgeMemory, memoryIndexForLaunch, type MemoryRequest } from '../src/knowledge-memory.js'
+import { manageKnowledgeMemory, memoryIndexForLaunch, projectMemoryIndex, type MemoryRequest } from '../src/knowledge-memory.js'
 import { reviewKnowledgeMemory, runMemoryBench } from '../src/knowledge-memory-bench.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { fileUploadRevision, type AgentMuxRpcFilesOwner, type FileReadParams, type FileWriteParams } from '../src/public-rpc-files.js'
@@ -263,4 +263,22 @@ it('withholds a candidate when the trial would expose an invalidated rule in a n
     expect(result).not.toHaveProperty('proposal')
     expect(f.body(index)).toBe(snapshot)
   } finally { broken.mockRestore() }
+})
+
+it('projects a whole large index, without exposing marker data or prose in compact views', async () => {
+  const f = fixture()
+  const { ticket } = await f.submit(f.begin('withdraw'))
+  const marker = f.body(index).split('\r\n')[1]!
+  const links = '- [private description](refs/old.md)\n'.repeat(2100)
+  const raw = links + marker
+  expect(Buffer.byteLength(raw)).toBeGreaterThan(65536)
+  const projected = projectMemoryIndex(raw)
+  expect(projected.text.endsWith('- east [withdrawn]')).toBe(true)
+  expect(projected.text).not.toContain(ticket)
+  expect(projected.compact).toBe('- east [withdrawn]\nrefs/old.md')
+  expect(projectMemoryIndex(raw + '\n' + marker).compact).toBe('[memory status unknown]')
+  const many = Array.from({ length: 520 }, (_, i) => marker.replaceAll('east', 'scope-' + i)).join('\n')
+  const overview = projectMemoryIndex(many).compact
+  expect(overview).toContain('[withdrawn] × 520')
+  expect(overview).not.toContain('scope-0')
 })

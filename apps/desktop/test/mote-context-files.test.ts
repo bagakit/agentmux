@@ -40,7 +40,7 @@ async function fixture() {
   return { root, workspace, owner: new ScratchTopics() }
 }
 
-it.each(['blank', 'single-memory', 'combined', 'escaped', 'personality-wiki'] as const)(
+it.each(['blank', 'single-memory', 'large-map', 'combined', 'escaped', 'personality-wiki'] as const)(
   'launches the original short question through final Core budget with %s sources', async mode => {
   const { injectedContextCore } = await import('./helpers/injected-context-core')
   const { RuntimeController } = await import('../src/main/runtime-controller')
@@ -48,6 +48,7 @@ it.each(['blank', 'single-memory', 'combined', 'escaped', 'personality-wiki'] as
   const h = await fixture(), mote = await h.owner.ensureMote(h.workspace, 'launcher:budget-' + mode)
   const directory = mote.physicalDirectoryPath!
   const edits: Record<string, string> = mode === 'single-memory' ? { 'MEMORY.md': 'm'.repeat(AGENT_LAUNCH_CONTEXT_BUDGET_BYTES) }
+    : mode === 'large-map' ? { 'MEMORY.md': '- [A](refs/current.md)\n' + '- [Archived](refs/old.md)\n'.repeat(3000) }
     : mode === 'combined' ? { 'AGENTS.md': '甲'.repeat(11000), 'MEMORY.md': '乙'.repeat(11000) }
     : mode === 'escaped' ? { 'MEMORY.md': '<&>'.repeat(6000) }
     : mode === 'personality-wiki' ? { 'SOUL.md': '# SOUL\n' + '甲<&>'.repeat(15000), '.agentmux/topic-wiki.md': '乙<&>'.repeat(15000) } : {}
@@ -87,6 +88,12 @@ it.each(['blank', 'single-memory', 'combined', 'escaped', 'personality-wiki'] as
         expect(system).toContain('Original ' + path + ' was not loaded into this new Session')
         expect(system).toContain(join(directory, path))
         expect(system).not.toContain(edits[path])
+      }
+      if (mode === 'large-map') {
+        expect(system).toContain('Navigation only (version')
+        expect(system).toContain('refs/current.md')
+        expect(system.split('refs/old.md')).toHaveLength(2)
+        expect(system).not.toContain('Archived')
       }
       if (mode === 'combined') expect(system).toContain(edits['AGENTS.md'])
     }
@@ -227,8 +234,8 @@ it.each([
     const system = timeline.items.filter(item => item.kind === 'system_message').map(item => item.content).join('\n\n')
     expect(system).toContain(text)
     expect(system).toContain('"$AGENTMUX_CLI" ' + kind + ' --skill')
-    expect(system).toMatch(/confirmed[\s\S]*decision[\s\S]*correction[\s\S]*result/i)
-    expect(system).toMatch(/maintain|update/i)
+    if (kind === 'topic') expect(system).toMatch(/confirmed[\s\S]*decision[\s\S]*correction[\s\S]*result/i)
+    if (kind === 'topic') expect(system).toMatch(/maintain|update/i)
     if (kind === 'mote') {
       const authority = 'Current user instructions, authorization, actual capabilities and authoritative Runtime, permission, Project, Goal, Session and Run facts take precedence over defaults, saved context and history.'
       expect(system.split(authority)).toHaveLength(2)
@@ -237,8 +244,8 @@ it.each([
       expect(system).toContain('Saved context, when included, applies only to this new Session. Recovery retains the Session\'s existing context; editing the file does not hot-update a running Session.')
       expect(system).toContain(memory)
       expect(system).toContain('mote playbook pmo')
-      expect(system).toContain('original knowledge, reusable methods and short memory index')
-      expect(system).toContain('Check the current original for this task, audience, exceptions and later corrections.')
+      expect(system).toContain('Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope')
+      expect(system).toContain('Check the original and later decisions. Skip withdrawn methods. Hold conflicts.')
       if (!custom) expect(system).toContain('for environment understanding, identity and task consistency, main-Agent/member responsibilities, active memory and method improvement, ideas and own-task reminders.')
       expect(system).not.toContain('"$AGENTMUX_CLI" topic --skill')
     } else {
@@ -270,7 +277,7 @@ it.each(['symlink', 'oversized', 'invalid-utf8', 'directory'] as const)('keeps n
   const file = join(topic.physicalDirectoryPath!, 'AGENTS.md'); await rm(file)
   if (kind === 'symlink') { const outside = join(h.root, 'outside.md'); await writeFile(outside, 'FOREIGN PRIVATE CONTEXT'); await symlink(outside, file) }
   else if (kind === 'directory') await mkdir(file)
-  else await writeFile(file, kind === 'oversized' ? 'x'.repeat(65537) : Buffer.from([0xc3, 0x28]))
+  else await writeFile(file, kind === 'oversized' ? 'x'.repeat(1024 * 1024 + 1) : Buffer.from([0xc3, 0x28]))
   const prepared = await h.owner.prepareAgent(h.workspace, topic.id, { providerId: 'codex', sessionId: 'bad-new-' + kind })
   expect(preparedContext(prepared)).toContain('Original AGENTS.md was not loaded:')
   expect(preparedContext(prepared)).toContain(`Read the original file at ${file} when you need its contents.`)
@@ -327,7 +334,7 @@ it.each(['symlink', 'oversized', 'invalid-utf8', 'directory'] as const)('keeps o
   const file = join(mote.physicalDirectoryPath!, 'MEMORY.md'); await rm(file)
   if (kind === 'symlink') { const outside = join(h.root, 'foreign-memory'); await writeFile(outside, 'FOREIGN MEMORY SECRET'); await symlink(outside, file) }
   else if (kind === 'directory') await mkdir(file)
-  else await writeFile(file, kind === 'oversized' ? 'x'.repeat(65537) : Buffer.from([0xc3, 0x28]))
+  else await writeFile(file, kind === 'oversized' ? 'x'.repeat(1024 * 1024 + 1) : Buffer.from([0xc3, 0x28]))
   const prepared = await h.owner.prepareAgent(h.workspace, mote.id, {providerId:'codex',sessionId:'bad-memory-new-' + kind})
   expect(preparedContext(prepared)).toContain('Original MEMORY.md was not loaded:')
   expect(preparedContext(prepared)).not.toContain('FOREIGN MEMORY SECRET')
@@ -464,8 +471,8 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(blank.system).toContain('decision and its scope to the current note')
       expect(blank.system).toContain('Check the relevant originals even if this index is empty.')
       expect(blank.system).toContain('mote --skill'); expect(blank.system).toContain('mote playbook pmo')
-      expect(blank.system).toContain('original knowledge, reusable methods and short memory index')
-      expect(blank.system).toContain('Check the current original for this task, audience, exceptions and later corrections.')
+      expect(blank.system).toContain('Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope')
+      expect(blank.system).toContain('Check the original and later decisions. Skip withdrawn methods. Hold conflicts.')
       expect(blank.system).toContain('for environment understanding, identity and task consistency, main-Agent/member responsibilities, active memory and method improvement, ideas and own-task reminders.')
       expect(blank.system).not.toContain('## Remember at useful moments')
       expect(blank.system).not.toContain('## Agree on the work')
