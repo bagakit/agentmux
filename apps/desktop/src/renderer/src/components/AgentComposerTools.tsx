@@ -9,7 +9,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentSkill } from '@agentmux/core'
 import type { SessionViewMode } from '../lib/session-state'
 import { DEFAULT_COMPOSER_INPUT_CONFIG, type ComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
-import { ComposerPicker } from './ComposerPicker'
+import { ComposerPicker, ComposerPickerGroup } from './ComposerPicker'
 import { SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
 import { SemanticIcon } from './semantic-icons'
 import { ComposerMaterialsTool } from './ComposerMaterialsTool'
@@ -98,6 +98,7 @@ export function AgentComposerTools({ active = true, completionConfig = DEFAULT_C
     {layoutControl ? <ComposerLayoutToggle phase={mode} onChange={setMode} /> : null}
     </span> : null}
     {mode !== 'collapsed' && <>
+    <ComposerPickerGroup>
     <span className="composer-tool-group" role="group" aria-label="Skills, commands and references">
     <ComposerPicker label="Skills" searchLabel="Find skills" clearLabel="Clear skills search" previewOnHover
       presented={active}
@@ -144,6 +145,7 @@ export function AgentComposerTools({ active = true, completionConfig = DEFAULT_C
       <span className="composer-file-shortcuts">{referenceTools}</span>
     </> : referenceTools}
     </span>
+    </ComposerPickerGroup>
     {onCapture ? <span className="composer-tool-group"><button type="button" className="composer-tool" disabled={disabled || capturing}
       aria-label="Capture a screen region" title={isMacPlatform() ? `Capture a screen region (${SCREENSHOT_SHORTCUTS.map(binding => `${formatChord(binding.chord, true).join('')} ${binding.background === 'included' ? 'includes' : 'hides'} AgentMux`).join(' · ')} · system-wide)` : 'Capture a screen region'} onClick={() => { void runAction(() => capture(), 'capture') }}>{capturing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCaptureIcon size={14} />} <span className="composer-tool__label">Capture</span></button></span> : null}
     </>}

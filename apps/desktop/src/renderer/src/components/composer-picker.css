@@ -1,3 +1,4 @@
+.composer-tools .composer-picker-trigger:focus-visible { outline-offset: -2px; }
 .workbench-tab-name-tooltip.composer-picker-tooltip {
   max-inline-size: min(288px, var(--tooltip-available-width, 100vw));
   gap: var(--sp-1);
