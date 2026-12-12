@@ -29,9 +29,9 @@ function mainHandler(browsers: { switchProfile(id: string, profileId: string): P
   return new Function('ipcResult', 'ensureBrowser', 'browsers', `${compiled};return handler;`)(ipcResult, ensureBrowser, browsers) as (event: unknown, id: string, profileId: string) => Promise<unknown>
 }
 const renderer = () => unwrapIpcResultMethods(bridge.api!.browser as never, BROWSER_PROFILE_RESULT_METHODS) as AgentMuxDesktopApi['browser']
-it('the original Main switch callback, actual preload and Renderer adapter preserve an exact successful Browser snapshot through the wire envelope', async () => {
-  const snapshot = { id: 'original-browser', mode: 'normal', profileId: 'exact-target-profile', navigationId: 'actual-main-document' }
-  const native = vi.fn(async () => snapshot), ensure = vi.fn(async () => {})
+it('the original Main switch callback, actual preload and Renderer adapter return only the requested Profile binding through the wire envelope', async () => {
+  const binding = { id: 'original-browser', mode: 'normal', profileId: 'exact-target-profile', navigationId: 'actual-main-document' }
+  const native = vi.fn(async () => ({ ...binding, title: 'Prior document', appLinkPrompt: null })), ensure = vi.fn(async () => {})
   const handler = mainHandler({ switchProfile: native }, ensure)
   let raw: unknown
   bridge.invoke.mockImplementationOnce(async (channel, id, profileId) => {
@@ -39,10 +39,10 @@ it('the original Main switch callback, actual preload and Renderer adapter prese
     raw = structuredClone(await handler({}, id, profileId))
     return raw
   })
-  expect(await renderer().switchProfile(snapshot.id, snapshot.profileId)).toEqual(snapshot)
-  expect(raw).toEqual({ ok: true, value: snapshot })
-  expect(ensure).toHaveBeenCalledExactlyOnceWith(snapshot.id)
-  expect(native).toHaveBeenCalledExactlyOnceWith(snapshot.id, snapshot.profileId)
+  expect(await renderer().switchProfile(binding.id, binding.profileId)).toEqual(binding)
+  expect(raw).toEqual({ ok: true, value: binding })
+  expect(ensure).toHaveBeenCalledExactlyOnceWith(binding.id)
+  expect(native).toHaveBeenCalledExactlyOnceWith(binding.id, binding.profileId)
 })
 it('the real Main human-input guard code survives the original callback, structured wire copy, actual preload and Renderer adapter', async () => {
   // Exercise the original pre-commit BVM guard with its actual authority fields.

@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxMemoryAgentSessionStore, LocalExecutionHost } from '@agentmux/core'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import type { AgentMuxPreloadApi, AppConfig, BrowserSnapshot, WorkspaceRecord } from '../src/shared/contracts'
+import { NotesStorageOwner } from '../src/main/notes-storage-owner'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { RuntimeController } from '../src/main/runtime-controller'
 
@@ -26,7 +27,16 @@ vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn
 }))
 vi.mock('@agentmux/core', async importOriginal => ({ ...await importOriginal<typeof import('@agentmux/core')>(), AgentMuxControlServer: class { async start() {} async stop() {} } }))
 vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({}) }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { readonly cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }; readonly extensions = { setConfirmationHandler() {} }; onChange() { return () => {} } onEnvironmentApplicationChange() { return () => {} } async initialize() {} async dispose() {} } }))
+vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class {
+  readonly storage = { setConfirmationHandler() {} }
+  readonly cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }
+  readonly extensions = { setConfirmationHandler() {} }
+  onChange() { return () => {} }
+  onEnvironmentApplicationChange() { return () => {} }
+  async initialize() {}
+  async cleanupApprovedTrash() {}
+  async dispose() {}
+} }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-preview.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
 vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class {
@@ -49,11 +59,21 @@ import { SpatialLinkIngress } from '../src/main/spatial-link-ingress'
 import type { CapsuleOpenResult } from '@agentmux/core/capsule'
 
 const initialState = useAppStore.getState()
+async function ipcFixture(prefix: string) {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  const notes = vi.spyOn(NotesStorageOwner.prototype, 'initialize')
+  bridge.root = root
+  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+  return { root, discardFixture: async () => {
+    // registerIpc starts Notes reconciliation in the background, using this same directory.
+    await Promise.allSettled(notes.mock.results.map(result => result.value))
+    await rm(root, { recursive: true, force: true })
+  } }
+}
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); useAppStore.setState(initialState, true) })
 
 it('forwards the exact current Capsule address through actual preload IPC after its original Browser owner is ensured', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'capsule-current-ipc-'))
-  bridge.root = root; vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+  const { discardFixture } = await ipcFixture('capsule-current-ipc-')
   const config = structuredClone(DEFAULT_CONFIG), runtime = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
   vi.spyOn(runtime, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   const sender = Object.assign(new EventEmitter(), { id: 714, isDestroyed: () => false, send: vi.fn() })
@@ -67,7 +87,7 @@ it('forwards the exact current Capsule address through actual preload IPC after 
   try {
     dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config,
       window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow, runtime,
-      configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never, progressLoops: { subscribe: () => () => {} } as never,
+      configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never, applicationAccess: {} as never,
       scratchTopics: { setNameAudit() {} } as never, workbenchWindows: { setNativeOwner: () => () => {} } as never,
       workspaceFiles: new WorkspaceFiles(() => new LocalExecutionHost()) })
     bridge.invoke.mockClear().mockImplementation(async (channel: string, ...values: unknown[]) => {
@@ -75,18 +95,16 @@ it('forwards the exact current Capsule address through actual preload IPC after 
       expect(handler).toBeTypeOf('function')
       return structuredClone(await handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...values))
     })
-    expect(await bridge.api!.browser.navigate(snapshot.id, uri)).toEqual(snapshot)
+    expect(await bridge.api!.browser.navigate(snapshot.id, uri)).toBeUndefined()
     expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('browser:navigate', snapshot.id, uri)
     expect(bridge.ensure).toHaveBeenCalledExactlyOnceWith(snapshot.id, expect.any(Function), undefined)
     expect(bridge.navigate).toHaveBeenCalledExactlyOnceWith(snapshot.id, uri)
     expect(bridge.ensure.mock.invocationCallOrder[0]).toBeLessThan(bridge.navigate.mock.invocationCallOrder[0]!)
-  } finally { await dispose?.(); await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }) }
+  } finally { await dispose?.(); await discardFixture() }
 })
 
 it('awaits the original object owner through actual preload IPC and retains its unconfirmed operation diagnosis', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'capsule-object-ipc-'))
-  bridge.root = root
-  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+  const { discardFixture } = await ipcFixture('capsule-object-ipc-')
   const config = structuredClone(DEFAULT_CONFIG), links = new SpatialLinkIngress()
   const runtime = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
   vi.spyOn(runtime, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
@@ -97,7 +115,7 @@ it('awaits the original object owner through actual preload IPC and retains its 
   try {
     dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config,
       window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow, runtime,
-      configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never, progressLoops: { subscribe: () => () => {} } as never,
+      configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never, applicationAccess: {} as never,
       scratchTopics: { setNameAudit() {} } as never, workbenchWindows: { setNativeOwner: () => () => {} } as never,
       workspaceFiles: new WorkspaceFiles(() => new LocalExecutionHost()), spatialLinks: links })
     bridge.invoke.mockImplementation(async (channel: string, ...values: unknown[]) => {
@@ -120,15 +138,13 @@ it('awaits the original object owner through actual preload IPC and retains its 
     expect(open).toHaveBeenCalledOnce()
   } finally {
     finish?.(response()); links.unavailable(); await result
-    await dispose?.(); await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    await dispose?.(); await discardFixture()
   }
 })
 
 
 it('registered bookmark IPC and Store report a byte-budget rejection without falling through to text or replacing the original workbench', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'agentmux-bookmark-ipc-'))
-  bridge.root = root
-  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+  const { root, discardFixture } = await ipcFixture('agentmux-bookmark-ipc-')
   const workspace: WorkspaceRecord = { id: 'bookmark-project', name: 'Bookmarks', kind: 'folder', hostId: 'local', path: root }
   const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), workspaces: [workspace] }
   const runtime = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
@@ -141,7 +157,7 @@ it('registered bookmark IPC and Store report a byte-budget rejection without fal
     await writeFile(join(root, 'Large.webloc'), emitWebloc('https://example.invalid/large'))
     await truncate(join(root, 'Large.webloc'), BOOKMARK_FILE_MAX_BYTES + 1)
     dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow, runtime,
-      configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never, progressLoops: { subscribe: () => () => {} } as never,
+      configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never, applicationAccess: {} as never,
       scratchTopics: { setNameAudit() {} } as never, workbenchWindows: { setNativeOwner: () => () => {} } as never, workspaceFiles: files })
     bridge.invoke.mockImplementation(async (channel: string, ...values: unknown[]) => {
       const handler = bridge.handlers.get(channel)
@@ -170,5 +186,5 @@ it('registered bookmark IPC and Store report a byte-budget rejection without fal
     expect(create).not.toHaveBeenCalled()
     expect(after.documents).toEqual({})
     expect({ tabs: after.tabs, layouts: after.layouts, sessions: after.sessions, activeWorkspaceId: after.activeWorkspaceId }).toEqual(topology)
-  } finally { await dispose?.(); await files.dispose(); await rm(root, { recursive: true, force: true }) }
+  } finally { await dispose?.(); await files.dispose(); await discardFixture() }
 })

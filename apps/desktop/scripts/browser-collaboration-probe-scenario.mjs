@@ -60,7 +60,17 @@ export async function reviewCollaboration(ctx) {
     const { profile } = await rpc.call('browser.profile.inspect', { profileId: profileCreated.current.createdId })
     await probe.cdp.evaluate(`window.agentmux.browser.switchProfile(${q(bid)},${q(profile.id)})`)
     await ctx.nativeFrameReady(ctx.urls[0])
-    const viewport = await probe.cdp.evaluate(`window.agentmux.browser.setViewport(${q(bid)},'tablet')`)
+    const viewport = await probe.cdp.evaluate(`(async () => {
+      const api = window.agentmux.browser, id = ${q(bid)}
+      const changed = Promise.withResolvers()
+      const unsubscribe = api.onEvent(event => {
+        if (event.type === 'updated' && event.browser.id === id && event.browser.viewport === 'tablet') changed.resolve(event.browser)
+      })
+      try {
+        await api.setViewport(id, 'tablet')
+        return await changed.promise
+      } finally { unsubscribe() }
+    })()`)
     assert.equal(viewport.control.owner, 'human')
     assert.equal(viewport.control.agent, null)
     const handoff = { agent: original.control, navigationId: viewport.navigationId, expectedRevision: viewport.control.revision }
