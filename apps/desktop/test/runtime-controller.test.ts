@@ -3442,6 +3442,35 @@ describe('RuntimeController configuration transaction', () => {
       boundary === 'contiguous' ? [foreground + background] : [background])
   })
 
+  it('leaves Native color queries to their original Run through live output and reconnect', async () => {
+    const controller = await configuredController()
+    const client = runtimeFixture.FakeClient.instances[0]!
+    const writes = vi.spyOn(controller, 'write')
+    const session = { kind: 'agent', agentSessionId: 'agent-1', providerId: 'codex', executorId: 'codex',
+      hostId: 'local', workspacePath: _hygiene_fixturePath("repo"), run: { runId: 'run-1' }, retiredRuns: [],
+      createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1) } as const
+    client.eventListener?.({ type: 'agent-session', session })
+    const data = '\x1b]10;?\x07'
+    const dataBytes = Buffer.from(data)
+    const profile = 'xterm_sixel_with_default_colors'
+    const output = { type: 'terminal-output', agentSessionId: session.agentSessionId, run: session.run, data, dataBytes,
+      evidence: { source: 'terminal-output', observedAt: session.createdAt, outputByteRange: { startByte: 0, endByte: data.length } } } as const
+    client.eventListener?.({ ...output, terminalReplies: { profile, queryEndBytes: [], cancelBytes: [data.length - 1] } })
+    client.eventListener?.({ type: 'terminal-snapshot', agentSessionId: session.agentSessionId, afterByte: data.length,
+      run: { ...session.run, kind: 'agent', providerId: session.providerId, executorId: session.executorId,
+        agentSessionId: session.agentSessionId, workspacePath: session.workspacePath, terminalReplyProfile: profile,
+        pid: 123, state: 'running', cols: 80, rows: 24, observedAt: session.createdAt, latestOutputBytes: data.length * 2,
+        acceptedInputBytes: 0, nativeService: null },
+      terminal: { type: 'not-requested' }, gap: null, resizeRevision: 0,
+      replay: [{ type: 'data', runId: session.run.runId, startByte: data.length, endByte: data.length * 2, data, dataBytes }] })
+    const other = { ...session, agentSessionId: 'agent-2', run: { runId: 'run-2' } }
+    client.eventListener?.({ type: 'agent-session', session: other })
+    client.eventListener?.({ ...output, run: other.run, agentSessionId: other.agentSessionId,
+      terminalReplies: { profile: 'xterm_sixel_identity', queryEndBytes: [] } })
+    await vi.waitFor(() => expect(client.writeAgent).toHaveBeenCalledWith(expect.objectContaining({ expectedRun: other.run })))
+    expect(writes).toHaveBeenCalledTimes(1)
+  })
+
   it('shares one retained Run Attachment across concurrent Desktop View leases', async () => {
     const controller = await configuredController()
     const client = runtimeFixture.FakeClient.instances[0]!

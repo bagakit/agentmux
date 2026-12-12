@@ -274,7 +274,7 @@ it('composes overlapping live output once after backfill and preserves each quer
     receive(output(history.length, ''))
     receive(output(history.length, marked, { profile: 'native_dsr_da', queryEndBytes: [end] }))
     receive(output(end - 1, 'n' + live))
-    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith('wheel-attachment', 0))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith('wheel-attachment', 0, history.length))
     terminal.input('\x1b[0n', true)
     expect(write).toHaveBeenCalledExactlyOnceWith(session.control, '\x1b[0n', 'user', expect.anything())
     release()
@@ -300,13 +300,78 @@ it('drops a cursor query spanning a gap and preserves a fresh query in the same 
   const partial = '\x1b[5'
   await liveWriter()(partial)
   await liveWriter(partial.length + 1)('n\x1b[5n')
-  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length)
+  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length, partial.length + 1)
   expect(write.mock.calls.map(([, data]) => data)).toEqual(['\x1b[0n'])
 })
 
 const status = '\x1bP$q'
 const endStatus = '\x1b\\'
 const styleReply = '\x1bP1$r0m' + endStatus
+
+const nativeColors = { profile: 'xterm_sixel_with_default_colors', queryEndBytes: [] } as const
+
+it('cancels Native DCS at ESC before a separate backslash and OSC at BEL without dropping the next live query', async () => {
+  const terminal = await ready(replay('', ordinaryTerminal))
+  const start = fixture.writes.length
+  const prefix = 'Before' + status + 'm\x1b'
+  const tail = '\\' + background + '\x07After'
+  const original = output(0, prefix, { ...nativeColors, cancelBytes: [prefix.length - 1] })
+  await act(async () => {
+    receive(original)
+    await vi.waitFor(() => expect(contents(terminal)).toContain('Before'))
+    receive(output(prefix.length - 1, '\x1b' + tail, {
+      ...nativeColors, cancelBytes: [prefix.length - 1, prefix.length + 1 + background.length]
+    }))
+    await vi.waitFor(() => expect(contents(terminal)).toContain('BeforeAfter'))
+  })
+  expect(write).not.toHaveBeenCalled()
+  expect(Buffer.concat(fixture.writes.slice(start))).toEqual(Buffer.from('Before' + status + 'm\x18' + endStatus + background + '\x18After'))
+  expect(original.event).toMatchObject({ dataBytes: new TextEncoder().encode(prefix) })
+  await liveWriter(prefix.length + tail.length)(status + 'm' + endStatus + 'Z')
+  expect(write.mock.calls.map(([, data]) => data)).toEqual([styleReply])
+  expect(contents(terminal)).toContain('BeforeAfterZ')
+})
+
+it('uses original offsets for both CPR forms after multiple Native string insertions and keeps C1 live', async () => {
+  const terminal = await ready(replay('', ordinaryTerminal))
+  const style = status + 'm' + endStatus
+  const color = '\x1b]10;?;?' + endStatus
+  const normal = style + '\x1b[6n'
+  const special = normal + color + '\x1b[?6n'
+  const source = special + '\u0090$qm\u009cVisible'
+  const raw = new TextEncoder().encode(source)
+  await act(async () => {
+    receive(output(0, raw, { ...nativeColors, queryEndBytes: [normal.length, special.length],
+      cancelBytes: [style.length - 2, normal.length + color.length - 2] }))
+    await vi.waitFor(() => expect(contents(terminal)).toContain('Visible'))
+  })
+  expect(write.mock.calls.map(([, data]) => data)).toEqual([styleReply])
+  expect(raw).toEqual(new TextEncoder().encode(source))
+  const costs = rendererPerformance.snapshot().terminals[0]!
+  expect(costs.liveDelivery.bytes).toBe(raw.length)
+  expect(costs.writes.live.bytes).toBe(raw.length + 2)
+  await liveWriter(raw.length)('XY')
+  expect(contents(terminal)).toContain('VisibleXY')
+})
+
+it('holds only uncertain Native color-profile replies across a split terminator', async () => {
+  const terminal = await ready(replay('', ordinaryTerminal))
+  const before = 'A' + status + 'm'
+  const uncertain = '\x1b\\\x1b[>c\x1b[?6n' + background + '\x07' + status + 'r' + endStatus + 'B' + status + 'm\x1b'
+  const after = '\\' + status + 'm' + endStatus + 'C'
+  await act(async () => {
+    receive(output(0, before, nativeColors))
+    receive(output(before.length, uncertain, { ...nativeColors, queryEndBytes: null }))
+    receive(output(before.length + uncertain.length, after, nativeColors))
+    await vi.waitFor(() => expect(contents(terminal)).toContain('ABC'))
+    terminal.input(styleReply, true)
+  })
+  expect(container.textContent).toContain('Confirming terminal replies')
+  expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([
+    ['\x1bP1$r1;' + terminal.rows + 'r' + endStatus, 'terminal-protocol'],
+    [styleReply, 'terminal-protocol'], [styleReply, 'user']
+  ])
+})
 
 it('waits for the last status terminator byte without holding user input or the display', async () => {
   const terminal = await ready(replay('', ordinaryTerminal))
@@ -353,7 +418,7 @@ it.each(['', '\x1b'])('drops a status query spanning a gap after %j and preserve
   await liveWriter()(partial)
   expect(write).not.toHaveBeenCalled()
   await liveWriter(partial.length + 1)(endStatus.slice(suffix.length) + status + 'm' + endStatus + 'Suffix')
-  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length)
+  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length, partial.length + 1)
   expect(write.mock.calls.map(([, data]) => data)).toEqual([styleReply])
   expect(contents(terminal)).toContain('Suffix')
 })
@@ -410,6 +475,39 @@ it.each([1, 4, clipboard.length, clipboard.length + 1])(
     expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([['z', 'user']])
   })
 
+it.each(['classified', 'unclassified', 'snapshot', 'other run', 'older profile'] as const)(
+  'limits OSC 52 to the original Run clipboard owner after %s output', async source => {
+    const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+    const terminal = await ready(replay(clipboard + '\x07'))
+    const local = source === 'older profile' || source === 'other run'
+    const cursor = clipboard.length + 1
+    const first = 'A' + (source === 'classified' ? '\u009d52;c;YQ==\u009c' : clipboard + '\x07') + 'B'
+    await act(async () => {
+      if (source === 'snapshot') {
+        receive({ type: 'core', hostId: session.hostId, event: { type: 'terminal-snapshot', afterByte: cursor,
+          run: { ...session.control.run, kind: 'agent', agentSessionId: session.id, providerId: 'codex', executorId: 'codex',
+            workspacePath: session.workspacePath, nativeService: null, pid: 123, state: 'running', cols: 80, rows: 24,
+            observedAt: 2, latestOutputBytes: cursor, acceptedInputBytes: 0, terminalReplyProfile: nativeColors.profile },
+          terminal: { type: 'unknown', reason: 'origin_unknown' }, gap: null, resizeRevision: 0, replay: [] } })
+      }
+      if (source === 'other run') {
+        const other = output(cursor, 'foreign', nativeColors)
+        if (other.event.type === 'terminal-output') receive({ ...other, event: { ...other.event, run: { runId: 'another-run' } } })
+      }
+      receive(output(cursor, first, source === 'unclassified' ? { ...nativeColors, queryEndBytes: null }
+        : source === 'classified' ? nativeColors : source === 'older profile' ? { profile: 'xterm_sixel_identity', queryEndBytes: [] } : undefined))
+      await vi.waitFor(() => expect(contents(terminal)).toContain('AB'))
+      terminal.input('x', true)
+    })
+    expect(copied.mock.calls).toEqual(local ? [['a']] : [])
+    const send = liveWriter(cursor + new TextEncoder().encode(first).length)
+    await send(clipboard + '\x1b')
+    await send('\\C\u009d52;c;YQ==\u009cD')
+    expect(contents(terminal)).toContain('ABCD')
+    expect(copied.mock.calls).toEqual(local ? [['a'], ['a'], ['a']] : [])
+    expect(write.mock.calls.map(([, data, origin]) => [data, origin])).toEqual([['x', 'user']])
+  })
+
 it('keeps split UTF-8 C1 controls live and never dispatches an Agent color reply from the view', async () => {
   const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await ready(replay(''))
@@ -431,7 +529,7 @@ it('drops an unfinished OSC at a gap and accepts a later complete request', asyn
   const partial = clipboard + '\x1b'
   await liveWriter()(partial)
   await liveWriter(partial.length + 1)('\\' + clipboard + '\x07Suffix')
-  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length)
+  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length, partial.length + 1)
   expect(copied.mock.calls).toEqual([['a']])
   expect(contents(terminal)).toContain('Suffix')
 })
@@ -581,7 +679,7 @@ it('recovers an oversized startup event from the original attachment even withou
     release(replay(''))
     await vi.waitFor(() => expect(contents(terminal)).toContain('Recovered'))
   })
-  expect(history.mock.calls).toEqual([['wheel-attachment', 0]])
+  expect(history.mock.calls).toEqual([['wheel-attachment', 0, bytes.length]])
   expect(recover).not.toHaveBeenCalled()
   expect(attach).toHaveBeenCalledOnce()
 })
@@ -607,7 +705,7 @@ it('renders split original UTF-8 from byte-only Desktop events', async () => {
 
 const noNativeQueries = { profile: 'native_dsr_da', queryEndBytes: [] } as const
 
-it.each(['reveal', 'document', 'retire', 'absent', 'unknown', 'owned', 'bytes', 'items'] as const)(
+it.each(['reveal', 'document', 'retire', 'absent', 'unknown', 'owned', 'string', 'bytes', 'items'] as const)(
   'ends a hidden wait on %s without waiting for the cadence timer', async reason => {
     const terminal = await ready(replay(''))
     await render(session, false)
@@ -645,6 +743,7 @@ it.each(['reveal', 'document', 'retire', 'absent', 'unknown', 'owned', 'bytes', 
         if (reason === 'absent') receive(output(next, 'B'))
         if (reason === 'unknown') receive(output(next, 'B', { ...noNativeQueries, queryEndBytes: null }))
         if (reason === 'owned') receive(output(next, '\x1b[5n', { ...noNativeQueries, queryEndBytes: [next + 4] }))
+        if (reason === 'string') receive(output(next, background + '\x07', { ...nativeColors, cancelBytes: [next + background.length] }))
         if (reason === 'bytes') receive(output(next, new Uint8Array(64 * 1024), noNativeQueries))
         if (reason === 'items') {
           for (let i = 0; i < 4095; i++) receive(output(next + i, 'B', noNativeQueries))

@@ -80,6 +80,51 @@ it('trims duplicate source bytes before projecting only query ends in the select
   expect(raw.dataBytes).toEqual(original)
 })
 
+it('projects mixed edits in original half-open intervals, including every queue and repair split', () => {
+  const start = 10
+  const raw = chunkOf(start, 'A\x1b\\n\x07B\x1b\\cZ')
+  const marked = { ...raw, queryEndBytes: [14, 19], cancelBytes: [11, 14, 16] }
+  const displayed = ['A', '\x18\x1b', '\\', '\x18', '\x18', 'B', '\x18\x1b', '\\', '\x18', 'Z']
+  const original = raw.dataBytes.slice()
+  for (let cut = 1; cut < displayed.length; cut++) {
+    const queue = new TerminalLiveOutputQueue()
+    queue.admit(marked)
+    const first = composeTerminalLiveOutputWrite(queue.take(cut).batch, start)
+    expect(first.cursor).toBe(start + cut)
+    expect(queue.byteLength).toBe(displayed.length - cut)
+    const rest = composeTerminalLiveOutputWrite([...queue.take().batch, marked], first.cursor)
+    expect(rest.cursor).toBe(raw.endByte)
+    expect(Buffer.concat([first.dataBytes, rest.dataBytes]).toString()).toBe(displayed.join(''))
+
+    queue.admit(marked)
+    const spans = planTerminalRepair(queue, start, raw.endByte)
+    const parts = [...spans([chunkOf(start, '.'.repeat(cut)), chunkOf(start + cut, '.'.repeat(displayed.length - cut))], start)]
+    expect(parts.flatMap(group => group.parts.map(part => [part.endByte, new TextDecoder().decode(part.dataBytes)]))).toEqual([
+      [start + cut, displayed.slice(0, cut).join('')], [raw.endByte, displayed.slice(cut).join('')]
+    ])
+  }
+  expect(raw.dataBytes).toEqual(original)
+})
+
+it.each([16, 16384])('borrows the unmarked overlap suffix without walking %i preceding string edits', count => {
+  const raw = chunkOf(0, '\x07'.repeat(count) + 'tail\x1b\\')
+  let reads = 0
+  const cancelBytes = new Proxy([...Array.from({ length: count }, (_, i) => i), count + 4], {
+    get(target, key, receiver) {
+      if (key !== 'length') reads++
+      return Reflect.get(target, key, receiver)
+    }
+  })
+  const marked = { ...raw, queryEndBytes: [], cancelBytes }
+  const suffix = composeTerminalLiveOutputWrite([marked, marked], count, count + 4)
+  expect(suffix.dataBytes.buffer).toBe(raw.dataBytes.buffer)
+  expect(new TextDecoder().decode(suffix.dataBytes)).toBe('tail')
+  expect(reads).toBeLessThan(24)
+  const last = composeTerminalLiveOutputWrite([marked], suffix.cursor)
+  expect(last.dataBytes).toEqual(Uint8Array.of(24, 27, 92))
+  expect(last.cursor).toBe(raw.endByte)
+})
+
 it('uses the same original completion positions across a repair cut without marking history', () => {
   const queue = new TerminalLiveOutputQueue()
   queue.admit({ ...chunkOf(0, 'ABCDEFG'), queryEndBytes: [2, 4, 6] })

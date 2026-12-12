@@ -47,6 +47,25 @@ afterEach(() => vi.useRealTimers())
 const settle = () => vi.advanceTimersByTimeAsync(20)
 
 describe('original Run passive mobile reader', () => {
+  it('projects Native replies only on the live suffix and keeps the original cursor after inserted CAN', async () => {
+    const h = harness(snapshot(encode('A')))
+    h.reader.setVisible(true)
+    await settle()
+    await vi.waitFor(() => expect(h.reader.facts().cursor).toBe(1))
+    const raw = 'A\x1bP$qm\x1b\\\x1b]11;?\x07\x1b[6n'
+    const dataBytes = encode(raw)
+    h.emit({ type: 'terminal-output', run: { runId: 'run-original' }, agentSessionId: 'session-original', data: '', dataBytes,
+      terminalReplies: { profile: 'xterm_sixel_with_default_colors', queryEndBytes: [raw.length], cancelBytes: [6, 14] },
+      evidence: { source: 'terminal-output', observedAt: 1, outputByteRange: { startByte: 0, endByte: raw.length } } })
+    h.output(raw.length, encode('Z'))
+    await settle()
+    await vi.waitFor(() => expect(h.reader.facts().cursor).toBe(raw.length + 1))
+    expect(h.bytes).toEqual([...encode('A\x1bP$qm\x18\x1b\\\x1b]11;?\x18\x1b[6\x18Z')])
+    expect(dataBytes).toEqual(encode(raw))
+    expect(h.replay).not.toHaveBeenCalled()
+    await h.reader.dispose()
+  })
+
   it('coalesces fragmented replay on each side of the original resize', async () => {
     const attachment = snapshot(encode('a'.repeat(50) + 'b'.repeat(50)), {
       checkpoint: 0, restore: 'R', resizes: [{ throughByte: 50, resizeRevision: 1, size: { cols: 61, rows: 19 } }]
