@@ -4,6 +4,8 @@ export default {
   ...base,
   test: {
     ...base.test,
+    // Pass the transformed Desktop graph in memory instead of staging it on disk for forks.
+    pool: 'threads' as const,
     include: [
       'apps/desktop/test/terminal-batch-ipc.test.ts',
       'apps/desktop/test/terminal-live-queue-cost.test.tsx',
