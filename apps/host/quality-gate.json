@@ -47,6 +47,9 @@
     "project-knowledge-scan": "apps/host/test/project-knowledge.test.ts",
     "project-template-creation": "apps/host/test/project-knowledge-template.test.ts",
     "project-links": "apps/host/test/project-continuity.test.ts",
+    "topic-storage-upgrade": "apps/host/test/topic-storage-upgrade.test.ts",
+    "topic-storage-index": "apps/host/test/topic-storage-index.test.ts",
+    "topic-storage-resume": "apps/host/test/topic-storage-cli.node-test.mjs",
     "managed-topic-membership": "apps/desktop/test/topic-category-spatial.test.ts",
     "managed-topic-creation": "apps/desktop/test/topic-knowledge-owner.test.ts",
     "project-managed-resources": "apps/host/test/project-managed-resources.test.ts",
@@ -97,6 +100,9 @@
       "context-delivery",
       "project-knowledge-scan",
       "project-links",
+      "topic-storage-upgrade",
+      "topic-storage-index",
+      "topic-storage-resume",
       "managed-topic-membership",
       "managed-topic-creation",
       "project-managed-resources",
@@ -116,5 +122,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "80302441b9194c244db9d622bd8161a7ceaf4a72c4f6d7989cb0b16d1a1c6865"
+  "revision": "0e7ded8461926329bb02fe9a8f9e23b0d25075eee34561e07bbc08369f4efd41"
 }
