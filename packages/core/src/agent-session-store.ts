@@ -4234,6 +4234,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         'captured_input_projection', 'captured_streams', 'prompt_message_locations', 'prompt_admissions', 'future_intents', 'startup_observation_history']) {
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue
         const key = table === 'captured_order_seed_members' ? 'epoch,first_sequence'
+          : table === 'captured_order_roots' ? 'epoch,through_sequence'
+          : table === 'captured_order_cuts' ? 'epoch,baseline'
           : table === 'prompt_message_locations' ? 'message_id,run_id,record_id' : 'rowid'
         const deleted = this.db.prepare(`DELETE FROM ${table} WHERE session_id=? AND (${key}) IN
           (SELECT ${key} FROM ${table} WHERE session_id=? LIMIT 128)`).run(id, id)
