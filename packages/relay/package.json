@@ -36,6 +36,10 @@
       "types": "./dist/gateway.d.ts",
       "import": "./dist/gateway.js"
     },
+    "./upgrade": {
+      "types": "./dist/upgrade.d.ts",
+      "import": "./dist/upgrade.js"
+    },
     "./local": {
       "types": "./dist/local-adapter.d.ts",
       "import": "./dist/local-adapter.js"

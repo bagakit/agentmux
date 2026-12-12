@@ -1,3 +1,4 @@
+import { rejectUpgrade } from '@agentmux/relay/upgrade'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { Readable, Writable } from 'node:stream'
@@ -123,7 +124,7 @@ export async function runAgentExecutionFrontend(options: AgentExecutionFrontendO
     const failure = token?.startsWith('unverified/') && /^[A-Z][A-Z0-9_]{0,79}$/u.test(token.slice(11)) ? token.slice(11) : undefined
     const ordinary = supplied.length === expected.length && timingSafeEqual(supplied, expected)
     if (closing || request.socket.remoteAddress !== '127.0.0.1' || !(ordinary || failure && relay || token && relay?.available(token))) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      rejectUpgrade(socket)
       return
     }
     server.handleUpgrade(request, socket, head, connection => {

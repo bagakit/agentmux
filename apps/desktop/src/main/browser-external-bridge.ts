@@ -1,3 +1,4 @@
+import { rejectUpgrade } from '@agentmux/relay/upgrade'
 import { mintObjectId, isObjectId } from '@agentmux/core/object-id'
 import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -156,7 +157,7 @@ export class ExternalBrowserBridge {
       server.on('upgrade', (request, socket, head) => {
         const match = /^chrome-extension:\/\/([a-p]{32})$/.exec(request.headers.origin ?? '')
         if (request.url !== '/shared-tab' || !match || this.disposed || this.connections.size + sockets.clients.size >= 16) {
-          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return
+          rejectUpgrade(socket); return
         }
         sockets.handleUpgrade(request, socket, head, ws => this.accept(ws, match[1]!))
       })
