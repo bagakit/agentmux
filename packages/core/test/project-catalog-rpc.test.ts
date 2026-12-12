@@ -6,6 +6,7 @@ import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
+import { INBOX_CATEGORY_ID, projectDescription } from '../src/spatial-graph.js'
 import { homeZoneId } from '../src/space-identity.js'
 import { mintObjectId } from '../src/object-id.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -20,6 +21,33 @@ async function fixture() {
   onTestFinished(() => client.dispose())
   return { root, store, client }
 }
+
+it('projects Inbox only for the default identity and keeps the saved graph unchanged on reads', async () => {
+  const { root, store, client } = await fixture()
+  const projects = [INBOX_CATEGORY_ID, mintObjectId()].map(categoryId => ({
+    categoryId, spaceId: mintObjectId(), hostId: 'local', directoryPath: join(root, categoryId), title: '未分类'
+  }))
+  const original = await store.commit({ expectedRevision: 0, graph: {
+    spaces: projects.map(({ spaceId, hostId, directoryPath, title }) => ({ spaceId, hostId, directoryPath, name: title,
+      kind: 'container', projectId: null })),
+    resources: Object.fromEntries(projects.map(project => ['space:' + project.spaceId, { ...project, kind: 'topic-category' }])),
+    zones: [], bindings: [], tabs: [], regions: [], layouts: {}, tabLayouts: {}
+  } })
+  const result = await client.call('project.ls', {})
+  expect(result.projects.map(project => project.name)).toEqual(['Inbox', '未分类'])
+  const { graph } = original
+  expect(graph.spaces.map(space => projectDescription(graph, space)?.title)).toEqual(['Inbox', '未分类'])
+  const command = await runCompiledObjectCli(['project', 'ls'], objectCliEnvironment(root))
+  expect(command.code, command.stderr).toBe(0)
+  expect(JSON.parse(command.stdout).result).toEqual(result)
+  expect(await store.read()).toEqual(original)
+  const inbox = graph.spaces[0]!
+  inbox.name = 'Personal notes'
+  Object.assign(graph.resources['space:' + inbox.spaceId]!, { title: inbox.name })
+  await store.commit({ graph, expectedRevision: original.revision })
+  expect((await client.call('project.ls', { spaceId: inbox.spaceId })).projects).toMatchObject([{ name: inbox.name }])
+  expect(projectDescription(graph, inbox)?.title).toBe(inbox.name)
+})
 
 it('reads both Project origins from the same revision through RPC and the compiled CLI', async () => {
   const { root, store, client } = await fixture()
