@@ -4337,6 +4337,7 @@ export class AgentMuxClient {
             const cohort: Awaited<ReturnType<NonNullable<AgentProvider['recoveryFiles']>>> = provider.recoveryFiles ? await provider.recoveryFiles(context) : { files: handle.transcriptPath ?
               [{ id: 'retained-transcript', path: handle.transcriptPath, format: 'file' as const }] : [], gaps: ['RECOVERY_NATIVE_COHORT_UNQUALIFIED'] }
             for (const code of cohort.gaps) gaps.push({ sourceId: providerSource, memberId: id, code })
+            const cohortStart = members.length
             for (const native of cohort.files) {
               const memberId = JSON.stringify([id, native.id]), file = join(directory, recoveryDigest(memberId))
               try {
@@ -4345,7 +4346,7 @@ export class AgentMuxClient {
             }
             try { await cohort.assertCurrent?.() }
             catch (error) {
-              for (let index = members.length - 1; index >= 0; index--) if (JSON.parse(members[index]!.id)[0] === id) members.splice(index, 1)
+              members.length = cohortStart
               throw error
             }
           } catch (error) { gaps.push({ sourceId: providerSource, memberId: id, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
