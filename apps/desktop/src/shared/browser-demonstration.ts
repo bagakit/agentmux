@@ -25,3 +25,9 @@ export type BrowserDemonstrationDocument = { version: 1; drafts: BrowserDemonstr
 
 /** The live Browser projection and read API share this single draft/warning contract. */
 export type BrowserDemonstrationState = { draft: BrowserDemonstrationDraft | null; suggestions?: BrowserDemonstrationSuggestion[]; warning?: string }
+
+export type BrowserDemonstrationReference = Pick<BrowserDemonstrationDraft, 'id' | 'browserId' | 'revision'>
+export type BrowserDemonstrationHistory = {
+  drafts: (BrowserDemonstrationReference & Pick<BrowserDemonstrationDraft, 'status' | 'startedAt'> & { stepCount: number })[]
+  warning?: string
+}

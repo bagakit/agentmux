@@ -2567,6 +2567,9 @@ export type AgentMuxDesktopApi = {
     startDemonstration(id: string): Promise<BrowserDemonstrationState>
     stopDemonstration(id: string): Promise<BrowserDemonstrationState>
     getDemonstration(id: string): Promise<BrowserDemonstrationState>
+    listDemonstrations(): Promise<import('./browser-demonstration').BrowserDemonstrationHistory>
+    inspectDemonstration(ref: import('./browser-demonstration').BrowserDemonstrationReference): Promise<import('./browser-demonstration').BrowserDemonstrationDraft>
+    discardDemonstration(ref: import('./browser-demonstration').BrowserDemonstrationReference): Promise<boolean>
     getTaskAssets(id: string): Promise<BrowserTaskAssetState>
     /** Control requests never grant a trusted human checkpoint or return input control. */
     prepareAgentWorkspace(input: import('@agentmux/core/control').BrowserAgentWorkspaceParams): Promise<import('@agentmux/core/control').BrowserAgentWorkspaceResult>

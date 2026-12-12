@@ -2960,6 +2960,27 @@ export async function registerIpc(args: {
   handleWithEvent('browser:stopDemonstration', async (event, id: string) => {
     return await browsers.stopDemonstration(id)
   })
+  handleWithEvent('browser:listDemonstrations', () => browserDemonstrations.history())
+  handleWithEvent('browser:inspectDemonstration', (_event, ref: import('../shared/browser-demonstration.js').BrowserDemonstrationReference) =>
+    browserDemonstrations.inspect(ref))
+  handleWithEvent('browser:discardDemonstration', async (event, ref: import('../shared/browser-demonstration.js').BrowserDemonstrationReference) => {
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    const removed = await browserDemonstrations.discard(ref, async draft => {
+      if (!parent || parent.isDestroyed()) return false
+      const answer = await dialog.showMessageBox(parent, {
+        type: 'warning', message: 'Remove this recording draft?',
+        detail: `Recording ${draft.id} · Browser ${draft.browserId} · ${draft.steps.length} steps\nThis cannot be undone. Saved tasks and their runs will remain.`,
+        buttons: ['Keep draft', 'Remove draft'], defaultId: 0, cancelId: 0, noLink: true
+      })
+      return !parent.isDestroyed() && answer.response === 1
+    })
+    if (removed) {
+      // A closed source does not have to be recreated to discard a saved draft.
+      try { if (browsers.target(ref.browserId)) await browsers.getDemonstration(ref.browserId) }
+      catch { console.warn('The updated demonstration could not be published to the original page.') }
+    }
+    return removed
+  })
   handleWithEvent('browser:getDemonstration', async (event, id: string) => {
     await ensureBrowser(id)
     return await browsers.getDemonstration(id)

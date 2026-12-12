@@ -3,7 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { durableWriteFile } from '@agentmux/core'
 import type { BrowserReplayTarget } from '@agentmux/browser/model'
-import type { BrowserDemonstrationDocument, BrowserDemonstrationDraft, BrowserDemonstrationStep } from '../shared/browser-demonstration.js'
+import type { BrowserDemonstrationDocument, BrowserDemonstrationDraft, BrowserDemonstrationStep, BrowserDemonstrationReference, BrowserDemonstrationHistory } from '../shared/browser-demonstration.js'
 
 export const BROWSER_DEMONSTRATION_FILE = 'browser-demonstration-drafts.json'
 const MAX_DRAFTS = 32
@@ -102,7 +102,7 @@ export class BrowserDemonstrationRecorder {
       const browserId = identity(input.browserId)
       const existing = this.current(browserId)
       if (existing?.status === 'recording') return copy(existing)
-      if (this.document.drafts.length >= MAX_DRAFTS) throw new Error('Recording draft budget reached; retain or remove existing drafts before recording again.')
+      if (this.document.drafts.length >= MAX_DRAFTS) throw new Error('Recording draft budget reached. Open Recording history and remove a stopped or interrupted draft to record again.')
       const at = this.now()
       const draft: BrowserDemonstrationDraft = {
         id: this.allocateId(), browserId, navigationId: identity(input.navigationId),
@@ -197,6 +197,44 @@ export class BrowserDemonstrationRecorder {
     return draft ? copy(draft) : null
   }
   async list(): Promise<BrowserDemonstrationDraft[]> { await this.ready(); return copy(this.document.drafts) }
+
+  /** History remains accessible from another Browser after its original page closes. */
+  async history(): Promise<BrowserDemonstrationHistory> {
+    await this.ready()
+    const drafts = this.document.drafts.map(({ id, browserId, revision, status, startedAt, steps }) =>
+      ({ id, browserId, revision, status, startedAt, stepCount: steps.length })).reverse()
+    return { drafts, ...(this.warning ? { warning: this.warning } : {}) }
+  }
+
+  private original(ref: BrowserDemonstrationReference): BrowserDemonstrationDraft {
+    const draft = this.document.drafts.find(item => item.id === ref.id && item.browserId === ref.browserId && item.revision === ref.revision)
+    if (!draft) throw new Error('This recording changed or is no longer available. Refresh Recording history.')
+    return draft
+  }
+
+  async inspect(ref: BrowserDemonstrationReference): Promise<BrowserDemonstrationDraft> {
+    await this.ready()
+    return copy(this.original(ref))
+  }
+
+  async discard(ref: BrowserDemonstrationReference, confirm: (draft: BrowserDemonstrationDraft) => Promise<boolean>): Promise<boolean> {
+    const target = { id: ref.id, browserId: ref.browserId, revision: ref.revision }
+    const original = await this.inspect(target)
+    if (original.status === 'recording') throw new Error('Stop the original recording before removing its draft.')
+    if (this.loadUnavailable) throw new Error(this.warning)
+    // The native confirmation must not hold up another Browser's recording.
+    if (!await confirm(original)) return false
+    return this.change(async () => {
+      const current = this.original(target)
+      if (current.status === 'recording') throw new Error('Stop the original recording before removing its draft.')
+      const next = { ...this.document, drafts: this.document.drafts.filter(item => item !== current) }
+      try { await this.store.save(copy(next)) }
+      catch { throw new Error('Recording removal is unconfirmed. The live draft is retained. Check storage before trying again.') }
+      this.document = next
+      this.warning = undefined
+      return true
+    })
+  }
 
   private current(browserId: string): BrowserDemonstrationDraft | undefined {
     for (let index = this.document.drafts.length - 1; index >= 0; index -= 1) {
