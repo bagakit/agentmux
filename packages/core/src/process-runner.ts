@@ -102,6 +102,10 @@ export const runProcess: ProcessRunner = async (command, args, options = {}) => 
       }, 1_500)
     }
 
+    // A child can decline input before it exits. Keep its actual failure and
+    // diagnostics, but never claim successful input if the write itself failed.
+    let inputFailure: Error | undefined
+    child.stdin.on('error', error => { inputFailure = error })
     child.once('error', finishError)
     child.stdout.on('data', (chunk) => accept(stdout, chunk))
     child.stderr.on('data', (chunk) => accept(stderr, chunk))
@@ -115,6 +119,10 @@ export const runProcess: ProcessRunner = async (command, args, options = {}) => 
       settled = true
       if (timeout) clearTimeout(timeout)
       options.signal?.removeEventListener('abort', abort)
+      if (code === 0 && inputFailure && options.input !== undefined) {
+        reject(inputFailure)
+        return
+      }
       const capturedStdout = Buffer.concat(stdout)
       resolve({
         stdout: capturedStdout.toString('utf8'),
