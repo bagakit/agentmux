@@ -18,11 +18,10 @@
 .host-network__policy dd { margin: 0; color: var(--text-2); font-size: 11px; overflow-wrap: anywhere; }
 .host-network__path { display: grid; gap: 8px; }
 .host-network__path ol { display: grid; gap: 0; list-style: none; padding: 0; margin: 0; border-block: 1px solid var(--line-soft); }
-.host-network__path li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
-.host-network__path li > :first-child { grid-column: 1; grid-row: 1 / span 3; align-self: stretch; padding: 2px 8px 0 0; border-right: 1px solid var(--line-soft); line-height: 1.7; overflow-wrap: anywhere; }
+.host-network__path li { color: var(--text-3); display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+.host-network__path li > :first-child { color: inherit; grid-column: 1; grid-row: 1 / span 3; align-self: stretch; padding: 2px 8px 0 0; border-right: 1px solid var(--line-soft); line-height: 1.7; overflow-wrap: anywhere; }
 .host-network__path li > :not(:first-child) { grid-column: 2; }
-.host-network__path li:last-child { border-bottom: 0; }
-.host-network__path li:last-child > :first-child { color: var(--text-2); }
+.host-network__path li:last-child { border-bottom: 0; color: var(--text-2); }
 .host-network__path li small { color: var(--text-3); font: 9px var(--font-mono); letter-spacing: .03em; }
 .host-network__path li span, .host-network__path li code { color: var(--text-2); font-size: 11px; overflow-wrap: anywhere; user-select: text; }
 .host-network__path li code { color: var(--text); font-size: 12px; line-height: 1.5; }
