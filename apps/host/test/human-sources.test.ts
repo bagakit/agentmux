@@ -99,7 +99,13 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   expect(history.events[0]).toMatchObject({ text:content.slice(0,240),truncated:true })
   const sequence = history.next
   expect(await cli('item',{source,sequence})).toMatchObject({source,sequence,event:{text:content}})
-  expect((await cli('history',{source,after:sequence})).events[0].text).toBe('second')
+  const second = (await cli('history',{source,after:sequence})).events[0]
+  expect(second.text).toBe('second')
+  const preview = await cli('sources',{source,previews:true})
+  expect(preview.sources[0].latest).toEqual(second)
+  const recent = await cli('history',{source,recent:true,limit:1})
+  expect(recent).toEqual({source,events:[second],next:second.sequence})
+  expect(await cli('history',{source,recent:true,after:recent.next})).toEqual({source,events:history.events,next:null})
   expect(requests).toEqual(['','private-cursor'])
   expect(await cli('source',{source,enabled:true,retention:'full',continuous:true})).toMatchObject({continuous:true})
   expect((await cli('source',{source,enabled:true,retention:'full',continuous:false})).continuous).toBeFalsy()
