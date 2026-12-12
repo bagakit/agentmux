@@ -1,10 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from './errors.js'
 import type { AgentTakeoverQuery } from './agent-takeover.js'
-import { deliveryBounds, deliveryCursor, parseAgentTakeoverRoute, type AgentTakeoverRoute } from './agent-takeover-route.js'
+import { deliveryBounds, deliveryCursor, parseAgentTakeoverRoute, type DeliverySelection, type LocatedDelivery } from './agent-takeover-route.js'
 
-export type LocatedDelivery = { sequence: number; route: AgentTakeoverRoute & { source: NonNullable<AgentTakeoverRoute['source']> } }
-export type DeliverySelection = { routes: LocatedDelivery[]; nextCursor: string | null; unindexed: boolean }
 const empty = (): DeliverySelection => ({ routes: [], nextCursor: null, unindexed: false })
 // The independent delivery path never depends on this projection. Its watermark describes a complete
 // prefix of original typed routes. A missing index or mutation of an old row invalidates that prefix.

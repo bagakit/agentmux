@@ -42,9 +42,9 @@ import { prepareMessageInputRepresentation, messageInputWireMatches } from './ag
 import { browserInputContextFields } from './browser-input-context.js'
 import { normalizeOperationDevice } from './operation-device.js'
 import { configureMessageJournal, initializeRestorationHoldIndex, initializeInputDeliveryIndex, initializeInputWaitingIndex, inputControlJournalSchema, messageRouteJournalSchema, mainInputRouteJournalSchema, messageObservationJournalSchema, messageObservationQuery, dispatchDiscoveryJournalSchema, messageReplyJournalSchema, initializeMessageEventIndex, messageBroadcastJournalSchema, openMessageJournal, openMessageJournalSnapshot, syncMessageJournal } from './agent-message-journal.js'
-import { initializeDeliveryParticipants, selectDeliveryParticipants, type DeliverySelection } from './agent-takeover-route-index.js'
+import { initializeDeliveryParticipants, selectDeliveryParticipants } from './agent-takeover-route-index.js'
 import type { AgentTakeoverQuery } from './agent-takeover.js'
-import { parseAgentTakeoverRoute, type AgentTakeoverRoute } from './agent-takeover-route.js'
+import { parseAgentTakeoverRoute, type AgentTakeoverRoute, type DeliverySelection } from './agent-takeover-route.js'
 import { assertAgentMessageRouteIntent, validateAgentMessageRoute, type AgentMessageRoute } from './agent-message-route.js'
 import { agentInputJournalKey, agentInputDeliveryKey, validateAgentInputRetry, validateAgentInputControlId, validateAgentInputDeliveryKey, validateAgentInputWaitRef, isRestorableLocalPromptInput,
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputWaitControl,

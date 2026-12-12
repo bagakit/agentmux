@@ -23,6 +23,9 @@ export type AgentTakeoverRoute = {
   promptDigest: string
 } & (Endpoints | { source?: never; recipient?: never })
 
+export type LocatedDelivery = { sequence: number; route: AgentTakeoverRoute & { source: NonNullable<AgentTakeoverRoute['source']> } }
+export type DeliverySelection = { routes: LocatedDelivery[]; nextCursor: string | null; unindexed: boolean }
+
 type InputKey = NonNullable<AgentTakeoverDeliveryResult['inputKey']>
 export type AgentTakeoverDeliveryRecord = {
   sequence: number
