@@ -534,12 +534,82 @@ it('parses a retained suffix on the new grid when the Core read spans a queued r
     write(bytes, callback)
   })
   await act(async()=>{
-    fixture.receive!({type:'core',hostId:'local',event:{type:'terminal-resized',run:control.run,cols:132,rows:45,throughByte,resizeRevision:1}} as RuntimeEvent)
+    resizeBeforeLive(throughByte)
     burst(after,throughByte)
   })
   await waitParsedTail(after)
   expect(writes).toEqual([{ cols: 80, text: before }, { cols: 132, text: after }])
   expect(Buffer.concat(terminal.parsedBytes)).toEqual(Buffer.from(initialText+before+after))
+})
+
+function resizeBeforeLive(throughByte: number) {
+  fixture.receive!({ type: 'core', hostId: 'local', event: { type: 'terminal-resized', run: control.run,
+    cols: 132, rows: 45, throughByte, resizeRevision: 1 } } as RuntimeEvent)
+}
+
+it('finishes a 64 KiB page and its last byte before resizing, then parses the queued live output once', async () => {
+  const seed = '\x1b[?1049h'
+  // The final H must clamp column 120 to 80 on the old grid. The live move uses the new grid.
+  const first = seed + '\x1b[1;120'.padStart(64 * 1024, '\0')
+  const retained = first + 'H'
+  const live = 'A\x1b[2;120HB\r\n'
+  const read = vi.fn(async (_run, after) => replay(retained, after))
+    .mockResolvedValueOnce(replay(first, seed.length))
+  const { controller } = controllerFixture(read)
+  fixture.replay.mockImplementation((lease, after) => controller.readSessionReplay(7, lease, after))
+  const terminal = await mountInitial(seed)
+  await act(async () => {
+    resizeBeforeLive(retained.length)
+    burst(live, retained.length)
+  })
+  await waitParsedTail(live)
+  expect(read.mock.calls).toEqual([[control.run, seed.length], [control.run, first.length]])
+  expect(terminal.buffer.active.getLine(0)?.getCell(79)?.getChars()).toBe('A')
+  expect(terminal.buffer.active.getLine(1)?.getCell(119)?.getChars()).toBe('B')
+  expect(terminal.written.join('')).toBe(retained + live)
+  expect(document.body.textContent).not.toContain('Retry reading history')
+})
+
+it.each(['empty', 'failed', 'empty before resize'])('keeps live input and retries only the unread suffix when the second read is %s', async outcome => {
+  const resize = outcome === 'empty before resize'
+  // Replaying G on the new grid would move to column 120. An uncancelled CSI would swallow the f in fresh.
+  const first = initial + 'recovered\r\n' + (resize ? '\x1b[120' : '')
+  const missing = resize ? 'G' : 'still missing\r\n'
+  const live = 'fresh\r\n'
+  const original = first + missing + live
+  const read = vi.fn(async (_run, after) => replay(original, after))
+    .mockResolvedValueOnce(replay(first, initial.length))
+  if (outcome === 'failed') read.mockRejectedValueOnce(new Error('History read failed'))
+  else read.mockResolvedValueOnce(replay('', 0))
+  const { controller } = controllerFixture(read)
+  fixture.replay.mockImplementation((lease, after) => controller.readSessionReplay(7, lease, after))
+  const terminal = await mountInitial()
+  const startRow = terminal.buffer.active.baseY + terminal.buffer.active.cursorY
+  const throughByte = first.length + missing.length
+  await act(async () => {
+    if (resize) resizeBeforeLive(throughByte)
+    burst(live, throughByte)
+  })
+  await waitParsedTail(live)
+  await act(async () => { terminal.input('k', true); burst('later\r\n', original.length) })
+  await waitParsedTail('later\r\n')
+  expect(fixture.write).toHaveBeenCalledExactlyOnceWith(control, 'k', 'user', expect.anything())
+  if (resize) expect(terminal.cols).toBe(132)
+  expect([0, 1, 2].map(offset => terminal.buffer.active.getLine(startRow + offset)?.translateToString(true)))
+    .toEqual(['recovered', 'fresh', 'later'])
+  expect(read.mock.calls).toEqual([[control.run, initial.length], [control.run, first.length]])
+  expect(document.body.textContent).toContain('Earlier output may still be available.')
+  expect(document.body.textContent).not.toContain('Runtime reported a history gap')
+  expect(document.querySelector('.terminal-gap-details')).toBeNull()
+  const before = terminal.written.join('')
+  expect(before).toContain(first)
+  expect(before).not.toContain(missing)
+  const retry = [...document.querySelectorAll<HTMLButtonElement>('.terminal-service-window button')]
+    .find(button => button.textContent === 'Retry reading history')
+  await act(async () => retry!.click())
+  expect(read.mock.calls.map(call => call[1])).toEqual([initial.length, first.length, first.length])
+  expect(document.querySelector('.terminal-history-recovered pre')?.textContent).toBe(missing)
+  expect(terminal.written.join('')).toBe(before)
 })
 
 it('treats an empty no-Gap Core read as unknown continuity, keeping live output and a truthful failure notice', async () => {

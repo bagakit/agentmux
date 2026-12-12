@@ -243,7 +243,7 @@ it('cold rebuild restores the original reading through an explicit source in a l
 
 it('cold rebuild keeps the later Region position across an older reply and a second release', async () => {
   const tail = 'CONFIRMED'
-  const position = { seedId: 'd04816ae-21e2-4f3c-a15a-24536d835243', throughByte: fence + tail.length, resizeRevision: 3 }
+  const position = { seedId: '00000000-0000-4000-8000-000000000002', throughByte: fence + tail.length, resizeRevision: 3 }
   const at = (bytes: string) => {
     const value = attachment(history, bytes)
     if (value.terminal.type !== 'basic-vt') throw new Error('Expected a checkpoint')
@@ -568,6 +568,35 @@ it('live reconnect does not clear an older unfilled Runtime history gap after ap
   expect(container.textContent).toContain('Earlier scrollback is unavailable')
   expect(terminal.buffer.normal.getLine(0)?.translateToString(true)).toBe('ROW000')
   expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
+it('live reconnect does not paint an alternate-screen suffix on the normal screen after a short read across resize', async () => {
+  const seed = '\x1bcNORMAL'
+  const terminal = await ready(attachment(seed))
+  const prefix = '-PAGE\x1b[?1049'
+  const first = attachment(seed, prefix)
+  const beforeResize = prefix + 'h'
+  const resize = { throughByte: fence + beforeResize.length, resizeRevision: 4, size: { cols: 94, rows: 24 } }
+  const read = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [], gap: null })
+    .mockResolvedValueOnce({ replay: first.replay, gap: null })
+  await deliver({ type: 'core', hostId: 'local', event: { type: 'terminal-resized', run: session.control.run,
+    throughByte: resize.throughByte, resizeRevision: resize.resizeRevision, ...resize.size } })
+  expect(read.mock.calls.map(call => call[1])).toEqual([fence, first.session.latestOutputBytes])
+  expect(terminal.cols).toBe(resize.size.cols)
+  const normal = () => terminal.buffer.normal.getLine(0)?.translateToString(true)
+  expect(normal()).toBe('NORMAL-PAGE')
+
+  // The snapshot contains the missing h, but the retained parser never entered the alternate screen.
+  const reconnect = attachment(seed, beforeResize + '\x1b[HALT-ONLY', fence, [resize])
+  await deliver(snapshot(reconnect))
+  expect(normal()).toBe('NORMAL-PAGE')
+  expect(container.textContent).toContain('existing display may be incomplete')
+  await act(() => terminal.input('k', true))
+  expect(vi.mocked(api.sessions.write).mock.calls.map(call => call.slice(0, 3))).toEqual([[session.control, 'k', 'user']])
+  await deliver(output(reconnect.session.latestOutputBytes, '\x1b[?1049l\x1b[2;1HLIVE'))
+  expect(terminal.buffer.active.type).toBe('normal')
+  expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('LIVE')
+  expect(fixture.terminals).toEqual([terminal])
 })
 
 it('live reconnect retains a malformed checkpoint failure without changing the canvas or input qualification', async () => {
