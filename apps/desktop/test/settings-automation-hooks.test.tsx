@@ -76,7 +76,7 @@ it('discards a stale list after changing Home, passes the cursor only to its ori
   expect(toggle().checked).toBe(false)
   await click('First page')
   expect(call).toHaveBeenLastCalledWith('automation.hooks', { target })
-  expect(pane().textContent).toContain('Share a chat')
+  expect(pane().textContent).toContain('Share a source')
 })
 
 it('keeps the latest refresh for the same Home when a previous read returns late', async () => {

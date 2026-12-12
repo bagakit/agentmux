@@ -122,6 +122,7 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
     const sources: UserContextResultMap['context.sources']['sources'] = [
       { source: slack, displayName: 'Release notes', revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
       { source: { ...cli, channelId: 'oc_design_history' }, displayName: 'Design history', backgroundSource: {...account, channelId:'oc_design_history'}, revision: 'demo-cli', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
+      { source: { ...account, adapterId: 'feishu-docx', channelId: 'D2f9Proposal1' }, displayName: 'Proposal', revision: 'demo-doc', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
       { source: pausedSource, displayName: 'Research reviews', revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
     ]
     const exact = (input as UserContextParamsMap['context.sources']).source

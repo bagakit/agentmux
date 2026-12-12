@@ -97,6 +97,7 @@ beforeEach(() => {
     calls.push([method, input])
     let result: unknown
     if (method === 'context.connectors') result = pendingCatalog ?? { connectors: [
+      { adapterId: 'feishu-docx', identity: 'human', capabilities: ['account','document','automation'] },
       { adapterId: profile.adapterId, identity: 'human', capabilities: ['account', 'history', 'range', 'on-demand'] },
       { adapterId: 'feishu', identity: 'human', capabilities: ['send', 'account', 'history', 'range', 'automation', 'search-groups', 'search-direct'] },
       { adapterId: 'slack', identity: 'human', capabilities: ['account', 'history', 'range', 'automation'] },
@@ -150,7 +151,7 @@ it('requires verified user and explicit chat, reads the original grant back and 
   await click('Revoke…')
   await click('Revoke access')
   expect(calls.slice(5)).toEqual([['context.revoke', { subscriptionId: grant.subscriptionId }], ['context.ls', { target }]])
-  expect(dom.container.textContent).toContain('No conversations shared')
+  expect(dom.container.textContent).toContain('No sources shared')
 })
 
 it('starts Access & Permissions with the requested saved source and keeps the alternate account path', async () => {
@@ -349,7 +350,7 @@ it('reads one selected page only, syncs the original source explicitly and keeps
   expect(calls[1]).toEqual(['context.sync', { subscriptionId: 'first' }])
   await click('Next page')
   expect(calls[3]).toEqual(['context.ls', { ...(calls[0]![1] as object), after: 'after-first' }])
-  expect(dom.container.textContent).toContain('No more conversations')
+  expect(dom.container.textContent).toContain('No more sources')
   await click('First page')
   expect(dom.container.textContent).toContain('Reviewed through #41')
   expect(dom.container.textContent).toContain('Unread messages')
@@ -555,7 +556,7 @@ it('limits Slack access to the chosen level and a complete half-open personal ar
   expect(dom.container.textContent).toContain('archive reading paused')
   expect(dom.container.textContent).not.toContain('Start receiving now')
   await dom.click('[aria-label="Allow archive reading now"]')
-  expect(dom.container.textContent).toContain('Read saved messages in the selected dates only')
+  expect(dom.container.textContent).toContain('Read saved records in the selected dates only')
   expect(dom.container.textContent).toContain('No live sync or Hook runs')
   await dom.click('[aria-label="Allow archive reading now"]')
   await click('Grant read access')
@@ -1296,7 +1297,7 @@ it('keeps the exact CLI account after returning from saved sources and offers on
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe('oc_work')
   await type('oc_team')
   await dom.click('[aria-label="Allow archive reading now"]')
-  expect(dom.container.textContent).toContain('Read saved messages in the selected dates only')
+  expect(dom.container.textContent).toContain('Read saved records in the selected dates only')
   expect(dom.container.textContent).not.toContain('Start receiving now')
   await click('Grant read access')
   expect(calls.some(([name]) => name === 'context.subscribe')).toBe(false)
@@ -1686,6 +1687,25 @@ function batchFixture() {
   }} />)
   return { visit, exact, subscribe, archive, grants }
 }
+
+it.each(['single', 'documents', 'mixed'])('limits document grants to edit details in a %s selection', async mode => {
+  const { subscribe } = batchFixture()
+  const doc = { source: { ...account, adapterId: 'feishu-docx', channelId: 'Proposal1' }, retention: 'metadata' as const }
+  const next = mode === 'mixed' ? source : { ...doc.source, channelId: 'Proposal2' }
+  await render(<Access {...props} navigationRequest={{ section: 'context-access', ...(mode === 'single'
+    ? { humanSource: doc } : { humanSources: [doc, { source: next, retention: 'metadata' }] }) }} />)
+  if (mode === 'mixed') await choose('Reading level', 'full')
+  else {
+    expect(dom.container.querySelector('[aria-label="Reading level"]')).toBeNull()
+    expect(dom.container.textContent).toContain('Editor and modification time only')
+    expect(dom.container.textContent).not.toContain('24 hours')
+  }
+  await click(mode === 'single' ? 'Grant read access' : 'Grant access to 2 sources')
+  expect(subscribe.mock.calls[0]?.[0]).toMatchObject({ source: doc.source, scope: { read: 'metadata' }, receiving: false })
+  if (mode !== 'single') expect(subscribe.mock.calls[1]?.[0]).toMatchObject({
+    source: next, scope: { read: mode === 'mixed' ? 'full' : 'metadata' }
+  })
+})
 
 it('limits mixed batch grants to the reviewed dates and keeps a pending retry on the original Home', async () => {
   directory(2)

@@ -1150,6 +1150,8 @@ it('keeps document tokens separate from chat IDs, saves only edit details and of
   await change(token(),'DocFirst')
   await click('Add document')
   await change(token(),'DocSecond')
+  await click('Documents')
+  expect(token().value).toBe('DocSecond')
   expect(dom.container.textContent).not.toContain('Full message')
   await checkpointSourceSetupDrafts()
   await dom.render(null)

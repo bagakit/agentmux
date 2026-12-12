@@ -56,8 +56,8 @@ app.whenReady().then(async () => {
         await read('window.conversationChannelsProof.theme("' + mode + '")')
         await settle()
       }
-      async function bothThemes(name, selector) {
-        await read('document.querySelector(' + JSON.stringify(selector) + ').scrollIntoView({block:"center"})')
+      async function bothThemes(name, selector, block = 'center') {
+        await read('document.querySelector(' + JSON.stringify(selector) + ').scrollIntoView({block:"' + block + '"})')
         await capture(name + '-' + suffix)
         await theme('light')
         await capture(name + '-light-' + suffix)
@@ -74,7 +74,7 @@ app.whenReady().then(async () => {
           const reads = 'window.conversationChannelsProof.calls.filter(c=>/^(automation|context)\\./.test(c.method)).length'
           const before = await read(reads)
           const doc = '.hook-source:nth-child(2)'
-          await bothThemes('document-hook', doc + ' .hook-preview')
+          await bothThemes('document-hook', doc, 'start')
           await click('[aria-label="Set up Document edits"]')
           await bothThemes('document-rule', doc + ' [aria-label="Hook prompt"]')
           await click(button(page, 'Cancel'))
@@ -220,6 +220,13 @@ app.whenReady().then(async () => {
           await click(button(page, 'Set up background checks'))
           await bothThemes('background-source', panel + ' [data-personal-source=oc_design_history] .context-detail')
           await click(button(page, 'Cancel'))
+          await click('js:[...document.querySelectorAll("' + panel + ' [data-personal-source=D2f9Proposal1] button")].find(b=>b.textContent==="Grant this source to a Mote")')
+          const docReview = '[data-settings-pane=context-access] .context-grant-target'
+          await until('document.querySelector("' + docReview + '")?.textContent.includes("D2f9Proposal1")')
+          await until('document.querySelector("[data-settings-pane=context-access] .context-policy-note")?.textContent.includes("No title")')
+          await bothThemes('document-grant', docReview)
+          assert.equal(await read(subscribeCalls), beforeSubscribe)
+          await navigate('context-sources', narrow)
           const beforeDelivery = await read(deliveryCalls)
           await until('!!document.querySelector("' + sourceRow + '")')
           await click(sourceRow + ' [role=checkbox]')
