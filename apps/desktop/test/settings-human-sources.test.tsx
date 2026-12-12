@@ -1219,3 +1219,31 @@ it('keeps the original source draft when a fresh account editor opens before the
   expect(dom.container.querySelector('.source-selection')?.textContent).toContain('Old group')
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe('oc_next')
 })
+
+it.each([1, 50])('removes a filtered selection across pages without rereading %i unrelated sources', async count => {
+  const list = vi.mocked(api.userContext.call)
+  const nextSource = { ...source, channelId: 'COTHER' }
+  const others = Array.from({ length: count }, (_, i) => row({ source: { ...source, channelId: 'CX' + i } }))
+  list.mockResolvedValueOnce({ sources: [row({ displayName: 'Design' })], next: source })
+  await render()
+  await dom.click('[data-personal-source=CROOM123] [role=checkbox]')
+  list.mockResolvedValueOnce({ sources: [row({ source: nextSource, displayName: 'Design' }), ...others], next: null })
+  await click('Next page')
+  await dom.click('[data-personal-source=COTHER] [role=checkbox]')
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Filter personal sources"]')!
+  await change(input, 'none-visible')
+  expect(dom.container.querySelectorAll('[data-personal-source]')).toHaveLength(0)
+  await click('Selected sources (2)')
+  const summary = dom.container.querySelector('[aria-label="Selected sources"]')!
+  expect(summary.textContent).toContain(source.accountId)
+  expect(summary.textContent).toContain('COTHER')
+  await dom.click('[aria-label="Selected sources"] button')
+  expect(input.value).toBe('none-visible')
+  expect(dom.container.textContent).toContain('First page')
+  expect(list).toHaveBeenCalledTimes(2)
+  await click('Grant selected source to a Mote')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access',
+    humanSource: { source: nextSource, retention: 'metadata', displayName: 'Design' } })
+  await checkpointSourceSetupDrafts()
+  expect((await api.ui.readSourceSetupDraft())?.draft.selected.map(item => item.source)).toEqual([nextSource])
+})

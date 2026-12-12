@@ -8,6 +8,7 @@ import type {
   ContextSubscription, UserContextCaller, UserContextChannel, UserContextParamsMap, UserContextPort, UserContextResultMap
 } from '@agentmux/core'
 import type { DesktopContextMethod } from '../src/shared/contracts'
+import { checkpointSourceSetupDrafts } from '../src/renderer/src/lib/source-setup-draft'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
@@ -1780,4 +1781,233 @@ it('retires hidden reviews and keeps an unconfirmed source out of a batch withou
   expect(subscribe).toHaveBeenCalledTimes(1)
   expect(subscribe.mock.calls[0]![0]).toMatchObject({ source: archive, expectedRetention: 'full', receiving: false, scope: { read: 'metadata' } })
   expect(dom.container.textContent).toContain('1 of 2 grants confirmed')
+})
+
+const second = { ...source, channelId: 'oc_reviews' }
+const accessPanel = () => dom.container.querySelector('[data-settings-pane=context-access]:not([hidden])')!
+const review = () => dom.container.querySelector('[aria-label="Grant selected sources"]')!
+type Subscribe = UserContextParamsMap['context.subscribe']
+
+async function openPair(run: (controls: {
+  requests: Subscribe[]
+  grants(): Promise<ContextSubscription[]>
+  revoke(id: string): Promise<unknown>
+}) => Promise<void>, before?: (request: Subscribe) => Promise<void>) {
+  await checkpointSourceSetupDrafts()
+  const previous = await api.ui.readSourceSetupDraft()
+  if (previous) await api.ui.writeSourceSetupDraft(previous.revision, null)
+  const path = mkdtempSync(join(tmpdir(), 'agentmux-selected-'))
+  const { host, collect, send } = settingsContextHost(path)
+  const person: UserContextCaller = { assertCurrent: async () => {} }
+  const requests: Subscribe[] = []
+  try {
+    for (const item of [source, second]) await host.owner.call('context.source', {
+      source: item, displayName: item === source ? 'Design' : 'Reviews', enabled: true, retention: 'metadata', createOnly: true
+    }, person)
+    vi.mocked(api.userContext.call).mockImplementation(async (method, input) => {
+      if (method === 'context.subscribe') {
+        const request = input as Subscribe
+        requests.push(request)
+        await before?.(request)
+      }
+      return host.owner.call(method, input, person)
+    })
+    await dom.render(<SettingsPanel initialSection="context-sources" onClose={() => {}} />)
+    for (const item of [source, second]) await dom.click(`[data-personal-source="${item.channelId}"] [role=checkbox]`)
+    await click('Grant 2 sources to a Mote')
+    await choose('Reading level', 'full')
+    await dom.click('[aria-label="Start receiving now"]')
+    await run({
+      requests,
+      grants: async () => (await host.owner.call('context.ls', { target: requests[0]!.target }, person)).subscriptions,
+      revoke: subscriptionId => host.owner.call('context.revoke', { subscriptionId }, person)
+    })
+    expect(collect).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    host.close()
+    rmSync(path, { recursive: true, force: true })
+  }
+}
+
+it('retires the batch when the source selection is explicitly cleared but not on a detour', async () => {
+  await openPair(async ({ requests }) => {
+    await click('Change sources')
+    await click('Access & Permissions', dom.container.querySelector('[data-settings-pane=context-sources]')!)
+    expect(review().querySelector<HTMLSelectElement>('[aria-label="Reading level"]')?.value).toBe('full')
+    await click('Change sources')
+    await click('Clear selection')
+    await click('Access & Permissions', dom.container.querySelector('[data-settings-pane=context-sources]')!)
+    expect(review()).toBeNull()
+    expect(requests).toEqual([])
+    await checkpointSourceSetupDrafts()
+    expect(await api.ui.readSourceSetupDraft()).toBeNull()
+  })
+})
+
+it('reports each saved grant while another reply is still outstanding', async () => {
+  const slow = deferred<void>()
+  await openPair(async ({ grants, requests }) => {
+    await click('Grant access to 2 sources')
+    expect(await grants()).toHaveLength(1)
+    expect(review().textContent).toContain('1 of 2 grants confirmed')
+    expect(review().querySelectorAll('li')[0]?.textContent).toContain('Grant saved')
+    expect(review().querySelectorAll('li')[1]?.textContent).toContain('Granting…')
+    await act(async () => slow.resolve())
+    expect(review().textContent).toContain('2 of 2 grants confirmed')
+    expect(requests).toHaveLength(2)
+  }, async request => { if (request.source.channelId === second.channelId) await slow.promise })
+})
+
+it('retries only the failed request after revoking a successful grant on the same page', async () => {
+  let fail = true
+  await openPair(async ({ requests, grants }) => {
+    await click('Grant access to 2 sources')
+    expect(review().textContent).toContain('Retry 1 source')
+    await click('Revoke…', accessPanel())
+    await click('Revoke access', accessPanel())
+    expect(await grants()).toHaveLength(0)
+    expect(review().textContent).not.toContain('Retry 2 sources')
+    await click('Retry 1 source', review())
+    expect(requests).toHaveLength(3)
+    expect(requests[2]).toEqual(requests[1])
+    expect(await grants()).toMatchObject([{ source: second, receiving: true, scope: { read: 'full' } }])
+    expect(review().textContent).toContain('No longer shared')
+    expect(review().textContent).not.toContain('Grant access to 1 source')
+  }, async request => {
+    if (fail && request.source.channelId === second.channelId) {
+      fail = false
+      throw new Error('No reply')
+    }
+  })
+})
+
+it('reconciles the batch receipt with a full refresh after an independent revocation', async () => {
+  await openPair(async ({ requests, grants, revoke }) => {
+    await click('Grant access to 2 sources')
+    expect(review().textContent).toContain('2 of 2 grants confirmed')
+    await revoke(requests[0]!.subscriptionId)
+    await click('Refresh', accessPanel())
+    expect(await grants()).toHaveLength(1)
+    expect(review().textContent).toContain('1 of 2 grants confirmed')
+    expect(review().textContent).toContain('No longer shared')
+    expect(review().textContent).not.toContain('Done')
+    expect(requests).toHaveLength(2)
+  })
+})
+
+const visitPair = () => render(<Access {...props} navigationRequest={{ section: 'context-access',
+  humanSources: [source, second].map(source => ({ source, retention: 'metadata' as const })) }} />)
+
+it('keeps a newly verified source separate from a retry and preserves both requests', async () => {
+  const { exact, subscribe } = batchFixture()
+  const normal = exact.getMockImplementation()!
+  exact.mockImplementationOnce(normal).mockRejectedValueOnce(new Error('Check failed'))
+  subscribe.mockRejectedValueOnce(new Error('Missing receipt'))
+  await visitPair()
+  await click('Grant access to 1 source')
+  expect(review().textContent).toContain('Retry 1 source')
+  expect(review().textContent).toContain('Grant access to 1 source')
+  await click('Retry 1 source')
+  expect(subscribe.mock.calls[1]).toEqual(subscribe.mock.calls[0])
+  expect(subscribe).toHaveBeenCalledTimes(2)
+  await click('Grant access to 1 source')
+  expect(subscribe.mock.calls[2]?.[0].source).toEqual(second)
+})
+
+it('checks existing access before offering new grants and distinguishes the resulting scopes', async () => {
+  const { subscribe, grants } = batchFixture()
+  const wait = deferred<void>()
+  const invoke = vi.mocked(api.userContext.call)
+  const originalCall = invoke.getMockImplementation()!
+  let checking = true
+  invoke.mockImplementation(async (method, input) => {
+    if (method === 'context.ls' && 'target' in input && checking) {
+      checking = false
+      grants.set('first', { ...row(input.target), receiving: false, scope: { read: 'metadata' } })
+      await wait.promise
+    }
+    return originalCall(method, input)
+  })
+  await visitPair()
+  expect(review().textContent).not.toContain('Grant access to 2 sources')
+  expect(review().textContent).toContain('Checking access')
+  await choose('Reading level', 'full')
+  await dom.click('[aria-label="Start receiving now"]')
+  await act(async () => wait.resolve())
+  await click('Grant access to 1 source')
+  expect(subscribe.mock.calls.map(([item]) => item.source)).toEqual([second])
+  expect(review().textContent).toContain('1 new')
+  expect(review().textContent).toContain('1 already shared')
+  const rows = review().querySelectorAll('li')
+  expect(rows[0]?.textContent).toContain('Source retention · Metadata only')
+  expect(rows[0]?.textContent).toContain('Read access · Metadata only')
+  expect(rows[0]?.textContent).toContain('Paused')
+  expect(rows[1]?.textContent).toContain('Receiving')
+})
+
+it('keeps known rows usable when a paged access check fails and retries only the lookup', async () => {
+  const { subscribe } = batchFixture()
+  const invoke = vi.mocked(api.userContext.call)
+  const originalCall = invoke.getMockImplementation()!
+  const later = deferred<UserContextResultMap['context.sharing']>()
+  let checks = 0
+  invoke.mockImplementation(async (method, input) => {
+    if (method === 'context.sharing' && 'source' in input && input.source.channelId === second.channelId) {
+      checks++
+      if (checks === 1) return later.promise
+      if (checks === 2) throw new Error('Lookup offline')
+    }
+    return originalCall(method, input)
+  })
+  await visitPair()
+  expect(review().textContent).toContain('Checking access')
+  expect(review().textContent).toContain('Grant access to 1 source')
+  await click('Grant access to 1 source')
+  expect(subscribe.mock.calls.map(([item]) => item.source)).toEqual([source])
+  expect(review().textContent).toContain('Lookup offline')
+  expect(review().textContent).toContain('Access unknown')
+  await act(async () => later.resolve({ items: [], next: null }))
+  expect(review().textContent).toContain('Lookup offline')
+  await click('Retry check', review())
+  expect(checks).toBe(3)
+  expect(subscribe).toHaveBeenCalledTimes(1)
+  expect(review().textContent).toContain('Grant access to 1 source')
+  expect(review().textContent).not.toContain('Lookup offline')
+})
+
+it('shows in-flight and queued grants separately and keeps the four-write limit', async () => {
+  const { subscribe } = batchFixture()
+  const blocked = deferred<void>()
+  const original = subscribe.getMockImplementation()!
+  subscribe.mockImplementation(async request => { await blocked.promise; return original(request) })
+  await render(<Access {...props} navigationRequest={{ section: 'context-access',
+    humanSources: Array.from({ length: 6 }, (_, i) => ({ source: { ...source, channelId: 'oc_' + i }, retention: 'metadata' })) }} />)
+  await click('Grant access to 6 sources')
+  expect(subscribe).toHaveBeenCalledTimes(4)
+  const states = [...review().querySelectorAll('li strong')].map(el => el.textContent)
+  expect(states).toEqual(['Granting…', 'Granting…', 'Granting…', 'Granting…', 'Queued', 'Queued'])
+  await act(async () => blocked.resolve())
+  expect(subscribe).toHaveBeenCalledTimes(6)
+  expect(review().textContent).toContain('6 of 6 grants confirmed')
+})
+
+it('requires a fresh choice if an already shared row disappears from the refreshed inventory', async () => {
+  const { grants, subscribe } = batchFixture()
+  fixtures = target => {
+    if (!grants.size) grants.set('first', { ...row(target), receiving: false })
+    return [...grants.values()]
+  }
+  await visitPair()
+  expect(review().textContent).toContain('Already shared')
+  await click('Grant access to 1 source')
+  expect(review().textContent).toContain('2 of 2 grants confirmed')
+  fixtures = () => []
+  grants.clear()
+  await click('Refresh')
+  expect([...review().querySelectorAll('li')].map(item => item.textContent)).toEqual([
+    expect.stringContaining('No longer shared'), expect.stringContaining('No longer shared')
+  ])
+  expect(review().textContent).not.toContain('Grant access to 1 source')
+  expect(subscribe.mock.calls.map(([request]) => request.source)).toEqual([second])
 })
