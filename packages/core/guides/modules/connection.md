@@ -50,7 +50,9 @@ same identity mechanism; enrollment ownership is not required. Multiple identiti
 explicit choice of bindingId/bindingRevision and connectionId/connectionRevision. For a Main bot,
 also copy moteSpaceId. A confirmed private Main can use its bot before any message arrives.
 Rediscover after changing Main. If mainUnconfirmed is present, refresh the original Main role.
-Other returned identities remain usable. Pausing group
+If bindingsUnconfirmed is present, refresh the affected bindings. Other returned identities
+remain usable. In binding inspect, accessIssue=application-unconfirmed means bot defaults could
+not be checked. Keep confirmed group decisions and recheck inherited access. Pausing group
 synchronization does not revoke bot use, but detach, replaced/disabled configuration or inactive
 private-chat policy cannot admit a new call. The Host rechecks the original binding and policy.
 This identity grants the bot's effective native platform scope, potentially beyond this group;
