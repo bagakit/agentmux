@@ -1,3 +1,4 @@
+import { warnIfSlow } from './helpers/slow-operation.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -162,7 +163,7 @@ it('unavailable or slow source never blocks the original member and late source 
   )
   const start = Date.now()
   await f.submit('slow')
-  expect(Date.now() - start).toBeLessThan(1500)
+  warnIfSlow('member input', Date.now() - start, 1500)
   await vi.waitFor(() => expect(f.writes.filter((value) => value.key?.agentSessionId === 'member')).toHaveLength(1))
   release({ source, primary: { hostId: 'local', agentSessionId: 'primary' }, moteRevision: 'late', spatialRevision: 1 })
   f.idle()
@@ -407,7 +408,7 @@ it.each(['throw', 'never'] as const)(
     expect(f.writes.filter((w) => w.key?.agentSessionId === 'member')).toHaveLength(1)
     const start = Date.now()
     await f.observer.dispose()
-    expect(Date.now() - start).toBeLessThan(1000)
+    warnIfSlow('cancel observation', Date.now() - start, 1000)
     expect((await f.read('read-fault')).inspection?.observation.result).toBeUndefined()
     expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   }

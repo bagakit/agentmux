@@ -304,7 +304,8 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
     run.runId = 'neighbor'
     const token = await pending
     expect(token.run).toEqual({ runId: 'original-run' })
-    await expect(f.client.stopPreparedTerminal({ ...token, run: { ...token.run, pid: run.pid } }))
+    const forged = { ...token, run: { ...token.run, pid: run.pid } }
+    await expect(f.client.stopPreparedTerminal(forged))
       .rejects.toMatchObject({ code: 'INVALID_TERMINAL_PREPARATION' })
     expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
     await f.client.stopPreparedTerminal(token)

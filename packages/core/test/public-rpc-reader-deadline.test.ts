@@ -68,7 +68,7 @@ it('ends only the pending reader when the dispatcher reaches the mapped deadline
   })
   await vi.advanceTimersByTimeAsync(followBudget - 1)
   expect(opening).toHaveBeenCalledOnce()
-  const reader = opening.mock.calls[0]![3].signal
+  const reader = opening.mock.calls[0]?.[3]?.signal
   expect(reader?.aborted).toBe(false)
   await vi.advanceTimersByTimeAsync(1)
   expect(reader?.aborted).toBe(true)

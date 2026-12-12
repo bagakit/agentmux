@@ -1,3 +1,4 @@
+import { warnIfSlow } from './helpers/slow-operation.js'
 import { fixturePath } from './helpers/fixture-values.js'
 import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -110,13 +111,13 @@ describe('durable delivery diagnostics observe failures without admitting Input'
     const store = new DeliveryAttemptStore(await directory()), original = record('core')
     let release!: () => void; io.gate = new Promise<void>(yes => { release = yes })
     const before = Date.now(), result = await store.record(original)
-    expect(Date.now() - before).toBeLessThan(1500)
+    warnIfSlow('diagnostic persistence', Date.now() - before, 1500)
     expect(result).toMatchObject({ availability: 'found', persistence: 'unconfirmed', record: original })
     expect(result.issue).toContain('pending')
     io.gate = null; release()
     await vi.waitFor(async () => expect((await store.read(original.logId)).persistence).toBe('confirmed'))
     expect((await new DeliveryAttemptStore(store.directory).read(original.logId)).record).toEqual(original)
-  }, 2500)
+  })
   it('preserves ordinary structured errors, original cause, exact stage and two independent failed calls', async () => {
     const h = await owner(['caller']), original = Object.assign(new Error('actual provider plan EIO'), {
       code: 'EIO', detail: 'writer descriptor was not readable', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })

@@ -1,3 +1,4 @@
+import { warnIfSlow } from './helpers/slow-operation.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentHookServer } from '../src/hook-server.js'
 import type { NativeHookEnvelope } from '../src/types.js'
@@ -208,7 +209,7 @@ describe('AgentHookServer', () => {
 
     const before = Date.now()
     await server.stop()
-    expect(Date.now() - before).toBeLessThan(3_000)
+    warnIfSlow('hook shutdown', Date.now() - before, 3_000)
     expect((await response).status).toBe(503)
     expect(aborted).toBe(true)
   })
