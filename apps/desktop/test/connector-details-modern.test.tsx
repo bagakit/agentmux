@@ -301,19 +301,29 @@ it('starts with compact saved member rows, preserves a dirty editor across discl
   await wait(() => expect(row().querySelector('[data-member-editor]')).not.toBeNull())
   expect(row().textContent).toContain('Unsaved changes')
   expect(row().querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true)
+  await section('diagnostics')
   const earlierOutgoing = traffic().querySelector('[data-direction="outgoing"] strong')!.textContent
-  expect(traffic().querySelector('[data-direction="incoming"] strong')!.textContent).toBe('Agent inputs could not be checked')
+  function expectUnconfirmedReceiverAndInputIssue() {
+    const incoming = traffic().querySelector('[data-direction="incoming"]')!
+    const issue = traffic().querySelector('[data-problem-kind="incoming-read-unavailable"]')!
+    expect(incoming.querySelector('strong')?.textContent).toBe('Connection unconfirmed')
+    expect(incoming.getAttribute('data-tone')).toBe('muted')
+    expect(issue.querySelector('strong')?.textContent).toBe('Agent inputs could not be checked')
+    expect(issue.getAttribute('data-tone')).toBe('warning')
+  }
+  expectUnconfirmedReceiverAndInputIssue()
   const forward = f.forward
   vi.mocked(api.connections.call).mockImplementation((method, input, owner) => method === 'connection.diagnose' ? Promise.reject(Error('Controlled failed original check')) : forward(method, input, owner))
   await f.button('Check group activity')
   await wait(() => expect(traffic().querySelector('[data-direction="outgoing"] strong')?.textContent).toBe('Recent sends could not be checked'))
-  expect(traffic().querySelector('[data-direction="incoming"] strong')?.textContent).toBe('Agent inputs could not be checked')
+  expectUnconfirmedReceiverAndInputIssue()
   expect(traffic().querySelector('[data-direction="outgoing"]')?.getAttribute('data-tone')).toBe('warning')
-  expect(traffic().querySelector('[data-direction="incoming"]')?.getAttribute('data-tone')).toBe('warning')
   expect(traffic().textContent).toContain(`Earlier check: ${earlierOutgoing}`)
   expect(traffic().querySelector('[data-direction="incoming"]')?.textContent).not.toContain('Earlier check:')
+  await section('members')
   expect(row().querySelector('[data-member-save]')).not.toBeNull()
   expect(writes()).toBe(before)
-  expect([...dialog().querySelectorAll('[data-connection-panel="sharing"] h3')].map(node => node.textContent)).toEqual(['Connected audiences', 'Context and sharing boundaries'])
+  expect(dialog().querySelectorAll('[data-connection-panel="sharing"] [aria-label="Connected audiences"]')).toHaveLength(1)
+  expect(dialog().querySelectorAll('[data-connection-panel="sharing"] details[aria-label="Context and sharing boundaries"]')).toHaveLength(1)
   expect(dialog().querySelectorAll('[data-connection-panel="joining"] h3')).toHaveLength(0)
 }, 30_000)
