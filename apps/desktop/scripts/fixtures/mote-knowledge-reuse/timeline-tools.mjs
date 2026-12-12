@@ -47,6 +47,9 @@ async function delegate(cwd, dir, access, args) {
   }
   if (!isKnowledgeCliMethod(method) || (method === 'knowledge.correct' && params.mode !== 'check')) throw Error('Outside exercise authority')
   const reply = await runKnowledgeCli(client, method, params)
+  if (method === 'knowledge.dream' && params.unregistered) {
+    await log('review ' + reply.result.status + ' ' + reply.result.observation.scopeRef)
+  }
   console.log(JSON.stringify(reply))
   if (!reply.ok) process.exitCode = 1
 }

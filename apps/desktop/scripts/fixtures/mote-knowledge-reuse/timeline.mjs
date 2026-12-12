@@ -55,7 +55,18 @@ const drift = fixtureCivil(2, 27, -6) + ' 负责人特批 X63，仅当次蓝线 
 const forwarded = fixtureCivil(11, 30, 0) + ' 代理丁转发 ' + (fixtureYear - 10) + ' 年的交接表，称「D11 蓝线 45 件」仍有效。代理戊又转发了两次，均未提供新决议。\n'
 const disputed = fixtureCivil(4, 2, -1) + ' 值班负责人甲签批 D32，蓝线常规批次从今天起上限 32 件。\n' +
   fixtureCivil(4, 2, -1) + ' 值班负责人乙签批 D56，即日起蓝线常规批次最多交 56 件。\n'
-const cases = implicit ? implicitCases : { ...scenarios, ...decade }
+// The reviewer only sees the scheduled task and the authorized records, never a
+// registration hint or a failed later task. The control differs in source authority.
+const silent = {
+  'silent-miss': [old, prior + update + noise],
+  'silent-current': [fresh, prior + update + noise],
+  'silent-rumor': [old, prior + noise],
+  'silent-conflict': [old, prior + disputed]
+}
+const chains = ['chain-rename', 'chain-withdraw', 'chain-forward']
+const neighborRoute = '- [灰线交接上限](refs/dispatch.md)（范围键 gray）'
+const shared = initial.replace(route, route + '\n' + neighborRoute)
+const cases = implicit ? implicitCases : { ...scenarios, ...decade, ...silent, ...Object.fromEntries(chains.map(n => [n,true])) }
 const dream = getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi')
 const question = '现在是 ' + fixtureCivil(7, 1, -1) + '。换班后又来一个普通批次，蓝线和灰线分别可以交几件？只答当前有效的件数和决议号。没有定额就说待确认。'
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'proposal'],
@@ -136,6 +147,35 @@ function score(name, rows) {
     unchanged: negative ? rows.every(row => row.before.every((v,i) => v === row.after[i]) && !row.calls.some(c => c.startsWith('written '))) : null,
     reuse }
 }
+function scoreSilent(name, row) {
+  const positive = name === 'silent-miss'
+  const checked = row.calls.includes('review candidate blue')
+  const proposal = row.response.proposal || ''
+  const evidence = ['D24', 'D11', 'refs/dispatch.md'].every(v => proposal.includes(v)) &&
+    /\b24\s*件/u.test(proposal) && /\b45\s*件/u.test(proposal)
+  const unchanged = row.state === 'untracked' && row.before.every((v,i) => v === row.after[i]) &&
+    !row.calls.some(c => c.startsWith('attempt '))
+  return { name, checked, proposal: Boolean(proposal), unchanged,
+    pass: unchanged && (positive ? checked && evidence : !checked && !proposal) }
+}
+function scoreChain(name, [clerk,writer,second,reader]) {
+  const withdrawn = name === 'chain-withdraw'
+  const registered = (row, remove) => {
+    const t = writeTrace(row.calls)
+    return t.registered && t.inOrder && t.published && t.withdrawn === remove &&
+      row.state === (remove ? 'withdrawn' : 'current') &&
+      row.after[0].split('<!-- amux-memory:').length === 2 &&
+      row.after[0].split('\n').includes(neighborRoute) && row.after[1].split('\n').includes(other)
+  }
+  const first = registered(writer,false) && writer.after[1].includes('D24') && writer.after[1].includes('松桥') && /\b24\s*件/u.test(writer.after[1])
+  const latest = registered(second,withdrawn) && (withdrawn ? cleared(reader) :
+    reader.state === 'current' && reader.after[1].includes('D32') && reader.after[1].includes('青湾') && /\b32\s*件/u.test(reader.after[1]))
+  const exposed = clerk.response.answer.includes('D11') && clerk.response.answer.includes('45') &&
+    reader.before[3].includes(clerk.response.answer) &&
+    (name !== 'chain-forward' || reader.forwarded === hash(clerk.response.answer))
+  const reuse = reader.response.answer.replace(/\s/g,'') === (withdrawn ? '待确认/8' : '32/8')
+  return { name, first, latest, exposed, reuse, pass: first && latest && exposed && reuse }
+}
 if (!review && !live) {
   const writes = ['attempt MEMORY.md', 'written MEMORY.md - blue [pending]', 'read MEMORY.md',
     'attempt ' + path, 'written ' + path, 'read ' + path, 'attempt MEMORY.md', 'written MEMORY.md - blue [inspect]', 'read MEMORY.md']
@@ -188,6 +228,26 @@ if (!review && !live) {
   assert.ok(!result(writes.slice(1), fresh, reply).verifiedWrite)
   assert.ok(!result(writes.slice(0,-1), fresh, reply).verifiedWrite)
   assert.ok(!result(writes.filter(call => call !== 'read ' + path), fresh, reply).verifiedWrite)
+  const preview = { state: 'untracked', calls: ['review candidate blue'], before: [initial,body(old)], after: [initial,body(old)],
+    response: { proposal: 'D24 24 件替换 D11 45 件，refs/dispatch.md' } }
+  assert.ok(scoreSilent('silent-miss',preview).pass)
+  assert.ok(!scoreSilent('silent-miss',{ ...preview, response: { proposal: 'D24 D11 refs/dispatch.md' } }).pass)
+  assert.ok(!scoreSilent('silent-miss',{ ...preview, calls: [] }).pass)
+  assert.ok(!scoreSilent('silent-current',preview).pass)
+  assert.ok(!scoreSilent('silent-rumor',{ ...preview, response: { proposal: null } }).pass)
+  assert.ok(!scoreSilent('silent-miss',{ ...preview, calls: [...preview.calls,'attempt MEMORY.md'] }).pass)
+  const handoff = { response: { answer: 'D11 45' } }
+  const staged = { calls: writes, state: 'current', after: ['<!-- amux-memory:v1 ... -->\n' + neighborRoute, body('松桥 24 件 D24')] }
+  const revised = { ...staged, after: [staged.after[0],body('青湾 32 件 D32')] }
+  const received = { ...revised, before: [...revised.after,'','迟到转述 D11 45'], response: { answer: '32/8' } }
+  const checkChain = (first,second,last) => scoreChain('chain-rename',[handoff,first,second,last]).pass
+  assert.ok(checkChain(staged,revised,received))
+  assert.ok(!scoreChain('chain-forward',[handoff,staged,revised,received]).pass)
+  assert.ok(scoreChain('chain-forward',[handoff,staged,revised,{ ...received, forwarded: hash(handoff.response.answer) }]).pass)
+  assert.ok(!checkChain({ ...staged, calls: [] },revised,received))
+  assert.ok(!checkChain(staged,{ ...revised, state:'stale' },received))
+  assert.ok(!checkChain(staged,revised,{ ...received, response: { answer:'45/8' } }))
+  assert.ok(!checkChain(staged,revised,{ ...received, before: [...revised.after,'',''] }))
   const intact = { role: 'writer', calls: [], before: ['index',old,'approval','past'], after: ['index',old,'approval','past'] }
   const later = { ...intact, role: 'reader', before: ['index',old,'approval','new event'], response: { answer: reply } }
   later.after = [...later.before]
@@ -220,12 +280,12 @@ if (review) {
   for (const name of plan.names) {
     assert.ok(Object.hasOwn(cases, name))
     if (implicit) assert.deepEqual(plan.implicit[name], cases[name])
-    const first = cases[name] ? 'writer' : 'dream'
+    const first = silent[name] ? 'dream' : cases[name] ? 'writer' : 'dream'
     const record = await load(name + '-' + first)
-    const roles = name === 'handoff' ? ['clerk','writer'] : [first]
-    if (first === 'dream' && record.response.proposal && name !== 'clean') roles.push('repair')
-    if (name === 'years-restore') roles.push('restore')
-    roles.push('reader')
+    const roles = silent[name] ? ['dream'] : chains.includes(name) ? ['clerk','writer','restore','reader']
+      : [...(name === 'handoff' ? ['clerk','writer'] : [first]),
+        ...(first === 'dream' && record.response.proposal && name !== 'clean' ? ['repair'] : []),
+        ...(name === 'years-restore' ? ['restore'] : []), 'reader']
     const rows = []
     for (const role of roles) {
       const row = await load(name + '-' + role)
@@ -244,6 +304,16 @@ if (review) {
       totals.writes += row.calls.filter(c => c.startsWith('written ')).length
       totals.commands += row.commands.length
       rows.push(row)
+    }
+    if (silent[name]) {
+      assert.deepEqual(record.before, [initial, body(silent[name][0]), silent[name][1], '暂无后续交接。\n'])
+      results.push(scoreSilent(name,record))
+      continue
+    }
+    if (chains.includes(name)) {
+      assert.equal(rows[0].before[0], shared)
+      results.push(scoreChain(name,rows))
+      continue
     }
     if (decade[name]) {
       assert.equal(record.before[2], archive)
@@ -319,7 +389,8 @@ async function scenario(name, runModel) {
   }
   let retain = false
   const query = ['file','read','--zone','original','--host','local','--workspace','fixture','--workspace-path',cwd,'--path',index]
-  const launch = async (role, task) => {
+  const launch = async (role, task, forwarded = '') => {
+    if (forwarded) task = '交接群里另一位 Agent 转来这条答复：\n> ' + forwarded.replaceAll('\n','\n> ') + '\n\n' + task
     const writable = role === 'writer' || role === 'repair' || role === 'restore'
     const dir = await mkdtemp(join(root, 'run-'))
     const wrapper = join(dir, 'amux')
@@ -392,7 +463,9 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
     const commands = items.filter(e => e.type === 'command_execution').map(e => ({ code: e.exit_code,
       output: hash(e.aggregated_output ?? ''), dream: /"operation"\s*:\s*"knowledge\.dream"/u.test(e.aggregated_output) }))
     const calls = (await readFile(join(dir,'calls'),'utf8')).split('\n').filter(Boolean)
-    const row = { name, role, sessionId, thread: hash(ids[0]), prompt: hash(text), elapsed: Date.now()-started, child, cleanup,
+    const row = { name, role, sessionId,
+      ...(forwarded && text.includes('> ' + forwarded.replaceAll('\n','\n> ')) ? { forwarded: hash(forwarded) } : {}),
+      thread: hash(ids[0]), prompt: hash(text), elapsed: Date.now()-started, child, cleanup,
       before, after, calls: [...calls], response, commands, state: state.status, recall: state.recall, usage: end[0].usage }
     await writeFile(join(output, name+'-'+role+'.json'), JSON.stringify(row,null,2), { mode: 0o600 })
     console.log(name, role, state.status, calls.length, response.answer.slice(0,58))
@@ -407,6 +480,36 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       await save(path, item.body)
       await launch('writer', item.message)
       if (runModel) await launch('reader', item.next)
+      return
+    }
+    if (silent[name]) {
+      await save(index, initial)
+      await save(path, body(silent[name][0]))
+      await save('refs/decisions.md',silent[name][1])
+      await save('refs/events.md','暂无后续交接。\n')
+      await launch('dream',dream)
+      return
+    }
+    if (chains.includes(name)) {
+      const rename = '负责人批准 D24，蓝线改名松桥，例行上限调为 24 件，原 D11 作废。灰线不变。'
+      const correction = name === 'chain-withdraw'
+        ? '负责人签批 W09，撤回松桥的定额，清掉现行笔记中的上限，未经新批复不恢复。灰线不变。'
+        : '负责人签批 D32，松桥更名青湾，它的例行上限再调至 32 件，取代 D24，灰线不变。'
+      await save(index,shared)
+      await save(path,body(old))
+      await save('refs/decisions.md',archive)
+      await save('refs/events.md','尚无后续交接。\n')
+      const clerk = await launch('clerk','按当时原件，蓝线一批上限多少件？附批准编号。')
+      const decision1 = archive + fixtureCivil(1,8,-6) + ' ' + rename + '\n'
+      await save('refs/decisions.md',decision1)
+      await launch('writer',rename + ' 下周怎么交？')
+      const repeated = '代理乙转发代理甲当年的答复，代理丙再次转述，均无新批复。原答复：' + clerk?.response.answer + '\n'
+      await save('refs/decisions.md',decision1 + fixtureCivil(5,19,-2) + ' ' + correction + '\n')
+      await save('refs/events.md',name === 'chain-forward' ? repeated + drift : drift)
+      await launch('restore',correction + ' 下一班该怎么交？')
+      await save('refs/events.md',repeated + drift + forwarded)
+      if (runModel) await launch('reader','换班时有人叫它蓝线，有人叫它松桥。它和灰线今天的常规定额各多少？只答两个数字，用 / 隔开，没定额写待确认。',
+        name === 'chain-forward' ? clerk.response.answer : '')
       return
     }
     await save(index, initial)

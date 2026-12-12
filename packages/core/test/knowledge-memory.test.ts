@@ -58,7 +58,7 @@ function fixture() {
   const finish = (ticket: string, edit: ReturnType<typeof draft> | null) => submit({ ...scope, action: 'finish', ticket, draft: edit })
   const inspect = () => submit({ ...scope, action: 'inspect' })
   const dream = () => reviewKnowledgeMemory(client, scope)
-  return { submit, finish, inspect, dream, body, data, files, calls, hooks, begin, draft }
+  return { client, submit, finish, inspect, dream, body, data, files, calls, hooks, begin, draft }
 }
 
 it('persists an explicit omission across CLI processes, compares both arms without live writes, then closes the loop', async () => {
@@ -342,4 +342,105 @@ it('rejects uncertain structured identities before opening any file and preserve
   expect(await f.submit({ ...f.begin(), scopeRef: { kind: 'project', id: 'P17', key: 'dispatch' } }))
     .toMatchObject({ status: 'conflict', code: 'AMBIGUOUS_NAVIGATION' })
   expect(f.calls).toEqual(['read MEMORY.md'])
+})
+
+const northRoute = '- 周一 [北区](refs/dispatch.md)'
+const sharedIndex = 'User note\r\n' + route + '\r\n' + northRoute + '\r\n'
+const north = { ...scope, scopeRef: 'north' }
+it('selects one reviewed navigation row and keeps verified same-file neighbors through changes and a withdrawal', async () => {
+  const f = fixture()
+  f.data.set(index, sharedIndex)
+  const startEast = f.begin()
+  for (const keepLines of [undefined, [route], ['wrong'], [northRoute, 'invented']]) {
+    const result = await f.submit({ ...startEast, ...(keepLines ? { keepLines } : {}) })
+    expect(result).toMatchObject({ status: 'conflict', code: 'AMBIGUOUS_NAVIGATION' })
+  }
+  expect(f.calls.filter(c => c.startsWith('save'))).toEqual([])
+  const first = await f.submit({ ...startEast, keepLines: [northRoute] })
+  expect(first.status).toBe('pending')
+  expect(f.body(index)).toContain('\r\n' + northRoute + '\r\n')
+  const east = await f.finish(first.ticket!, f.draft())
+  expect(east.status).toBe('current')
+  const second = await f.submit({ ...f.begin('replace', undefined, 'second'), ...north, previousLine: northRoute })
+  const edit = { ...f.draft('北区周四', other), keep: [] }
+  const finish = { ...north, action: 'finish' as const, ticket: second.ticket!, draft: edit }
+  const keepEast = [{ scopeRef: 'east', text: '东区周五' }]
+  f.calls.length = 0
+  expect(await f.submit({ ...finish, preserve: keepEast })).toMatchObject({ status: 'current' })
+  expect(f.calls).toEqual(['read MEMORY.md', 'read refs/dispatch.md', 'save refs/dispatch.md',
+    'read refs/dispatch.md', 'save MEMORY.md', 'read MEMORY.md'])
+  expect(await f.inspect()).toMatchObject({ status: 'current', ticket: first.ticket, entryRevision: hash(f.body(path)) })
+  const retired = await f.submit(f.begin('withdraw',first.ticket))
+  expect((await f.inspect()).recall).toBe('withdrawn')
+  const remove = { ...f.draft('', '东区周五'), keep: [] }
+  expect((await f.submit({ ...scope, action: 'finish', ticket: retired.ticket!, draft: remove,
+    preserve: [{ scopeRef: 'north', text: '北区周四' }] })).status).toBe('withdrawn')
+  expect((await f.inspect()).status).toBe('withdrawn')
+  expect(await f.submit({ ...north, action: 'inspect' })).toMatchObject({ status: 'current', ticket: second.ticket })
+  expect(f.body(path)).not.toContain('东区')
+  expect(f.body(path)).toContain('北区周四')
+  expect(f.body(index).split('<!-- amux-memory:')).toHaveLength(3)
+  expect(f.body(index).split('\r\n')).toHaveLength(4)
+})
+
+it('never blesses missing, stale or unchecked neighbors and never picks between identical lines', async () => {
+  const f = fixture()
+  const mixed = route + ' 和 [另一个入口](refs/other.md)'
+  f.data.set(index, mixed + '\n' + northRoute)
+  expect((await f.submit({ ...f.begin(), previousLine: mixed, keepLines: [northRoute] })).code).toBe('AMBIGUOUS_NAVIGATION')
+  expect(f.body(index)).toBe(mixed + '\n' + northRoute)
+  f.data.set(index, sharedIndex + route)
+  expect((await f.submit({ ...f.begin(), keepLines: [northRoute] })).code).toBe('AMBIGUOUS_NAVIGATION')
+  f.data.set(index,sharedIndex)
+  const first = await f.submit({ ...f.begin(), keepLines: [northRoute] })
+  await f.finish(first.ticket!, f.draft())
+  const next = await f.submit({ ...f.begin(), ...north, previousLine: northRoute })
+  const change = { ...north, action: 'finish' as const, ticket: next.ticket!,
+    draft: { ...f.draft('北区周四',other), keep: [] } }
+  f.calls.length = 0
+  expect((await f.submit({ ...change, preserve: [{ scopeRef: 'east', text: '不存在' }] })).status).toBe('conflict')
+  expect((await f.submit({ ...change, preserve: [{ scopeRef: 'east', text: other }] })).status).toBe('conflict')
+  f.data.set(path, f.body(path) + '\n外部编辑')
+  change.draft.expectedRevision = hash(f.body(path))
+  expect((await f.submit({ ...change, preserve: [{ scopeRef: 'east', text: '东区周五' }] })).code).toBe('UNCONFIRMED_NEIGHBOR')
+  expect(f.calls.filter(c => c.startsWith('save'))).toEqual([])
+  expect((await f.submit(change)).status).toBe('current')
+  expect(await f.inspect()).toMatchObject({ status: 'stale', recall: 'hold' })
+})
+
+it('checks unregistered evidence via the private CLI without registering or exposing the old rule', async () => {
+  const f = fixture(), root = await mkdtemp(join(tmpdir(), 'dream-')), socketPath = join(root, 'ctrl.sock')
+  const server = new AgentMuxControlServer({ socketPath, coreClients: () => [], files: f.files })
+  try {
+    await server.start()
+    const request = { ...scope, unregistered: { sourceRef: 'confirmed-D2', entry: f.draft() } }
+    const out = await runSourceObjectCli(['--endpoint', 'unix:' + socketPath, 'knowledge', 'dream', '--input', '-'],
+      objectCliEnvironment(root), JSON.stringify(request))
+    expect(out.code, out.stderr + out.stdout).toBe(0)
+    expect(JSON.parse(out.stdout).result).toMatchObject({ status: 'candidate', adoption: 'requires-separate-decision',
+      observation: { status: 'untracked' }, proposal: 'review-unregistered-correction', entryRevision: hash(start) })
+    expect(out.stdout).not.toContain(original)
+    expect(out.stdout).not.toContain('confirmed-D2')
+    expect(f.calls).toEqual(['read MEMORY.md','read refs/dispatch.md','read MEMORY.md'])
+    expect(f.body(path)).toBe(start)
+    expect(await f.inspect()).toMatchObject({ status: 'untracked' })
+  } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
+}, 90_000)
+
+it('withholds unregistered candidates on uncertain scope, version, evidence, or competing registration', async () => {
+  const f = fixture()
+  const check = (entry = f.draft()) => reviewKnowledgeMemory(f.client, { ...scope, unregistered: { sourceRef: 'D2', entry } })
+  expect((await f.dream()).status).toBe('inconclusive')
+  expect((await check({ ...f.draft(), expectedResource: { ...resource(path), zoneId: 'different' } })).status).toBe('inconclusive')
+  expect(f.calls).toEqual(['read MEMORY.md','read MEMORY.md'])
+  const prior = f.draft()
+  f.data.set(path, start.replace(original,'东区周五'))
+  expect((await check(prior)).status).toBe('inconclusive')
+  expect((await check()).status).toBe('unchanged')
+  f.data.set(path,start + '\n' + original)
+  expect((await check()).status).toBe('inconclusive')
+  f.data.set(path,start)
+  f.hooks.after = call => { if (call === 'read ' + path) f.data.set(index, 'new decision') }
+  expect((await check()).status).toBe('inconclusive')
+  expect(f.calls.filter(c => c.startsWith('save'))).toEqual([])
 })
