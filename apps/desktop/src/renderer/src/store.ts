@@ -409,7 +409,7 @@ import {
   restorePersistedWorkbench,
   type PersistedWorkbench
 } from './lib/workbench-persistence'
-import { acquiredBrowser, createBrowserProjectionEventQueue, reduceBrowserControl, reduceBrowserEvent } from './lib/browser-state'
+import { acquiredBrowser, createBrowserProjectionEventQueue, reduceBrowserControl, reduceBrowserEvent, samePersistedTabs } from './lib/browser-state'
 import { nativeBrowserContainerChanged, projectNativeBrowserOpening } from './lib/browser-child-projection'
 import {
   bumpWorkspaceFileRevision,
@@ -5907,6 +5907,11 @@ function partializeAppState(state: AppState): PersistedAppState {
   const coreSpatialReady = Boolean(coreSpatialPersistence?.ready)
   const inputs = selectPersistedInputs(workbenchSaveSources(state), coreSpatialReady)
   if (previousPersistedInputs && previousPersistedProjection && previousCoreSpatialReady === coreSpatialReady) {
+    // Live page changes leave both local workbench data and file references intact.
+    if (previousPersistedInputs.tabs !== inputs.tabs && samePersistedTabs(inputs.tabs, previousPersistedInputs.tabs)) {
+      if (fileOccurrenceTabs === previousPersistedInputs.tabs) fileOccurrenceTabs = inputs.tabs
+      previousPersistedInputs = { ...previousPersistedInputs, tabs: inputs.tabs }
+    }
     const { agentComposerDrafts, agentComposerNotes } = inputs
     if (previousPersistedInputs.agentComposerDrafts !== agentComposerDrafts || previousPersistedInputs.agentComposerNotes !== agentComposerNotes) {
       // Both maps pass through unchanged. Reuse derived file and layout data only
@@ -6033,7 +6038,7 @@ function sameOrdinaryWorkbench(state: AppState, previous: AppState): boolean {
     const nextKeys = Object.keys(next).filter(id => !source(id)), priorKeys = Object.keys(prior).filter(id => !source(id))
     return nextKeys.length === priorKeys.length && nextKeys.every(id => prior[id] === next[id])
   }
-  if (state.tabs === previous.tabs) return state.layouts === previous.layouts || changed(state.layouts, previous.layouts, isOriginalSourceWorkspaceProjection)
+  if (samePersistedTabs(state.tabs, previous.tabs)) return state.layouts === previous.layouts || changed(state.layouts, previous.layouts, isOriginalSourceWorkspaceProjection)
   const sourceTabs = new Set(Object.values(state.tabs).filter(tab => tab.source).map(tab => tab.id))
   const previousSourceTabs = new Set(Object.values(previous.tabs).filter(tab => tab.source).map(tab => tab.id))
   return changed(state.tabs, previous.tabs, id => sourceTabs.has(id) || previousSourceTabs.has(id)) &&

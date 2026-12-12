@@ -1,6 +1,8 @@
 import type { BrowserControlReceipt, BrowserEvent, BrowserSnapshot } from '../../../shared/contracts'
 import { browserViewportsEqual } from '../../../shared/browser-viewport'
 import type { WorkspaceLayout } from '@agentmux/layout'
+import { dequal } from 'dequal'
+import { browserPersistenceFields } from './workbench-persistence'
 import {
   removeTabsFromLayouts,
   removeWorkbenchRegion,
@@ -71,16 +73,54 @@ export function browserOwnerMissing(surface: BrowserWorkbenchSurface): boolean {
   return Boolean(surface.nativeOwnerReleased || surface.nativeOwnerDeferred || surface.nativeOwnerUnavailable)
 }
 
+type Tabs = BrowserProjectionState['tabs']
+type BrowserIndex = { regions: Map<string, Map<string, string[]>> }
+const indexes = new WeakMap<Tabs, BrowserIndex>()
+
+/** Include unplaced Regions and mirrors. Only page updates carry these addresses forward. */
+function browserIndex(tabs: Tabs): BrowserIndex {
+  const known = indexes.get(tabs)
+  if (known) return known
+  const regions: BrowserIndex['regions'] = new Map()
+  for (const [tabId, tab] of Object.entries(tabs)) {
+    for (const surface of Object.values(tab.regions)) {
+      if (surface.kind !== 'browser') continue
+      const owners = regions.get(surface.browserId) ?? new Map<string, string[]>()
+      const ids = owners.get(tabId) ?? []
+      ids.push(surface.regionId)
+      owners.set(tabId, ids)
+      regions.set(surface.browserId, owners)
+    }
+  }
+  const index = { regions }
+  indexes.set(tabs, index)
+  return index
+}
+
+/** Other edits and independent snapshots have no proof of identical persisted Tabs. */
+export function samePersistedTabs(left: Tabs, right: Tabs): boolean {
+  if (left === right) return true
+  const known = indexes.get(left)
+  return !!known && known === indexes.get(right)
+}
+
 /** All projections of one Browser see the same change without replacing unrelated work. */
 function updateBrowser(state: BrowserProjectionState, id: string,
   update: (surface: BrowserWorkbenchSurface) => BrowserWorkbenchSurface): BrowserProjectionState {
+  const index = browserIndex(state.tabs)
+  const owners = index.regions.get(id)
+  if (!owners) return state
   let tabs = state.tabs
-  for (const [tabId, tab] of Object.entries(state.tabs)) {
+  let durableChange = false
+  for (const [tabId, ids] of owners) {
+    const tab = state.tabs[tabId]!
     let regions = tab.regions
-    for (const surface of Object.values(tab.regions)) {
-      if (surface.kind !== 'browser' || surface.browserId !== id) continue
+    for (const regionId of ids) {
+      const surface = tab.regions[regionId]
+      if (surface?.kind !== 'browser' || surface.browserId !== id) continue
       const next = update(surface)
       if (next === surface) continue
+      durableChange ||= !dequal(browserPersistenceFields(surface), browserPersistenceFields(next))
       if (regions === tab.regions) regions = { ...regions }
       regions[surface.regionId] = next
     }
@@ -88,7 +128,10 @@ function updateBrowser(state: BrowserProjectionState, id: string,
     if (tabs === state.tabs) tabs = { ...tabs }
     tabs[tabId] = { ...tab, regions }
   }
-  return tabs === state.tabs ? state : { ...state, tabs }
+  if (tabs === state.tabs) return state
+  // Only a durable edit starts a new persistence identity. Both retain the same addresses.
+  indexes.set(tabs, durableChange ? { regions: index.regions } : index)
+  return { ...state, tabs }
 }
 
 function retireFinishedAssociation(surface: BrowserWorkbenchSurface, control: BrowserSnapshot['control']) {
@@ -113,15 +156,23 @@ export function reduceBrowserControl(state: BrowserProjectionState, receipt: Bro
   })
 }
 
+/** IPC clones public values. Only compare recording and task history after the live fields match. */
+function samePage(surface: BrowserWorkbenchSurface, browser: BrowserSnapshot, keepIcon: boolean): boolean {
+  if (browserOwnerMissing(surface) || surface.objectLink !== browser.objectLink) return false
+  const history: (keyof BrowserSnapshot)[] = []
+  for (const key of Object.keys(browser) as (keyof BrowserSnapshot)[]) {
+    if (key === 'presentationRevision' || key === 'faviconDataUrl' && keepIcon || Object.is(surface[key], browser[key])) continue
+    if (key === 'demonstration' || key === 'taskAssets') history.push(key)
+    else if (key === 'viewport' ? !browserViewportsEqual(surface.viewport, browser.viewport) : !dequal(surface[key], browser[key])) return false
+  }
+  return history.every(key => dequal(surface[key], browser[key]))
+}
+
 function updatePage(surface: BrowserWorkbenchSurface, browser: BrowserSnapshot): BrowserWorkbenchSurface {
   // A parked page keeps the icon last seen at the same address until its own document reports one.
   const remembered = !browser.faviconDataUrl && surface.faviconDataUrl && surface.url === browser.url &&
     (surface.nativeOwnerDeferred || surface.nativeOwnerReleased || surface.faviconRemembered) ? surface.faviconDataUrl : undefined
-  if (!browserOwnerMissing(surface) && surface.objectLink === browser.objectLink &&
-    Object.entries(browser).every(([key, value]) => key === 'presentationRevision' ? true : key === 'viewport'
-      ? browserViewportsEqual(surface.viewport, browser.viewport)
-      : key === 'faviconDataUrl' && remembered ? true
-      : Object.is(surface[key as keyof BrowserWorkbenchSurface], value))) return surface
+  if (samePage(surface, browser, !!remembered)) return surface
   const { nativeOwnerUnavailable: _unavailable, nativeOwnerDeferred: _deferred, nativeOwnerReleased: _released,
     restoredViewportUnknown: _unknownViewport, objectLink: _objectLink, faviconRemembered: _remembered, privateSessionEnded,
     ...available } = retireFinishedAssociation(surface, browser.control)

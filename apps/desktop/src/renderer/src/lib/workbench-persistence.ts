@@ -120,11 +120,11 @@ function hydratePersistedBrowserSurface(surface: PersistedBrowserSurface): Brows
   }
 }
 
-/** 存盘时把一个 browser 活体 surface 缩成最小可再实例化子集，剥掉全部瞬时/敏感运行时位。 */
-function reduceBrowserSurfaceForPersistence(surface: BrowserWorkbenchSurface): PersistedBrowserSurface {
+/** Shared by the writer and Browser updates. Comparing live facts need not copy an unchanged task draft. */
+export function browserPersistenceFields(surface: BrowserWorkbenchSurface): PersistedBrowserSurface {
   const agent = surface.control ? surface.control.agent : surface.agent
   const association = { ...(agent === undefined ? {} : { agent }),
-    ...(surface.taskCreationInputs ? { taskCreationInputs: structuredClone(surface.taskCreationInputs) } : {}),
+    ...(surface.taskCreationInputs ? { taskCreationInputs: surface.taskCreationInputs } : {}),
     ...(surface.source ? { source: surface.source } : {}),
     ...(surface.agentCreationRequestId ? { agentCreationRequestId: surface.agentCreationRequestId } : {}) }
   if (surface.mode === 'private') return {
@@ -139,15 +139,23 @@ function reduceBrowserSurfaceForPersistence(surface: BrowserWorkbenchSurface): P
     browserId: surface.browserId,
     ...association,
     ...(surface.capsuleId ? { capsuleId: surface.capsuleId, capsuleOrigin: surface.capsuleOrigin } : {}),
-    ...(surface.capsuleRemote ? { capsuleRemote: structuredClone(surface.capsuleRemote) } : {}),
+    ...(surface.capsuleRemote ? { capsuleRemote: surface.capsuleRemote } : {}),
     ...(surface.capsuleRemote && typeof surface.capsuleObjectLink === 'string' ? { capsuleObjectLink: surface.capsuleObjectLink } : {}),
-    ...(surface.capsuleOpenOperationIds ? { capsuleOpenOperationIds: [...surface.capsuleOpenOperationIds] } : {}),
+    ...(surface.capsuleOpenOperationIds ? { capsuleOpenOperationIds: surface.capsuleOpenOperationIds } : {}),
     ...(surface.profileId ? { profileId: surface.profileId } : {}),
     url: surface.url,
     title: surface.title,
     ...(!surface.restoredViewportUnknown ? { viewport: cloneBrowserViewport(surface.viewport) } : {}),
     ...(surface.bookmarkOrigin ? { bookmarkOrigin: surface.bookmarkOrigin } : {})
   }
+}
+
+function reduceBrowserSurfaceForPersistence(surface: BrowserWorkbenchSurface): PersistedBrowserSurface {
+  const saved = browserPersistenceFields(surface)
+  if (saved.taskCreationInputs) saved.taskCreationInputs = structuredClone(saved.taskCreationInputs)
+  if (saved.capsuleRemote) saved.capsuleRemote = structuredClone(saved.capsuleRemote)
+  if (saved.capsuleOpenOperationIds) saved.capsuleOpenOperationIds = [...saved.capsuleOpenOperationIds]
+  return saved
 }
 
 /** 一整张存盘 Tab 的 browser 面全部复活成活体，其余 Region 原样。载入路径在 reconcile 之前调它。 */
