@@ -23,7 +23,7 @@ beforeEach(() => {
 afterEach(() => { vi.clearAllMocks(); document.body.innerHTML = '' })
 async function mount(active = true, onOpened?: (browserId: string) => void) {
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
-  const render = async (nextActive: boolean) => { await act(async () => root.render(createElement(BrowserProfileBookmarks, { profile, active: nextActive, onOpened }))) }
+  const render = async (nextActive: boolean) => { await act(async () => root.render(createElement(BrowserProfileBookmarks, { profile, active: nextActive, ...(onOpened ? { onOpened } : {}) }))) }
   await render(active)
   const button = (label: string) => { const b = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label); expect(b, label).toBeDefined(); return b! }
   const click = async (label: string) => { await act(async () => button(label).click()) }

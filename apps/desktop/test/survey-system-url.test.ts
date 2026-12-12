@@ -48,7 +48,7 @@ function existingPage() {
   const f = fixture(), page = { regionId: 'original', browserId: 'original-browser' }
   Object.assign(f.original, { url: request.url, mode: 'normal' })
   f.state.surveyPageReferences = [page]
-  const known = { ...browserProfiles.get(), profiles: [{ id: 'ordinary-profile', isDefault: true, label: 'Default', createdAt: 1, source: null }] }
+  const known = { ...browserProfiles.get(), profiles: [{ id: 'ordinary-profile', revision: 'original', isDefault: true, label: 'Default', createdAt: 1, source: null }] }
   vi.spyOn(browserProfiles, 'get').mockReturnValue(known)
   const read = vi.spyOn(browserProfiles, 'refresh').mockResolvedValue()
   return { ...f, page, known, read }
