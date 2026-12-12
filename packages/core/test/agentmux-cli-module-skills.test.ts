@@ -276,27 +276,39 @@ describe('local progressive AgentMux module skills', () => {
     expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
 
     const manual = output.result.document as string
-    for (const command of ['context ls', 'automation hooks', 'automation hook', 'context events', 'context read', 'automation hits', 'automation hit'])
+    for (const command of ['context ls', 'automation hooks', 'automation hook', 'context events', 'context read'])
       expect(manual).toContain('amux ' + command + ' ')
     for (const field of ['delegatedObservation', 'managedByMain', 'enabled:false']) expect(manual).toContain(field)
     const example = /~~~json\n([\s\S]+?)\n~~~/u.exec(manual)
     expect(example).not.toBeNull()
     const rule = JSON.parse(example![1]!)
     expect(rule).toMatchObject({ event: 'group', destination: { kind: 'mote' }, revision: 0 })
-    expect(rule.prompt).toContain('amux mote playbook watch')
-    expect(rule.prompt).toContain('release')
+    expect(rule.prompt).not.toContain('subscriptionId')
 
-    // Submit the rendered example only to the private RPC recorder.
+    // Exercise the published example and its two receipt reads against the private recorder.
     const probe = new ObjectCliProbe()
     await probe.start()
     try {
       const target = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'original', workspacePath: probe.root } }
-      const params = { target, subscriptionId: 'release', enabled: true, rule }
-      const sent = await probe.run(['--endpoint', 'unix:' + probe.socketPath, 'automation', 'hook', '--input', '-'], JSON.stringify(params))
-      expect(JSON.parse(sent.stderr)).toMatchObject({ error: { code: 'CLI_ROUTE_PROBE' } })
-      expect(probe.requests).toMatchObject([{ method: 'automation.hook', params }])
+      const params = { target, subscriptionId: 'original-room', enabled: true, rule }
+      const receipt = { target, receiptId: 17 }
+      const hit = { ...receipt, sequence: 42 }
+      const submit = async (args: string[], input: unknown) => {
+        const result = await probe.run(['--endpoint', 'unix:' + probe.socketPath, ...args], JSON.stringify(input))
+        expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'CLI_ROUTE_PROBE' } })
+      }
+      await submit(['automation', 'hook', '--input', '-'], params)
+      for (const match of manual.matchAll(/`amux (automation hits? --input -)`/gu)) {
+        const args = match[1]!.split(' ')
+        await submit(args, args[1] === 'hits' ? receipt : hit)
+      }
+      expect(probe.requests).toMatchObject([
+        { method: 'automation.hook', params },
+        { method: 'automation.hits', params: receipt },
+        { method: 'automation.hit', params: hit }
+      ])
     } finally { await probe.stop() }
-  })
+  }, 30000)
 
   it('actual compiled Mote skill and PMO manual retain cooperation, memory and delivery duties offline', async () => {
     const dead = `unix:${join(root, 'never-started.sock')}`

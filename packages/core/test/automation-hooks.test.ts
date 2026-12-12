@@ -25,6 +25,7 @@ it('discovers separate Automation controls and the read-only calendar projection
   expect(agentMuxCommandHelp('automation.history', 'full')).toContain('Local user only')
   for (const method of ['automation.hits','automation.hit']) {
     const access = agentMuxCommandHelp(method, 'full')
+    expect(access).toContain('current private Main')
     expect(access).toContain('authorized private execution')
     expect(access).not.toContain('delegated private Main')
   }
