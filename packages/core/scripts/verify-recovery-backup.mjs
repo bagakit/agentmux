@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 23 : 70, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 23 : 71, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -112,6 +112,8 @@ try {
     assert.ok(snapshot, 'Session snapshot costs must be reported')
     if (snapshot.qualified) variants.push(
       ['recopy-automatic-session', 'original automatic Session snapshot'],
+      ['race-private-split', 'pending extent split'],
+      ['leave-live-extents-shared', 'original automatic Session snapshot'],
       ['hold-session-clone-lock', 'admits a second Store write after'],
       ['ignore-session-clone-generation', 'admits a second Store write before'],
       ['abandon-interrupted-session-lock', 'admits a second Store write after']
@@ -119,7 +121,7 @@ try {
   }
   for (const [mutation, pattern] of variants) await tests('mutation-' + mutation, mutation, pattern)
   await tests('restored')
-  const paths = ['storage-recovery.ts', 'storage-snapshot.ts', 'storage-backup-scheduler.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
+  const paths = ['native-file-clone.ts', 'storage-recovery.ts', 'storage-snapshot.ts', 'storage-backup-scheduler.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
     'headless-runtime.ts', 'client.ts', 'agent-provider.ts', 'native-creation-admission.ts',
     'providers/grok-history.ts']
   for (const path of paths) receipt.sourceHashes['packages/core/src/' + path] = sha(await readFile(join(root, 'packages/core/src', path)))

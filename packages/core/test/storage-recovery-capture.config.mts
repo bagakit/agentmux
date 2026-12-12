@@ -91,6 +91,8 @@ const changes: Record<string, Edits | Edits[]> = {
     ['finally { await rejoinWriter(lock.fd) }', 'finally {}']
   ] },
   'abandon-interrupted-session-lock': { file: 'agent-session-store.ts', edits: [["if (issueCode(error) !== 'EINTR') throw error", "if (issueCode(error) !== 'EINTR') throw error; return"]] },
+  'race-private-split': { file: 'agent-session-store.ts', edits: [['if (split) await waitForSessionSplit(split, signal)', '/* Commit during a shared extent split. */']] },
+  'leave-live-extents-shared': { file: 'agent-session-store.ts', edits: [['isolateSourceWrites: completion => trackSessionSplit(path, completion)', '/* Defer separation to the foreground commit. */']] },
   'ignore-session-clone-generation': { file: 'agent-session-store.ts', edits: [['if (cut.dataGeneration === generation) return true', 'return true']] },
   'recopy-unrelated': { file: 'storage-recovery.ts', edits: [['if (selected && !selected.has(source.id) && previous && (retainedSource || this.scheduler?.deferred(source.id)))', 'if (false)']] },
   'recopy-confirmed-members': [{ file: 'storage-snapshot.ts', edits: [
@@ -104,7 +106,7 @@ const changes: Record<string, Edits | Edits[]> = {
   'recopy-archive-file': { file: 'storage-snapshot.ts', edits: [['const cloned = await cloneRecoveryFile(source, destination)', 'const cloned = undefined']] },
   'inherit-archive-flags': { file: 'native-file-clone.ts', edits: [
     ['if ((flags & unsafeCloneFlags) !== 0 || (dataOnly && (flags !== 0 || onlyProvenanceXattr(source) === undefined)))', 'if (false)'],
-    ['await validateDarwinClone(destination, dataOnly)', '/* Leave inherited clone flags in place. */']
+    ['const prepared = validateDarwinClone(destination, dataOnly || !!isolateSourceWrites, isolateSourceWrites ? origin : undefined)', 'const prepared = Promise.resolve()']
   ] },
   'inherit-archive-xattrs': { file: 'storage-snapshot.ts', edits: [['undefined, { dataOnly: true })', 'undefined, { dataOnly: false })']] },
   'expire-only-member': { file: 'storage-recovery-coverage.ts', edits: [['const incomplete = incompleteSources.has(source.id)', 'const incomplete = false']] },

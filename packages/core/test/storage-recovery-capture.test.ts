@@ -15,6 +15,7 @@ import { DatabaseSync } from 'node:sqlite'
 type BackupIo = (operation: 'clone' | 'copy' | 'link' | 'sync' | 'lstat' | 'open' | 'read', path: string, bytes?: number) => void
 const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', availableBytes: undefined as bigint | (() => bigint) | undefined,
   rejectClone: false,
+  splitWrite: undefined as (() => Promise<void>) | undefined,
   onCut: undefined as ((method: 'clone' | 'online', phase: 'before' | 'after', source?: import('node:fs/promises').FileHandle) => Promise<void>) | undefined,
   backupIo: undefined as BackupIo | undefined,
   beforeWatch: undefined as ((path: string) => void) | undefined,
@@ -53,6 +54,13 @@ vi.mock('node:fs/promises', async original => {
     : Promise.resolve({ bavail: typeof control.availableBytes === 'function' ? control.availableBytes() : control.availableBytes, bsize: 1n }), open: async (path: any, ...args: any[]) => {
     if (args[0] === 'wx' && String(path).includes('/operation.json.')) await control.beforeRecord?.(String(path))
     const file = await (fs.open as any)(path, ...args)
+    if (control.splitWrite && basename(String(path)) === 'database.sqlite') {
+      const write = file.write.bind(file)
+      file.write = async (...args: unknown[]) => {
+        await control.splitWrite?.()
+        return write(...args)
+      }
+    }
     if (control.backupIo) {
       control.backupIo('open', String(path))
       const read = file.read.bind(file)
@@ -128,6 +136,7 @@ import { mintObjectId } from '../src/object-id.js'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { hostedTestClient } from './helpers/hosted-runtime-port.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 
 const roots: string[] = [], owners: AgentMuxStorageRecovery[] = []
@@ -141,7 +150,7 @@ function fileSource(id: string, path: string) {
   return { id, capture }
 }
 afterEach(async () => {
-  control.rejectClone = false; control.onCut = undefined
+  control.rejectClone = false; control.onCut = undefined; control.splitWrite = undefined
   control.beforeWatch = undefined
   control.hashed = undefined; control.afterLink = undefined
   control.directoryFailure = ''; control.afterTarget = ''; control.availableBytes = undefined; control.beforeBackup = undefined; control.beforeRecord = undefined
@@ -533,6 +542,23 @@ it.each(['before', 'after'] as const)('admits a second Store write %s taking an 
   } finally { rejoin.mockRestore(); vi.useRealTimers() }
 })
 
+// Observe the kernel's actual extent-map identity on the volume under test.
+// Elapsed time alone cannot distinguish a detached snapshot from a warm cache.
+async function cloneId(path: string) {
+  const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
+  const get = koffi.load('/usr/lib/libSystem.B.dylib').func('int fgetattrlist(int fd, const void *attributes, void *result, size_t size, unsigned long options)')
+  const attributes = Buffer.alloc(24), result = Buffer.alloc(64)
+  attributes.writeUInt16LE(5)
+  attributes.writeUInt32LE(0x80000000, 4) // ATTR_CMN_RETURNED_ATTRS
+  attributes.writeUInt32LE(0x100, 20) // ATTR_CMNEXT_CLONEID
+  const file = await open(path, 'r')
+  try {
+    expect(get(file.fd, attributes, result, result.length, 0x20)).toBe(0)
+    expect(result.readUInt32LE(20)).toBe(0x100)
+    return result.readBigUInt64LE(24)
+  } finally { await file.close() }
+}
+
 it('keeps the original automatic Session snapshot and retries a racing write without a full online copy when cloning is qualified', async ({ task }) => {
   const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
   const run = { runId: 'original-run' }, agentSessionId = 'original-session', submissionId = 'old-input'
@@ -558,6 +584,13 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
   const online = vi.fn(async () => {})
   control.beforeBackup = online
   let clones = 0, automaticCuts = 0, writesDuringVerification = 0
+  let candidate: string | undefined
+  control.afterBackup = file => { candidate = file }
+  const liveBytes = await readFile(store.path)
+  if (qualified) {
+    expect(await cloneId(join(path, 'probe'))).toBe(await cloneId(store.path))
+    await unlink(join(dirname(store.path), 'probe'))
+  }
   control.backupIo = op => { if (op === 'clone') clones++ }
   const readCut = async (generationId: string, updatedAt: number) => {
     const { manifest } = await recovery.readManifest(generationId)
@@ -582,6 +615,11 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
     const worker = await Promise.race([checking, capturing.then(() => null)])
     try {
       expect(worker).toBeTruthy()
+      if (qualified) {
+        expect(await cloneId(candidate!)).not.toBe(await cloneId(store.path))
+        expect((await readFile(candidate!)).equals(liveBytes)).toBe(true)
+        expect((await readFile(store.path)).equals(liveBytes)).toBe(true)
+      }
       const writer = new AgentMuxFileAgentSessionStore(store.path)
       await writer.compareAndSwap(session, { ...session, updatedAt: 2 })
       expect((await store.readMetadata(agentSessionId))?.updatedAt).toBe(2)
@@ -604,6 +642,53 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
     expect(online).toHaveBeenCalledTimes(qualified ? 0 : 2)
     expect(clones).toBe(qualified ? 2 : 0)
   } finally { vi.useRealTimers() }
+})
+
+it('isolates a pending extent split from unrelated writers, cancellation and a failed backup', async () => {
+  const path = await root(), h = await rpcOwnerFixture(['recipient', 'other'])
+  const hosted = await hostedTestClient(h.client)
+  const store = h.store
+  const original = (await store.readMetadata('recipient'))!
+  try {
+    if (!await qualifiedSessionClone(store.path)) return
+    await unlink(join(dirname(store.path), 'probe'))
+    const recovery = owner(path, [sessionRecoverySource(store)])
+    const previous = await recovery.capture()
+    let entered!: () => void, resume!: () => void
+    const pending = new Promise<void>(resolve => { entered = resolve })
+    const release = new Promise<void>(resolve => { resume = resolve })
+    control.splitWrite = async () => {
+      entered()
+      await release
+      throw Object.assign(new Error('failed candidate write'), { code: 'EIO' })
+    }
+    const capture = recovery.capture()
+    try {
+      expect(await Promise.race([pending.then(() => true), capture.then(() => false)])).toBe(true)
+      const controller = new AbortController()
+      const cancelled = store.compareAndSwap(original, { ...original, updatedAt: original.updatedAt + 1 }, controller.signal)
+      const writer = new AgentMuxFileAgentSessionStore(store.path)
+      const current = { ...original, updatedAt: original.updatedAt + 2 }
+      const other = new AgentMuxFileAgentSessionStore(join(path, 'other.sqlite'))
+      await other.compareAndSwap(null, original)
+      expect((await other.readMetadata('recipient'))?.updatedAt).toBe(original.updatedAt)
+      for (const agentSessionId of ['recipient', 'other']) {
+        await hosted.sdk.writeAgent({ agentSessionId, expectedRun: { runId: 'run-' + agentSessionId }, data: '\x1b[B', source: 'user' })
+      }
+      expect(h.rawInput.mock.calls.map(([id]) => id)).toEqual(['run-recipient', 'run-other'])
+      controller.abort()
+      await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+      const changed = writer.compareAndSwap(original, current)
+      expect((await new AgentMuxFileAgentSessionStore(store.path).readMetadata('recipient'))?.updatedAt).toBe(original.updatedAt)
+      resume()
+      await changed
+      expect((await writer.readMetadata('recipient'))?.updatedAt).toBe(current.updatedAt)
+      expect((await capture).gaps).toContainEqual(expect.objectContaining({ sourceId: 'core.sessions' }))
+      expect((await recovery.inspect(previous.generationId)).manifestHash).toBe(previous.manifestHash)
+      control.splitWrite = undefined
+      expect((await recovery.capture()).gaps).toEqual([])
+    } finally { resume(); await capture }
+  } finally { await hosted.dispose(); await h.close() }
 })
 
 it.each(['WAL', 'PERSIST'])('uses online backup for a %s Session snapshot with a live journal', async mode => {
