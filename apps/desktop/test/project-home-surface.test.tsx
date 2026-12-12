@@ -57,6 +57,24 @@ it('only declares the global directory empty after a successful retry', async ()
   expect(dom.container.querySelector('[role="status"]')).toBeNull()
 })
 
+it('distinguishes readable Topics without a project from bindings without a readable Topic', async () => {
+  const { zoneId, spaceId } = originalTopicAddress(scratch, topic, {})!
+  const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false }
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch, project] }, topicCategories: [category],
+    spaceZoneBindings: {}, scratchTopicSnapshots: { [scratch.id]: snapshot }
+  })
+  await dom.render(<AllTopicsHome scratchWorkspace={scratch} />)
+  expect(dom.container.textContent).toContain('You can still open these Topics')
+  expect(dom.container.textContent).not.toContain('No Topics yet')
+  await act(async () => useAppStore.setState({
+    spaceZoneBindings: { [zoneId]: { spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
+    scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [] } }
+  }))
+  expect(dom.container.querySelector('.project-home__card')).toBeNull()
+  expect(dom.container.textContent).toContain('No Topics yet')
+})
+
 it('keeps retained project links without reporting an incomplete total', async () => {
   const { zoneId, spaceId } = originalTopicAddress(scratch, topic, {})!
   const snapshot = { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false }

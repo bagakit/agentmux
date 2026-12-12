@@ -19,6 +19,7 @@ const fixture = vi.hoisted(() => ({
   state: {
     layouts: {},
     tabs: {},
+    scratchTopicSnapshots: {} as Record<string, ScratchTopicsSnapshot>,
     scratchTopicOrder: [],
     topicCategories: [],
     projectGroups: [],
@@ -62,11 +63,7 @@ vi.mock('../src/renderer/src/store.js', async importOriginal => {
     { getState: current, getInitialState: current }) }
 })
 
-vi.mock('../src/renderer/src/hooks/useScratchTopics.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/renderer/src/hooks/useScratchTopics.js')>(),
-  useScratchTopics: () => ({ topics: fixture.topics, status: 'ready', complete: true, error: null })
-}))
-
+import { scratchTopicsScope, type ScratchTopicsSnapshot } from '../src/renderer/src/lib/scratch-topic-snapshots.js'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar.js'
 
 const config: AppConfig = {
@@ -131,6 +128,10 @@ function session(
 }
 
 function renderRail(): string {
+  const scratch = fixture.state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
+  fixture.state.scratchTopicSnapshots = scratch ? {
+    [scratch.id]: { scope: scratchTopicsScope(scratch), topics: fixture.topics, revision: 0, error: null, reading: false }
+  } : {}
   return renderToStaticMarkup(createElement(WorkspaceSidebar))
 }
 
