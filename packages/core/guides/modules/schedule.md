@@ -209,6 +209,14 @@ user/device. The original history query continues across the migration boundary,
 retaining both journals' separate evidence. New ordinary local Space schedules
 from the Host use the confirmed execution Space's persistent Thread.
 
+After migration, `schedule.lastInputRef` still addresses the last direct input.
+Only inspecting that exact direct operation returns its `result.input`. For a
+pending Thread occurrence, read `pendingCompletion.operationId` and `lastDecision`
+on the schedule. Check `schedule history` for the occurrence time and original
+Thread input key. A later independent occurrence can proceed once Core confirms
+the earlier dispatch was bound to a now-retired delivery Run. Its original
+delivery remains `unconfirmed` until the exact receipt resolves. Never replay it.
+
 ## Manage future occurrences
 
 Read amux schedule create --help for the complete current schema. The first creation of the original
