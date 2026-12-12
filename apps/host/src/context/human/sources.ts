@@ -67,10 +67,13 @@ export class PersonalSources {
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
-  configure(input: UserContextParamsMap['context.source'], validateWrite?: () => void): HumanSource & { existing?: true } {
+  configure(input: UserContextParamsMap['context.source'], validateWrite?: () => void,
+    origin?: UserContextParamsMap['context.background-source']): HumanSource & { existing?: true } {
     const { source, enabled, retention, cancelRange } = input
     const key = sourceKey(source)
     return this.transaction(db => {
+      // The originating page can change during either account probe. Check it in the target transaction.
+      if (origin) this.row(origin.source, origin)
       if (input.createOnly) {
         const original = this.find(source)
         if (original) return { ...original, existing: true }
@@ -129,7 +132,7 @@ export class PersonalSources {
     return row && describe(row)
   }
 
-  info(source: ContextSource) { return describe(this.row(source)) }
+  info(source: ContextSource, expected?: { expectedRevision: string }) { return describe(this.row(source, expected)) }
 
   access(source: ContextSource, expected?: number) {
     const row = this.row(source)

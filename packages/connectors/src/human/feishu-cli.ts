@@ -125,6 +125,14 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       const account = parseAccount(accountId)
       return account && { namespace: account.brand, accountId: account.openId }
     },
+    // Only the Feishu OpenAPI adapter shares this brand's application-scoped open_id.
+    // This local proposal does not invoke CLI or authorize a background CLI read.
+    backgroundSource({ adapterId: origin, accountId, channelId }) {
+      const account = parseAccount(accountId)
+      if (origin === adapterId && account?.brand === 'feishu' && /^oc_[\w-]+$/u.test(channelId))
+        return { adapterId: 'feishu', accountId: account.openId, channelId }
+      return undefined
+    },
     async accounts(signal) {
       return { adapterId, accountIds: await profiles(signal), custom: false, hasDefault: false }
     },

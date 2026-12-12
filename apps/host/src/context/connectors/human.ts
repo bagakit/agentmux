@@ -20,6 +20,16 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
     nativeAccount({ adapterId, accountId }: ContextSource) {
       return resolve(adapterId)?.nativeAccount?.(accountId)
     },
+    backgroundSource(source: ContextSource) {
+      const origin = resolve(source.adapterId)
+      const candidate = origin?.backgroundSource?.({ ...source })
+      if (!candidate || candidate.adapterId === source.adapterId || candidate.channelId !== source.channelId) return
+      const target = resolve(candidate.adapterId)
+      if (!target || target.capabilities?.includes('on-demand')) return
+      const from = origin?.nativeAccount?.(source.accountId)
+      const to = target.nativeAccount?.(candidate.accountId)
+      if (from && to && from.namespace === to.namespace && from.accountId === to.accountId) return candidate
+    },
     connectors() {
       return { connectors: [...agentContextCapabilities(), ...channels.map(channel => {
         const capabilities: ContextCapability[] = channel.capabilities ? [...channel.capabilities] : ['account','history']

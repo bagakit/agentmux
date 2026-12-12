@@ -1,4 +1,4 @@
-import { AgentMuxError, isHumanSourceMethod, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
+import { AgentMuxError, isHumanSourceMethod, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -40,6 +40,34 @@ export class ContextMux implements UserContextPort {
   close() { this.checks.close(); this.store.close() }
   receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
+
+  private describeSource<T extends HumanSource>(saved: T): T {
+    const backgroundSource = this.adapters.backgroundSource(saved.source)
+    return backgroundSource ? { ...saved, backgroundSource } : saved
+  }
+
+  private saveSource(settings: UserContextParamsMap['context.source'], origin?: UserContextParamsMap['context.background-source']) {
+    const saved = this.store.sources.configure(settings, () => {
+      if (settings.enabled) this.adapters.channel(settings.source.adapterId, settings.continuous)
+    }, origin)
+    if (!saved.existing && saved.continuous) this.checks.wake()
+    return this.describeSource(saved)
+  }
+
+  private async createBackgroundSource(input: UserContextParamsMap['context.background-source'], caller: UserContextCaller) {
+    const original = this.store.sources.info(input.source, input)
+    const target = this.adapters.backgroundSource(original.source)
+    if (!target) denied()
+    for (const account of [original.source, target]) {
+      const channel = this.adapters.channel(account.adapterId)
+      if (await channel.account(caller.signal, account.accountId) !== account.accountId) denied()
+      await caller.assertCurrent()
+    }
+    return this.saveSource({
+      source: target, createOnly: true, enabled: true, continuous: true, retention: 'metadata',
+      ...(original.displayName && { displayName: original.displayName })
+    }, input)
+  }
 
   private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
     switch (method) {
@@ -100,19 +128,19 @@ export class ContextMux implements UserContextPort {
       }
       case 'context.sources': {
         const { source, after } = input as UserContextParamsMap['context.sources']
-        if (!source) return this.store.sources.list(after)
+        if (!source) {
+          const page = this.store.sources.list(after)
+          return { sources: page.sources.map(row => this.describeSource(row)), next: page.next }
+        }
         const saved = this.store.sources.find(source)
-        return { sources: saved ? [saved] : [], next: null }
+        return { sources: saved ? [this.describeSource(saved)] : [], next: null }
       }
-      case 'context.source': {
-        const settings = input as UserContextParamsMap['context.source']
-        const saved = this.store.sources.configure(settings, () => {
-          if (settings.enabled) this.adapters.channel(settings.source.adapterId, settings.continuous)
-        })
-        if (!saved.existing && saved.continuous) this.checks.wake()
-        return saved
-      }
-      case 'context.collect': return this.human.personal(input as UserContextParamsMap['context.collect'],caller)
+      case 'context.source':
+        return this.saveSource(input as UserContextParamsMap['context.source'])
+      case 'context.background-source':
+        return this.createBackgroundSource(input as UserContextParamsMap['context.background-source'], caller)
+      case 'context.collect':
+        return this.describeSource(await this.human.personal(input as UserContextParamsMap['context.collect'], caller))
       case 'context.history': return this.store.history(input as UserContextParamsMap['context.history'])
       case 'context.item': return this.store.item(input as UserContextParamsMap['context.item'])
     }
