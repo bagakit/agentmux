@@ -717,27 +717,25 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     return next
   }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
   const orderedLanes = useFocusProjectOrder(collectedLanes, taskScanVisible, focusLayoutRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
-  const boardLanes = filterFocusScanLanes(orderedLanes,
-    lane => filters.projects.length === 0 || focusMatchesProject(focusLaneProjectKey(lane), filters.projects), filteredIds)
-  const scansByContext = new Map<string, { scanId: string; originalId: string }[]>()
-  for (const lane of boardLanes) for (const original of lane.collection?.topics ?? [lane]) for (const ref of original.contextRefs) {
-    const key = focusTopicContextKey(ref.hostId, ref.id), entries = scansByContext.get(key) ?? []
-    entries.push({ scanId: lane.id, originalId: original.id }); scansByContext.set(key, entries)
-  }
+  const boardLanes = useMemo(() => filterFocusScanLanes(orderedLanes,
+    lane => filters.projects.length === 0 || focusMatchesProject(focusLaneProjectKey(lane), filters.projects), filteredIds),
+  [orderedLanes, filters.projects, filteredIds])
+  const scansByContext = useMemo(() => focusLanesByContext(boardLanes), [boardLanes])
   const displayedCurrentLaneId = currentLaneId
   const rowsByLane = new Map<string, typeof filtered>()
   for (const row of filtered) {
-    for (const scanId of new Set((scansByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []).map(scan => scan.scanId))) {
-    const rows = rowsByLane.get(scanId) ?? []
-    rows.push(row)
-    rowsByLane.set(scanId, rows)
+    for (const lane of scansByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []) {
+      const rows = rowsByLane.get(lane.id)
+      if (rows) rows.push(row)
+      else rowsByLane.set(lane.id, [row])
     }
   }
   const quietLanes = new Set(boardLanes.filter(lane => !lane.locationUnconfirmed && !lane.recovery
     && focusQuietProject(rowsByLane.get(lane.id) ?? [], focusVisits, Date.now())).map(lane => lane.id))
   const protectedLanes = new Set(boardLanes.filter(lane => (rowsByLane.get(lane.id) ?? []).some(row =>
     row.bucket === 'attention' || row.bucket === 'working' || row.activitySemantic !== 'idle' || row.runUnobserved || row.detailKind === 'service')).map(lane => lane.id))
-  const revealedLaneIds = new Set(agentReveal && revealedContext ? (scansByContext.get(focusTopicContextKey(revealedContext.context.hostId, revealedContext.context.id)) ?? []).map(item => item.scanId) : [])
+  const revealedLanes = agentReveal && revealedContext ? scansByContext.get(focusTopicContextKey(revealedContext.context.hostId, revealedContext.context.id)) : undefined
+  const revealedLaneIds = new Set(revealedLanes?.map(lane => lane.id))
   const filteredRetainedProjects = retainedProjects.filter(item => interactionDuration === undefined && focusMatchesProject(item.key, filters.projects) && filters.states.length === 0 && focusMatchesTypes(['unknown'], filters.types)
     && (!searchResult || searchResult.projectKeys.has(item.key)))
   const currentProjectKeys = new Set(boardLanes.map(focusScanProjectKey))
@@ -1005,8 +1003,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     setMapLocate({ agentId, token: {} })
   }
   // An Agent can belong to several scan groups. A search option or reveal has one presented occurrence.
-  const revealScanId = agentReveal && revealedContext && !separateReveal
-    ? scansByContext.get(focusTopicContextKey(revealedContext.context.hostId, revealedContext.context.id))?.[0]?.scanId : undefined
+  const revealScanId = separateReveal ? undefined : revealedLanes?.[0]?.id
   const [deriveSelection, setDeriveSelection] = useState<ReadonlyMap<string, AgentMuxFocusContextReference>>(() => new Map())
   const toggleDeriveSelection = useCallback((context: FocusContext) => setDeriveSelection(selection => {
     const key = focusContextIdentityKey(context.hostId, context.id)

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { focusScanOrderKey, type FocusScanLane } from './focus-collection-lanes'
 import { EMPTY_FOCUS_PROJECTS, type FocusProjectPreference } from '../../../shared/focus-project-preferences'
 import { compareFocusLaneActivity } from './focus-project-lanes'
@@ -126,5 +127,5 @@ export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[
       doc.removeEventListener('selectionchange', release)
     }
   }, [pending, layout])
-  return [...pinned, ...keys].flatMap(key => groups.get(key)!)
+  return useShallow((ordered: T[]) => ordered)([...pinned, ...keys].flatMap(key => groups.get(key)!))
 }
