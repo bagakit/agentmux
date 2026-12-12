@@ -4,7 +4,11 @@ import { fixtureCivil as _hygiene_fixtureCivil, fixtureClock as _hygiene_fixture
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ContinuousProgressLoop } from '@agentmux/core'
+import { moteScheduleInputOperationId, parseScheduleRecord, type ScheduleHistoryEntry, type ScheduleHistoryPage } from '@agentmux/core/schedule-rpc'
 import { CalendarScheduleControl } from '../src/renderer/src/components/CalendarScheduleControl'
+import { MoteCalendar } from '../src/renderer/src/components/MoteCalendar'
+import { ScheduleArrangementRow } from '../src/renderer/src/components/ScheduleArrangementRow'
+import { defaultAgent, defaultTab, moteTopics, neighborAgent, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
 import { ContinuousProgressControl } from '../src/renderer/src/components/ContinuousProgressControl'
 import { api } from '../src/renderer/src/lib/api'
 import { DEFAULT_AGENT_SCHEDULE_CHECK_IN } from '@agentmux/core/schedule'
@@ -18,6 +22,14 @@ const target = { hostId: 'local', agentSessionId: 'native-agent', providerId: 'c
 const calendar = { kind: 'daily' as const, timezone: 'America/New_York', time: _hygiene_fixtureClock(9, 0), policies: { gap: 'skip' as const, fold: 'earlier' as const, monthEnd: 'clamp' as const, overdue: 'latest' as const } }
 const saved = (overrides: Partial<ContinuousProgressLoop> = {}): ContinuousProgressLoop => ({ ...target, loopId: 'saved-calendar', intervalMs: 60000, calendar, prompt: 'Ask one original question.\nKeep this entire saved message.', status: 'active', nextCheckAt: Date.parse(_hygiene_fixtureIso(26316000000, "minute")), revision: 1, creationOperationId: 'created-calendar', futureIntentId: 'intent-1', ...overrides })
 const receipt = (schedule: ContinuousProgressLoop) => ({ schedule, diskDurability: 'confirmed' as const, executionScope: 'connected-host' as const })
+function creationReceipt(params: Parameters<typeof api.schedule.create>[0], loopId = 'saved-calendar') {
+  const { calendar: _default, ...base } = saved()
+  return receipt({ ...base, ...params.target, loopId, prompt: params.prompt, creationOperationId: params.operationId,
+    ...(params.calendar ? { calendar: params.calendar } : {}),
+    ...(params.checkIn ? { checkIn: params.checkIn } : {}),
+    ...(params.afterMs !== undefined ? { afterMs: params.afterMs } : {}),
+    ...(params.everyMs !== undefined ? { everyMs: params.everyMs } : {}) })
+}
 beforeEach(() => {
   useLauncherState.setState({ drafts: {}, persistenceIssue: null })
   vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
@@ -44,6 +56,160 @@ async function clickText(text: string) {
 async function refreshVisible() {
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
 }
+
+describe('original Thread occurrence', () => {
+  const mote = { spaceId: 'home', zoneId: 'home-zone', expectedResource: {
+    hostId: target.hostId, workspaceId: 'workspace', workspacePath: target.workspacePath } }
+  const scheduleId = 'schedule-thread'
+  const at = saved().nextCheckAt
+  const operation = (time: number) => `opaque-operation-${time}`
+  const input = (time: number) => moteScheduleInputOperationId(scheduleId, time)
+  function held(time = at) {
+    const prior = time - 60_000
+    return parseScheduleRecord({ loopId: scheduleId, hostId: target.hostId, workspacePath: target.workspacePath,
+      providerId: '', agentSessionId: '', moteWork: { kind: 'internal', thread: 'per-occurrence', mote },
+      prompt: 'Future instruction', creationOperationId: 'initial-arrangement', intervalMs: 1000, everyMs: 60_000, revision: 3, status: 'stopped',
+      subscription: { requestDigest: 'a'.repeat(64), definition: { title: 'Daily check', description: 'Check changes',
+        source: 'official', defaultTiming: { everyMs: 60_000 },
+        reference: { pluginId: 'fixture', scheduleId: 'original', version: '1', digest: 'b'.repeat(64) } } },
+      lastOccurrenceAt: prior, lastMotePublication: { occurrenceAt: prior, operationId: `scheduled/${scheduleId}/${prior}`, messageId: input(prior),
+        conversationId: 'previous-thread', agentSessionId: 'previous-session', runId: 'previous-run' },
+      nextCheckAt: time, lastTickId: operation(time), lastTickAt: time + 500, lastOutcome: 'unknown',
+      pendingCompletion: { id: operation(time), operationId: operation(time), prompt: 'Original instruction' } })
+  }
+  const entry: ScheduleHistoryEntry = { occurrenceAt: at, operationId: input(at), threadId: 'exact-thread',
+    agentSessionId: 'exact-session', runId: 'exact-run', delivery: 'native-admitted', nativeResult: { state: 'unknown' },
+    recap: { text: 'Original instruction', truncated: false } }
+  const page = (...entries: ScheduleHistoryEntry[]): ScheduleHistoryPage => ({ scheduleId, from: at, to: at + 1,
+    executionScope: 'connected-host', coverage: 'recorded-inputs', nextCursor: null, entries })
+  beforeEach(() => {
+    vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: held(), executionScope: 'connected-host' })
+  })
+  async function expand() {
+    const details = dom.container.querySelector<HTMLDetailsElement>('.schedule-arrangement__details')!
+    await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+    return details
+  }
+
+  it('checks only the stopped occurrence and keeps input acceptance separate from the turn and report', async () => {
+    const schedule = held()
+    vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [schedule], executionScope: 'connected-host' })
+    const history = vi.spyOn(api.schedule, 'history').mockResolvedValueOnce(page(entry)).mockRejectedValueOnce(Error('History offline'))
+    const report = vi.spyOn(api.schedule, 'readResult').mockResolvedValue({ record: null })
+    const resume = vi.spyOn(api.schedule, 'resume')
+    await dom.render(<CalendarScheduleControl mote={{ target: mote, title: 'My Mote' }} />)
+    const details = await expand()
+    expect(history).not.toHaveBeenCalled()
+    expect(api.schedule.inspect).not.toHaveBeenCalled()
+    expect(report).not.toHaveBeenCalled()
+    expect(details.textContent).toContain(operation(at))
+    expect(details.textContent).not.toContain('previous-thread')
+    await clickText('Check original occurrence')
+    expect(api.schedule.inspect).toHaveBeenCalledExactlyOnceWith({ operationId: operation(at) })
+    expect(history).toHaveBeenCalledExactlyOnceWith({ scheduleId, from: at, to: at + 1, limit: 1 })
+    expect(report).toHaveBeenCalledExactlyOnceWith({ scheduleId, occurrenceAt: at, inputOperationId: entry.operationId })
+    expect(details.textContent).toContain('Arrangement stopped')
+    for (const fact of [entry.operationId, 'exact-thread', 'exact-session', 'exact-run', 'Input accepted', 'Agent turn unconfirmed'])
+      expect(details.textContent).toContain(fact)
+    expect(details.textContent).not.toContain('Agent turn completed')
+    expect(details.textContent).toContain('No result has been saved')
+    await clickText('Check again')
+    expect(report).toHaveBeenCalledTimes(2)
+    expect(history).toHaveBeenCalledOnce()
+    await clickText('Check original occurrence')
+    expect(details.textContent).toContain('History offline')
+    expect(details.textContent).toContain('exact-thread')
+    expect(resume).not.toHaveBeenCalled()
+  })
+
+  it('rejects missing and mismatched receipts and opens only the verified occurrence Session', async () => {
+    const schedule = held(), open = vi.fn()
+    const history = vi.spyOn(api.schedule, 'history').mockResolvedValueOnce(page())
+      .mockResolvedValueOnce(page({ ...entry, operationId: input(at - 60_000), threadId: 'wrong-thread' }))
+      .mockResolvedValueOnce(page({ ...entry, occurrenceAt: at + 1, threadId: 'wrong-thread' }))
+      .mockResolvedValueOnce(page({ ...entry, nativeResult: { state: 'completed', observedAt: at + 700 } }))
+      .mockResolvedValueOnce({ ...page(entry), coverage: 'unconfirmed' })
+    const report = vi.spyOn(api.schedule, 'readResult').mockResolvedValue({ record: null })
+    await dom.render(<ol><ScheduleArrangementRow schedule={schedule} timezone="UTC" now={at} calendarSummary
+      onReceipt={vi.fn()} onOpenDiscussion={open} /></ol>)
+    const details = await expand()
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await clickText('Check original occurrence')
+      expect(details.textContent).not.toMatch(/wrong-thread|previous-thread|Open original Thread|Input accepted/)
+      expect(details.textContent).toContain(operation(at))
+      expect(report).not.toHaveBeenCalled()
+    }
+    await clickText('Check original occurrence')
+    expect(details.textContent).toContain('Agent turn completed')
+    await clickText('Check original occurrence')
+    expect(details.textContent).toContain('Some history is unavailable')
+    expect(details.textContent).toContain('Agent turn completed')
+    await clickText('Open original Thread')
+    expect(open).toHaveBeenCalledExactlyOnceWith(schedule, expect.objectContaining({ agentSessionId: 'exact-session' }))
+    expect(history).toHaveBeenCalledTimes(5)
+  })
+
+  it('does not substitute the next due time for the retained operation', async () => {
+    const history = vi.spyOn(api.schedule, 'history')
+    const schedule = { ...held(), nextCheckAt: at + 60_000 }
+    await dom.render(<ol><ScheduleArrangementRow schedule={schedule} timezone="UTC" now={at} onReceipt={vi.fn()} /></ol>)
+    const details = await expand()
+    await clickText('Check original occurrence')
+    expect(details.textContent).toContain(operation(at))
+    expect(details.textContent).toContain('Check the original arrangement')
+    expect(history).not.toHaveBeenCalled()
+  })
+
+  it('opens the original Calendar Thread when the operation has left the current schedule snapshot', async () => {
+    seedMoteWorkface()
+    const path = defaultAgent.workspacePath
+    const topic = { ...moteTopics[0]!, physicalDirectoryPath: path, identityDirectoryPath: path, confirmedDirectoryPaths: [path] }
+    const original = held()
+    const record = { ...original, workspacePath: path, lastMotePublication: { ...original.lastMotePublication!,
+      agentSessionId: neighborAgent.control.agentSessionId, runId: neighborAgent.control.run.runId } }
+    vi.spyOn(api.automation, 'call').mockResolvedValue({ events: [], next: null, buckets: [] })
+    vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [record], executionScope: 'connected-host' })
+    vi.mocked(api.schedule.inspect).mockResolvedValue({ schedule: null, executionScope: 'connected-host' })
+    vi.spyOn(api.schedule, 'readResult').mockResolvedValue({ record: null })
+    const history = vi.spyOn(api.schedule, 'history').mockImplementation(async query => query.bucketStarts
+      ? { scheduleId, from: query.from, to: query.to, executionScope: 'connected-host', coverage: 'recorded-inputs', entries: [], buckets: [], nextCursor: null }
+      : page({ ...entry, agentSessionId: defaultAgent.control.agentSessionId, runId: defaultAgent.control.run.runId }))
+    const open = vi.fn(() => true)
+    await dom.render(<MoteCalendar scope={{ workspace: scratchWorkspace, topic, rootPath: path }} reference={null} active onSelectDiscussion={open} />)
+    await clickText('Upcoming')
+    await dom.click('.mote-calendar__ended input')
+    await expand()
+    await clickText('Check original occurrence')
+    expect(api.schedule.inspect).toHaveBeenCalledWith({ operationId: operation(at) })
+    expect(history).toHaveBeenLastCalledWith({ scheduleId, from: at, to: at + 1, limit: 1 })
+    await clickText('Open original Thread')
+    expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tabId: defaultTab.id, regionId: 'default-region' }))
+  })
+
+  it('discards a late receipt after the same arrangement selects another occurrence', async () => {
+    const next = at + 60_000
+    let release!: (page: ScheduleHistoryPage) => void
+    vi.spyOn(api.schedule, 'history').mockImplementationOnce(() => new Promise(resolve => { release = resolve })).mockResolvedValueOnce({
+      ...page({ ...entry, occurrenceAt: next, operationId: input(next), threadId: 'next-thread',
+        agentSessionId: 'next-session', runId: 'next-run', delivery: 'terminal-confirmed', nativeResult: { state: 'unsupported' } }),
+      from: next, to: next + 1 })
+    const report = vi.spyOn(api.schedule, 'readResult').mockResolvedValue({ record: null })
+    const show = (time: number) => dom.render(<ol><ScheduleArrangementRow schedule={held(time)} timezone="UTC"
+      now={time} calendarSummary onReceipt={vi.fn()} /></ol>)
+    await show(at)
+    await expand()
+    await clickText('Check original occurrence')
+    await show(next)
+    vi.mocked(api.schedule.inspect).mockResolvedValue({ schedule: held(next), executionScope: 'connected-host' })
+    await clickText('Check original occurrence')
+    await act(async () => release(page(entry)))
+    expect(dom.container.textContent).toContain(operation(next))
+    expect(dom.container.textContent).toContain('next-thread')
+    expect(dom.container.textContent).toContain('Sent to terminal')
+    expect(dom.container.textContent).not.toMatch(/exact-thread|previous-thread|Input accepted/)
+    expect(report).toHaveBeenCalledExactlyOnceWith({ scheduleId, occurrenceAt: next, inputOperationId: input(next) })
+  })
+})
 
 describe('original calendar control', () => {
   it('lists all arrangements directly for the exact Agent', async () => {
@@ -232,7 +398,7 @@ describe('original calendar control', () => {
     await openForm()
     expect(dom.container.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Keep this draft')
     expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Arrangement time zone"]')!.value).toBe('America/New_York')
-    vi.spyOn(api.schedule, 'create').mockImplementation(async params => receipt(saved({ calendar: params.calendar, prompt: params.prompt, creationOperationId: params.operationId })))
+    vi.spyOn(api.schedule, 'create').mockImplementation(async params => creationReceipt(params))
     await clickText('Save arrangement'); expect(dom.container.querySelector<HTMLDetailsElement>('.schedule-create')!.open).toBe(false)
     await openForm()
     expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Arrangement time zone"]')!.value).toBe('Asia/Tokyo')
@@ -280,7 +446,7 @@ describe('original calendar control', () => {
   })
   it('consumes the exact control identity for both calendar and interval rather than its display id', async () => {
     const session = { ...composerSession('display-region'), control: { ...composerSession().control, agentSessionId: target.agentSessionId } }
-    const interval = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+    const interval = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
     await dom.render(<ContinuousProgressControl session={session} />)
     expect(api.schedule.list).toHaveBeenCalledExactlyOnceWith({ target })
     expect(interval).toHaveBeenCalledExactlyOnceWith(target)
@@ -301,7 +467,7 @@ describe('original calendar control', () => {
   })
   it.each(['once', 'daily', 'weekly', 'monthly', 'yearly'] as const)('saves %s with explicit civil policies through the real typed create API', async kind => {
     await mount(); await openForm()
-    const create = vi.spyOn(api.schedule, 'create').mockImplementation(async params => receipt(saved({ ...params.target, calendar: params.calendar, prompt: params.prompt, creationOperationId: params.operationId })))
+    const create = vi.spyOn(api.schedule, 'create').mockImplementation(async params => creationReceipt(params))
     await edit('[aria-label="Arrangement repeat"]', kind)
     await edit('[aria-label="Arrangement time zone"]', 'Europe/Berlin')
     await edit('[aria-label="Arrangement local time"]', _hygiene_fixtureClock(8, 30))
@@ -317,7 +483,7 @@ describe('original calendar control', () => {
   })
   it('retains an uncertain creation and retries the same original operation without a second intent', async () => {
     await mount(); await openForm(); await edit('textarea', 'Original unsent instruction')
-    const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(new Error('Receipt unavailable')).mockImplementation(async params => receipt(saved({ calendar: params.calendar, prompt: params.prompt, creationOperationId: params.operationId })))
+    const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(new Error('Receipt unavailable')).mockImplementation(async params => creationReceipt(params))
     await clickText('Save arrangement')
     const original = create.mock.calls[0]![0]
     expect(dom.container.querySelector('textarea')!.value).toBe('Original unsent instruction')
@@ -329,7 +495,7 @@ describe('original calendar control', () => {
   })
   it('keeps the same creation when the connected Host has not found its operation', async () => {
     await mount(); await openForm(); await edit('textarea', 'Original unsent request')
-    const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(new Error('Receipt unavailable')).mockImplementation(async params => receipt(saved({ calendar: params.calendar, prompt: params.prompt, creationOperationId: params.operationId })))
+    const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(new Error('Receipt unavailable')).mockImplementation(async params => creationReceipt(params))
     vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: null, executionScope: 'connected-host' })
     await clickText('Save arrangement'); await clickText('Check original operation')
     expect(dom.container.querySelector('textarea')!.value).toBe('Original unsent request')
@@ -356,7 +522,7 @@ describe('original calendar control', () => {
   })
   it('quiet follow-up controls require explicit opt-in and preserve the editable original topic', async () => {
     await mount(); await openForm()
-    const create = vi.spyOn(api.schedule, 'create').mockImplementation(async params => receipt(saved({ ...params.target, calendar: params.calendar, prompt: params.prompt, ...(params.checkIn ? { checkIn: params.checkIn } : {}), creationOperationId: params.operationId })))
+    const create = vi.spyOn(api.schedule, 'create').mockImplementation(async params => creationReceipt(params))
     const checkbox = dom.container.querySelector<HTMLInputElement>('[aria-label="Enable quiet follow-up"]')!
     expect(checkbox.checked).toBe(false)
     expect(api.schedule.create).not.toHaveBeenCalled()
@@ -383,7 +549,7 @@ describe('original calendar control', () => {
   })
   it('quiet follow-up controls preserve a known paused arrangement and the new topic until its original cancellation', async () => {
     await mount(saved({ checkIn: DEFAULT_AGENT_SCHEDULE_CHECK_IN, status: 'paused' })); await openForm()
-    const create = vi.spyOn(api.schedule, 'create').mockImplementation(async params => receipt(saved({ loopId: 'next-follow-up', ...params.target, calendar: params.calendar, prompt: params.prompt, ...(params.checkIn ? { checkIn: params.checkIn } : {}), creationOperationId: params.operationId })))
+    const create = vi.spyOn(api.schedule, 'create').mockImplementation(async params => creationReceipt(params, 'next-follow-up'))
     const cancel = vi.spyOn(api.schedule, 'cancel').mockImplementation(async params => receipt(saved({ status: 'stopped', checkIn: DEFAULT_AGENT_SCHEDULE_CHECK_IN, revision: 2, lastMutation: { operationId: params.operationId, expectedRevision: params.expectedRevision, action: 'cancel' } })))
     await dom.click('[aria-label="Enable quiet follow-up"]'); await edit('textarea', 'Keep this next topic until I decide')
     await clickText('Save arrangement')
@@ -437,7 +603,7 @@ describe('original calendar control', () => {
     let finish!: (value: Awaited<ReturnType<typeof api.schedule.list>>) => void
     vi.mocked(api.schedule.list).mockImplementation(() => new Promise(resolve => { finish = resolve }))
     await dom.render(<CalendarScheduleControl target={target} initialMessage="A confirmed new idea" />)
-    const create = vi.spyOn(api.schedule, 'create').mockImplementation(async params => receipt(saved({ calendar: params.calendar, prompt: params.prompt, creationOperationId: params.operationId })))
+    const create = vi.spyOn(api.schedule, 'create').mockImplementation(async params => creationReceipt(params))
     await clickText('Save arrangement')
     expect(create).toHaveBeenCalledTimes(1)
     expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(1)
