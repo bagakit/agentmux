@@ -70,7 +70,7 @@ it('refuses to create a nested Project Topic from an existing Topic Zone', async
   useAppStore.setState({ config, activeWorkspaceId: workspace.id, layouts: { repo: createWorkspaceLayout('initial') },
     tabs: {}, spaceZoneBindings: {}, workbenchSpaceSelection: {
       spaceId, zoneId: projectTopicZoneId(ids[0]), workspaceId: workspace.id,
-      displayWorkspaceId: workspace.id, groupId: 'initial', tabId: null, regionId: null, topicId: ids[0]
+      groupId: 'initial', tabId: null, regionId: null, topicId: ids[0]
     }, scratchTopicSnapshots: {}, topicCategories: [], projectGroups: [] })
   const graph = addProjectTopic(desktopSpatialGraph(useAppStore.getState(), []), {
     spaceId, sourceZoneId, title, topicId: ids[0], expectedRevision: 1
