@@ -49,7 +49,7 @@ import { SelectorListHeader, SelectorRow } from './SelectorList'
 import { topicSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { SpaceIconPicker } from './SpaceIconPicker'
-import { topicCreationIssue } from '../lib/topic-creation-authorization'
+import { defaultTopicProjectName, topicCreationIssue } from '../lib/topic-creation-authorization'
 
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 const ThemeActionCreateTopicIcon = semanticIconComponent('action.create-topic')
@@ -147,10 +147,15 @@ export function WorkspaceTopicsPanel({
   const projectHome = category && selection?.workspaceId === workspace.id && selection.spaceId === category.spaceId &&
     selection.zoneId === null && selection.topicId === null
   const topicsComplete = topics !== null && !discoveryError
+  const defaultProject = useAppStore(defaultTopicProjectName)
+  const creationIssue = useAppStore(state => topicCreationIssue(category, workspace, state.config, Boolean(categorySpaceId), discoveryError))
+  const creationTitle = creationIssue ?? (topicsComplete ? `Create a Topic in ${category?.title ?? defaultProject}` : 'Waiting for Topics')
+  const isPending = (operation: PendingOperation): boolean => pendingOperations.current.has(operation)
+  const creating = isPending('create')
+  const creationDisabled = creating || !topicsComplete || Boolean(creationIssue)
   const topicReadErrorCount = projected?.filter(topic => topic.readError).length ?? 0
   const paths = useTopicSessionPaths(workspace, topics ?? NO_TOPICS)
   const openWorkSurfaces = useMemo(() => openTopicWorkSurfaces(layout, tabs), [layout, tabs])
-  const isPending = (operation: PendingOperation): boolean => pendingOperations.current.has(operation)
   const setOperationPending = (operation: PendingOperation, value: boolean): void => {
     const current = pendingOperations.current
     if (value === current.has(operation)) return
@@ -324,26 +329,24 @@ export function WorkspaceTopicsPanel({
     <section ref={panel} className="surface-tool-summary workspace-topics-panel workspace-topics-panel--index">
       <SelectorListHeader
         className="workspace-topic-index-header"
-        title={category?.title ?? 'All Topics'}
-        count={topicsComplete ? count : null}
-        actions={
-          <IconButton
-            type="button"
-            aria-label="Create new Topic"
-            title="Create new Topic"
-            disabled={isPending('create') || topics === null || Boolean(discoveryError)}
-            onClick={() => void createTopic()}
-          >
-            {reading || isPending('create')
-              ? <ThemeStatusLoadingIcon animation="spin" size={13} />
-              : <ThemeActionCreateTopicIcon size={14} />}
+        title={category?.title ?? (categorySpaceId ? 'Selected project' : 'All Topics')}
+        count={topicsComplete && count > 0 ? count : null}
+        actions={<>
+          {reading && topics !== null ? <span role="status" aria-label="Refreshing Topics">
+            <ThemeStatusLoadingIcon animation="spin" size={13} />
+          </span> : null}
+          <IconButton type="button" aria-label="Create new Topic" aria-description={creationTitle}
+            title={creationTitle} disabled={creationDisabled} onClick={() => void createTopic()}>
+            {creating ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionCreateTopicIcon size={14} />}
           </IconButton>
-        }
+        </>}
       />
       {operationError('create') ? <div className="surface-inline-error" role="alert" data-topic-operation="create">{operationError('create')}</div> : null}
+      {creationIssue && category && !category.readError && !discoveryError ?
+        <div className="workspace-topic-category-status" role="status"><span>{creationIssue}</span></div> : null}
       {categorySpaceId && (!category || category.readError) ? <div className="workspace-topic-category-status" role="status">
         <ThemeStatusInfoIcon size={14} aria-hidden="true" />
-        <span>{categoryRefreshState?.error ?? category?.readError ?? 'The selected project description is still restoring.'} Existing Topics and discussions remain available.</span>
+        <span>{categoryRefreshState?.error ?? category?.readError ?? creationIssue} Existing Topics and discussions remain available.</span>
         <IconButton type="button" aria-label="Refresh project description" title="Refresh project description"
           disabled={categoryRefreshState?.busy} onClick={() => void refreshCategoryDescription()}>
           <ThemeActionRefreshIcon size={13} animation={categoryRefreshState?.busy ? 'spin' : 'none'} />
@@ -359,8 +362,8 @@ export function WorkspaceTopicsPanel({
       ) : count === 0 ? (
         <div className="workspace-topic-state workspace-topic-state--empty">
           <span className="workspace-topic-state__icon" aria-hidden="true"><ThemeObjectTopicIcon size={16} /></span>
-          <span><strong>{category ? 'No Topics in this project' : 'No Topics yet'}</strong><small>Create a Topic to keep its knowledge and discussions together.</small></span>
-          {!projectHome ? <Button type="button" disabled={isPending('create')} onClick={() => void createTopic()}>
+          <span><strong>{categorySpaceId ? 'No Topics in this project' : 'No Topics yet'}</strong></span>
+          {!projectHome && !creationIssue ? <Button type="button" disabled={creationDisabled} title={creationTitle} onClick={() => void createTopic()}>
             {isPending('create') ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : <ThemeActionCreateTopicIcon size={12} />}
             {isPending('create') ? 'Creating…' : 'Create Topic'}
           </Button> : null}
