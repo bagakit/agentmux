@@ -6358,15 +6358,24 @@ export class AgentMuxClient {
     return { ...attached, run }
   }
 
-  async readRunReplay(ref: AgentMuxRunRef, afterByte = 0, view: AgentMuxRunAttachmentRequest = 'raw'): Promise<AgentMuxRunAttachment> {
+  /** Read a single original byte page without subscribing or changing the live reader. */
+  async readRunReplay(ref: AgentMuxRunRef, afterByte: number, view: 'raw', throughByte: number): Promise<import('./types.js').AgentMuxRunReplayPage>
+  async readRunReplay(ref: AgentMuxRunRef, afterByte?: number, view?: AgentMuxRunAttachmentRequest): Promise<AgentMuxRunAttachment>
+  async readRunReplay(ref: AgentMuxRunRef, afterByte = 0, view: AgentMuxRunAttachmentRequest = 'raw', throughByte?: number) {
+    if (throughByte !== undefined && (view !== 'raw' || !Number.isSafeInteger(afterByte) || afterByte < 0 ||
+      !Number.isSafeInteger(throughByte) || throughByte < afterByte)) throw new AgentMuxError(
+      'An output interval requires ordered original byte positions and a raw view.', 'INVALID_CONTROL_REQUEST')
     this.requireConnected()
     const original = await this.runObservationSession(ref)
-    return await this.withRunSnapshot(ref.runId, () => this.kernel.replay(ref.runId, afterByte, view), async (replay, wasRemoved) => {
+    return await this.withRunSnapshot(ref.runId, async () => throughByte === undefined
+      ? await this.kernel.replay(ref.runId, afterByte, view)
+      : await this.kernel.readOutputRange(ref.runId, afterByte, throughByte), async (replay, wasRemoved) => {
       if (wasRemoved(ref.runId)) throw new AgentMuxError('Run was removed while its replay was being read.', 'CTXMUX_run_not_found')
       const current = await this.runObservationSession(ref)
       if (wasRemoved(ref.runId)) throw new AgentMuxError('Run was removed while its replay was being read.', 'CTXMUX_run_not_found')
       if (replay.run.runId !== ref.runId || current?.agentSessionId !== original?.agentSessionId) throw new AgentMuxError(
         'The replay no longer belongs to its original Run and Session.', 'STALE_AGENT_SESSION_BINDING')
+      if (!('terminal' in replay)) return replay
       this.runPids.set(ref.runId, replay.run.pid)
       return {
         ...replay,

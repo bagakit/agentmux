@@ -64,7 +64,7 @@ export type SpaceMemberHostedCall<M extends typeof SPACE_MEMBER_HOSTED_CALLS[num
   [K in M]: { method: K; params: AgentMuxHostedRuntimeParameterMap[K] }
 }[M]
 export type SpaceMemberHostedWatch<M extends SpaceMemberStreamMethod = SpaceMemberStreamMethod> = {
-  [K in M]: { method: K; params: AgentMuxHostedRuntimeParameterMap[K] }
+  [K in M]: { method: K; params: Exclude<AgentMuxHostedRuntimeParameterMap[K], { target: { throughByte: number } }> }
 }[M]
 export type SpaceMemberNativeCall = { [M in SpaceMemberNativeMethod]: { method: M; params: AgentMuxRpcParams<M> } }[SpaceMemberNativeMethod]
 export const SPACE_MEMBER_METHODS = { 'space.member.call': 'long', 'space.member.watch': 'long' } as const

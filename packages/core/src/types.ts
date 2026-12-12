@@ -306,6 +306,18 @@ export type AgentMuxTerminalContinuation =
       reason: 'origin_unknown' | 'source_gap' | 'tail_evicted' | 'checkpoint_too_large' | 'invalid_checkpoint'
     }
 
+/** One page of original bytes. Continue at the last endByte with the same throughByte.
+ * A gap reports a retention boundary and never stands in for bytes. */
+export type AgentMuxRunReplayPage = {
+  /** Only output-page bounds the original Runtime read. Older owners supply a full raw Attachment. */
+  source: 'output-page' | 'raw-attachment'
+  run: AgentMuxRunRef
+  afterByte: number
+  throughByte: number
+  replay: Omit<AgentMuxRunDataEvent, 'data'>[]
+  gap: AgentMuxRunReplayGap | null
+}
+
 export type AgentMuxRunAttachment = {
   run: AgentMuxRun
   replay: AgentMuxRunDataEvent[]

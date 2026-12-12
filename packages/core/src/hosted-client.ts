@@ -1,4 +1,5 @@
-import type { AgentMuxRunAttachmentRequest } from './types.js'
+import type { AgentMuxRunAttachmentRequest, AgentMuxRunReplayPage } from './types.js'
+import { rawReplayPage } from './ctxmux-replay-gap.js'
 import { HostedAttachmentOpening, type HostedAttachment } from './hosted-attachment-transfer.js'
 import { parseCreationInspection } from './agent-creation-inspection.js'
 import { parseCreationResolveInput } from './agent-creation-resolution.js'
@@ -761,12 +762,16 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     return opening
   }
   const openingReaders = new Map<string, object>()
-  const watchAttachment = async (target: AgentMuxHostedAttachmentTarget, afterByte: number, view: AgentMuxRunAttachmentRequest,
-    refresh = false, operationId?: string, readerKey?: string, mode?: 'replay' | 'relay-renewal'): Promise<HostedAttachment> => {
+  type PageTarget = { kind: 'run'; runId: string; throughByte: number }
+  async function watchAttachment(target: PageTarget, afterByte: number, view: 'raw'): Promise<AgentMuxRunReplayPage>
+  async function watchAttachment(target: AgentMuxHostedAttachmentTarget, afterByte: number, view: AgentMuxRunAttachmentRequest,
+    refresh?: boolean, operationId?: string, readerKey?: string, mode?: 'replay' | 'relay-renewal'): Promise<HostedAttachment>
+  async function watchAttachment(target: AgentMuxHostedAttachmentTarget | PageTarget, afterByte: number, view: AgentMuxRunAttachmentRequest,
+    refresh = false, operationId?: string, readerKey?: string, mode?: 'replay' | 'relay-renewal'): Promise<HostedAttachment | AgentMuxRunReplayPage> {
     // Relay renewal has just checked its admitted control epoch. Register this
     // opening before a queued release can overtake it and revive the old reader.
     if (mode !== 'relay-renewal') await connectControl()
-    const replayOnly = mode === 'replay'
+    const replayOnly = mode === 'replay' || 'throughByte' in target
     let runId = target.runId
     if (!runId && target.kind !== 'agent-session') throw new AgentMuxError('Attachment requires an exact Run or Session.', 'INVALID_CONTROL_REQUEST')
     let key = readerKey ?? runId ?? `session:${target.kind === 'agent-session' ? target.agentSessionId : ''}`
@@ -777,9 +782,9 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     let transferId = '', cursor = afterByte, failure: unknown, subscription: AgentMuxHostedSubscription | undefined
     let observedOwner: AgentMuxRuntimeOwnerIdentity | undefined
     // Live callbacks must not retain the settled Promise and its entire replay.
-    type PendingAttachment = { resolve(value: HostedAttachment): void; reject(error: unknown): void; opening?: HostedAttachmentOpening }
+    type PendingAttachment = { resolve(value: HostedAttachment | AgentMuxRunReplayPage): void; reject(error: unknown): void; opening?: HostedAttachmentOpening }
     let initial: PendingAttachment | 'failed' | undefined
-    const ready = new Promise<HostedAttachment>((resolve, reject) => { initial = { resolve, reject } })
+    const ready = new Promise<HostedAttachment | AgentMuxRunReplayPage>((resolve, reject) => { initial = { resolve, reject } })
     void ready.catch(() => {})
     const failed = (error: unknown) => {
       if (failure !== undefined || initial === 'failed') return
@@ -801,7 +806,15 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         attachmentUnavailable(reading, error, 'The independent reread did not complete') }).finally(() => { delete reading.recovering })
     }
     let transferProgressAt = performance.now()
-    const acceptAttachment = (pending: PendingAttachment, result: HostedAttachment) => {
+    const acceptAttachment = (pending: PendingAttachment, result: HostedAttachment | AgentMuxRunReplayPage) => {
+      if ('throughByte' in target) {
+        // Older replay readers return their original raw Attachment on the same authorized watch.
+        const page = rawReplayPage(result, target.runId, afterByte, target.throughByte)
+        initial = undefined
+        pending.resolve(page)
+        return
+      }
+      if ('source' in result) throw new AgentMuxError('An output page cannot replace an Attachment.', 'CONTROL_PROTOCOL_ERROR')
       const attachment = 'attachment' in result ? result.attachment : result
       const matchingSession = target.kind === 'agent-session'
         ? 'session' in result && result.session.agentSessionId === target.agentSessionId && result.session.run.runId === attachment.run.runId
@@ -845,7 +858,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
               }
               if (received.kind === 'initial') {
                 if (!initial || initial.opening) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
-                acceptAttachment(initial, received.value as HostedAttachment)
+                acceptAttachment(initial, received.value as HostedAttachment | AgentMuxRunReplayPage)
               } else if (received.kind === 'attachment-opening') {
                 if (!initial || initial.opening) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
                 initial.opening = new HostedAttachmentOpening(received)
@@ -884,6 +897,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       if (failure !== undefined) throw failure
       if (disposed || epoch !== controlEpoch || !replayOnly && openingReaders.get(key) !== admission) throw new AgentMuxError('Attachment was cancelled or superseded; its Run remains retained.', 'CONTROL_CANCELLED')
       if (replayOnly) { await subscription.dispose(); return result }
+      if ('source' in result) throw new AgentMuxError('A page cannot start live observation.', 'CONTROL_PROTOCOL_ERROR')
       // Consume the same validated initial cut's existing owner receipt. Reconfirming
       // a dispatch endpoint alone never changes this consumer's current Native fence.
       if (observedOwner && controlOwner?.ctxmux?.instanceId === nativeAtAdmission) {
@@ -1135,6 +1149,12 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       const value = await watchAttachment({ kind: 'run', runId: (args[0] as AgentMuxRunRef).runId }, (args[1] as number | undefined) ?? 0,
         (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw', true, args[3] as string | undefined)
       return 'attachment' in value ? value.attachment : value
+    }
+    if (method === 'readRunReplay' && args[3] !== undefined) {
+      if (args[2] !== 'raw' || !Number.isSafeInteger(args[1]) || Number(args[1]) < 0 ||
+        !Number.isSafeInteger(args[3]) || Number(args[3]) < Number(args[1])) throw new AgentMuxError(
+        'An output interval requires ordered original byte positions and a raw view.', 'INVALID_CONTROL_REQUEST')
+      return await watchAttachment({ kind: 'run', runId: (args[0] as AgentMuxRunRef).runId, throughByte: args[3] as number }, args[1] as number, 'raw')
     }
     if (method === 'readRunReplay') return await watchAttachment({ kind: 'run', runId: (args[0] as AgentMuxRunRef).runId },
       (args[1] as number | undefined) ?? 0, (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw', false, undefined, `replay:${randomClientRequestId()}`, 'replay')

@@ -33,6 +33,7 @@ import {
   RUNTIME_CAPABILITY_NATIVE_RECOVERABLE_STOP,
   RUNTIME_CAPABILITY_NATIVE_START,
   RUNTIME_CAPABILITY_NATIVE_LIST_LIVE,
+  RUNTIME_CAPABILITY_OUTPUT_PAGE,
   RUNTIME_CAPABILITY_NATIVE_TERMINAL_READ_POSITION,
   RUNTIME_CAPABILITY_NATIVE_TERMINAL_REPLIES,
   RUNTIME_CAPABILITY_PERSISTENT_STATE,
@@ -58,7 +59,7 @@ import { parseCreationRuntime, type AgentMuxCreationRuntime } from './terminal-c
 import { withCtxmuxStartupDiagnostic } from './ctxmux-startup-diagnostic.js'
 import { projectRunStorageFacts, projectStorageFailure } from './run-storage-observation.js'
 import type { AgentMuxRunStorageFacts } from './run-storage-contract.js'
-import { classifyReplayGap } from './ctxmux-replay-gap.js'
+import { classifyReplayGap, rawReplayPage } from './ctxmux-replay-gap.js'
 import { classifyStreamEnd } from './ctxmux-stream-end.js'
 import { probeSocketLiveness } from './socket-liveness.js'
 import { AGENTMUX_TERMINAL_PROGRAM, missingHostEnvironmentKeys, removeInheritedHostSignals } from './terminal-environment-policy.js'
@@ -1603,6 +1604,26 @@ export class CtxmuxRunAdapter {
 
   hasAttachment(runId: string): boolean {
     return this.attachments.get(runId)?.attachment != null
+  }
+
+  async readOutputRange(runId: string, afterByte: number, throughByte: number): Promise<import('./types.js').AgentMuxRunReplayPage> {
+    const client = this.requireClient()
+    // Only an older owner without output.page needs the original transient raw Attachment.
+    if ((this.runtime?.capabilities[RUNTIME_CAPABILITY_OUTPUT_PAGE] ?? 0) < 1) {
+      const snapshot = await this.replay(runId, afterByte, 'raw')
+      return rawReplayPage(snapshot, runId, afterByte, throughByte)
+    }
+    try {
+      const page = await client.readOutputRange(runId, afterByte, throughByte)
+      if (this.client !== client) throw new AgentMuxError('The original output reader changed.', 'CONTROL_CANCELLED')
+      const gap = classifyReplayGap({ truncated: page.truncated, requestedAfterByte: afterByte, firstAvailableByte: page.first_available_byte })
+      if (page.truncated && !gap) throw new AgentMuxError(
+        'The original output interval is not confirmed. Retry at the same byte.', 'CTXMUX_UNAVAILABLE')
+      const chunk = page.chunk
+      return rawReplayPage({ source: 'output-page', run: { runId: page.id }, afterByte: page.after_byte, throughByte: page.through_byte, gap,
+        replay: chunk ? [{ type: 'data', runId, startByte: chunk.start_byte, endByte: chunk.end_byte, dataBytes: chunk.data }] : []
+      }, runId, afterByte, throughByte)
+    } catch (error) { throw translateCtxmuxError(error) }
   }
 
   async replay(runId: string, afterByte: number, view: AgentMuxRunAttachmentRequest = 'raw'): Promise<CtxmuxAdapterAttachment> {

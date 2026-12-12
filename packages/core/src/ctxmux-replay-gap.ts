@@ -1,3 +1,6 @@
+import { AgentMuxError } from './errors.js'
+import type { AgentMuxRunReplayPage, AgentMuxRunAttachment } from './types.js'
+
 /**
  * 「这次 attach/replay 请求的字节里，真的有拿不到的吗」——纯函数，因为要害在**判定**而非在
  * adapter 的三个 attach 壳里（attach / replay / observeOutput 三处此前各抄了一份同样的三元）。
@@ -52,4 +55,36 @@ export function classifyReplayGap(observation: CtxmuxReplayGapObservation): Ctxm
     requestedAfterByte: observation.requestedAfterByte,
     firstAvailableByte: observation.firstAvailableByte
   }
+}
+
+/** A pre-page owner returns a full raw Attachment. Keep only the requested bytes.
+ * Never convert through text, including when a page ends inside a UTF-8 sequence. */
+export function rawReplayPage(value: unknown, runId: string, afterByte: number, throughByte: number): AgentMuxRunReplayPage {
+  const page = value as AgentMuxRunReplayPage | AgentMuxRunAttachment
+  const invalid = (): never => { throw new AgentMuxError('The original Run and output byte interval could not be verified.', 'CTXMUX_EVENT_INVALID') }
+  if (page?.run?.runId !== runId || !Array.isArray(page.replay)) return invalid()
+  const attachment = 'terminal' in page
+  if (attachment) {
+    if (page.terminal?.type !== 'not-requested' || !Number.isSafeInteger(page.resizeRevision) || page.resizeRevision < 0 ||
+      !Number.isSafeInteger(page.run.latestOutputBytes) || page.run.latestOutputBytes < 0) return invalid()
+  } else if (page.afterByte !== afterByte || page.throughByte !== throughByte ||
+    (page.source !== 'output-page' && page.source !== 'raw-attachment')) return invalid()
+  const source = attachment ? 'raw-attachment' : page.source
+  const gap = afterByte === throughByte ? null : page.gap
+  if (gap !== null && (gap?.requestedAfterByte !== afterByte || !Number.isSafeInteger(gap.firstAvailableByte) ||
+    gap.firstAvailableByte <= afterByte || (source === 'output-page' && page.replay.length))) return invalid()
+  const replay: AgentMuxRunReplayPage['replay'] = []
+  // Unlike a truncated native page, an Attachment already carries the surviving suffix.
+  let cursor = Math.min(gap?.firstAvailableByte ?? afterByte, throughByte)
+  for (const part of page.replay) {
+    if (attachment && cursor === throughByte) break
+    if (part?.type !== 'data' || part.runId !== runId || !(part.dataBytes instanceof Uint8Array) ||
+      part.startByte !== cursor || !Number.isSafeInteger(part.endByte) || part.endByte <= cursor ||
+      part.endByte - cursor !== part.dataBytes.byteLength || part.endByte > (attachment ? page.run.latestOutputBytes : throughByte)) return invalid()
+    const endByte = Math.min(part.endByte, throughByte)
+    replay.push({ type: 'data', runId, startByte: cursor, endByte, dataBytes: endByte === part.endByte
+      ? part.dataBytes : part.dataBytes.slice(0, endByte - cursor) })
+    cursor = endByte
+  }
+  return { source, run: { runId }, afterByte, throughByte, gap, replay }
 }

@@ -46,6 +46,12 @@ export async function connectSpaceMember(rpc: MemberRpc, value: SpaceMemberRoute
         const request = rpcRecord(p.target)
         if (request.kind === 'agent-session' && request.runId === undefined)
           current = { ...p, target: { ...request, runId: target.expectedRun.runId } }
+        // Both the broker and the receiver validate a closed target. Neither advertises
+        // interval support. Keep the original authorized read and clip its raw bytes once.
+        if (method === 'runtime.replay-watch' && request.kind === 'run' && p.view === 'raw' && 'throughByte' in request) {
+          const { throughByte: _end, ...original } = request
+          current = { ...p, target: original }
+        }
       }
       const input = parseSpaceMemberParams('space.member.watch', { target, call: { method, params: current } })
       return await rpc.subscribe('space.member.watch', input, handlers)

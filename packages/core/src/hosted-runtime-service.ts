@@ -769,18 +769,25 @@ export class AgentMuxHostedRuntimeService {
     if (target.kind !== 'agent-session' && target.kind !== 'terminal-run' && target.kind !== 'run') throw new AgentMuxError('Invalid Attachment target or view.', 'INVALID_CONTROL_REQUEST')
     if (target.kind === 'agent-session' && typeof target.agentSessionId !== 'string' || target.kind !== 'agent-session' && typeof target.runId !== 'string') throw new AgentMuxError('Invalid Attachment identity.', 'INVALID_CONTROL_REQUEST')
     if (method === 'runtime.replay-watch') {
+      const throughByte = 'throughByte' in target ? count(target.throughByte) : undefined
+      if (throughByte !== undefined && (target.kind !== 'run' || view !== 'raw' || throughByte < afterByte))
+        throw new AgentMuxError('Only an exact raw Run replay can specify an end byte.', 'INVALID_CONTROL_REQUEST')
       const session = target.kind === 'agent-session' ? await observe(this.client.metadata.resolveRaw(target.agentSessionId), context.signal) : undefined
       context.signal?.throwIfAborted(); this.assertFence(p.fence)
       const runId = session?.run.runId ?? target.runId!
       if (target.runId !== undefined && runId !== target.runId) throw new AgentMuxError('The Session now refers to another Run.', 'STALE_AGENT_SESSION_BINDING')
       if (target.kind === 'terminal-run') await observe(this.client.metadata.assertRawTerminal({ runId }), context.signal)
-      const attachment = await observe(this.client.readRunReplay({ runId }, afterByte, view), context.signal)
-      if (attachment.run.runId !== runId || !matchesHostedRun(target, attachment.run)) throw new AgentMuxError('Replay no longer belongs to its requested owner.', 'RUN_KIND_MISMATCH')
+      const attachment = throughByte === undefined
+        ? await observe(this.client.readRunReplay({ runId }, afterByte, view), context.signal)
+        : await observe(this.client.readRunReplay({ runId }, afterByte, 'raw', throughByte), context.signal)
+      if (attachment.run.runId !== runId || ('terminal' in attachment && !matchesHostedRun(target, attachment.run))) throw new AgentMuxError('Replay no longer belongs to its requested owner.', 'RUN_KIND_MISMATCH')
       context.signal?.throwIfAborted(); this.assertFence(p.fence)
       if (this.consumers.get(id) !== original) throw new AgentMuxError('Replay consumer closed during observation admission.', 'CONTROL_CANCELLED')
       let consumer!: Reader
       const dispose = async () => { consumer.close(); original.readers.delete(dispose); this.pruneConsumer(id, original) }
-      consumer = attachmentReader(emit, session ? { session, attachment } : attachment, () => { void dispose() })
+      consumer = 'source' in attachment
+        ? reader(emit, attachment, () => { void dispose() })
+        : attachmentReader(emit, session ? { session, attachment } : attachment, () => { void dispose() })
       original.readers.add(dispose)
       return { initial: { owner, transferId: consumer.initialId }, start: async () => {
         await consumer.start(); if (!consumer.closed) await emit({ type: 'end', data: { runId, reason: 'replay-complete' } })

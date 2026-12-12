@@ -211,7 +211,7 @@ export type AgentMuxHostedInvocation = { [M in AgentMuxHostedMethod]: {
   method: M; args: HostedArguments<M>
 } }[AgentMuxHostedMethod]
 type DelegatedMethods = { [M in AgentMuxHostedMethod]:
-  M extends 'readMessage' | 'hostEnvironment' | 'sessionTimeline' ? AgentMuxClient[M] :
+  M extends 'readMessage' | 'hostEnvironment' | 'sessionTimeline' | 'readRunReplay' ? AgentMuxClient[M] :
   (...args: HostedArguments<M>) => Promise<Awaited<ReturnType<AgentMuxClient[M]>>> }
 
 /** The original Core observation contract; all opening facts belong to its one output lease. */
@@ -323,8 +323,9 @@ export type AgentMuxHostedRuntimeParameterMap = {
     options?: Omit<NonNullable<Parameters<AgentMuxClient['observeSessionHistory']>[2]>, 'signal'> }
   'runtime.attachment-watch': { consumerId: string; fence: AgentMuxRuntimeFence; target: AgentMuxHostedAttachmentTarget;
     afterByte: number; view: AgentMuxRunAttachmentRequest; refresh?: boolean; operationId?: string }
-  'runtime.replay-watch': { consumerId: string; fence: AgentMuxRuntimeFence; target: AgentMuxHostedAttachmentTarget;
-    afterByte: number; view: AgentMuxRunAttachmentRequest }
+  'runtime.replay-watch': { consumerId: string; fence: AgentMuxRuntimeFence; afterByte: number } & (
+    { target: AgentMuxHostedAttachmentTarget; view: AgentMuxRunAttachmentRequest } |
+    { target: { kind: 'run'; runId: string; throughByte: number }; view: 'raw' })
 }
 export type AgentMuxHostedRuntimeResultMap = {
   'runtime.owner.identity': { owner: AgentMuxRuntimeOwnerIdentity }
