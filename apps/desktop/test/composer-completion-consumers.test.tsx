@@ -1,6 +1,7 @@
 import { fixturePath as _historyFixturePath } from "../../../test/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { emptyNotebookState } from '@agentmux/core/notebook-catalog'
 import type { Editor } from '@tiptap/core'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { defineAgentProvider } from '../../../packages/core/src/agent-provider'
@@ -12,6 +13,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { api } from '../src/renderer/src/lib/api'
+import { isMacPlatform } from '../src/renderer/src/lib/host-platform'
 import { installFocusDirectorySource } from './helpers/focus-agent-directory-source'
 import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import * as speakerMetadata from '../src/renderer/src/lib/conversation-sender-details'
@@ -60,7 +62,7 @@ it('actual Session uses the original skill owner at an interior caret, preserves
   await text('left $rev right', 'left $rev'.length)
   await choose(button => button.querySelector('small')?.textContent === 'Original project skill')
   const typed = expandSemanticReferences(dom.draft()!)
-  expect(typed).toBe(("left @" + _historyFixturePath("original/skills/review/SKILL.md") + "  right"))
+  expect(typed).toBe(("left @" + _historyFixturePath("original/skills/review/SKILL.md") + " right"))
   await act(async () => { expect(editor().commands.undo()).toBe(true) })
   expect(dom.draft()).toBe('left $rev right')
   await text('left  right', 5)
@@ -121,7 +123,7 @@ it('actual Session disambiguates same-name Agent references by original identity
   const chosen = parseComposerDraft(dom.draft()!).filter(part => 'reference' in part)
   expect(chosen).toHaveLength(1)
   expect(chosen[0]).toMatchObject({ reference: { kind: 'agent', label: 'Review Agent', reference: 'amux://agent/peer-two' } })
-  expect(expandSemanticReferences(dom.draft()!)).toBe('before amux://agent/peer-two  after')
+  expect(expandSemanticReferences(dom.draft()!)).toBe('before amux://agent/peer-two after')
   expect(open).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentSteerQueues['agent-1']).toEqual([originalQueue])
   await act(async () => editor().commands.undo()); expect(dom.draft()).toBe('before @Review after')
@@ -239,7 +241,7 @@ it('ranks a pinned Agent first and reads its activity and recap before inserting
   await act(async () => editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })))
   expect(document.activeElement).toBe(top)
   await act(async () => top.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
-  expect(expandSemanticReferences(dom.draft()!)).toBe('left amux://agent/peer-two  right')
+  expect(expandSemanticReferences(dom.draft()!)).toBe('left amux://agent/peer-two right')
   expect(send).not.toHaveBeenCalled()
 })
 
@@ -303,7 +305,7 @@ it('keeps the same name distinct, inserts a file at the original caret and leave
   expect(api.files.list).toHaveBeenCalledOnce()
   expect(api.browser.listTargets).toHaveBeenCalledOnce()
   expect(api.notebooks.readLibrary).toHaveBeenCalledOnce()
-  expect(expandSemanticReferences(dom.draft()!)).toBe('look @Review Agent.md  now')
+  expect(expandSemanticReferences(dom.draft()!)).toBe('look @Review Agent.md now')
   expect(send).not.toHaveBeenCalled()
   await act(async () => editor().commands.undo())
   expect(dom.draft()).toBe('look &Revi now')
@@ -406,4 +408,171 @@ it('finds nested names without opening every directory and offers the directory 
   await text('&src/')
   await choose(button => button.textContent?.includes('Reference this folder') ?? false)
   expect(expandSemanticReferences(dom.draft()!).trim()).toBe('@src')
+})
+
+
+function slowNote() {
+  const workspace = composerConfig.workspaces[0]!
+  const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'today.recall.md' }
+  const state = emptyNotebookState()
+  const libraryId = 'work', noteId = 'today'
+  state.pages[noteId] = { noteId, resource, title: 'Plan', notebookId: 'book', parentNoteId: null, createdAt: 1, updatedAt: 1, sources: [], topics: [] }
+  vi.mocked(api.notebooks.readLibrary).mockResolvedValue({ libraryId, state })
+  const result = { libraryId, resource, noteId, status: 'read' as const, revision: 'original', actualNoteId: noteId, content: 'private', blockIds: [] }
+  let finish!: () => void
+  const pending = new Promise<typeof result>(resolve => { finish = () => resolve(result) })
+  const read = vi.spyOn(api.notebooks, 'content').mockReturnValue(pending)
+  return { finish, read }
+}
+
+async function confirmKey(key: string, modifiers: KeyboardEventInit = {}) {
+  await act(async () => {
+    editor().view.dom.focus()
+    editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, ...modifiers, bubbles: true, cancelable: true }))
+  })
+}
+async function pickMaterial(name: string) {
+  await dom.click('[aria-label="Choose a reference"]')
+  const choice = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-choice]')].find(button => button.textContent?.includes(name))
+  await wait(() => expect(choice()).toBeDefined())
+  await act(async () => choice()!.click())
+}
+
+it.each(['prefix', 'picker'])('does not hand off the draft before a chosen Recall resolves via %s', async via => {
+  const note = slowNote()
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(true)
+  const queue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer')
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  const original = via === 'prefix' ? 'review &Plan' : 'inspect'
+  await text(original)
+  if (via === 'prefix') await choose(button => !!button.textContent?.includes('Plan'))
+  else { await dom.click('.composer-tool--mode'); await pickMaterial('Plan') }
+  expect(note.read).toHaveBeenCalledOnce()
+  const submit = () => dom.container.querySelector<HTMLButtonElement>('.composer-send:not(.composer-send--options)')!
+  await confirmKey('Enter')
+  await confirmKey('Enter', { ctrlKey: true })
+  await confirmKey('Enter', { metaKey: true })
+  await act(async () => submit().click())
+  expect(send).not.toHaveBeenCalled()
+  expect(queue).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe(original)
+  expect(submit().disabled).toBe(true)
+  await act(async () => note.finish())
+  await wait(() => expect(submit().disabled).toBe(false))
+  const resolved = expandSemanticReferences(dom.draft()!)
+  expect(resolved).toContain((via === 'prefix' ? 'review' : 'inspect') + ' amux://recall/today?library=work')
+  expect(resolved).not.toContain('private')
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => submit().click())
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]![1]).toBe(resolved)
+})
+
+it('lets the author cancel a slow picker, submit the original text, and ignore its late result', async () => {
+  const note = slowNote()
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(true)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await dom.click('.composer-tool--mode')
+  await text('cancelled')
+  await pickMaterial('Plan')
+  await wait(() => expect(document.body.textContent).toContain('Preparing reference'))
+  await confirmKey('Escape')
+  await confirmKey('Enter', { ctrlKey: true })
+  expect(send.mock.calls.map(call => call[1])).toEqual(['cancelled'])
+  await text('next')
+  await act(async () => note.finish())
+  expect(dom.draft()).toBe('next')
+})
+
+async function launcherWithPendingNote() {
+  const note = slowNote()
+  const launch = vi.spyOn(useAppStore.getState(), 'launchAgent').mockResolvedValue(undefined)
+  useLauncherState.setState({ sections: { workspace: { agents: 'expanded', terminal: 'hidden' } } })
+  useAppStore.setState({ tabs: { launcher: createWorkbenchTab('launcher', { regionId: 'region', kind: 'launcher', workspaceId: 'workspace' }) }, activeWorkspaceId: 'workspace' })
+  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
+  const button = () => dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')!
+  await text('inspect')
+  await wait(() => expect(button().disabled).toBe(false))
+  await pickMaterial('Plan')
+  return { button, launch, note }
+}
+
+it('allows ordinary Launcher newlines to retire a pending choice without a late insertion', async () => {
+  const { launch, note } = await launcherWithPendingNote()
+  await confirmKey('Enter', { code: 'Enter', keyCode: 13 })
+  await act(async () => note.finish())
+  expect(editor().getText({ blockSeparator: '\n' })).toBe('inspect\n')
+  expect(launch).not.toHaveBeenCalled()
+})
+
+it('holds Launcher until a selected material resolves, including modified Enter, without starting it later', async () => {
+  const { button, launch, note } = await launcherWithPendingNote()
+  expect(note.read).toHaveBeenCalledOnce()
+  expect(button().disabled).toBe(true)
+  await confirmKey('Enter', { ctrlKey: true })
+  await confirmKey('Enter', { metaKey: true })
+  await act(async () => button().click())
+  expect(launch).not.toHaveBeenCalled()
+  await act(async () => note.finish())
+  await wait(() => expect(button().disabled).toBe(false))
+  expect(editor().getJSON().content?.[0]?.content).toContainEqual(expect.objectContaining({ type: 'toolReference', attrs: expect.objectContaining({ kind: 'material' }) }))
+  await confirmKey('Enter', { ctrlKey: true, repeat: true })
+  await confirmKey('Enter', { metaKey: true, repeat: true })
+  expect(launch).not.toHaveBeenCalled()
+  await confirmKey('Enter', { metaKey: isMacPlatform(), ctrlKey: !isMacPlatform() })
+  await wait(() => expect(launch).toHaveBeenCalledOnce())
+  expect(launch.mock.calls[0]![1]).toContain('inspect amux://recall/today?library=work')
+})
+
+it.each(['prefix', 'picker'])('reuses one separator and preserves authored spaces and Undo via %s', async via => {
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  const before = via === 'prefix' ? 'before &not' : 'before '
+  const original = before + '  after'
+  await text(original, before.length)
+  if (via === 'prefix') await choose(button => !!button.textContent?.includes('notes.md'))
+  else { await dom.click('.composer-tool--mode'); await pickMaterial('notes.md') }
+  expect(expandSemanticReferences(dom.draft()!)).toBe('before @notes.md  after')
+  await act(async () => editor().commands.insertContent('more'))
+  expect(expandSemanticReferences(dom.draft()!)).toBe('before @notes.md more after')
+  await act(async () => { editor().commands.undo(); editor().commands.undo() })
+  expect(dom.draft()).toBe(original)
+})
+
+it('holds the working Agent queue during resolution and enqueues only on a fresh Enter', async () => {
+  const note = slowNote()
+  useAppStore.setState({ sessions: [{ ...composerSession(), status: { state: 'working', source: 'native-hook', observedAt: 1 } }] })
+  const queue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer').mockReturnValue(true)
+  vi.spyOn(useAppStore.getState(), 'flushAgentSteerQueue').mockResolvedValue(undefined)
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(true)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await dom.click('.composer-tool--mode')
+  await text('queue')
+  await pickMaterial('Plan')
+  await confirmKey('Enter')
+  await confirmKey('Enter', { ctrlKey: true })
+  expect(dom.draft()).toBe('queue')
+  await act(async () => note.finish())
+  const resolved = expandSemanticReferences(dom.draft()!)
+  expect(resolved).toContain('queue amux://recall/today?library=work')
+  expect(queue).not.toHaveBeenCalled()
+  await confirmKey('Enter')
+  expect(queue.mock.calls.map(call => call[1])).toEqual([resolved])
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('explains a failed picker lookup and requires an edit, retry or explicit dismissal before sending', async () => {
+  const note = slowNote()
+  note.read.mockRejectedValueOnce(new Error('Original note offline'))
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(true)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await dom.click('.composer-tool--mode')
+  await text('recover')
+  await pickMaterial('Plan')
+  await wait(() => expect(document.body.textContent).toContain('Original note offline'))
+  await confirmKey('Enter', { metaKey: true })
+  expect(send).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe('recover')
+  await confirmKey('Escape')
+  await confirmKey('Enter')
+  expect(send.mock.calls.map(call => call[1])).toEqual(['recover'])
 })

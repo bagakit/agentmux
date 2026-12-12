@@ -1,14 +1,26 @@
 // @vitest-environment happy-dom
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { act } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { AgentMuxRpcService } from '@agentmux/core'
+import { addProjectTopic, projectTopicZoneId, spatialCatalog } from '@agentmux/core/spatial-graph'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { emptyNotebookState, type NotebookLibrarySnapshot } from '@agentmux/core/notebook-catalog'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
+import { FileReadOwner } from '@agentmux/host/file-read-owner'
+import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { OrdinaryWorkspaceFiles } from '@agentmux/host/ordinary-files'
+import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
+import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
 import { api } from '../src/renderer/src/lib/api'
 import { useComposerMaterialSources } from '../src/renderer/src/lib/composer-material-sources'
 import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
@@ -49,6 +61,21 @@ function item(group: string) {
   expect(found, 'available groups: ' + result.items.map(entry => entry.group).join(', ')).toBeTruthy()
   return found!
 }
+
+function locator(entry: ReturnType<typeof item>) {
+  expect(entry.unavailableReason).toBeUndefined()
+  const body = expandSemanticReferences(entry.insertText!)
+  return JSON.parse(body.slice(body.indexOf('{')))
+}
+
+// The Host's ordinary Files worker is built by node apps/host/scripts/build-workspace-move-helper.mjs.
+async function temporaryRoot() {
+  const path = await realpath(await mkdtemp(join(tmpdir(), 'composer-knowledge-')))
+  onTestFinished(() => rm(path, { recursive: true, force: true }))
+  return path
+}
+
+const reader = { transport: 'unix', principal: { kind: 'user', id: 'original-reader' } } as const
 
 beforeEach(() => {
   useAppStore.setState({ config: composerConfig, activeWorkspaceId: workspace.id, hostTransports: {},
@@ -107,7 +134,116 @@ it('filters even beyond the visible window without scanning bodies or reloading 
   expect(result.feedback).toBeNull()
 })
 
+it('reads directory Topic references through Files in the original Project Zone, including a nested directory', async () => {
+  const project = { ...workspace, id: 'original', path: await temporaryRoot() }
+  const config = { ...composerConfig, workspaces: [workspace, project] }
+  const spaceId = directoryIdentity(project.hostId, project.path)
+  const sourceZoneId = workspaceZoneId(spaceId, project.id)
+  const zonePath = join(project.path, 'notes')
+  await mkdir(zonePath)
+  await writeFile(join(zonePath, 'plan.md'), 'original content')
+  await writeFile(join(project.path, 'plan.md'), 'wrong content')
+  useAppStore.setState({ config })
+  const original = desktopSpatialGraph(useAppStore.getState(), [])
+  original.zones.find(zone => zone.zoneId === sourceZoneId)!.directoryPath = zonePath
+  const graph = addProjectTopic(original, { spaceId, topicId, title: 'Plan', sourceZoneId, expectedRevision: 1 })
+  const bindings = desktopBindingsFromSpatial(graph, config)
+  useAppStore.setState({ spaceZoneBindings: bindings })
+  await dom.render(<Reader query={topicId} />)
+  const { method, params, expected } = locator(item('Knowledge'))
+  const zoneId = projectTopicZoneId(topicId)
+  expect(method).toBe('file.list')
+  expect(expected).toMatchObject({ topicId, zoneId, zonePath })
+  const expectedResource = { hostId: project.hostId, workspaceId: project.id, workspacePath: project.path }
+  expect(params).toEqual({ spaceId, zoneId, path: '.', mode: 'directory', expectedResource })
+  const files = new FileReadOwner({ files: new OrdinaryWorkspaceFiles(), workspace: id => config.workspaces.find(w => w.id === id),
+    catalog: async () => spatialCatalog(graph) })
+  const rpc = new AgentMuxRpcService({ files })
+  onTestFinished(() => rpc.dispose())
+  const listing = await rpc.call('file.list', params, reader)
+  expect(listing.resource).toMatchObject({ ...expectedResource, zoneId, zonePath })
+  expect(listing.result).toMatchObject({ status: 'directory-listed', entries: [{ name: 'plan.md', path: 'notes/plan.md' }] })
+  const read = await rpc.call('file.read', { spaceId, zoneId, expectedResource, path: 'plan.md' }, reader)
+  expect(read.result).toMatchObject({ status: 'read', document: { content: 'original content' } })
+  await expect(rpc.call('file.list', { ...params, spaceId: 'unbound' }, reader)).rejects.toMatchObject({ code: 'FILE_RESOURCE_MISMATCH' })
+  // An intact display link alone does not establish the original owning Space.
+  const linked = { ...bindings[zoneId]!, spaceId: 'unconfirmed', relations: { [spaceId]: true } }
+  await act(async () => { useAppStore.setState({ spaceZoneBindings: { ...bindings, [zoneId]: linked } }) })
+  expect(item('Knowledge').unavailableReason).toContain('Project')
+  expect(item('Knowledge').insertText).toBeUndefined()
+  // A removed Workspace cannot be replaced with the same-named current Project.
+  await act(async () => { useAppStore.setState({ config: composerConfig, spaceZoneBindings: bindings }) })
+  expect(item('Knowledge').unavailableReason).toBeTruthy()
+  expect(item('Knowledge').insertText).toBeUndefined()
+  await dom.render(<Reader />)
+  expect(locator(item('Knowledge')).params).toEqual({ spaceId: directoryIdentity(workspace.hostId, workspace.path) })
+})
+
+it('reads a managed Topic with the original knowledge owner and its entry resources', async () => {
+  const root = await temporaryRoot()
+  const scratch = { ...workspace, id: SCRATCH_WORKSPACE_ID, path: join(root, 'scratch') }
+  await mkdir(scratch.path)
+  const config = { ...composerConfig, workspaces: [workspace, scratch] }
+  const state = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  const owner = new TopicKnowledgeOwner(new ScratchTopics(), new OrdinaryWorkspaceFiles(), () => scratch)
+  owner.setSpatialPort(new TopicSpatialOwner({ state, workspace: () => scratch, topics: () => owner.listTopicSnapshots(),
+    categories: () => owner.listCategories(), ensureDefaultCategory: () => owner.ensureDefaultCategoryContent() }))
+  const { topic } = await owner.call('topic.create', { topicId, title: 'Plan' })
+  await owner.call('topic.knowledge.write', { topicId, entryId: '3456789ABCDE', title: 'Plan', content: 'managed evidence',
+    form: 'derived', certainty: 'proposal', scope: 'Project', sources: [{ kind: 'topic', topicId }], expectedRevision: null })
+  useAppStore.setState({ config, spaceZoneBindings: desktopBindingsFromSpatial((await state.read())!.graph, config),
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), topics: await owner.listTopicSnapshots(),
+      revision: 1, error: null, reading: false } } })
+  await dom.render(<Reader query={topicId} />)
+  const { method, params, expected } = locator(item('Knowledge'))
+  expect(method).toBe('topic.knowledge.ls')
+  expect(expected).toMatchObject({ topicId, zoneId: topic.zoneId, workspaceId: scratch.id })
+  const rpc = new AgentMuxRpcService({ topics: owner, spatialState: state })
+  onTestFinished(() => rpc.dispose())
+  expect(await rpc.call('topic.knowledge.ls', params, reader)).toMatchObject({ entries: [{ topicId, content: 'managed evidence' }],
+    entryResources: [{ topicId, resource: { zoneId: topic.zoneId, workspaceId: scratch.id, workspacePath: scratch.path } }] })
+})
+
+const identity = (runtimeId: string): Awaited<ReturnType<typeof api.spatial.owner>> => ({ owner: {
+  runtimeId, ownerInstanceId: 'desktop-owner', protocolVersion: 2, processId: process.pid, availability: 'connected', ctxmux: null
+} })
+
+it('checks the Desktop owner only for remote recipients and retries its failure without rereading other sources', async () => {
+  const owner = vi.spyOn(api.spatial, 'owner').mockRejectedValueOnce(new Error('identity offline')).mockResolvedValue(identity('desktop-runtime'))
+  await dom.render(<Reader host="remote" active={false} />)
+  await dom.render(<Reader />)
+  expect(owner).not.toHaveBeenCalled()
+  await dom.render(<Reader host="remote" />)
+  expect(dom.container.textContent).toContain('identity offline')
+  for (const group of ['Browser', 'Capsule', 'Knowledge']) expect(item(group).insertText).toBeUndefined()
+  expect(item('Recall').resolveInsertText).toBeDefined()
+  await dom.click('button')
+  expect(dom.container.textContent).not.toContain('identity offline')
+  for (const group of ['Browser', 'Capsule', 'Knowledge']) {
+    expect(locator(item(group)).expected).toMatchObject({ desktopHostId: 'local', desktopRuntimeId: 'desktop-runtime' })
+  }
+  await dom.render(<Reader host="remote" query="plan" />)
+  expect(owner).toHaveBeenCalledTimes(2)
+  expect(api.capsules.call).toHaveBeenCalledTimes(2)
+  expect(api.notebooks.readLibrary).toHaveBeenCalledTimes(2)
+})
+
+it('cannot attach a late Desktop identity to references for a different recipient', async () => {
+  useAppStore.setState({ hostTransports: { local: { state: 'disconnected', transport: 'ssh', fallback: false,
+    establishedAt: 1, observedAt: 2, runtimeId: 'previous' } } })
+  let release!: (value: ReturnType<typeof identity>) => void
+  const owner = vi.spyOn(api.spatial, 'owner').mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    .mockResolvedValue(identity('current'))
+  await dom.render(<Reader host="remote" />)
+  expect(item('Browser').insertText).toBeUndefined()
+  await dom.render(<Reader host="another" />)
+  expect(owner).toHaveBeenCalledTimes(2)
+  await act(async () => release(identity('stale')))
+  for (const group of ['Browser', 'Capsule', 'Knowledge']) expect(locator(item(group)).expected.desktopRuntimeId).toBe('current')
+})
+
 it('refuses a substituted Note and never treats an unpinned remote receiver as the local Desktop', async () => {
+  vi.spyOn(api.spatial, 'owner').mockResolvedValue({ owner: { ...identity('unconfirmed').owner, availability: 'unverified' } })
   await dom.render(<Reader host="remote" />)
   expect(item('Browser').unavailableReason).toBeTruthy()
   expect(item('Capsule').insertText).toBeUndefined()

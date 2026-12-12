@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 // @vitest-environment happy-dom
 import { act, createRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -14,7 +15,10 @@ import * as keywords from '../src/lib/composer-keywords.js'
 import type { ComposerInsertionHandle } from '../src/lib/composer-insertion.js'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-const platform = { bindComposerFocus: () => () => {}, overlayContainer: () => document.body } as ClientUiPlatform
+const platform: ClientUiPlatform = {
+  bindComposerFocus: () => () => {}, overlayContainer: () => document.body, copyText: async () => true,
+  renderMessageAvatar: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null
+}
 let root: Root
 let host: HTMLDivElement
 afterEach(async () => {
@@ -561,7 +565,7 @@ it('selects only material candidates with & and mentions with @, preserving surr
   expect(query).toHaveBeenLastCalledWith({ kind: 'material', query: 'same' })
   expect(options()).toEqual(['&sameReference file'])
   await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })) })
-  expect(changed).toHaveBeenLastCalledWith(body.replace('&same', file + ' '))
+  expect(changed).toHaveBeenLastCalledWith(body.replace('&same', file))
   await act(async () => { editor.commands.undo() })
   expect(documentDraft(editor.getJSON())).toBe(body)
 })
