@@ -145,7 +145,9 @@
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
-          "readBytesPerSecond"
+          "readBytesPerSecond",
+          "previewReadBytes",
+          "previewMs"
         ],
         "mixed": [
           "inputBytes",
@@ -158,7 +160,9 @@
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
-          "readBytesPerSecond"
+          "readBytesPerSecond",
+          "previewReadBytes",
+          "previewMs"
         ],
         "shortMixed": [
           "inputBytes",
@@ -171,7 +175,9 @@
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
-          "readBytesPerSecond"
+          "readBytesPerSecond",
+          "previewReadBytes",
+          "previewMs"
         ],
         "dense": [
           "inputBytes",
@@ -184,7 +190,9 @@
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
-          "readBytesPerSecond"
+          "readBytesPerSecond",
+          "previewReadBytes",
+          "previewMs"
         ],
         "small": [
           "inputBytes",
@@ -197,7 +205,9 @@
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
-          "readBytesPerSecond"
+          "readBytesPerSecond",
+          "previewReadBytes",
+          "previewMs"
         ]
       }
     }
@@ -562,5 +572,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "dbd02b1a356c7f6050846b5eeb952781127bad1e31e01733f651d6bab953ea5c"
+  "revision": "316eb28a49623096ab151c4be007e46d840e4ac202c1587d2d1074398dc59e28"
 }

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { readCapturedProcessHistory } from '../src/captured-history.js'
 import { AgentMuxStorageRecovery, type RecoveryManifest } from '../src/storage-recovery.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
@@ -114,6 +115,13 @@ it('measures committed tool results and reads the complete original page through
         expect(page.more).toBe(false)
         expect(page.records).toEqual(commits.map(({ position: { firstSequence, sequence, revision } }, index) =>
           ({ item: items[index], firstSequence, sequence, revision })).reverse())
+        probe.reset()
+        const previewing = performance.now()
+        const preview = await new AgentMuxFileAgentSessionStore(path)[readCapturedProcessHistory](id, { limit: count })
+        const previewMs = performance.now() - previewing, summary = probe.stats()
+        expect(summary.failures).toBe(0)
+        expect(summary.readBytes).toBeGreaterThan(0)
+        expect(preview.records.map(record => 'processHeader' in record && record.recordId)).toEqual(items.map(item => item.id).reverse())
         expect(await reader.readMetadata(id)).toEqual(session)
         const usage = await reader.readCapturedUsage(id, { limit: count })
         expect(usage).toMatchObject({ status: 'measured', complete: true, records: count, logicalBytes: inputBytes })
@@ -138,6 +146,7 @@ it('measures committed tool results and reads the complete original page through
         expect((await reader.readCapturedHistory(id, exact)).records[0]!.item).toEqual(changed)
         expect((await restored.readCapturedHistory(id, exact)).records[0]!.item).toEqual(original)
         benchmark[sample] = { records: count, outputBytes, inputBytes, logicalBytes: usage.logicalBytes, storedBytes: after.stored,
+          previewMs, previewReadBytes: summary.readBytes,
           replayWriteBytes: replay.writeBytes, replaceWriteBytes: replaced.writeBytes, replaceRatio: replaced.writeBytes / Buffer.byteLength(JSON.stringify(changed)),
           backupObjectBytes: saved.bytes, backupRatio: saved.bytes / inputBytes,
           serializedRatio: inputBytes / outputBytes, storedRatio: after.stored / inputBytes,
@@ -155,6 +164,8 @@ it('measures committed tool results and reads the complete original page through
   for (const sample of samples) expect(benchmark[sample]!.syncs, sample).toBeLessThanOrEqual(3 * (2 * count + 2))
   expect(small.writeBytes).toBeLessThan(2 * 1024 * 1024)
   expect(small.readBytes).toBeLessThan(128 * 1024)
+  expect(small.previewReadBytes).toBeLessThan(128 * 1024)
+  expect(benchmark.mixed!.previewReadBytes!).toBeLessThan(small.previewReadBytes! + 32 * 1024)
   expect(benchmark.shortMixed!.writeRatio).toBeLessThan(37)
   expect(benchmark.shortMixed!.readRatio).toBeLessThan(2)
   for (const name of ['repeated', 'mixed']) {
