@@ -13,18 +13,18 @@ const core = path => 'packages/core/' + path, test = path => core('test/' + path
 const source = path => path.startsWith('packages/') ? path : core('src/' + path)
 const worker = core('dist/agentmux-hook.mjs'), self = core('scripts/verify-hook-runtime-durability.mjs'), base = test('vitest.hook-environment.config.mts')
 const grokScript = core('scripts/verify-grok-hook-binding.mjs')
-const grokInputs = ['packages/providers/src/grok/provider.ts', 'providers/shared.ts', 'client.ts', 'managed-hook-runtime.ts', 'managed-hook-installer.ts'].map(source)
+const grokInputs = ['packages/providers/src/grok/provider.ts', 'packages/providers/src/grok/home.ts', 'providers/shared.ts', 'client.ts', 'managed-hook-runtime.ts', 'managed-hook-installer.ts'].map(source)
   .concat([test('providers/grok-hook-binding.native.test.ts'), test('vitest.grok-hook-binding.config.mts'), grokScript])
   .concat([test('fixtures/grok-hook-core-host.mjs')])
 const regressions = ['managed-hook-installer', 'doctor-hook-installation', 'hook-delivery-recovery', 'provider-event-name-source',
   'unified-identifiers', 'permission-hook-callback'].map(name => test(name + '.test.ts'))
 const definitions = {
   environment: { config: 'vitest.hook-environment.config.mts', env: 'AGENTMUX_HOOK_ENVIRONMENT_MUTATION',
-    owners: ['providers/execution-environment.ts', 'packages/providers/src/grok/provider.ts', 'client.ts', 'packages/providers/src/gemini/provider.ts', 'packages/providers/src/claude/hook-settings.ts', 'packages/providers/src/claude/workspace-trust.ts', 'packages/providers/src/opencode/provider.ts'],
+    owners: ['providers/execution-environment.ts', 'packages/providers/src/grok/provider.ts', 'packages/providers/src/grok/home.ts', 'client.ts', 'packages/providers/src/gemini/provider.ts', 'packages/providers/src/claude/hook-settings.ts', 'packages/providers/src/claude/workspace-trust.ts', 'packages/providers/src/opencode/provider.ts'],
     inputs: ['agent-provider.ts', 'client.ts', 'providers/execution-environment.ts', 'providers/shared.ts',
       ...['claude', 'claude-native-settings', 'cursor-adapter', 'cursor-history',
         'hermes', 'opencode', 'pi'].map(name => 'providers/' + name + '.ts')].map(source)
-      .concat(['packages/providers/src/claude/hook-settings.ts', 'packages/providers/src/claude/workspace-trust.ts'])
+      .concat(['packages/providers/src/claude/hook-settings.ts', 'packages/providers/src/claude/workspace-trust.ts', 'packages/providers/src/grok/home.ts'])
       .concat(['antigravity', 'claude', 'copilot', 'gemini', 'droid', 'grok', 'cursor', 'pi', 'opencode', 'hermes'].map(name => 'packages/providers/src/' + name + '/provider.ts')),
     tests: ['provider-hook-environment.test.ts', 'claude-hook-activation.test.ts'],
     mutants: ['ignore-home', 'inherit-unset', 'drop-provider-env', 'core-cwd-relative', 'ignore-gemini-home', 'drop-inspect-unset',

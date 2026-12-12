@@ -12,7 +12,7 @@ const mutants: Record<string, [string, string, string]> = {
     'return executionEnvironmentValue(env, key) ?? userInfo().homedir', 'return userInfo().homedir'],
   'inherit-unset': ['packages/core/src/providers/execution-environment.ts',
     'return env && Object.hasOwn(env, key) ? env[key] : process.env[key]', 'return env?.[key] ?? process.env[key]'],
-  'ignore-grok-home': ['packages/providers/src/grok/provider.ts',
+  'ignore-grok-home': ['packages/providers/src/grok/home.ts',
     "executionEnvironmentValue(env, 'GROK_HOME')", 'undefined'],
   'drop-provider-env': ['packages/providers/src/grok/provider.ts',
     'planManagedHooks(services, target)', 'planManagedHooks(services, { workspacePath: target.workspacePath })'],
@@ -35,7 +35,8 @@ export default defineConfig({ root, cacheDir: resolve(root, '.local/hook-environ
   plugins: [{ name: 'hook-environment-current-source', enforce: 'pre',
     resolveId(source, importer) {
       if (source === '@agentmux/identity/runtime-source') return '\0hook-environment-identity-source'
-      if (!source.startsWith('@agentmux/')) return
+      // The headless entry loads its packaged CJS sibling.
+      if (!source.startsWith('@agentmux/') || source === '@agentmux/terminal-semantics/headless') return
       const [name, ...suffix] = source.slice('@agentmux/'.length).split('/')
       const packageRoot = resolve(root, 'packages', name!)
       const manifestPath = resolve(packageRoot, 'package.json')

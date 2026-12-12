@@ -228,6 +228,53 @@ async function nativeCoverageFixture() {
   return { root, store, client, owner, open, note, addSession, native }
 }
 
+it('keeps the original Grok stream gap and reuses its healthy peers until the exact file returns', async () => {
+  const { owner, addSession, client } = await nativeCoverageFixture()
+  const { directory, session } = await addSession('original')
+  const stream = join(directory, 'updates.jsonl')
+  const memberId = (name: string) => JSON.stringify([session.agentSessionId, name])
+  const files = ['chat_history.jsonl.gz', 'summary.json']
+  const capture = async () => {
+    const generation = await owner.capture()
+    const { manifest } = await owner.readManifest(generation.generationId)
+    const members = manifest.sources.find(source => source.id === 'provider.native')!.members
+    return { generation, members }
+  }
+  const first = await capture()
+  expect(first.generation.gaps).toEqual([])
+  const original = first.members.find(member => member.target === stream)!
+  const savedOutside = join(directory, '..', 'saved-updates')
+  await rename(stream, savedOutside)
+  const expected = [{ sourceId: 'provider.native', memberId: memberId('updates.jsonl'), code: 'ENOENT' }]
+  const partial = await capture()
+  expect(partial.generation.gaps).toEqual(expected)
+  expect(partial.members).toEqual(first.members.filter(member => member.target !== stream))
+  expect(await readFile(owner.blobPath(original.sha256))).toEqual(await readFile(savedOutside))
+  for (const name of Array.from({ length: 12 }, (_, i) => 'extra-' + i)) {
+    files.push(name)
+    await writeFile(join(directory, name), name)
+  }
+  const expanded = await capture()
+  expect(expanded.generation.gaps).toEqual(expected)
+  expect(expanded.members.map(member => member.id).sort()).toEqual(files.map(memberId).sort())
+  const staged = new Set(files.map(name => recoveryDigest(memberId(name))))
+  const reopened: string[] = []
+  fault.beforeOpen = path => { if (staged.has(path.split('/').at(-1)!)) reopened.push(path) }
+  const scan = vi.spyOn(await import('node:fs/promises'), 'readdir')
+  try {
+    const again = await capture()
+    expect(again.generation.gaps).toEqual(expected)
+    expect(again.members).toEqual(expanded.members)
+    expect(scan.mock.calls.filter(([path]) => path === directory)).toHaveLength(2)
+  } finally { scan.mockRestore() }
+  await rename(savedOutside, stream)
+  const repaired = await capture()
+  expect(repaired.generation.gaps).toEqual([])
+  expect(repaired.members.find(member => member.target === stream)?.sha256).toBe(original.sha256)
+  expect(reopened).toEqual([])
+  expect(JSON.stringify((await client.sessionHistoryPage(session.agentSessionId)).items)).toContain('original result')
+})
+
 it('rolls back a changed middle Provider cohort without reparsing earlier members', async () => {
   const { root, client, native, addSession } = await nativeCoverageFixture()
   for (const id of ['one', 'two', 'three']) await addSession(id)

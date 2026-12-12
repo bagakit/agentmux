@@ -24,7 +24,7 @@ async function hashFile(path) { const hash = createHash('sha256'); for await (co
 const binarySHA256 = await hashFile(binary)
 const built = await buildHookWorker(join(root, 'packages/core'))
 const workerSHA256 = await hashFile(built.outfile)
-const owners = ['packages/providers/src/grok/provider.ts', 'packages/core/src/providers/shared.ts', 'packages/core/src/client.ts',
+const owners = ['packages/providers/src/grok/provider.ts', 'packages/providers/src/grok/home.ts', 'packages/core/src/providers/shared.ts', 'packages/core/src/client.ts',
   'packages/core/src/managed-hook-runtime.ts', 'packages/core/src/managed-hook-installer.ts']
 const mutations = process.argv.includes('--mutations')
 const compiled = process.argv.includes('--compiled')
@@ -40,7 +40,7 @@ async function qualifyCompiled() {
   for (const path of [...owners, 'packages/core/src/agent-provider.ts', 'packages/core/src/agent-session-store.ts', 'packages/core/src/index.ts']) {
     const source = await readFile(join(root, path), 'utf8'), artifact = path.replace('/src/', '/dist/').replace(/\.ts$/u, '.js')
     const output = await readFile(join(root, artifact), 'utf8')
-    // An independent in-memory emit of these eight actual owners checks current build identity;
+    // An independent in-memory emit of the actual owners checks current build identity;
     // it neither writes an alternate package nor redirects the compiled consumer to source.
     const emitted = ts.transpileModule(source, { fileName: join(root, path), compilerOptions: { ...options,
       module: ts.ModuleKind.ESNext, sourceMap: false, inlineSourceMap: false, declaration: false } }).outputText

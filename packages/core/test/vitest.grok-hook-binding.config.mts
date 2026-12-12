@@ -19,13 +19,14 @@ const mutants: Record<string, [string, string, string]> = {
 }
 if (mutation && !mutants[mutation]) throw Error('Unknown Grok Hook mutation: ' + mutation)
 if (compiled && mutation) throw Error('Compiled package consumption does not use source mutation transforms')
-const owners = new Set(['packages/providers/src/grok/provider.ts', 'packages/core/src/providers/shared.ts', 'packages/core/src/client.ts',
+const owners = new Set(['packages/providers/src/grok/provider.ts', 'packages/providers/src/grok/home.ts', 'packages/core/src/providers/shared.ts', 'packages/core/src/client.ts',
   'packages/core/src/managed-hook-runtime.ts', 'packages/core/src/managed-hook-installer.ts'])
 export default defineConfig({ root, cacheDir: resolve(root, '.local/hook-durability/grok-vitest', mutation ?? 'positive'),
   plugins: compiled ? [] : [{ name: 'grok-binding-current-source', enforce: 'pre',
     resolveId(source) {
       if (source === '@agentmux/identity/runtime-source') return '\0grok-binding-identity-source'
-      if (!source.startsWith('@agentmux/')) return
+      // The headless entry loads its packaged CJS sibling.
+      if (!source.startsWith('@agentmux/') || source === '@agentmux/terminal-semantics/headless') return
       const [name, ...suffix] = source.slice('@agentmux/'.length).split('/')
       const packageRoot = resolve(root, 'packages', name!), manifestPath = resolve(packageRoot, 'package.json')
       if (!existsSync(manifestPath)) return
