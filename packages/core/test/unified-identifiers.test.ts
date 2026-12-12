@@ -1,3 +1,4 @@
+import { codexLaunchCli } from './helpers/codex-launch-cli.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -24,7 +25,6 @@ import { claudeNativeActivitySource } from '../src/providers/claude-plugin.js'
 import { READ_CORE_MAINTENANCE } from '../src/remote-core-upgrade-programs.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli, ObjectCliProbe } from './helpers/object-cli-rpc.js'
-import * as processRunner from '../src/process-runner.js'
 import { prepareCodexManagedLaunch } from '../src/providers/codex-native-input.js'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
 
@@ -175,7 +175,7 @@ it('carries new operation IDs through the compiled CLI and real Core journal, th
   expect(read.code, read.stderr).toBe(0)
   expect(JSON.parse(read.stdout).result.message.envelope).toEqual(saved.envelope)
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path }, credentials: h.credentials }); cleanups.push(() => rpc.dispose())
-  const sub = await rpc.subscribe('agent.output', { agentSessionId: 'identifier-recipient', follow: true }, { onEvent() {} })
+  const sub = await rpc.subscribe('agent.output', { agentSessionId: 'identifier-recipient', follow: true }, { onInitial() {}, onEvent() {} })
   expect(sub.subscriptionId).toMatch(canonical); await sub.dispose()
 })
 
@@ -194,11 +194,14 @@ it('uses the common allocator for actual CLI and public client wire requests ind
 })
 
 it.runIf(process.platform === 'darwin')('uses ordinary IDs for the original qualified native actor while retaining its separate authentication secret', async () => {
-  const version = vi.spyOn(processRunner, 'runProcess').mockResolvedValue({ exitCode: 0, stdout: 'codex-cli 0.163.0\n', stderr: '' })
-  const plan = { command: process.execPath, args: ['--no-alt-screen'], env: {} }
-  const first = await prepareCodexManagedLaunch(plan, legacy, { kind: 'create' })
-  const second = await prepareCodexManagedLaunch(plan, 'second-original-operation', { kind: 'create' })
-  expect(version).toHaveBeenCalledWith(plan.command, ['--version'], expect.any(Object))
+  const workspacePath = await mkdtemp(join(tmpdir(), 'amux-actor-'))
+  cleanups.push(() => rm(workspacePath, { recursive: true, force: true }))
+  const command = join(workspacePath, 'native')
+  await writeFile(command, codexLaunchCli(), { mode: 0o700 })
+  const plan = { command, args: ['--no-alt-screen', '--', 'prompt'], env: {} }
+  const context = { kind: 'create' as const, workspacePath, invocationArgs: plan.args, prompt: 'prompt' }
+  const first = await prepareCodexManagedLaunch(plan, legacy, context)
+  const second = await prepareCodexManagedLaunch(plan, 'second-original-operation', context)
   expect(first.nativeActor?.actorId).toMatch(canonical)
   expect(second.nativeActor?.actorId).toMatch(canonical)
   expect(first.nativeActor?.actorId).not.toBe(second.nativeActor?.actorId)

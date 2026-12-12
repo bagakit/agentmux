@@ -1,3 +1,4 @@
+import { codexLaunchCli } from './helpers/codex-launch-cli.js'
 import type { CodexManagedRunPlan } from '@agentmux/providers/codex/input-protocol'
 import { codexFrontendSocketPath, observeCodexTerminalFrontend, reconnectCodexTerminalFrontend, CODEX_ACTOR_ID_ENV, CODEX_ACTOR_LIFECYCLE_ENV } from '../src/providers/codex-managed-frontend.js'
 import { fixturePath as _historyFixturePath } from "./helpers/fixture-values.js"
@@ -26,11 +27,12 @@ function prepareFixtureLaunch(plan: LaunchArgs[0], lifecycle: string, context: P
   })
 }
 
-async function command(version = 'codex-cli 0.163.0') {
+async function command(label?: string) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-native-plan-'))); cleanup.push(() => rm(root, { recursive: true, force: true }))
   const path = join(root, 'native-fixture')
+  const version = label ?? 'codex-cli 1.0.0'
   const literal = version.replaceAll("'", "'\\''")
-  await writeFile(path, `#!/bin/sh\n[ "$1" = --version ] || exit 2\nprintf '%s\\n' '${literal}'\n`, { mode: 0o700 })
+  await writeFile(path, !label ? codexLaunchCli() : `#!/bin/sh\n[ "$1" = --version ] || exit 2\nprintf '%s\\n' '${literal}'\n`, { mode: 0o700 })
   // Verify the private executable before exercising the bounded product probe.
   expect(await runProcess(path, ['--version'])).toEqual({ stdout: version + '\n', stderr: '', exitCode: 0 })
   return { root, path }
@@ -45,7 +47,7 @@ it.runIf(process.platform === 'darwin')('qualifies create, preserving the origin
   expect(prepared.plan.env).toMatchObject({ ORIGINAL_FIXTURE: 'kept', ELECTRON_RUN_AS_NODE: '1', [CODEX_NATIVE_TOKEN_ENV]: prepared.nativeActor!.token })
   expect(prepared.plan.command).toBe(process.execPath)
   const helper = JSON.parse(prepared.plan.args[1]!)
-  expect(helper).toEqual({ command: original.command, serverConfig: [], frontendArgs: ['--no-alt-screen', '--dangerously-bypass-hook-trust'], create: { model: 'original-model' } })
+  expect(helper).toEqual({ command: original.command, serverConfig: [], frontendArgs: ['--no-alt-screen', '--dangerously-bypass-hook-trust'], historyMode: 'legacy', create: { model: 'original-model' } })
   expect(JSON.stringify(prepared.plan.args)).not.toContain(prepared.nativeActor!.token)
   expect(original.env).toEqual({ ORIGINAL_FIXTURE: 'kept' })
 })
@@ -59,20 +61,12 @@ it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqu
   for (const args of [['--add-dir', _historyFixturePath("original/workspace")], ['agents'], ['exec', 'original prompt'], ['--unknown-flag']]) {
     const unsupported = { ...plan, args }; expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
   }
-  for (const version of ['0.162.0', '0.179.0', '0.999.0']) {
+  for (const version of ['0.163.0', '0.165.0', '0.179.0', '0.999.0']) {
     const executable = await command('codex-cli ' + version), unsupported = { ...plan, command: executable.path }
     expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({
       plan: unsupported, managedLaunchRelease: { state: 'unsupported', release: version }
     })
   }
-})
-
-it.runIf(process.platform === 'darwin')('keeps resume available on the earlier resume-only contract', async () => {
-  const f = await command('codex-cli 0.165.0')
-  const start = { command: f.path, args: ['--', 'prompt'], env: {} }
-  expect((await prepareFixtureLaunch(start, 'start', { kind: 'create', prompt: 'prompt' })).nativeActor).toBeUndefined()
-  const resume = { ...start, args: ['resume', '00000000-0000-4000-8000-000000000001'] }
-  expect((await prepareFixtureLaunch(resume, 'resume', { kind: 'resume' })).nativeActor).toBeDefined()
 })
 
 it.runIf(process.platform === 'darwin').each([false, true])('prepares normal Core permission selections before TUI resume, with prompt=%s and the exact original native actor invocation', async withPrompt => {
@@ -121,7 +115,7 @@ it.runIf(process.platform === 'darwin')('qualifies the configured bypass for cre
   const create = { command: f.path, args: [flag, '--dangerously-bypass-hook-trust', '--', 'Original initial prompt'], env: {} }
   const first = await prepareFixtureLaunch(create, 'original-create', { kind: 'create', prompt: 'Original initial prompt' })
   expect(first.nativeActor?.launch).toEqual({ command: create.command, args: create.args })
-  expect(JSON.parse(first.plan.args[1]!)).toEqual({ command: create.command, serverConfig: [], frontendArgs: ['--dangerously-bypass-hook-trust'], create: { sandbox: 'danger-full-access', approvalPolicy: 'never' } })
+  expect(JSON.parse(first.plan.args[1]!)).toEqual({ command: create.command, serverConfig: [], frontendArgs: ['--dangerously-bypass-hook-trust'], historyMode: 'legacy', create: { sandbox: 'danger-full-access', approvalPolicy: 'never' } })
   for (const prompt of ['Original continuation', flag]) {
     const args = [flag, '--dangerously-bypass-hook-trust', '--model', 'original-model', '-C', '.', 'resume', sid, '--', prompt]
     const next = await prepareFixtureLaunch({ ...create, args }, 'original-resume', { kind: 'resume', prompt })
@@ -182,6 +176,7 @@ import NativeWebSocket from ${JSON.stringify(createRequire(import.meta.url).reso
 const { WebSocketServer } = NativeWebSocket
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 const args=process.argv.slice(2), log=${JSON.stringify(log)}, marker=${JSON.stringify(marker)}, gate=${JSON.stringify(gate)}, connection=${JSON.stringify(connection)}
+import ${JSON.stringify(new URL('./fixtures/codex-launch-protocol.cjs', import.meta.url).href)}
 if(args.includes('--version')) {console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('app-server')) {
   setInterval(()=>writeFileSync(marker+'.heartbeat',String(Date.now())),20)

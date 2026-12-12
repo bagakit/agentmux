@@ -89,6 +89,7 @@ async function fixture(options: { worker?: string; launcher?: boolean; accountFa
   await writeFile(executable, `#!/usr/bin/env node
 const {createRequire}=require('node:module');const {WebSocketServer}=createRequire(${JSON.stringify(import.meta.url)} )(${JSON.stringify(createRequire(import.meta.url).resolve('ws'))});
 const {appendFileSync,existsSync,renameSync,writeFileSync}=require('node:fs');const args=process.argv.slice(2);
+require(${JSON.stringify(createRequire(import.meta.url).resolve('./fixtures/codex-launch-protocol.cjs'))})
 if(args.includes('--version')){console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--child')){
  const child = require('node:child_process').spawn(process.execPath,[__filename,...args,'--child'],{stdio:'inherit'});

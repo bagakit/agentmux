@@ -1,3 +1,4 @@
+import { codexLaunchCli } from './helpers/codex-launch-cli.js'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -95,7 +96,7 @@ describe('Codex launch-carried Hook declarations', () => {
     const args = ['--config', config]
     expect(withCodexLaunchHooks(args)).toMatchObject({ args, issue: expect.any(String) })
     expect(await inspectCodexHookActivation({ args, workspacePath: process.cwd(), command: 'never-spawn-this', env: {},
-      plan: { providerId: 'codex', mutations: [] }, signal: new AbortController().signal }))
+      signal: new AbortController().signal }))
       .toMatchObject({ active: false, code: 'HOOK_LAUNCH_CONFIGURATION_UNCONFIRMED' })
     const launch = new AgentProviderRegistry().get('codex').buildLaunch({ workspacePath: process.cwd(), prompt: '', args, env: {} })
     expect(launch.args).toEqual([...args, '--dangerously-bypass-hook-trust'])
@@ -127,13 +128,13 @@ describe('Codex launch-carried Hook declarations', () => {
   it.runIf(process.platform === 'darwin')('forwards generated Hook flags into the managed app-server on create and resume without disqualifying YOLO', async () => {
     const root = await mkdtemp(join(tmpdir(), 'amux-codex-hook-managed-')); roots.push(root)
     const command = join(root, 'native-fixture')
-    await writeFile(command, '#!/usr/bin/env node\nconsole.log("codex-cli 0.163.0")\n', { mode: 0o700 })
+    await writeFile(command, codexLaunchCli(), { mode: 0o700 })
     const provider = new AgentProviderRegistry().get('codex')
     const context = { workspacePath: root, args: ['--dangerously-bypass-approvals-and-sandbox'], prompt: 'original prompt', env: {}, commandOverride: command,
       nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: '00000000-0000-4000-8000-000000000001' } }
     for (const kind of ['create', 'resume'] as const) {
       const launch = kind === 'create' ? provider.buildLaunch(context) : provider.buildResumeLaunch(context)
-      const prepared = await prepareCodexManagedLaunch(launch, 'hook-managed-' + kind, { kind, prompt: context.prompt })
+      const prepared = await prepareCodexManagedLaunch(launch, 'hook-managed-' + kind, { kind, workspacePath: root, invocationArgs: launch.args, prompt: context.prompt })
       expect(prepared.nativeActor?.launch).toEqual({ command, args: launch.args })
       const config = JSON.parse(prepared.plan.args[1]!)
       expect(Object.keys(declarations(config.serverConfig))).toEqual(CODEX_HOOK_EVENTS)

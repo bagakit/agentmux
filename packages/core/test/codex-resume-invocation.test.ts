@@ -1,3 +1,4 @@
+import { codexLaunchCli } from './helpers/codex-launch-cli.js'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -51,23 +52,23 @@ it.runIf(process.platform === 'darwin')('managed resume parses only its fixed fo
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-invocation-')))
   try {
     const command = join(root, 'native-fixture')
-    await writeFile(command, '#!/usr/bin/env node\nconsole.log("codex-cli 0.163.0")\n', { mode: 0o700 })
+    await writeFile(command, codexLaunchCli(), { mode: 0o700 })
     for (const prompt of ['resume', '--version', sid]) {
       const plan = provider.buildResumeLaunch({ workspacePath: root, nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: sid },
         commandOverride: command, args: ['--model', 'resume', '--sandbox', 'read-only'], env: {}, prompt })
-      const prepared = await prepareCodexManagedLaunch(plan, 'original-resume', { kind: 'resume', prompt })
+      const prepared = await prepareCodexManagedLaunch(plan, 'original-resume', { kind: 'resume', prompt, workspacePath: root, invocationArgs: plan.args })
       expect(prepared.nativeActor, 'Normal native resume must retain its managed actor').toBeDefined()
       expect(JSON.parse(prepared.plan.args[1]!).resume).toEqual({ threadId: sid, model: 'resume', sandbox: 'read-only' })
       expect(prepared.nativeActor?.launch.args).toEqual(plan.args)
       const wrapper = { ...plan, args: ['as-ops', '--mode=best-effort', '--', ...plan.args] }
-      expect(await prepareCodexManagedLaunch(wrapper, 'original-resume', { kind: 'resume', prompt })).toEqual({ plan: wrapper })
+      expect(await prepareCodexManagedLaunch(wrapper, 'original-resume', { kind: 'resume', prompt, workspacePath: root, invocationArgs: wrapper.args })).toEqual({ plan: wrapper })
     }
     for (const flag of ['--model', '--cd', '--enable', '--sandbox']) {
       const context = { workspacePath: root, nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: sid }, commandOverride: command,
         args: [flag], env: {}, prompt: 'Exact prompt' }
       for (const kind of ['create', 'resume'] as const) {
         const plan = kind === 'create' ? provider.buildLaunch(context) : provider.buildResumeLaunch(context)
-        expect(await prepareCodexManagedLaunch(plan, 'original-invalid', { kind, prompt: context.prompt })).toEqual({ plan })
+        expect(await prepareCodexManagedLaunch(plan, 'original-invalid', { kind, prompt: context.prompt, workspacePath: root, invocationArgs: context.args })).toEqual({ plan })
       }
     }
   } finally { await rm(root, { recursive: true, force: true }) }
