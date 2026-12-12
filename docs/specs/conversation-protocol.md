@@ -71,6 +71,8 @@ The Provider catalog, native history, and unified conversation reads expose the 
 
 `agent.history` with `source: native` and `kind: follow-ups` returns only the latest qualifying reply's record ID, optional turn ID, suggestions, and `atHead` from one bounded original page. Selection happens before wire fragmentation and stops at a newer input, unfinished reply, pending question, or recorded failure. `atHead` requires the reply to be the newest accepted original record itself. An `expectedRun` checks the current Run, exact source and pending interaction, and excludes replies ordered before its known input or recovery start. The revision qualifies the original reply version for a draft selection. The same read is available through `amux agent history --source native --kind follow-ups [--run RUN]`.
 
+An empty successful read supplies no choices. A read error or a mismatched source cannot establish withdrawal. Desktop may reopen observation for the original source after a failed snapshot. A retry only refreshes the suggestions. Selection rechecks the original record and revision before editing the draft. See [Desktop input and mailbox](../architecture/conversation.md#输入与-mailbox).
+
 ### Native request and turn outcomes
 
 The common outcome contract is `AgentTurnOutcome`, carried as `turnOutcome` on the original native history item or captured timeline item:

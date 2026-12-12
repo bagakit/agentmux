@@ -450,6 +450,14 @@ Hosted Client 已通过所选连接绑定 semantic Host，读取中的 `hostId: 
 
 具体行为由[范围与唯一归属](../design/behavior/conversation-mode.md#范围与唯一归属)指向的专题持有。Desktop Composer 的提交资格由纯函数 [`composerSubmitMode`](../../apps/desktop/src/renderer/src/lib/composer-submit-mode.ts) 只从 Session 快照与宿主传入的禁用／只读标记判定，不读取对话阅读窗或历史读取的状态；读取失败与输入资格的关系按[按操作判断强弱依赖](../design/behavior/shared-rules.md#按操作判断强弱依赖)判定。
 
+### Message Tool 的追问与投递回执
+
+[输入行为](../design/behavior/conversation-input.md#推荐追问)与[输入呈现](../design/presentation/conversation-input.md#推荐追问)分别约定用户操作与显示位置。Desktop 复用原有历史、观察和输入回执接口。CLI 可用 `amux agent history --source native --kind follow-ups` 核对原始建议。
+
+- [追问读取器](../../apps/desktop/src/renderer/src/lib/composer-follow-up-reading.ts)限定原 Host、Session、Run、Provider 和原生会话，核对轮次。[追问选择](../../apps/desktop/src/renderer/src/lib/use-composer-follow-ups.ts)分别处理空页、错源和读取失败。完成态正常只读一次。失败时只在原编辑面保留一个恢复观察，连接后补读。读取中的通知合并为一次复核，持续变化时停止采用。取消或换源使迟到结果失效。
+- 发送时保留原生来源冲突事实，Core 决定通道。[回执投影](../../packages/core/src/input-receipt-projection.ts)的 `originalInputDeliveryConfirmed` 决定传输是否完成，`originalInputAcceptance` 判断原输入的接收证据。终端确认写入后，本地条目可归档。[输入列表](../../apps/desktop/src/renderer/src/lib/mailbox-input-projection.ts)合并原生采用证据。Mailbox 用 `agentInputDeliveryKey` 与 `agentPromptInputId` 核对实际 Run 和本次尝试编号，并校验原 Host 与 Session。消息帧 MID、逻辑输入编号与本次尝试编号各有用途。热队列归档后，当前告警可保留这一条已加载的原记录用于查看。打开详情沿用逻辑输入编号。普通打开和编辑不扫描归档，不增加定时查询。
+- [选择回归](../../apps/desktop/test/composer-follow-up-selection.test.tsx)核对读取次数、观察释放和迟到结果。[真实投递链](../../apps/desktop/test/agent-explicit-steer.test.tsx)通过 Composer、Main 与 Core 连续提交两条同文输入，对照原始写入、身份和提示。[Mailbox 回归](../../apps/desktop/test/session-mailbox.test.tsx)检查未知与等待中回执的显示及原消息入口。
+
 ### 原生输入通道与采用
 
 显式的 `native-conversation` 意图进入输入 journal 与 admission，由 [`prompt-submission`](../../packages/core/src/prompt-submission.ts) 在首次派发前保存 InputKey、Run、目标与 client correlation；同一 key 的未知结果只读回执，不重新发送。Provider 的原生接纳与原生记录采用分别成立，普通终端发送不改变默认目标。外部输入沿 Binding 的显式 `inputTarget` 进入同一准入链，不从发布 frontier 推导写授权。
