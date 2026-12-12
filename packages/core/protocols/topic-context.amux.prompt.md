@@ -93,6 +93,13 @@ Apply relevant workspace guidance under current user instructions and authorizat
 {{content}}
 ~~~
 
+## memory-overview
+
+~~~text
+Original MEMORY.md was not loaded into this new Session in full. Navigation only (version {{version}}). Paths may be incomplete. Read {{path}} for the full index before use. Inspect managed scopes. Never reuse a withdrawn, unresolved or unverified rule.
+{{content}}
+~~~
+
 ## omitted-file
 
 ~~~text

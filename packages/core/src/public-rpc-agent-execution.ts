@@ -58,8 +58,9 @@ export function parseAgentExecutionCreate(value: unknown): AgentExecutionOpenInp
   if (agent.optionalContext !== undefined) {
     if (!Array.isArray(agent.optionalContext)) invalid('Optional context must be an ordered source array.', code)
     for (const source of agent.optionalContext as unknown[]) {
-      const context = rpcRecord(source, ['text', 'omittedText'], code)
+      const context = rpcRecord(source, ['text', 'compactText', 'omittedText'], code)
       text(context.text, code); text(context.omittedText, code)
+      if (context.compactText !== undefined) text(context.compactText, code)
     }
   }
   if (agent.launchOptions !== undefined) { rpcRecord(agent.launchOptions); normalizeLaunchOptionSelection(agent.launchOptions) }

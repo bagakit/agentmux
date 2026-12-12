@@ -250,8 +250,9 @@ function originalSpatialAgentOpen(graph: AgentMuxSpatialGraph, requestId: string
   if (original.takeoverOptionalContext !== undefined) {
     if (!original.takeover || typeof original.takeoverSourceAgentMuxNote !== 'string' || !Array.isArray(original.takeoverOptionalContext)) throw new AgentMuxError('The original frozen Takeover context is unconfirmed.', 'SPATIAL_CREATION_UNCONFIRMED')
     for (const source of original.takeoverOptionalContext) {
-      const context = rpcRecord(source, ['text', 'omittedText'], 'SPATIAL_CREATION_UNCONFIRMED')
-      if (typeof context.text !== 'string' || typeof context.omittedText !== 'string') throw new AgentMuxError('The original frozen Takeover context is unconfirmed.', 'SPATIAL_CREATION_UNCONFIRMED')
+      const context = rpcRecord(source, ['text', 'compactText', 'omittedText'], 'SPATIAL_CREATION_UNCONFIRMED')
+      if (typeof context.text !== 'string' || typeof context.omittedText !== 'string' ||
+        (context.compactText !== undefined && typeof context.compactText !== 'string')) throw new AgentMuxError('The original frozen Takeover context is unconfirmed.', 'SPATIAL_CREATION_UNCONFIRMED')
     }
   }
   validateMoteMainFollowUps(original, original.takeover ? 'takeover' : undefined)

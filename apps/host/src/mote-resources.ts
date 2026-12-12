@@ -1,4 +1,4 @@
-import { memoryIndexForLaunch } from '@agentmux/core'
+import { KNOWLEDGE_FILE_MAX_BYTES, projectMemoryIndex } from '@agentmux/core'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { migrateTopicDirectories } from './mote-directory-maintenance.mjs'
 import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
@@ -139,13 +139,14 @@ function optionalFileContext(directory: string, fileName: string, text: string):
 }
 
 async function initialFileContext(directory: string, fileName: string): Promise<AgentMuxOptionalContext> {
-  const maxBytes = AGENT_LAUNCH_CONTEXT_BUDGET_BYTES
+  const memory = fileName === MOTE_MEMORY_PATH
+  const maxBytes = memory ? KNOWLEDGE_FILE_MAX_BYTES : AGENT_LAUNCH_CONTEXT_BUDGET_BYTES
   try {
     const handle = await open(join(directory, fileName), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     let content: string
     try {
       const before = await handle.stat()
-      if (!before.isFile() || before.size > maxBytes) throw new Error('Expected a regular context file of at most 64 KiB; open the original file to inspect it.')
+      if (!before.isFile() || before.size > maxBytes) throw new Error(`Expected a regular context file of at most ${maxBytes / 1024} KiB; open the original file to inspect it.`)
       const bytes = Buffer.alloc(Math.min(before.size + 1, maxBytes + 1))
       let length = 0
       while (length < bytes.length) {
@@ -159,9 +160,20 @@ async function initialFileContext(directory: string, fileName: string): Promise<
       }
       content = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))
     } finally { await handle.close() }
-    return optionalFileContext(directory, fileName, renderAmuxProtocol('topic-context', 'original-file', {
-      file: fileName, version: wikiVersion(content), content: fileName === MOTE_MEMORY_PATH ? memoryIndexForLaunch(content) : content
+    const version = wikiVersion(content)
+    const projection = memory ? projectMemoryIndex(content) : undefined
+    const body = projection?.text ?? content
+    const compactText = projection && renderAmuxProtocol('topic-context', 'memory-overview', {
+      version, path: join(directory, fileName), content: projection.compact
+    })
+    // Avoid carrying an impossible full alternative in the frozen creation intent.
+    if (compactText && Buffer.byteLength(body) > AGENT_LAUNCH_CONTEXT_BUDGET_BYTES)
+      return optionalFileContext(directory, fileName, compactText)
+    const source = optionalFileContext(directory, fileName, renderAmuxProtocol('topic-context', 'original-file', {
+      file: fileName, version, content: body
     }))
+    if (compactText && Buffer.byteLength(compactText) < Buffer.byteLength(source.text)) source.compactText = compactText
+    return source
   } catch (error) {
     const text = renderAmuxProtocol('topic-context', 'unavailable-file', {
       file: fileName, path: join(directory, fileName), diagnostic: error instanceof Error ? error.message : String(error)

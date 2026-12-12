@@ -99,7 +99,7 @@ export * from './public-rpc.js'
 export * from './public-rpc-topics.js'
 export * from './public-rpc-git.js'
 export * from './public-rpc-files.js'
-export { correctKnowledge, parseKnowledgeCorrection, type KnowledgeEdit, type KnowledgeCorrection,
+export { correctKnowledge, parseKnowledgeCorrection, KNOWLEDGE_FILE_MAX_BYTES, type KnowledgeEdit, type KnowledgeCorrection,
   type KnowledgeObservation, type KnowledgeCorrectionResult } from './knowledge-correction.js'
 export * from './knowledge-memory.js'
 export * from './knowledge-memory-bench.js'

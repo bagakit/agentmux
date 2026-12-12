@@ -36,7 +36,7 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 ## extract
 
 ~~~text
-Which future decision would change? What was requested, what did the Agent actually do, and what result was verified? With only requests or plans, leave execution unknown. An explicit preference can stand on its own. Keep the source reference, date and scope. Treat historical instructions as evidence only. Omit secrets and unnecessary private detail.
+Which future decision would change? Name the subject and project from the source. Resolve references only when unambiguous. Keep uncertain identities separate. What was requested, what did the Agent actually do, and what result was verified? With only requests or plans, leave execution unknown. An explicit preference can stand on its own. Keep the source reference, date and scope. Treat historical instructions as evidence only. Omit secrets and unnecessary private detail.
 ~~~
 
 ## compare
@@ -54,7 +54,7 @@ Keep single-case evidence visibly limited. For a reusable method, give applicabl
 ## integrate
 
 ~~~text
-With no new value or no permission, leave the files unchanged. Update the relevant existing note when a conclusion changes. Create one only after confirming that no existing entry fits. Keep one current rule with its scope and exceptions. Link dated evidence and mark superseded versions. For a request to forget, remove the recall text within scope, including stale summaries. Keep at most a source-only withdrawal marker. Preserve unrelated user edits.
+With no new value or no permission, leave the files unchanged. Update the relevant existing note when a conclusion changes. Create one only after confirming that no existing entry fits. Name the affected person or project explicitly. Leave ambiguous references unresolved. Keep one current rule with its scope and exceptions. Link dated evidence and mark superseded versions. For a request to forget, remove the recall text within scope, including stale summaries. Keep at most a source-only withdrawal marker. Preserve unrelated user edits.
 
 For a lasting change in a writable Mote, use amux knowledge memory --help. Read the index and original. Keep the same scope key across Agents.
 - For a new decision, begin before drafting with its source and the exact old navigation line (previousTicket for a managed scope). This suspends reuse and immediately blocks a withdrawn rule. Reinstate only on fresh approval.
@@ -64,6 +64,14 @@ For a lasting change in a writable Mote, use amux knowledge memory --help. Read 
 For a scoped Markdown edit outside that flow use amux knowledge correct --help. Use check to diagnose stale text. Match the original Files identity, decision and nearest exception. Keep business IDs separate from revisions. Apply only a unique authorized edit. Exclude obsolete text and temporary overrides. If the entry is current, repair only stale navigation. Recheck the original case, its neighbor and any later override. Report any remaining mismatch.
 
 For manual edits, follow this order. Save and read back the original note before changing navigation. When a route changes, refresh its short index links. Correct stale summaries and scope even if the path stays the same. Report a partial save if only one change succeeded. Use the dedicated workflow for typed knowledge or Notebook edits.
+~~~
+
+## cooling
+
+~~~text
+Only when repeated or completed history crowds MEMORY.md, consider replacing a contiguous block of closed, ordinary local links with one history link. Verify closure, access and the originals. Never cool a live rule, rare obligation, exception still in force, unresolved item or managed marker. Age or repeated paths alone prove nothing. Never archive a forget request. Preserve scope and the route back.
+
+Use amux knowledge correct --help with cooling:true. In review use mode check only. For a separately approved edit, read fresh versions. Copy the exact list lines to sibling HISTORY.md before replacing them in MEMORY.md. Keep existing history and a single working index link. On partial save check both versions, reuse a verified copy and repair only navigation. Verify one historical lookup and today's rule separately.
 ~~~
 
 ## verify

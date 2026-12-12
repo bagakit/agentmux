@@ -10,7 +10,7 @@ import { agentLaunchContextExceedsBudget } from './agent-prompt-budget.js'
 export { formatAmuxTriggerNote, readAmuxTriggerNote, type AmuxTriggerKind } from './amux-protocol-definition.js'
 
 /** Ordered optional platform context. Omission must retain its source/recovery instructions. */
-export type AgentMuxOptionalContext = { text: string; omittedText: string }
+export type AgentMuxOptionalContext = { text: string; compactText?: string; omittedText: string }
 
 /**
  * AgentMux 对 Agent 说的话，收敛到这一个模块。
@@ -178,7 +178,12 @@ export function composeAgentLaunchPrompt(
   }
   for (const [index, part] of optionalContext.entries()) {
     selected[index] = part.text
-    if (agentLaunchContextExceedsBudget(compose().text)) selected[index] = part.omittedText
+    if (!agentLaunchContextExceedsBudget(compose().text)) continue
+    if (part.compactText) {
+      selected[index] = part.compactText
+      if (!agentLaunchContextExceedsBudget(compose().text)) continue
+    }
+    selected[index] = part.omittedText
   }
   if (injectAgentMuxGuide && followUpPrompts) {
     amuxParts.push(FOLLOW_UP_GUIDANCE)

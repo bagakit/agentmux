@@ -64,19 +64,50 @@ function markers(text: string) {
   return entries
 }
 
-/** Startup is a map only. Omit the raw marker and never project a guarded old summary as a usable decision. */
-export function memoryIndexForLaunch(text: string): string {
-  if (!text.includes('<!-- amux-memory:')) return text
-  try {
-    const entries = markers(text).values()
-    return text.split(/\r?\n/u).map(row => {
-      if (!row.includes(prefix)) return row
-      const m = entries.next().value!
-      return '- ' + m.scope + (m.kind === 'withdraw' ? ' [withdrawn]' : m.revision ? ' [inspect]' : m.omitted ? ' [omitted]' : ' [pending]')
-    }).join('\n')
-  } catch {
-    return text.split(/\r?\n/u).map(row => row.includes('<!-- amux-memory:') ? '[memory status unknown]' : row).join('\n')
+function launchStatus(m: Marker) {
+  return m.kind === 'withdraw' ? 'withdrawn' : m.revision ? 'inspect' : m.omitted ? 'omitted' : 'pending'
+}
+
+/** A compact alternative never contains arbitrary prose, old values, or raw marker data.
+ * Only complete status sets are shown. A missing scope in an overview grants no authority. */
+export function projectMemoryIndex(text: string): { text: string; compact: string } {
+  const statuses: string[] = []
+  const counts = { withdrawn: 0, pending: 0, omitted: 0, inspect: 0 }
+  const paths = new Set<string>()
+  const rows = text.split(/\r?\n/u)
+  let projected = text
+  if (text.includes('<!-- amux-memory:')) {
+    try {
+      const entries = markers(text).values()
+      projected = rows.map(row => {
+        if (!row.includes(prefix)) return row
+        const m = entries.next().value!
+        const status = launchStatus(m)
+        counts[status]++
+        const item = '- ' + m.scope + ' [' + status + ']'
+        statuses.push(item)
+        return item
+      }).join('\n')
+    } catch {
+      const unknown = '[memory status unknown]'
+      return { text: rows.map(row => row.includes('<!-- amux-memory:') ? unknown : row).join('\n'), compact: unknown }
+    }
   }
+  // Hints only. Do not resolve links, read targets or infer the meaning of a title.
+  for (const row of rows) {
+    if (paths.size === 12) break
+    if (row.includes(prefix)) continue
+    const link = /^\s*[-*+]\s+\[[^\]\n]*\]\(([\p{L}\p{N}_-][\p{L}\p{N}_.\/-]{0,115}\.md)\)/iu.exec(row)
+    if (link && !link[1]!.split('/').includes('..')) paths.add(link[1]!)
+  }
+  const managed = statuses.join('\n')
+  const compact = new TextEncoder().encode(managed).length <= 8192 ? managed :
+    Object.entries(counts).map(([key, count]) => '[' + key + '] × ' + count).join(', ')
+  return { text: projected, compact: [compact, ...paths].filter(Boolean).join('\n') }
+}
+
+export function memoryIndexForLaunch(text: string): string {
+  return text.includes('<!-- amux-memory:') ? projectMemoryIndex(text).text : text
 }
 
 export function parseMemoryRequest(value: unknown): MemoryRequest {

@@ -12,7 +12,7 @@ export type KnowledgeEdit = {
 }
 export type KnowledgeCorrection = {
   mode: 'check' | 'apply'; sourceRef: string; scopeRef: string; spaceId?: string
-  entry: KnowledgeEdit; index?: KnowledgeEdit
+  entry: KnowledgeEdit; index?: KnowledgeEdit; cooling?: true
 }
 export type KnowledgeObservation = {
   resource: FileReadResource; expectedRevision: string | null; observedRevision?: string | null
@@ -27,7 +27,7 @@ export type KnowledgeCorrectionResult = Pick<KnowledgeCorrection, 'sourceRef' | 
   entry: KnowledgeObservation; index?: KnowledgeObservation
 }
 type FilesClient = Pick<AgentMuxRpcClient, 'call'>
-const limit = 1024 * 1024
+export const KNOWLEDGE_FILE_MAX_BYTES = 1024 * 1024
 const bytes = (text: string) => new TextEncoder().encode(text)
 const digest = (text: string) => fileUploadRevision(bytes(text))
 function invalid(message: string): never { throw new AgentMuxError(message, 'INVALID_CONTROL_REQUEST') }
@@ -35,7 +35,7 @@ function fragment(value: unknown, empty = false): string {
   const message = 'Use exact UTF-8 Markdown fragments up to 1 MiB.'
   if (typeof value !== 'string' || (!empty && !value.trim()) || value.includes('\0')) invalid(message)
   const encoded = bytes(value)
-  if (encoded.length > limit || new TextDecoder('utf-8', { ignoreBOM: true }).decode(encoded) !== value) invalid(message)
+  if (encoded.length > KNOWLEDGE_FILE_MAX_BYTES || new TextDecoder('utf-8', { ignoreBOM: true }).decode(encoded) !== value) invalid(message)
   return value
 }
 function guards(input: unknown): string[] {
@@ -68,22 +68,44 @@ function parseEdit(input: unknown, spaceId?: string): KnowledgeEdit {
 }
 const mapping = ['hostId', 'workspaceId', 'workspacePath', 'zoneId', 'zonePath', 'logicalDirectory'] as const
 export const sameKnowledgeZone = (a: FileReadResource, b: FileReadResource) => mapping.every(k => a[k] === b[k])
+// Cooling copies only selected ordinary navigation. Eligibility and approval belong to the caller.
+const historyRoute = /^- \[[^\]\r\n<>]+\]\(HISTORY\.md\)$/u
+function validateCooling(entry: KnowledgeEdit, index?: KnowledgeEdit) {
+  if (!index?.before || index.path !== 'MEMORY.md' || entry.path !== 'HISTORY.md')
+    invalid('Use sibling HISTORY.md and MEMORY.md with an exact navigation block.')
+  const rows = index.before.split(/\r?\n/u)
+  if (!rows.every(row => {
+    const target = /^- \[[^\]\r\n<>]+\]\(([\p{L}\p{N}_.\/-]+\.md)(?:#[^\s()<>]+)?\)$/iu.exec(row)?.[1]
+    return target && !/^(?:HISTORY|MEMORY)\.md$/iu.test(target) && !target.split('/').some(p => !p || p === '..' || p === '.')
+  })) invalid('Select whole local Markdown links only. Leave protected markers and other text in place.')
+  if (entry.before?.includes('<!-- amux-memory:')) invalid('Choose an ordinary history anchor.')
+  const copy = index.before
+  if (entry.before === null ? entry.after !== copy :
+      !['\n', '\r\n'].some(eol => entry.after === entry.before + eol + copy))
+    invalid('Preserve the history anchor and copy the exact navigation block.')
+  if (index.after ? !historyRoute.test(index.after) || bytes(index.after).length >= bytes(copy).length :
+      !index.keep?.some(line => historyRoute.test(line)))
+    invalid('Replace the block with one shorter history link or preserve the existing link with keep.')
+}
+
 export function parseKnowledgeCorrection(input: unknown): KnowledgeCorrection {
-  const p = rpcRecord(input, ['mode', 'sourceRef', 'scopeRef', 'spaceId', 'entry', 'index'])
+  const p = rpcRecord(input, ['mode', 'sourceRef', 'scopeRef', 'spaceId', 'entry', 'index', 'cooling'])
   if (p.mode !== 'apply' && p.mode !== 'check') invalid('Choose check or apply explicitly.')
   const spaceId = p.spaceId === undefined ? undefined : rpcString(p.spaceId, 'Space')
   const entry = parseEdit(p.entry, spaceId)
   const index = p.index === undefined ? undefined : parseEdit(p.index, spaceId)
   if (index && (!sameKnowledgeZone(entry.expectedResource, index.expectedResource) || entry.expectedResource.path === index.expectedResource.path))
     invalid('Choose distinct originals within one exact Zone.')
-  return { mode: p.mode, sourceRef: rpcString(p.sourceRef, 'Source reference'), scopeRef: rpcString(p.scopeRef, 'Scope reference'),
+  if (p.cooling !== undefined && p.cooling !== true) invalid('Use cooling:true only for an approved history block.')
+  if (p.cooling) validateCooling(entry, index)
+  return { ...(p.cooling ? { cooling: true } : {}), mode: p.mode, sourceRef: rpcString(p.sourceRef, 'Source reference'), scopeRef: rpcString(p.scopeRef, 'Scope reference'),
     ...(spaceId === undefined ? {} : { spaceId }), entry, ...(index ? { index } : {}) }
 }
 
 export async function observeKnowledgeFile(client: FilesClient, edit: Pick<KnowledgeEdit, 'expectedResource' | 'path'>, spaceId?: string) {
   const { hostId, workspaceId, workspacePath, zoneId } = edit.expectedResource
   const params = { zoneId, path: edit.path, expectedResource: { hostId, workspaceId, workspacePath },
-    maxBytes: limit, ...(spaceId === undefined ? {} : { spaceId }) }
+    maxBytes: KNOWLEDGE_FILE_MAX_BYTES, ...(spaceId === undefined ? {} : { spaceId }) }
   const { resource, result } = parseFileReadResult(await client.call('file.read', params), params)
   if (!resource || !sameKnowledgeZone(resource, edit.expectedResource) || resource.path !== edit.expectedResource.path)
     throw new AgentMuxError('Missing or changed original.', result.status === 'unknown' ? result.code : 'RESOURCE_CHANGED')
@@ -97,7 +119,21 @@ function unique(body: string, part: string) {
   const at = body.indexOf(part)
   return at !== -1 && body.indexOf(part, at + 1) === -1
 }
-function satisfies(body: string, edit: KnowledgeEdit, out: KnowledgeObservation): boolean {
+function wholeLines(body: string, part: string) {
+  const at = body.indexOf(part)
+  const end = at + part.length
+  return (at === 0 || body[at - 1] === '\n') &&
+    (end === body.length || body.startsWith('\n', end) || body.startsWith('\r\n', end))
+}
+function satisfies(body: string, edit: KnowledgeEdit, out: KnowledgeObservation, request: KnowledgeCorrection): boolean {
+  if (request.cooling) {
+    if (edit === request.entry) {
+      if (!unique(body, request.index!.before!) || !wholeLines(body, edit.after)) return false
+    } else {
+      const routes = body.split(/\r?\n/u).filter(row => historyRoute.test(row))
+      if (routes.length !== 1 || routes[0] !== (edit.after || edit.keep?.find(line => historyRoute.test(line)))) return false
+    }
+  }
   const missing = (edit.keep ?? []).flatMap((s, i) => unique(body, s) ? [] : [i])
   const leaked = (edit.exclude ?? []).flatMap((s, i) => body.includes(s) ? [i] : [])
   if (missing.length) out.failedKeep = missing
@@ -118,16 +154,20 @@ async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit
     out.observedRevision = prior.revision
     // A check can recognize an already corrected version. To publish anything, pin
     // the freshly observed version even when only the navigation needs work.
-    const matches = prior.revision !== null && satisfies(prior.content, edit, { ...out })
-    if (request.mode === 'check' && matches) return { ...out, status: 'current' }
+    const matches = prior.revision !== null && satisfies(prior.content, edit, { ...out }, request)
+    // An interrupted creation can resume only with the exact complete history file, never a substring match.
+    const copied = request.cooling && edit === request.entry && edit.before === null
+    if ((request.mode === 'check' || copied) && matches) return { ...out, status: 'current' }
     if (prior.revision !== edit.expectedRevision) return { ...out, status: 'conflict' }
     if (matches) return { ...out, status: 'current' }
     if (edit.before !== null && !unique(prior.content, edit.before)) return { ...out, status: 'ambiguous' }
+    if (request.cooling && edit.before !== null && !wholeLines(prior.content, edit.before))
+      return { ...out, status: 'guard-failed', code: 'WHOLE_LINES_REQUIRED' }
     const content = edit.before === null ? edit.after : prior.content.replace(edit.before, () => edit.after)
     const missing = (edit.keep ?? []).flatMap((key, i) => unique(prior.content, key) ? [] : [i])
     if (missing.length) return { ...out, status: 'guard-failed', failedKeep: missing }
     const encoded = bytes(content)
-    if (!content.trim() || encoded.length > limit || !satisfies(content, edit, out)) return { ...out, status: 'guard-failed' }
+    if (!content.trim() || encoded.length > KNOWLEDGE_FILE_MAX_BYTES || !satisfies(content, edit, out, request)) return { ...out, status: 'guard-failed' }
     if (request.mode === 'check') return { ...out, status: 'different', proposedRevision: fileUploadRevision(encoded) }
     return await publishKnowledgeFile(client, edit, content, request.spaceId)
   } catch (error) {
@@ -141,7 +181,7 @@ export async function publishKnowledgeFile(client: FilesClient, edit: Pick<Knowl
   const out: KnowledgeObservation = { resource: edit.expectedResource, expectedRevision: edit.expectedRevision,
     observedRevision: edit.expectedRevision, write: 'none', status: 'skipped' }
   const encoded = bytes(content)
-  if (encoded.length > limit) return { ...out, status: 'guard-failed', code: 'CONTENT_TOO_LARGE' }
+  if (encoded.length > KNOWLEDGE_FILE_MAX_BYTES) return { ...out, status: 'guard-failed', code: 'CONTENT_TOO_LARGE' }
   out.proposedRevision = fileUploadRevision(encoded)
   try {
     const fields = { ...target(edit, spaceId), content }
@@ -174,6 +214,16 @@ const confirmed = (r: KnowledgeObservation) => r.status === 'current' || r.statu
 export async function correctKnowledge(client: FilesClient, input: KnowledgeCorrection): Promise<KnowledgeCorrectionResult> {
   const request = parseKnowledgeCorrection(input)
   const { mode, sourceRef, scopeRef } = request
+  // Check the source before copying. A concurrent change after this point still meets the index CAS.
+  if (request.cooling && mode === 'apply') {
+    const check = { ...request, mode: 'check' as const }
+    const index = await reconcile(client, check, request.index!)
+    if (index.status !== 'different') {
+      const entry = index.status === 'current' ? await reconcile(client, check, request.entry) : initial(request.entry)
+      return { mode, sourceRef, scopeRef, index, entry,
+        status: index.status === 'current' && entry.status === 'current' ? 'current' : 'review' }
+    }
+  }
   const entry = await reconcile(client, request, request.entry)
   const index = request.index && (mode === 'check' || confirmed(entry)
     ? await reconcile(client, request, request.index) : initial(request.index))
