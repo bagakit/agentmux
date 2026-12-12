@@ -127,14 +127,15 @@ export function ProfileEnvironmentEditor({ profile }: { profile: BrowserProfileS
     window.addEventListener('agentmux-workbench-save-error', failed)
     return () => window.removeEventListener('agentmux-workbench-save-error', failed)
   }, [])
-  const change = (patch: Partial<ProfileEnvironmentFields>) => {
+  const replaceFields = (fields: ProfileEnvironmentFields) => {
     interaction.current++
-    const next = { ...current.current, fields: { ...current.current.fields, ...patch }, dirty: true }
+    const next = { ...current.current, fields, dirty: true }
     install(next)
     setSaveError(null)
     setNotice(null)
     stash(next)
   }
+  const change = (patch: Partial<ProfileEnvironmentFields>) => replaceFields({ ...current.current.fields, ...patch })
   const useSaved = () => {
     interaction.current++
     const next = initial(latestProfile.current)
@@ -240,9 +241,7 @@ export function ProfileEnvironmentEditor({ profile }: { profile: BrowserProfileS
         <button
           type="button"
           className="browser-profile-editor__link"
-          onClick={() => {
-            change(environmentFields())
-          }}
+          onClick={() => replaceFields(environmentFields())}
         >
           Restore defaults
         </button>
