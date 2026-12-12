@@ -22,7 +22,7 @@ export default defineConfig({ root,
     if (mutation === 'trust-release' && path === 'packages/core/src/providers/codex-managed-capabilities.ts') {
       const anchor = 'await inspectProtocol(executable.path, env, cwd)'
       if (code.split(anchor).length !== 2) throw new Error('Expected one installed protocol observation')
-      code = code.replace(anchor, "(" + anchor + ", { create: 'materialized-history', resume: true })")
+      code = code.replace(anchor, "(" + anchor + ", { create: true, resume: true })")
     }
     if (mutation === 'park-preflight' && path === 'packages/core/src/providers/codex-native-input.ts') {
       const anchor = 'if (disconnected) throw listenerUnavailable()'

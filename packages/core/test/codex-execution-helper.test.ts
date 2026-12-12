@@ -28,11 +28,11 @@ function io() {
   return { input, output, frames }
 }
 
-it('qualifies the stable native version then builds a fixed explicit Node runner invocation', async () => {
+it('qualifies the actual executor arguments then builds a fixed explicit Node runner invocation', async () => {
   const config = await context('executor')
-  vi.mocked(runProcess).mockResolvedValue({ exitCode: 0, stdout: 'codex-cli 0.165.0\n', stderr: '' })
+  vi.mocked(runProcess).mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
   const plan = await prepareCodexExecutionHelper(config)
-  expect(runProcess).toHaveBeenCalledWith(config.executable, ['--version'], expect.objectContaining({ maxOutputBytes: 4096 }))
+  expect(runProcess).toHaveBeenCalledWith(config.executable, ['exec-server', '--listen', 'stdio://', '--concurrent-requests', '32', '--help'], expect.objectContaining({ maxOutputBytes: 65536 }))
   expect(plan.command).toBe(process.execPath)
   expect(plan.args[0]).toBe('--disable-warning=ExperimentalWarning')
   expect(plan.args[1]).toMatch(/\/providers\/codex-execution-run\.js$/u)
@@ -40,32 +40,28 @@ it('qualifies the stable native version then builds a fixed explicit Node runner
   expect(plan.env).toEqual({ ELECTRON_RUN_AS_NODE: '1' })
 })
 
-it('resolves the exact Host PATH candidate before version qualification and freezes the absolute launch path', async () => {
+it('resolves the exact Host PATH candidate before argument qualification and freezes the absolute launch path', async () => {
   const config = await context('executor'), path = join(config.workspacePath, 'codex')
   await writeFile(path, '#!/bin/sh\nexit 0\n'); await chmod(path, 0o700)
   vi.stubEnv('PATH', config.workspacePath)
   config.executable = 'codex'
-  vi.mocked(runProcess).mockResolvedValue({ exitCode: 0, stdout: 'codex-cli 0.165.0', stderr: '' })
+  vi.mocked(runProcess).mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
   const plan = await prepareCodexExecutionHelper(config)
   expect(parseCodexExecutionRunArguments(plan.args.slice(2)).executable).toBe(path)
-  expect(runProcess).toHaveBeenCalledWith(path, ['--version'], expect.any(Object))
+  expect(runProcess).toHaveBeenCalledWith(path, ['exec-server', '--listen', 'stdio://', '--concurrent-requests', '32', '--help'], expect.any(Object))
   expect(config.executable).toBe('codex')
 })
 
-it('retains qualified native version capability when stderr contains an ordinary launcher warning', async () => {
+it('keeps a supported invocation when stderr contains an ordinary launcher warning', async () => {
   const config = await context('executor')
-  vi.mocked(runProcess).mockResolvedValue({ exitCode: 0, stdout: 'codex-cli 0.165.0\n', stderr: 'warning: optional PATH aliases were not installed\n' })
+  vi.mocked(runProcess).mockResolvedValue({ exitCode: 0, stdout: '', stderr: 'warning: optional PATH aliases were not installed\n' })
   expect(parseCodexExecutionRunArguments((await prepareCodexExecutionHelper(config)).args.slice(2)).executable).toBe(config.executable)
-  expect(runProcess).toHaveBeenCalledWith(config.executable, ['--version'], expect.objectContaining({ timeoutMs: 2000, maxOutputBytes: 4096 }))
+  expect(runProcess).toHaveBeenCalledWith(config.executable, ['exec-server', '--listen', 'stdio://', '--concurrent-requests', '32', '--help'], expect.objectContaining({ timeoutMs: 2000, maxOutputBytes: 65536 }))
 })
 
-it.each([
-  { exitCode: 0, stdout: 'codex-cli 0.163.0', stderr: '' },
-  { exitCode: 0, stdout: 'codex-cli 0.165.1', stderr: '' },
-  { exitCode: 1, stdout: 'codex-cli 0.165.0', stderr: '' },
-])('does not qualify another release or a failed version observation', async result => {
-  vi.mocked(runProcess).mockResolvedValue(result)
-  await expect(prepareCodexExecutionHelper(await context('executor'))).rejects.toThrow('not qualified')
+it('rejects an unsupported invocation even if stdout claims a familiar release', async () => {
+  vi.mocked(runProcess).mockResolvedValue({ exitCode: 2, stdout: 'codex-cli 0.165.0', stderr: '' })
+  await expect(prepareCodexExecutionHelper(await context('executor'))).rejects.toThrow('exec-server invocation')
 })
 
 it('requires explicit runner arguments and a grant for the exact resource binding', async () => {
@@ -120,7 +116,7 @@ it('refuses a missing or replaced original executor journal without advertising 
 
 
 it('reports each Provider qualification independently of helper launch and keeps notices outside runner arguments', async () => {
-  vi.mocked(runProcess).mockResolvedValue({ exitCode: 0, stdout: 'codex-cli 0.165.0\n', stderr: '' })
+  vi.mocked(runProcess).mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
   const frontend = await prepareCodexExecutionHelper(await context('frontend'))
   const executor = await prepareCodexExecutionHelper(await context('executor'))
   expect(frontend.notices?.map(({ role, capability, state }) => ({ role, capability, state }))).toEqual([

@@ -31,7 +31,7 @@ it.each(['claude', 'codex'] as const)('%s: actual Core Provider preparation free
   const root = await mkdtemp(join(tmpdir(), 'amux-stdio-preparation-')); cleanup.push(() => rm(root, { recursive: true, force: true }))
   vi.stubEnv('AGENTMUX_STATE_DIRECTORY', root); vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', join(root, 'runtime')); vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
   const executable = join(root, 'vendor cli')
-  await writeFile(executable, '#!/bin/sh\nprintf "codex-cli 0.165.0\\n"\n'); await chmod(executable, 0o700)
+  await writeFile(executable, '#!/bin/sh\n[ "$1" = exec-server ] && [ "$6" = --help ]\n'); await chmod(executable, 0o700)
   const base = new AgentProviderRegistry().get(providerId)
   const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(join(root, 'sessions.json')), providers: [{ ...base, executable, catalog: { ...base.catalog, executable } }] }); cleanup.push(() => client.dispose())
   const prepare = vi.spyOn(client, 'prepareTerminal').mockImplementation(async input => ({ createOperationId: input.createOperationId!, workspacePath: input.workspacePath, launch: JSON.stringify({ createOperationId: input.createOperationId, request: { program: input.command, args: input.args, cwd: input.workspacePath, env: { ...input.env, AGENTMUX_LIFECYCLE_OPERATION_ID: input.createOperationId }, initial_size: { cols: 80, rows: 24 }, declared_inputs: [] } }) }))

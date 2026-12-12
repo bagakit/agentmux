@@ -28,6 +28,7 @@ import { parseAgentMuxMessagePrefix, renderAgentMuxMessageEnvelope } from '../sr
 import { quotedEnvelope } from './helpers/channel-quote-fixture.js'
 import { offlineEndpoint } from './helpers/codex-offline-endpoint.js'
 import { privateCodexConfigArgs } from './helpers/private-codex-config.js'
+import { prepareCodexToolExecutionLaunch } from '../src/providers/codex-tool-execution-launch.js'
 import { prepareCodexManagedLaunch } from '../src/providers/codex-native-input.js'
 import * as runner from '../src/process-runner.js'
 
@@ -117,7 +118,7 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
         fact('ordinary-plan', { command: prepared.plan.command, args: prepared.plan.args, kind: args[2].kind })
         return prepared
       }
-      expect(prepared.nativeActor).toBeDefined()
+      expect(prepared.nativeActor, JSON.stringify(prepared.managedLaunchRelease)).toBeDefined()
       return { ...prepared, plan: { ...prepared.plan, args: [entry, ...prepared.plan.args.slice(1)] } }
     } }]
   const activation = await activateRuntime({ executable: fileURLToPath(new URL('../vendor/ctxmux/darwin-arm64/bin/ctxmuxd', import.meta.url)),
@@ -311,6 +312,21 @@ it.runIf(process.platform === 'darwin')('Codex 0.174 coalesces each real submiss
   } finally { await h.close() }
 })
 
+it.runIf(process.platform === 'darwin')('Codex installed selects the executor transport independently of its release label', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-transport-')))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  const binary = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
+  const execution = { workspacePath: root, url: 'ws://127.0.0.1:1/unused' }
+  const prepare = (command: string) => prepareCodexToolExecutionLaunch({ command, args: [], env: { CODEX_HOME: root } },
+    execution, { launchWorkspacePath: root })
+  const plan = await prepare(binary)
+  expect(plan.env.CODEX_EXEC_SERVER_URL).toBe(execution.url)
+  expect(plan.args).toEqual(['--no-daemon', '-C', root])
+  const noTransport = join(root, 'version-only')
+  await writeFile(noTransport, '#!/bin/sh\necho "codex-cli 0.165.0"\n', { mode: 0o700 })
+  await expect(prepare(noTransport)).rejects.toThrow('did not confirm the native execution transport')
+})
+
 it.runIf(process.platform === 'darwin')('decides each launch from the installed protocol even for an unseen release', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-protocol-test-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
@@ -357,6 +373,13 @@ esac
   expect(extra).toEqual([])
   await expect(stat(directory!)).rejects.toMatchObject({ code: 'ENOENT' })
 
+  for (const label of ['codex-cli 0.163.0', 'codex-cli 0.165.0', 'codex-cli 2.0.0-preview.1']) {
+    await install('identical protocol', label)
+    expect((await prepare('create')).nativeActor).toBeUndefined()
+    expect((await prepare('create', 'Original prompt')).nativeActor).toBeDefined()
+    expect((await prepare('resume')).nativeActor).toBeDefined()
+  }
+
   await install('alternate label', 'codex development build')
   await rm(join(root, filename))
   expect((await prepare('resume')).nativeActor).toBeUndefined()
@@ -376,8 +399,10 @@ esac
   expect((await prepare('create', 'Original prompt')).nativeActor).toBeUndefined()
   expect((await prepare('resume')).nativeActor).toBeDefined()
   delete schema.definitions.TurnStartParams.properties.clientUserMessageId
-  await install('missing correlation')
-  expect((await prepare('resume')).nativeActor).toBeUndefined()
+  for (const label of ['codex-cli 0.163.0', 'codex-cli 0.165.0', 'codex-cli 0.999.0']) {
+    await install('missing correlation', label)
+    expect((await prepare('resume')).nativeActor).toBeUndefined()
+  }
 })
 
 it.runIf(process.platform === 'darwin').each(['0.171.0', '0.177.1', '0.177.4', '0.179.0', 'installed'])('Codex %s adopts the original startup prompt once and joins the same live thread', async version => {
