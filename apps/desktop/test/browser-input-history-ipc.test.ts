@@ -190,6 +190,33 @@ function savedHistoryGraph(scopes: BrowserRecoveryPreviewScope[]): AgentMuxSpati
 }
 
 describe('existing history reads real saved page memories through Main', () => {
+  it.each([20, 300])('visits unrelated saved pages linearly when filling one address with %i cold owners', async count => {
+    const f = await fixture(), url = 'https://page.invalid/observed'
+    try {
+      await f.api.recordInputHistory(f.target, url)
+      const scope: BrowserRecoveryPreviewScope = { ...f.scope, browserId: 'relevant', mode: 'normal' }
+      const graph = savedHistoryGraph([...Array.from({ length: count }, (_, index) => ({
+        ...scope, browserId: 'other-' + index, workspaceId: 'unrelated'
+      })), scope])
+      let visits = 0
+      for (const rows of [graph.regions, graph.tabs]) {
+        for (const row of rows) {
+          const tabId = row.tabId
+          Object.defineProperty(row, 'tabId', { enumerable: true, get() { visits++; return tabId } })
+        }
+      }
+      bridge.graph = graph
+      await f.previews.recordPage(scope, browserPageMemory(scope, url, undefined, {
+        index: 0, entries: [{ url, title: 'Original' }]
+      })!, () => true)
+      const read = vi.spyOn(f.previews, 'readPage')
+      const result = await f.api.listInputHistory(f.target)
+      expect(result.entries[0]?.appearance?.title).toBe('Original')
+      expect(read.mock.calls.filter(([item]) => item.workspaceId === 'unrelated')).toEqual([])
+      expect(visits).toBeLessThanOrEqual((count + 1) * 6)
+    } finally { await f.dispose() }
+  })
+
   it('[existing-appearance] an input known only in back-forward memory needs no current URL match or favicon borrowing', async () => {
     const f = await fixture(), past = 'https://page.invalid/only-past', current = 'https://page.invalid/unsubmitted-current'
     try {
