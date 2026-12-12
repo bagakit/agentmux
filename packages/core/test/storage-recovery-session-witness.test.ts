@@ -7,7 +7,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxStorageRecovery, restoreMissingRecoveryFile, snapshotRecoveryFile, type RecoveryManifest, type RecoverySource } from '../src/storage-recovery.js'
 import { planRecoveryCoverage } from '../src/storage-recovery-coverage.js'
-import { recoveryDigest, type RecoveryMember } from '../src/storage-snapshot.js'
+import { recoveryDigest, type RecoveryGap, type RecoveryMember } from '../src/storage-snapshot.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 
 const cleanups: Array<() => Promise<unknown>> = []
@@ -16,7 +16,10 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'unavailable' | 'missing-covered') {
+const changed = { sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' }
+
+async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'previousNativeHandle' | 'unavailable' | 'missing-covered',
+  oldGaps: RecoveryGap[] = [], witnessGaps: RecoveryGap[] = []) {
   const root = await mkdtemp(join(tmpdir(), 'amx-session-witness-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.sqlite'))
@@ -29,7 +32,10 @@ async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'unavailabl
     if (phase === 'busy' || phase === 'session-witness' && mode === 'older') {
       return { revision: 'unavailable', members: [], gaps: [{ sourceId: 'core.sessions', code: 'RECOVERY_SQLITE_STALLED' }] }
     }
-    return await sessionOwner.capture(directory)
+    const cut = await sessionOwner.capture(directory)
+    if (phase === 'old-provider-cut') cut.gaps.push(...oldGaps)
+    if (phase === 'session-witness') cut.gaps.push(...witnessGaps)
+    return cut
   } }
   const native: RecoverySource = {
     id: 'provider.native',
@@ -69,7 +75,14 @@ async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'unavailabl
   const complete = await capture(start)
   phase = 'old-provider-cut'
   const first = (await store.readMetadata('wanted'))!
-  const original = { ...first, updatedAt: 2 }
+  const confirmation = (previous: string, observedAt: number) => {
+    const nativeHandle = first.nativeHandle
+    if (mode !== 'previousNativeHandle' || nativeHandle?.kind !== 'provider') return {}
+    return { nativeConfirmation: { operationId: 'confirmed-' + previous, run: first.run, nativeHandle,
+      previousNativeHandle: { ...nativeHandle, sessionId: previous, transcriptPath: transcript(previous) },
+      observedAt, candidateObservedAt: observedAt - 1 } }
+  }
+  const original = { ...first, updatedAt: 2, ...confirmation('previous-original', 2) }
   await store.compareAndSwap(first, original)
   await writeFile(transcript('wanted'), 'Wanted native cohort\n', { mode: 0o600 })
   await writeFile(summary, 'Original summary\n', { mode: 0o600 })
@@ -78,7 +91,7 @@ async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'unavailabl
   const oldManifest = (await owner.readManifest(old.generationId)).manifest
   const oldDatabase = oldManifest.sources.find(source => source.id === 'core.sessions')!.members.find(member => member.id === 'database')!
   phase = 'session-witness'
-  const next = { ...original, updatedAt: 3,
+  const next = { ...original, updatedAt: 3, ...confirmation('previous-witness', 3),
     ...(mode === 'rebound' && original.nativeHandle?.kind === 'provider' ? { nativeHandle: { ...original.nativeHandle, sessionId: 'another-native' } } : {}) }
   await store.compareAndSwap(original, next)
   await rm(summary)
@@ -86,7 +99,7 @@ async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'unavailabl
   await writeFile(transcript('covered'), 'Current transcript\n')
   const witness = await capture(start + (mode === 'tie' ? 1 : 2))
   // With a different witness, even matching live and original bindings are insufficient.
-  if (mode === 'rebound') await store.compareAndSwap(next, { ...original, updatedAt: 4 })
+  if (mode === 'rebound' || mode === 'previousNativeHandle') await store.compareAndSwap(next, { ...original, updatedAt: 4 })
   phase = 'busy'
   // Separate newer cuts contain each filename, but neither has the original Session's pair.
   if (mode === 'match') {
@@ -103,13 +116,19 @@ async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'unavailabl
   return { root, owner, confirm, complete, old, oldDatabase, provider, covered, witness }
 }
 
-it('uses the independently retained newer Session coverage witness through Unix retention preview and apply', async () => {
-  const f = await fixture('match'), path = join(f.root, 'recovery.sock')
+async function connectRecovery(f: Awaited<ReturnType<typeof fixture>>) {
+  const path = join(f.root, 'recovery.sock')
   const server = new AgentMuxControlServer({ socketPath: path, storageRecovery: f.owner })
   await server.start(); cleanups.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path } })
   cleanups.push(() => rpc.dispose())
+  return rpc
+}
 
+it.each([false, true])('uses the independently retained newer Session coverage witness through Unix retention preview and apply (old source changed = %s)', async racing => {
+  const f = await fixture('match', racing ? [changed] : [])
+  const rpc = await connectRecovery(f)
+  if (racing) expect(f.old.gaps).toContainEqual(changed)
   const { plan } = await rpc.call('storage.retention.preview', { ordinaryGenerations: 2 })
   const witness = (await f.owner.readManifest(f.witness.generationId)).manifest.sources.find(s => s.id === 'core.sessions')!.members.find(m => m.id === 'database')!
   expect(f.confirm).toHaveBeenCalledExactlyOnceWith(f.owner.blobPath(f.oldDatabase.sha256), f.owner.blobPath(witness.sha256), ['wanted', 'covered'])
@@ -127,6 +146,7 @@ it('uses the independently retained newer Session coverage witness through Unix 
   const supplement = listed.find(cut => cut.gaps.some(gap => gap.code === 'RECOVERY_RETAINED_PARTIAL_COVERAGE'))!
   expect(supplement).toBeDefined()
   const { manifest } = await f.owner.readManifest(supplement.generationId, true)
+  expect(manifest.gaps).toEqual(expect.arrayContaining(f.old.gaps))
   expect(manifest.retainedProviderCoverage).toEqual({ generationId: f.old.generationId, manifestHash: f.old.manifestHash })
   const wanted = f.provider.members.filter(member => member !== f.covered)
   expect(manifest.sources).toEqual([{ ...f.provider, members: wanted }])
@@ -140,6 +160,25 @@ it('uses the independently retained newer Session coverage witness through Unix 
   expect(await readFile(f.covered.target, 'utf8')).toBe('Current transcript\n')
   await expect(f.owner.inspect(f.witness.generationId)).resolves.toMatchObject({ manifestHash: f.witness.manifestHash })
   await expect(f.owner.inspect(f.complete.generationId)).resolves.toMatchObject({ manifestHash: f.complete.manifestHash })
+})
+
+it.each([
+  { reason: 'changed witness', old: [changed], witness: [changed] },
+  { reason: 'pending cut', old: [changed, { ...changed, code: 'RECOVERY_CAPTURE_PENDING' }] },
+  { reason: 'another failure', old: [changed, { ...changed, code: 'RECOVERY_SQLITE_STALLED' }] },
+  { reason: 'member failure', old: [{ ...changed, memberId: 'database' }] },
+  { reason: 'rebound', old: [changed] },
+  { reason: 'previousNativeHandle', old: [changed] }
+])('keeps the racing Session cut through Unix retention for $reason', async ({ reason, old, witness }) => {
+  const mode = reason === 'rebound' || reason === 'previousNativeHandle' ? reason : 'match'
+  const f = await fixture(mode, old, witness)
+  const rpc = await connectRecovery(f)
+  // Retain the witness independently, even when its own Session source is incomplete.
+  const { plan } = await rpc.call('storage.retention.preview', { ordinaryGenerations: 3 })
+  expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.old.generationId }))
+  expect(f.confirm).toHaveBeenCalledTimes(mode === 'match' ? 0 : 1)
+  await rpc.call('storage.retention.apply', { ordinaryGenerations: 3, planHash: plan.planHash })
+  await expect(f.owner.inspect(f.old.generationId)).resolves.toMatchObject({ manifestHash: f.old.manifestHash })
 })
 
 it.each(['tie', 'older', 'rebound', 'unavailable', 'missing-covered'] as const)('retains the original when the Session coverage witness is %s', async mode => {
@@ -165,7 +204,7 @@ it('keeps the entire original point when a restore pins the superseded Session f
   expect(await readFile(f.covered.target, 'utf8')).toBe('Superseded transcript\n')
 })
 
-it.for([16, 1024])('retains only two needed cohorts among %i covered peers and retries the original publication', async (peers, { task }) => {
+function coverageCuts() {
   const file = (session: string): RecoveryMember => ({
     id: JSON.stringify([session, 'transcript']), target: session, kind: 'file', capturedAt: 1, sha256: recoveryDigest(session), bytes: 32
   })
@@ -178,6 +217,27 @@ it.for([16, 1024])('retains only two needed cohorts among %i covered peers and r
     ],
     gaps: [{ sourceId: 'provider.native', code: 'RECOVERY_NATIVE_LOCATOR_UNAVAILABLE' }]
   })
+  return { file, entry, cut }
+}
+
+it('preserves the whole Provider group when the same file ID moves from A to B and back to A', async () => {
+  const { file, cut } = coverageCuts()
+  const group = (target: string, version: string) => [
+    { ...file('wanted'), target, sha256: recoveryDigest(version) },
+    { ...file('wanted'), id: JSON.stringify(['wanted', 'summary']), target: '/summary', sha256: recoveryDigest('summary-' + version) }
+  ]
+  const first = cut(1, group('/A', 'old'))
+  const moved = group('/B', 'moved')
+  const middle = cut(2, moved)
+  const current = cut(3, group('/A', 'new'))
+  const retained = new Set([current.manifest.generationId])
+  const { publications } = await planRecoveryCoverage([current, middle, first], retained, async () => true)
+  expect([...retained]).toEqual([current.manifest.generationId])
+  expect(publications.map(point => point.sources[0]!.members)).toEqual([moved])
+})
+
+it.for([16, 1024])('retains only two needed cohorts among %i covered peers and retries the original publication', async (peers, { task }) => {
+  const { file, entry, cut } = coverageCuts()
   const others = Array.from({ length: peers }, (_, i) => file('covered-' + i))
   const wanted = [file('first'), file('second')]
   const original = cut(1, [...wanted, ...others])
