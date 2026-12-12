@@ -118,6 +118,11 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
       more: false, issue: null, collectedAt: null, coverage: 'unknown', range: null }
     return saved as UserContextResultMap[M]
   }
+  if (method === 'context.collect' && 'source' in input && input.source.channelId === slack.channelId) {
+    return { source: slack, displayName: 'Release notes', revision: 'checked', enabled: true, continuous: true,
+      retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null,
+      page: { received: 12, written: 2 } } as UserContextResultMap[M]
+  }
   if (method === 'context.sources') {
     const sources: UserContextResultMap['context.sources']['sources'] = [
       { source: slack, displayName: 'Release notes', revision: 'demo-live', enabled: true, continuous: true, retention: 'full', more: false, issue: null, collectedAt: Date.now(), coverage: 'unknown', range: null },
@@ -222,7 +227,11 @@ api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M
     const document: AutomationHook = {subscriptionId:'document',enabled:false,executable:true,delegated:false,rules:[],
       source:{...account,adapterId:'feishu-docx',channelId:'D2f9Proposal1'},eventTypes:['document'],
       context:{receiving:true,read:'metadata',retention:'metadata',archive:false}}
-    return { hooks: [rule, document, paused].filter(row => !('subscriptionId' in input) || row.subscriptionId === input.subscriptionId),
+    const fresh = [slack, { ...account, channelId: 'oc_deployment' }].map((source, i) => ({
+      ...rule, subscriptionId: 'available-' + i, source, rules: [], delegated: false,
+      context: { ...rule.context!, read: i ? 'metadata' as const : 'full' as const }
+    }))
+    return { hooks: [rule, document, ...fresh, paused].filter(row => !('subscriptionId' in input) || row.subscriptionId === input.subscriptionId),
       next: null } as AutomationHookResultMap[M]
   }
   if (method === 'automation.hook' && 'enabled' in input && input.subscriptionId === rule.subscriptionId) {

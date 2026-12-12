@@ -706,3 +706,94 @@ it('offers only the source’s declared document rule and sends the original sub
   expect(call.mock.calls[1]).toMatchObject(['automation.hook',{subscriptionId:source.subscriptionId,enabled:true,
     rule:{event:'document',prompt:'Check this edit'}}])
 })
+
+it('reviews five sources with bounded reads, honors exclusions and rechecks access before creating each new rule', async () => {
+  const grants = vi.spyOn(api.userContext, 'call')
+  const rows: AutomationHook[] = Array.from({ length: 5 }, (_, index) => ({
+    ...source, subscriptionId: 'grant-' + index, source: { ...source.source, channelId: 'room-' + index },
+    context: { receiving: true, archive: false, retention: 'full', read: 'full' }, rules: []
+  }))
+  let concurrent = 0, peak = 0
+  const writes: string[] = []
+  const call = vi.spyOn(api.automation, 'call').mockImplementation(async (method, input) => {
+    if (!('subscriptionId' in input)) return { hooks: rows, next: null }
+    const row = rows.find(item => item.subscriptionId === input.subscriptionId)!
+    if (method === 'automation.hooks') {
+      concurrent++
+      peak = Math.max(peak, concurrent)
+      await Promise.resolve()
+      concurrent--
+      return { hooks: [row], next: null }
+    }
+    if (method !== 'automation.hook' || !('rule' in input) || !input.rule) throw Error('Unexpected write')
+    writes.push(row.subscriptionId)
+    return { ...row, rules: [{ ...input.rule, revision: 1, enabled: true }] }
+  })
+  await open()
+  await click('Set up multiple hooks')
+  await field('Batch event', 'group')
+  await field('Batch prompt', 'Only confirmed changes')
+  expect(pane().textContent).toContain('Enable 5 hooks')
+  expect(peak).toBe(4)
+  expect(call).toHaveBeenCalledTimes(6)
+  await action('Include room-0 · user-a')
+  await field('Batch destination', 'shared')
+  expect(pane().textContent).toContain('cannot tell what changed')
+  await field('Batch destination', 'main')
+  expect(pane().textContent).not.toContain('cannot tell what changed')
+  expect(call).toHaveBeenCalledTimes(6)
+  await click('Close')
+  await click('Continue hook setup')
+  expect(pane().querySelector<HTMLTextAreaElement>('[aria-label="Batch prompt"]')?.value).toBe('Only confirmed changes')
+  expect(pane().textContent).toContain('Enable 4 hooks')
+  rows[1] = { ...rows[1]!, context: { ...rows[1]!.context!, receiving: false } }
+  rows[2] = { ...rows[2]!, rules: [{ ...group, enabled: false, revision: 1 }] }
+  rows[3] = { ...rows[3]!, context: { ...rows[3]!.context!, read: 'metadata' } }
+  await click('Enable 4 hooks')
+  expect(writes).toEqual(['grant-4'])
+  expect(pane().textContent).toContain('Access changed')
+  expect(call.mock.calls.filter(([method]) => method === 'automation.hook')[0]?.[1]).toMatchObject({
+    enabled: true, subscriptionId: 'grant-4', expectedContext: rows[4]!.context, rule: { event: 'group', revision: 0, destination: { kind: 'mote' } }
+  })
+  expect(grants).not.toHaveBeenCalled()
+})
+
+it('reserves queued hooks across Home switches until all five original requests settle', async () => {
+  const rows: AutomationHook[] = Array.from({ length: 5 }, (_, index) => ({
+    ...source, subscriptionId: 'id-' + index, source: { ...source.source, channelId: 'group-' + index },
+    context: { receiving: true, archive: false, retention: 'full', read: 'full' }, rules: []
+  }))
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const writes: string[] = []
+  const call = vi.spyOn(api.automation, 'call').mockImplementation(async (method, input) => {
+    if (!('subscriptionId' in input)) return { hooks: rows, next: null }
+    const row = rows.find(item => item.subscriptionId === input.subscriptionId)!
+    if (method === 'automation.hooks') return { hooks: [row], next: null }
+    if (method !== 'automation.hook' || !('rule' in input) || !input.rule) throw Error('Unexpected request')
+    writes.push(row.subscriptionId)
+    await pending
+    row.rules = [{ ...input.rule, revision: 1, enabled: true }]
+    return row
+  })
+  await open(2)
+  await select(1)
+  const { target } = call.mock.calls[0]![1]
+  await click('Set up multiple hooks')
+  await field('Batch event', 'group')
+  await field('Batch prompt', 'Keep these together')
+  await click('Enable 5 hooks')
+  expect(writes).toHaveLength(4)
+  await select(2)
+  expect(pane().textContent).not.toContain('Continue hook setup')
+  await select(1)
+  await click('Continue hook setup')
+  expect(pane().querySelector<HTMLFieldSetElement>('.hook-batch fieldset')?.disabled).toBe(true)
+  expect(pane().querySelector<HTMLTextAreaElement>('[aria-label="Batch prompt"]')?.value).toBe('Keep these together')
+  await act(async () => { release(); await new Promise(resolve => setImmediate(resolve)) })
+  expect(writes).toEqual(rows.map(row => row.subscriptionId))
+  for (const [method, input] of call.mock.calls) if (method === 'automation.hook')
+    expect(input).toMatchObject({ target, rule: { prompt: 'Keep these together', revision: 0 } })
+  expect(pane().querySelector<HTMLFieldSetElement>('.hook-batch fieldset')?.disabled).toBe(false)
+  expect(pane().querySelector('.hook-batch')?.textContent).toContain('Enable 0 hooks')
+})

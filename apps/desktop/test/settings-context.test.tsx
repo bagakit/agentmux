@@ -2011,3 +2011,88 @@ it('requires a fresh choice if an already shared row disappears from the refresh
   expect(review().textContent).not.toContain('Grant access to 1 source')
   expect(subscribe.mock.calls.map(([request]) => request.source)).toEqual([second])
 })
+
+it('keeps a previously shared CLI archive out of the new live grant and exposes the correct next step', async () => {
+  const { visit, subscribe, archive } = batchFixture()
+  fixtures = target => [{ ...row(target), source: archive, scope: { read: 'metadata', range: { from: 1, to: 2 } } }]
+  await visit()
+  expect(dom.container.textContent).toContain('Archive access only')
+  expect(dom.container.querySelector('[aria-label="Start receiving now"]')).not.toBeNull()
+  await dom.click('[aria-label="Start receiving now"]')
+  await click('Grant access to 1 source')
+  expect(subscribe.mock.calls.map(([input]) => input)).toMatchObject([{ source, receiving: true, scope: { read: 'metadata' } }])
+  expect(subscribe.mock.calls[0]![0].scope?.range).toBeUndefined()
+  expect(dom.container.textContent).toContain('Set up multiple hooks')
+})
+
+it('uses the selected grants to enable new rules only, and checks the same Host receipt after a dropped reply', async () => {
+  const path = mkdtempSync(join(tmpdir(), 'agentmux-hook-setup-'))
+  const { host, send, collect } = settingsContextHost(path)
+  const person: UserContextCaller = { assertCurrent: async () => {} }
+  const selected = [source, { ...source, channelId: 'oc_more' }, { ...source, channelId: 'oc_paused' }]
+  const grants: ContextSubscription[] = []
+  const writes: AutomationHookParamsMap['automation.hook'][] = []
+  try {
+    for (const item of selected) await host.owner.call('context.source', {
+      source: item, enabled: true, retention: 'metadata', createOnly: true
+    }, person)
+    vi.mocked(api.userContext.call).mockImplementation(async (method, input) => {
+      if (method === 'context.subscribe') {
+        const sub = await host.owner.call(method, input as UserContextParamsMap['context.subscribe'], person)
+        grants.push(sub)
+        return sub
+      }
+      return host.owner.call(method, input, person)
+    })
+    vi.spyOn(api.automation, 'call').mockImplementation(async (method, input) => {
+      const result = await host.automationHooks.call(method, input, person)
+      if (method === 'automation.hook') {
+        writes.push(input as AutomationHookParamsMap['automation.hook'])
+        if (writes.length === 1) throw Error('Reply lost after commit')
+      }
+      return result
+    })
+    await dom.render(<SettingsPanel initialSection="context-sources" onClose={() => {}} />)
+    if (dom.container.querySelector('[data-settings-pane=context-sources] .source-grant-actions')) await click('Clear selection')
+    for (const item of selected) await dom.click(`[data-personal-source="${item.channelId}"] [role=checkbox]`)
+    await click('Grant 3 sources to a Mote')
+    const access = dom.container.querySelector('[data-settings-pane=context-access]')!
+    await dom.click('[aria-label="Start receiving now"]')
+    await click('Grant access to 3 sources', access)
+    const { target } = grants[0]!
+    const paused = grants[2]!
+    const prior = { target, subscriptionId: paused.subscriptionId, rule: {
+      event: 'group' as const, thread: 'shared' as const, prompt: 'Leave unchanged', debounceMs: 1000, maxWaitMs: 2000, revision: 0
+    } }
+    await host.automationHooks.call('automation.hook', { ...prior, enabled: true }, person)
+    await host.automationHooks.call('automation.hook', { ...prior, enabled: false, rule: { ...prior.rule, revision: 1 } }, person)
+    await click('Set up multiple hooks', access)
+    await choose('Batch event', 'group')
+    await choose('Batch destination', 'hits')
+    await type('Watch release decisions', access.querySelector<HTMLTextAreaElement>('[aria-label="Batch prompt"]')!)
+    expect(access.textContent).toContain('No new message text')
+    expect(access.textContent).toContain('Existing rule paused')
+    expect(writes).toHaveLength(0)
+    await click('Enable 2 hooks', access)
+    expect(writes).toHaveLength(2)
+    expect(writes.map(write => write.subscriptionId).sort()).toEqual(grants.slice(0, 2).map(sub => sub.subscriptionId).sort())
+    for (const write of writes) expect(write).toMatchObject({ target, enabled: true, rule: {
+      event: 'group', prompt: 'Watch release decisions', revision: 0, thread: 'reuse', access: 'hits', debounceMs: 30000, maxWaitMs: 120000
+    } })
+    expect(access.textContent).toContain('1 of 2 changes confirmed')
+    expect(access.textContent).toContain('Already enabled')
+    await click('Recheck', access)
+    expect(access.textContent).toContain('Enable 0 hooks')
+    const { hooks } = await host.automationHooks.call('automation.hooks', { target }, person)
+    for (const hook of hooks) {
+      expect(hook.enabled).toBe(false)
+      expect(hook.delegated).toBe(false)
+      expect(hook.rules).toMatchObject([hook.subscriptionId === paused.subscriptionId
+        ? { revision: 2, enabled: false, prompt: 'Leave unchanged' }
+        : { revision: 1, enabled: true, prompt: 'Watch release decisions' }])
+    }
+    expect(writes).toHaveLength(2)
+    expect(collect).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  } finally { host.close(); rmSync(path, { recursive: true }) }
+})

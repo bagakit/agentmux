@@ -72,6 +72,26 @@ app.whenReady().then(async () => {
           const control = '[data-settings-pane=automation-hooks] [role=switch]'
           await until('document.querySelector("' + control + '")')
           const reads = 'window.conversationChannelsProof.calls.filter(c=>/^(automation|context)\\./.test(c.method)).length'
+          await click(button(page, 'Set up multiple hooks'))
+          const field = '.hook-batch select[aria-label="Batch event"]'
+          await until('document.querySelector(`' + field + '`)?.options.length === 5')
+          await read('document.querySelector(`' + field + '`).focus()')
+          for (const type of ['keyDown','char','keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? 'g' : 'G' })
+          await until('document.querySelector(".hook-batch textarea")')
+          await click('.hook-batch textarea')
+          await win.webContents.insertText('Tell me privately when the release date changes. Skip routine discussion.')
+          await until('document.querySelector(".hook-batch .primary-button")?.textContent === "Enable 2 hooks"')
+          const checked = '.hook-batch input[type=checkbox]:checked'
+          assert.equal(await read('document.querySelectorAll("' + checked + '").length'), 2)
+          assert.ok(await read('document.querySelector("' + checked + '").getBoundingClientRect().width') >= 14)
+          const include = '.hook-batch input[aria-label^="Include oc_deployment"]'
+          await click(include)
+          await until('document.querySelector(".hook-batch .primary-button")?.textContent === "Enable 1 hook"')
+          await click(include)
+          await until('document.querySelector(".hook-batch .hook-batch-limit")?.textContent.includes("cannot tell what changed")')
+          await bothThemes('batch-hooks', '.hook-batch', 'start')
+          await bothThemes('batch-confirm', '.hook-batch .primary-button')
+          await click(button(page, 'Close'))
           const before = await read(reads)
           const doc = '.hook-source:nth-child(2)'
           await bothThemes('document-hook', doc, 'start')
@@ -97,6 +117,7 @@ app.whenReady().then(async () => {
           await until('document.querySelector(".hook-source:last-child .hook-preview [role=status]").textContent.includes("Receiving is off")')
           await capture('automation-preview-off-' + suffix)
           assert.equal(await read(reads), before, 'Examples only change the preview')
+          if (!await read('document.querySelector(".hook-source .hook-controls").open')) await click('.hook-source .hook-controls summary')
           if (!narrow) await click(control)
           await until('document.querySelector("' + control + '")?.checked')
           const manage = '[data-settings-pane=automation-hooks] [aria-label^="Allow Main"]'
@@ -229,6 +250,9 @@ app.whenReady().then(async () => {
           await navigate('context-sources', narrow)
           const beforeDelivery = await read(deliveryCalls)
           await until('!!document.querySelector("' + sourceRow + '")')
+          await click('js:[...document.querySelectorAll("' + sourceRow + ' button")].find(b=>b.textContent==="Collect now")')
+          await until('document.querySelector("' + sourceRow + ' [data-collection-page]")?.textContent.includes("2 new or updated")')
+          await bothThemes('collect-feedback', sourceRow)
           await click(sourceRow + ' [role=checkbox]')
           await click(panel + ' [data-personal-source=oc_research_design_reviews] [role=checkbox]')
           await bothThemes('sources-selected', panel + ' .source-grant-actions')
@@ -489,7 +513,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(facts.calls.filter(call => call.method === 'automation.history').map(call => call.input.subscriptionId),
       ['preview-subscription', undefined, 'preview-subscription', undefined])
     assert.deepEqual([...new Set(facts.calls.map(call => call.method).filter(name => name.startsWith('context.')))].sort(),
-      ['context.account', 'context.accounts', 'context.connectors', 'context.delivery', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.inspect', 'context.item', 'context.ls', 'context.read', 'context.revoke', 'context.sharing', 'context.source', 'context.sources', 'context.subscribe'])
+      ['context.account', 'context.accounts', 'context.collect', 'context.connectors', 'context.delivery', 'context.disclose', 'context.discover', 'context.events', 'context.history', 'context.inspect', 'context.item', 'context.ls', 'context.read', 'context.revoke', 'context.sharing', 'context.source', 'context.sources', 'context.subscribe'])
     assert.deepEqual(facts.calls.filter(call => call.method === 'context.inspect').map(call => call.input),
       ['unknown-op', 'revoked-op', 'unknown-op', 'revoked-op'].map(operationId => ({ subscriptionId: 'preview-subscription', operationId })))
     assert.deepEqual(facts.calls.filter(call => call.method === 'automation.hook').map(call => call.input.delegated),
