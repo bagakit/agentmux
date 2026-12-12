@@ -1,9 +1,8 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId } from './object-id.js'
-import { pendingCapture, providerSource, recoveryDigest } from './storage-snapshot.js'
+import { pendingCapture, providerSource, recoveryDigest, sessionSource } from './storage-snapshot.js'
 import { type RecoveryManifest, type RecoveryMember, type RecoveryRetentionSource, type RecoveryRetentionReason } from './storage-recovery.js'
 
-const sessionSource = 'core.sessions'
 const partialCoverage = { sourceId: 'recovery.coverage', code: 'RECOVERY_RETAINED_PARTIAL_COVERAGE' }
 
 export type RetainedProviderCoverageOrigin = { generationId: string; manifestHash: string }

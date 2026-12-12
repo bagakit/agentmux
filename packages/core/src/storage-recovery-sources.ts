@@ -8,7 +8,7 @@ import { canonicalSessionFile, sessionDatabaseFile } from './agent-session-datab
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import type { RecoveryInputSelector, RecoveryRestoreMember } from './storage-snapshot.js'
-import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, directoryRevision, recoveryDirectorySource, watchRecoveryPaths, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
+import { sessionSource, snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, directoryRevision, recoveryDirectorySource, watchRecoveryPaths, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
 
 /** Exact file contribution from its composing owner, without a second business parser. */
 export function recoveryFileSource(id: string, path: string, format: 'file' | 'sqlite' = 'file'): RecoverySource {
@@ -84,7 +84,7 @@ async function* retainedSessionGenerations(stateDirectory: string, storePath: st
     let manifest: { schema?: unknown; namespace?: unknown; sources?: Array<{ id?: string; revision?: unknown; members?: Array<{ id?: string; target?: string }> }> }
     try { manifest = JSON.parse(await readFile(path, 'utf8')) } catch { throw new AgentMuxError('The retained original recovery namespace is unreadable.', 'AGENT_SESSION_STORE_UNAVAILABLE') }
     if (manifest.schema !== 'agentmux.recovery-generation.v1' || !Array.isArray(manifest.sources)) throw new AgentMuxError('The retained original recovery namespace is unconfirmed.', 'AGENT_SESSION_STORE_UNAVAILABLE')
-    const source = manifest.sources.find(source => source.id === 'core.sessions' && source.members?.some(member => member.id === 'database' && member.target === storePath))
+    const source = manifest.sources.find(source => source.id === sessionSource && source.members?.some(member => member.id === 'database' && member.target === storePath))
     if (source) yield { generationId: name.slice(0, -5), namespace: manifest.namespace, incarnation: source.revision }
   }
 }
@@ -160,7 +160,7 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
     if (!input) throw new AgentMuxError('The selected original input evidence is unavailable.', 'STORAGE_RECOVERY_INVALID')
     return await store.previewRecoveryPromptAdmission(input)
   }
-  return { id: 'core.sessions', ownedPaths: targets, async capture(directory, automatic) {
+  return { id: sessionSource, ownedPaths: targets, async capture(directory, automatic) {
     const before = await sessionRecoveryRevision(store.path, sidecars)
     const cut = await store.captureRecovery(directory)
     if (before) {
@@ -170,7 +170,7 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
       if (after?.version === before.version && before.incarnation === cut.revision) {
         for (const member of cut.members) member.revision = before.version
       } else if (automatic) {
-        cut.gaps.push({ sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' })
+        cut.gaps.push({ sourceId: sessionSource, code: 'RECOVERY_SOURCE_CHANGED' })
       }
     }
     return cut
@@ -230,7 +230,7 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
       const walPaths = new Map(sidecars.filter(path => path.endsWith('-wal')).map(path => [basename(path), path]))
       const walWatches = new Map<string, ReturnType<typeof watch>>()
       const watchIssue = (error: unknown) => {
-        unavailable?.({ sourceId: 'core.sessions', code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_WATCH_UNAVAILABLE' })
+        unavailable?.({ sourceId: sessionSource, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_WATCH_UNAVAILABLE' })
         changed()
       }
       const refreshWalWatch = (path: string) => {

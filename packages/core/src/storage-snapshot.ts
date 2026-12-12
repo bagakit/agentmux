@@ -8,6 +8,7 @@ import { AgentMuxError } from './errors.js'
 import { mintObjectId } from './object-id.js'
 import { cloneNativeFile, nativeDataGeneration } from './native-file-clone.js'
 
+export const sessionSource = 'core.sessions'
 export const providerSource = 'provider.native'
 export const pendingCapture = 'RECOVERY_CAPTURE_PENDING'
 

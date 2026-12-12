@@ -1,10 +1,11 @@
-import { issueCode, providerSource, type RecoveryGap, type RecoverySource, type RecoverySubscription } from './storage-snapshot.js'
+import { issueCode, providerSource, sessionSource, type RecoveryGap, type RecoverySource, type RecoverySubscription } from './storage-snapshot.js'
 
 const captureDelay = 30_000
 const maximumRetryDelay = 300_000
 // Fast clones and cached reads still feed the entire history through the digest.
 // Pace repeated automatic cuts toward 1 MiB/s within the existing delay bounds.
-const nativeBytesPerSecond = 1024 * 1024
+const digestBytesPerSecond = 1024 * 1024
+export const digestPacedSources: readonly string[] = [providerSource, sessionSource]
 export type CaptureCost = { elapsedMs: number; hashedBytes: number }
 // A busy SQLite writer may rewind an entire online copy. After repeated
 // restarts, limit background full retries to two per hour per source.
@@ -124,7 +125,7 @@ export class BackupScheduler {
     }
     for (const id of selected ?? this.sources.keys()) {
       const { elapsedMs = 0, hashedBytes = 0 } = costs.get(id) ?? {}
-      const digestDelay = id === providerSource ? Math.min(hashedBytes * 1000 / nativeBytesPerSecond, maximumRetryDelay) : 0
+      const digestDelay = digestPacedSources.includes(id) ? Math.min(hashedBytes * 1000 / digestBytesPerSecond, maximumRetryDelay) : 0
       const cost = Math.max(elapsedMs, digestDelay)
       if (resourceGaps.has(id)) {
         this.sourceSchedule.set(id, deferCaptureRetry(this.sourceSchedule.get(id), resourceGaps.get(id), cost))

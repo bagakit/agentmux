@@ -1,4 +1,4 @@
-import { BackupScheduler, type CaptureCost } from './storage-backup-scheduler.js'
+import { BackupScheduler, digestPacedSources, type CaptureCost } from './storage-backup-scheduler.js'
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, readFile, readdir, realpath, rm, unlink } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
@@ -11,7 +11,7 @@ import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
 import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProviderCoverage, type RetainedProviderCoverageOrigin } from './storage-recovery-coverage.js'
 
-import { absent, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, pendingCapture, providerSource, recoveryDigest,
+import { absent, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, pendingCapture, sessionSource, recoveryDigest,
   requireRecoverySpace, snapshotRecoveryFile, stamp, syncFile, syncPath, confirmRecoveryDirectory as confirmDirectoryAncestry,
   type RecoveryCaptureIdentity, type RecoveryDigest, type RecoveryGap, type RecoveryInputCuts, type RecoveryMember,
   type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
@@ -485,11 +485,12 @@ export class AgentMuxStorageRecovery {
           if (verified.manifestHash !== this.latest.manifestHash) invalid('The original recovery manifest changed during confirmation.')
         }
       } else {
-        // A newer Session binding may no longer match the deferred history.
-        // Keep the last complete cut until this source is captured again.
-        if (selected && !selected.has(providerSource) && this.scheduler?.pendingSource(providerSource) &&
-            !manifest.gaps.some(gap => gap.sourceId === providerSource && gap.code === pendingCapture)) {
-          manifest.gaps.push({ sourceId: providerSource, code: pendingCapture })
+        // A deferred Session cut and a newer history (or the reverse) cannot
+        // attest one another. Keep the previous coverage until both catch up.
+        if (selected) for (const sourceId of digestPacedSources) {
+          if (selected.has(sourceId) || !this.scheduler?.pendingSource(sourceId)) continue
+          if (!manifest.gaps.some(gap => gap.sourceId === sourceId && gap.code === pendingCapture))
+            manifest.gaps.push({ sourceId, code: pendingCapture })
         }
         // Every member is durable before this immutable generation becomes discoverable.
         await mkdir(dirname(this.manifestPath(generationId)), { recursive: true, mode: 0o700 })
@@ -532,7 +533,7 @@ export class AgentMuxStorageRecovery {
   /** Explicit local-user enrollment of an offline original; never caller-authored record JSON. */
   async importSessionBackup(request: { sourcePath: string; sha256: string }): Promise<RecoveryGeneration> {
     return await this.withOwnerLock('write', async () => {
-      const actor = this.sources.get('core.sessions'), target = actor?.ownedPaths?.[0]
+      const actor = this.sources.get(sessionSource), target = actor?.ownedPaths?.[0]
       if (!target || !isAbsolute(request.sourcePath) || request.sourcePath === target || !/^[a-f0-9]{64}$/u.test(request.sha256)) invalid('Select an exact offline original Session backup and digest.')
       const attrs = await lstat(request.sourcePath)
       if (!attrs.isFile() || (attrs.mode & 0o077) !== 0) invalid('The imported original must be a protected regular file.')
@@ -557,8 +558,8 @@ export class AgentMuxStorageRecovery {
         try { await link(file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
         await this.verifyObject(hashed, true); await syncFile(blob)
         const manifest: RecoveryManifest = { schema: 'agentmux.recovery-generation.v1', generationId, namespace: this.namespace, createdAt: Date.now(),
-          sources: [{ id: 'core.sessions', revision: incarnation, capturedAt: Date.now(), members: [{ id: 'database', target, kind: 'session-database', capturedAt: Date.now(), ...hashed }] }],
-          gaps: [{ sourceId: 'core.sessions', code: 'RECOVERY_IMPORTED_ORIGINAL_PARTIAL_COVERAGE' }] }
+          sources: [{ id: sessionSource, revision: incarnation, capturedAt: Date.now(), members: [{ id: 'database', target, kind: 'session-database', capturedAt: Date.now(), ...hashed }] }],
+          gaps: [{ sourceId: sessionSource, code: 'RECOVERY_IMPORTED_ORIGINAL_PARTIAL_COVERAGE' }] }
         await mkdir(dirname(this.manifestPath(generationId)), { recursive: true, mode: 0o700 }); await confirmDirectoryAncestry(this.directory)
         await durableWriteFile(this.manifestPath(generationId), JSON.stringify(manifest) + '\n', { mode: 0o600, requireDirectorySync: true })
         const verified = await this.describe(generationId, 'inspect')
@@ -691,7 +692,7 @@ export class AgentMuxStorageRecovery {
     }
     const complete = fullCuts.find(entry => entry.manifest.gaps.length === 0)
     if (complete) retained.add(complete.generationId)
-    const session = this.sources.get('core.sessions'), confirm = session?.confirmProviderCoverage
+    const session = this.sources.get(sessionSource), confirm = session?.confirmProviderCoverage
     const { publications, reasonsByGeneration, sourcesByGeneration } = await planRecoveryCoverage(entries, retained, compactProviderCoverage && confirm ? (original, newer, sessionIds) =>
       original.target === session.ownedPaths?.[0] ? confirm(this.blobPath(original.sha256), this.blobPath(newer.sha256), sessionIds) : Promise.resolve(false) : undefined)
     for (const { generationId } of restoreReferences) {
