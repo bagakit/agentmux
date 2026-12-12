@@ -35,7 +35,7 @@ it.each(providers)('$id keeps native qualification failure scoped to its origina
     const prepare = vi.fn<NonNullable<AgentProvider['prepareNativeInput']>>(async () => {
       throw new AgentMuxError('The selected native input fact is unconfirmed', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
     })
-    const unrelated = vi.fn(async () => { throw new Error('Manual input must not depend on optional native/display observation') })
+    const unrelated = vi.fn(() => { throw new Error('Manual input must not depend on optional native/display observation') })
     const registry = Reflect.get(h.client, 'providers') as AgentProviderRegistry
     registry.replace({ ...builtin, prepareNativeInput: prepare, inspectPromptExecution: unrelated,
       readPromptExecutionEvidence: unrelated, preparePromptExecutionTransport: unrelated, verifyPromptExecutionTransport: unrelated })
@@ -57,11 +57,17 @@ it.each(providers)('$id keeps native qualification failure scoped to its origina
     await rpc.call('agent.input.submit', manual, user)
     await expect.poll(async () => {
       const receipt = await h.client.inspectAgentInput({ key: key(manual.operationId) })
-      return receipt?.status === 'terminal-confirmed' || receipt?.control.waiting?.failure?.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE'
+      const waiting = receipt?.control.waiting
+      return receipt?.status === 'terminal-confirmed' || waiting?.phase === 'input-environment' &&
+        waiting.failure?.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE'
     }).toBe(true)
-    expect(await h.client.inspectAgentInput({ key: key(manual.operationId) }), 'Optional native qualification must not reject independent terminal input')
+    const receipt = await h.client.inspectAgentInput({ key: key(manual.operationId) })
+    expect(receipt, 'Optional native qualification must not reject independent terminal input')
       .toMatchObject({ status: 'terminal-confirmed' })
-    const plan = builtin.planPromptInput(prompt, { execution: 'immediate' })
+    const messageId = receipt?.admission?.admission?.intent?.messageId
+    expect(messageId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+    const wire = '<amux><msg h2a id="' + messageId + '">\n' + prompt + '\n</msg></amux>'
+    const plan = builtin.planPromptInput(wire, { execution: 'immediate' })
     const frames = plan.kind === 'single-phase' ? [plan.data] : [plan.payload, plan.submit]
     expect(vi.mocked(h.inner.kernel.input as (...args: any[]) => unknown).mock.calls.map(call => [call[0], call[1].data]))
       .toEqual(frames.map(data => [initial.run.runId, data]))

@@ -47,6 +47,7 @@ async function fixture() {
       quiet = pending.size ? 0 : quiet + 1
     }
   }
+  let attached: ((host: string) => void) | undefined
   let consume: ((host: string, event: AgentMuxClientEvent) => void) | undefined
   const status = (agentSessionId: string) => {
     const semanticStatus = { state: 'working' as const, source: 'native-hook' as const, observedAt: 1 }
@@ -55,7 +56,10 @@ async function fixture() {
       observation: observeAgent({ process: 'running', status: semanticStatus, timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: false }, 1) }
   }
   const runtime = {
-    observeCoreEvents: (_types: unknown, listener: typeof consume) => { consume = listener; return () => { consume = undefined } },
+    observeCoreEvents: (_types: unknown, listener: typeof consume, _selected?: string, attach?: typeof attached) => {
+      consume = listener; attached = attach
+      return () => { consume = undefined; attached = undefined }
+    },
     observeInputOccupation: () => () => {},
     locateGoalAgentHost: vi.fn(() => 'local'),
     observeOriginalRun: vi.fn(async (_host: string, runId: string) => ({ runId, state: 'running' as const })),
@@ -73,9 +77,10 @@ async function fixture() {
     const goal = (await demands.get(goalId))!
     return { goalId, goalUpdatedAt: goal.updatedAt, delegations: goal.delegations ?? [], dispatches: goal.dispatches ?? [], diskDurability: 'confirmed' as const }
   })
+  const observeDelegation = vi.fn(async (_id: string, _item: { operationId: string }) => ({ workerRun: { state: 'running' } }))
   const create = (kind: Kind) => {
     const changed = () => {}
-    const owner = kind === 'attention' ? new GoalDelegationAttentionOwner(demands, runtime as never, { observeDelegation: async () => ({ workerRun: { state: 'running' } }) } as never, changed)
+    const owner = kind === 'attention' ? new GoalDelegationAttentionOwner(demands, runtime as never, { observeDelegation } as never, changed)
       : kind === 'start' ? new GoalStartResponsibilityOwner(demands, runtime as never, changed)
       : kind === 'responsibility' ? new GoalResponsibilityOwner(demands, runtime as never, read as never, changed)
       : new GoalPatrolOwner(demands, runtime as never, read as never, changed)
@@ -100,8 +105,44 @@ async function fixture() {
     consume!('local', kind === 'patrol' ? { type: 'agent-session', session: { agentSessionId: 'manager', run: { runId: 'manager-run' } } } as AgentMuxClientEvent
       : { type: 'process-state', run: { runId: 'worker-run' }, state: 'running', pid: null, evidence: { source: 'run-process', observedAt: 1 } } as AgentMuxClientEvent)
   }
-  return { root, demands, create, seed, emit, settle, runtime }
+  return { root, demands, create, seed, emit, settle, runtime, observeDelegation,
+    attach: (hostId: string) => attached?.(hostId), event: (event: AgentMuxClientEvent) => consume!('local', event) }
 }
+
+it('observes only changed delegations on append and still checks the affected Run, connection and Supervisor', async () => {
+  const f = await fixture(), owner = f.create('attention')
+  await owner.start()
+  const size = 12
+  for (let index = 0; index < size; index++) {
+    const operationId = 'work-' + index, sourceMessageId = 'source-' + index
+    await f.demands.prepareDelegation('goal-a', { operationId, sourceMessageId, hostId: 'local',
+      ownerAgentSessionId: 'manager', workerAgentSessionId: 'worker', ownerRunId: 'manager-run',
+      workerRunId: 'run-' + index, threadId: 'thread-' + index, text: 'Deliver work', alignmentRevision: 1,
+      criterionIds: ['criterion'] }, 'manager')
+    await f.demands.linkDelegation('goal-a', operationId, sourceMessageId, 'manager')
+    await f.settle()
+  }
+  expect(f.observeDelegation).toHaveBeenCalledTimes(size)
+  f.observeDelegation.mockClear()
+  f.event(runEvent('process-state', 'run-3'))
+  await f.settle()
+  expect(f.observeDelegation.mock.calls.map(([, item]) => item.operationId)).toEqual(['work-3'])
+  f.observeDelegation.mockClear()
+  f.attach('unrelated')
+  await f.settle()
+  expect(f.observeDelegation).not.toHaveBeenCalled()
+  f.attach('local')
+  await f.settle()
+  expect(f.observeDelegation).toHaveBeenCalledTimes(size)
+  f.observeDelegation.mockClear()
+  f.event({ type: 'connection-state', state: 'restored' } as AgentMuxClientEvent)
+  await f.settle()
+  expect(f.observeDelegation).toHaveBeenCalledTimes(size)
+  f.observeDelegation.mockClear()
+  await f.demands.update('goal-a', { supervisorSessionId: 'worker' })
+  await f.settle()
+  expect(f.observeDelegation).toHaveBeenCalledTimes(size)
+})
 
 async function responsibilityEvents(count: number, reuseFormerRun = false) {
   const root = await mkdtemp(join(tmpdir(), 'goal-responsibility-events-'))
@@ -487,7 +528,7 @@ it.each(['cancelled', 'blocked', 'scope-changed', 'session-removed'] as const)('
   let now = 0
   const semanticStatus = { state: 'done' as const, source: 'native-hook' as const, observedAt: 1 }
   const session = { agentSessionId: 'manager', hostId: 'local', providerId: 'codex', workspacePath: f.root, run: { runId: 'manager-run' }, semanticStatus }
-  const read = async (id: string) => {
+  const read = async (id: string): Promise<Demand> => {
     const goal = (await f.demands.get(id))!
     if (now === 0) return goal
     return change === 'cancelled' ? { ...goal, status: 'cancelled' }
@@ -520,11 +561,11 @@ it('fences the original Supervisor at the last delivery cut after another owner 
     observation: observeAgent({ process: 'running', status: semanticStatus, timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: false }, at) })
   const submitPrompt = vi.fn(async () => {})
   const manager = new ContinuousProgressLoopManager(store, (...args) => deliverContinuousProgress({ submitPrompt,
-    observeContinuousProgress: async (loop, operationId, at) => {
+    observeContinuousProgress: async (target, operationId, at) => {
       const retained = (await store.load()).find(record => record.loopId === loop.loopId)!
       expect(retained.pendingCompletion?.operationId).toBe(operationId)
       await external.update('goal-a', { supervisorSessionId: 'worker' })
-      return await observe(loop, operationId, at)
+      return await observe(target, operationId, at)
     }
   }, ...args), () => now, observe, undefined, { read: id => f.demands.get(id), inspectInitial: async () => 'confirmed' })
   cleanup.push(() => manager.stop())

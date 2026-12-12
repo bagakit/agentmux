@@ -108,10 +108,46 @@ async function pendingCapacitySessions(entries: Array<[id: string, executorRevis
       supervision: { phase: 'paused', reason: 'start-capacity', activeAttemptOperationId: 'startup-' + id,
         attemptCount: 0, attemptLimit: 1, observedAt }
     }
-    return { ...session, nativeHandle, creation: { createOperationId: 'create-' + id, executorRevision },
+    return { ...session, nativeHandle, creation: { createOperationId: 'create-' + id, executorRevision, initialPrompt: 'not-requested' as const },
       continuity: receipt, continuityOperations: { [receipt.operationId]: receipt } }
   }))
 }
+
+it.each([1, 32])('rebuilds observation order with %i unknown peers without treating a missing Runtime as an exit', async count => {
+  const peers = Array.from({ length: count }, (_, i): [string, string] => ['unknown-' + i, 'a'])
+  const records = await pendingCapacitySessions([['expired', 'a'], ...peers, ['active', 'a']])
+  for (const session of records) {
+    const receipt = session.continuity!
+    receipt.reason = receipt.supervision!.reason = 'runtime-unverified'
+    receipt.evidence = { kind: 'run-unknown', observedAt: receipt.observedAt, message: 'Runtime unavailable' }
+    if (session.agentSessionId === 'active' || session.agentSessionId === 'expired') session.semanticStatus = {
+      state: 'working', source: 'native-hook', observedAt: session.agentSessionId === 'active'
+        ? receipt.observedAt : receipt.observedAt - receipt.policy.confirmedIdleWindowMs - 1
+    }
+  }
+  const sessions = new Map(records.map(session => [session.agentSessionId, session]))
+  const readStartup = vi.fn(async (id: string) => sessions.get(id) ?? null)
+  const sampled: string[] = []
+  const unused = vi.fn(async () => { throw new Error('No Start or other action is permitted while status is unknown') })
+  const supervisor = new AgentSessionContinuitySupervisor({
+    readStartup,
+    status: async session => {
+      sampled.push(session.agentSessionId)
+      throw new AgentMuxError('Runtime unavailable', 'CTXMUX_DISCONNECTED')
+    },
+    perform: unused, read: unused, lifecycle: unused, watch: unused, update: unused, failed: vi.fn()
+  })
+  vi.useFakeTimers()
+  try {
+    supervisor.restore(records)
+    for (let i = 0; i < 3; i++) await vi.advanceTimersToNextTimerAsync()
+    expect(sampled).toEqual(['active', 'active', 'expired'])
+    expect(readStartup).toHaveBeenCalledTimes(3)
+    expect(unused).not.toHaveBeenCalled()
+  } finally {
+    try { await supervisor.dispose() } finally { vi.useRealTimers() }
+  }
+})
 
 it('leaves the Start budget available while unrelated qualification reads are pending', async () => {
   const sessions = await pendingCapacitySessions([['slow-a', 'a'], ['slow-b', 'b']])
@@ -187,6 +223,36 @@ it('returns obsolete ready places when their original Sessions are busy', async 
   await Promise.all(busy)
 })
 
+it('restores queued native work before older idle peers while keeping the prepared Start and all original identities', async () => {
+  const held = Promise.withResolvers<void>()
+  const { core, fixture, hosted, request, holdFirst, oldRun, startedIds } = await capacityFixture(
+    ['first', 'prepared', 'idle', 'work'], async id => { if (id === 'first') await held.promise })
+  // The retained activity of the original native writer survives a missing status projection.
+  await core.registry.update('work', oldRun('work'), session => {
+    const { semanticStatus: _status, ...saved } = session
+    return { ...saved, recoveryActivity: { state: 'active', run: session.run, nativeSessionId: 'native-work',
+      sourceId: 'original-source', sequence: 2, nativeTurnId: 'new-work', hookReceiptId: 'original-hook', observedAt: saved.updatedAt } }
+  })
+  const first = holdFirst(held.resolve)
+  await vi.waitFor(() => expect(startedIds()).toEqual(['first']), { timeout: 5000 })
+  for (const id of ['prepared', 'idle', 'work']) {
+    await expect(hosted.sdk.ensureAgentContinuity(request(id))).resolves.toMatchObject({
+      kind: 'pending', reason: 'start-capacity', continuity: { operationId: 'startup-' + id, supervision: { attemptCount: 0 } }
+    })
+    if (id === 'prepared') await vi.waitFor(() => expect(core.recovery.continuitySupervisor.readyStartupStarts.has(id)).toBe(true))
+  }
+  held.resolve()
+  await expect(first).resolves.toMatchObject({ kind: 'resumed' })
+  await vi.waitFor(() => expect(startedIds()).toHaveLength(4), { timeout: 8000 })
+  expect(startedIds()).toEqual(['first', 'prepared', 'work', 'idle'])
+  for (const id of ['work', 'idle']) {
+    await vi.waitFor(async () => expect((await fixture.store.readMetadata(id))?.continuityOperations?.['startup-' + id]).toMatchObject({
+      kind: 'resumed', agentSessionId: id, previousRun: oldRun(id), newRun: { runId: 'resumed-' + id },
+      nativeTarget: { sessionId: 'native-' + id }, supervision: { attemptCount: 1 }
+    }))
+  }
+})
+
 it('rechecks the original idle window when a ready recovery reaches Start', async () => {
   const held = Promise.withResolvers<void>()
   const { core, fixture, hosted, request, holdFirst, oldRun, startedIds } = await capacityFixture(['first', 'late'],
@@ -227,13 +293,16 @@ it.each(['temporarily unavailable', 'expired', 'automatic recheck disabled'] as 
           nativeTarget, observedAt, nativeObservedAt: observedAt, nativeTurnId: 'original-turn', reason: 'completed' },
         resumedInputBoundary: { initialInputByte: 0 }
       }
-      return { ...session, updatedAt: observedAt, semanticStatus: undefined, nativeTurnEnds: undefined,
+      const { semanticStatus: _status, nativeTurnEnds: _ends, ...record } = session
+      return { ...record, updatedAt: observedAt,
         nativeBinding: { source: 'semantic-resume-target', run: session.run, observedAt },
         retiredRuns: [previousRun], continuityOperations: { [predecessor.operationId]: predecessor } }
     })
     let readable = true
     const provider = fixture.client.providers.get('codex')
-    const reads = vi.spyOn(provider, 'readPromptExecutionEvidence').mockImplementation(async context => {
+    if (!provider.readPromptExecutionEvidence) throw Error('Missing native execution evidence reader')
+    const available = provider as typeof provider & { readPromptExecutionEvidence: typeof provider.readPromptExecutionEvidence }
+    const reads = vi.spyOn(available, 'readPromptExecutionEvidence').mockImplementation(async context => {
       if (context.nativeHandle?.sessionId !== 'native-late' || !readable) return null
       return { id: 'confirmed-completion', sourceId: 'original-source', state: 'ended',
         nativeTurnId: 'original-turn', endReason: 'completed', observedAt }
@@ -480,13 +549,14 @@ it('preserves a competing owner’s Start result when an older preflight reaches
   const previous = (await otherStore.readMetadata(original.agentSessionId))!
   expect(previous.continuityOperations?.[original.operationId]).toBeUndefined()
   const at = Math.max(previous.updatedAt + 1, Date.now())
+  if (previous.nativeHandle?.kind !== 'provider') throw Error('Missing original native target')
   const terminal: AgentMuxContinuityOperation = {
     operationId: original.operationId,
     agentSessionId: original.agentSessionId,
     trigger: original.trigger,
     policy: normalizeAgentContinuityPolicy(original.policy),
     previousRun: original.expectedRun,
-    nativeTarget: previous.nativeHandle!,
+    nativeTarget: previous.nativeHandle,
     admittedAt: at,
     observedAt: at,
     rechecks: 0,

@@ -32,7 +32,7 @@ for (const name of await readdir(join(root, 'packages'))) {
     try { await stat(path); alias[key === '.' ? pkg.name : pkg.name + key.slice(1)] = path } catch {}
   }
 }
-const guard = " &&\n              current.nativeSourceObservation.state !== 'unknown'"
+const guard = " &&\n          current.nativeSourceObservation.state !== 'unknown'"
 const variants = [{ name: 'candidate', count: plainOnly ? 1 : 9 },
   { name: 'old-unknown-guard', from: guard, to: '', target: 'plain cwd', count: 1 },
   { name: 'skip-frontend-prejoin', file: 'codex-managed-frontend.ts',
@@ -45,8 +45,8 @@ const variants = [{ name: 'candidate', count: plainOnly ? 1 : 9 },
     to: 'if (false) return undefined', target: 'refuses a different required Native object', count: 1 },
   { name: 'borrow-existing-claim', from: 'if (control?.onlyIfUnclaimed && original) throw new AgentMuxError(',
     to: 'if (false && original) throw new AgentMuxError(', target: 'the original admitted claim cannot be borrowed', count: 1 },
-  { name: 'require-initialization-for-live-target', from: guard,
-    to: " &&\n              !(control?.onlyIfUnclaimed && control.requiredNativeSource && current.nativeSourceObservation.state === 'unknown')",
+  { name: 'require-initialization-for-live-target', from: 'const source = defaultNativePromptSource(current, run.pid)',
+    to: "if (!hasSelectedNativeTarget(current) && current.nativeSourceObservation?.state === 'unknown' && sameRun(current.nativeSourceObservation.run, current.run) && !(control?.onlyIfUnclaimed && control.requiredNativeSource)) return undefined\n      const source = defaultNativePromptSource(current, run.pid)",
     target: 'accepts a noninitial input', count: 1 }]
 const receipt = { schema: 'agentmux.native-initial-input-proof.v1', passed: false, sourceStable: false, userRuntimeTouched: false,
   scope: 'Historical old-first-dispatch wrapper and old unknown-source Core to candidate Core on the same retained identity; fresh candidate startup is a separate qualification.',

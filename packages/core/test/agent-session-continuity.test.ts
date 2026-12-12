@@ -1081,7 +1081,7 @@ async function promptClient(options: {
     protocolVersion: 1,
     buildIdentity: 'ctxmux@test'
   })
-  kernel.status = options.status ?? (async () => promptRun())
+  kernel.status = async () => options.status?.() ?? promptRun()
   kernel.input = async (
     _runId: string,
     operation: { operationId: string; expectedByte: number; data: string }

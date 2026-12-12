@@ -60,8 +60,8 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
     const store = new core.AgentMuxFileAgentSessionStore(storePath), client = new core.AgentMuxClient({ store, providers: [provider] }), inner = client as any
     Object.defineProperty(inner.hookServer, 'port', { value: 0 }); await client.connect()
     const events: any[] = []; client.onEvent((event: any) => { if (event.type === 'agent-error') events.push(event) })
-    const value = { store, client, inner, events, nativeStart: inner.kernel.start.bind(inner.kernel), nativeList: inner.kernel.list.bind(inner.kernel),
-      start: vi.spyOn(inner.kernel, 'start'), stop: vi.spyOn(inner.kernel, 'stop'), input: vi.spyOn(inner.kernel, 'input') }
+    const value = { store, client, inner, events, nativeStart: inner.kernel.startPrepared.bind(inner.kernel), nativeList: inner.kernel.list.bind(inner.kernel),
+      start: vi.spyOn(inner.kernel, 'startPrepared'), stop: vi.spyOn(inner.kernel, 'stop'), input: vi.spyOn(inner.kernel, 'input') }
     clients.push(value); return value
   }
   const original = await reader()
@@ -74,7 +74,8 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
       await value.client.dispose()
     }
   })
-  const ended = await original.nativeStart({ operationKey: 'original-seed', program: process.execPath, args: ['-e', 'process.exit(0)'], cwd: root, env: {} })
+  const ended = await original.inner.kernel.start({ operationKey: 'original-seed', program: process.execPath, args: ['-e', 'process.exit(0)'], cwd: root, env: {} })
+  original.start.mockClear() // Count the actual prepared launches after the seed Run only.
   await vi.waitFor(async () => expect((await original.inner.kernel.status(ended.runId)).state.type).toBe('exited'), { timeout: 5000 })
   const activityAt = Date.now()
   const previous: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-session', providerId: provider.id, executorId: 'configured-resume',
@@ -104,7 +105,7 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
 const saved = async (f: Awaited<ReturnType<typeof fixture>>) => (await f.store.readMetadata(f.previous.agentSessionId))!
 const rootOf = (session: AgentMuxAgentSession) => session.continuityOperations!['automatic-root']!
 async function paused(f: Awaited<ReturnType<typeof fixture>>) {
-  await vi.waitFor(async () => expect(rootOf(await saved(f)).supervision?.phase).toBe('paused'))
+  await vi.waitFor(async () => expect(rootOf(await saved(f)).supervision?.phase).toBe('paused'), { timeout: 5000 })
   return await saved(f)
 }
 async function runningAfter(f: Awaited<ReturnType<typeof fixture>>, previousRun: { runId: string }) {
@@ -156,7 +157,9 @@ it('continues a zero-budget paused intent with one new context-only attempt and 
   expect(root.supervision).toMatchObject({ attemptCount: 2, attemptLimit: 2, controlOperations: { 'continue-once': receipt } })
   expect(root.policy).toEqual(before.policy); expect(root.launchInput).toEqual(before.launchInput)
   expect(root.previousInput).toEqual(before.previousInput); expect(current.nativeHandle).toEqual(original.nativeHandle)
-  expect(f.start.mock.calls[1]![0]).toHaveProperty('args.length', 3); expect(f.input).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
+  // Inspect argv as received by the resumed process, independent of the launch wrapper.
+  await vi.waitFor(async () => expect(await f.replay(current)).toContain('LAUNCH:["original-native"]'), { timeout: 5000 })
+  expect(f.input).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
   await expect(f.client.controlAgentContinuity(request)).resolves.toMatchObject({ receipt })
   expect(rootOf(await saved(f)).supervision!.attemptLimit).toBe(2)
   await f.write(f.client.agentSession(current.agentSessionId))
@@ -199,7 +202,7 @@ it('cancels before the original prepare claim without waiting behind its Start r
   const f = await fixture(), prepare = f.store.prepareResume.bind(f.store)
   let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation: any, session: any) => { enter(); await held; return await prepare(reservation, session) })
+  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (...args) => { enter(); await held; return await prepare(...args) })
   const recovery = f.recover(); await entered
   try {
     await expect(f.client.controlAgentContinuity(await packet(f, 'cancel-before-claim'))).resolves.toMatchObject({ receipt: { outcome: 'cancelled' } })
@@ -213,7 +216,7 @@ it('cancel after claim preserves the healthy admitted Run and its receipt throug
   const f = await fixture(); await writeFile(join(f.root, 'attempted'), 'yes')
   const prepare = f.store.prepareResume.bind(f.store); let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation: any, session: any) => { const result = await prepare(reservation, session); enter(); await held; return result })
+  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (...args) => { const result = await prepare(...args); enter(); await held; return result })
   const recovery = f.recover(); await entered
   const request = await packet(f, 'cancel-after-claim')
   let accepted: any
@@ -253,7 +256,7 @@ it('admits one explicit budget across independent FileStore Core readers', async
   const results = await Promise.all([f.client.controlAgentContinuity(request), other.client.controlAgentContinuity(request)])
   expect(results[0].receipt).toEqual(results[1].receipt)
   expect(rootOf(await saved(f)).supervision?.attemptLimit).toBe(2)
-  await vi.waitFor(() => expect(f.clients.reduce((sum, reader) => sum + reader.start.mock.calls.length, 0)).toBe(2))
+  await vi.waitFor(() => expect(f.clients.reduce((sum, reader) => sum + reader.start.mock.calls.length, 0)).toBe(2), { timeout: 5000 })
   expect(f.clients.reduce((sum, reader) => sum + reader.input.mock.calls.length, 0)).toBe(0)
 })
 

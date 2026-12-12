@@ -14,6 +14,8 @@ let identityRuntime: Promise<string> | undefined
 const mutations: Record<string, [string, string, string]> = idleInputMutations
 export default defineConfig({ root, plugins: [{ name: 'original-workspace-source', enforce: 'pre', resolveId(id) {
   if (id === '@agentmux/identity/runtime-source') return identityRuntimeSource
+  // This export loads a generated CommonJS sibling from the package build.
+  if (id === '@agentmux/terminal-semantics/headless') return
   const match = id.match(/^@agentmux\/([^/]+)(.*)$/u)
   if (!match) return
   const directory = resolve(packages, match[1]!)

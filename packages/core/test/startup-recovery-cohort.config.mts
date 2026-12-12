@@ -17,6 +17,9 @@ export default { ...base, plugins: [{
       return code.replace(guard, '    if (standing)')
     }
     const edits = {
+      'ignore-queued-work': ['/agent-session-recovery/supervisor.ts', 'expedite: expediteStartup(session, root)', 'expedite: false'],
+      'forget-observed-work': ['/agent-session-recovery/supervisor.ts', 'expedite: expediteStartup(session, startup)', 'expedite: false'],
+      'starve-ordinary-recovery': ['/resurge/src/index.ts', 'group.consecutiveExpedited < 2', 'true'],
       'block-earlier-recovery': ['/resurge/src/index.ts', 'entry.notBefore === undefined ? this.schedule.quietIntervalMs : 0', 'entry.notBefore === undefined ? this.schedule.quietIntervalMs : Math.max(0, entry.notBefore - now)'],
       'reuse-recovery-entry': ['/resurge/src/index.ts', 'const entry = Object.freeze({ ...candidate })', 'const entry = candidate'],
       'forget-recovery-cooldown': ['/resurge/src/index.ts', 'else this.wakeBy(group.nextCheckAt)\n  }\n\n  private async run', 'else group.nextCheckAt = Date.now()\n  }\n\n  private async run'],

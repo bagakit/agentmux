@@ -16,6 +16,7 @@
     "goal-loop-cost": "apps/host/test/goal-plan-progress.test.ts",
     "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts",
     "ticket-discovery": "apps/host/test/goal-ticket-discovery.test.ts",
+    "delegation-attention": "apps/host/test/goal-owner-changes.test.ts",
     "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
     "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
     "host-listener-lifetime": "apps/host/test/mesh-network-host-lifetime.test.ts",
@@ -66,6 +67,7 @@
       "topic-path-lookup",
       "goal-loop-cost",
       "ticket-discovery",
+      "delegation-attention",
       "ticket-placement",
       "host-listener-lifetime",
       "knowledge-consolidation",
@@ -111,5 +113,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "7852037967435963517aa49e634cf0bae1dd6faa50560e4b1e4bb53f9858754b"
+  "revision": "6535c53d802480b3ba33a937662a0790efb93173f5902efed5f5772278940065"
 }

@@ -30,6 +30,10 @@ export async function bundleGoalOwnerStoreReader(root, directory) {
 const manager = 'apps/host/src/continuous-progress-loop-manager.ts'
 const observers = ['goal-delegation-attention', 'goal-start-responsibility', 'goal-responsibility-owner', 'goal-patrol-owner'].map(name => `apps/host/src/${name}.ts`)
 export const goalOwnerRecoveryMutations = {
+  'recheck-unrelated-workers': { pattern: 'observes only changed delegations', edits: [[observers[0],
+    'if (previous?.epoch === epoch) continue', 'if (false) continue']] },
+  'ignore-attached-host': { pattern: 'observes only changed delegations', edits: [[observers[0],
+    'undefined, hostId => this.recheckHost(hostId)', 'undefined, undefined']] },
   'goal-source-gap-pauses': { pattern: 'Goal read gaps', edits: [[manager,
     "} catch (error) { return { action: 'defer', reason: 'Reading the original Goal is unconfirmed.",
     "} catch (error) { return { action: 'pause', reason: 'Reading the original Goal is unconfirmed."]] },

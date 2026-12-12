@@ -133,6 +133,7 @@
     "provider-history-source": "packages/core/test/provider-executor-history.test.ts",
     "mote-thread-recovery": "packages/core/test/mote-dialogue.test.ts",
     "exact-name-history": "packages/core/test/spatial-name-history.test.ts",
+    "provider-input-isolation": "packages/core/test/provider-input-isolation.test.ts",
     "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
     "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
     "outline-window-reuse": "packages/core/test/conversation-outline-window.test.ts",
@@ -247,6 +248,7 @@
       "ticket-source-reads",
       "executor-inventory-cost",
       "exact-name-history",
+      "provider-input-isolation",
       "ticket-placement",
       "outline-window-reuse",
       "native-queue-source",
@@ -397,5 +399,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "21115120b1eb7654118375ac91360e66da6437b97a05f68f31935961c12bbf5a"
+  "revision": "68d68e897a44606c4343bea0eb55f5dfbfcf3f8977b2493d07accb2f11c57e85"
 }

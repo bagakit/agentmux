@@ -32,6 +32,54 @@ it('keeps the new entry when a removed candidate is offered again during its old
   }
 })
 
+it.each([2, 2048])('bounds the wait for work and ordinary checks with %i older peers', async count => {
+  vi.useFakeTimers()
+  const started: [string, number][] = [], now = Date.now()
+  const queue = new RecoveryQueue({
+    concurrency: 1, dispatchIntervalMs: 10, quietIntervalMs: 10, progressIntervalMs: 10
+  }, async candidate => {
+    started.push([candidate.key, Date.now() - now])
+    return 'finished'
+  }, (_candidate, error) => { throw error })
+  try {
+    const slot = { dependency: 'runtime', notBefore: now }
+    for (let i = 0; i < count; i++) queue.offer({ ...slot, key: 'idle-' + i, operation: 'idle-' + i })
+    for (let i = 0; i < 4; i++) queue.offer({ ...slot, key: 'work-' + i, operation: 'work-' + i, expedite: true })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(started).toEqual([['work-0', 0], ['work-1', 10], ['idle-0', 20], ['work-2', 30], ['work-3', 40], ['idle-1', 50]])
+    expect(queue.snapshot()).toMatchObject({ waiting: count - 2, inFlight: 0 })
+  } finally {
+    queue.close()
+    vi.useRealTimers()
+  }
+})
+
+it('updates queued urgency without losing due times, cancellation or dependency turns', async () => {
+  vi.useFakeTimers()
+  const started: string[] = [], now = Date.now()
+  const queue = new RecoveryQueue({
+    concurrency: 2, dispatchIntervalMs: 10, quietIntervalMs: 10, progressIntervalMs: 10
+  }, async candidate => { started.push(candidate.key); return 'finished' }, (_candidate, error) => { throw error })
+  try {
+    const slot = { dependency: 'runtime', notBefore: now, operation: 'original' }
+    queue.offer({ ...slot, key: 'idle' })
+    queue.offer({ ...slot, key: 'later', expedite: true, notBefore: now + 50 })
+    queue.offer({ ...slot, key: 'cancelled', expedite: true })
+    queue.remove('cancelled')
+    queue.offer({ ...slot, key: 'work' })
+    queue.offer({ ...slot, key: 'work', expedite: true })
+    queue.offer({ ...slot, key: 'peer', dependency: 'other' })
+    await vi.advanceTimersByTimeAsync(49)
+    expect(started).toEqual(['work', 'peer', 'idle'])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(started).toEqual(['work', 'peer', 'idle', 'later'])
+    expect(queue.snapshot()).toMatchObject({ waiting: 0, inFlight: 0 })
+  } finally {
+    queue.close()
+    vi.useRealTimers()
+  }
+})
+
 it('preserves a vacated dependency cooldown without slowing another dependency', async () => {
   vi.useFakeTimers()
   const check = vi.fn(async () => 'finished' as const)

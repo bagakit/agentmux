@@ -3,9 +3,13 @@ import original from './vitest.goal-cross-host.config.mts'
 
 const variants: Record<string, [string, string, string]> = {
   held: ['apps/host/src/goals.ts', 'heldGoalInput(loop) === heldInput', 'heldGoalInput(loop) !== undefined'],
+  opportunity: ['packages/core/src/client.ts', "if (automatic !== 'idle-queue') return automatic", "if (automatic !== 'idle-queue') return 'idle-queue'"],
+  initial: ['packages/core/src/client.ts', "if (session.promptCompletionAdmission && !agentPromptNotApplied(session)) return 'unconfirmed'", "return 'unconfirmed'"],
+  changed: ['packages/core/src/client.ts', 'if (current !== stored && !isDeepStrictEqual(current, stored))', 'if (false)'],
+  source: ['packages/core/src/client.ts', ' || !defaultNativePromptSource(stored, run.pid)', ''],
   draft: ['apps/host/src/goal-workflow-dispatch.ts', 'if (!await inputClear(target, signal))', 'if (false)'],
   slot: ['packages/demand/src/demand-store.ts', 'if (goalWorkflowBusySessions(projection).has(intent.workerAgentSessionId))', 'if (false)'],
-  retry: ['apps/host/src/goal-delegation-owner.ts', 'if (dispatch && original && !existing.message)', 'if (false)'],
+  retry: ['apps/host/src/goal-delegation-owner.ts', 'if (original && saved.workflowLoopId && !existing.message)', 'if (false)'],
   receipt: ['packages/core/src/goal-delegation.ts', 'saved.sourceMessageId !== goalDispatchSource(dispatch)', 'false'],
 }
 

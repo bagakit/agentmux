@@ -3,9 +3,9 @@
     "recovery-queue": "packages/resurge/test/recovery-queue.test.ts"
   },
   "coverage": {
-    "performance": {
-      "gap": "缺少放大无关负载的定向成本断言。"
-    },
+    "performance": [
+      "recovery-queue"
+    ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
@@ -16,5 +16,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "a954ff71cd75a029739a3c7d518b2984f2d89b97e240a8e43350a809146a72b0"
+  "revision": "8cd1a2a496f3444d0a8319a6905409d0383434b0fcf07f5e2dad7db8abd0325e"
 }

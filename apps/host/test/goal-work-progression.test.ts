@@ -13,7 +13,35 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>, slow: string[] = [], explore = false) {
+type Owner = Awaited<ReturnType<typeof crossHostOwner>>
+
+// Supply a private idle protocol at the Provider boundary. The original Host, Core,
+// journal, fences and delivery path still have to accept the exact reference.
+function idleProtocol(host: Owner) {
+  const client = host.client(), provider = client.providers.get('claude')
+  const native = vi.fn(async (_wire: string) => ({ outcome: 'admitted' as const, queuedSubmissionId: 'private-native-notice' }))
+  const evidence = vi.fn(async () => ({ state: 'idle' as const, sourceId: 'private-source', id: 'private-idle' }))
+  const { kernel } = client as unknown as typeof host.original.inner
+  const status = vi.fn(async (id: string) => ({ ...host.original.run(id), pid: 1234 as number | null }))
+  kernel.status = status
+  client.providers.replace({ ...provider,
+    catalog: { ...provider.catalog, capabilities: { ...provider.catalog.capabilities,
+      nativeConversationInput: { ...provider.catalog.capabilities.nativeConversationInput!, idleQueue: true } } },
+    readPromptExecutionEvidence: evidence,
+    prepareNativeInput: async (_context, target) => ({ plan: { kind: 'native-rpc', protocolId: 'private-capability',
+      sourceId: JSON.stringify([target.providerId, target.nativeSessionId]), threadId: target.nativeSessionId,
+      actorId: 'private-writer', operation: 'queue-idle' }, assertCurrent: async () => {}, dispose: async () => {}, send: native }) })
+  return { native, evidence, provider, status }
+}
+
+async function completedTurn(host: Owner, id: string, nativeTurnId: string) {
+  const previous = (await host.original.store.readMetadata(id))!, at = Date.now()
+  await host.original.store.compareAndSwapMetadata(previous, { ...previous, updatedAt: at, semanticStatus: {
+    state: 'done', source: 'native-hook', observedAt: at, stateEnteredAt: at, nativeTurnId } })
+  await (host.client() as unknown as typeof host.original.inner).registry.load('local')
+}
+
+async function work(remote?: Owner, slow: string[] = [], explore = false, fresh = false) {
   const people = ['supervisor', ...slow, 'draft', 'free']
   const host = await crossHostOwner(cleanup, 'progress', remote ? ['supervisor', 'free'] : [...people, 'unrelated'])
   if (remote) {
@@ -44,12 +72,11 @@ async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>, slow: s
   const workflowLoopId = continuation.loopId as string
   const inbox = await host.rpc.call('goal.delegations', { goalId }, supervisor)
   expect(inbox.dispatches?.some(row => 'loopId' in row && row.loopId === workflowLoopId && row.prompt?.includes('amux goal plan dispatch'))).toBe(true)
+  const protocol = idleProtocol(host)
+  if (remote) idleProtocol(remote)
   for (const id of people.slice(1)) {
-    const source = id === 'draft' && remote ? remote : host
-    const previous = (await source.original.store.readMetadata(id))!, at = Date.now()
-    await source.original.store.compareAndSwapMetadata(previous, { ...previous, updatedAt: at, semanticStatus: {
-      state: 'done', source: 'native-hook', observedAt: at, stateEnteredAt: at, nativeTurnId: id + '-turn' } })
-    await (source.client() as unknown as typeof host.original.inner).registry.load('local')
+    if (fresh && id === 'free') continue
+    await completedTurn(id === 'draft' && remote ? remote : host, id, id + '-turn')
   }
   const reads: string[] = []
   const occupied = new Set(['draft'])
@@ -65,8 +92,82 @@ async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>, slow: s
   const input = (index: number) => ({ goalId, workflowLoopId, expectedRevision: plan.revision,
     nodeId: plan.nodes[index]!.id, operationId: 'dispatch-' + index })
   const send = (request: ReturnType<typeof input>, as = supervisor) => host.rpc.call('goal.plan.dispatch', request, as)
-  return { host, supervisor, input, reads, occupied, send, credentials, continuation }
+  return { host, supervisor, input, reads, occupied, send, credentials, continuation, protocol }
 }
+
+it('wakes a newly idle worker once through the original message without manufacturing a completed turn', async () => {
+  const { host, input, send, protocol, credentials } = await work(undefined, [], false, true)
+  const passive = await host.client().statusAgent('free')
+  expect(passive.session.semanticStatus?.state).not.toBe('done')
+  expect(protocol.evidence).not.toHaveBeenCalled()
+  protocol.evidence.mockImplementationOnce(async () => {
+    await host.client().statusAgent('free') // A concurrent passive refresh cannot invalidate the same facts.
+    return { state: 'idle', sourceId: 'private-source', id: 'private-idle' }
+  })
+  const request = input(1)
+  const saved = (await send(request)).delegations[0]!
+  expect(saved.workerAgentSessionId).toBe('free')
+  await vi.waitFor(async () => {
+    const result = await host.rpc.call('message.read', { hostId: 'local', messageId: saved.sourceMessageId }, credentials('free'))
+    expect(result.message?.notification).toMatchObject({ state: 'submitted' })
+  })
+  expect(protocol.native.mock.calls[0]?.[0]).toContain(saved.sourceMessageId)
+  expect((await send(request)).delegations[0]).toEqual(saved)
+  expect(protocol.native).toHaveBeenCalledTimes(1)
+  expect(host.native.stop).not.toHaveBeenCalled()
+})
+
+it('does not reserve an idle worker on a turn-end-only protocol even after successful completion', async () => {
+  const { host, input, send, protocol, supervisor, reads } = await work()
+  host.client().providers.replace(protocol.provider)
+  const request = input(1)
+  await expect(send(request)).rejects.toThrow(/turn-end/)
+  const { turnEndDecision: _turnEnd, ...hook } = protocol.provider.hook
+  host.client().providers.replace({ ...protocol.provider, hook })
+  await expect(send(request)).rejects.toThrow(/\(none\)/)
+  expect((await host.rpc.call('goal.delegations', { goalId: request.goalId }, supervisor)).delegations).toEqual([])
+  expect(reads).toEqual([])
+})
+
+it('requires the exact live native target and keeps a healthy worker through a locator read gap', async () => {
+  const { host, input, send, protocol, reads } = await work()
+  const request = input(0)
+  protocol.status.mockImplementation(async id => host.original.run(id))
+  await expect(send(request)).rejects.toThrow(/unconfirmed/)
+  expect(reads).toEqual([])
+  protocol.status.mockImplementation(async id => ({ ...host.original.run(id), pid: 1234 }))
+  const observe = async (state: 'changed' | 'unknown') => {
+    const previous = (await host.original.store.readMetadata('draft'))!, at = Date.now()
+    const { observedNativeHandle: _old, ...record } = previous
+    await host.original.store.compareAndSwapMetadata(previous, { ...record, updatedAt: at,
+      ...(state === 'changed' ? { observedNativeHandle: { kind: 'provider' as const, providerId: previous.providerId, sessionId: 'changed-target' } } : {}),
+      nativeSourceObservation: {
+        state, run: previous.run, observedAt: at, reason: 'private observation' } })
+    await (host.client() as unknown as typeof host.original.inner).registry.load('local')
+  }
+  await observe('changed')
+  await expect(send(request)).rejects.toThrow(/unconfirmed/)
+  expect(reads).toEqual([])
+  await observe('unknown')
+  await expect(send(request)).rejects.toThrow(/draft, queue/)
+  expect(reads).toEqual(['draft'])
+  expect(protocol.native).not.toHaveBeenCalled()
+})
+
+it('does not reserve or inspect drafts on missing evidence or a turn change during the original read', async () => {
+  const { host, input, send, supervisor, protocol, reads } = await work(undefined, [], false, true)
+  const request = input(1)
+  protocol.evidence.mockRejectedValueOnce(Error('private read gap'))
+  await expect(send(request)).rejects.toThrow(/unconfirmed/)
+  protocol.evidence.mockImplementationOnce(async () => {
+    await completedTurn(host, 'free', 'later-turn')
+    return { state: 'idle', sourceId: 'private-source', id: 'previous-idle' }
+  })
+  await expect(send(request)).rejects.toThrow(/unconfirmed/)
+  expect(reads).not.toContain('free')
+  expect((await host.rpc.call('goal.delegations', { goalId: request.goalId }, supervisor)).delegations).toEqual([])
+  expect(protocol.native).not.toHaveBeenCalled()
+})
 
 async function askToPause(host: Awaited<ReturnType<typeof work>>['host'], goalId: string) {
   const { goal } = await host.call(null, ['goal', 'inspect', '--goal', goalId])
@@ -196,7 +297,11 @@ it('waits on a new draft before retrying an unsubmitted operation and keeps requ
     delegationOperationId: operationId, deliveryHash, verdict: 'changes', note: 'Restore the missing section',
     check: { command: 'cat artifact.txt', result: 'Incomplete', evidence: ['artifact.txt'] } } })
   const current = await host.rpc.call('goal.plan', { goalId }, supervisor)
-  const rework = await send({ ...next, expectedRevision: current.plan!.revision, operationId: 'rework' })
+  const revise = { ...next, expectedRevision: current.plan!.revision, operationId: 'rework' }
+  // The report does not establish another idle boundary for the worker.
+  await expect(send(revise)).rejects.toThrow(/unconfirmed/)
+  await completedTurn(host, 'free', 'reported-turn')
+  const rework = await send(revise)
   expect(rework.delegations.at(-1)).toMatchObject({ workerAgentSessionId: original.workerAgentSessionId,
     threadId: original.threadId, text: expect.stringContaining('Restore the missing section') })
 })
