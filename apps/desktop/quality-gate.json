@@ -762,6 +762,7 @@
     "run-service-membership": "apps/desktop/test/run-service-projection.test.ts",
     "terminal-viewport-cost": "apps/desktop/scripts/verify-terminal-render-visibility.mjs",
     "terminal-hidden-scheduling": "apps/desktop/scripts/verify-terminal-work-yield.mjs",
+    "terminal-batch-ipc": "apps/desktop/test/terminal-batch-ipc.test.ts",
     "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx",
     "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts",
     "recall-settings": "apps/desktop/test/settings-recall.test.tsx",
@@ -814,6 +815,8 @@
     "focus-navigation-preview": "apps/desktop/test/focus-navigation-preview.test.tsx",
     "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
     "focus-timeline-order": "apps/desktop/test/focus-timeline-order-stability.test.tsx",
+    "focus-timeline-cost": "apps/desktop/test/focus-timeline-cost.test.tsx",
+    "focus-card-identity": "apps/desktop/test/focus-workbench-identity.test.tsx",
     "conversation-page-retry": "apps/desktop/test/conversation-source-page-retry.test.tsx",
     "conversation-submission-read": "apps/desktop/test/conversation-submission-reading.test.tsx",
     "conversation-view-admission": "apps/desktop/test/conversation-reader-cutover.test.tsx",
@@ -1079,6 +1082,7 @@
       "run-service-membership",
       "terminal-viewport-cost",
       "terminal-hidden-scheduling",
+      "terminal-batch-ipc",
       "terminal-live-queue",
       "terminal-live-pressure",
       "recall-survey-capture",
@@ -1109,6 +1113,7 @@
       "focus-dense-map",
       "focus-navigation-preview",
       "focus-timeline-order",
+      "focus-timeline-cost",
       "conversation-page-retry",
       "conversation-view-admission",
       "navigation-snapshot-cost",
@@ -1341,6 +1346,7 @@
       "terminal-viewport-cost",
       "retained-session-notification-cost",
       "terminal-hidden-scheduling",
+      "terminal-batch-ipc",
       "terminal-live-queue",
       "terminal-live-pressure",
       "recall-settings",
@@ -1377,6 +1383,8 @@
       "focus-map-camera",
       "focus-navigation-preview",
       "focus-timeline-order",
+      "focus-timeline-cost",
+      "focus-card-identity",
       "conversation-page-retry",
       "conversation-submission-read",
       "conversation-view-admission",
@@ -1556,5 +1564,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "ccd9c92a6d4d605ff602a3d42f5bf166f204511a0e080a59b8e4332ac7fbba2a"
+  "revision": "8b0256c4ed250833e7dde75194cfb19a29ade04ea706c9a0a7c831f4afd89d2f"
 }
