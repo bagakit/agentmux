@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxSpatialStateStore, type AgentMuxRpcParams } from '@agentmux/core'
 import type { ProjectLinks } from '@agentmux/core/control'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
@@ -17,7 +17,7 @@ import { ProjectKnowledgePanel } from '../src/renderer/src/components/ProjectKno
 import { ProjectSections } from '../src/renderer/src/components/ProjectSections'
 import * as zoneActions from '../src/renderer/src/lib/workspace-zone-file-actions'
 import * as clipboard from '../src/renderer/src/lib/clipboard-copy'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -255,6 +255,147 @@ it('selects another project owner before reading and linking its Markdown sectio
   await vi.waitFor(() => expect(open).toHaveBeenCalledWith(otherWorkspace, 'docs/search.md', { heading: 'Evidence' }))
   expect(execute).toHaveBeenCalled()
   expect(useAppStore.getState().projectViewTrail.at(-1)).toMatchObject({ spaceId: otherSpaceId, to: otherResource.zoneId, title: 'Research', from: currentSelection })
+})
+
+it('offers the Topic folder only in its owning project and keeps foreign knowledge read-only', async () => {
+  setup()
+  const topicId = '23456789ABCD', zoneId = projectTopicZoneId(topicId)
+  const state = useAppStore.getState()
+  const graph = addProjectTopic(desktopSpatialGraph(state, []), { spaceId, sourceZoneId: resource.zoneId,
+    title: 'Research', topicId, expectedRevision: 1 })
+  graph.bindings.push({ spaceId: otherSpaceId, zoneId })
+  const bindings = desktopBindingsFromSpatial(graph, state.config!)
+  const call = vi.spyOn(api.topics, 'call').mockImplementation(async (method, input) => {
+    const id = (input as {spaceId: string}).spaceId
+    return method === 'topic.knowledge.project' ? { ...listing, spaceId: id } : { spaceId: id, topicZoneId: zoneId, revision: 0, links: [] }
+  })
+  const render = async (id: string) => {
+    await act(async () => useAppStore.setState({ spaceZoneBindings: bindings,
+      workbenchSpaceSelection: { spaceId: id, workspaceId: workspace.id, zoneId, tabId: null, groupId: null, regionId: null, topicId: null } }))
+    await dom.render(<ProjectKnowledgePanel key={id} workspace={workspace} spaceId={id} resource={{ ...resource, zoneId }}
+      candidate={null} onClear={vi.fn()} onClose={vi.fn()} />)
+  }
+  await render(spaceId)
+  expect(dom.container.querySelector('[aria-label="Topic materials"]')).not.toBeNull()
+  await chooseProject(otherSpaceId)
+  expect(dom.container.querySelector('[aria-label="Topic materials"]')).toBeNull()
+  expect(dom.container.textContent).not.toContain('Preview knowledge template')
+  await render(otherSpaceId)
+  expect(dom.container.querySelector('[aria-label="Topic materials"]')).toBeNull()
+  expect(dom.container.textContent).toContain('Preview knowledge template')
+  expect(call.mock.calls.some(([method]) => method === 'topic.knowledge.template')).toBe(false)
+})
+
+it('leaves the selected project intact when a source and a file arrive from the previous one', async () => {
+  setup()
+  let release!: () => void
+  const paused = new Promise<void>(resolve => { release = resolve })
+  const calls = vi.spyOn(api.topics, 'call').mockResolvedValueOnce(listing)
+    .mockImplementationOnce(async () => {
+      await paused
+      return { ...saved, diskDurability: 'confirmed' as const }
+    }).mockResolvedValue({ ...listing, spaceId: otherSpaceId, sources: [], documents: [] })
+  const read = vi.spyOn(api.files, 'readPublic').mockImplementation(async () => {
+    await paused
+    return { resource: { ...resource, path: 'docs/search.md' },
+      result: { status: 'read', document: { path: 'docs/search.md', content: 'Original', revision: 'rev' } } }
+  })
+  const open = vi.spyOn(zoneActions, 'openWorkspaceZoneFile').mockResolvedValue()
+  await dom.render(<ProjectKnowledgePanel {...{ workspace, spaceId, resource, candidate: null, onClear: vi.fn(), onClose: vi.fn() }} />)
+  await dom.click('button[title$="docs/search.md"]')
+  await dom.click('button.topic-knowledge-row')
+  expect(read).toHaveBeenCalledOnce()
+  expect(calls).toHaveBeenLastCalledWith('topic.knowledge.source', expect.objectContaining({ spaceId, action: 'add' }))
+  await chooseProject(otherSpaceId)
+  await act(async () => { release(); await paused })
+  expect(open).not.toHaveBeenCalled()
+  expect(dom.container.textContent).not.toContain('Source added')
+  expect(dom.container.textContent).toContain('0 sources')
+  expect(calls).toHaveBeenCalledTimes(3)
+})
+
+it('previews a Topic folder in a nonempty project and adds only that folder through the original Host', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'knowledge-materials-')))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const repo = { ...workspace, path: join(root, 'repo') }
+  const configurationPath = join(root, 'config.json')
+  await mkdir(join(repo.path, '.amux', 'topics'), { recursive: true })
+  await writeFile(join(repo.path, 'README.md'), 'Existing project')
+  const config = { ...composerConfig, workspaces: [repo] }
+  await writeFile(configurationPath, JSON.stringify(config))
+  setup()
+  useAppStore.setState({ config })
+  const projectId = directoryIdentity(repo.hostId, repo.path)
+  const topicId = '23456789ABCD', zoneId = projectTopicZoneId(topicId)
+  const graph = addProjectTopic(desktopSpatialGraph(useAppStore.getState(), []), {
+    spaceId: projectId, topicId, sourceZoneId: workspaceZoneId(projectId, repo.id), title: 'Research', expectedRevision: 1
+  })
+  const spatial = new AgentMuxSpatialStateStore(join(root, 'spaces.json'))
+  await spatial.commit({ expectedRevision: 0, graph })
+  const content = createHostContent({ configurationPath, spatial })
+  const server = new AgentMuxControlServer({ spatialState: spatial, topics: content.topics!, coreClients: () => [] })
+  const context = { transport: 'unix' as const, principal: { kind: 'user' as const, id: 'local-user:test' } }
+  const call = vi.spyOn(api.topics, 'call').mockImplementation(((method, params) =>
+    server.callRpc(method, params as AgentMuxRpcParams<typeof method>, context)) as typeof api.topics.call)
+  const read = vi.spyOn(api.files, 'readPublic').mockImplementation(input => content.files!.read(input))
+  vi.spyOn(api.git, 'worktrees').mockRejectedValue(new Error('No repository'))
+  const open = vi.spyOn(zoneActions, 'openWorkspaceZoneFile').mockResolvedValue()
+  const choice = { spaceId: projectId, zoneId, workspaceId: repo.id, tabId: null, groupId: null, regionId: null, topicId: null }
+  useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, config), workbenchSpaceSelection: choice })
+  const original = useAppStore.getState()
+  // A template write also refreshes the Project's sources. Consume both Host receipts in React.
+  let completed = 0
+  async function settle() {
+    while (completed < call.mock.results.length + read.mock.results.length) {
+      const results = [...call.mock.results, ...read.mock.results]
+      completed = results.length
+      await act(async () => { await Promise.all(results.map(result => result.value)) })
+    }
+  }
+  await dom.render(<ProjectFilesTool workspace={repo} visible actions={null} />)
+  await dom.click('[aria-label="Project knowledge"]')
+  await settle()
+  const panel = () => dom.container.querySelector<HTMLElement>('[aria-label="Topic materials"]')!
+  const action = (name: string) => Array.from(panel().querySelectorAll('button')).find(item => item.textContent === name)
+  const choose = async (name: string) => {
+    expect(action(name)?.disabled, name).toBe(false)
+    await act(async () => action(name)!.click())
+    await settle()
+  }
+  const path = `.amux/topics/${topicId}`
+  expect(panel().querySelector('strong')?.textContent).toBe('Research')
+  expect(panel().textContent).toContain(path)
+  expect(dom.container.textContent).toContain('Preview knowledge template')
+  await choose('Preview Topic folder')
+  expect(action('Create Topic folder'), panel().textContent ?? '').toBeDefined()
+  expect(await readdir(join(repo.path, '.amux', 'topics'))).toEqual([])
+  expect(panel().textContent).toContain('README.md')
+  await choose('Create Topic folder')
+  expect(panel().textContent).toContain('Topic folder created')
+  expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toBe('Existing project')
+  expect((await readdir(join(repo.path, path))).sort()).toEqual(['README.md', 'outcome', 'refs'])
+  expect(call.mock.calls.some(([method]) => method === 'topic.knowledge.source')).toBe(false)
+  await choose('Open README')
+  expect(open).toHaveBeenCalledWith(repo, path + '/README.md')
+  await choose('Add folder to knowledge')
+  expect(action('Folder included')?.disabled).toBe(true)
+  expect(call).toHaveBeenCalledWith('topic.knowledge.source', expect.objectContaining({ action: 'add', spaceId: projectId,
+    source: { kind: 'directory', path, resource: { hostId: repo.hostId, workspaceId: repo.id,
+      zoneId, workspacePath: repo.path, zonePath: repo.path } } }))
+  expect(dom.container.querySelector('.project-knowledge__line button[title$="README.md"]')).not.toBeNull()
+  expect(dom.container.textContent).toContain('Source added')
+  await choose('Close')
+  await choose('Preview Topic folder')
+  expect(dom.container.textContent).not.toContain('Source added')
+  expect(dom.container.textContent).toContain('1 source')
+  expect(action('Open README')).toBeDefined()
+  expect(action('Create Topic folder')).toBeUndefined()
+  expect(call.mock.calls.filter(([method, input]) => method === 'topic.knowledge.template' && 'action' in input && input.action === 'apply')).toHaveLength(1)
+  const current = useAppStore.getState()
+  expect(current.workbenchSpaceSelection).toEqual(choice)
+  expect(current.layouts).toBe(original.layouts)
+  expect(current.spaceZoneBindings).toBe(original.spaceZoneBindings)
+  expect(current.sessions).toBe(original.sessions)
 })
 
 it('uses the real Core and Host knowledge owners and keeps the reference after a file read fails', async () => {
