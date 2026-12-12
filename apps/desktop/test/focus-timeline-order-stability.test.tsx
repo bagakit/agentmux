@@ -12,6 +12,7 @@ import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgent
 import * as Conversation from '@agentmux/client-ui/conversation-records'
 import * as conversationView from '@agentmux/client-ui/use-conversation-view'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
+import { recordList, recordTotal, scanRecords, scrollRecords } from './helpers/focus-conversation-list'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -225,15 +226,22 @@ it('keeps an archived conversation, body Range and scrolling across two hundred 
     expect(earlier?.disabled).toBe(false)
     await act(async () => earlier!.click())
   }
-  await h.wait(() => expect(h.inputs().length).toBe(131))
+  await h.wait(() => expect(recordTotal()).toBe(131))
   await settled()
-  const native = h.inputs().filter(button => button.dataset.recordSource === 'native')
-  expect(new Set(native.map(button => button.dataset.recordRawId))).toEqual(new Set(Array.from({ length: 130 }, (_, i) => `record-${i}`)))
-  expect(h.inputs().filter(button => button.dataset.recordSource === 'captured').map(button => button.dataset.recordRawId)).toEqual(['captured'])
+  const readRecords = () => scanRecords(({ dataset }) => ({
+    id: dataset.inputMessageId, source: dataset.recordSource, rawId: dataset.recordRawId
+  }))
+  const beforeScan = h.counts(), records = await readRecords()
+  expect(h.counts()).toEqual(beforeScan)
+  expect(new Set(records.map(item => item.id).filter(Boolean)).size).toBe(131)
+  expect(records.filter(item => item.source === 'native').map(item => item.rawId)).toEqual(Array.from({ length: 130 }, (_, i) => `record-${i}`))
+  expect(records.filter(item => item.source === 'captured').map(item => item.rawId)).toEqual(['captured'])
   expect(h.page().map(([request]) => [request.hostId, request.agentSessionId, request.limit, Boolean(request.cursor)])).toEqual([
     ['private', 'archive-order', 100, false], ['private', 'archive-order', 100, true]
   ])
-  await act(async () => native.find(button => button.dataset.recordRawId === 'record-129')!.click())
+  const last = await scrollRecords(records.findIndex(item => item.rawId === 'record-129'))
+  expect(last.dataset.recordRawId).toBe('record-129')
+  await act(async () => last.click())
   await settled()
   const body = document.querySelector<HTMLElement>('[data-input-preview-id]')!; expect(body.textContent).toContain('Original native task 129')
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); let text: Node | null
@@ -243,9 +251,10 @@ it('keeps an archived conversation, body Range and scrolling across two hundred 
   const selected = selection.toString(); expect(selected.length).toBeGreaterThan(0)
   const viewport = h.node.querySelector<HTMLElement>('.recent-focus__viewport')!; viewport.scrollTop = 17; viewport.scrollLeft = 9
   const counts = h.counts(), ids = h.inputs().map(i => i.dataset.inputMessageId), before = h.projectOrder()
+  const list = recordList(), listTop = list.scrollTop
+  expect(listTop).toBeGreaterThan(0)
   expect(counts).toMatchObject({ catalog: 1, pages: 2 })
   expect(counts.projections).toBeGreaterThan(0); expect(counts.watches).toBeGreaterThan(0)
-  expect(new Set(ids).size).toBe(131)
   const size = h.node.querySelector<HTMLSelectElement>('[aria-label="Focus window size"]')!
   for (let i = 0; i < 100; i++) {
     await h.wheel(i % 2 ? -10 : 10, i % 3 === 0)
@@ -264,5 +273,8 @@ it('keeps an archived conversation, body Range and scrolling across two hundred 
   expect(h.projectOrder()).toEqual(before); expect(h.counts()).toEqual(counts); expect(h.inputs().map(i => i.dataset.inputMessageId)).toEqual(ids)
   expect(document.querySelector('[data-input-preview-id]')).toBe(body)
   expect(selection.getRangeAt(0)).toBe(range); expect(selection.toString()).toBe(selected)
-  expect([viewport.scrollTop, viewport.scrollLeft]).toEqual([17, 9]); h.unchanged()
+  expect([viewport.scrollTop, viewport.scrollLeft]).toEqual([17, 9])
+  expect(recordList()).toBe(list); expect(list.scrollTop).toBe(listTop)
+  expect(await readRecords()).toEqual(records)
+  expect(h.counts()).toEqual(counts); h.unchanged()
 })
