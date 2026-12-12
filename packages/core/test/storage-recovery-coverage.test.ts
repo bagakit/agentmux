@@ -1,7 +1,7 @@
 import { appendFile, copyFile, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxStorageRecovery, recoveryDirectorySource, snapshotRecoveryFile } from '../src/storage-recovery.js'
 import { startAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
+import { recoveryDigest } from '../src/storage-snapshot.js'
 import { deriveObjectId } from '../src/object-id.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
 import { grokChunk, grokDone, grokUpdate, grokUser } from './fixtures/grok-updates.js'
@@ -191,7 +192,7 @@ it.runIf(process.platform === 'darwin')('shares the original Provider prefix acr
   expect(JSON.stringify(page.items)).toContain('later answer')
 })
 
-async function coverageFixture() {
+async function nativeCoverageFixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-cov-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
@@ -223,6 +224,36 @@ async function coverageFixture() {
     await store.compareAndSwap(null, session)
     return { directory, session, nativeSessionId }
   }
+  return { root, store, client, owner, open, note, addSession, native }
+}
+
+it('rolls back a changed middle Provider cohort without reparsing earlier members', async () => {
+  const { root, client, native, addSession } = await nativeCoverageFixture()
+  for (const id of ['one', 'two', 'three']) await addSession(id)
+  const sessions = (await client.sessionHistorySources()).map(source => source.agentSessionId)
+  expect(sessions).toHaveLength(3)
+  const middle = sessions[1]!
+  const ids = (id: string) => ['chat_history.jsonl.gz', 'summary.json', 'updates.jsonl'].map(name => JSON.stringify([id, name]))
+  const earlier = new Set(ids(sessions[0]!))
+  // Add a real file while syncing the last staged member, after Provider enumeration.
+  const staged = '/' + recoveryDigest(JSON.stringify([middle, 'updates.jsonl']))
+  fault.beforeOpen = path => {
+    if (!path.endsWith(staged)) return
+    fault.beforeOpen = undefined
+    writeFileSync(join(root, middle, 'late-member'), 'late', { mode: 0o600 })
+  }
+  const directory = await mkdtemp(join(root, 'capture-'))
+  const parse = vi.spyOn(JSON, 'parse')
+  try {
+    const { members, gaps } = await native.capture(directory)
+    expect(gaps).toEqual([{ sourceId: 'provider.native', memberId: middle, code: 'RECOVERY_NATIVE_COHORT_CHANGED' }])
+    expect(members.map(member => member.id).sort()).toEqual([...earlier, ...ids(sessions[2]!)].sort())
+    expect(parse.mock.calls.filter(([value]) => earlier.has(value))).toHaveLength(0)
+  } finally { parse.mockRestore() }
+})
+
+async function coverageFixture() {
+  const { root, store, client, owner, open, note, addSession } = await nativeCoverageFixture()
   const capture = async () => {
     // Old v1 writers sort equal dates by ID. Keep these fixture cuts physically ordered.
     await new Promise(resolve => setTimeout(resolve, 2))
