@@ -76,7 +76,7 @@ it.runIf(process.platform === 'darwin')('qualifies create, preserving the origin
   expect(original.env).toEqual({ ORIGINAL_FIXTURE: 'kept' })
 })
 
-it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqualified resume/fork on their original TTY plan without inventing a native capability', async () => {
+it.runIf(process.platform === 'darwin')('keeps unsupported argv, missing protocols and unqualified resume/fork on their original TTY plan without inventing a native capability', async () => {
   const f = await command(), plan = { command: f.path, args: ['--dangerously-bypass-hook-trust'], env: {} }
   for (const kind of ['resume', 'fork'] as const) expect(await prepareFixtureLaunch(plan, 'original-lifecycle', { kind })).toEqual({ plan })
   for (const args of [['resume'], ['resume', '--last'], ['resume', 'named-session'], ['resume', '--all'], ['resume', '00000000-0000-4000-8000-000000000001', '--unknown-flag'], ['fork', '00000000-0000-4000-8000-000000000001']]) {
@@ -86,8 +86,8 @@ it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqu
     const unsupported = { ...plan, args }; expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
   }
   for (const version of ['0.163.0', '0.165.0', '0.179.0', '0.999.0']) {
-    const executable = await command('codex-cli ' + version), unsupported = { ...plan, command: executable.path }
-    expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({
+    const executable = await command('codex-cli ' + version), unsupported = { ...plan, command: executable.path, args: [...plan.args, '--', 'Original request'] }
+    expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create', prompt: 'Original request' })).toEqual({
       plan: unsupported, managedLaunchRelease: { state: 'unsupported', release: version }
     })
   }

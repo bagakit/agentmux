@@ -134,8 +134,8 @@ it.runIf(process.platform === 'darwin')('retains an ordinary Run and refreshes t
   await writeFile(executable, '#!/bin/sh\nif [ "$1" = "--version" ]; then cat "$PRIVATE_VERSION"; exit $?; fi\nif [ -e "$PRIVATE_PROTOCOL" ]; then exec "$PRIVATE_NODE" "$PRIVATE_PROTOCOL" "$@"; fi\nexec "$PRIVATE_NODE" "$@"\n', { mode: 0o700 })
   const { readCodexManagedLaunchRelease, prepareCodexManagedLaunch } = await import('../src/providers/codex-native-input.js')
   f.client.providers.replace({ ...f.provider, readManagedLaunchRelease: readCodexManagedLaunchRelease,
-    async prepareManagedLaunch(plan, lifecycleOperationId, { prompt: _prompt, ...context }) {
-      const observed = await prepareCodexManagedLaunch({ ...plan, args: [] }, lifecycleOperationId, context)
+    async prepareManagedLaunch(plan, lifecycleOperationId, context) {
+      const observed = await prepareCodexManagedLaunch({ ...plan, args: ['--', context.prompt!] }, lifecycleOperationId, context)
       assert(observed.managedLaunchRelease)
       return { plan, managedLaunchRelease: observed.managedLaunchRelease }
     }

@@ -111,9 +111,14 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
   const providers = [{ ...launchProvider,
     ...(queue ? { buildLaunch: (context: Parameters<typeof provider.buildLaunch>[0]) => ({ command: process.execPath, args: [fileURLToPath(new URL('./fixtures/codex-current-queue-worker.mjs', import.meta.url)), root, 'original', join(root, 'native-home')], env: { ...context.env } }) } : {}),
     prepareManagedLaunch: async (...args: Parameters<NonNullable<typeof provider.prepareManagedLaunch>>) => {
-      if (mode === 'ordinary' && release === '0.174.0' && args[2].kind === 'create') return { plan: args[0] }
+      // This scenario starts from an already ordinary terminal, independently
+      // of the installed CLI. Resume is always prepared by the real Provider.
+      if (mode === 'ordinary' && args[2].kind === 'create') {
+        fact('ordinary-plan', { command: args[0].command, args: args[0].args, kind: args[2].kind })
+        return { plan: args[0] }
+      }
       const prepared = await provider.prepareManagedLaunch!(...args)
-      if (queue || args[2].kind === 'create' && !managedCreate) {
+      if (queue) {
         expect(prepared.nativeActor).toBeUndefined(); expect(prepared).toEqual({ plan: args[0] })
         fact('ordinary-plan', { command: prepared.plan.command, args: prepared.plan.args, kind: args[2].kind })
         return prepared
@@ -369,9 +374,9 @@ esac
   }
   expect((await prepare('create')).nativeActor).toBeUndefined()
   expect((await prepare('resume')).nativeActor).toBeDefined()
-  const [directory, ...extra] = (await readFile(probes, 'utf8')).trim().split('\n')
-  expect(extra).toEqual([])
-  await expect(stat(directory!)).rejects.toMatchObject({ code: 'ENOENT' })
+  const directories = (await readFile(probes, 'utf8')).trim().split('\n')
+  expect(directories).toHaveLength(2)
+  for (const directory of directories) await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
 
   for (const label of ['codex-cli 0.163.0', 'codex-cli 0.165.0', 'codex-cli 2.0.0-preview.1']) {
     await install('identical protocol', label)
@@ -390,8 +395,8 @@ esac
   })
 
   schema.definitions.ThreadResumeParams.required.push('futureMandatoryField')
-  await install('create only')
-  expect((await prepare('create', 'Original prompt')).nativeActor).toBeDefined()
+  await install('incompatible terminal join')
+  expect((await prepare('create', 'Original prompt')).nativeActor).toBeUndefined()
   expect((await prepare('resume')).nativeActor).toBeUndefined()
   schema.definitions.ThreadResumeParams.required.pop()
   delete schema.definitions.ThreadStartParams.properties.historyMode

@@ -20,9 +20,9 @@ export default defineConfig({ root,
     if ((!path.startsWith('packages/core/src/') && !path.startsWith('packages/providers/src/')) || !path.endsWith('.ts')) return
     const original = code
     if (mutation === 'trust-release' && path === 'packages/core/src/providers/codex-managed-capabilities.ts') {
-      const anchor = 'await inspectProtocol(executable.path, env, cwd)'
+      const anchor = 'codexLaunchCapabilities(schema, plan)'
       if (code.split(anchor).length !== 2) throw new Error('Expected one installed protocol observation')
-      code = code.replace(anchor, "(" + anchor + ", { create: true, resume: true })")
+      code = code.replace(anchor, "(" + anchor + ", { create: true, resume: true, steer: true })")
     }
     if (mutation === 'park-preflight' && path === 'packages/core/src/providers/codex-native-input.ts') {
       const anchor = 'if (disconnected) throw listenerUnavailable()'
