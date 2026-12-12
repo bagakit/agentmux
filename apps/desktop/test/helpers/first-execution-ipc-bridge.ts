@@ -174,7 +174,9 @@ export async function owningBridge(actual?: { client: DesktopRuntimeClient; stor
     try { await release?.() } catch (error) { failures.push(error) }
     try { await runtime.dispose() } catch (error) { failures.push(error) }
     try { await workbenchUserState.flushDiagnostics() } catch (error) { failures.push(error) }
-    try { await rm(root, { recursive: true, force: true }) } catch (error) { failures.push(error) }
+    // A Notes lock can still be retired while the private IPC tree is being
+    // removed. Bound filesystem retries and keep reporting a persistent failure.
+    try { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 40 }) } catch (error) { failures.push(error) }
     if (failures.length) throw new AggregateError(failures, 'Private IPC owner cleanup failed: ' + failures.flatMap(error => error instanceof AggregateError ? error.errors : [error]).map(error => error instanceof Error ? error.message : String(error)).join('; '))
   })()
   try { release = await registerIpc({ workbenchUserState, appDocumentSources: () => ({ current: { mode: 'prod', filePath: appFilePath }, loading: null }), initialConfig: config, window: { setBackgroundColor: vi.fn(), id: 77, webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow, runtime,
