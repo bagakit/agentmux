@@ -28,6 +28,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - [跨来源查询](../../packages/core/src/context/query.ts)使用 `context.query`，指定 1 至 8 个 `sources` 和可选的 `range, mention, parentId, threadId, read, after, limit`。默认摘要。仅在所选来源能确认同一原生账号、会话、消息和留存版本时合并副本，发生合并的页用 `copies` 返回跳过的份数。最多检查 100 个候选，返回至多 20 项。按 `more` 判断是否续查，把 `through` 原样传给 `after`。`context.around` 使用返回的 `ref`（来源和序号），按入库顺序向前后各展开默认 2 条、最多 5 条。两者只读本机，覆盖情况按来源分别判断。
 - 来源列表、保存和采集回执中的 `revision` 标识单一来源的名称、策略和进度。`context.source` 和 `context.collect` 可传 `expectedRevision` 锁定所见版本，省略则按当前进度执行。Host 在变更事务中或读取渠道前核对请求指定的条件。来源已停用时，采集请求先按当前权限返回 `CONTROL_PERMISSION_DENIED`。版本或策略不符时本次请求不采集、不写入，返回 `INVALID_CONTROL_REQUEST`，请刷新来源再决定是否重试。
 - 可对 `context.source` 传入准确的 `cancelRange` 结束未完成的补查，保留已有资料和日常游标。仍在补查、存在续页或错误时覆盖为 `partial`，缺少完整证明时为 `unknown`。`context.history` 按本机变化序号列出当前版本摘要，按原时间过滤。`context.item` 在相同来源点读当前版本。详见[参数与回执](../../packages/core/src/context/human-sources.ts)。
+- 本人调用 `context.background-source`（`amux context background-source --input FILE`）传已保存的 `source` 和 `expectedRevision`。候选 `backgroundSource` 由 Host 根据连接器身份映射产生，调用者不能指定另一个目标。Host 复核原账号与目标账号后按原修订创建独立后台来源，已有目标返回 `existing: true`。Mote 无权调用。
+- `feishu-docx` 的 `accountId` 对应原飞书 OpenAPI 用户，`channelId` 使用单份文档标识。能力 `document` 表示最新修改观察，事件 `kind: "document"` 的 `text` 为空，`senderId` 和 `at` 为最后编辑者和修改时间。没有会话目录、正文或历史回填。
+
 - [用户身份连接器](../architecture/context/connectors/human.md)各自声明读写能力。Lark CLI 使用 `feishu-cli` 和完整账号 ID，Lark OpenAPI 沿用 `feishu`。`on-demand` 仅支持本人手动采集和分享本地日期范围，拒绝后台采集、实时订阅与代发。账号和来源不可跨连接器替换。
 - 本机用户可调用 `context.accounts` 列出一个用户身份连接器的已保存账号 ID、是否指定自定义文件和默认文件存在状态。列举不联系平台，不返回令牌或文件路径。采用自定义文件时不列出被覆盖的账号。保存个人令牌只在受信任的本机 Desktop 入口进行，不经 RPC 或 CLI。
 - 本机用户可在原 Host 主动调用 `context.account`，指定用户身份连接器和可选的精确账号 ID。省略账号时，OpenAPI 检查自定义文件或默认文件，CLI 检查当前配置。指定账号时，平台回执必须匹配该账号。Host 仅返回连接器与用户账号 ID。该操作无需 Mote 或订阅，不读会话、不授予权限。Agent 无权调用。后续采集和代操作仍须核对所选来源的原账号。
@@ -85,7 +88,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 原有日历开关、`reuse`、`shared` 和既有回执仍按原格式读写。显式目标和事件逐次新建需要支持这些字段的 Host 与客户端。旧客户端严格校验整页，遇到新记录可能解码失败，写入结果须由匹配客户端查原版本，不能盲重试。新增规则在库内使用 `conversationEnabled`，旧 Host 不会按旧策略启用它们。旧 Host 仍可能推进采集游标或取消待投批次。已接单或结果未知时须按[分层更新与回切](../design/behavior/session-recovery.md#分层更新与回切)保全原库和新增事实，不让旧 Host 接管新库写入。
 
-`rule` 包含 `event`（群消息 `group`、原生提及本人 `mention`、收到私聊 `direct`）、`thread`（本 Mote 共用 `shared`、规则专属 `reuse` 或逐次新建 `per-occurrence`）、`prompt`、`debounceMs`、`maxWaitMs` 和 `revision`。创建用 0，修改、暂停和继续使用原修订。先读后改，结果未知先查原规则。合并间隔可为 0，最长等待为 1 到 3600000 毫秒且不得小于间隔。只有支持原生分类的实时来源可以启用，归档授权与代操作批准不会转换为执行资格。
+`eventTypes` 给出来源可用的事件，缺省沿用三种聊天事件。Host 在启用时复核支持范围。
+
+`rule` 包含 `event`（群消息 `group`、原生提及本人 `mention`、收到私聊 `direct`、观察到他人修改文档 `document`）、`thread`（本 Mote 共用 `shared`、规则专属 `reuse` 或逐次新建 `per-occurrence`）、`prompt`、`debounceMs`、`maxWaitMs` 和 `revision`。创建用 0，修改、暂停和继续使用原修订。先读后改，结果未知先查原规则。合并间隔可为 0，最长等待为 1 到 3600000 毫秒且不得小于间隔。只有支持原生分类的实时来源可以启用，归档授权与代操作批准不会转换为执行资格。
 
 批次状态从 `pending` 进入待确认的 `unknown` 或投递前终止的 `cancelled`。原输入确认后为 `accepted`，仅有对应原生结果才能标为 `completed` 或 `failed`。投递只含原配置指令、事件类别、数量与回执引用，不携带原文、账户、发言人或外部会话地址。Thread 成员资格不授予个人历史访问、转发或代发送权限。详见[执行与存储](../architecture/system-ownership.md#automation)。
 
