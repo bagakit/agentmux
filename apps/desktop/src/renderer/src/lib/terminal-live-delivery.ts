@@ -12,23 +12,21 @@ export type TerminalLiveChange = TerminalLiveOutputChunk | AgentMuxTerminalResiz
 
 type BatchTimer = AgentMuxDesktopApi['waitForTerminalBatch']
 type Wake = { deadline: number; waiters: Set<() => void> }
-const hiddenWakes = new WeakMap<Document, Wake>()
+let hiddenWake: Wake | undefined
 
-/** One in-flight Main timer per hidden document. Otherwise keep the ordinary task turn. */
-function hiddenWake(document: Document, now: number, deadline: number, wait: BatchTimer) {
-  const wake = hiddenWakes.get(document)
-  if (wake) {
-    // Never revive an abandoned wait or extend a reader's deadline.
-    if (wake.waiters.size && now < wake.deadline && wake.deadline <= deadline) return wake.waiters
+/** The scheduled wake survives an individual reader's early flush. */
+function joinHiddenWake(now: number, deadline: number, wait: BatchTimer) {
+  if (hiddenWake) {
+    if (now < hiddenWake.deadline && hiddenWake.deadline <= deadline) return hiddenWake.waiters
     return
   }
   const waiters = new Set<() => void>()
   const release = () => {
-    hiddenWakes.delete(document)
+    hiddenWake = undefined
     for (const finish of waiters) finish()
   }
   try { wait(deadline - now).then(release, release) } catch { return }
-  hiddenWakes.set(document, { deadline, waiters })
+  hiddenWake = { deadline, waiters }
   return waiters
 }
 
@@ -70,11 +68,12 @@ export class TerminalLiveDelivery {
   }
 
   // Only the drain owner waits. New bytes never reset its deadline.
-  waitForBatch(document: Document, wait: BatchTimer): Promise<void> | undefined {
+  waitForBatch(wait: BatchTimer): Promise<void> | undefined {
     const now = performance.now(), delay = this.nextBatchAt - now
     if (delay <= 0) return
+    // A retained terminal can move to a different DOM. Its timers still run in this realm.
     const hidden = document.visibilityState === 'hidden'
-    const waiters = hidden ? hiddenWake(document, now, this.nextBatchAt, wait) : undefined
+    const waiters = hidden ? joinHiddenWake(now, this.nextBatchAt, wait) : undefined
     if (hidden && !waiters) return
     return new Promise<void>(resolve => {
       let timer: ReturnType<typeof setTimeout> | undefined

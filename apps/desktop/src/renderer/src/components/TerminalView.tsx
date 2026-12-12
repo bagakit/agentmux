@@ -1990,7 +1990,7 @@ function TerminalViewOwner({
       (liveDrainBoundary !== null && cursor >= liveDrainBoundary.throughByte && resizeRevision >= liveDrainBoundary.resizeRevision)
 
     const yieldLiveBatch = (): Promise<void> => {
-      const wait = !visibleRef.current && liveDrainBoundary === null && delivery.waitForBatch(terminalRoot.ownerDocument, api.waitForTerminalBatch)
+      const wait = !visibleRef.current && liveDrainBoundary === null && delivery.waitForBatch(api.waitForTerminalBatch)
       if (!wait) return yieldTerminalWork()
       // Reveal is immediate. Coincident background deadlines still share turns.
       return wait.then(() => disposed || visibleRef.current ? undefined : yieldTerminalWork())
