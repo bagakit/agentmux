@@ -104,6 +104,7 @@ export { correctKnowledge, parseKnowledgeCorrection, KNOWLEDGE_FILE_MAX_BYTES, t
 export * from './knowledge-memory.js'
 export * from './knowledge-memory-bench.js'
 export * from './survey-site-notes.js'
+export * from './knowledge-site.js'
 export * from './goal-evidence.js'
 export * from './public-rpc-schedules.js'
 export * from './public-rpc-native-desktop.js'

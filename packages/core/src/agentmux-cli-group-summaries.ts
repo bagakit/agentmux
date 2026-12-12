@@ -84,6 +84,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'message.federation': 'Exchange signed messages and review admission across Cores.',
   'message.inbox': 'Check deliveries, acknowledge a batch or stop reminders for handled originals.',
   'message.pending': 'Review, edit, send, stop, archive or restore queued messages.',
+  'knowledge.site': 'Consult or revise a site note for one confirmed hostname.',
   'knowledge.playbook': 'Read one local knowledge procedure.',
   'mote.playbook': 'Read a local Mote coordination manual.',
 

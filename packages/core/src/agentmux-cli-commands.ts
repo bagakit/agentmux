@@ -1,4 +1,5 @@
 import { discoveryLimits } from './context/discovery.js'
+import { parseSiteNoteWrite, siteNoteHostname } from './knowledge-site.js'
 import { parseMemoryRequest } from './knowledge-memory.js'
 import { parseMemoryReview } from './knowledge-memory-bench.js'
 import { parseKnowledgeCorrection } from './knowledge-correction.js'
@@ -131,7 +132,7 @@ export interface AgentMuxCliCommand {
   method: string
   rpcMethod?: string
   /** A Core composition over the same caller's existing RPCs, in first-use order. */
-  composes?: readonly (keyof import('./public-rpc-files.js').FileParameterMap)[]
+  composes?: readonly import('./public-rpc.js').AgentMuxRpcMethod[]
   usage: string
   summary: string
   details?: string
@@ -565,13 +566,13 @@ Review result.operation.state and each item before applying. An unknown result r
   command('topic.knowledge.ls', '--topic ID [--limit N] [--entry-resources]', 'Discover saved entries and original document names in one exact Topic or Mote content; documents retain bounded file.read targets.', { '--topic': 'data', '--limit': 'value', '--entry-resources': 'boolean' }, f => ({ topicId: id(f, '--topic', true), ...numbers(f, { '--limit': 'limit' }), ...(f.booleans.has('--entry-resources') ? { includeEntryResources: true } : {}) })),
   command('topic.knowledge.search', '--query TEXT [--space ID] [--topic ID] [--limit N] [--entry-resources]', 'Search saved entries and original document names and text; documents are original files, not classified knowledge. Read unavailable for omitted or partial work.', { '--space': 'data', '--topic': 'data', '--query': 'data', '--limit': 'value', '--entry-resources': 'boolean' }, f => ({ query: value(f, '--query', true)!, ...fields(f, { '--space': 'spaceId', '--topic': 'topicId' }), ...numbers(f, { '--limit': 'limit' }), ...(f.booleans.has('--entry-resources') ? { includeEntryResources: true } : {}) })),
   command('topic.knowledge.history', '[--space ID] [--topic ID] [--query TEXT] [--search ID] [--limit N]', 'Read retained original knowledge search observations without repeating searches or reading document bodies.', { '--space': 'data', '--topic': 'data', '--query': 'data', '--search': 'data', '--limit': 'value' }, f => ({ ...fields(f, { '--space': 'spaceId', '--topic': 'topicId', '--query': 'query', '--search': 'searchId' }), ...numbers(f, { '--limit': 'limit' }) }), 'Use the original searchId from topic knowledge search observation.record. Filters match the original Project, query and Topic exactly. Retention, hasMore and unavailable remain explicit; an absent record never proves a search did not run.'),
-  command('topic.knowledge.read', '--topic ID --entry ID [--expected-resource FILE|-]', 'Read one exact knowledge entry, its sources and content revision.',
-    { '--topic': 'data', '--entry': 'data', '--expected-resource': 'data' }, async f => {
+  command('topic.knowledge.read', '--topic ID --entry ID [--ordinary-topic] [--expected-resource FILE|-]', 'Read one exact knowledge entry, its sources and content revision.',
+    { '--topic': 'data', '--entry': 'data', '--expected-resource': 'data', '--ordinary-topic': 'boolean' }, async f => {
       const file = value(f, '--expected-resource')
-      return { topicId: id(f, '--topic', true), entryId: id(f, '--entry', true), ...(file
+      return { topicId: id(f, '--topic', true), entryId: id(f, '--entry', true), ...(f.booleans.has('--ordinary-topic') ? { ordinaryTopic: true } : {}), ...(file
         ? { expectedResource: parseTopicKnowledgeResource(await readControlJsonInput(file, 'Original Topic resource')) } : {}) }
-    }, 'For a saved draft, freeze the original hostId, workspaceId, workspacePath, zoneId and zonePath. A bound reply confirms the same resource. Use topic inspect for the Topic identity (directoryPath is zonePath) and the original Workspace root for workspacePath.'),
-  command('topic.knowledge.write', '--input FILE|-', 'Save a typed knowledge entry at its exact expectedRevision without starting or messaging an Agent.', { '--input': 'data' }, async f => await readControlJsonInput(value(f, '--input', true)!, 'Topic knowledge') as Record<string, unknown>, 'JSON {topicId,entryId,title,content,form,certainty,sources,scope?,expectedRevision,expectedResource?}. Choose form reference or derived and certainty fact, inference, proposal or decision. Include the sources array. Set expectedRevision to null for creation. The optional expectedResource verifies the original Host, Workspace root and Topic Zone and directory. Read the original revision before editing. ' + SAVE_NOTICE),
+    }, 'Use --ordinary-topic to exclude Motes and obtain the original resource even for an absent entry. For a saved draft, freeze the original hostId, workspaceId, workspacePath, zoneId and zonePath. A bound reply confirms the same resource. Use topic inspect for the Topic identity (directoryPath is zonePath) and the original Workspace root for workspacePath.'),
+  command('topic.knowledge.write', '--input FILE|-', 'Save a typed knowledge entry at its exact expectedRevision without starting or messaging an Agent.', { '--input': 'data' }, async f => await readControlJsonInput(value(f, '--input', true)!, 'Topic knowledge') as Record<string, unknown>, 'JSON {topicId,entryId,title,content,form,certainty,sources,scope?,expectedRevision,expectedResource?,ordinaryTopic?}. Set ordinaryTopic to true with the resource from --ordinary-topic to exclude Motes. Choose form reference or derived and certainty fact, inference, proposal or decision. Include the sources array. Set expectedRevision to null for creation. The optional expectedResource verifies the original Host, Workspace root and Topic Zone and directory. Read the original revision before editing. ' + SAVE_NOTICE),
   empty('topic.migrate.preview', 'Preview existing local Topic identities and exact category changes without writing.'),
   command('topic.migrate.apply', '--revision NUMBER', 'Apply the inspected local Topic organization at its exact spatial revision.', { '--revision': 'value' }, f => ({ expectedRevision: Number(value(f, '--revision', true)) }), 'Read topic migrate preview first. The original owner preserves content and writes a backup before the spatial change. ' + SAVE_NOTICE),
   command('space.project-topic.create', '--space ID --from-zone ID --topic ID --title TEXT --revision N',
@@ -2108,6 +2109,14 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
     'JSON {mode:"check"|"apply",sourceRef,scopeRef,spaceId?,entry,index?}. References are caller labels, not authority. Each edit: {path,expectedResource,expectedRevision,before,after,keep?:string[],exclude?:string[]}. Use the Zone-relative path and full resource and revision from file read. One Zone, distinct ordinary Markdown files up to 1 MiB. Supply one unique literal before and its replacement after. For a confirmed missing file use null for both before and expectedRevision. To withdraw, use empty after with remaining content and a specific exclude marker. keep protects unique existing literals. exclude forbids stale or foreign literals. Up to 16 per list. Use opaque references, never private transcripts.',
     'check is read-only. different previews the proposed revision for one unambiguous repair. current describes text only, never authorship. apply uses file.read and conditional file.write or file.create once per change, reads back the saved version, then handles the optional index. verified requires matching original, body and revision. current needs no write. For partial, review or unknown retain the request, check both originals and resolve conflicts before a newly authorized change. A matching body cannot establish a lost write. Never automatically retry. No Notebook, typed entry or permission override. Optional cooling:true copies an exact block of closed local Markdown list links from MEMORY.md to sibling HISTORY.md. entry.after is the block alone on create, or entry.before plus newline plus block. index.after is one shorter - [History](HISTORY.md) link, or empty with the existing link in index.keep. Check before separate authorized apply.'),
     composes: ['file.read', 'file.write', 'file.create'] },
+  { ...command('knowledge.site.read', '--hostname HOST', 'Look up one hostname in the personal Survey Topic. Does not create or visit anything.',
+    { '--hostname': 'data' }, f => ({ hostname: siteNoteHostname(value(f, '--hostname', true)) }),
+    'Pass only the confirmed HTTP(S) hostname. Results are disabled, missing or found. Keep target unchanged for a later write. Read amux knowledge playbook site for scope, evidence and reuse.'),
+    composes: ['settings.inspect', 'topic.knowledge.read'] },
+  { ...command('knowledge.site.write', '--input FILE|-', 'Save a verified site note at the original revision. Requires enabled site notes and an authorized target.',
+    { '--input': 'data' }, async f => parseSiteNoteWrite(await readControlJsonInput(value(f, '--input', true)!, 'Site note')),
+    'JSON {target,content}. Pass the entire target from knowledge site read and the revised Markdown, including existing useful details. Only the personal destination can create the Survey Topic on first save. On conflict refresh and merge. On an unknown receipt check the original entry before deciding.'),
+    composes: ['settings.inspect', 'topic.knowledge.read', 'topic.create', 'topic.knowledge.write'] },
   ...AGENTMUX_CLI_PLAYBOOKS.map(({ method, guide, summary }) => ({
     ...empty(method, summary), local: true, playbook: guide
   })),
