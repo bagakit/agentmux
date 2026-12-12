@@ -32,13 +32,16 @@ import { ScratchTopics } from './mote-resources.js'
 import { MoteConnectionTargetOwner } from './mote-connection-target.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { TopicKnowledgeOwner } from './topic-knowledge.js'
+import { topicStorageMaintenance } from './topic-storage-upgrade.js'
 import { TopicSpatialOwner } from './topic-spatial-owner.js'
 import { TopicSearchHistoryOwner } from './topic-search-history.js'
 
 import { createHostMoteGroupFiles } from './mote-group-files.js'
 import type { HostMoteGroupFiles } from './mote-group.js'
 
-type ContentPorts = { moteGroupFiles: HostMoteGroupFiles; moteTargets: MoteConnectionTargetOwner<WorkspaceRecord> } & Pick<AgentMuxRpcServiceOptions, 'files' | 'topics' | 'notebookStore' | 'notebookObservation' | 'agentPromotions'>
+export { upgradeTopicStorage } from './topic-storage-upgrade.js'
+
+type ContentPorts = { topicStorage: ReturnType<typeof topicStorageMaintenance>; moteGroupFiles: HostMoteGroupFiles; moteTargets: MoteConnectionTargetOwner<WorkspaceRecord> } & Pick<AgentMuxRpcServiceOptions, 'files' | 'topics' | 'notebookStore' | 'notebookObservation' | 'agentPromotions'>
 /** Borrows the original configuration, spatial graph and Notes storage. No Desktop connection. */
 export function createHostContent(options: {
   configurationPath: string
@@ -200,7 +203,9 @@ export function createHostContent(options: {
   const moteTargets = new MoteConnectionTargetOwner({ workspace,
     topology: async () => (await options.spatial.read())?.graph ?? null,
     topicForDirectory: (owner, directory) => scratch.readForDirectory(owner, directory) })
-  return { files: publicFiles, moteTargets,
+  const topicStorage = topicStorageMaintenance({ state: options.spatial, files: ordinary,
+    workspace: () => workspace(SCRATCH_WORKSPACE_ID) })
+  return { files: publicFiles, moteTargets, topicStorage,
     moteGroupFiles: createHostMoteGroupFiles({ spatial: options.spatial, workspace, topics: scratch, files: ordinary }), notebookStore, notebookObservation, agentPromotions, topics: {
     call: async <M extends TopicMethod>(method: M, params: TopicParams<M>, context?: AgentMuxRpcCallContext): Promise<TopicResult<M>> => {
       const content = await owners()
@@ -219,7 +224,9 @@ export function createHostContent(options: {
       const topics = new TopicKnowledgeOwner(scratch, files, workspace, history, () => assertPromotionEnabled(options.configurationPath))
       topics.setFileReadPort(content.files)
       topics.setSpatialPort(new TopicSpatialOwner({ state: options.spatial, workspace, topics: () => topics.listTopicSnapshots(), categories: () => topics.listCategories(), ensureDefaultCategory: () => topics.ensureDefaultCategoryContent() }))
-      return topics.call(method, params, context)
+      const result = await topics.call(method, params, context)
+      topicStorage.changed(method, result)
+      return result
     }
   } }
 }
