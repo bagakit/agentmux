@@ -143,7 +143,9 @@ const ipcSource = readFileSync(process.env.AGENTMUX_COLD_IPC_SOURCE ?? resolve(i
 function ipcFunction(name: string, ports: Record<string, unknown>) {
   const file = ts.createSourceFile('ipc.ts', ipcSource, ts.ScriptTarget.Latest, true)
   const found: ts.Node[] = []
+  const functions = new Map<string, ts.FunctionDeclaration>()
   function walk(node: ts.Node) {
+    if (ts.isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node)
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === name && node.initializer) found.push(node.initializer)
     if (ts.isCallExpression(node) && ['handleWithEvent', 'handle'].includes(node.expression.getText(file)) && node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === name) found.push(node.arguments[1]!)
     ts.forEachChild(node, walk)
@@ -164,7 +166,9 @@ function ipcFunction(name: string, ports: Record<string, unknown>) {
     return handlers.get(name)!
   }
   expect(found).toHaveLength(1)
-  const code = ts.transpile(`const execute = ${found[0]!.getText(file)}`, { target: ts.ScriptTarget.ES2022 })
+  const handler = found[0]!
+  const definition = ts.isIdentifier(handler) ? functions.get(handler.text) : handler
+  const code = ts.transpile(`const execute = ${definition!.getText(file)}`, { target: ts.ScriptTarget.ES2022 })
   return new Function(...Object.keys(ports), code + ';return execute')(...Object.values(ports))
 }
 function mainPorts(manager: BrowserViewManager, graph = savedGraph()) {
@@ -181,7 +185,7 @@ describe('cold Browser ownership through the original Main owner', () => {
     const { manager, views } = fixture(), ports = mainPorts(manager, savedGraph(30))
     const list = ipcFunction('browser:listTargets', { ...ports,  workspace: vi.fn(),
       browsers: manager, app: { getAppMetrics: () => [] }, externalBridge: { membershipCoverage: 'complete', list: () => [] }, coldBrowserTargets, browserResourceLocations })
-    const { targets }: { targets: AgentMuxBrowserTarget[] } = await list({})
+    const { targets }: { targets: AgentMuxBrowserTarget[] } = await list()
     expect(views).toHaveLength(0); expect(targets).toHaveLength(30)
     expect(targets.every(target => target.status === 'unavailable' && target.navigationId === undefined && target.capabilities.length === 0)).toBe(true)
     expect(parseBrowserTargetsResult({ coverage: 'complete', targets }).targets).toEqual(targets)
@@ -195,7 +199,7 @@ describe('cold Browser ownership through the original Main owner', () => {
     const list = ipcFunction('browser:listTargets', { ...ports,  workspace: vi.fn(),
       browsers: manager, app: { getAppMetrics: () => [] }, externalBridge: { membershipCoverage: 'complete', list: () => [] }, coldBrowserTargets, browserResourceLocations })
     const before = manager.resourceTargets(null)
-    const result = await list({})
+    const result = await list()
     expect(result.targets).toEqual(before); expect(result.warning).toContain('unconfirmed')
     expect(views).toHaveLength(1); expect(views[0]!.webContents.loads).toEqual(['https://fixture.invalid/live'])
     expect(views[0]!.webContents.dead).toBe(false)
