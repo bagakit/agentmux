@@ -675,6 +675,62 @@ describe('safe native Browser release', () => {
       ? { status: 'released', reasons: [] } : { status: 'retained', reasons: ['document-used'] })
   })
 
+  it('keeps a promoted Profile protected without attributing old transfers or players to it', async () => {
+    const f = await quiet(), download = new EventEmitter()
+    f.contents.session.emit('will-download', {}, download, f.contents)
+    f.contents.emit('media-started-playing')
+    const switched = await f.manager.switchProfile('original-browser', 'replacement-profile')
+    download.emit('done', {}, 'completed')
+    expect(await f.manager.release('original-browser', switched.navigationId)).toMatchObject({
+      status: 'unknown', reasons: ['document-unconfirmed']
+    })
+  })
+
+  it.each(['ended', 'paused', 'playing', 'replaced', 'unknown', 'navigation', 'resumed', 'ambiguous'] as const)(
+    'checks original media before releasing a page after a native pause (%s)', async state => {
+      const f = await quiet()
+      const player = { isConnected: true, ended: false, paused: false, currentTime: 16 }
+      const players = state === 'ambiguous' ? [player, { ...player }] : [player]
+      const document = { querySelectorAll: () => players }
+      const world = createContext({ document, window: { frames: [] } })
+      const pause = deferred()
+      let probes = 0
+      f.contents.executeJavaScriptInIsolatedWorld.mockImplementation(async (_world, scripts) => {
+        probes++
+        if (state === 'unknown') throw new Error('No native media observation')
+        const result = runInContext(scripts[0]!.code, world)
+        if (probes === 2 && state === 'resumed') await pause.promise
+        return result
+      })
+      const start = () => f.contents.emit('media-started-playing')
+      const tick = () => new Promise<void>(resolve => setImmediate(resolve))
+      start()
+      await tick()
+      expect(await f.manager.release('original-browser', f.nav())).toMatchObject({ status: 'retained', reasons: ['media'] })
+      player.ended = state !== 'paused' && state !== 'playing'
+      player.paused = state !== 'playing'
+      if (state === 'replaced') {
+        player.isConnected = false
+        players[0] = { ...player, isConnected: true }
+      }
+      if (state === 'navigation') f.contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url })
+      f.contents.emit('media-paused')
+      await tick()
+      if (state === 'resumed') {
+        player.ended = false
+        player.paused = false
+        start()
+        pause.resolve()
+        await tick()
+      }
+      if (state === 'ended') {
+        expect(await f.manager.release('original-browser', f.nav())).toMatchObject({ status: 'released', reasons: [] })
+      } else {
+        expect((await f.manager.release('original-browser', f.nav())).reasons).toContain('media')
+        expect(f.contents.close).not.toHaveBeenCalled()
+      }
+    })
+
   it('preserves a vetoed owner and does not reissue an unknown native close',async()=>{
     vi.useFakeTimers();const f=await quiet(),nav=f.nav()
     f.contents.close.mockImplementation(()=>f.contents.emit('will-prevent-unload'))
