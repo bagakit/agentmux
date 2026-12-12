@@ -272,6 +272,20 @@ it('uses Slack receiver recovery for the original authorization, platform delay 
   expect(wire.calls.filter(c => c.method === 'users.conversations')).toHaveLength(1)
 })
 
+it('a disconnected Slack receiver no longer reports the last socket’s intake as ready', async () => {
+  const wire = slackTransport(), adapter = new SlackAdapter()
+  cleanup.push(() => adapter.close())
+  const receiver = await adapter.transport.start({ config: slackConfig, credential: slackCredential, signal: new AbortController().signal,
+    storage: () => { throw Error('unexpected storage') }, receive: vi.fn().mockImplementation(async (_event, ack) => ack()) })
+  await until(() => expect(receiver.lifecycle().state).toBe('ready'))
+  wire.mention('907')
+  await until(() => expect(receiver.observation().intake.state).toBe('ready'))
+  wire.sockets[0]!.incoming({ type: 'disconnect', reason: 'refresh_requested' })
+  await until(() => expect(receiver.closed.aborted).toBe(true))
+  expect(receiver.observation().intake.state).toBe('unknown')
+  expect(wire.acks).toEqual(['907'])
+})
+
 it('reconnects the real Slack Host without replaying input or honoring an old socket', async () => {
   const f = await fixture(), { wire } = f
   // Socket construction precedes the hello and binding handshake. Start this
