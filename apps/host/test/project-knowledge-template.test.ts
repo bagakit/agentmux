@@ -270,7 +270,7 @@ it.each(['lost reply', 'replacement'])('stops after a Topic directory %s and ins
   expect(await readdir(join(f.zonePath, '.amux/topics', topic.topicId))).toEqual([])
 }, 30000)
 
-it('routes the compiled template CLI to the original Host and verifies the target through a read-only check', async () => {
+it('uses the compiled CLI to inspect project files and index Topic Markdown only on explicit request', async () => {
   const f = await fixture()
   const configurationPath = join(f.root, 'host.json')
   await writeFile(configurationPath, JSON.stringify({
@@ -280,8 +280,9 @@ it('routes the compiled template CLI to the original Host and verifies the targe
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [], topics: topics! })
   await server.start()
   try {
-    const invoke = async (request: object) => runCompiledObjectCli(['topic', 'knowledge', 'template', '--input', '-'],
-      objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path }), JSON.stringify(request))
+    const env = objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path })
+    const invoke = (request: object, command: 'template' | 'source' = 'template') =>
+      runCompiledObjectCli(['topic', 'knowledge', command, '--input', '-'], env, JSON.stringify(request))
     const preview = await invoke({ ...f.target, action: 'preview' })
     expect(preview.code, preview.stderr).toBe(0)
     const request = { ...f.target, action: 'apply', expectedPreview: JSON.parse(preview.stdout).result.preview, operationId: 'initialize-docs' }
@@ -296,6 +297,26 @@ it('routes the compiled template CLI to the original Host and verifies the targe
     const check = await invoke({ ...f.target, action: 'inspect', operationId: request.operationId })
     expect(check.code, check.stderr).toBe(0)
     expect(JSON.parse(check.stdout).result.items[0].status).toBe('exists')
+    const topic = await f.topic('23456789ABCD')
+    const path = '.amux/topics/' + topic.topicId
+    const plan = await invoke({ ...topic, action: 'preview' })
+    expect(plan.code, plan.stderr).toBe(0)
+    const created = await invoke({ ...topic, action: 'apply', expectedPreview: JSON.parse(plan.stdout).result.preview,
+      operationId: 'initialize-topic' })
+    expect(created.code, created.stderr).toBe(0)
+    const receipt = JSON.parse(created.stdout).result
+    expect(receipt.topicId).toBe(topic.topicId)
+    expect(receipt.items[3]).toMatchObject({ path: path + '/README.md', status: 'created' })
     expect(await readFile(join(f.zonePath, 'README.md'), 'utf8')).toBe('edited')
+    const { spaceId, resource } = topic
+    await writeFile(join(f.zonePath, path, 'README.md'), '# Topic evidence')
+    expect(await topics!.call('topic.knowledge.project', { spaceId })).toMatchObject({ revision: 0, sources: [] })
+    const added = await invoke({ spaceId, expectedRevision: 0, action: 'add', source: { kind: 'directory', path, resource } }, 'source')
+    expect(added.code, added.stderr).toBe(0)
+    const found = await runCompiledObjectCli(['topic', 'knowledge', 'project', '--space', spaceId, '--query', 'evidence'], env)
+    expect(found.code, found.stderr).toBe(0)
+    expect(JSON.parse(found.stdout).result).toMatchObject({ revision: 1, unavailable: [], documents: [
+      { sourceIndex: 0, path: path + '/README.md', snippet: '# Topic evidence' }
+    ] })
   } finally { await server.stop() }
 }, 60000)
