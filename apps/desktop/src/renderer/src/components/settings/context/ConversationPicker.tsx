@@ -297,7 +297,7 @@ export function SavedSourcePicker({ active, onSelect }: { active: boolean; onSel
               const item = page.sources[Number(event.target.value)]
               if (item) onSelect(item)
             }}>
-              <option value="" disabled>Choose a saved conversation</option>
+              <option value="" disabled>Choose a saved source</option>
               {page.sources.map(({ source, displayName }, index) => <option value={index} key={JSON.stringify(source)}>
                 {humanConnectorName(source.adapterId)} · {displayName && displayName + ' · '}{source.channelId} · {source.accountId}
               </option>)}

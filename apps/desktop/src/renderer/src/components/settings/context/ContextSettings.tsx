@@ -14,7 +14,7 @@ import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
 import { ContextScene } from './ContextScene'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
-import { validChannelId } from './HumanConnectorCatalog'
+import { larkDocument, validChannelId } from './HumanConnectorCatalog'
 import { LocalMotePane, type Home } from './LocalMotePane'
 import { useContextRead } from './useContextRead'
 import './ContextAccess.css'
@@ -71,6 +71,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const key = draftKey(home.id, savedMode, saved?.source)
   const adapterId = savedMode ? saved?.source.adapterId : account?.adapterId
   const connector = connectors?.find(item => item.adapterId === adapterId)
+  const document = adapterId === larkDocument.id
   const archiveOnly = !!connector?.capabilities.includes('on-demand')
   const history = archiveOnly || form.history
   useLayoutEffect(() => {
@@ -101,7 +102,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
     const pending = subscribe({
       subscriptionId: request, target: home.target, userId: 'local', source, receiving,
       ...(saved && { expectedRetention: saved.retention }),
-      scope: { read, ...(range && { range }) }
+      scope: { read: document ? 'metadata' : read, ...(range && { range }) }
     })
     const submitting = { ...form, pending, error: undefined }
     drafts.set(key, submitting)
@@ -142,7 +143,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
         {saved ? <div className="context-line">
           <div><ConversationTitle source={saved.source} displayName={current?.displayName ?? saved.displayName} /><p>Account <code>{saved.source.accountId}</code></p>
             {current ? <>
-              <p>{current.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
+              <p>{document ? 'This source records the latest observed change.' : current.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
                 'New records may include full messages.'}</p>
               {!confirmed && <p role="alert">Retention changed from {levels[saved.retention].toLowerCase()} to {levels[current.retention].toLowerCase()}.
                 <Button onClick={() => edit({ saved: { source: current.source, retention: current.retention } })}>Use current retention</Button>
@@ -162,16 +163,16 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
         }} />}
       {(saved || account) && <fieldset>
         <ConversationPicker picker={picker} choice={chat} onSelect={chat => edit({ chat })}>
-          <GrantPolicy form={form} edit={edit} available={!!connector} archiveOnly={archiveOnly}
+          <GrantPolicy documents={document} form={form} edit={edit} available={!!connector} archiveOnly={archiveOnly}
             automation={!!connector?.capabilities.includes('automation')} />
           <p className="context-policy-note" data-context-boundary="retention">
             {saved && !current ? check.error || check.page ? 'Current source retention could not be confirmed.' : 'Checking the current source retention…'
-              : contextRetentionNotice(current?.retention, read)}
+              : document ? 'No title or document text is shared.' : contextRetentionNotice(current?.retention, read)}
           </p>
           <div className="context-line context-grant-review">
             <div>
               {source && <GrantTarget name={home.name} source={source} />}
-              <GrantLimits read={read} history={history} available={!!connector} />
+              <GrantLimits documents={document} read={read} history={history} available={!!connector} />
             </div>
             <Button variant="primary" disabled={!confirmed || !connector || !source || (history && !range)} onClick={submit}>
               {form.pending ? 'Granting…' : 'Grant read access'}
@@ -263,7 +264,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
         onGranted={item => { clear(navigationRequest); go(null); setGrant(item) }} />)}
     <section>
       <div className="context-line">
-        <h3>{access ? 'Read access' : 'Subscribed conversations'}</h3>
+        <h3>{access ? 'Read access' : 'Subscribed sources'}</h3>
         <Button disabled={action.saving} onClick={() => go(after)}>Refresh</Button>
       </div>
       {focus && <div className="context-line"><p>Showing the selected grant.</p>
@@ -281,7 +282,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
       {action.error && <p role="alert">{subject?.source.channelId} · {action.error}</p>}
       {discovery.error && <p role="alert">{discovery.error} <Button onClick={discovery.reload}>Retry connectors</Button></p>}
       {error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading conversations…</p> :
-        !page.subscriptions.length ? <p>{focus ? 'This grant is no longer available.' : after ? 'No more conversations.' : 'No conversations shared with this Mote yet.'}</p> :
+        !page.subscriptions.length ? <p>{focus ? 'This grant is no longer available.' : after ? 'No more sources.' : 'No sources shared with this Mote yet.'}</p> :
         <ul>{page.subscriptions.map(item => {
           const { subscriptionId: id, source, pending, reviewed, issue, more, collectedAt } = item
           const tool = selected?.id === id ? selected.tool : undefined

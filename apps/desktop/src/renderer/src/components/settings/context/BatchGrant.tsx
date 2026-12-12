@@ -6,6 +6,7 @@ import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { api } from '../../../lib/api'
 import { defaultPolicy, GrantLimits, GrantPolicy, levels, ReadingScope, subscribe } from './BatchGrantPolicy'
 import { ConversationTitle, sourceKey } from './ContextConversation'
+import { larkDocument } from './HumanConnectorCatalog'
 import { parseRange } from './ContextRange'
 import type { useHumanConnectors } from './HumanConnectors'
 import type { Home } from './LocalMotePane'
@@ -107,6 +108,8 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
   const saved = entries.filter(entry => entry.result?.item)
   const { known, issue } = useExistingGrants(home, entries, subscriptions, paginated)
   const capabilities = new Map(connectors?.map(item => [item.adapterId, item.capabilities]))
+  const documents = entries.every(({ saved }) => saved.source.adapterId === larkDocument.id)
+  const hasDocuments = entries.some(({ saved }) => saved.source.adapterId === larkDocument.id)
   const archiveOnly = entries.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('on-demand'))
   const automation = entries.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('automation'))
   const available = entries.some(({ saved }) => capabilities.has(saved.source.adapterId))
@@ -173,7 +176,7 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
       const request = entry.request ?? crypto.randomUUID()
       const result = await subscribe({
         subscriptionId: request, target: home.target, userId: 'local', source, expectedRetention: retention,
-        receiving: policy.receiving, scope: { read: policy.read, ...(range && { range }) }
+        receiving: policy.receiving, scope: { read: source.adapterId === larkDocument.id ? 'metadata' : policy.read, ...(range && { range }) }
       })
       results.set(entry.key, { ...entry, request, result })
     }).then(() => {
@@ -223,14 +226,15 @@ export function BatchGrant({ home, selection, drafts, connectors, subscriptions,
     {!!confirmed && <p role="status">{confirmed} of {entries.length} grants confirmed for {home.name}.</p>}
     {!complete && <>
       <fieldset disabled={!!pending || !!saved.length}>
-        <GrantPolicy form={policy} available={available} archiveOnly={archiveOnly} automation={automation}
+        <GrantPolicy documents={documents} form={policy} available={available} archiveOnly={archiveOnly} automation={automation}
           edit={next => show({ ...draft, policy: { ...policy, ...next }, entries: entries.map(({ key, saved }) => ({ key, saved })) })} />
-        <p className="context-policy-note">Each source keeps its own retention policy. Saved history may include text even when new records contain only metadata.</p>
+        <p className="context-policy-note">{!documents && 'Each chat keeps its own retention policy. Saved history may include text even when new records contain only metadata.'}
+          {hasDocuments && (documents ? 'No document titles or text are shared.' : ' Documents share only the editor and time, regardless of the chat reading level.')}</p>
       </fieldset>
       <div className="context-line context-grant-review">
         <div>
           <p className="context-grant-target"><strong>{home.name}</strong> · {ready.length} of {entries.length} sources ready</p>
-          <GrantLimits read={policy.read} available={available} history={history} />
+          <GrantLimits documents={documents} read={policy.read} available={available} history={history} />
         </div>
         <Button variant="primary" disabled={disabled} onClick={submit}>
           {pending ? 'Granting…' : !ready.length ? 'Grant read access' : (retry ? 'Retry ' : 'Grant access to ') + ready.length + (ready.length === 1 ? ' source' : ' sources')}

@@ -11,16 +11,16 @@ import './context-settings.css'
 const scenes = {
   account: {
     title: 'Verify your identity',
-    description: 'Check your account before choosing a conversation. Verification reads no messages and gives Motes no access.',
+    description: 'Check your account before choosing a source. Verification reads no messages and gives Motes no access.',
     art: [navigatorArt]
   },
   addSource: {
     title: 'Add sources',
-    description: 'Choose one or more chats. Saving grants no Mote access.',
+    description: 'Choose one or more sources. Saving grants no Mote access.',
     art: [routeReader]
   },
   sources: {
-    title: 'Start with the last 24 hours',
+    title: 'Choose what to collect',
     description: 'Collect on demand or, where supported, in the background. Saving a source grants no Mote access.',
     art: [routeReader]
   },
@@ -31,7 +31,7 @@ const scenes = {
   },
   subscriptions: {
     title: 'What pausing keeps',
-    description: 'The grant stays in place. Reading, sync and triggers stop for this conversation. Other grants and delivered work stay unchanged.',
+    description: 'The grant stays in place. Reading, sync and triggers stop for this source. Other grants and delivered work stay unchanged.',
     art: [companion, ledger]
   }
 }

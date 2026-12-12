@@ -9,8 +9,8 @@ type Scope = NonNullable<AutomationHook['context']>
 const examples = { group: 'Group message', mention: 'Group @me', direct: 'Direct message', document: 'Document edit' } satisfies Record<Event, string>
 
 function reading(scope: Scope, rule: HookRule, event: Event) {
-  if (rule.destination?.kind === 'mote') return 'Event and count only. Main can check messages separately within its subscription.'
-  if (!rule.access || rule.thread !== 'reuse') return 'Event and count only. This rule gives no access to messages.'
+  if (rule.destination?.kind === 'mote') return 'Event and count only. Main can check activity separately within its subscription.'
+  if (!rule.access || rule.thread !== 'reuse') return 'Event and count only. This rule gives no access to source records.'
   if (event === 'document') return 'Editor and modification time only. Document contents are never collected.'
   const match = scope.read === 'metadata' ? 'Message details only. This Mote cannot read text.'
     : scope.retention === 'metadata' ? 'Message details only. This source keeps no text for new messages.'
@@ -32,8 +32,8 @@ function Outcome({ hook, archived, event }: { hook: AutomationHook; archived: bo
   const { context, rules } = hook
   if (!context) return <p>Subscription status and reading limits are unknown. Refresh or check Subscriptions.
     {!hook.executable && ' Event execution unavailable for this source.'}</p>
-  if (context.archive) return <p>History only. New messages cannot start a run. Share a live chat in Access &amp; Permissions.</p>
-  if (!context.receiving) return <p>Receiving is off. Rules are saved. No new runs or heartbeat records until you turn receiving on in Subscriptions. Only new messages can trigger a run after that.</p>
+  if (context.archive) return <p>History only. New activity cannot start a run. Share a live source in Access &amp; Permissions.</p>
+  if (!context.receiving) return <p>Receiving is off. Rules are saved. No new runs or heartbeat records until you turn receiving on in Subscriptions. Only new activity can trigger a run after that.</p>
   if (!hook.executable) return <p>Event execution unavailable for this source.</p>
 
   const exact = rules?.find(item => item.event === event)

@@ -26,10 +26,10 @@ export const humanAdapterSettingsModules = humanAdapters.map(adapter => ({
 
 export const contextSourcesSettingsModule = {
   id: 'context-sources', branch: 'Human Context', group: 'human-context', archetype: 'console',
-  title: 'Sources', description: 'Choose which chats to keep on this Host and backfill earlier dates.',
+  title: 'Sources', description: 'Manage sources on this Host and choose what to collect.',
   icon: semanticIconComponent('object.folder-link'),
   keywords: 'human sources context channels sync collection history backfill retention 个人上下文 回填 留存 个人数据源 同步 采集 渠道',
-  savedSummary: () => 'Personal chats, retention and saved history',
+  savedSummary: () => 'Personal sources, retention and saved history',
   Pane: HumanSourcesPane
 } as const satisfies SettingsModule
 

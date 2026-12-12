@@ -18,9 +18,9 @@ import './automation-hooks.css'
 
 const observationOptions = {
   '': ['Counts only', 'Threads receive the event and count. Managing hooks grants no message access.'],
-  main: ['Wake private Main', 'Main can send events to its own conversation and check messages using its existing subscription.'],
-  hits: ['Thread · Matches', 'Main can let a dedicated Thread read the messages that triggered its run.'],
-  around: ['Thread · Matches and context', 'Main can let a dedicated Thread read matches and up to five shared messages on each side.']
+  main: ['Wake private Main', 'Main can send events to its own conversation and check activity using its existing subscription.'],
+  hits: ['Thread · Matches', 'Main can let a dedicated Thread read the events that triggered its run.'],
+  around: ['Thread · Matches and context', 'Main can let a dedicated Thread read matches and up to five shared records on each side.']
 } satisfies Record<NonNullable<AutomationHook['delegatedObservation']> | '', [string, string]>
 
 function HookRules({ home, active, onNavigate, selected, drafts }: Pick<SettingsPaneProps, 'active' | 'onNavigate'> & {
@@ -66,13 +66,13 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 
   return <section>
     <div className="context-line">
-      <h3>Incoming chat rules</h3>
+      <h3>Source events</h3>
       <div className="context-actions">
         {selected && <Button onClick={() => onNavigate('automation-hooks', JSON.stringify({ target: home.target }))}>Show all</Button>}
         <Button disabled={save.saving} onClick={() => refresh(after)}>Refresh</Button>
       </div>
     </div>
-    <p>Your own messages, edits and older history do not trigger runs. Calendar records, Main’s management permission and event execution rules are separate controls. Calendar records do not run a Mote, and Main’s permission only changes who can edit event rules. Switches and permissions save immediately. Save each event rule separately.</p>
+    <p>New chat messages and document edits by others can trigger runs. Your own activity, message edits and older history are excluded. Calendar records, Main’s management permission and event execution rules are separate controls. Calendar records do not run a Mote, and Main’s permission only changes who can edit event rules. Switches and permissions save immediately. Save each event rule separately.</p>
     {page && (reading || issue) && <p role="status">Last confirmed at {observed}. {reading ? 'Refreshing…' : 'Current rule status is unknown.'}</p>}
 
     {issue && <p role="alert">{issue}</p>}
@@ -107,7 +107,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
           </div>
           {active && <HookActivity name={home.name} target={home.target} source={source} subscriptionId={subscriptionId} />}
           <div className="context-line">
-            <div><h4>Calendar records</h4><p>At a heartbeat, record new unread activity without message text. This does not run a Hook. Turning it off stops Calendar records only. Neither rules nor records mark messages as reviewed.</p></div>
+            <div><h4>Calendar records</h4><p>At a heartbeat, record new unread activity without message text. This does not run a Hook. Turning it off stops Calendar records only. Neither rules nor records mark activity as reviewed.</p></div>
             <Switch aria-label={'Record activity in Calendar for ' + chat}
               checked={enabled} disabled={save.saving || (home.archived && !enabled)} onChange={() => void change(hook, { enabled: !enabled })} />
           </div>
@@ -115,7 +115,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             <div><h4>Allow Main to manage hooks</h4>
               <p>{delegated
                 ? 'Permission stays with this Mote when Main changes. Turning it off pauses hooks last saved by Main. It does not change Calendar records.'
-                : 'Turn this on to let this Mote’s current and future private Main choose events and prompts for this chat. It does not start event execution or enable Calendar records.'}</p>
+                : 'Turn this on to let this Mote’s current and future private Main choose events and prompts for this source. It does not start event execution or enable Calendar records.'}</p>
             </div>
             <Switch aria-label={'Allow Main to manage hooks for ' + chat}
               checked={!!delegated} disabled={save.saving || (!available && !delegated)} onChange={() => void change(hook, { enabled, delegated: !delegated })} />
@@ -150,7 +150,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
           </section>}
         </li>
       })}</ul> : <p>{selected ? 'This subscription is unavailable. Check access for this Mote or show all chats.'
-        : after ? 'No more chats.' : 'Share a chat with this Mote in Access & Permissions before setting up rules.'}</p>}
+        : after ? 'No more sources.' : 'Share a source with this Mote in Access & Permissions before setting up rules.'}</p>}
     <div className="context-actions">
       {!page?.hooks.length && <>
         <Button onClick={() => onNavigate('context-subscriptions')}>Subscriptions</Button>
@@ -166,8 +166,8 @@ export function AutomationHooksPane({ active, onNavigate, navigationRequest }: S
   // Editors can remount on a targeted visit, page change or Show all. Keep only open drafts in this Settings window.
   const [drafts] = useState<HookDrafts>(() => new Map())
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
-    intro={<div className="automation-hook-guide"><h3>How hooks work</h3><AutomationFlow label="How chat hooks work" steps={[
-      ['Subscribed chat', 'New messages'],
+    intro={<div className="automation-hook-guide"><h3>How hooks work</h3><AutomationFlow label="How source hooks work" steps={[
+      ['Subscribed source', 'New activity'],
       ['Mote rule', 'Match an event'],
       ['Outcome', 'Run an event rule or record activity']
     ]} /></div>}>

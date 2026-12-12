@@ -27,7 +27,8 @@ type Draft = { revision: number; place: Place; id: string; access: RuleInput['ac
 
 export type HookDrafts = Map<string, Draft>
 
-const accessLabels = { hits: 'Matched messages', around: 'Matches and nearby messages' }
+const chatAccess = { hits: 'Matched messages', around: 'Matches and nearby messages' }
+const documentAccess = { hits: 'Matched edits', around: 'Matches and nearby observations' }
 
 function milliseconds(seconds: string) {
   return /^\d+(?:\.\d{1,3})?$/.test(seconds) ? Math.round(Number(seconds) * 1000) : NaN
@@ -66,6 +67,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
       event, ...choice(draft.place,draft.id), ...(draft.access && { access: draft.access }), prompt: draft.prompt, debounceMs, maxWaitMs, revision: draft.revision
     })) setDraft(undefined)
   }
+  const accessLabels = event === 'document' ? documentAccess : chatAccess
   return <section className="hook-rule" aria-label={title}>
     <div className="context-line">
       <div>
@@ -107,16 +109,16 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
       {draft.place === 'shared' && <p>Shared Threads receive only the match count. Other schedules and hooks can use this Thread.</p>}
       {draft.place === 'reuse' && <>
         <label>What this dedicated Thread can read
-          <NativeSelect aria-label="Hook message access" value={draft.access ?? ''}
+          <NativeSelect aria-label={event === 'document' ? 'Hook edit access' : 'Hook message access'} value={draft.access ?? ''}
             onChange={e => setDraft({ ...draft, access: (e.target.value || undefined) as Draft['access'] })}>
             <option value="">Count only</option>
-            <option value="hits">{event === 'document' ? 'Matched edits' : accessLabels.hits}</option>
-            <option value="around">{event === 'document' ? 'Matches and nearby observations' : accessLabels.around}</option>
+            <option value="hits">{accessLabels.hits}</option>
+            <option value="around">{accessLabels.around}</option>
           </NativeSelect>
         </label>
-        {draft.access && <p>{draft.access === 'around' ? 'Includes a limited number of nearby shared messages. ' : ''}This subscription’s reading limits apply.</p>}
+        {draft.access && <p>{draft.access === 'around' ? 'Includes a limited number of nearby shared records. ' : ''}This subscription’s reading limits apply.</p>}
       </>}
-      {(draft.access || rule?.access) && <p>Changing access leaves previously read messages in the Thread.</p>}
+      {(draft.access || rule?.access) && <p>Changing access leaves previously read records in the Thread.</p>}
       <div className="hook-timing">
         <label>Quiet time (s)<TextInput aria-label="Quiet time (s)" inputMode="decimal" value={draft.quiet}
           onChange={e => setDraft({ ...draft, quiet: e.target.value })} /></label>
