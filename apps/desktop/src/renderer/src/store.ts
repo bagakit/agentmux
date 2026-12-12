@@ -7600,7 +7600,9 @@ export function fileNavigationSelection(state: AppState, detached?: KnowledgeSur
   const tabId = layout ? findGroup(layout, layout.activeGroupId)?.activeTabId : undefined
   return JSON.stringify([state.mainSurface, state.focusView, state.activeWorkspaceId, layout?.activeGroupId, tabId,
     tabId ? state.tabs[tabId]?.layout.activeRegionId : undefined,
-    state.agentFocus.execution.sessionId, state.agentFocus.execution.reference, state.agentFocus.pmo.sessionId, state.workbenchSpaceSelection, isWorkbenchSurfaceDetached('survey') ? null : state.surveyZoneSelection])
+    state.agentFocus.execution.sessionId, state.agentFocus.execution.reference, state.agentFocus.pmo.sessionId, state.workbenchSpaceSelection,
+    // Reopening the same overview supersedes pending navigation without selecting a Region.
+    state.topicDirectoryViewRequest?.nonce, isWorkbenchSurfaceDetached('survey') ? null : state.surveyZoneSelection])
 }
 
 /** Continue the current File navigation through an asynchronous owner read. */
