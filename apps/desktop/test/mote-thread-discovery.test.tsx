@@ -13,6 +13,10 @@ import { api } from '../src/renderer/src/lib/api'
 import { requestPmoTeamsTopicFloatingOpen } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
+import type { MoteChatRepliesInput, MoteChatRepliesPage, MoteChatReplyEntry } from '@agentmux/core/mote-chat'
+import { projectConversationRecordSequence } from '../../../packages/client-ui/src/lib/conversation-record-sequence'
+import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { useMotePrivateReplies } from '../src/renderer/src/components/MotePrivateReplies'
 import { MoteActivityConversation } from '../src/renderer/src/components/MoteActivityConversation'
 import { createMoteWorkThreadFixture, openMoteWorkThread } from '../../../packages/core/test/helpers/mote-work-thread'
 
@@ -242,14 +246,30 @@ it('opens each requested settings destination for the original Mote without ente
   expect(app!.launch).not.toHaveBeenCalled()
 })
 
+const owner = { hostId: 'local', runtimeId: 'hosting' }
+const reply = (operationId: string): MoteChatReplyEntry => ({ operationId, ingressId: 'ingress', messageId: 'message', body: '原回复 · ' + operationId,
+  observedAt: 2, state: 'confirmed', confirmed: 1, total: 1 })
+function readReplies(read: (input: MoteChatRepliesInput) => Promise<MoteChatRepliesPage>) {
+  vi.spyOn(api.connections, 'hostingTarget').mockResolvedValue(owner)
+  return vi.spyOn(api.moteChat, 'call').mockImplementation(async (method, params, host) => {
+    if (method !== 'space.mote.chat.replies' || host !== owner) throw Error('Unexpected private reply owner')
+    return read(params as MoteChatRepliesInput)
+  })
+}
+
 it('actual Desktop dialogue keeps work in Threads without replacing its current body', async () => {
   const read = prepareDesktop(), reference = { displayWorkspaceId: current.displayWorkspaceId, groupId: current.groupId, tabId: current.tabId, regionId: current.regionId }
+  const privateRead = readReplies(async scope => ({ ...scope, replies: [reply('议题')], next: null }))
   await act(async () => root.render(<MoteWorkface workspaceId={scratchWorkspace.id} topicId={moteTopics[0]!.id} floating visible recoverOnOpen={false} reference={reference}>
-    <MoteActivityConversation sessionId={current.sessionId} executionHostId={current.hostId} visible enabled sourceRevision="original-native-revision">
-      <textarea data-original-main defaultValue="保留原稿" />
+    <MoteActivityConversation historical={false} records={[]} sessionId={current.sessionId} executionHostId={current.hostId} visible enabled sourceRevision="original-native-revision">
+      {entries => <>{entries.map(entry => <div key={entry.key}>{entry.content}</div>)}<textarea data-original-main defaultValue="保留原稿" /></>}
     </MoteActivityConversation>
   </MoteWorkface>))
   await vi.waitFor(() => expect(container.querySelector('[data-mote-discussion] [data-original-main]')).not.toBeNull())
+  expect(privateRead).toHaveBeenCalledWith('space.mote.chat.replies', expect.objectContaining({
+    agentSessionId: current.sessionId, executionHostId: current.hostId, target: vi.mocked(api.moteDialogue.read).mock.calls[0]![0].target }), owner)
+  expect(container.textContent).toContain('原回复 · 议题')
+  expect(container.textContent).toContain('私信已送达')
   const body = container.querySelector('[data-original-main]')
   expect(container.querySelector('[data-mote-related-work]')).toBeNull()
   expect(read).not.toHaveBeenCalled()
@@ -291,4 +311,90 @@ it('active search reads this loaded page only in the foreground and resumes that
   await act(async () => { visibility.mockReturnValue('visible'); document.dispatchEvent(new Event('visibilitychange')) })
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(6))
   expect(shown(container)).toEqual(['login'])
+})
+
+function PrivateReading({ id, revision, visible = true, tail = 'work' }: { id: string; revision: string; visible?: boolean; tail?: string }) {
+  const process: ConversationRecord = { id: tail, rawId: tail, agentSessionId: id, role: 'process', source: { kind: 'native', recordId: tail, providerId: 'provider', nativeSessionId: 'thread' }, kind: 'activity',
+    content: '', contentParts: [], original: { kind: 'native', item: { id: tail, kind: 'activity', contentParts: [] } } }
+  const entries = useMotePrivateReplies({ target, executionHostId: 'local', agentSessionId: id }, visible, revision, [process])
+  const { rows } = projectConversationRecordSequence([process], id, new Map(), undefined, entries)
+  return <>{rows.map(row => row.kind === 'anchor' ? <div key={row.insertion.key}>{entries.find(item => item.key === row.insertion.key)?.content}</div> : null)}</>
+}
+
+it('private reply stays outside folded work, pages by operation and keeps the last reading on failed refresh', async () => {
+  const read = readReplies(async input => ({ ...input, replies: input.cursor ? [reply('新'), reply('旧')] : [reply('新')], next: input.cursor ? null : 'earlier' }))
+  const show = (revision: string, visible = true) => act(async () => root.render(<PrivateReading id="main" revision={revision} visible={visible} />))
+  await show('idle', false)
+  expect(read).not.toHaveBeenCalled()
+  await show('active')
+  expect(container.textContent).toContain('原回复 · 新')
+  await click(button(container, '查看更早的私信回复'))
+  expect(container.textContent).toMatch(/原回复 · 旧.*原回复 · 新/s)
+  expect(container.textContent?.match(/原回复 · 新/g)).toHaveLength(1)
+  read.mockRejectedValueOnce(new Error('offline'))
+  await show('idle')
+  expect(container.textContent).toContain('原回复 · 新')
+  await click(button(container, '私信回复更新失败，重新读取'))
+  expect(container.textContent).toContain('原回复 · 旧')
+  expect(container.textContent).not.toContain('更新失败')
+})
+
+it('private reply never crosses an actor switch, an outdated response, or a mismatched read', async () => {
+  let finish!: () => void
+  const read = readReplies(async input => {
+    if (input.agentSessionId === 'old') await new Promise<void>(resolve => { finish = resolve })
+    return { ...input, agentSessionId: input.agentSessionId === 'wrong' ? 'other' : input.agentSessionId,
+      replies: [{ ...reply(input.agentSessionId), state: 'unconfirmed', total: 2 }], next: null }
+  })
+  const show = (id: string, revision: string) => act(async () => root.render(<PrivateReading id={id} revision={revision} />))
+  await show('old', 'one')
+  await show('old', 'two')
+  expect(read).toHaveBeenCalledOnce()
+  await show('new', 'two')
+  await act(async () => finish())
+  expect(container.textContent).toContain('原回复 · new')
+  expect(container.textContent).toContain('私信送达待核对 · 1/2')
+  expect(container.textContent).not.toContain('原回复 · old')
+  await show('wrong', 'two')
+  expect(container.textContent).not.toContain('原回复')
+})
+
+it('private reply advances through a partially unreadable page and coalesces work inside a long turn', async () => {
+  let published = false
+  const read = readReplies(async input => input.cursor ? { ...input, replies: [reply('早期')], next: null }
+    : { ...input, replies: published ? [reply('进展')] : [], next: 'valid-page', unavailable: 1 })
+  const show = (tail: string) => act(async () => root.render(<PrivateReading id="main" revision="active" tail={tail} />))
+  await show('start')
+  expect(container.textContent).toContain('部分私信未能核实')
+  await click(button(container, '查看更早的私信回复'))
+  expect(container.textContent).toContain('原回复 · 早期')
+  published = true
+  vi.useFakeTimers()
+  try {
+    await show('one')
+    await show('two')
+    expect(read).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(2000).then(() => undefined))
+    expect(container.textContent).toContain('原回复 · 进展')
+    await act(async () => vi.advanceTimersByTimeAsync(60000).then(() => undefined))
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
+})
+
+it('private reply discards the old host cursor before reading a new owner and clears a revoked reading', async () => {
+  const read = readReplies(async input => ({ ...input, replies: [reply('原端')], next: 'original-owner-only' }))
+  const show = (revision: string) => act(async () => root.render(<PrivateReading id="main" revision={revision} />))
+  await show('initial')
+  expect(container.textContent).toContain('原回复 · 原端')
+  const moved = { ...owner, runtimeId: 'another' }
+  vi.mocked(api.connections.hostingTarget).mockResolvedValue(moved)
+  read.mockResolvedValueOnce({ target, agentSessionId: 'main', executionHostId: 'local', replies: [reply('新端')], next: null })
+  await click(button(container, '查看更早的私信回复'))
+  expect(read).toHaveBeenLastCalledWith('space.mote.chat.replies', expect.not.objectContaining({ cursor: expect.anything() }), moved)
+  expect(container.textContent).not.toContain('原回复 · 原端')
+  expect(container.textContent).toContain('原回复 · 新端')
+  read.mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  await show('revoked')
+  expect(container.textContent).not.toContain('原回复 · 新端')
+  expect(container.textContent).toContain('重新读取')
 })
