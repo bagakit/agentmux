@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
 
@@ -12,7 +12,14 @@ export const surveyContentKey = (reference: SurveyContentReference) => reference
   ? JSON.stringify(['page', reference.regionId, reference.browserId]) : JSON.stringify([reference.kind, reference.kind === 'tab' ? reference.tabId : reference.zoneId])
 export function useSurveyContentDrag(reference: SurveyContentReference, enabled: boolean, presentation?: SurveyContentDrag['presentation']) {
   const drag = useDraggable({ id: 'survey-content:' + surveyContentKey(reference), data: { kind: 'content', reference, ...(presentation ? { presentation } : {}) } satisfies SurveyContentDrag, disabled: !enabled })
-  return { ...drag, attributes: enabled ? drag.attributes : {}, listeners: enabled ? drag.listeners : undefined }
+  // These activators are also navigation buttons. Leave unmodified Enter and Space to the browser.
+  const listeners: typeof drag.listeners = enabled && drag.listeners ? {
+    ...drag.listeners,
+    onKeyDown(event: KeyboardEvent) {
+      if (event.shiftKey && event.code === 'Space' && !event.nativeEvent.isComposing) drag.listeners?.onKeyDown?.(event)
+    }
+  } : undefined
+  return { ...drag, attributes: enabled ? { ...drag.attributes, 'aria-keyshortcuts': 'Shift+Space' } : {}, listeners }
 }
 
 export type SurveyCompositionSelectionControl = { checked: boolean; partial: boolean; toggle(checked: boolean): void }
