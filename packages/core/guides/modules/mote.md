@@ -1,7 +1,7 @@
 ---
 summary: "Mote roles, member coordination, memory and task playbooks"
 roles: "Mote main Agents and members"
-when: "Collaborate, watch a subscribed conversation, maintain knowledge or coordinate delivery"
+when: "Follow up on a decision, watch a chat, maintain knowledge or coordinate delivery"
 ---
 
 # mote
@@ -51,8 +51,8 @@ establishes neither a role nor actual use of the guide.
 | Task | Read |
 | --- | --- |
 | Club messages, discussions, membership or Group files | [Group](../actions/mote-group.md "amux:ref code") |
-| Watch a subscribed conversation for changes, suggest a private next step or stop watching | [Watch](../actions/mote-watch.md "amux:ref code") |
-| Follow one matter across chats, update a decision or revisit a commitment | [Matter](../actions/mote-matter.md "amux:ref code") |
+| Track or resume a decision, risk or commitment, including “tell me only if it changes” | [Matter](../actions/mote-matter.md "amux:ref code") |
+| Set up, check or stop a private watch on a subscribed conversation | [Watch](../actions/mote-watch.md "amux:ref code") |
 | Private messages between Motes | [Direct](../actions/mote-direct.md "amux:ref code") |
 | Assign or link work, check member input, follow reports or act on a heartbeat | [Team](../actions/mote-team.md "amux:ref code") |
 | Inspect Thread history, Main setup, rollover, recovery or input receipts | [Main](../actions/mote-main.md "amux:ref code") |
@@ -126,8 +126,8 @@ Saving a proposal neither confirms a Goal nor authorizes execution.
 
 ## Arrange a bounded reminder to yourself
 
-Read [schedule](schedule.md "amux:ref code") and `amux schedule create --help`. For authorized work needing
-a later check, save one finite reminder for your exact Session with a clear purpose and deadline.
+Read [schedule](schedule.md "amux:ref code") and `amux schedule create --help`. With permission to schedule
+a time check, save one finite reminder for your exact Session with a clear purpose and deadline.
 For work the user asks you to do later, include the outcome they need and a short cue to
 improve the method and save useful memory once the task is done. Report the arrangement
 and retain its schedule ID, revision and operationId for inspection, pause or cancellation.

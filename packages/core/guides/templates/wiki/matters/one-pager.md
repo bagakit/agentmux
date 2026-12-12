@@ -7,8 +7,8 @@ What changed, when, and why does it matter to this person? What is still uncerta
 
 ## Decisions and evidence
 
-Which decisions still hold? Give dates and permitted references to the originals.
-Distinguish a proposal from a decision.
+Which decisions still hold? Distinguish proposals from decisions.
+Give dates, permitted source references and how far each check reached.
 
 ## Waiting for
 
