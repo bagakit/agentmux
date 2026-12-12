@@ -972,6 +972,7 @@
     "topic-project-ownership": "apps/desktop/test/space-create-topic.test.tsx",
     "project-icon-discovery": "apps/desktop/test/project-appearance.test.ts",
     "settings-target-discovery": "apps/desktop/test/settings-field-discovery.test.tsx",
+    "survey-site-notes-settings": "apps/desktop/test/survey-site-notes-settings.test.ts",
     "settings-operation-identity": "apps/desktop/test/settings-operation-identity.test.tsx",
     "settings-host-drafts": "apps/desktop/test/settings-host-registration-drafts.test.tsx",
     "reviewed-toolkit-package": "apps/desktop/test/toolkit-package-ui.test.tsx",
@@ -1526,6 +1527,7 @@
       "workspace-directory-retry",
       "topic-project-ownership",
       "settings-target-discovery",
+      "survey-site-notes-settings",
       "settings-operation-identity",
       "settings-host-drafts",
       "reviewed-toolkit-package",
@@ -1612,5 +1614,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "b236bc6107c10ee66b307006a58d3c3284a62d7b0a60e4d4cd20dea0beb92179"
+  "revision": "914844e4c633a034c5f8ba44713bda64a3ef2f63c14f31b5d945db78de464b4b"
 }

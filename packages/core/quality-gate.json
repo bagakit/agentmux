@@ -218,6 +218,7 @@
     "native-startup-handshake": "packages/core/test/native-startup-handshake.test.ts",
     "local-guide-isolation": "packages/core/test/agentmux-guide-isolation.test.ts",
     "knowledge-playbook": "packages/core/test/knowledge-playbook.test.ts",
+    "knowledge-site": "packages/core/test/knowledge-site.test.ts",
     "knowledge-correction": "packages/core/test/knowledge-correction.test.ts",
     "knowledge-memory": "packages/core/test/knowledge-memory.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
@@ -329,6 +330,7 @@
       "native-startup-handshake",
       "local-guide-isolation",
       "knowledge-playbook",
+      "knowledge-site",
       "knowledge-consolidation",
       "native-input-listener-cost",
       "public-performance-observation",
@@ -475,5 +477,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "68eb81ccd1e9208543fc22d580047e122ca5717ca4d961a144fe00446300af5d"
+  "revision": "86d1f433bfcec4da9a2e27cda2bc9e11889dad80a5d55a9124f9610e616dbb96"
 }

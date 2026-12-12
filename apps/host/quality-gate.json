@@ -21,6 +21,7 @@
     "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
     "host-listener-lifetime": "apps/host/test/mesh-network-host-lifetime.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
+    "survey-site-notes-cli": "apps/host/test/survey-site-notes-cli.test.ts",
     "token-enrollment-restart": "apps/host/test/host-index-consumer.test.ts",
     "user-context-channel-cost": "apps/host/test/user-context-store.test.ts",
     "user-context-membership": "apps/host/test/user-context-membership.test.ts",
@@ -71,6 +72,7 @@
       "ticket-placement",
       "host-listener-lifetime",
       "knowledge-consolidation",
+      "survey-site-notes-cli",
       "user-context-channel-cost",
       "user-context-membership",
       "context-heartbeat",
@@ -113,5 +115,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e213aaa6b1787e41e894219c815f1388dea0706c5a3e6d97f465fb57e9b4c23c"
+  "revision": "8be3eede9171d54b8920bd41222dc56ef70e5a95bad94bb11cd0d9734edb6472"
 }
