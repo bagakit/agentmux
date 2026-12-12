@@ -10,9 +10,18 @@ import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import type { AgentInputSubmissionReceipt } from '../src/agent-input-wait.js'
 import { parseAgentInputSubmissionReceipt } from '../src/agent-input-receipt-codec.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+
+function humanWire(receipt: AgentInputSubmissionReceipt, body: string) {
+  const intent = receipt.admission?.admission?.intent
+  expect(intent?.messageId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+  const wire = renderHumanMessage(intent!.messageId!, body)
+  expect(intent!.prompt).toBe(wire)
+  return wire
+}
 
 // Actual Core, Provider encoding, journal, admission Store and public transports.
 // Only the Runtime byte port is controlled; Native consumption is a separate proof.
@@ -64,9 +73,10 @@ it.each(['codex', 'claude', 'kimi', 'cursor'])('submits on the original %s termi
       inputDispatch: { ref: saved.ref, gateId: result.control.gateId }, intent: { admissionIntent: { kind: 'manual-actor' } } })
     expect(result.admission?.admission?.transport).not.toBe('native')
     expect(h.write).toHaveBeenCalled()
-    expect([...h.accepted.values()].map(op => op.data).join('')).toContain('Original body\n原文')
+    const wire = humanWire(result, h.input('manual').prompt)
+    expect([...h.accepted.values()].map(op => op.data).join('')).toContain(wire)
     if (providerId === 'cursor') {
-      expect([...h.accepted.values()].map(op => op.data)).toEqual(['\u001b[200~Original body\n原文\u001b[201~\u001b[13u'])
+      expect([...h.accepted.values()].map(op => op.data)).toEqual(['\u001b[200~' + wire + '\u001b[201~\u001b[13u'])
       const before = h.write.mock.calls.length
       await h.client.submitAgentPrompt(h.input('manual'))
       expect((await h.read('manual'))?.status).toBe('terminal-confirmed')
@@ -85,13 +95,18 @@ it('manual intent cannot inherit interrupt authorization from a Provider catalog
   provider.catalog.capabilities.promptExecution = { immediate: 'interrupt-before-input' }
   const plan = vi.spyOn(provider, 'planPromptInput')
   try {
-    await h.client.submitAgentPrompt(h.input('manual-with-legacy-catalog'))
-    await h.settled('manual-with-legacy-catalog')
-    expect(plan).toHaveBeenCalledWith('Original body\n原文', undefined)
-    expect([...h.accepted.values()].map(op => op.data)).toEqual(['\u001b[200~Original body\n原文\u001b[201~', '\r'])
+    const input = h.input('manual-with-legacy-catalog')
+    await h.client.submitAgentPrompt(input)
+    const wire = humanWire(await h.settled(input.operationId), input.prompt)
+    expect(plan).toHaveBeenCalledWith(wire, { currentTerminal: true })
+    expect([...h.accepted.values()].map(op => op.data)).toEqual(['\u001b[200~' + wire + '\u001b[201~', '\r'])
     expect(h.display).not.toHaveBeenCalled()
     expect(h.inner.kernel.stop).not.toHaveBeenCalled()
-  } finally { provider.catalog.capabilities.promptExecution = originalCapability; await h.close() }
+  } finally {
+    if (originalCapability) provider.catalog.capabilities.promptExecution = originalCapability
+    else delete provider.catalog.capabilities.promptExecution
+    await h.close()
+  }
 })
 
 it('continues an original saved pre-dispatch wait without requiring its old Native locator observation', async () => {
@@ -122,9 +137,9 @@ it('keeps a large single-line paste framed through the actual Core phases', asyn
   try {
     await h.client.submitAgentPrompt(h.input('large', body))
     const receipt = await h.settled('large')
+    const wire = humanWire(receipt, body)
     const phases = [...h.accepted.values()]
-    expect(phases.map(op => op.data)).toEqual(['\u001b[200~' + body + '\u001b[201~', '\r'])
-    expect(receipt.admission?.admission?.intent?.prompt).toBe(body)
+    expect(phases.map(op => op.data)).toEqual(['\u001b[200~' + wire + '\u001b[201~', '\r'])
     expect(receipt.admission?.terminalPromptSubmission?.payload.acknowledged).toBe(true)
     expect(receipt.admission?.terminalPromptSubmission?.submit.acknowledged).toBe(true)
     expect(h.display).not.toHaveBeenCalled()
@@ -160,10 +175,12 @@ it('rejects mixed original identities and byte ranges on both public receipt bou
 
 it('reports a new original claim refused before the first Runtime call as not-applied and allows the next message', async () => {
   const h = await fixture()
-  let authorReads = 0
   try {
     const first = await h.client.submitAgentPrompt(h.input('refused'), { assertCurrent: () => {
-      if (++authorReads === 3) throw new Error('Current author observation unavailable before any input.')
+      // Refuse after the original claim, independent of preflight read count.
+      if (h.client.agentSession('recipient').terminalPromptSubmission?.submissionId === 'refused') {
+        throw new Error('Current author observation unavailable before any input.')
+      }
     } }) as AgentInputSubmissionReceipt
     try { await expect.poll(async () => (await h.read('refused'))?.status).toBe('not-applied') }
     catch { expect((await h.read('refused'))?.status).toBe('not-applied') }

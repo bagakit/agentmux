@@ -4,7 +4,7 @@ const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => awa
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
 import { join } from 'node:path'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { act } from 'react'
 import { parseAgentMuxMessageFrame, renderHumanMessage } from '../../../packages/core/src/agent-message-render'
@@ -24,6 +24,8 @@ import type { AppConfig, ProviderCatalogObservation } from '../src/shared/contra
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { useAppStore } from '../src/renderer/src/store'
+import { desktopUserDocument } from '../src/renderer/src/lib/desktop-user-state'
+import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import { api } from '../src/renderer/src/lib/api'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { composerSession } from './helpers/composer-dom-fixture'
@@ -34,6 +36,7 @@ let root: Root, container: HTMLDivElement, client: AgentMuxClient
 let runtime: Awaited<ReturnType<typeof owningBridge>>['runtime']
 let disposeIpc: (() => Promise<void>) | undefined
 let disposeStore: (() => void) | undefined
+let releaseEvents: (() => void) | undefined
 let gates: { resolve(): void }[] = []
 let nativeRunId: string
 let writes: string[], holdInput: ((data: string) => Promise<void>) | undefined
@@ -54,7 +57,54 @@ function deferred() {
   const promise = new Promise<void>(done => { resolve = done })
   const gate = { promise, resolve }; gates.push(gate); return gate
 }
-function queue() { return useAppStore.getState().agentSteerQueues[ID] ?? [] }
+function activeQueue() { return (useAppStore.getState().agentSteerQueues[ID] ?? []).filter(entry => !entry.archived) }
+function submissions() { return bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt') }
+function terminalBody(data: string) {
+  const start = '\x1b[200~', end = '\x1b[201~'
+  if (!data.startsWith(start)) return data
+  expect(data.endsWith(end)).toBe(true)
+  const wire = data.slice(start.length, -end.length)
+  const frame = parseAgentMuxMessageFrame(wire)
+  if (!frame) return wire
+  if (frame.kind !== 'content' || !frame.declaredHumanMessageId) throw new Error('Expected one human message frame')
+  expect(wire).toBe(renderHumanMessage(frame.declaredHumanMessageId, frame.body))
+  return frame.body
+}
+const bodies = () => writes.map(terminalBody)
+async function waitForReceipt(id: string, status: 'unknown' | 'terminal-confirmed' = 'terminal-confirmed', runId = RUN) {
+  const key = { kind: 'prompt' as const, agentSessionId: ID, expectedRun: { runId }, submissionId: id }
+  await act(async () => {
+    await vi.waitFor(async () => {
+      expect(await client.inspectAgentInput({ key })).toMatchObject({ key, status })
+      const entry = useAppStore.getState().agentSteerQueues[ID]?.find(row => row.operationId === id)
+      if (entry) expect(entry.inputReceipt).toMatchObject({ key, status })
+    }, { timeout: 3000 })
+  })
+}
+
+async function openUserOutbox() {
+  const mailbox = document.querySelector('.composer-mailbox')
+  expect(mailbox).not.toBeNull()
+  const toggle = new Event('toggle'); Object.defineProperty(toggle, 'newState', { value: 'open' })
+  await act(async () => mailbox!.dispatchEvent(toggle))
+  const outbox = mailbox!.querySelector<HTMLElement>('[role="tab"][id$="-user-tab"]')
+  expect(outbox).not.toBeNull()
+  await act(async () => outbox!.click())
+  return mailbox!
+}
+
+async function requestPermission() {
+  const pending = { request: {
+    kind: 'permission', id: 'late-product-permission', agentSessionId: ID, title: 'Later permission',
+    options: [{ id: 'deny', label: 'Deny', kind: 'reject-once' }],
+    evidence: { source: 'native-hook', observedAt: _reshape_fixtureEpoch(0, 0, 200), run: { runId: RUN }, hookReceiptId: 'late-product-permission' }
+  } }
+  await (client as any).registry.update(ID, { runId: RUN }, (current: AgentMuxStoredAgentSession) => ({
+    ...current, pendingInteraction: pending, updatedAt: Math.max(current.updatedAt, 200)
+  }))
+  return pending
+}
+
 async function draft(text: string) {
   await act(async () => useAppStore.getState().setAgentComposerDraft(ID, text))
   expect(container.querySelector('[contenteditable="true"]')?.textContent).toBe(text)
@@ -111,6 +161,12 @@ beforeEach(async () => {
     if (loseSubmitAck && op.data === '\r') { loseSubmitAck = false; throw new Error('Input ACK lost after acceptance') }
     return receipt
   }
+  inner.kernel.openInput = vi.fn(async (runId: string) => ({
+    run: await inner.kernel.status(runId), waitWritable: async () => {},
+    input: async (data: string) => inner.kernel.input(runId, {
+      operationId: `manual-input-${cursor}`, expectedByte: (await inner.kernel.status(runId)).acceptedInputBytes, data
+    })
+  }))
   vi.spyOn(inner.screenEvidence, 'wait').mockResolvedValue(120)
   const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), executors: {
     codex: { providerId: 'codex', label: 'Private', command: _hygiene_fixturePath("private/codex"), args: [], env: {}, injectAgentMuxGuide: false }
@@ -119,6 +175,10 @@ beforeEach(async () => {
   const owning = await owningBridge({ client, store, config })
   runtime = owning.runtime
   disposeIpc = owning.dispose
+  // Each case has a fresh private database. Reset the renderer's delta base
+  // through that same private writer before hydrating this case's queue.
+  await desktopUserDocument.hydrate()
+  await desktopUserDocument.persistent.storage.removeItem(WORKBENCH_USER_STATE_KEY)
   const invoke = bridge.invoke.getMockImplementation()!
   bridge.invoke.mockImplementation(async (channel: string, ...values: unknown[]) => {
     if (channel !== 'sessions:submitPrompt') return invoke(channel, ...values)
@@ -131,21 +191,26 @@ beforeEach(async () => {
   })
   const session = { ...composerSession(ID), workspacePath: durable.workspacePath,
     status: { state: 'working' as const, source: 'native-hook' as const, observedAt: _reshape_fixtureEpoch(0, 0, 1) } }
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
   // Existing transport/fence cases use an ordinary Provider capability. Native immediate
   // preparation has its separate complete-frame and actual CLI acceptance fixtures.
   const refresh = api.sessions.refresh
   vi.spyOn(api.sessions, 'refresh').mockImplementation(async control => {
     const current = await refresh(control)
     if (current.kind !== 'agent') return current
-    const {promptExecution:_native,...ordinary}=current.capabilities
-    return {...current,capabilities:{...ordinary,...(immediateCapability ? {promptExecution:{immediate:'interrupt-before-input' as const}} : {})}}
+    const { promptExecution: _native, ...ordinary } = current.capabilities
+    return { ...current, capabilities: { ...ordinary, ...(immediateCapability ? { promptExecution: { immediate: 'interrupt-before-input' as const } } : {}) } }
   })
   vi.spyOn(api.providers, 'list').mockImplementation(emptyProviders)
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   disposeStore = await useAppStore.getState().initialize()
   useAppStore.setState({ config, sessions: [session], timelines: {}, agentComposerDrafts: {},
     agentSteerQueues: {}, agentSteerInFlight: {}, noticeReadReceipts: {}, error: null })
+  releaseEvents = client.onEvent(event => {
+    if (event.type === 'agent-input' || event.type === 'agent-session') {
+      useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent(event) })
+    }
+  }, { observeMessages: false })
   container = document.createElement('div'); document.body.append(container)
   root = createRoot(container)
   await act(async () => root.render(<AgentSessionComposer sessionId={ID} />))
@@ -154,20 +219,30 @@ afterEach(async () => {
   // Bounded fixtures settle every input gate within its test; no native children or live Run exist.
   for (const gate of gates) gate.resolve()
   await settled()
+  releaseEvents?.(); releaseEvents = undefined
   await act(async () => root?.unmount())
   container?.remove()
-  disposeStore?.(); disposeStore = undefined
-  await disposeIpc?.(); disposeIpc = undefined
-  useAppStore.setState(initial, true)
-  bridge.invoke.mockReset(); vi.restoreAllMocks()
-  vi.unstubAllEnvs()
-  await rm(privateQueueDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  // A terminal receipt need not wait for the workbench save. Drain the
+  // owning writer before tearing down its IPC endpoint and private files.
+  try {
+    try { await desktopUserDocument.persistent.flush() }
+    finally {
+      disposeStore?.(); disposeStore = undefined
+      await disposeIpc?.()
+    }
+  } finally {
+    disposeIpc = undefined
+    useAppStore.setState(initial, true)
+    bridge.invoke.mockReset(); vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    await rm(privateQueueDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
 })
 
 it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an older queue-only head', async () => {
   await draft('ordinary queued message'); await enter(); await settled()
-  const ordinary = queue()[0]!
-  expect(queue(), JSON.stringify(queue())).toEqual([expect.objectContaining({ text: 'ordinary queued message', status: 'queued',
+  const ordinary = activeQueue()[0]!
+  expect(activeQueue()).toEqual([expect.objectContaining({ text: 'ordinary queued message', status: 'queued',
     promptCondition: null, operationId: ordinary.operationId })])
   expect(writes).toEqual([])
   const explicit = ['same explicit steer', 'same explicit steer']
@@ -175,16 +250,9 @@ it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an
     // This is an intentional second submission, outside accidental double-tap suppression.
     if (modifier === 'ctrlKey') await new Promise(resolve => setTimeout(resolve, RESUBMIT_WINDOW_MS))
     await draft(explicit[0]!); await enter(modifier); await settled()
-    const operationId = String(bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt').at(-1)![3])
-    const key = { kind: 'prompt' as const, agentSessionId: ID, expectedRun: { runId: RUN }, submissionId: operationId }
-    await vi.waitFor(async () => expect(await client.inspectAgentInput({ key })).toMatchObject({ key, status: 'terminal-confirmed' }))
-    const receipt = (await client.inspectAgentInput({ key }))!
-    const session = client.agentSession(ID)
-    await act(async () => {
-      const store = useAppStore.getState()
-      store.applyEvent({ type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent({ type: 'agent-session', session }) })
-      store.applyEvent({ type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent({ type: 'agent-input', receipt }) })
-    })
+    const operationId = String(submissions().at(-1)![3])
+    await waitForReceipt(operationId)
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.composer-feedback[role="status"]')?.dataset.operationId).toBe(operationId))
     const notice = document.querySelector<HTMLElement>('.composer-feedback[role="status"]')
     expect(notice?.textContent).toContain('已写入终端，Agent 接收未确认')
     expect(notice?.dataset.operationId).toBe(operationId)
@@ -192,7 +260,7 @@ it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an
     await act(async () => notice!.querySelector<HTMLButtonElement>('[aria-label="关闭投递提示"]')!.click())
     expect(document.querySelector('.composer-feedback[role="status"]')).toBeNull()
   }
-  const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  const submits = submissions()
   const mids = new Set<string>()
   const packet = (index: number, body: string) => {
     const wire = writes[index * 2]!.slice('\x1b[200~'.length, -'\x1b[201~'.length)
@@ -209,84 +277,83 @@ it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an
   for (const call of submits) {
     expect(call[4]).toEqual({ expectedRun: { runId: RUN }, admissionIntent: { kind: 'manual-actor' } })
     expect(call[5]).toEqual({ execution: 'immediate' })
-    const key = { kind: 'prompt' as const, agentSessionId: ID, expectedRun: { runId: RUN }, submissionId: String(call[3]) }
-    await vi.waitFor(async () => expect(await client.inspectAgentInput({ key })).toMatchObject({ key, status: 'terminal-confirmed' }))
   }
   expect(writes).toEqual(written)
-  expect(queue().find(entry => entry.operationId === ordinary.operationId)).toEqual(ordinary)
+  expect(activeQueue().find(entry => entry.operationId === ordinary.operationId)).toEqual(ordinary)
   expect(ordinary.execution).toBeUndefined()
   expect(client.agentSession(ID)).toMatchObject({ run: { runId: RUN }, semanticStatus: { state: 'working' } })
   expect(client.agentSession(ID).terminalPromptDelivery?.reason).toBe('turn-end-unconfirmed')
   await settled()
   expect(writes).toEqual(written)
-  // The real Core completion owner makes the ordinary item eligible for its first input.
-  await (client as any).registry.update(ID, { runId: RUN }, (current: AgentMuxStoredAgentSession) => ({
-    ...current, semanticStatus: { state: 'done', source: 'native-hook', observedAt: Date.now() }, updatedAt: Date.now()
-  }))
-  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local',
-    event: projectDesktopRuntimeEvent({ type: 'agent-session', session: client.agentSession(ID) }) }))
+  // The fixture owns the hook boundary. Publish the committed completion
+  // through the same Core subscription as the original input receipts.
+  await act(async () => {
+    const owner = client as any
+    const completed = await owner.registry.update(ID, { runId: RUN }, (current: AgentMuxStoredAgentSession) => ({
+      ...current, semanticStatus: { state: 'done', source: 'native-hook', observedAt: Date.now() }, updatedAt: Date.now()
+    }))
+    owner.publishSession(completed)
+  })
   await settled()
   await vi.waitFor(() => expect(writes).toHaveLength(6))
   expect(writes).toEqual([...written, ...packet(2, ordinary.text)])
-  await vi.waitFor(() => expect(queue().filter(entry => !entry.archived)).toEqual([]))
-  const ordinaryCalls = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt' && call[2] === ordinary.text)
+  await vi.waitFor(() => expect(activeQueue()).toEqual([]))
+  const ordinaryCalls = submissions().filter(call => call[2] === ordinary.text)
   expect(ordinaryCalls.map(call => [call[3], call[5]])).toEqual([[ordinary.operationId, {}]])
 })
 
-it('generic immediate capability travels from Cmd+Enter through preload, IPC and Main into the Core Provider plan', async () => {
+it('routes a fresh manual input through the current terminal even with a catalog preparation capability', async () => {
   immediateCapability = true
-  // This case exercises a generic Provider plan, not native transport qualification.
-  // The synthetic Run has no actual CLI; the owning qualification tests cover that boundary.
-  const providers = (client as any).providers
-  const provider = providers.get('codex')
-  vi.spyOn(providers, 'get').mockImplementation((id: string) => {
-    expect(id).toBe('codex')
-    return { ...provider, preparePromptExecutionTransport: undefined }
-  })
-  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === ID
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.kind === 'agent' && item.id === ID
     ? { ...item, capabilities: { ...item.capabilities, promptExecution: { immediate: 'interrupt-before-input' } } } : item) })))
-  const prepare = vi.spyOn((client as any).promptSubmission, 'submitInputPlan').mockImplementation(async (...args: any[]) => args[11])
-  await draft('one authorized native immediate message'); await enter('metaKey'); await settled()
-  expect(prepare).toHaveBeenCalledOnce()
-  expect(prepare.mock.calls[0]![4]).toMatchObject({kind:'render-then-submit',prepare:{interrupt:'\x1b',endEvent:'Interrupt'}})
-  expect(prepare.mock.calls[0]![12]).toBe('immediate')
-  expect(bridge.invoke.mock.calls.find(call=>call[0]==='sessions:submitPrompt')?.[5]).toEqual({allowUncertainTurn:true,execution:'immediate'})
-  expect(queue()).toEqual([]);expect(writes).toEqual([])
+  const text = 'one authorized terminal message'
+  await draft(text); await enter('metaKey'); await settled()
+  expect(submissions()).toHaveLength(1)
+  const [, , prompt, id, binding, options] = submissions()[0]!
+  expect(prompt).toBe(text)
+  expect(binding).toEqual({ expectedRun: { runId: RUN }, admissionIntent: { kind: 'manual-actor' } })
+  expect(options).toEqual({ execution: 'immediate' })
+  await waitForReceipt(String(id))
+  expect(bodies()).toEqual([text, '\r'])
+  expect(activeQueue()).toEqual([])
 })
 
 it('ordinary Enter and an old unknown default input do not gain native immediate authorization', async () => {
   immediateCapability = true
-  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === ID
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.kind === 'agent' && item.id === ID
     ? { ...item, capabilities: { ...item.capabilities, promptExecution: { immediate: 'interrupt-before-input' } } } : item) })))
   const prepare = vi.spyOn((client as any).promptSubmission, 'submitInputPlan').mockImplementation(async (...args: any[]) => args[11])
   await draft('ordinary native queue input'); await enter(); await settled()
   expect(prepare).not.toHaveBeenCalled()
-  expect(queue()[0]).toMatchObject({ promptCondition: null })
-  expect(queue()[0]!.execution).toBeUndefined()
+  expect(activeQueue()[0]).toMatchObject({ promptCondition: null })
+  expect(activeQueue()[0]!.execution).toBeUndefined()
   await act(async () => {
     useAppStore.setState({agentSteerQueues:{[ID]:[{operationId:'old-unknown-default',text:'original default text',runId:RUN,status:'deferred',promptCondition:{expectedRun:{runId:RUN},afterSubmissionId:null}}]}})
     await useAppStore.getState().sendQueuedAgentSteer(ID,'old-unknown-default')
   })
-  expect(prepare.mock.calls.at(-1)![4].prepare).toBeUndefined();expect(prepare.mock.calls.at(-1)![12]).toBeUndefined()
+  expect(prepare).toHaveBeenCalledOnce()
+  expect(prepare.mock.calls[0]![4]).not.toHaveProperty('prepare')
+  expect(prepare.mock.calls[0]![12]).toBeUndefined()
   expect(writes).toEqual([])
 })
 
 it('retains multiple exact explicit intents arriving while an earlier real Core receipt is pending', async () => {
   const gate = deferred()
-  holdInput = async data => { if (data === 'one pending steer') await gate.promise }
+  holdInput = async data => { if (terminalBody(data) === 'one pending steer') await gate.promise }
   await draft('one pending steer'); await enter('ctrlKey')
-  await vi.waitFor(() => expect(writes).toEqual(['one pending steer']))
+  await vi.waitFor(() => expect(bodies()).toEqual(['one pending steer']))
   await draft('two pending steer'); await enter('metaKey')
   await draft('three pending steer'); await enter('ctrlKey')
-  const pending = queue()
+  const pending = activeQueue()
   expect(pending.map(entry => entry.text)).toEqual(['one pending steer', 'two pending steer', 'three pending steer'])
   expect(new Set(pending.map(entry => entry.operationId)).size).toBe(3)
   gate.resolve(); await settled()
-  expect(writes).toEqual(['one pending steer', '\r', 'two pending steer', '\r', 'three pending steer', '\r'])
-  expect(queue()).toEqual([])
-  const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  await waitForReceipt(pending[2]!.operationId)
+  expect(bodies()).toEqual(['one pending steer', '\r', 'two pending steer', '\r', 'three pending steer', '\r'])
+  expect(activeQueue()).toEqual([])
+  const submits = submissions()
   expect(submits.map(call => call[3])).toEqual(pending.map(entry => entry.operationId))
-  expect(submits.map(call => call[5])).toEqual(Array(3).fill({ allowUncertainTurn: true }))
+  expect(submits.map(call => call[5])).toEqual(Array(3).fill({ execution: 'immediate' }))
 })
 
 it('the sole queued Send retries its exact paused operation without an additional Continue action', async () => {
@@ -295,24 +362,18 @@ it('the sole queued Send retries its exact paused operation without an additiona
   const second = { operationId: 'untouched-op', runId: RUN, text: 'other paused message', status: 'deferred' as const, promptCondition: null,
     awaitingExplicitSend: true as const, error: 'Waiting for explicit execution.' }
   await act(async () => useAppStore.setState({ agentSteerQueues: { [ID]: [first, second] } }))
-  const mailbox = container.querySelector('.composer-mailbox')
-  expect(mailbox).not.toBeNull()
-  const toggle = new Event('toggle'); Object.defineProperty(toggle, 'newState', { value: 'open' })
-  await act(async () => mailbox!.dispatchEvent(toggle))
-  const outbox = container.querySelector<HTMLElement>('[role="tab"][id$="-outbox-tab"]')
-  expect(outbox).not.toBeNull()
-  await act(async () => outbox!.click())
-  const firstRow = container.querySelector<HTMLButtonElement>('.composer-outbox .composer-mailbox__row')
+  const mailbox = await openUserOutbox()
+  const firstRow = mailbox.querySelector<HTMLButtonElement>('[data-record-key="queue:paused-exact-op"]')
   expect(firstRow).not.toBeNull()
   await act(async () => firstRow!.click())
-  const buttons = [...container.querySelectorAll<HTMLButtonElement>('.composer-outbox__actions button')]
+  const buttons = [...mailbox.querySelectorAll<HTMLButtonElement>('.composer-outbox button')]
   const send = buttons.filter(button => button.getAttribute('aria-label') === 'Send queued message')
   expect(send).toHaveLength(1)
   expect(buttons.map(button => button.textContent)).not.toContain('Send now — turn may still be running')
   await act(async () => send[0]!.click()); await settled()
-  expect(writes).toEqual(['restored explicit retry', '\r'])
-  expect(queue()).toEqual([second])
-  const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  expect(bodies()).toEqual(['restored explicit retry', '\r'])
+  expect(activeQueue()).toEqual([second])
+  const submits = submissions()
   expect(submits.map(call => [call[3], call[5]])).toEqual([['paused-exact-op', { allowUncertainTurn: true }]])
 })
 
@@ -331,19 +392,19 @@ it.each(['transport qualification timed out', 'provider has no preparation trans
   submit.mockClear()
   const body = `Original preparation message: ${detail}`
   await draft(body); await enter('metaKey'); await settled()
-  const original = queue()[0]!
-  expect(original, JSON.stringify({queue: queue(), writes, submits: bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt'), draft: useAppStore.getState().agentComposerDrafts[ID]})).toMatchObject({ text: body, runId: RUN,
-    promptCondition: condition, errorCode: failure.code, status: 'deferred' })
+  const original = activeQueue()[0]!
+  expect(original).toMatchObject({ text: body, runId: RUN,
+    promptCondition: null, directInputBinding: { expectedRun: control.run, admissionIntent: { kind: 'manual-actor' } }, errorCode: failure.code, status: 'deferred' })
   expect(original.error).toContain(detail)
   expect(document.body.textContent).toContain('本次准备未完成')
   expect(document.body.textContent).not.toContain('尚未发送，暂无对话位置')
   expect(document.querySelector<HTMLButtonElement>('[aria-label="编辑这条待发消息"]')?.disabled).toBe(true)
-  expect(writes).toEqual([])
+  expect(bodies()).toEqual([])
   await settled(); expect(submit).toHaveBeenCalledOnce()
   // A per-call preparation refusal grants no replay, but keeps the actual ordinary input path.
   await act(async () => { await api.sessions.write(control, 'ordinary terminal input', 'user') })
-  expect(writes).toEqual(['ordinary terminal input'])
-  expect(queue()).toEqual([original])
+  expect(bodies()).toEqual(['ordinary terminal input'])
+  expect(activeQueue()).toEqual([original])
 })
 
 it('restart pauses authorization while keeping the original unknown operation and its cause', async () => {
@@ -354,59 +415,72 @@ it('restart pauses authorization while keeping the original unknown operation an
   useAppStore.setState({ loading: true, agentSteerQueues: { [ID]: [original] } })
   disposeStore = await useAppStore.getState().initialize()
   await settled()
-  expect(queue()).toEqual([{ ...original, awaitingExplicitSend: true }])
-  expect(writes).toEqual([])
-  expect(bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')).toEqual([])
-  expect(document.body.textContent).toContain('发送结果待核实')
+  expect(activeQueue()).toEqual([{ ...original, awaitingExplicitSend: true }])
+  expect(bodies()).toEqual([])
+  expect(submissions()).toEqual([])
+  const mailbox = await openUserOutbox()
+  await act(async () => mailbox.querySelector<HTMLButtonElement>('[data-record-key="queue:original-unknown-after-restart"]')!.click())
+  expect(mailbox.textContent).toContain('发送结果待核实')
   expect(useAppStore.getState().agentSteerQueues[ID]![0]!.error).toBe(original.error)
 })
 
 it('does not lend explicit authorization to a queue-only message admitted during its receipt', async () => {
   const gate = deferred()
-  holdInput = async data => { if (data === 'explicit only') await gate.promise }
+  holdInput = async data => { if (terminalBody(data) === 'explicit only') await gate.promise }
   await draft('explicit only'); await enter('metaKey')
-  await vi.waitFor(() => expect(writes).toEqual(['explicit only']))
+  await vi.waitFor(() => expect(bodies()).toEqual(['explicit only']))
   await draft('bare Enter stays queued'); await enter()
-  const pending = queue()
+  const pending = activeQueue()
   expect(pending.map(entry => entry.text)).toEqual(['explicit only', 'bare Enter stays queued'])
   gate.resolve(); await settled()
-  expect(writes).toEqual(['explicit only', '\r'])
-  expect(queue(), JSON.stringify(queue())).toEqual([expect.objectContaining({ text: 'bare Enter stays queued', operationId: pending[1]!.operationId })])
+  await waitForReceipt(pending[0]!.operationId)
+  expect(bodies()).toEqual(['explicit only', '\r'])
+  expect(activeQueue()).toEqual([expect.objectContaining({ text: 'bare Enter stays queued', operationId: pending[1]!.operationId })])
   await settled()
-  expect(writes).toEqual(['explicit only', '\r'])
-  expect(queue(), JSON.stringify(queue())).toEqual([expect.objectContaining({ text: 'bare Enter stays queued', promptCondition: null, status: 'queued' })])
-  const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  expect(bodies()).toEqual(['explicit only', '\r'])
+  expect(activeQueue()).toEqual([expect.objectContaining({ text: 'bare Enter stays queued', promptCondition: null, status: 'queued' })])
+  const submits = submissions()
   expect(submits.filter(call => call[2] === 'bare Enter stays queued')).toEqual([])
 })
 
 it('retains exact Run and permission boundaries even for explicit input', async () => {
   const session = useAppStore.getState().sessions[0]!
+  const pending = await requestPermission()
   await act(async () => useAppStore.setState({ sessions: [{ ...session,
-    pendingInteraction: { requestId: 'private-permission', kind: 'permission', summary: 'Pending decision',
-      options: [{ id: 'allow', label: 'Allow' }], observedAt: _reshape_fixtureEpoch(0, 0, 1) } } as never] }))
+    pendingInteraction: { requestId: pending.request.id, kind: 'permission', summary: pending.request.title,
+      options: pending.request.options, observedAt: pending.request.evidence.observedAt } } as never] }))
   await draft('cannot bypass permission'); await enter('ctrlKey'); await settled()
-  expect(queue()).toEqual([])
-  expect(useAppStore.getState().agentComposerDrafts[ID]).toBe('cannot bypass permission\n')
-  await act(async () => { expect(useAppStore.getState().send(ID, 'retained direct intent')).toBe(true) })
+  expect(activeQueue().map(entry => entry.text)).toEqual(['cannot bypass permission'])
+  expect(useAppStore.getState().agentComposerDrafts[ID]).toBeFalsy()
+  await act(async () => { expect(useAppStore.getState().send(ID, 'retained direct intent', undefined, 'manual')).toBe(true) })
   await settled()
-  expect(queue().map(entry => entry.text)).toEqual(['retained direct intent'])
-  expect(writes).toEqual([])
-  expect(bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')).toEqual([])
-  const old = queue()[0]!
+  expect(activeQueue().map(entry => entry.text)).toEqual(['cannot bypass permission', 'retained direct intent'])
+  expect(bodies()).toEqual([])
+  expect(submissions()).toEqual([])
+  const old = activeQueue()[0]!, later = activeQueue()[1]!
   await act(async () => useAppStore.setState({ sessions: [{ ...session,
     control: { ...session.control, run: { runId: 'replacement-run' } } } as never] }))
-  await act(async () => useAppStore.getState().sendQueuedAgentSteer(ID, old.operationId))
-  expect(queue()).toEqual([old])
-  expect(writes).toEqual([])
+  await act(async () => {
+    await expect(useAppStore.getState().sendQueuedAgentSteer(ID, old.operationId)).rejects.toThrow('original Session binding changed')
+  })
+  // This explicit Send selected the current Run for an unbound draft. Core's
+  // refresh disagrees with that selection. Neither message may be dispatched.
+  expect(activeQueue()).toEqual([
+    expect.objectContaining({ operationId: old.operationId, text: old.text, runId: 'replacement-run',
+      promptCondition: null, status: 'deferred', awaitingExplicitSend: true }),
+    later
+  ])
+  expect(submissions()).toEqual([])
+  expect(bodies()).toEqual([])
 })
 
 
 it('keeps a newly explicit healthy replacement Run intent when the old pending receipt refuses', async () => {
   const gate = deferred()
-  holdInput = async data => { if (data === 'old Run awaiting') { await gate.promise; throw new Error('old Run refused') } }
+  holdInput = async data => { if (terminalBody(data) === 'old Run awaiting') { await gate.promise; throw new Error('old Run refused') } }
   await draft('old Run awaiting'); await enter('ctrlKey')
-  await vi.waitFor(() => expect(writes).toEqual(['old Run awaiting']))
-  const oldEntry = queue()[0]!
+  await vi.waitFor(() => expect(bodies()).toEqual(['old Run awaiting']))
+  const oldEntry = activeQueue()[0]!
   nativeRunId = 'fresh-replacement-run'
   const inner = client as any
   await inner.registry.update(ID, { runId: RUN }, (current: AgentMuxStoredAgentSession) => {
@@ -418,17 +492,18 @@ it('keeps a newly explicit healthy replacement Run intent when the old pending r
   await act(async () => useAppStore.setState({ sessions: [{ ...session,
     control: { ...session.control, run: { runId: nativeRunId } } } as never] }))
   await draft('new Run explicit'); await enter('metaKey')
-  const newEntry = queue()[1]!
-  expect(queue().map(entry => [entry.operationId, entry.runId])).toEqual([
+  const newEntry = activeQueue()[1]!
+  expect(activeQueue().map(entry => [entry.operationId, entry.runId])).toEqual([
     [oldEntry.operationId, RUN], [newEntry.operationId, nativeRunId]
   ])
   gate.resolve(); await settled()
-  expect(writes).toEqual(['old Run awaiting', 'new Run explicit', '\r'])
-  expect(queue(), JSON.stringify(queue())).toEqual([expect.objectContaining({ operationId: oldEntry.operationId, runId: RUN, status: 'deferred' })])
-  const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  await waitForReceipt(newEntry.operationId, 'terminal-confirmed', nativeRunId)
+  expect(bodies()).toEqual(['old Run awaiting', 'new Run explicit', '\r'])
+  expect(activeQueue()).toEqual([expect.objectContaining({ operationId: oldEntry.operationId, runId: RUN, status: 'deferred' })])
+  const submits = submissions()
   expect(submits.map(call => [call[1].run.runId, call[3], call[5]])).toEqual([
-    [RUN, oldEntry.operationId, { allowUncertainTurn: true }],
-    [nativeRunId, newEntry.operationId, { allowUncertainTurn: true }]
+    [RUN, oldEntry.operationId, { execution: 'immediate' }],
+    [nativeRunId, newEntry.operationId, { execution: 'immediate' }]
   ])
 })
 
@@ -439,24 +514,27 @@ it('a synchronous subscriber Send at final in-flight clear starts a live owner r
     if (state.agentSteerInFlight[ID]) observedInFlight = true
     else if (observedInFlight && !admitted) {
       admitted = true
-      expect(state.send(ID, 'subscriber explicit steer')).toBe(true)
+      expect(state.send(ID, 'subscriber explicit steer', undefined, 'manual')).toBe(true)
     }
   })
   try {
     await draft('first finalizing steer'); await enter('metaKey'); await settled()
-    await vi.waitFor(() => expect(writes).toEqual(['first finalizing steer', '\r', 'subscriber explicit steer', '\r']))
-    await settled()
+    await vi.waitFor(() => expect(bodies()).toEqual(['first finalizing steer', '\r', 'subscriber explicit steer', '\r']))
     expect(admitted).toBe(true)
-    expect(queue()).toEqual([])
-    const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+    const submits = submissions()
+    for (const call of submits) {
+      expect(call[4]).toEqual({ expectedRun: { runId: RUN }, admissionIntent: { kind: 'manual-actor' } })
+      await waitForReceipt(String(call[3]))
+    }
+    expect(activeQueue()).toEqual([])
     expect(submits.map(call => [call[2], call[5]])).toEqual([
-      ['first finalizing steer', { allowUncertainTurn: true }],
-      ['subscriber explicit steer', { allowUncertainTurn: true }]
+      ['first finalizing steer', { execution: 'immediate' }],
+      ['subscriber explicit steer', { execution: 'immediate' }]
     ])
   } finally { release() }
 })
 
-it('retains a fresh exact authorization arriving during a default Core attempt until its one explicit retry', async () => {
+it('coalesces an in-flight selection and requires a fresh Send after a default Core refusal', async () => {
   // A stale running projection permits the first ordinary call; Core still owns its refusal.
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(item =>
     item.id === ID ? { ...item, status: { ...item.status, state: 'running' } } : item) })))
@@ -472,44 +550,52 @@ it('retains a fresh exact authorization arriving during a default Core attempt u
     if (first) { first = false; await gate.promise }
     return original(...args)
   })
-  await act(async () => expect(useAppStore.getState().enqueueAgentSteer(ID, 'default awaiting explicit choice', undefined, undefined, 'manual')).toBe(true))
+  await act(async () => expect(useAppStore.getState().enqueueAgentSteer(ID, 'default awaiting explicit choice')).toBe(true))
   let defaultAttempt!: Promise<void>
   await act(async () => { defaultAttempt = useAppStore.getState().flushAgentSteerQueue(ID) })
-  await vi.waitFor(() => expect(client.submitAgentPrompt, JSON.stringify(queue())).toHaveBeenCalledTimes(1))
-  const entry = queue()[0]!
-  let retry!: Promise<void>
-  await act(async () => { retry = useAppStore.getState().sendQueuedAgentSteer(ID, entry.operationId) })
-  gate.resolve(); await act(async () => { await defaultAttempt; await retry })
-  expect(client.submitAgentPrompt, JSON.stringify({ queue: queue(), calls: bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt'), writes })).toHaveBeenCalledTimes(2)
-  expect(writes).toEqual(['default awaiting explicit choice', '\r'])
-  expect(queue()).toEqual([])
-  const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  await vi.waitFor(() => expect(client.submitAgentPrompt).toHaveBeenCalledTimes(1))
+  const entry = activeQueue()[0]!
+  await act(async () => {
+    await expect(useAppStore.getState().sendQueuedAgentSteer(ID, entry.operationId)).resolves.toBe('unconfirmed')
+    gate.resolve()
+    await defaultAttempt
+  })
+  expect(activeQueue()).toMatchObject([{ operationId: entry.operationId, errorCode: 'AGENT_TURN_END_UNCONFIRMED', awaitingExplicitSend: true }])
+  expect(bodies()).toEqual([])
+  await act(async () => { await useAppStore.getState().sendQueuedAgentSteer(ID, entry.operationId) })
+  expect(client.submitAgentPrompt).toHaveBeenCalledTimes(2)
+  expect(bodies()).toEqual(['default awaiting explicit choice', '\r'])
+  expect(activeQueue()).toEqual([])
+  const submits = submissions()
   expect(submits.map(call => [call[3], call[5]])).toEqual([
-    [entry.operationId, undefined], [entry.operationId, { allowUncertainTurn: true }]
+    [entry.operationId, {}], [entry.operationId, { allowUncertainTurn: true }]
   ])
 })
 
 it.each([false, true])('real Core receipt preserves a later Composer draft (lost ACK: %s)', async lostAck => {
   const gate = deferred()
   const text = `original exact intent ${lostAck}`
-  holdInput = async data => { if (data === text) await gate.promise }
+  holdInput = async data => { if (terminalBody(data) === text) await gate.promise }
   loseSubmitAck = lostAck
   await draft(text); await enter('metaKey')
-  await vi.waitFor(() => expect(writes).toEqual([text]))
-  const entry = queue()[0]!
+  await vi.waitFor(() => expect(bodies()).toEqual([text]))
+  const entry = activeQueue()[0]!
   await draft('later unsent draft')
   gate.resolve(); await settled()
-  expect(writes).toEqual([text, '\r'])
+  await waitForReceipt(entry.operationId, lostAck ? 'unknown' : 'terminal-confirmed')
+  expect(bodies()).toEqual([text, '\r'])
   expect(useAppStore.getState().agentComposerDrafts[ID]).toBe('later unsent draft')
   expect(container.querySelector('[contenteditable="true"]')?.textContent).toBe('later unsent draft')
   if (lostAck) {
-    expect(queue()).toEqual([{ ...entry, status: 'deferred', error: expect.stringContaining('Input ACK lost'), errorCode: 'SESSION_INPUT_FAILED' }])
-    await act(async () => useAppStore.getState().sendQueuedAgentSteer(ID, entry.operationId))
-    expect(writes).toEqual([text, '\r'])
-    const calls = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
-    expect(calls.map(call => call[3])).toEqual([entry.operationId, entry.operationId])
-  }
-  expect(queue()).toEqual([])
+    expect(activeQueue()).toMatchObject([{ operationId: entry.operationId, text, status: 'deferred', inputReceipt: { status: 'unknown', observation: 'closed' } }])
+    await act(async () => {
+      await expect(useAppStore.getState().sendQueuedAgentSteer(ID, entry.operationId)).resolves.toBe('unconfirmed')
+    })
+    expect(bodies()).toEqual([text, '\r'])
+    const calls = submissions()
+    expect(calls.map(call => call[3])).toEqual([entry.operationId])
+    expect(activeQueue()).toMatchObject([{ operationId: entry.operationId, inputReceipt: { status: 'unknown' } }])
+  } else expect(activeQueue()).toEqual([])
   expect(useAppStore.getState().agentComposerDrafts[ID]).toBe('later unsent draft')
   expect(client.agentSession(ID)).toMatchObject({ run: { runId: RUN }, semanticStatus: { state: 'working' } })
 })
@@ -517,48 +603,49 @@ it.each([false, true])('real Core receipt preserves a later Composer draft (lost
 it('concurrent Renderer calls join the same original operation after its first input has begun', async () => {
   const gate = deferred()
   const body = 'one original operation from two Renderer callers'
-  holdInput = async data => { if (data === body) await gate.promise }
+  holdInput = async data => { if (terminalBody(data) === body) await gate.promise }
   await draft(body); await enter('metaKey')
-  await vi.waitFor(() => expect(writes).toEqual([body]))
-  const original = structuredClone(queue()[0]!)
-  const first = bridge.invoke.mock.calls.find(call => call[0] === 'sessions:submitPrompt')!
+  await vi.waitFor(() => expect(bodies()).toEqual([body]))
+  const original = structuredClone(activeQueue()[0]!)
+  const first = submissions()[0]!
   expect(first[3]).toBe(original.operationId)
-  let secondSettled = false
   const second = api.sessions.submitPrompt(...first.slice(1) as Parameters<typeof api.sessions.submitPrompt>)
-    .finally(() => { secondSettled = true })
-  await vi.waitFor(() => expect(bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')).toHaveLength(2))
-  expect(secondSettled).toBe(false)
-  expect(writes).toEqual([body])
-  expect(queue()).toEqual([original])
+  await vi.waitFor(() => expect(submissions()).toHaveLength(2))
+  expect(bodies()).toEqual([body])
+  expect(activeQueue()).toEqual([original])
   expect(client.agentSession(ID).promptCompletionAdmission?.submissionId).toBe(original.operationId)
-  await act(async () => { gate.resolve(); await second }); await settled()
-  expect(writes).toEqual([body, '\r'])
-  const calls = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  await act(async () => {
+    gate.resolve()
+    expect(await second).toMatchObject({ ref: original.inputReceipt!.ref })
+  })
+  await waitForReceipt(original.operationId)
+  expect(bodies()).toEqual([body, '\r'])
+  const calls = submissions()
   expect(calls).toEqual([first, first])
-  expect(queue()).toEqual([])
+  expect(activeQueue()).toEqual([])
   expect(client.agentSession(ID).promptCompletionAdmission?.submissionId).toBe(original.operationId)
 })
 
 it('two Renderer consumers preserve their original conditions instead of rebinding the waiting message', async () => {
   const gate = deferred()
-  holdInput = async data => { if (data === 'IPC client one') await gate.promise }
+  holdInput = async data => { if (terminalBody(data) === 'IPC client one') await gate.promise }
   const session = useAppStore.getState().sessions[0]!
   if (session.kind !== 'agent') throw new Error('Missing Agent')
   const condition = agentPromptCondition(client.agentSession(ID))
   const send = (text: string, operationId: string) => api.sessions.submitPrompt(
     session.control, text, operationId, condition, { allowUncertainTurn: true })
   const first = send('IPC client one', 'ipc-one')
-  await vi.waitFor(() => expect(writes).toEqual(['IPC client one']))
+  await vi.waitFor(() => expect(bodies()).toEqual(['IPC client one']))
   const second = send('IPC client two', 'ipc-two').then(() => null, error => error)
-  await vi.waitFor(() => expect(bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')).toHaveLength(2))
-  expect(writes).toEqual(['IPC client one'])
+  await vi.waitFor(() => expect(submissions()).toHaveLength(2))
+  expect(bodies()).toEqual(['IPC client one'])
   gate.resolve(); await first
-  expect(await second).toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED', detail: 'unknown' })
-  expect(writes).toEqual(['IPC client one', '\r'])
+  expect(await second).toMatchObject({ code: 'AGENT_PROMPT_CONDITION_CHANGED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
+  expect(bodies()).toEqual(['IPC client one', '\r'])
   expect(client.agentSession(ID).promptCompletionAdmission?.submissionId).toBe('ipc-one')
   await api.sessions.submitPrompt(session.control, 'new explicit client two intent', 'ipc-two-new',
     agentPromptCondition(client.agentSession(ID)), { allowUncertainTurn: true })
-  expect(writes).toEqual(['IPC client one', '\r', 'new explicit client two intent', '\r'])
+  expect(bodies()).toEqual(['IPC client one', '\r', 'new explicit client two intent', '\r'])
   expect(client.agentSession(ID).run).toEqual({ runId: RUN })
   expect(container.querySelector('[contenteditable="true"]')).not.toBeNull()
 })
@@ -566,21 +653,14 @@ it('two Renderer consumers preserve their original conditions instead of rebindi
 
 it('Core refuses the final Enter when a new permission arrived during render, retaining the exact outbox and later draft', async () => {
   const gate = deferred(), started = deferred()
-  const payload = '\x1b[200~prompt before permission\x1b[201~'
+  let payload = ''
   holdInput = async data => {
-    if (data === payload) { started.resolve(); await gate.promise }
+    if (terminalBody(data) === 'prompt before permission') { payload = data; started.resolve(); await gate.promise }
   }
   await draft('prompt before permission'); await enter('metaKey'); await started.promise
-  const entry = queue()[0]!
+  const entry = activeQueue()[0]!
   await draft('next draft stays editable')
-  const pending = { request: {
-    kind: 'permission', id: 'late-product-permission', agentSessionId: ID, title: 'Later permission',
-    options: [{ id: 'deny', label: 'Deny', kind: 'reject-once' }],
-    evidence: { source: 'native-hook', observedAt: _reshape_fixtureEpoch(0, 0, 200), run: { runId: RUN }, hookReceiptId: 'late-product-permission' }
-  } }
-  await (client as any).registry.update(ID, { runId: RUN }, (current: AgentMuxStoredAgentSession) => ({
-    ...current, pendingInteraction: pending, updatedAt: Math.max(current.updatedAt, 200)
-  }))
+  const pending = await requestPermission()
   gate.resolve(); await settled()
   const key = { kind: 'prompt' as const, agentSessionId: ID, expectedRun: { runId: RUN }, submissionId: entry.operationId }
   await vi.waitFor(async () => expect(await client.inspectAgentInput({ key })).toMatchObject({ key, status: 'unknown' }))
@@ -589,20 +669,13 @@ it('Core refuses the final Enter when a new permission arrived during render, re
     terminalPromptSubmission: { payload: { inputByteRange: { startByte: 0, endByte: Buffer.byteLength(payload) } }, submit: { acknowledged: false } }
   })
   expect(writes).toEqual([payload])
-  expect(queue()).toMatchObject([{ operationId: entry.operationId, runId: RUN, text: entry.text, status: 'deferred' }])
+  expect(activeQueue()).toMatchObject([{ operationId: entry.operationId, runId: RUN, text: entry.text, status: 'deferred' }])
   expect(useAppStore.getState().agentComposerDrafts[ID]).toBe('next draft stays editable')
   expect(container.querySelector('[contenteditable="true"]')?.textContent).toBe('next draft stays editable')
   expect(client.agentSession(ID).pendingInteraction).toEqual(pending)
   // The outbox refusal is scoped to Prompt. Original Run and explicit native input remain usable.
-  const kernel = (client as any).kernel
-  const openInput = vi.spyOn(kernel, 'openInput').mockImplementation(async runId => ({
-    run: await kernel.status(runId), waitWritable: async () => {},
-    input: async (data: string) => kernel.input(runId, {
-      operationId: 'manual-input-after-permission', expectedByte: (await kernel.status(runId)).acceptedInputBytes, data
-    })
-  }))
   const ack = await client.writeAgent({ agentSessionId: ID, expectedRun: { runId: RUN }, data: 'n\r', source: 'user' })
-  expect(openInput).toHaveBeenCalledWith(RUN)
+  expect((client as any).kernel.openInput).toHaveBeenCalledWith(RUN)
   expect(ack.runId).toBe(RUN)
   expect(writes).toEqual([payload, 'n\r'])
   expect(client.agentSession(ID).pendingInteraction?.request).toEqual(pending.request)
@@ -631,27 +704,39 @@ it.each([{ oversized: false, edit: false }, { oversized: true, edit: false }, { 
   let expectedPrompt = expanded.text
   if (edit) {
     await enter(); await settled()
-    const entry = queue()[0]!
+    const entry = activeQueue()[0]!
     expectedPrompt = 'Additional user context ' + entry.text
     useAppStore.getState().editQueuedAgentSteer(ID, entry.operationId, entry.text, expectedPrompt)
     await act(async () => useAppStore.getState().sendQueuedAgentSteer(ID, entry.operationId))
   } else await enter('metaKey')
   await settled()
-  const calls = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  const calls = submissions()
   expect(calls).toHaveLength(1)
   const [, , prompt, operationId] = calls[0]!
   expect(prompt).toBe(expectedPrompt)
   const key = { kind: 'prompt' as const, agentSessionId: ID, expectedRun: { runId: RUN }, submissionId: operationId as string }
   const resource = await client.readAgentInputResource({ key, index: 0, revision: fileUploadRevision(bytes), maxBytes: png.length })
   expect(resource).toMatchObject(oversized ? { status: 'unavailable' } : { status: 'available', dataBase64: bytes.toString('base64'), width: 1, height: 1 })
-  expect(writes.join('')).toContain(expectedPrompt.trim())
+  await waitForReceipt(String(operationId))
+  const [body, submit] = bodies()
+  expect(submit).toBe('\r')
+  if (oversized) expect(body).toBe(expectedPrompt)
+  else {
+    const match = /\[Image 1: ("[^"]+")\]/u.exec(body!)
+    expect(match, body).not.toBeNull()
+    const path = JSON.parse(match![1]!) as string
+    expect(path.startsWith((await realpath(join(privateQueueDirectory, 'selected-images'))) + '/')).toBe(true)
+    expect(await readFile(path)).toEqual(bytes)
+    expect(body).toBe(expectedPrompt.replace(/@\S+\.png/u, match![0]))
+  }
 })
 
 
 it('freezes the original public author profile through the real App composer and trusted Main producer', async () => {
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
-  originalProfileConfig.profile = { ...originalProfileConfig.profile, displayName: 'Original App person', avatar: 'data:image/png;base64,' + png }
+  originalProfileConfig.profile = { about: '', shareWithAgents: false, displayName: 'Original App person', avatar: 'data:image/png;base64,' + png }
   await draft('Public profile from the original App'); await enter('metaKey'); await settled()
+  await waitForReceipt(String(submissions()[0]![3]))
   const record = (await client.sessionTimeline(ID)).items.find(item => item.content === 'Public profile from the original App')!
   expect(record.authorHuman).toBe(true); expect(record.authorProfile?.name).toBe('Original App person')
   expect(JSON.stringify(record.authorProfile)).not.toContain(png)

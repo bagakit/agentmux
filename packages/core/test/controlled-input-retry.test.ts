@@ -328,6 +328,44 @@ it('keeps the automatic retry scoped to its own admission and Session as unrelat
   expect(await measure(32)).toEqual(await measure(0))
 })
 
+it.each(['single', 'render'] as const)('dispatches a second saved manual %s input as the previous recipient drain exits', async plan => {
+  const h = await fixture(plan)
+  h.setMode('accept')
+  const owner = h.client as unknown as {
+    advanceInputWaiting: AgentMuxClient['advanceInputWaiting']
+    retainOriginalInputWait: AgentMuxClient['retainOriginalInputWait']
+  }
+  const advance = owner.advanceInputWaiting.bind(owner), retain = owner.retainOriginalInputWait.bind(owner)
+  let wroteFirst!: () => void, savedSecond!: () => void, releaseSecond!: () => void
+  const written = new Promise<void>(resolve => { wroteFirst = resolve })
+  const saved = new Promise<void>(resolve => { savedSecond = resolve })
+  const release = new Promise<void>(resolve => { releaseSecond = resolve })
+  // Both journal commits and both dispatches stay real. Let the second registration
+  // resume at the first drain's final await, before its pending promise settles.
+  vi.spyOn(owner, 'advanceInputWaiting').mockImplementationOnce(async context => {
+    await advance(context)
+    wroteFirst()
+    await saved
+    releaseSecond()
+  })
+  vi.spyOn(owner, 'retainOriginalInputWait').mockImplementation(async (...args) => {
+    const key = args[0].key
+    if (key.kind === 'prompt' && key.submissionId === 'second-message') {
+      savedSecond()
+      await release
+    }
+    return retain(...args)
+  })
+  const first = manualInput(h)
+  await Promise.race([written, first])
+  const [a, b] = await Promise.all([first, manualInput(h, 'second-message')]).finally(savedSecond)
+  expect([a.status, b.status]).toEqual(['terminal-confirmed', 'terminal-confirmed'])
+  const intents = [a, b].map(result => result.admission!.admission!.intent!)
+  expect(intents[1]!.messageId).not.toBe(intents[0]!.messageId)
+  expect(h.writes.mock.calls.map(([, op]) => op.data)).toEqual(intents.flatMap(intent =>
+    intent.plan.kind === 'render-then-submit' ? [intent.plan.payload, '\r'] : [intent.prompt + '\r']))
+})
+
 it('preserves a failed message across a later successful identical prompt and retries only the explicitly selected MID', async () => {
   const h = await fixture('render')
   const failed = await manualInput(h)

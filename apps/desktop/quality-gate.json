@@ -644,6 +644,7 @@
     "timeline-return-reader": "apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs",
     "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs",
     "session-composer-adapter": "apps/desktop/test/agent-session-composer.test.tsx",
+    "composer-explicit-steer": "apps/desktop/test/agent-explicit-steer.test.tsx",
     "composer-follow-up-selection": "apps/desktop/test/agent-information-surface.test.tsx",
     "annotation-recipient-selection": "apps/desktop/test/conversation-annotation-delivery.test.tsx",
     "conversation-side-question": "apps/desktop/test/conversation-annotation-following-note.integration.test.tsx",
@@ -1243,6 +1244,7 @@
       "timeline-return-reader",
       "conversation-block-png",
       "session-composer-adapter",
+      "composer-explicit-steer",
       "composer-follow-up-selection",
       "annotation-recipient-selection",
       "conversation-side-question-frames",
@@ -1551,5 +1553,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "1805c7cb70bdb35ac142562835cbb4c755bf557fa4c3eb6b5733bf8602c8c3ca"
+  "revision": "accc1ac027f2fabda3af5813854eaacc5326028d7091f5b6b20f3ef59f8b6dd3"
 }

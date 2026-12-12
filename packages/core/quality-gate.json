@@ -208,6 +208,7 @@
     "terminal-readiness": "packages/core/test/prompt-receipt-preservation.test.ts",
     "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts",
     "original-input-retry": "packages/core/test/controlled-input-retry.test.ts",
+    "current-terminal-input": "packages/core/test/current-terminal-input.test.ts",
     "original-input-retry-restart": "packages/core/test/controlled-input-retry-restart.test.ts",
     "cli-leaf-help": "packages/core/test/cli-leaf-help-disambiguation.test.ts",
     "system-context-history": "packages/core/test/message-system-context.integration.test.ts",
@@ -354,6 +355,7 @@
       "signalled-run-recovery",
       "input-claim-read-cost",
       "original-input-retry",
+      "current-terminal-input",
       "cli-leaf-help",
       "agent-derive-targets",
       "derive-cli-source-scope",
@@ -431,5 +433,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "8961ecd48d49eb76b024ac4a54771b6162445121b0744ca2c560a5f38f08632d"
+  "revision": "059ee4edc2eab7bddd82ffc34adb4987fbbeeefe7f2764bed18f3de83ad15ab8"
 }
