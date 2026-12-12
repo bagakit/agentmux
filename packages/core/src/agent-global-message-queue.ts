@@ -1,3 +1,4 @@
+import { canAppend, decide, sameWait } from '@agentmux/message-engine'
 import { parseSignedMessage, parseMessageProvenance, parseSignedDispatchEvent, assertSignedDispatchLineage, parseRecipientInboxReceipt,
   type AgentMuxRecipientInboxReceipt, type AgentMuxSignedDispatchEvent, type AgentMuxMessageProvenance, type AgentMuxMessageTransport } from './agent-message-federation.js'
 import { verifyAgentMessageInboxReceipt } from './agent-creation-authority.js'
@@ -1186,7 +1187,7 @@ export class DurableAgentMuxMessageQueue {
   }
 
   private input(key: import('./agent-prompt-condition.js').AgentPromptInputKey): AgentInputJournalEntry | undefined {
-    const row = this.db.prepare(`SELECT original.json AS original,
+    const row = this.db.prepare(`SELECT original.json AS original, i.control_sequence, (SELECT incarnation FROM metadata) AS incarnation,
       CASE WHEN i.intent_sequence<>i.control_sequence THEN latest.json END AS latest FROM input_intents i
       JOIN records original ON original.sequence=i.intent_sequence JOIN records latest ON latest.sequence=i.control_sequence
       WHERE i.input_id=?`).get(agentInputJournalKey(key))
@@ -1195,7 +1196,8 @@ export class DurableAgentMuxMessageQueue {
     if (!isDeepStrictEqual(original.kind === 'input-submission' ? original.key : original.intent.key, key)) throw new AgentMuxError('Another producer owns this original input identity.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     if (original.kind === 'input-submission') return undefined
     const latest = row.latest === null ? original : decodeMessageJournalRecord(this.db, String(row.latest)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-control' }>
-    return { sequence: original.sequence, recordedAt: original.at, intent: structuredClone(original.intent), control: latest.kind === 'input-intent'
+    const controlPosition = { queueId: this.queueId, incarnation: String(row.incarnation), sequence: Number(row.control_sequence) }
+    return { sequence: original.sequence, controlPosition, recordedAt: original.at, intent: structuredClone(original.intent), control: latest.kind === 'input-intent'
       ? { ref: { key: structuredClone(original.intent.key), waitGeneration: 1 }, state: 'enabled', at: original.at }
       : structuredClone(latest.control) }
   }
@@ -1302,16 +1304,8 @@ export class DurableAgentMuxMessageQueue {
     const next = record.control, prior = current.control
     if (next.retry) validateAgentInputRetry(ref.key, next.retry)
     finiteTimestamp(next.at, 'Input control time')
-    if (ref.waitGeneration === prior.ref.waitGeneration + 1) {
-      const retry = prior.state === 'dispatch-authorized' && next.retry &&
-        next.retry.previousGateId === prior.gateId && next.retry.previousWaitGeneration === prior.ref.waitGeneration &&
-        isDeepStrictEqual(next.retry.previousKey, agentInputDeliveryKey(prior))
-      if ((!retry && (prior.state !== 'stopped-before-dispatch' || !isDeepStrictEqual(next.retry, prior.retry))) || next.state !== 'enabled' || next.gateId !== undefined || next.deliveryKey !== undefined) throw new AgentMuxError(
-        'An unresolved original dispatch cannot enter another waiting generation.', 'AGENT_INPUT_WAIT_GENERATION_STALE')
-    } else if (ref.waitGeneration !== prior.ref.waitGeneration || prior.state !== 'enabled' ||
-        !isDeepStrictEqual(next.retry, prior.retry) || !['enabled', 'stopped-before-dispatch', 'dispatch-authorized'].includes(next.state)) {
-      throw new AgentMuxError('Original input control generation or state changed.', 'AGENT_INPUT_WAIT_GENERATION_STALE')
-    }
+    if (!canAppend(prior, next)) throw new AgentMuxError(
+      'Original input control generation or state changed.', 'AGENT_INPUT_WAIT_GENERATION_STALE')
     if (next.handoff !== undefined) {
       if (next.state !== 'dispatch-authorized') throw new AgentMuxError('Only an original gate can own carrier preparation.', 'INVALID_AGENT_INPUT_CONTROL')
       parseAgentInputHandoff(next.handoff)
@@ -1605,7 +1599,9 @@ export class DurableAgentMuxMessageQueue {
       if (observation && (observation.signal.aborted || !isDeepStrictEqual(current.control.waiting, observation.previous))) return false
       if (isDeepStrictEqual(current.control.waiting, waiting)) return true
       const at = Date.now()
-      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: { ref, state: 'enabled', at, waiting, ...(current.control.retry ? { retry: current.control.retry } : {}) } })
+      const change = decide(current.control, { kind: 'wait', ref, waiting, at })
+      if (change.kind !== 'append') return false
+      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: change.control })
       // A direct Agent input cannot follow a replacement Run. Publish the pause in
       // the same journal transaction so both mailboxes observe it without polling.
       if (ref.key.kind === 'message' && waiting.wake === 'explicit-rejoin') {
@@ -1648,8 +1644,8 @@ export class DurableAgentMuxMessageQueue {
           !isDeepStrictEqual(current.control.handoff!.carrier, owner!.carrier))) throw new AgentMuxError(
         'The original gate carrier or delivery target changed. Its input is retained.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       const deliveryKey = continuing ? current.control.deliveryKey : delivery && !isDeepStrictEqual(delivery.key, ref.key) ? validateAgentInputDeliveryKey(ref.key, delivery.key) : undefined
-      if (deliveryKey && (deliveryKey.attemptId !== current.control.retry?.attemptId ||
-          deliveryKey.expectedRun.runId !== ref.key.expectedRun.runId && !this.canBindResumedInput(current.intent))) throw new AgentMuxError(
+      if (physicalKey.attemptId !== current.control.retry?.attemptId ||
+          deliveryKey && deliveryKey.expectedRun.runId !== ref.key.expectedRun.runId && !this.canBindResumedInput(current.intent)) throw new AgentMuxError(
         'This original input cannot first deliver after its Session resumes.', 'INVALID_AGENT_INPUT_CONTROL')
       if (delivery) {
         await delivery.assertTarget()
@@ -1665,9 +1661,11 @@ export class DurableAgentMuxMessageQueue {
         'This resumed delivery already belongs to another original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       await this.assertNewInputRun?.(physicalKey.agentSessionId, physicalKey.expectedRun.runId)
       const gateId = mintObjectId()
-      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence,
-        control: { ref, state: 'dispatch-authorized', gateId, ...(deliveryKey ? { deliveryKey } : {}), ...(current.control.retry ? { retry: current.control.retry } : {}),
-          ...(owner ? { handoff: parseAgentInputHandoff({ version: 1, storeScope: scope, carrier: owner.carrier }) } : {}), at: Date.now() } })
+      const change = decide(current.control, { kind: 'dispatch', ref, gateId, at: Date.now(),
+        ...(deliveryKey ? { deliveryKey } : {}),
+        ...(owner ? { handoff: parseAgentInputHandoff({ version: 1, storeScope: scope, carrier: owner.carrier }) } : {}) })
+      if (change.kind !== 'append') throw new AgentMuxError('Invalid original input dispatch.', 'INVALID_AGENT_INPUT_CONTROL')
+      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: change.control })
       return { ref, gateId, ...(deliveryKey ? { deliveryKey } : {}) }
     }, true)
   }
@@ -1677,15 +1675,18 @@ export class DurableAgentMuxMessageQueue {
     return this.withLock(async () => {
       const prior = this.db.prepare('SELECT r.json FROM input_stops s JOIN records r ON r.sequence=s.sequence WHERE s.input_id=? AND s.generation=? AND s.cancel_operation_id=?')
         .get(agentInputJournalKey(ref.key), ref.waitGeneration, operationId)
-      if (prior) return structuredClone((JSON.parse(String(prior.json)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-stop' }>).receipt)
+      if (prior) {
+        const receipt = (JSON.parse(String(prior.json)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-stop' }>).receipt
+        if (!sameWait(receipt.ref, ref)) throw new AgentMuxError('Another producer owns this original input identity.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+        return structuredClone(receipt)
+      }
       const current = this.input(ref.key)
       if (!current) throw new AgentMuxError('The original input has no controlled waiting contract.', 'AGENT_INPUT_NOT_FOUND')
       const at = Date.now()
-      const outcome = !isDeepStrictEqual(current.control.ref, ref) ? 'stale-generation' : settled ? 'already-settled'
-        : current.control.state === 'dispatch-authorized' || originalClaimExists ? 'observation-stopped' : 'stopped-before-dispatch'
-      if (outcome === 'stopped-before-dispatch' && current.control.state === 'enabled') await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence,
-        control: { ref, state: 'stopped-before-dispatch', at, ...(current.control.retry ? { retry: current.control.retry } : {}) } })
-      const receipt: AgentInputWaitStopReceipt = { ref, cancelOperationId: operationId, outcome, at }
+      const change = decide(current.control, { kind: 'stop', ref, settled, claimed: originalClaimExists, at })
+      if (change.kind !== 'stop') throw new AgentMuxError('Invalid original input stop.', 'INVALID_AGENT_INPUT_CONTROL')
+      if (change.control) await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: change.control })
+      const receipt: AgentInputWaitStopReceipt = { ref, cancelOperationId: operationId, outcome: change.outcome, at }
       await this.appendRecord({ kind: 'input-stop', sequence: this.nextSequence, receipt })
       return structuredClone(receipt)
     }, true)
@@ -1695,31 +1696,35 @@ export class DurableAgentMuxMessageQueue {
     const ref = validateAgentInputWaitRef(refValue)
     return this.withLock(async () => {
       const current = this.input(ref.key)
-      if (!current || !isDeepStrictEqual(current.control.ref, ref)) throw new AgentMuxError('The original waiting generation changed.', 'AGENT_INPUT_WAIT_GENERATION_STALE')
-      if (current.control.state === 'dispatch-authorized') throw new AgentMuxError('The original dispatch is unresolved or settled; it cannot be enabled again.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
-      if (current.control.state === 'enabled') return current.control.ref
-      if (mode === 'recipient-continue') throw new AgentMuxError('The original input was stopped. Recipient continuation cannot enable another waiting generation.', 'AGENT_INPUT_WAIT_STOPPED')
-      const next = { key: ref.key, waitGeneration: ref.waitGeneration + 1 }
-      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: { ref: next, state: 'enabled', at: Date.now(), ...(current.control.retry ? { retry: current.control.retry } : {}) } })
-      return next
+      const change = current && decide(current.control, { kind: 'resume', mode, ref, at: Date.now() })
+      if (change?.kind === 'unchanged') return current!.control.ref
+      if (change?.kind === 'rejected' && change.reason === 'dispatched') throw new AgentMuxError('The original dispatch is unresolved or settled; it cannot be enabled again.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+      if (change?.kind === 'rejected' && change.reason === 'stopped') throw new AgentMuxError('The original input was stopped. Recipient continuation cannot enable another waiting generation.', 'AGENT_INPUT_WAIT_STOPPED')
+      if (change?.kind !== 'append') throw new AgentMuxError('The original waiting generation changed.', 'AGENT_INPUT_WAIT_GENERATION_STALE')
+      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: change.control })
+      return change.control.ref
     }, true)
   }
 
-  /** The exact original admission owner must reconfirm whole-input refusal under this gate CAS. */
-  async retryInputWaiting(refValue: AgentInputWaitRef, confirmNotApplied: (key: AgentPromptInputKey, gateId: string) => Promise<boolean>): Promise<AgentInputWaitRef> {
+  /** Only the winning caller may attach its authority to a successor. The
+   * callback reads the local admission under the gate CAS, never remote authorization. */
+  async retryInputWaiting(refValue: AgentInputWaitRef, confirmNotApplied: (key: AgentPromptInputKey, gateId: string) => Promise<boolean>,
+    signal?: AbortSignal): Promise<AgentInputWaitRef | null> {
     const ref = validateAgentInputWaitRef(refValue)
     return await this.withLock(async () => {
+      signal?.throwIfAborted()
       const current = this.input(ref.key)
       if (!current) throw new AgentMuxError('The original input is unavailable.', 'AGENT_INPUT_NOT_FOUND')
-      if (!isDeepStrictEqual(current.control.ref, ref)) return current.control.ref
-      if (current.control.state !== 'dispatch-authorized' || !current.control.gateId) return current.control.ref
-      const previousKey = agentInputDeliveryKey(current.control), previousGateId = current.control.gateId
-      if (!await confirmNotApplied(previousKey, previousGateId)) throw new AgentMuxError('The exact original input is not confirmed wholly unapplied. Retain its receipt.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
-      const next = { key: ref.key, waitGeneration: ref.waitGeneration + 1 }
-      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: { ref: next, state: 'enabled', at: Date.now(),
-        retry: { attemptId: mintObjectId(), previousKey, previousGateId, previousWaitGeneration: ref.waitGeneration } } })
-      return next
-    }, true)
+      const control = current.control
+      if (!sameWait(control.ref, ref) || control.state !== 'dispatch-authorized' || !control.gateId) return null
+      const key = agentInputDeliveryKey(control), gateId = control.gateId
+      if (!await confirmNotApplied(key, gateId)) throw new AgentMuxError('The exact original input is not confirmed wholly unapplied. Retain its receipt.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+      signal?.throwIfAborted()
+      const change = decide(control, { kind: 'retry', ref, at: Date.now(), attemptId: mintObjectId(), proof: { key, gateId, outcome: 'not-applied' } })
+      if (change.kind !== 'append') throw new AgentMuxError('Invalid original input successor.', 'INVALID_AGENT_INPUT_CONTROL')
+      await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: change.control })
+      return change.control.ref
+    }, true, signal ? { signal } : {})
   }
 
   private operationMessageId(operationId: string): string | undefined {

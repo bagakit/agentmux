@@ -1,4 +1,5 @@
-import { agentInputDeliveryKey, type AgentInputSubmissionReceipt } from './agent-input-wait.js'
+import { isSettled, orderReceipts } from '@agentmux/message-engine'
+import type { AgentInputSubmissionReceipt } from './agent-input-wait.js'
 
 /** Author display resources belong to the original Core record, not this input-control projection. */
 function inputControlReceipt(receipt: AgentInputSubmissionReceipt): AgentInputSubmissionReceipt {
@@ -15,7 +16,7 @@ function receiptIdentity(record: NonNullable<AgentInputSubmissionReceipt['admiss
   const intent = claim.intent, key = claim.inputKey, message = intent?.message, condition = intent?.admissionIntent
   const plan = intent?.plan
   const common = [record.agentSessionId, record.run.runId, claim.submissionId, claim.operationId,
-    key?.kind, key?.agentSessionId, key?.expectedRun.runId, key?.kind === 'prompt' ? key.submissionId : key?.messageId,
+    key?.kind, key?.agentSessionId, key?.expectedRun.runId, key?.attemptId, key?.kind === 'prompt' ? key.submissionId : key?.messageId,
     claim.inputDispatch?.ref.waitGeneration, claim.inputDispatch?.gateId,
     intent?.run.runId, intent?.ownerInstanceId, intent?.prompt, intent?.execution,
     condition?.kind, condition?.kind === 'exact-condition' ? condition.condition.expectedRun.runId : condition?.expectedRun.runId,
@@ -82,9 +83,6 @@ export function originalInputDeliveryConfirmed(receipt: AgentInputSubmissionRece
     (receipt.status === 'admitted' || receipt.status === 'terminal-confirmed' || receipt.status === 'launch-carried')
 }
 
-const settled = (receipt: AgentInputSubmissionReceipt) =>
-  receipt.status === 'admitted' || receipt.status === 'terminal-confirmed' || receipt.status === 'launch-carried' || receipt.status === 'not-applied'
-
 /** Retain observations of one Core-owned input. This never interprets transport ACKs,
  * grants admission or creates a new input; Core's typed status is the source of truth. */
 export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefined,
@@ -92,28 +90,11 @@ export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefin
   prior = prior && inputControlReceipt(prior)
   next = inputControlReceipt(next)
   if (!prior) return next
-  const key = (value: AgentInputSubmissionReceipt['key']) => JSON.stringify([value.kind, value.agentSessionId,
-    value.expectedRun.runId, value.kind === 'prompt' ? value.submissionId : value.messageId])
-  if (key(prior.key) !== key(next.key)) throw Object.assign(new Error('Core observations belong to different original inputs. The original receipt is retained.'),
+  const order = orderReceipts(prior, next)
+  if (order === 'conflict') throw Object.assign(new Error('Core observations disagree on the original input, gate or outcome. The original receipt is retained.'),
     { code: 'CONTROL_REQUEST_CONFLICT' })
-  if (prior.ref.waitGeneration > next.ref.waitGeneration) return prior
-  if (prior.ref.waitGeneration !== next.ref.waitGeneration) {
-    // A Core successor is a new physical attempt on the same logical input.
-    // A reconnect may skip intermediate generations. When the predecessor is
-    // present locally, its gate and delivery key must match the journal link.
-    const retry = next.control.retry
-    if (retry && next.persistence === 'confirmed' && prior.control.state === 'dispatch-authorized' &&
-        (prior.status === 'not-applied' || prior.status === 'unknown' && prior.nativeAdoption?.state !== 'observed') &&
-        retry.previousWaitGeneration >= prior.ref.waitGeneration && retry.previousWaitGeneration < next.ref.waitGeneration) {
-      const previous = agentInputDeliveryKey(prior.control)
-      if (retry.previousWaitGeneration > prior.ref.waitGeneration ||
-          retry.previousGateId === prior.control.gateId && key(retry.previousKey) === key(previous) &&
-          retry.previousKey.attemptId === previous.attemptId) return next
-    }
-    if (prior.admission || prior.control.state === 'dispatch-authorized' || settled(prior)) throw Object.assign(
-      new Error('A later waiting generation conflicts with this original input claim or confirmed outcome. Its original receipt is retained.'), { code: 'CONTROL_REQUEST_CONFLICT' })
-    return next
-  }
+  if (order === 'advance') return next
+  if (order === 'stale') return prior
   // Ordinary receipt refreshes carry no native-source inspection. Preserve the last
   // explicit observation for this same generation; a new explicit read supersedes it.
   if (prior.nativeAdoption && !next.nativeAdoption) next = { ...next, nativeAdoption: prior.nativeAdoption }
@@ -128,9 +109,7 @@ export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefin
     phases.payload.operationId, phases.payload.inputByteRange.startByte, phases.payload.inputByteRange.endByte,
     phases.submit.operationId, phases.submit.inputByteRange.startByte, phases.submit.inputByteRange.endByte,
     phases.payloadConsumption?.sourceId, phases.payloadConsumption?.baselineId])
-  if (prior.persistence === next.persistence && settled(prior) && settled(next) && prior.status !== next.status ||
-      prior.control.state === 'dispatch-authorized' && next.control.state === 'dispatch-authorized' && prior.control.gateId !== next.control.gateId ||
-      prior.admission && next.admission && receiptIdentity(prior.admission) !== receiptIdentity(next.admission) ||
+  if (prior.admission && next.admission && receiptIdentity(prior.admission) !== receiptIdentity(next.admission) ||
       oldPhases && newPhases && phasesIdentity(oldPhases) !== phasesIdentity(newPhases) ||
       oldPhases?.payloadConsumption?.receipt && newPhases?.payloadConsumption?.receipt && (
         oldPhases.payloadConsumption.receipt.id !== newPhases.payloadConsumption.receipt.id ||
@@ -142,21 +121,18 @@ export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefin
     throw Object.assign(new Error('Core observations conflict for this original input generation. Its original gate and admission remain retained; refresh the original input before another action.'),
       { code: 'CONTROL_REQUEST_CONFLICT' })
   }
-  if (settled(prior) && prior.persistence === 'confirmed' && next.persistence === 'observed') return prior
-  if (prior.persistence === 'observed' && next.persistence === 'confirmed') return next
+  if (isSettled(prior.status) && prior.persistence === 'confirmed' && next.persistence === 'observed') return prior
   // A failed admission read can be superseded by a confirmed read of the same
   // unclaimed wait. Never turn an unresolved dispatch or native adoption into a retry.
   const recoveredRead = prior.control.state === 'enabled' && prior.admission === null && prior.admissionFailure &&
     next.persistence === 'confirmed' && next.admission === null && !next.admissionFailure &&
     next.control.state !== 'dispatch-authorized' && next.nativeAdoption?.state !== 'observed'
-  if (prior.admission && !next.admission || settled(prior) && next.status !== prior.status ||
+  if (order === 'retain' ||
       oldNative?.transport === 'native' && oldNative.native.turnId !== undefined && newNative?.transport === 'native' && newNative.native.turnId === undefined ||
       oldPhases && (!newPhases || oldPhases.payload.acknowledged && !newPhases.payload.acknowledged || oldPhases.submit.acknowledged && !newPhases.submit.acknowledged) ||
       oldPhases?.payloadConsumption?.receipt && !newPhases?.payloadConsumption?.receipt ||
-      prior.control.state === 'dispatch-authorized' && next.control.state !== 'dispatch-authorized' ||
-      prior.control.state === 'stopped-before-dispatch' && next.control.state !== 'stopped-before-dispatch' ||
       prior.status === 'unknown' && !recoveredRead && (next.status === 'waiting' || next.status === 'stopped')) {
-    if (next.persistence === 'observed' && !settled(prior)) {
+    if (next.persistence === 'observed' && !isSettled(prior.status)) {
       const { continuation: _continuation, ...original } = prior
       return { ...original, persistence: 'observed' }
     }

@@ -118,7 +118,7 @@ export function parseAgentInputImageReference(value: unknown): AgentInputImageRe
     typeof p.bodyRevision !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(p.bodyRevision)) invalid()
   const upload = parseFileUploadIdentity(p.upload, 'INVALID_AGENT_INPUT_RESOURCE')
   if (!upload.mimeType.startsWith('image/')) invalid()
-  return { start: p.start as number, end: p.end as number, bodyRevision: p.bodyRevision as string, upload }
+  return { start: p.start as number, end: p.end as number, bodyRevision: p.bodyRevision as string, upload: structuredClone(upload) }
 }
 export function parseAgentInputImages(value: unknown): AgentInputImage[] {
   if (!Array.isArray(value)) invalid()

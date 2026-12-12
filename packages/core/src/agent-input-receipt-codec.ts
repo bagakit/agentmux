@@ -1,3 +1,4 @@
+import { parseAgentInputJournalCut } from './agent-input-conversation.js'
 import { parseInputInitialization } from './agent-initialization.js'
 import { nativeInputCorrelationKey } from './native-input-correlation.js'
 import { parseAgentInputHandoff } from './agent-input-handoff.js'
@@ -15,7 +16,11 @@ function wireString(value: unknown): void { if (typeof value !== 'string' || !va
 function wireTimestamp(value: unknown): void { if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) wireFail() }
 function wireMember(value: unknown, fields: readonly unknown[]): void { if (!fields.includes(value)) wireFail() }
 export function parseAgentInputSubmissionReceipt(value: unknown): AgentInputSubmissionReceipt {
-  const p = wireRecord(value, ['key', 'ref', 'originalControlOperationId', 'persistence', 'control', 'admission', 'admissionFailure', 'status', 'observation', 'moteObservationId', 'continuation', 'nativeAdoption'])
+  const p = wireRecord(value, ['key', 'ref', 'originalControlOperationId', 'controlPosition', 'persistence', 'control', 'admission', 'admissionFailure', 'status', 'observation', 'moteObservationId', 'continuation', 'nativeAdoption'])
+  if (p.controlPosition !== undefined) {
+    try { if (parseAgentInputJournalCut(p.controlPosition).sequence < 1) wireFail() }
+    catch { wireFail() }
+  }
   if (p.nativeAdoption !== undefined) parseAgentInputNativeAdoption(p.nativeAdoption)
   if (p.moteObservationId !== undefined) wireString(p.moteObservationId)
   const key = validateAgentPromptInputKey(p.key), ref = validateAgentInputWaitRef(p.ref)

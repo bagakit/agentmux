@@ -1,3 +1,4 @@
+import { deliveryKey as agentInputDeliveryKey, isDeliveryBinding, type Control, type Retry, type StopOutcome, type WaitRef } from '@agentmux/message-engine'
 import { sameAgentInputKey } from './agent-input-identity.js'
 import { rpcRecord } from './rpc-data.js'
 import { AgentMuxError } from './errors.js'
@@ -49,7 +50,7 @@ export type AgentRawInputCallContext = Pick<AgentInputCallContext, 'requestSigna
 }
 
 /** Original input identity, waiting generation and stop action are distinct. */
-export type AgentInputWaitRef = { key: AgentPromptInputKey; waitGeneration: number }
+export type AgentInputWaitRef = WaitRef
 export type AgentInputSelector = { key: AgentPromptInputKey; inspectNativeAdoption?: true } | { kind: 'message-control'; originalControlOperationId: string }
 export type AgentInputWaitReason =
   | { phase: 'runtime'; reason: 'runtime-unavailable'; wake: 'runtime-restored'; failure?: import('./delivery-attempt.js').DeliveryFailure }
@@ -101,32 +102,15 @@ export function isRestorableLocalPromptInput(intent: AgentInputJournalIntent): b
 }
 export type AgentInputDispatchLink = { ref: AgentInputWaitRef; gateId: string; deliveryKey?: AgentPromptInputKey }
 /** A confirmed whole-input refusal remains at previousKey; this successor has its own transport identity. */
-export type AgentInputRetry = { attemptId: string; previousKey: AgentPromptInputKey; previousGateId: string; previousWaitGeneration: number }
-export type AgentInputJournalEntry = { sequence: number; recordedAt: number; intent: AgentInputJournalIntent; control: AgentInputWaitControl }
-export type AgentInputWaitControl = {
-  ref: AgentInputWaitRef
-  state: 'enabled' | 'stopped-before-dispatch' | 'dispatch-authorized'
-  at: number
-  waiting?: AgentInputWaitReason
-  gateId?: string
-  /** Original carrier and live-writer boundary, frozen in the same gate transaction. */
-  handoff?: import('./agent-input-handoff.js').AgentInputHandoff
-  /** Frozen only by the original dispatch gate after confirmed same-Session recovery. */
-  deliveryKey?: AgentPromptInputKey
-  retry?: AgentInputRetry
-}
-
-/** The original journal identity survives an unclaimed input's first delivery to a resumed Run. */
-export function agentInputDeliveryKey(value: Pick<AgentInputWaitControl, 'ref' | 'deliveryKey' | 'retry'>): AgentPromptInputKey {
-  return value.deliveryKey ?? (value.retry ? { ...value.ref.key, attemptId: value.retry.attemptId } : value.ref.key)
-}
+export type AgentInputRetry = Retry
+export type AgentInputJournalEntry = { sequence: number; controlPosition?: import('./agent-input-conversation.js').AgentInputJournalCut; recordedAt: number; intent: AgentInputJournalIntent; control: AgentInputWaitControl }
+export type AgentInputWaitControl = Control<AgentInputWaitReason, import('./agent-input-handoff.js').AgentInputHandoff>
+export { agentInputDeliveryKey }
 
 /** A delivery binding changes only the executing Run, never the original producer or logical input. */
 export function validateAgentInputDeliveryKey(originalValue: AgentPromptInputKey, value: unknown): AgentPromptInputKey {
   const original = validateAgentPromptInputKey(originalValue), key = validateAgentPromptInputKey(value)
-  if (original.kind !== key.kind || original.agentSessionId !== key.agentSessionId ||
-      agentPromptLogicalInputId(original) !== agentPromptLogicalInputId(key) || original.attemptId !== undefined ||
-      original.expectedRun.runId === key.expectedRun.runId && key.attemptId === undefined) throw new AgentMuxError(
+  if (!isDeliveryBinding(original, key)) throw new AgentMuxError(
     'A resumed input delivery must retain its original Session, producer and logical identity.', 'INVALID_AGENT_INPUT_CONTROL')
   return key
 }
@@ -143,7 +127,7 @@ export function validateAgentInputRetry(key: AgentPromptInputKey, value: unknown
 export type AgentInputWaitStopReceipt = {
   ref: AgentInputWaitRef
   cancelOperationId: string
-  outcome: 'stopped-before-dispatch' | 'observation-stopped' | 'already-settled' | 'stale-generation'
+  outcome: StopOutcome
   at: number
 }
 /** Admission is a projection of the original Session owner, never journal outcome. */
@@ -171,6 +155,8 @@ export type AgentInputSubmissionReceipt = {
   /** A read can see the saved record even when the original durability fence cannot complete. */
   persistence: 'confirmed' | 'observed'
   control: AgentInputWaitControl
+  /** The control row in this journal snapshot. Independent of transport ACK progress. */
+  controlPosition?: import('./agent-input-conversation.js').AgentInputJournalCut
   admission: AgentPromptSubmissionRecord | null
   /** The saved input is readable but original Admission could not be observed. */
   admissionFailure?: import('./delivery-attempt.js').DeliveryFailure

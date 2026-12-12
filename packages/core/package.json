@@ -648,6 +648,7 @@
     "@agentmux/diagnostic-evidence": "workspace:*",
     "@agentmux/git": "workspace:*",
     "@agentmux/identity": "workspace:*",
+    "@agentmux/message-engine": "workspace:*",
     "@agentmux/official-schedules": "workspace:*",
     "@agentmux/providers": "workspace:*",
     "@agentmux/relay": "workspace:*",

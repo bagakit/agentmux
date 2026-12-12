@@ -783,6 +783,9 @@ importers:
       '@agentmux/identity':
         specifier: workspace:*
         version: link:../identity
+      '@agentmux/message-engine':
+        specifier: workspace:*
+        version: link:../message-engine
       '@agentmux/official-schedules':
         specifier: workspace:*
         version: link:../official-schedules
@@ -1037,6 +1040,12 @@ importers:
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@24.13.3)(happy-dom@20.14.0)(yaml@2.9.0)
+
+  packages/message-engine:
+    devDependencies:
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
 
   packages/native-desktop:
     devDependencies:
