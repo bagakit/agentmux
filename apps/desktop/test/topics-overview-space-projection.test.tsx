@@ -4,7 +4,8 @@ import { act, createElement, Fragment } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout, splitWorkbenchRegion } from '@agentmux/layout'
-import type { ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts.js'
+import type { AppState } from '../src/renderer/src/store.js'
+import type { AppConfig, ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts.js'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots.js'
@@ -12,23 +13,28 @@ import { directoryIdentity, originalTopicAddress } from '../src/shared/space-add
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 
+type OverviewConfig = Pick<AppConfig, 'workspaces' | 'hosts' | 'executors'> & {
+  appearance: Pick<AppConfig['appearance'], 'agentAvatars'>
+}
+
 const fixture = vi.hoisted(() => ({
   snapshots: [] as ScratchTopicSnapshot[],
   failure: null as Error | null,
   state: {
-    layouts: {} as Record<string, unknown>, tabs: {} as Record<string, unknown>,
+    layouts: {} as Record<string, unknown>, tabs: {} as AppState['tabs'],
+    workbenchSpaceSelection: null as AppState['workbenchSpaceSelection'],
     workspaceFileRevisions: {} as Record<string, number>, sessions: [] as SessionSnapshot[],
       capsuleQuestionEditors: {},
       scratchTopicSnapshots: {} as Record<string, unknown>,
       topicCategories: [] as Array<{ categoryId: string; hostId: string; spaceId: string; directoryPath: string; title: string; revision: string }>,
       spaceZoneBindings: {},
       spacePathStyles: new Map(),
-    agentNames: {} as Record<string, string>, timelines: {}, config: null,
+    agentNames: {} as Record<string, string>, timelines: {}, config: null as OverviewConfig | null,
     scratchTopicOrder: [] as string[], pinnedItems: {} as Record<string, string[]>, spaceObjectIcons: {},
     collapsedProjectGroups: {}, activeWorkspaceId: '__scratch__',
     toolsOpen: false, workspaceTool: 'agents',
     selectWorkspace: vi.fn(async () => {}), setWorkspaceTool: vi.fn(), toggleTools: vi.fn(),
-    toggleProjectGroup: vi.fn(), openScratchTopic: vi.fn(async () => {}),
+    toggleProjectGroup: vi.fn(), openScratchTopic: vi.fn(async (_topicId: string) => {}),
     pendingTopicCreations: new Map(),
     createScratchTopic: vi.fn(), renameScratchTopic: vi.fn(), setScratchTopicOrder: vi.fn(),
     selectSession: vi.fn(), openFile: vi.fn(), reportError: vi.fn(),
@@ -393,8 +399,8 @@ describe('Topics tree and polished overview share filesystem and workface facts'
       version: 'one', source: 'user', enabled: true, updatedAt: null }
     const second = topic('view:wiki-second', 'Wiki second', '')
     fixture.snapshots = [first, second]
-    let release!: () => void
-    const saving = new Promise<void>(resolve => { release = resolve })
+    let release!: (result: ScratchTopicSnapshot) => void
+    const saving = new Promise<ScratchTopicSnapshot>(resolve => { release = resolve })
     vi.mocked(api.scratch.setWikiEnabled).mockReturnValue(saving)
     await render()
 
@@ -408,7 +414,7 @@ describe('Topics tree and polished overview share filesystem and workface facts'
 
     await act(async () => element('[data-topic-id="view:wiki-second"].workspace-topic-entry').click())
     expect(fixture.state.openScratchTopic).toHaveBeenCalledWith(second.id, workspace.id)
-    await act(async () => release())
+    await act(async () => release(first))
   })
 
   it('keeps create, open, rename and Wiki failures beside their owning Topic or action', async () => {
@@ -464,7 +470,7 @@ describe('Topics tree and polished overview share filesystem and workface facts'
       id: 'existing-agent', kind: 'agent', providerId: 'codex', executorId: 'codex',
       capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
       hostId: 'local', workspacePath: shared.directoryPath, label: 'Existing Agent',
-      createdAt: 1, updatedAt: 1, processState: 'running', latestOutputBytes: 0,
+      createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, processState: 'running', latestOutputBytes: 0,
       status: { state: 'working', source: 'run-process', observedAt: 1 },
       control: { kind: 'agent', hostId: 'local', agentSessionId: 'existing-agent', run: { runId: 'existing-run' } }
     }]
