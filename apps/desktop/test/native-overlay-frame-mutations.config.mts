@@ -11,12 +11,13 @@ const changes = {
   unrelatedBrowsers: [['    // Accepted update/visibilityChanged owns Browser demand.', '    this.browsers.visibleNativeBounds()\n    // Accepted update/visibilityChanged owns Browser demand.']],
   untaggedTransport: [
     ['firstFrame?: Promise<NativeImage>): Promise<void>', 'firstFrame?: Promise<NativeImage> | NativeImage): Promise<void>'],
-    ['this.paint(projection, false, () => this.frameCurrent(frame))', 'this.paint(projection, false, () => this.frameCurrent(frame), image)']
+    ['this.paint(projection, false, read)', 'this.paint(projection, false, read, image)']
   ],
   serialFirstFrame: [['const firstFrame = cold', 'await projection.ready\n          const firstFrame = cold']],
   noColdRetry: [['!firstFrame || !projection.throttlingSynchronized', 'true || !projection.throttlingSynchronized']],
   noRepaintRetry: [['const attempts = projection.region.modal ? 1 : 2', 'const attempts = 1']],
   missingFrames: [['this.window.webContents.beginFrameSubscription(false, image => {', 'this.window.webContents.beginFrameSubscription(false, image => { return;']],
+  staleReadback: [['delete read.pixels', 'void read.pixels']],
   pixelDedup: [['if (projection.framePixels?.equals(pixels)) continue', 'if (false) continue']],
   latestPending: [['this.pendingFrame = { image, subscription, width, height, zoom:', 'if (!this.pendingFrame) this.pendingFrame = { image, subscription, width, height, zoom:']],
   serialFrames: [['if (this.frameRunning) return', 'if (false) return']],
@@ -25,7 +26,7 @@ const changes = {
     ['this.frameSubscription !== frame.subscription || ', '']
   ],
   frameScale: [['Math.round(bounds.x * size.width / frame.width)', 'Math.round(bounds.x)']],
-  lateDecoder: [['revision !== projection.revision || !sourceCurrent?.()', 'revision !== projection.revision']],
+  lateDecoder: [['revision !== projection.revision || !source.current()', 'revision !== projection.revision']],
   releaseFrames: [['this.window.webContents.endFrameSubscription()', 'void 0']]
 } as const
 const sha = (value: string) => createHash('sha256').update(value).digest('hex')

@@ -1215,6 +1215,61 @@ describe('original Renderer compositor frames', () => {
     } finally { f.owner.dispose() }
   })
 
+  it.each(['before-read', 'during-decode'] as const)('returns to A after asynchronous capture sampled B, with A arriving %s', async when => {
+    const f = fixture()
+    try {
+      await f.owner.update([float])
+      const [view] = fake.views, displayed: string[] = []
+      const read = Promise.withResolvers<ReturnType<typeof sourceFrame>['cropped']>()
+      const decode = Promise.withResolvers<void>()
+      class Image {
+        src = ''
+        setAttribute() {}
+        decode() { return decode.promise }
+        replaceWith(next: Image) { displayed.push(Buffer.from(next.src.split(',')[1]!, 'base64').toString()) }
+      }
+      const context = { Image, document: { documentElement: { dataset: {} },
+        querySelector: (selector: string) => selector === 'img' ? new Image() : { style: {} } } }
+      view.webContents.executeJavaScript.mockImplementation((script: string) => runInNewContext(script, context))
+      f.contents.capturePage.mockImplementationOnce(() => read.promise)
+      f.emitFrame(sourceFrame('A'))
+      await vi.waitFor(() => expect(f.contents.capturePage).toHaveBeenCalledTimes(2))
+      const b = sourceFrame('B')
+      f.emitFrame(b)
+      if (when === 'before-read') f.emitFrame(sourceFrame('A'))
+      read.resolve(b.cropped)
+      await vi.waitFor(() => expect(imageScripts(view)).toHaveLength(2))
+      if (when === 'during-decode') f.emitFrame(sourceFrame('A'))
+      decode.resolve()
+      await new Promise(resolve => setImmediate(resolve))
+      expect(displayed.at(-1)).toBe('A')
+      expect(f.contents.capturePage).toHaveBeenCalledTimes(3)
+      for (let i = 0; i < 8; i++) f.emitFrame(sourceFrame('A'))
+      await new Promise(resolve => setImmediate(resolve))
+      expect(f.contents.capturePage).toHaveBeenCalledTimes(3)
+      expect(f.warning).not.toHaveBeenCalled()
+    } finally { f.owner.dispose() }
+  })
+
+  it('does not recapture identical subscription callbacks caused by the readback itself', async () => {
+    const f = fixture()
+    try {
+      await f.owner.update([float])
+      f.contents.capturePage.mockImplementation(async () => {
+        if (f.contents.capturePage.mock.calls.length <= 4) {
+          f.emitFrame(sourceFrame('A'))
+          f.emitFrame(sourceFrame('A'))
+        }
+        return sourceFrame('color-tagged A').cropped
+      })
+      f.emitFrame(sourceFrame('A'))
+      await new Promise(resolve => setImmediate(resolve))
+      expect(f.contents.capturePage).toHaveBeenCalledTimes(2)
+      expect(imageScripts(fake.views[0]).at(-1)).toContain(Buffer.from('color-tagged A').toString('base64'))
+      expect(f.warning).not.toHaveBeenCalled()
+    } finally { f.owner.dispose() }
+  })
+
   it('keeps one decoder in flight and retains only the latest pending full frame', async () => {
     const f = fixture()
     let release!: () => void
