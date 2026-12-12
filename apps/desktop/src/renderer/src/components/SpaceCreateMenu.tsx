@@ -5,7 +5,7 @@ import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { useState } from 'react'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { defaultTopicProjectName } from '../lib/topic-creation-authorization'
-import { useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
+import { newTopicTitle, useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { useAppStore } from '../store'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
@@ -41,7 +41,7 @@ export function SpaceCreateMenu({ onOpenFolder, onCreateTopicProject, onCreatePr
           </DropdownMenu.Item> : null}
           {!workspace ? <DropdownMenu.Label className="tab-context-menu__heading">Topic workspace unavailable</DropdownMenu.Label> : null}
           <DropdownMenu.Item className="tab-context-menu__item" disabled={!workspace || creating} aria-busy={creating || undefined}
-            title={`Create a Topic in ${destination}`} onSelect={() => void createTopic().catch(reportError)}>
+            title={newTopicTitle(destination)} onSelect={() => void createTopic().catch(reportError)}>
             <ThemeObjectTopicIcon size={14} /><span>New Topic in {destination}</span>
           </DropdownMenu.Item>
           <DropdownMenu.Item className="tab-context-menu__item" disabled={!workspace} onSelect={() => void run(() => createScratchTopic('mote'))}>

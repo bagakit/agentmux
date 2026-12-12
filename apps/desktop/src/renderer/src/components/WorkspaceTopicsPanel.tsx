@@ -44,7 +44,7 @@ import { TopicRowPresence } from './TopicRowPresence'
 import { useTopicSessionPaths } from '../lib/topic-session-subscriptions'
 import { workbenchDisplayTabs } from '../lib/workbench-resource-display'
 import { useAppStore } from '../store'
-import { useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
+import { newTopicTitle, useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { isImeCompositionKeyDown } from '../lib/ime-composition-keyboard-event'
 import { SelectorListHeader, SelectorRow } from './SelectorList'
 import { topicSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
@@ -149,7 +149,7 @@ export function WorkspaceTopicsPanel({
     selection.zoneId === null && selection.topicId === null
   const defaultProject = useAppStore(defaultTopicProjectName)
   const creationIssue = useAppStore(state => topicCreationIssue(category, workspace, state.config, Boolean(categorySpaceId), discoveryError))
-  const creationTitle = creationIssue ?? (topicsComplete ? `Create a Topic in ${category?.title ?? defaultProject}` : 'Waiting for Topics')
+  const creationTitle = creationIssue ?? (topicsComplete ? newTopicTitle(category?.title ?? defaultProject) : 'Waiting for Topics')
   const isPending = (operation: PendingOperation): boolean => pendingOperations.current.has(operation)
   const { creating, createTopic: requestCreation, creationKey } = useProjectTopicCreation(workspace, categorySpaceId)
   const creation = `create:${creationKey}` as const

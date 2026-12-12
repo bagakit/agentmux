@@ -3,6 +3,10 @@ import type { WorkspaceRecord } from '../../../shared/contracts'
 import { defaultTopicProject } from '../lib/topic-creation-authorization'
 import { useAppStore } from '../store'
 
+export function newTopicTitle(project: string): string {
+  return `Create a Topic for ${project} in a separate AgentMux folder`
+}
+
 /** Only the interactive, untitled New Topic command shares an in-flight receipt.
  * Motes, prepared resources and launch requests have their own identities. */
 export function useProjectTopicCreation(workspace: WorkspaceRecord | undefined, spaceId?: string) {

@@ -14,7 +14,7 @@ import { openProjectBranches } from '../lib/project-branch-navigation'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
 import { useWorkspaceBranches } from '../hooks/useWorkspaceBranches'
 import { useAppStore } from '../store'
-import { useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
+import { newTopicTitle, useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { WindowSidebarLayoutContext } from './TopRowChrome'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { topicCreationIssue } from '../lib/topic-creation-authorization'
@@ -100,6 +100,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const sidebars = useContext(WindowSidebarLayoutContext)
   const topicReadErrors = topicList.flatMap(topic => topic.readError ? [topic.readError] : [])
   const creationIssue = topicCreationIssue(category, scratchWorkspace, config, true, topicDiscoveryError)
+  const creationTitle = creationIssue ?? (topicsKnown ? newTopicTitle(category.title) : 'Waiting for Topics')
   const creationDisabled = creating || !topicsKnown || Boolean(creationIssue)
   const topicPaths = useTopicSessionPaths(scratchWorkspace, topicList)
   const projectWorkspace = config?.workspaces.find(item => item.hostId === category.hostId && item.path === category.directoryPath)
@@ -221,7 +222,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         ? 'Pick up the latest thread with its files and notes close by.'
         : existing
           ? 'Open the existing Topic and continue from its saved discussion and files.'
-        : 'Create one durable Topic for the next decision, question or piece of work.'
+        : 'A Topic keeps a discussion and its files together in a separate folder.'
   const currentResumeState = resumeOperation && resumeOperation.key === recoveryKey
     ? resumeOperation.state : null
 
@@ -279,7 +280,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
             : firstDirectory
             ? <Button type="button" variant="primary" aria-label={`Open ${firstDirectory.title}`}
                 onClick={() => void openDirectoryTopic(firstDirectory, category.spaceId)}><ArrowIcon size={15} />Open Topic</Button>
-            : <Button type="button" variant="primary" aria-label="Create first Topic" disabled={creationDisabled} aria-busy={creating || undefined} onClick={() => void createTopic()}><AddIcon size={15} />{creating ? 'Creating…' : 'New Topic'}</Button>}
+            : <Button type="button" variant="primary" aria-label="Create first Topic" title={creationTitle} disabled={creationDisabled} aria-busy={creating || undefined} onClick={() => void createTopic()}><AddIcon size={15} />{creating ? 'Creating…' : 'New Topic'}</Button>}
       </div> : null}
     </section>
 
@@ -301,7 +302,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <div className="project-home__card-heading"><span><AddIcon size={14} />Start a Topic</span></div>
         <p>Turn the next decision into a durable discussion with its own files and knowledge.</p>
         <div className="project-home__actions">
-          <Button type="button" disabled={creationDisabled} aria-busy={creating || undefined} title={creationIssue ?? (topicsKnown ? `Create a Topic in ${category.title}` : 'Waiting for Topics')} onClick={() => void createTopic()}><AddIcon size={14} />{creating ? 'Creating…' : 'New Topic'}</Button>
+          <Button type="button" disabled={creationDisabled} aria-busy={creating || undefined} title={creationTitle} onClick={() => void createTopic()}><AddIcon size={14} />{creating ? 'Creating…' : 'New Topic'}</Button>
           <Button type="button" className="project-home__browse" onClick={() => showDirectory('topics')}>Browse Topics</Button>
         </div>
       </section> : null}
