@@ -101,3 +101,17 @@ it('keeps healthy command result and stdin unchanged', async () => {
   expect(await runProcess(process.execPath, ['-e', 'process.stdin.on("data", s => process.stdout.write(s)); process.stderr.write("stderr");'], { input: 'original stdin', timeoutMs: 1000 }))
     .toEqual({ stdout: 'original stdin', stderr: 'stderr', exitCode: 0 })
 })
+
+it('keeps the command result and other children alive when a child stops reading its input', async () => {
+  const [early, independent] = await Promise.all([
+    runProcess(process.execPath, ['-e', "require('node:fs').closeSync(0); process.stderr.write('declined'); process.exitCode = 7"], { input: Buffer.alloc(4 * 1024 * 1024) }),
+    runProcess(process.execPath, ['-e', "process.stdout.write('independent')"])
+  ])
+  expect(early).toMatchObject({ exitCode: 7, stderr: 'declined' })
+  expect(independent).toMatchObject({ exitCode: 0, stdout: 'independent' })
+})
+
+it('does not report a successful input after the pipe failed even if the child exits cleanly', async () => {
+  await expect(runProcess(process.execPath, ['-e', "require('node:fs').closeSync(0)"], { input: Buffer.alloc(4 * 1024 * 1024) }))
+    .rejects.toBeInstanceOf(Error)
+})
