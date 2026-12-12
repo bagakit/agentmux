@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { mkdirSync, renameSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -243,6 +244,25 @@ it('keeps a competing Topic directory untouched during native publication', asyn
   expect(applied.items[2]?.status).not.toBe('created')
   expect(await readdir(directory)).toEqual(['README.md'])
   expect(await readFile(join(directory, 'README.md'), 'utf8')).toBe('Concurrent notes')
+}, 30000)
+
+it.each(['workspace', 'folder'])('does not publish a Topic README after the final write check if the %s changed', async target => {
+  const f = await fixture({ localWriteFault: () => {
+    const replaced = target === 'workspace' ? f.workspace.path : directory
+    renameSync(replaced, retained)
+    mkdirSync(replaced)
+    // Preserve the original leaf when replacing the workspace to test each identity independently.
+    if (target === 'workspace') renameSync(join(retained, '.amux'), join(replaced, '.amux'))
+    return undefined
+  } })
+  const topic = await f.topic('23456789ABCD')
+  const directory = join(f.zonePath, '.amux/topics', topic.topicId), retained = join(f.root, 'retained')
+  const applied = await f.call(await f.prepare(topic))
+  const original = target === 'workspace' ? directory : retained
+  expect((await readdir(original)).sort()).toEqual(['outcome', 'refs'])
+  expect(await readdir(target === 'workspace' ? retained : directory)).toEqual([])
+  expect(applied.issue).toBeTruthy()
+  expect(applied.items[3]).toMatchObject({ path: '.amux/topics/' + topic.topicId + '/README.md', status: 'failed' })
 }, 30000)
 
 it.each(['lost reply', 'replacement'])('stops after a Topic directory %s and inspects without filling gaps', async fault => {
