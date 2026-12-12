@@ -403,6 +403,7 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('sources',{})).toEqual({sources:[],next:null})
   const originalPolicy = await cli('source',{...policy,displayName:'Team'})
+  expect(originalPolicy.backgroundSource).toEqual(direct)
   expect(await cli('source',{...policy,createOnly:true,continuous:true})).toEqual({ ...originalPolicy, existing:true })
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('collect',{source,range})).toMatchObject({source,issue:null,more:false})
@@ -418,6 +419,17 @@ else if (command==='im' && method==='+chat-search') {
   expect(await cli('query',{sources,limit:1,after:first.through})).toMatchObject({items:[],copies:1,through:2,more:false})
   expect(await cli('item',{source:direct,sequence:2})).toMatchObject({source:direct,event:{id:'om_copy'}})
   expect((await cli('history',{source})).events).toHaveLength(1)
+  const [archive, independent] = await Promise.all([source, direct].map(async selected =>
+    (await owner.call('context.sources', {source:selected},person)).sources[0]!))
+  expect(archive!.backgroundSource).toEqual(direct)
+  const proposed = {source,expectedRevision:archive!.revision}
+  await expect(owner.call('context.background-source',proposed,agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  await expect(owner.call('context.background-source',{...proposed,expectedRevision:originalPolicy.revision},person))
+    .rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(await cli('background-source',proposed)).toEqual({...independent,existing:true})
+  expect(fetch).toHaveBeenCalledTimes(3)
+  expect((await owner.call('context.sources',{source},person)).sources).toEqual([archive])
   const target = {spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'homes',workspacePath:'/home'}}
   f.authorize.mockResolvedValue('mote')
   const grant = {userId:'local' as const,subscriptionId:'share',source,target}
@@ -432,7 +444,7 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.send',op,person)).rejects.toThrow()
   await owner.call('context.sync',{subscriptionId:'share'},person)
   expect((await owner.call('context.read',{subscriptionId:'share',sequence:1},person)).source).toEqual(source)
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenCalledTimes(3)
 },90000)
 
 it('creates only absent sources through the CLI and returns the original policy, progress and revision on a competing add', async () => {
