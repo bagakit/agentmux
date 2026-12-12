@@ -234,7 +234,7 @@ try {
 
 Core 在私有 Session 记录中保留稳定的 Hook binding identity 和随机 bearer，ctxmux 保留的原 Start 环境携带该 Run 的 bearer，用于核对原绑定。公开的创建、查询、事件和 View 投影都会移除这两个字段。Provider 声明原 Run 使用自己的机器观察通道时，创建与恢复保留该绑定且无需 HTTP Hook 监听。
 
-Session 的可选字段 `managedLaunchRelease` 记录 Provider 对启动可执行文件的版本观察。能识别的版本返回 `supported` 或 `unsupported` 和版本号；探测失败、输出无法解析时分别返回 `unconfirmed` 和原因 `probe-failed`、`unrecognized-output`。已保存这项观察的运行中 Session 可以通过 `refreshAgentSession(sid, expectedRun)` 重查原启动命令。版本变化只更新观察，原 Run 的输入能力仍由其当前协议和操作回执确认。
+Session 的可选字段 `managedLaunchRelease` 记录启动程序的协议观察和发行标签。启动时 `supported` 或 `unsupported` 对应本次计划。显式调用 `refreshAgentSession(sid, expectedRun)` 或 RPC `agent.refresh` 可以重查已有诊断，此时支持任一默认受管操作即为 `supported`。标签读取失败或无法识别时，诊断为 `unconfirmed`，原因分别是 `probe-failed` 或 `unrecognized-output`。发行标签不授予或撤销能力。已有 Run 的输入资格由实际协议和原操作回执确认。
 
 Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作。Provider 原生 Resume 保留 `agentSessionId`，创建新的 ctxmux RunId；Core 保留旧 Run 的退役记录和恢复身份。按恢复合同，退役 Run 仍归原 Agent。裸终端控制和挂接核对持久归属。读当前 Agent Run 的历史或刷新已有挂接使用通用 `readRunReplay`、`refreshRunAttachment`，键盘输入和尺寸变更沿原 Session 使用 `writeAgent`、`resizeAgent`。
 
@@ -275,7 +275,7 @@ Provider / ACP 的语义状态和待处理的 Permission / Question 也是 Core 
 
 ### 后续 Prompt
 
-普通 Prompt 通过 `submitAgentPrompt` 投递。在第一次可能执行的调用之前，用 `agentPromptCondition(await client.refreshAgentSession(agentSessionId, expectedRun))` 读取该 Session 的准入条件，与 operationId、正文和 Run 一起存进调用方的发送意图。排队的消息到真正派发时才读取条件；重试和丢回执恢复复用存下的条件，不按最新状态重新绑定。
+普通 Prompt 通过 `submitAgentPrompt` 投递。在第一次可能执行的调用之前，用 `agentPromptCondition(await client.refreshAgentSession(agentSessionId, expectedRun, { probeManagedLaunch: false }))` 读取该 Session 的准入条件，与 operationId、正文和 Run 一起存进调用方的发送意图。排队的消息到真正派发时才读取条件；重试和丢回执恢复复用存下的条件，不按最新状态重新绑定。
 
 - `@agentmux/core/input-receipt-projection` 的 `projectInputReceipt(prior, next)` 按原输入键和 generation 归并进展。冻结的投递身份发生冲突时返回明确错误，晚到的旧观察保留已确认回执。
 - `agentPromptNotApplied(session)` 依据 Core 的准入记录和分阶段回执，确认整个逻辑输入完全没有生效。这是该操作的稳定终局：用同一 ID 恢复会返回 `AGENT_PROMPT_INPUT_NOT_APPLIED` / `not_applied`，不会再次输入。用户下一次明确发送时，使用新的 operationId 和当前的 `agentPromptCondition`，原正文和拒绝记录保留。
