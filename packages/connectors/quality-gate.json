@@ -1,5 +1,9 @@
 {
   "checks": {
+    "independent-identity-sources": "packages/connectors/test/connection-api-host.test.ts",
+    "paused-member-subset": "packages/connectors/test/room-binding.test.ts",
+    "restored-inheritance": "packages/connectors/test/application-access.test.ts",
+    "restored-permission-action": "packages/connectors/test/feishu-permission-actions.test.ts",
     "isolated-revocation": "packages/connectors/test/connection-services-owner.test.ts",
     "main-bot-role": "packages/connectors/test/connection-api-consumer.test.ts",
     "agent-identity-loading": "packages/connectors/test/connection-adapter-loading.test.ts",
@@ -44,5 +48,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "fb04ecee4f1cf4bbd1cbc9c9f39404cbd09250daaecf117638fceb2fb4f63454"
+  "revision": "6a8482713d8313ebc4f6c2342b33283028cda9ea728eaa3d1552807df2d4efd6"
 }
