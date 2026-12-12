@@ -109,7 +109,7 @@ it.each([0, 7, 8, 12])('keeps the explicit search clickable beside %i matching a
   vi.mocked(api.browser.listInputHistory).mockResolvedValue({ ...snapshot, entries })
   await mount(); await activate(); await fill('guide')
   const choices = [...popup()!.querySelectorAll<HTMLButtonElement>('.browser-address-history__choose')]
-  expect(choices).toHaveLength(Math.min(count + 1, 8))
+  expect(choices).toHaveLength(count + 1)
   expect(choices.map(button => button.title).slice(0, 2)).toEqual(count ? [entries[0]!.text, 'guide'] : ['guide'])
   await click('[aria-label="Search guide"]')
   expect(submitted).toHaveBeenCalledExactlyOnceWith('guide')
@@ -532,7 +532,7 @@ it.each([6, 7])('keeps the selected address and the direct action as %i recent t
   expect(selected()).toBe(url)
   const enriched = recent.map(entry => ({ ...entry, appearance: { url: entry.text, title: 'Field Guide' } }))
   await act(async () => pending.resolve({ ...snapshot, entries: [...enriched, original] }))
-  expect(popup()!.querySelectorAll('[role="option"]')).toHaveLength(8)
+  expect(popup()!.querySelectorAll('[role="option"]')).toHaveLength(count + 2)
   expect(popup()!.querySelector('[aria-label="Search field guide"]')).not.toBeNull()
   expect(selected()).toBe(url)
   await key('Enter')
@@ -615,4 +615,76 @@ it('retains the direct search choice when the first history list arrives', async
   expect(chosen?.getAttribute('aria-label')).toBe('Search original')
   await key('Enter')
   expect(submitted).toHaveBeenCalledExactlyOnceWith('original')
+})
+
+it('reaches the entire scoped history and pages by the visible list without submitting a draft', async () => {
+  const entries = Array.from({ length: 50 }, (_, index) => ({ text: 'query ' + index, submittedAt: index }))
+  vi.mocked(api.browser.listInputHistory).mockResolvedValue({ ...snapshot, entries })
+  await mount(); await activate()
+  expect(historyTexts()).toEqual(entries.map(entry => entry.text))
+  const list = popup()!.querySelector<HTMLElement>('[role=listbox]')!
+  Object.defineProperty(list, 'clientHeight', { value: 120 })
+  for (const [index, row] of Array.from(list.children).entries()) Object.defineProperty(row, 'offsetTop', { value: index * 40 })
+  const chosen = () => list.querySelector('[aria-selected=true] button')?.getAttribute('title')
+  await key('ArrowDown'); await key('PageDown')
+  expect(chosen()).toBe('query 3')
+  await key('PageUp'); expect(chosen()).toBe('query 0')
+  await key('ArrowUp'); await key('PageDown')
+  expect(chosen()).toBe('query 49')
+  expect(document.activeElement).toBe(field())
+  expect(submitted).not.toHaveBeenCalled()
+  await key('Enter')
+  expect(submitted).toHaveBeenCalledExactlyOnceWith('query 49')
+})
+
+it('lets a person scroll away from the active option while delayed artwork arrives', async () => {
+  const later = deferred<BrowserInputHistorySnapshot>()
+  vi.mocked(api.browser.listInputHistory).mockResolvedValueOnce(snapshot).mockReturnValueOnce(later.promise)
+  await mount(); await activate(); await key('ArrowDown')
+  const active = popup()!.querySelector('[aria-selected=true]')!
+  const reveal = vi.spyOn(active, 'scrollIntoView')
+  await act(async () => later.resolve({ ...snapshot, entries: [{ ...snapshot.entries[0]!, appearance }, snapshot.entries[1]!] }))
+  expect(active.textContent).toContain(appearance.title)
+  expect(reveal).not.toHaveBeenCalled()
+  expect(field().getAttribute('aria-activedescendant')).toBe(active.id)
+})
+
+it('copies the original input, then edits it without navigating, recording or switching focus', async () => {
+  const write = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const entry = snapshot.entries[0]!
+  vi.mocked(api.browser.listInputHistory).mockResolvedValue({ ...snapshot, entries: [
+    { ...entry, appearance: { title: 'After redirect', url: 'https://final.example.test/' } }
+  ] })
+  await mount(target, 'draft'); await activate()
+  await click('[aria-label="Copy input ' + entry.text + '"]')
+  expect(write).toHaveBeenCalledExactlyOnceWith(entry.text)
+  expect(field().value).toBe('draft')
+  await click('[aria-label="Edit input ' + entry.text + '"]')
+  expect(field().value).toBe(entry.text)
+  expect(document.activeElement).toBe(field())
+  expect(popup()).toBeNull()
+  expect(api.browser.recordInputHistory).not.toHaveBeenCalled()
+  expect(submitted).not.toHaveBeenCalled()
+})
+
+it('edits a keyboard-selected search with F2 and leaves the revised text for explicit submission', async () => {
+  await mount(); await activate(); await key('ArrowUp'); await key('F2')
+  expect(field().value).toBe('original search')
+  expect(submitted).not.toHaveBeenCalled()
+  await fill('original search revised'); await key('Enter')
+  expect(submitted).toHaveBeenCalledExactlyOnceWith('original search revised')
+})
+
+it('keeps the original query available for another copy when the clipboard refuses the write', async () => {
+  const write = vi.spyOn(api.ui, 'writeClipboardText').mockRejectedValueOnce(new Error('Clipboard busy')).mockResolvedValue(undefined)
+  await mount(); await activate()
+  const button = '[aria-label="Copy input original search"]'
+  await click(button)
+  expect(deferredFailure).toHaveBeenCalledWith(expect.stringContaining('Clipboard busy'))
+  expect(popup()?.querySelector(button)?.getAttribute('title')).toBe('Copy input')
+  await click(button)
+  expect(popup()?.querySelector(button)?.getAttribute('title')).toBe('Copied')
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(submitted).not.toHaveBeenCalled()
+  expect(api.browser.removeInputHistory).not.toHaveBeenCalled()
 })
