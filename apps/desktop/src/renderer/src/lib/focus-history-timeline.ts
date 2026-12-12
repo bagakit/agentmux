@@ -61,8 +61,7 @@ function currentProject(lanes: readonly FocusProjectLane[] | undefined) {
     ? { id: first.projectId, name: first.labels[0]!, hostId: first.hostId } : undefined
 }
 
-function currentIdentity(context: FocusContext, lanes: readonly FocusProjectLane[] | undefined): FocusTimelineIdentity {
-  const project = currentProject(lanes)
+function currentIdentity(context: FocusContext, project: FocusTimelineIdentity['project']): FocusTimelineIdentity {
   return {
     name: context.name, kind: context.kind, providerId: context.providerId, hostId: context.hostId, workspacePath: context.workspacePath,
     ...(project ? { project } : {}),
@@ -134,7 +133,7 @@ export function groupFocusTimeline(contexts: readonly FocusContext[], lanes: rea
     if (!track.identity || track.segments.length > 1) track.identity = visit.identity
   }
   for (const context of contexts) {
-    const identity = currentIdentity(context, byContext.get(focusContextIdentityKey(context.hostId, context.id)))
+    const identity = currentIdentity(context, currentProject(byContext.get(focusContextIdentityKey(context.hostId, context.id))))
     const track = ensure(context.id, identity)
     track.current = context
     // This identity is used only for current-only rows; it cannot fill an old observation.
@@ -153,6 +152,33 @@ export function groupFocusTimeline(contexts: readonly FocusContext[], lanes: rea
     return retained && sameTrack(retained, track) ? retained : track
   })
   return [...groups.values()]
+}
+
+/** With the same lanes, visits, inputs and order, a single replacement at
+ * the same address changes only the current row. Visits own their identity. */
+export function replaceFocusTimelineContext(projects: FocusTimelineProject[], before: readonly FocusContext[], contexts: readonly FocusContext[]): FocusTimelineProject[] | undefined {
+  if (before.length !== contexts.length) return
+  let changed: number | undefined
+  for (let i = 0; i < contexts.length; i++) {
+    if (before[i] === contexts[i]) continue
+    if (changed !== undefined || before[i]!.id !== contexts[i]!.id || before[i]!.hostId !== contexts[i]!.hostId) return
+    changed = i
+  }
+  if (changed === undefined) return projects
+  const original = before[changed]!, current = contexts[changed]!
+  // Only the final occurrence of a duplicate address supplies the current row.
+  for (let i = changed + 1; i < contexts.length; i++) {
+    if (contexts[i]!.id === current.id && contexts[i]!.hostId === current.hostId) return projects
+  }
+  for (const [index, project] of projects.entries()) {
+    const row = project.tracks.findIndex(track => track.current === original)
+    if (row < 0) continue
+    const tracks = project.tracks.slice(), track = tracks[row]!
+    tracks[row] = { ...track, current, identity: track.segments.length ? track.identity : currentIdentity(current, track.identity?.project) }
+    const next = projects.slice()
+    next[index] = { ...project, tracks }
+    return next
+  }
 }
 
 export type FocusTimelineOrderSubject = Pick<FocusContext, 'id' | 'hostId' | 'name' | 'lastActivityAt'>

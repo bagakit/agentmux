@@ -38,7 +38,7 @@ import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProvider
 import { ProjectIcon } from './ProjectIcon'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
-import { createFocusTimelineOrder, extendFocusTimelineOrder, focusTimelineOrderCandidates, focusTimelineTrackKey, groupFocusTimeline, observeFocusInputTracks, orderFocusTimelineProjects, resolveFocusInputTrack, type FocusTimelineOrderSubject, type FocusTimelineProject, type FocusTimelineTrack } from '../lib/focus-history-timeline'
+import { createFocusTimelineOrder, extendFocusTimelineOrder, focusTimelineOrderCandidates, focusTimelineTrackKey, groupFocusTimeline, observeFocusInputTracks, orderFocusTimelineProjects, replaceFocusTimelineContext, resolveFocusInputTrack, type FocusTimelineOrderSubject, type FocusTimelineProject, type FocusTimelineTrack } from '../lib/focus-history-timeline'
 import { FocusMessagePreview } from './FocusMessagePreview'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { FocusTimelineEventPreview } from './FocusTimelineEventPreview'
@@ -1066,12 +1066,16 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const orderCandidates = useMemo(() => focusTimelineOrderCandidates(orderSubjects, lanes ?? [], entries, readInputTracks), [orderSubjects, lanes, entries, readInputTracks])
   const [timelineOrder, setTimelineOrder] = useState(() => createFocusTimelineOrder(orderCandidates))
   useLayoutEffect(() => { setTimelineOrder(before => extendFocusTimelineOrder(before, orderCandidates)) }, [orderCandidates])
-  const previousGroups = useRef<FocusTimelineProject[]>([])
+  const grouping = useMemo(() => ({ lanes, tracks, visibleInputTracks, timelineOrder }), [lanes, tracks, visibleInputTracks, timelineOrder])
+  const previousGroups = useRef<{ grouping: typeof grouping; contexts: readonly FocusContext[]; projects: FocusTimelineProject[] } | null>(null)
   const groupedProjects = useMemo(() => {
-    const current = groupFocusTimeline(contexts, lanes ?? [], tracks, visibleInputTracks, previousGroups.current)
-    previousGroups.current = current
-    return orderFocusTimelineProjects(current, timelineOrder)
-  }, [contexts, lanes, tracks, visibleInputTracks, timelineOrder])
+    const previous = previousGroups.current
+    const updated = previous?.grouping === grouping ? replaceFocusTimelineContext(previous.projects, previous.contexts, contexts) : undefined
+    const projects = updated ?? orderFocusTimelineProjects(
+      groupFocusTimeline(contexts, grouping.lanes ?? [], grouping.tracks, grouping.visibleInputTracks, previous?.projects), grouping.timelineOrder)
+    previousGroups.current = { grouping, contexts, projects }
+    return projects
+  }, [contexts, grouping])
   const projects = groupedProjects.filter(project => !projectScope?.projects.length || projectScope.projects.some(selected => selected.id === project.key))
 
   const ticks = useMemo(() => focusRulerTicks(range, displayedRuler), [range, displayedRuler])
