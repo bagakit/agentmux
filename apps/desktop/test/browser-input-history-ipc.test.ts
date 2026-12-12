@@ -83,6 +83,7 @@ import { WorkspaceFiles } from '../src/main/workspace-files.js'
 import { ScratchTopics } from '../src/main/scratch-topics.js'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { registerIpc } from '../src/main/ipc.js'
+import { NotesStorageOwner } from '../src/main/notes-storage-owner.js'
 import '../src/preload/index.js'
 import { BrowserInputHistoryStore } from '../src/main/browser-input-history.js'
 import { browserPageMemory } from '../src/shared/browser-page-memory.js'
@@ -111,11 +112,15 @@ async function fixture() {
   const runtime = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
   vi.spyOn(runtime, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], hostSignatures: new Map(), reservedHostIds: [] })
   const sender = Object.assign(new EventEmitter(), { id: 732, isDestroyed: () => false, send: vi.fn(), mainFrame: { framesInSubtree: [] } })
+  const notes = vi.spyOn(NotesStorageOwner.prototype, 'initialize')
   const dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow,
     runtime, applicationAccess: {} as never, configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never,
     // History requests do not create a native workface window; retain the original IPC owner port.
     workbenchWindows: { setNativeOwner: () => () => {} } as unknown as Parameters<typeof registerIpc>[0]['workbenchWindows'],
     scratchTopics: new ScratchTopics(), workspaceFiles: new WorkspaceFiles(id => runtime.executionHost(id)) })
+  // Drain Main's parallel notes recovery before measuring spatial reads or removing the isolated state directory.
+  await Promise.all(notes.mock.results.map(call => call.value))
+  notes.mockRestore()
   const invoke = async (channel: string, values: unknown[], actualSender: unknown = sender) => {
     const handler = bridge.handlers.get(channel)
     expect(handler, `Actual registered channel missing: ${channel}`).toBeTypeOf('function')
