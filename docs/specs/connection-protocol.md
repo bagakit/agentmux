@@ -27,6 +27,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - `context.source` 顶层可传 `displayName` 保存或修改仅本人可见的名称，省略时沿用原值。可传 `context.discover` 返回的 `name`。名称随 `HumanSource` 返回，不进入 `source` 标识或订阅授权。传 `createOnly: true` 时，已有来源返回原记录和 `existing: true`，名称和设置均保持不变。
 - `context.source` 可显式传 `continuous` 控制后台检查。停用会关闭后台检查。元数据策略适用于同源所有后续采集，保留历史。
 - [跨来源查询](../../packages/core/src/context/query.ts)使用 `context.query`，指定 1 至 8 个 `sources` 和可选的 `range, mention, parentId, threadId, read, after, limit`。默认摘要。仅在所选来源能确认同一原生账号、会话、消息和留存版本时合并副本，发生合并的页用 `copies` 返回跳过的份数。最多检查 100 个候选，返回至多 20 项。按 `more` 判断是否续查，把 `through` 原样传给 `after`。`context.around` 使用返回的 `ref`（来源和序号），按入库顺序向前后各展开默认 2 条、最多 5 条。两者只读本机，覆盖情况按来源分别判断。
+- 本人 `context.collect` 成功页可带 `page: { received, written }`。`received` 是本页通过校验的记录数，`written` 是本页实际插入或更新的记录版本数，含撤回。两者都可能为 0。并发复用他人请求、来源进度已经变化、失败、超限或旧 Host 缺此字段时，不得推断本页计数。列表不保存该字段。`collectedAt` 为最近成功提交页的时间，`more` 表示仍有后续页。`coverage` 的 `unknown` 不表示本次失败，也不是完整历史证明。
 - 来源列表、保存和采集回执中的 `revision` 标识单一来源的名称、策略和进度。`context.source` 和 `context.collect` 可传 `expectedRevision` 锁定所见版本，省略则按当前进度执行。Host 在变更事务中或读取渠道前核对请求指定的条件。来源已停用时，采集请求先按当前权限返回 `CONTROL_PERMISSION_DENIED`。版本或策略不符时本次请求不采集、不写入，返回 `INVALID_CONTROL_REQUEST`，请刷新来源再决定是否重试。
 - 可对 `context.source` 传入准确的 `cancelRange` 结束未完成的补查，保留已有资料和日常游标。仍在补查、存在续页或错误时覆盖为 `partial`，缺少完整证明时为 `unknown`。`context.history` 按本机变化序号列出当前版本摘要，按原时间过滤。`context.item` 在相同来源点读当前版本。详见[参数与回执](../../packages/core/src/context/human-sources.ts)。
 - 本人调用 `context.background-source`（`amux context background-source --input FILE`）传已保存的 `source` 和 `expectedRevision`。候选 `backgroundSource` 由 Host 根据连接器身份映射产生，调用者不能指定另一个目标。Host 复核原账号与目标账号后按原修订创建独立后台来源，已有目标返回 `existing: true`。Mote 无权调用。
@@ -74,7 +75,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 | 方法 | 请求与回执 |
 | --- | --- |
 | `automation.hooks` | `target` 和可选 `after`，每页至多 50 个原订阅。用户可见可执行性、管理委托和各规则。当前私有 Main 未获委托时只见 `subscriptionId, source, enabled`，获委托后可见该订阅的规则详情。 |
-| `automation.hook` | `target, subscriptionId, enabled` 单独使用时只设心跳记录。用户另传 `delegated` 只改该 Mote 订阅的管理委托，换任后仍有效。撤回后暂停最后由 Main 保存的规则并取消其待投递批次，不改变用户管理的规则和日历开关。传入 `rule` 时只保存该事件的启用状态与规则，不能同时传委托。回执保留原记录开关并返回最新规则。 |
+| `automation.hook` | `target, subscriptionId, enabled` 单独使用时只设心跳记录。用户另传 `delegated` 只改该 Mote 订阅的管理委托，换任后仍有效。撤回后暂停最后由 Main 保存的规则并取消其待投递批次，不改变用户管理的规则和日历开关。传入 `rule` 时只保存该事件的启用状态与规则，不能同时传委托。回执保留原记录开关并返回最新规则。仅本人新建启用规则（`rule.revision: 0`）可附 `expectedContext`，原样传入已确认的 `receiving, archive, read, retention`。Host 在同一事务核对接收已开启、非历史限定且两个级别均未变化。校验失败须重新查看原订阅，不能去掉条件自动重试。 |
 | `automation.history` | 用户按 `target, from, to` 查询半开毫秒区间。按 `bucketStarts` 统计整个 Home，或按 `before, limit` 翻页查明细。明细可带 `subscriptionId`，翻页保留同一筛选。仅对该 Home 与订阅的原回执核对执行状态。仅记录项没有 `execution`。执行项返回事件、修订、合并数、状态和已确认的 Thread、Session 引用。单项结果核实失败时通过 `execution.issue` 提示刷新，保留已确认状态。 |
 | `automation.hits` | `target, receiptId` 与可选的 `after, limit`。按原批次列出当前可见状态和预览，默认 10 条，最多 20 条。用 `next` 继续。 |
 | `automation.hit` | 同一目标和回执加命中的 `sequence`。按权限点读仍存在的原件。可选的 `before, after` 各至多 5 条共享预览。 |
