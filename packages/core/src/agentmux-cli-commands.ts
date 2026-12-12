@@ -612,8 +612,9 @@ Review result.operation.state and each item before applying. An unknown result r
       return { spaceId: id(f, '--space'), topicId: id(f, '--topic'), confirmation: 'delete',
         expectedRevision: Number(value(f, '--revision', true)) }
     }, SAVE_NOTICE),
-  command('project.ls', '[--space ID]', 'List projects and their original Topic Zones across registered directories and managed content.',
-    { '--space': 'data' }, f => fields(f, { '--space': 'spaceId' }),
+  command('project.ls', '[--space ID] [--materials]', 'List projects and their original Topic Zones. Use --materials for the folder and overview relative to each Zone.',
+    { '--space': 'data', '--materials': 'boolean' }, f => ({ ...fields(f, { '--space': 'spaceId' }),
+      ...(f.booleans.has('--materials') ? { materials: true } : {}) }),
     'Use spaceId for project scope and zoneId for an exact Topic. Membership alone does not grant ownership. A null revision means the spatial graph is unavailable. A managed title or archive state can be unknown until the original Host is read.'),
   empty('space.state', 'Read the Core durable spatial graph and revision without a graphical frontend.'),
   command('space.agent-locations', '--runtime ID --session ID', 'Read the original Core Space bindings and display locations of one exact Session.',
