@@ -68,17 +68,44 @@ it('native no-close loss recovers within the same SDK consumer and public Hosted
   expect(publicRead.connection.receiver).toMatchObject({ ref, state: 'ready' })
   const diagnosis = await f.cli(['diagnose', '--host', 'local', '--session', f.input.agentSessionId])
   expect(diagnosis.groups.value.items[0].connection.value.receiver).toMatchObject({ ref, state: 'ready' })
+  expect(publicRead.connection.observation.intake.state).toBe('ready')
   f.wire.state.pong = false
   f.wire.sockets[0]!.once('close', () => { f.wire.state.pong = true })
   await wait(() => expect(f.wire.sockets).toHaveLength(2), 36000)
   await wait(async () => expect((await f.current()).receiver).toMatchObject({ ref, state: 'ready' }))
-  expect((await f.current()).receiver!.nextAttemptAt).toBeUndefined()
+  const reconnected = await f.current()
+  expect(reconnected.receiver!.nextAttemptAt).toBeUndefined()
+  expect(reconnected.observation.transport.state).toBe('ready')
+  expect(reconnected.observation.intake).toEqual({ state: 'unknown', reason: 'not-started' })
   f.wire.message('receiver-original')
   await wait(() => expect(f.wire.acknowledgements).toEqual([{ code: 200 }, { code: 200 }]))
+  expect((await f.current()).observation.intake.state).toBe('ready')
   expect((await f.services.ingress!.list({ connectionId: feishuConfig.connectionId })).ingresses).toHaveLength(1)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
   f.unchanged()
 }, 55000)
+
+it('a late intake failure on a disconnected socket cannot erase the next socket’s receipt', async () => {
+  const f = await fixture()
+  const ingress = f.services.ingress!
+  let fail!: () => void
+  const pending = new Promise<never>((_, reject) => { fail = () => reject(new Error('Disconnected intake')) })
+  const receive = vi.spyOn(ingress, 'receive').mockImplementationOnce(() => pending)
+  f.wire.message('before-disconnect')
+  try {
+    await wait(() => expect(receive).toHaveBeenCalledOnce())
+    f.wire.sockets[0]!.terminate()
+    await wait(() => expect(f.wire.sockets).toHaveLength(2))
+    await wait(async () => expect((await f.current()).receiver?.state).toBe('ready'))
+    f.wire.message('after-reconnect')
+    await wait(async () => expect((await f.current()).observation.intake.state).toBe('ready'))
+  } finally { fail() }
+  // Let the old dispatcher finish without depending on how the SDK routes a late ACK.
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect((await f.current()).observation.intake.state).toBe('ready')
+  await wait(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  f.unchanged()
+})
 
 it('SDK terminal failure hands the original consumer to Host recovery while native rejection remains an original observation', async () => {
   const f = await fixture(), old = (await f.current()).receiver!.ref

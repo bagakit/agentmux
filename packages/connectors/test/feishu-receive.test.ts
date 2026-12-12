@@ -83,14 +83,18 @@ it('rejects serialized payload proofs and exact app mismatches without accepting
 
 it('awaits the original durable handler and retries a failed payload instead of marking it seen', async () => {
   const f = await fixture(), original = f.ingress.receive.bind(f.ingress)
+  expect(f.receiver.observation().intake).toEqual({ state: 'unknown', reason: 'not-started' })
   vi.spyOn(f.ingress, 'receive').mockRejectedValueOnce(new Error('Unconfirmed durable storage'))
   await f.transport.receive(feishuPayload())
   expect(f.transport.ack()).toEqual([{ code: 500 }])
   expect((await f.ingress.list({ connectionId: feishuConfig.connectionId })).ingresses).toEqual([])
+  expect(f.receiver.observation().transport.state).toBe('ready')
+  expect(f.receiver.observation().intake).toEqual({ state: 'unknown', reason: 'check-failed' })
   vi.mocked(f.ingress.receive).mockImplementation(original)
   await f.transport.receive(feishuPayload())
   await f.transport.receive(feishuPayload())
   expect(f.transport.ack()).toEqual([{ code: 500 }, { code: 200 }, { code: 200 }])
+  expect(f.receiver.observation().intake.state).toBe('ready')
   expect((await f.ingress.list({ connectionId: feishuConfig.connectionId })).ingresses).toHaveLength(1)
 })
 
