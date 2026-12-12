@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { app, BrowserWindow, WebContentsView, ipcMain, webContents } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { installNativeOverlayFocus } from '../../../src/main/native-overlay-focus'
 import { NativeOverlaySurfaces } from '../../../src/main/native-overlay-surfaces'
+import { NATIVE_OVERLAY_WARNING_CHANNEL } from '../../../src/shared/contracts'
 import { THEME_BOOTSTRAP_CHANNEL } from '../../../src/shared/theme-bootstrap'
 
 const root = process.env.AGENTMUX_OVERLAY_FOCUS_ROOT!
@@ -13,7 +15,9 @@ async function observe(condition: () => boolean | Promise<boolean>) {
   const deadline = performance.now() + 5000
   while (performance.now() < deadline && !await condition()) await wait(30)
 }
-const receipt: any = { cases: [], calls: [], passed: false, versions: process.versions }
+const background = process.env.AGENTMUX_OVERLAY_BACKGROUND === '1'
+const missingPreload = process.env.AGENTMUX_OVERLAY_MISSING_PRELOAD === '1'
+const receipt: any = { background, cases: [], calls: [], rows: [], warnings: [], passed: false, versions: process.versions }
 let window: BrowserWindow, page: WebContentsView, overlays: NativeOverlaySurfaces
 async function run() {
   await app.whenReady()
@@ -31,7 +35,10 @@ async function run() {
   overlays = new NativeOverlaySurfaces(window, {
     visibleNativeBounds: () => [bounds], nativeOwner: id => ({ browserId: id, bounds, view: page }),
     nativeOwnerForView: () => undefined, acquireNativeInputBarrier: () => { throw new Error('Unexpected modal') }
-  }, warning => { throw new Error(warning) }, () => {})
+  }, message => {
+    receipt.warnings.push(message)
+    window.webContents.send(NATIVE_OVERLAY_WARNING_CHANNEL, { message })
+  }, () => {})
   installNativeOverlayFocus(window, overlays)
   ipcMain.on(THEME_BOOTSTRAP_CHANNEL, event => { event.returnValue = null })
   ipcMain.handle('ui:nativeBrowserVisibility', () => ({ revision: 1, bounds: [bounds] }))
@@ -48,9 +55,12 @@ async function run() {
   await window.loadFile(join(root, 'index.html'))
   await window.webContents.executeJavaScript('window.historyProbe.configure({kind:"workspace",workspaceId:"probe"},560)')
   // A real native-focus oracle needs a key window. Run only during an input idle period.
-  window.show(); app.focus(); window.focus(); window.webContents.focus()
-  await observe(() => window.isFocused() && window.webContents.isFocused())
-  assert.ok(window.isFocused() && window.webContents.isFocused(), 'Private window and original Renderer must be focused before the test starts')
+  if (background) window.showInactive()
+  else {
+    window.show(); app.focus(); window.focus(); window.webContents.focus()
+    await observe(() => window.isFocused() && window.webContents.isFocused())
+    assert.ok(window.isFocused() && window.webContents.isFocused(), 'Private window and original Renderer must be focused before the test starts')
+  }
   window.webContents.debugger.attach('1.3')
   const box = await window.webContents.executeJavaScript(`(()=>{const e=document.querySelector('input'),r=e.getBoundingClientRect();window.originalInput=e;return {x:r.x+20,y:r.y+r.height/2}})()`)
   for (const type of ['mousePressed', 'mouseReleased']) await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 })
@@ -58,13 +68,15 @@ async function run() {
   // A loading message can be projected first. Wait for the list's actual native geometry.
   await observe(async () => {
     const state = await read()
-    return !window.webContents.isFocused() || state.options.length > 0 && window.contentView.children.some(view =>
+    return !background && !window.webContents.isFocused() || state.options.length > 0 && window.contentView.children.some(view =>
       view !== page && view.getVisible() && Math.abs(view.getBounds().height - state.panel.height) < 2)
   })
   const clicked = await read()
   receipt.cases.push({ label: 'address-history-load', windowFocused: window.isFocused(), mainFocused: window.webContents.isFocused(), focused: webContents.getFocusedWebContents()?.id, state: clicked, projected })
-  assert.ok(window.isFocused(), 'Private window must remain active during native focus observation')
-  assert.ok(window.webContents.isFocused(), 'History projection must preserve native Renderer focus')
+  if (!background) {
+    assert.ok(window.isFocused(), 'Private window must remain active during native focus observation')
+    assert.ok(window.webContents.isFocused(), 'History projection must preserve native Renderer focus')
+  }
   assert.ok(clicked.focused && clicked.sameInput && clicked.connected, 'Original address input remains focused and mounted')
   assert.equal(clicked.expanded, 'true', 'History must remain open after its native document loads')
   assert.ok(projected > 0, 'The actual history must cross the native overlay boundary')
@@ -93,19 +105,83 @@ async function run() {
       top:document.querySelector('.browser-address-history [role="listbox"]').scrollTop, wheels:window.wheels
     })`)
   }
+  // Compare the text-bearing pixels of a fully visible original row with the
+  // actual native drawable. scrollTop alone cannot detect a frozen projection.
+  const visibleRow = async () => {
+    const row = await window.webContents.executeJavaScript(`(() => {
+      const list = document.querySelector('[role="listbox"]').getBoundingClientRect()
+      const button = [...document.querySelectorAll('.browser-address-history__choose')].find(button => {
+        const r = button.getBoundingClientRect()
+        return r.top >= list.top + 1 && r.bottom <= list.bottom
+      })
+      const r = button.getBoundingClientRect()
+      return { text: button.value, x: Math.ceil(r.x), y: Math.ceil(r.y),
+        width: Math.floor(r.width) - 2, height: Math.floor(r.height) - 2 }
+    })()`)
+    const { x, y, width, height } = row
+    const crop = { x: x - rect.x, y: y - rect.y, width, height }
+    const source = await window.webContents.capturePage({ x, y, width, height })
+    assert.ok(!source.isEmpty())
+    const bytes = source.toBitmap()
+    let actual: Buffer = Buffer.alloc(0)
+    await observe(async () => {
+      actual = (await wheelLayer.webContents.capturePage(crop)).toBitmap()
+      return bytes.equals(actual)
+    })
+    const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+    const evidence = { row, original: digest(bytes), projected: digest(actual) }
+    receipt.rows.push(evidence)
+    assert.equal(evidence.projected, evidence.original, 'Native history pixels must match the visible original row')
+    return row
+  }
   const down = await scroll(-120)
-  assert.ok(down.top > 0, 'Wheel over the projection must scroll the original history list')
-  const up = await scroll(120)
-  assert.equal(up.top, 0, 'Reverse wheel must return to the first address')
-  assert.deepEqual(up.wheels, [[120, true], [-120, true]], 'Both wheel events reach the list exactly once')
+  if (missingPreload) {
+    assert.equal(down.top, 0)
+    assert.deepEqual(down.wheels, [])
+    const warning = await window.webContents.executeJavaScript('document.querySelector(".history-native-fixture__notice")?.textContent')
+    assert.match(warning ?? '', /wheel.*click.*keyboard.*reopen/i, 'Wheel preload failure must reach the original warning surface')
+    assert.equal(warning, (await read()).warning)
+    assert.deepEqual(receipt.warnings, [warning])
+    assert.ok(!clicked.activeDescendant)
+    for (const type of ['keyDown', 'keyUp'] as const) wheelLayer.webContents.sendInputEvent({ type, keyCode: 'Down' })
+    await observe(async () => Boolean((await read()).activeDescendant))
+    const active = (await read()).activeDescendant
+    assert.ok(active, 'Keyboard input must still move the original selection after preload failure')
+    receipt.cases.push({ label: 'wheel-preload-unavailable', warning, active })
+  } else {
+    assert.ok(down.top > 0, 'Wheel over the projection must scroll the original history list')
+    const scrolled = await visibleRow()
+    const up = await scroll(120)
+    assert.equal(up.top, 0, 'Reverse wheel must return to the first address')
+    assert.deepEqual(up.wheels, [[120, true], [-120, true]], 'Both wheel events reach the list exactly once')
+    const restored = await visibleRow()
+    assert.notEqual(scrolled.text, restored.text)
+    assert.notEqual(receipt.rows[0].projected, receipt.rows[1].projected)
+    receipt.cases.push({ label: 'native-address-history-wheel', down, up })
+    assert.equal((await scroll(-120)).top, down.top)
+  }
   assert.equal(await page.webContents.executeJavaScript('window.wheels'), 0, 'Background page did not receive wheel input')
   const afterWheel = await read()
-  assert.ok(afterWheel.focused && afterWheel.sameInput && window.webContents.isFocused(), 'Scrolling preserves native and DOM focus')
+  assert.ok(afterWheel.focused && afterWheel.sameInput && (background || window.webContents.isFocused()), 'Scrolling preserves native and DOM focus')
   assert.equal(afterWheel.submissions.length, 0)
-  receipt.cases.push({ label: 'native-address-history-wheel', down, up })
+  const target = await visibleRow()
+  if (!missingPreload) {
+    assert.equal(target.text, receipt.rows[0].row.text)
+    assert.equal(receipt.rows[2].projected, receipt.rows[0].projected, 'Returning to the same row must restore the original pixels')
+  }
+  for (const type of ['mouseDown', 'mouseUp'] as const) wheelLayer.webContents.sendInputEvent({
+    type, x: Math.floor(target.x + target.width / 2) - rect.x, y: Math.floor(target.y + target.height / 2) - rect.y,
+    button: 'left', clickCount: 1
+  })
+  await observe(async () => (await read()).submissions.length > 0)
+  const submitted = await read()
+  assert.equal(submitted.submissions.length, 1)
+  assert.equal(submitted.submissions[0].text, target.text, 'Native click must submit the row displayed at the click point')
+  receipt.cases.push({ label: 'native-visible-row-click', target, submitted: submitted.submissions[0].text })
+  window.webContents.selectAll()
   for (const keyCode of ['a', 'b']) {
-    const owner = webContents.getFocusedWebContents()!
-    assert.equal(owner, window.webContents, 'Continuous typing follows the actual native focus owner')
+    const owner = background ? window.webContents : webContents.getFocusedWebContents()!
+    if (!background) assert.equal(owner, window.webContents, 'Continuous typing follows the actual native focus owner')
     owner.sendInputEvent({ type: 'char', keyCode }); await wait(200)
   }
   const typed = await read()
@@ -113,7 +189,7 @@ async function run() {
   assert.equal(typed.value, 'ab previous input')
   assert.deepEqual(typed.selection, [2, typed.value.length], 'Only the inline completion is selected')
   assert.equal(typed.expanded, 'true')
-  assert.ok(window.webContents.isFocused() && typed.focused, 'History repaint must preserve both native and DOM focus')
+  assert.ok((background || window.webContents.isFocused()) && typed.focused, 'History repaint must preserve both native and DOM focus')
   // Actual input into the native painted layer still reaches the original component's handler.
   const option = await window.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-selected="true"] .browser-address-history__choose').getBoundingClientRect();return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2)}})()`)
   const layer = [...window.contentView.children].reverse().find(view => {
@@ -127,6 +203,11 @@ async function run() {
   const chosen = await read()
   receipt.cases.push({ label: 'explicit-native-history-click', state: chosen, mainFocused: window.webContents.isFocused() })
   assert.equal(chosen.submissions.at(-1)?.text, 'ab previous input', 'Native overlay click must submit through the original Renderer handler')
+  if (background) {
+    if (!missingPreload) assert.deepEqual(receipt.warnings, [])
+    receipt.passed = true
+    return
+  }
   assert.ok(window.webContents.isFocused(), 'Explicit overlay input returns focus to the original Renderer')
   // Now create a passive float while the original page is editing.
   page.webContents.focus(); await page.webContents.executeJavaScript('document.querySelector("input").focus()')
@@ -138,6 +219,7 @@ async function run() {
   assert.ok(page.webContents.isFocused(), 'Passive float must preserve original page native focus')
   webContents.getFocusedWebContents()!.sendInputEvent({ type: 'char', keyCode: 'z' }); await wait(100)
   assert.equal(await page.webContents.executeJavaScript('document.querySelector("input").value'), 'z', 'Original page continues editing')
+  if (!missingPreload) assert.deepEqual(receipt.warnings, [])
   receipt.passed = true
 }
 void run().catch(error => { receipt.failure = { message: error.message, stack: error.stack }; process.exitCode = 1 }).finally(async () => {
