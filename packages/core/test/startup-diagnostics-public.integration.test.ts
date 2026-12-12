@@ -23,6 +23,7 @@ it.runIf(process.platform === 'darwin')('two actual Core owners discover origina
 import {appendFileSync,existsSync,writeFileSync} from 'node:fs'
 import WS from ${JSON.stringify(createRequire(import.meta.url).resolve('ws'))}
 const mode=${JSON.stringify(mode)},args=process.argv.slice(2),nativeId=${JSON.stringify(nativeId)}
+import ${JSON.stringify(new URL('./fixtures/codex-launch-protocol.cjs', import.meta.url).href)}
 if(args.includes('--version')){console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('--help')){console.log('codex resume --no-alt-screen --sandbox --ask-for-approval');process.exit(0)}
 if(args.includes('app-server')){
@@ -36,7 +37,7 @@ if(args.includes('app-server')){
     if(mode==='rejected'){ws.send(JSON.stringify({jsonrpc:'2.0',id:p.id,error:{code:0,message:'PRIVATE_DENIAL '+process.env.AGENTMUX_CODEX_ACTOR_TOKEN}}));return}
     while(existsSync(${JSON.stringify(gate)}))await new Promise(resolve=>setTimeout(resolve,10))
    }
-   const thread={id:nativeId,sessionId:'original-native-object',canAcceptDirectInput:true,status:{type:'idle'}}
+   const thread={id:nativeId,sessionId:'original-native-object',historyMode:'legacy',canAcceptDirectInput:true,status:{type:'idle'}}
    if(p.method==='thread/start')writeFileSync(${JSON.stringify(transcript)},JSON.stringify({type:'session_meta',payload:{id:nativeId,source:'cli',thread_source:'user',cwd:process.cwd()}})+'\\n')
    const result=p.method==='account/read'?{account:null,requiresOpenaiAuth:false}:p.method==='thread/read'?{thread}:
     p.method==='thread/start'?{thread,cwd:p.params.cwd,model:p.params.model,approvalPolicy:p.params.approvalPolicy,sandbox:{type:p.params.sandbox==='read-only'?'readOnly':p.params.sandbox==='workspace-write'?'workspaceWrite':'dangerFullAccess'}}:{}
@@ -55,7 +56,7 @@ if(args.includes('app-server')){
   for (const mode of ['slow', 'rejected'] as const) {
     const commandOverride = await makeCommand(mode)
     const original = await sdk.createAgent({ providerId: 'codex', executorId: 'codex', agentSessionId: `diagnostic-${mode}`,
-      createOperationId: `create-${mode}`, commandOverride, workspacePath: scope.root, injectAgentMuxGuide: false })
+      createOperationId: `create-${mode}`, commandOverride, workspacePath: scope.root, prompt: 'private startup', injectAgentMuxGuide: false })
     originals.push(original)
     cleanup.push(async () => { const reader = await scope.client(), state = await reader.statusAgent(original.agentSessionId); if (state.run.state === 'running') await reader.stopAgent(original.agentSessionId, state.session.run) })
   }

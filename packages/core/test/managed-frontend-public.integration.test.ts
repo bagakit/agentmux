@@ -24,6 +24,7 @@ it.runIf(process.platform === 'darwin').each([
 import NativeWebSocket from ${JSON.stringify(createRequire(import.meta.url).resolve('ws'))}
 import {appendFileSync,openSync,writeSync,writeFileSync,existsSync} from 'node:fs'
 const args=process.argv.slice(2),events=${JSON.stringify(events)},detach=${JSON.stringify(detach)},sid=${JSON.stringify(sid)}
+import ${JSON.stringify(new URL('./fixtures/codex-launch-protocol.cjs', import.meta.url).href)}
 if(args.includes('--version')) {console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('--help')) {console.log('codex resume --no-alt-screen --sandbox --ask-for-approval');process.exit(0)}
 if(args.includes('app-server')) {

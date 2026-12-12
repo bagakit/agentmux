@@ -3,6 +3,7 @@
 import { appendFileSync, existsSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import '../codex-launch-protocol.cjs'
 const args = process.argv.slice(2)
 if (args.includes('--version')) { console.log('codex-cli 0.163.0'); process.exit(0) }
 if (args.includes('--help')) { console.log('codex resume --no-alt-screen --sandbox --ask-for-approval'); process.exit(0) }
@@ -28,7 +29,7 @@ if (args.includes('app-server')) {
       if (packet.method === 'initialize') return reply({})
       if (packet.method === 'account/read') return existsSync(join(root, 'account-failure'))
         ? failure(-32041, 'Private original account routing failure') : reply({ account: null, requiresOpenaiAuth: false })
-      const thread = { id: nativeId, sessionId: 'private-native-runtime', canAcceptDirectInput: true, status: { type: 'idle' } }
+      const thread = { id: nativeId, sessionId: 'private-native-runtime', historyMode: 'legacy', canAcceptDirectInput: true, status: { type: 'idle' } }
       if (packet.method === 'thread/start' || packet.method === 'thread/resume') {
         while (existsSync(join(root, 'native-gate'))) await new Promise(resolve => setTimeout(resolve, 10))
         return reply({ thread, cwd: packet.params.cwd, model: packet.params.model ?? 'private-model',

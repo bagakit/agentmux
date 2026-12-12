@@ -3,6 +3,7 @@ import { WebSocketServer } from 'ws'
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 
+import './codex-launch-protocol.cjs'
 const args = process.argv.slice(2)
 if (args.includes('--version')) { console.log('codex-cli 0.163.0'); process.exit(0) }
 if (args.includes('--help')) { console.log('codex resume --no-alt-screen --sandbox --ask-for-approval'); process.exit(0) }
@@ -31,7 +32,7 @@ if (args.includes('app-server')) {
       const message = JSON.parse(String(bytes)); if (!Object.hasOwn(message, 'id')) return
       record({ kind: 'rpc', resumed, method: message.method, params: message.params })
       const reply = result => socket.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
-      const thread = { id: nativeId, sessionId: 'original-private-session-tree', canAcceptDirectInput: true,
+      const thread = { id: nativeId, sessionId: 'original-private-session-tree', historyMode: 'legacy', canAcceptDirectInput: true,
         status: { type: resumed ? 'idle' : 'active' }, turns: [] }
       if (message.method === 'initialize') return reply({})
       if (message.method === 'account/read') return reply({ account: null, requiresOpenaiAuth: false })

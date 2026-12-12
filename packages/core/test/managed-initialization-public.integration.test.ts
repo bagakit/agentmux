@@ -30,6 +30,7 @@ it.runIf(process.platform === 'darwin')('public CLI observes a slow original pre
 import {appendFileSync,existsSync,openSync,writeSync,writeFileSync} from 'node:fs'
 import WS from ${JSON.stringify(createRequire(import.meta.url).resolve('ws'))}
 const args=process.argv.slice(2),nativeId=${JSON.stringify(nativeId)}
+import ${JSON.stringify(new URL('./fixtures/codex-launch-protocol.cjs', import.meta.url).href)}
 if(args.includes('--version')){console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('--help')){console.log('codex resume --no-alt-screen --sandbox --ask-for-approval');process.exit(0)}
 if(args.includes('app-server')){
@@ -41,7 +42,7 @@ if(args.includes('app-server')){
       const p=JSON.parse(String(bytes));if(!Object.hasOwn(p,'id'))return
       appendFileSync(${JSON.stringify(calls)},JSON.stringify({method:p.method,params:p.params,at:Date.now()})+'\\n')
       if(p.method==='account/read')while(existsSync(${JSON.stringify(gate)}))await new Promise(resolve=>setTimeout(resolve,10))
-      const thread={id:nativeId,sessionId:'same-original-native-object',canAcceptDirectInput:true,status:{type:'idle'}}
+      const thread={id:nativeId,sessionId:'same-original-native-object',historyMode:'legacy',canAcceptDirectInput:true,status:{type:'idle'}}
       if(p.method==='thread/start'){
         const fd=openSync(${JSON.stringify(transcript)},'a')
         writeSync(fd,JSON.stringify({type:'session_meta',payload:{id:nativeId,source:'cli',thread_source:'user',cwd:process.cwd()}})+'\\n')
@@ -172,6 +173,7 @@ it.runIf(process.platform === 'darwin')('public CLI continues a settled original
 import {appendFileSync,existsSync,writeFileSync} from 'node:fs'
 import WS from ${JSON.stringify(createRequire(import.meta.url).resolve('ws'))}
 const args=process.argv.slice(2),nativeId=${JSON.stringify(nativeId)}
+import ${JSON.stringify(new URL('./fixtures/codex-launch-protocol.cjs', import.meta.url).href)}
 if(args.includes('--version')){console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('--help')){console.log('codex resume --no-alt-screen --sandbox --ask-for-approval');process.exit(0)}
 if(args.includes('app-server')){
@@ -184,7 +186,7 @@ if(args.includes('app-server')){
    appendFileSync(${JSON.stringify(calls)},JSON.stringify({method:p.method,params:p.params,pid:process.pid})+'\\n')
    if(p.method==='thread/start'||p.method==='thread/resume'){
     if(!thread){
-     thread={id:nativeId,sessionId:'loaded-execution-'+process.pid,canAcceptDirectInput:true,status:{type:'idle'}}
+     thread={id:nativeId,sessionId:'loaded-execution-'+process.pid,historyMode:'legacy',canAcceptDirectInput:true,status:{type:'idle'}}
      effective={thread,cwd:p.params.cwd,model:p.params.model,approvalPolicy:p.params.approvalPolicy,sandbox:{type:p.params.sandbox==='read-only'?'readOnly':p.params.sandbox==='workspace-write'?'workspaceWrite':'dangerFullAccess'}}
      writeFileSync(${JSON.stringify(loaded)},JSON.stringify({pid:process.pid,thread,effective}))
     }

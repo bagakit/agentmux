@@ -3,6 +3,7 @@ import { WebSocketServer } from 'ws'
 import { appendFileSync, existsSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 
+import './codex-launch-protocol.cjs'
 const args = process.argv.slice(2)
 if (args.includes('--version')) { console.log('codex-cli 0.163.0'); process.exit(0) }
 if (args.includes('--help')) { console.log('codex resume --no-alt-screen'); process.exit(0) }
@@ -36,7 +37,7 @@ if (args.includes('app-server')) {
         if (process.env.AGENTMUX_DIAGNOSTIC_FAILURE === 'transport-close') return socket.close()
         throw new Error('Unknown private diagnostic failure')
       }
-      const thread = { id: nativeId, sessionId: 'private-native-session', canAcceptDirectInput: true, status: { type: 'idle' } }
+      const thread = { id: nativeId, sessionId: 'private-native-session', historyMode: 'legacy', canAcceptDirectInput: true, status: { type: 'idle' } }
       const result = message.method === 'account/read' ? { account: null, requiresOpenaiAuth: false }
         : message.method === 'thread/read' ? { thread } : {}
       socket.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
