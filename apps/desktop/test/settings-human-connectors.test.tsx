@@ -110,7 +110,7 @@ it.each([lark, slack])('guides the original $adapterId user through file setup, 
   expect(open).toHaveBeenCalledWith()
   expect(onVerified).not.toHaveBeenCalled()
   await click('Check token file')
-  expect(onVerified).toHaveBeenCalledWith(adapterId, account.accountId)
+  expect(onVerified).toHaveBeenCalledWith(adapterId, account.accountId, true)
   expect(dom.container.querySelector('.human-token-setup, [role=alert]')).toBeNull()
   expect(verify.mock.calls).toEqual([[{ adapterId }], [{ adapterId }]])
 })
@@ -173,9 +173,10 @@ it('keeps verification available after discovery fails and retries only the loca
 it.each(['switch', 'hide'])('retires an outstanding account check on %s and keeps the new explicit check', async change => {
   const { verify } = setup()
   const onReset = vi.fn(), onVerified = vi.fn()
-  const held = Promise.withResolvers<typeof lark>()
+  let finishFirst!: (value: typeof lark) => void
+  const held = new Promise<typeof lark>(resolve => { finishFirst = resolve })
   const current = change === 'switch' ? slack : { ...lark, accountId: 'ou_current' }
-  verify.mockReturnValueOnce(held.promise).mockResolvedValueOnce(current).mockRejectedValueOnce(new Error('Token unavailable'))
+  verify.mockReturnValueOnce(held).mockResolvedValueOnce(current).mockRejectedValueOnce(new Error('Token unavailable'))
   const render = (active: boolean) => dom.render(<AccountPicker {...{ active, onReset, onVerified }} />)
   await render(true)
   await dom.click('[data-connector-instance="feishu:file"]')
@@ -190,9 +191,9 @@ it.each(['switch', 'hide'])('retires an outstanding account check on %s and keep
   }
   expect(verify.mock.calls).toEqual([[{ adapterId: 'feishu' }]])
   await click('Check account')
-  await act(async () => held.resolve(lark))
+  await act(async () => finishFirst(lark))
   expect(verify.mock.calls[1]).toEqual([{ adapterId: current.adapterId }])
-  expect(onVerified.mock.calls).toEqual([[current.adapterId, current.accountId]])
+  expect(onVerified.mock.calls).toEqual([[current.adapterId, current.accountId, true]])
   onReset.mockClear()
   await click('Check again')
   expect(onReset).toHaveBeenCalledOnce()
@@ -372,5 +373,5 @@ it('opens the requested managed profile in a returning empty picker and checks o
   verify.mockResolvedValueOnce({ adapterId, accountId })
   await click('Check account')
   expect(verify.mock.calls).toEqual([[{ adapterId, accountId }]])
-  expect(props.onVerified).toHaveBeenCalledWith(adapterId, accountId)
+  expect(props.onVerified).toHaveBeenCalledWith(adapterId, accountId, false)
 })

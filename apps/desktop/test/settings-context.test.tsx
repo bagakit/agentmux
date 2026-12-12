@@ -200,6 +200,9 @@ it('replaces a mounted manual and saved draft on repeated Source navigation with
   await click('Change source', accessPane)
   await choose('Saved source', '1')
   expect(accessPane.textContent).toContain(otherSource.accountId)
+  await click('Check a new account', accessPane)
+  await click('Use a saved source', accessPane)
+  expect(accessPane.querySelector('.context-grant-target')?.textContent).toContain(otherSource.accountId)
   await dom.click('nav [data-settings-target="context-sources"]')
   await click('Grant this source to a Mote')
 
@@ -218,6 +221,113 @@ it('replaces a mounted manual and saved draft on repeated Source navigation with
   await click('Grant read access', accessPane)
   const grant = calls.filter(([method]) => method === 'context.subscribe').at(-1)?.[1] as UserContextParamsMap['context.subscribe']
   expect(grant).toMatchObject({ source, expectedRetention: 'metadata' })
+})
+
+it('reviews the retention seen on this visit even when an older draft matches the latest value', async () => {
+  const { saved } = savedGrantFixture()
+  saved.retention = 'full'
+  const visit = (retention: 'metadata' | 'full') => render(<Access {...props}
+    navigationRequest={{ section: 'context-access', humanSource: { source, retention } }} />)
+  await visit('full')
+  await choose('Reading level', 'summary')
+  await visit('metadata')
+  expect(dom.container.textContent).toContain('Retention changed from metadata only to full messages')
+  expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Reading level"]')?.value).toBe('summary')
+  await click('Grant read access')
+  expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
+  await click('Use current retention')
+  await click('Check a new account')
+  await click('Use a saved source')
+  expect(dom.container.textContent).not.toContain('Retention changed')
+  await click('Grant read access')
+  expect(calls.at(-2)).toEqual(['context.subscribe', expect.objectContaining({ expectedRetention: 'full', scope: { read: 'summary' } })])
+})
+
+it('keeps the selected account after visiting one grant and returning to all permissions', async () => {
+  const { saved, invoke } = savedGrantFixture()
+  const original = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (method, input) => {
+    if (method === 'context.sources' && 'source' in input && input.source.accountId === 'ou_other')
+      return { sources: [{ ...saved, source: input.source }], next: null }
+    return original(method, input)
+  })
+  await render(<Access {...props} navigationRequest={{ section: 'context-access', humanSource: { source, retention: saved.retention } }} />)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  await click('Change source')
+  await choose('Saved source', '0')
+  const account = () => dom.container.querySelector('.context-grant-target')?.textContent
+  expect(account()).toContain('ou_other')
+  await render(<Access {...props} navigationRequest={{ section: 'context-access', field: JSON.stringify({ target, subscriptionId: 'first' }) }} />)
+  await click('Show all')
+  expect(account()).toContain('ou_other')
+})
+
+it.each([true, false])('carries a pending grant across remounts and scopes its reply, same account %s', async same => {
+  const visit = (accountId: string) => render(<Access {...props} navigationRequest={{
+    section: 'context-access', humanSource: { source: { ...source, accountId }, retention: 'metadata' }
+  }} />)
+  const pending = deferred<void>()
+  const invoke = vi.mocked(api.userContext.call)
+  const original = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (method, input) => {
+    if (method === 'context.subscribe') {
+      const accepted = await original(method, input)
+      await pending.promise
+      return accepted
+    }
+    if (method === 'context.sources' && 'source' in input) return { sources: [{
+      source: input.source, enabled: true, retention: 'metadata', coverage: 'unknown', more: false, range: null,
+      revision: 'source-revision', collectedAt: null, issue: null
+    }], next: null }
+    return original(method, input)
+  })
+  await visit(source.accountId)
+  await click('Grant read access')
+  const request = invoke.mock.calls.at(-1)![1] as UserContextParamsMap['context.subscribe']
+  await visit(same ? source.accountId : 'other-account')
+  if (same) expect(dom.container.textContent).toContain('Granting…')
+  else expect(dom.container.querySelector<HTMLButtonElement>('fieldset .primary-button')!.disabled).toBe(false)
+  await act(async () => pending.resolve())
+  expect(invoke.mock.calls.filter(([method]) => method === 'context.subscribe')).toHaveLength(1)
+  expect(dom.container.textContent?.includes('Grant saved')).toBe(same)
+  if (!same) {
+    expect(dom.container.querySelector('.context-grant-target')?.textContent).toContain('other-account')
+    await click('Refresh')
+    await click('Revoke…')
+    await click('Revoke access')
+    expect(calls).toContainEqual(['context.revoke', { subscriptionId: request.subscriptionId }])
+    await visit(source.accountId)
+    expect(dom.container.textContent).not.toContain('Grant saved')
+    expect(dom.container.textContent).not.toContain('Manage receiving')
+    expect(dom.container.querySelector('.context-grant-target')?.textContent).toContain(source.accountId)
+  }
+})
+
+it('settles an immediate grant once and keeps an offscreen failure on the original request', async () => {
+  const visit = () => render(<Access {...props} navigationRequest={{
+    section: 'context-access', humanSource: { source, retention: 'metadata' }
+  }} />)
+  const invoke = vi.mocked(api.userContext.call)
+  await visit()
+  await click('Grant read access')
+  expect(dom.container.textContent).toContain('Grant saved')
+  await click('Revoke…')
+  await click('Revoke access')
+  await visit()
+  expect(dom.container.textContent).not.toContain('Grant saved')
+  const pending = deferred<ContextSubscription>()
+  invoke.mockReturnValueOnce(pending.promise)
+  await click('Grant read access')
+  const request = invoke.mock.calls.at(-1)
+  const { target, subscriptionId } = request![1] as UserContextParamsMap['context.subscribe']
+  await render(<Access {...props} navigationRequest={{ section: 'context-access', field: JSON.stringify({ target, subscriptionId }) }} />)
+  await act(async () => pending.reject(new Error('Grant reply unavailable')))
+  expect(dom.container.textContent).not.toContain('Grant reply unavailable')
+  await visit()
+  expect(dom.container.textContent).toContain('Grant reply unavailable')
+  expect(invoke.mock.calls.filter(([method]) => method === 'context.subscribe')).toHaveLength(2)
+  await click('Grant read access')
+  expect(invoke.mock.calls.filter(([method]) => method === 'context.subscribe').at(-1)).toEqual(request)
 })
 
 it('states that Mote reading metadata does not change Host retention', async () => {
@@ -360,11 +470,12 @@ it('limits Slack access to the chosen level and a complete half-open personal ar
   const start = localMinute(1, 9), end = localMinute(2, 10, 15)
   await type(start, from!)
   await type(start, to!)
-  expect(dom.container.textContent).toContain('Save this archive grant paused')
-  await dom.click('[aria-label="Start receiving now"]')
-  expect(dom.container.textContent).toContain('This grant is limited to the selected dates')
-  expect(dom.container.textContent).toContain('does not listen for new messages')
-  await dom.click('[aria-label="Start receiving now"]')
+  expect(dom.container.textContent).toContain('archive reading paused')
+  expect(dom.container.textContent).not.toContain('Start receiving now')
+  await dom.click('[aria-label="Allow archive reading now"]')
+  expect(dom.container.textContent).toContain('Read saved messages in the selected dates only')
+  expect(dom.container.textContent).toContain('No live sync or Hook runs')
+  await dom.click('[aria-label="Allow archive reading now"]')
   await click('Grant read access')
   expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors', 'context.account'])
   expect(dom.container.textContent).toContain('Includes personal archives')
@@ -393,7 +504,9 @@ it('offers recovery only for the live subscription and keeps unread history sepa
   const archive = dom.container.querySelector('[data-subscription=second]')!
   expect(archive.textContent).toContain('Full messages · History only')
   expect(archive.textContent).toContain('Unread messages')
-  expect(archive.querySelector('button')).toBeNull()
+  expect(archive.textContent).toContain('Archive reading on')
+  expect(archive.textContent).toContain('Permissions')
+  expect(archive.textContent).not.toMatch(/Sync now|Sync next page|Hooks & activity|Restart this window/)
   expect(dom.container.textContent).toContain('Continuation unconfirmed')
   await click('Restart this window')
   expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.sync', 'context.ls'])
@@ -674,6 +787,8 @@ it.each([false, true])('rechecks a saved source off the first page and keeps the
   await click('Grant read access')
   await act(async () => pending.resolve({ sources: [saved], next: null }))
   expect(dom.container.textContent).toContain('New records may include full messages')
+  expect(dom.container.textContent).toContain('Retention changed from metadata only to full messages')
+  expect(dom.container.textContent).not.toContain('metadata only for new records')
   await click('Grant read access')
   expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
   await click('Use current retention')
@@ -701,11 +816,11 @@ it('requires confirmation when current retention changes from full to metadata',
   expect(dom.container.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(true)
 
   await act(async () => pending.resolve({ sources: [{ ...saved }], next: null }))
-  expect(dom.container.textContent).toContain('Current source retention is metadata only')
-  expect(dom.container.textContent).toContain('previously selected full messages')
+  expect(dom.container.textContent).toContain('Retention changed from full messages to metadata only')
+  expect(dom.container.textContent).not.toContain('allows full messages for new records')
   expect(dom.container.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(true)
   await click('Use current retention')
-  expect(dom.container.textContent).not.toContain('previously selected full messages')
+  expect(dom.container.textContent).not.toContain('Retention changed')
   expect(dom.container.textContent).toContain('metadata only for new records')
   expect(dom.container.querySelector<HTMLButtonElement>('button.primary-button')?.disabled).toBe(false)
 })
@@ -804,6 +919,39 @@ it('routes Sharing to the original Home and grant, then offers the full list wit
   expect(subscriptions.querySelector('select')?.selectedIndex).toBe(2)
   await click('Show all', subscriptions)
   expect(context.mock.calls.at(-1)).toEqual(['context.ls', { target }])
+})
+
+it('reads activity only on request and keeps late and failed pages on their original grant', async () => {
+  await render(<Subscriptions {...props} />)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  const first = shared(target)
+  const second = { ...shared(target), subscription: { ...row(target), subscriptionId: 'second', source: slack } }
+  const receipt = { ...first.latest!, submissionId: 'first-input' }
+  const delayed = deferred<AutomationHookResultMap['automation.history']>()
+  const read = vi.spyOn(api.automation, 'call').mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce({ events: [{ ...receipt, subscriptionId: 'second', submissionId: 'second-input' }], next: 42, buckets: [] })
+    .mockRejectedValueOnce(Error('Offline'))
+    .mockResolvedValueOnce({ events: [], next: null, buckets: [] })
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ items: [first, second], next: null })
+  await render(<Sharing {...props} />)
+  expect(read).not.toHaveBeenCalled()
+  const rows = dom.container.querySelectorAll('li')
+  await click('View activity', rows[0]!)
+  await click('Hide activity', rows[0]!)
+  await click('View activity', rows[1]!)
+  const query = { target, subscriptionId: 'second', from: 0, to: Number.MAX_SAFE_INTEGER, limit: 5 }
+  expect(read).toHaveBeenLastCalledWith('automation.history', query)
+  await act(async () => delayed.resolve({ events: [receipt], next: null, buckets: [] }))
+  expect(dom.container.textContent).not.toContain('first-input')
+  expect(rows[1]!.textContent).toContain('Outcome unknown')
+  await click('Refresh activity', rows[1]!)
+  expect(rows[1]!.textContent).toContain('Activity unconfirmed')
+  expect(rows[1]!.textContent).toContain('second-input')
+  await click('Older receipts', rows[1]!)
+  expect(read).toHaveBeenLastCalledWith('automation.history', { ...query, before: 42 })
+  expect(rows[1]!.textContent).toContain('No older receipts')
+  expect(rows[1]!.textContent).not.toContain('second-input')
+  expect(read).toHaveBeenCalledTimes(4)
 })
 
 it('keeps sharing observable without a local Home, filters exactly and retries uncertainty before revocation', async () => {
@@ -918,6 +1066,73 @@ it('makes no live sync or Hook promise before the connector confirms its capabil
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe('oc_work')
 })
 
+it.each([true, false])('rechecks the original API account selection after switching modes, saved account %s', async named => {
+  const invoke = vi.mocked(api.userContext.call)
+  const original = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (method, input) => {
+    if (method === 'context.accounts' && 'adapterId' in input && input.adapterId === account.adapterId)
+      return { adapterId: account.adapterId, accountIds: [account.accountId], custom: false, hasDefault: true }
+    if (method === 'context.account') return 'accountId' in input ? account : { ...account, accountId: 'ou_default' }
+    return original(method, input)
+  })
+  await render(<Access {...props} />)
+  await dom.click(`[data-connector-instance="feishu:${named ? account.accountId : 'file'}"]`)
+  await click('Check account')
+  await click('Use a saved source')
+  await click('Check a new account')
+  await click('Check again')
+  const expected = named ? account : { adapterId: account.adapterId }
+  expect(invoke.mock.calls.filter(([name]) => name === 'context.account')).toEqual([
+    ['context.account', expected], ['context.account', expected]
+  ])
+  expect(dom.container.querySelector('.verified-account')?.textContent).toContain(named ? account.accountId : 'ou_default')
+})
+
+it.each(['file', 'connector'])('requires a new file selection when a restored grant draft now verifies a different account via %s', async entry => {
+  const invoke = vi.mocked(api.userContext.call)
+  const original = invoke.getMockImplementation()!
+  let fileAccount = account
+  invoke.mockImplementation(async (method, input) => {
+    if (method === 'context.account') return fileAccount
+    return original(method, input)
+  })
+  await render(<Access {...props} />)
+  if (entry === 'file') await chooseAccount()
+  else {
+    await dom.click('[data-connector-type="human-lark"]')
+    await click('Check token file')
+  }
+  expect(dom.container.textContent).not.toContain('draft is still open')
+  await click('Enter ID')
+  await type('oc_private_a')
+  await choose('Reading level', 'full')
+  await dom.click('[aria-label="Start receiving now"]')
+  await click('Use a saved source')
+  await click('Check a new account')
+  expect(dom.container.querySelector('.context-grant-target')?.textContent).toContain('oc_private_a')
+  fileAccount = { ...account, accountId: 'ou_other' }
+  await click('Check again')
+  expect(dom.container.textContent).toContain('different account')
+  expect(dom.container.textContent).not.toContain('oc_private_a')
+  expect(dom.container.querySelector('[aria-label="Reading level"]')).toBeNull()
+  expect(dom.container.querySelector('.context-grant-review')).toBeNull()
+  await click('Change account')
+  await dom.click('[data-connector-instance="feishu:file"]')
+  await click('Check account')
+  expect(dom.container.querySelector('.verified-account')?.textContent).toContain(fileAccount.accountId)
+  expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Reading level"]')?.value).toBe('metadata')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Start receiving now"]')?.checked).toBe(false)
+  await click('Grant read access')
+  expect(invoke.mock.calls.some(([method]) => method === 'context.subscribe')).toBe(false)
+  await click('Enter ID')
+  await type('oc_new_b')
+  await click('Grant read access')
+  expect(invoke.mock.calls.filter(([method]) => method === 'context.subscribe')).toEqual([
+    ['context.subscribe', expect.objectContaining({ source: { ...fileAccount, channelId: 'oc_new_b' },
+      scope: { read: 'metadata' }, receiving: false })]
+  ])
+})
+
 it('keeps the exact CLI account after returning from saved sources and offers only dated archive grants', async () => {
   await render(<Access {...props} />)
   await dom.click('[data-connector-type="human-lark-cli"]')
@@ -930,12 +1145,12 @@ it('keeps the exact CLI account after returning from saved sources and offers on
   expect(calls.filter(([name]) => name === 'context.account')).toEqual([['context.account', profile], ['context.account', profile]])
   expect(dom.container.querySelector('select[aria-label="History access"]')).toBeNull()
   expect(dom.container.textContent).toContain('No live sync or Hook runs.')
-  expect(dom.container.textContent).toContain('Save this archive grant paused')
+  expect(dom.container.textContent).toContain('archive reading paused')
   await click('Enter ID')
   await type('oc_team')
-  await dom.click('[aria-label="Start receiving now"]')
-  expect(dom.container.textContent).toContain('This source is on-demand')
-  expect(dom.container.textContent).toContain('does not listen for new messages')
+  await dom.click('[aria-label="Allow archive reading now"]')
+  expect(dom.container.textContent).toContain('Read saved messages in the selected dates only')
+  expect(dom.container.textContent).not.toContain('Start receiving now')
   await click('Grant read access')
   expect(calls.some(([name]) => name === 'context.subscribe')).toBe(false)
   const [from, to] = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
@@ -973,7 +1188,7 @@ it('requires a fresh observation of an unconfirmed pause before another delivery
   expect(dom.container.querySelector<HTMLInputElement>(toggle)?.disabled).toBe(false)
 })
 
-it('bridges a saved source through one grant, group hook receipt and paused delivery', async () => {
+it.each([false, true])('uses the same grant for rules, receipts, pause and revocation with initial receiving %s', async receiving => {
   const directoryPath = mkdtempSync(join(tmpdir(), 'agentmux-settings-'))
   const person: UserContextCaller = { assertCurrent: async () => {} }
   const trace: { method: string; input: unknown; result?: unknown }[] = []
@@ -1053,26 +1268,34 @@ it('bridges a saved source through one grant, group hook receipt and paused deli
     await settle()
 
     const access = pane('context-access')
-    expect(access.textContent).toContain(source.channelId)
-    expect(access.textContent).toContain(source.accountId)
+    const review = access.querySelector('.context-grant-target')!
+    expect(review.textContent).toContain(moteTopics[0]!.title)
+    expect(review.textContent).toContain(source.channelId)
+    expect(review.textContent).toContain(source.accountId)
+    if (receiving) await dom.click('[aria-label="Start receiving now"]')
     expect(controls('context.subscribe')).toHaveLength(0)
 
     await click('Grant read access', access)
     await settle()
+    expect(controls('context.subscribe')).toHaveLength(1)
     const grant = controls('context.subscribe').at(-1)!
-    expect(grant.input).toMatchObject({ source, expectedRetention: 'metadata', receiving: false })
+    expect(grant.input).toMatchObject({ source, expectedRetention: 'metadata', receiving })
     const { target, subscriptionId } = grant.input as UserContextParamsMap['context.subscribe']
-    expect(grant.result).toMatchObject({ source, subscriptionId, active: true, receiving: false, deliveryRevision: 0 })
+    expect(grant.result).toMatchObject({ source, subscriptionId, active: true, receiving, deliveryRevision: 0 })
 
-    await navigate('context-subscriptions')
     const toggle = `[aria-label="Receive messages for ${subscriptionId}"]`
-    await dom.click(toggle)
-    await settle()
-    expect(controls('context.delivery').at(-1)).toMatchObject({
-      method: 'context.delivery',
-      input: { target, subscriptionId, receiving: true, expectedRevision: 0 },
-      result: { subscriptionId, receiving: true, deliveryRevision: 1 }
-    })
+    if (!receiving) {
+      expect(access.textContent).not.toContain('Set up hooks')
+      await click('Manage receiving', access)
+      await settle()
+      expect(controls('context.ls').at(-1)?.input).toEqual({ target, subscriptionId })
+      await dom.click(toggle)
+      await settle()
+      expect(controls('context.delivery').at(-1)).toMatchObject({
+        input: { target, subscriptionId, receiving: true, expectedRevision: 0 },
+        result: { subscriptionId, receiving: true, deliveryRevision: 1 }
+      })
+    } else expect(controls('context.delivery')).toHaveLength(0)
 
     host.runner.start({
       threads: {
@@ -1085,7 +1308,10 @@ it('bridges a saved source through one grant, group hook receipt and paused deli
       },
       resource: async () => ({ path: target.expectedResource.workspacePath })
     })
-    await navigate('automation-hooks')
+    if (receiving) await click('Set up hooks', access)
+    else await click('Hooks & activity', pane('context-subscriptions'))
+    await settle()
+    expect(controls('automation.hooks').at(-1)?.input).toEqual({ target, subscriptionId })
     const hooks = pane('automation-hooks')
     const group = hooks.querySelector('[aria-label="Group messages"]')!
     await click('Set up', group)
@@ -1115,7 +1341,14 @@ it('bridges a saved source through one grant, group hook receipt and paused deli
     await host.runner.poll()
 
     expect(dispatch).toHaveBeenCalledTimes(1)
-    const history = await api.automation.call('automation.history', { target, from: 0, to: Number.MAX_SAFE_INTEGER })
+    vi.useRealTimers()
+    expect(controls('automation.history')).toHaveLength(0)
+    await click('View activity', hooks)
+    await settle()
+    expect(controls('automation.history')).toHaveLength(1)
+    const read = controls('automation.history')[0]!
+    expect(read.input).toMatchObject({ target, subscriptionId, limit: 5 })
+    const history = read.result as AutomationHookResultMap['automation.history']
     const overview = await api.userContext.call('context.sharing', { source })
     expect(history.events).toHaveLength(1)
     const receipt = history.events[0]!
@@ -1123,6 +1356,11 @@ it('bridges a saved source through one grant, group hook receipt and paused deli
       subscriptionId,
       execution: { event: 'group', status: 'accepted', count: 1 }
     })
+    const activity = hooks.querySelector('[aria-label="Activity for this subscription"]')!
+    expect(activity.textContent).toContain('Input accepted')
+    expect(activity.textContent).toContain('Completion unconfirmed')
+    expect(activity.textContent).toContain(receipt.submissionId)
+    expect(activity.textContent).not.toContain('fixture-private')
     expect(overview.items[0]).toMatchObject({
       subscription: { subscriptionId },
       latest: {
@@ -1133,7 +1371,6 @@ it('bridges a saved source through one grant, group hook receipt and paused deli
     })
     expect(JSON.stringify([history, overview, dispatch.mock.calls[0]?.[1]])).not.toContain('fixture-private')
 
-    vi.useRealTimers()
     await navigate('context-sharing')
     const sharing = pane('context-sharing')
     expect(sharing.textContent).toContain('Group messages · accepted')
@@ -1157,13 +1394,25 @@ it('bridges a saved source through one grant, group hook receipt and paused deli
 
     await dom.click(toggle)
     await settle()
+    const expectedRevision = receiving ? 0 : 1
     expect(controls('context.delivery').at(-1)).toMatchObject({
-      input: { target, subscriptionId, receiving: false, expectedRevision: 1 },
-      result: { subscriptionId, receiving: false, deliveryRevision: 2 }
+      input: { target, subscriptionId, receiving: false, expectedRevision },
+      result: { subscriptionId, receiving: false, deliveryRevision: expectedRevision + 1 }
     })
     const collectedBeforePause = collect.mock.calls.length
     await host.runner.poll()
     expect(collect.mock.calls.length).toBe(collectedBeforePause)
+    await click('Permissions', pane('context-subscriptions'))
+    await settle()
+    await click('Revoke…', pane('context-access'))
+    expect(controls('context.revoke')).toHaveLength(0)
+    await click('Revoke access', pane('context-access'))
+    await settle()
+    expect(controls('context.revoke')).toHaveLength(1)
+    expect(controls('context.revoke')[0]).toMatchObject({ input: { subscriptionId }, result: { active: false } })
+    expect(pane('context-access').textContent).toContain('This grant is no longer available')
+    expect((await host.automationHooks.call('automation.hooks', { target, subscriptionId }, person)).hooks).toEqual([])
+    expect(controls('context.subscribe')).toHaveLength(1)
     expect(dispatch).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
   } finally {
