@@ -8,7 +8,9 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentSkill } from '@agentmux/core'
 import type { SessionViewMode } from '../lib/session-state'
-import { SearchChoiceDialog, SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
+import { DEFAULT_COMPOSER_INPUT_CONFIG, type ComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
+import { ComposerPicker } from './ComposerPicker'
+import { SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
 import { SemanticIcon } from './semantic-icons'
 import { ComposerMaterialsTool } from './ComposerMaterialsTool'
 import type { ComposerMaterialContext } from '../lib/use-composer-materials'
@@ -26,13 +28,12 @@ const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 const ThemeActionCaptureIcon = semanticIconComponent('action.capture')
 
-const composerBoundary = (trigger: HTMLButtonElement) => trigger.closest('[data-workbench-region-id]')
-
 export { nextToolDockPhase } from '@agentmux/client-ui/components/ComposerLayoutToggle'
 
-export function AgentComposerTools({ active = true, disabled, commands, skillDirectory, loadSkills, onChooseSkill, onCommand, onCapture, runAction, referenceTools, materialPicker, layoutControl = true, viewMode, onViewModeChange }: {
+export function AgentComposerTools({ active = true, completionConfig = DEFAULT_COMPOSER_INPUT_CONFIG, disabled, commands, skillDirectory, loadSkills, onChooseSkill, onCommand, onCapture, runAction, referenceTools, materialPicker, layoutControl = true, viewMode, onViewModeChange }: {
   /** Skip only never-presented DOM; hooks and every previously shown tool stay mounted. */
   active?: boolean
+  completionConfig?: ComposerInputConfig
   disabled: boolean
   layoutControl?: boolean
   viewMode?: SessionViewMode
@@ -98,15 +99,13 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
     </span> : null}
     {mode !== 'collapsed' && <>
     <span className="composer-tool-group" role="group" aria-label="Skills, commands and references">
-    <SearchChoiceDialog label="Skills" searchLabel="Find skills" clearLabel="Clear skills search" previewOnHover
-      boundary={composerBoundary} presented={active}
-      trigger={<button type="button" className="composer-tool" disabled={disabled} aria-label="Choose a skill" title="Choose a skill">
-        <SemanticIcon name="object.skill" size={14} /><span className="composer-tool__label">Skills</span>
-      </button>} onOpenChange={open => { if (open) refreshSkills(); else discovery.current++ }}>
+    <ComposerPicker label="Skills" searchLabel="Find skills" clearLabel="Clear skills search" previewOnHover
+      presented={active}
+      icon="object.skill" action="Choose a skill" purpose="Add a skill for the Agent to use."
+      disabled={disabled} prefix={completionConfig.skill} onOpenChange={open => { if (open) refreshSkills(); else discovery.current++ }}>
       {(query, choose) => {
         const matchingSkills = matchingComposerSkills(skills, query)
         return <>
-        <p className="search-choice__hint">Choose a skill to reference</p>
         {loading ? <div className="search-choice__hint" role="status">{hasKnownSkills ? 'Refreshing skills…' : 'Loading skills…'}</div> : null}
         {error ? <div className="search-choice__hint">
           <span role="status">{hasKnownSkills ? 'Showing previously read skills. ' : ''}{error}</span>
@@ -122,12 +121,11 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
         {hasKnownSkills && !loading && !error && !matchingSkills.length ? <div className="search-choice__hint" role="status">No matching skills.</div> : null}
         </>
       }}
-    </SearchChoiceDialog>
-    {commands.length ? <SearchChoiceDialog label="Commands" searchLabel="Find commands" clearLabel="Clear commands search" previewOnHover
-      boundary={composerBoundary} presented={active}
-      trigger={<button type="button" className="composer-tool" disabled={disabled} aria-label="Choose a command" title="Choose a command">
-        <SemanticIcon name="object.subcommand" size={14} /><span className="composer-tool__label">Commands</span>
-      </button>}>
+    </ComposerPicker>
+    {commands.length ? <ComposerPicker label="Commands" searchLabel="Find commands" clearLabel="Clear commands search" previewOnHover
+      presented={active}
+      icon="object.subcommand" action="Choose a command" purpose="Insert a command or saved prompt."
+      disabled={disabled} prefix={completionConfig.command}>
       {(query, choose) => {
         const groups = matchingComposerCommandGroups(commands, query)
         return <>
@@ -140,7 +138,7 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
         {!groups.size ? <div className="search-choice__hint" role="status">No matching commands.</div> : null}
         </>
       }}
-    </SearchChoiceDialog> : null}
+    </ComposerPicker> : null}
     {materialPicker ? <>
       <ComposerMaterialsTool {...materialPicker} presented={active} disabled={disabled} />
       <span className="composer-file-shortcuts">{referenceTools}</span>

@@ -24,17 +24,18 @@ export function ComposerMaterialFilters({ group, page, more, onGroup, onPage }: 
       buttons[next]!.focus()
       onGroup(materialTypes[next]!.group)
     }}>
-      {materialTypes.map(({ group: name, label }) => <button type="button" key={name} aria-pressed={name === group}
+      {materialTypes.map(({ group: name, label, hint }) => <button type="button" key={name} aria-pressed={name === group}
+        title={hint + ' · When focused, ← → switch types and ↓ moves to results'}
         onClick={() => onGroup(name)}>{label}</button>)}
     </div>
     {/* Keep keyboard focus on the paging button when it reaches the end of the list. */}
     {group !== 'All' && (page > 0 || more) ? <div className="composer-material-pages">
-      <button type="button" aria-label="Previous references" aria-disabled={!page} tabIndex={page ? 0 : -1}
+      <button type="button" aria-label="Previous references" title="Previous page of matching references" aria-disabled={!page} tabIndex={page ? 0 : -1}
         onClick={page ? () => onPage(page - 1) : undefined}>
         <SemanticIcon name="navigation.back" size={13} />
       </button>
       <span aria-live="polite">Page {page + 1}</span>
-      <button type="button" aria-label="Next references" aria-disabled={!more} tabIndex={more ? 0 : -1}
+      <button type="button" aria-label="Next references" title="Next page of matching references" aria-disabled={!more} tabIndex={more ? 0 : -1}
         onClick={more ? () => onPage(page + 1) : undefined}>
         <SemanticIcon name="navigation.forward" size={13} />
       </button>

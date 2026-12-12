@@ -35,7 +35,7 @@ export function useWorkbenchTooltipFocus(element: RefObject<HTMLElement | null>,
 
 /** Full names and descriptions stay outside their original surface’s overflow. */
 export function useWorkbenchNameTooltip(name: string, detail: ReactNode, suppressed: boolean,
-  { placement = 'bottom-start', gap = 8, pointerPassThrough = false, className }: { placement?: Placement; gap?: number; pointerPassThrough?: boolean; className?: string } = {}) {
+  { placement = 'bottom-start', gap = 8, pointerPassThrough = false, className, tabIndex = 0 }: { placement?: Placement; gap?: number | ((anchor: Element, placement: Placement) => number); pointerPassThrough?: boolean; className?: string; tabIndex?: 0 | -1 } = {}) {
   const [anchor, setAnchor] = useState<Element | null>(null)
   const [overflowing, setOverflowing] = useState(false)
   const surface = useRef<HTMLDivElement>(null), id = useId()
@@ -74,7 +74,7 @@ export function useWorkbenchNameTooltip(name: string, detail: ReactNode, suppres
     const panel = surface.current, document = anchor.ownerDocument, window = document.defaultView!
     const update = async () => {
       const position = await computePosition(anchor, panel, { strategy: 'fixed', placement,
-        middleware: [offset(gap), flip(), shift({ padding: 8 }), size({ padding: 8,
+        middleware: [offset(({ placement }) => typeof gap === 'function' ? gap(anchor, placement) : gap), flip(), shift({ padding: 8 }), size({ padding: 8,
           apply: ({ availableWidth, availableHeight }) => {
             if (!disposed) {
               panel.style.setProperty('--tooltip-available-width', `${Math.max(0, availableWidth)}px`)
@@ -115,7 +115,7 @@ export function useWorkbenchNameTooltip(name: string, detail: ReactNode, suppres
   const focus = (event: FocusEvent<Element>) => { if ((event.target as Element).matches(':focus-visible')) showFor(event.currentTarget) }
   return { showFor, hide, cancelHover, props: { onMouseEnter: show, onMouseLeave: hide, onFocus: focus, onPointerDown: cancelHover,
     onBlur: hide, 'aria-describedby': visible ? id : undefined },
-    content: visible ? <WindowOverlayPortal layer="tooltip" container={anchor && getModalOverlayContainer(anchor)}><div ref={surface} id={id} role="tooltip" tabIndex={0} className={className ? `workbench-tab-name-tooltip ${className}` : 'workbench-tab-name-tooltip'} style={pointerPassThrough && !overflowing ? { pointerEvents: 'none' } : undefined} onMouseEnter={keepOpen} onMouseLeave={hide} onFocus={keepOpen} onBlur={hide}>
+    content: visible ? <WindowOverlayPortal layer="tooltip" container={anchor && getModalOverlayContainer(anchor)}><div ref={surface} id={id} role="tooltip" tabIndex={tabIndex} className={className ? `workbench-tab-name-tooltip ${className}` : 'workbench-tab-name-tooltip'} style={pointerPassThrough && !overflowing ? { pointerEvents: 'none' } : undefined} onMouseEnter={keepOpen} onMouseLeave={hide} onFocus={keepOpen} onBlur={hide}>
       <strong>{name}</strong>{detail ? <span>{detail}</span> : null}
     </div></WindowOverlayPortal> : null }
 }

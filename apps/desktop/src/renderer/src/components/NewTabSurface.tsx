@@ -759,7 +759,7 @@ export function NewTabSurface({
           }}
           placeholder="What would you like to work on?" /></div>
         <div className="composer__toolbar launcher-tools" onFocusCapture={attachments.claimScreenshotTarget}><div>
-          <AgentComposerTools key={completion.scope} active={visible && presentationActive} layoutControl={false} disabled={busyKind !== null || !workspace}
+          <AgentComposerTools key={completion.scope} completionConfig={completion.completionConfig} active={visible && presentationActive} layoutControl={false} disabled={busyKind !== null || !workspace}
             materialPicker={{ context: completion.materialContext, onPick: completion.insertCandidate }} commands={completion.commands} skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills}
             onChooseSkill={skill => completion.insertCandidate(skillComposerSuggestion(skill))}
             onCommand={(_command, candidate) => completion.insertCandidate(candidate)}

@@ -1,0 +1,24 @@
+.workbench-tab-name-tooltip.composer-picker-tooltip {
+  max-inline-size: min(288px, var(--tooltip-available-width, 100vw));
+  gap: var(--sp-1);
+}
+.composer-picker-help {
+  display: grid;
+  gap: var(--sp-1);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.search-choice__results > .composer-picker-help {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.composer-picker-help kbd {
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 600;
+}
