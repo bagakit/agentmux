@@ -37,6 +37,13 @@ function nativeReferenceEvidence(record: AgentConversationRecord) {
   return prefix?.kind === 'references' && !prefix.declaredContexts?.length ? prefix : undefined
 }
 
+// The body and any accepted native originals must agree on the receipt owner.
+// A channel declaration in native text never qualifies as a recorded speaker.
+export function capturedBodyOwnsReceipt(item: AgentTimelineItem, speaker: ConversationSpeaker | undefined): boolean {
+  return item.inputRef?.kind === 'prompt' && speaker?.role === 'human' ||
+    item.inputRef?.kind === 'message' && speaker?.role === 'external'
+}
+
 /** The Core captured producer records both ends and the logical message key.
  * A native reading can inherit these facts only from its accepted event.
  */
@@ -136,7 +143,11 @@ function describeReading(reading: ReturnType<typeof projectCoreReading>) {
     const collaboration = record.original.kind === 'native' && record.original.item.collaboration?.kind === 'message'
       ? record.original.item.collaboration : undefined
     const noticeId = record.role === 'notice' ? conversationA2ANotificationId(record) : undefined
-    const savedNotice = capturedNoticeContribution(noticeId, record.records)
+    // A native admission may change the event anchor while the same captured
+    // body remains on screen. Preserve its selection, focus and receipt state.
+    const bodyOwner = record.role === 'message' && record.author?.kind === 'external' && record.original.kind === 'captured'
+      ? record.records?.find(source => source.original.item === record.original.item)
+      : capturedNoticeContribution(noticeId, record.records)
     const sources = record.original.kind === 'deferred' ? undefined : presentSources(record)
     // The native anchor can borrow the public name of its sole accepted human submission.
     const submission = sources?.submissions?.length === 1 ? sources.submissions[0]!.original : undefined
@@ -145,7 +156,7 @@ function describeReading(reading: ReturnType<typeof projectCoreReading>) {
       id: JSON.stringify(['native-collaboration', collaboration.source.providerId, collaboration.source.nativeSessionId, collaboration.sender ?? null]), nativeCollaboration: collaboration }
       : record.author?.kind === 'system' ? { role: 'system' as const, id: record.author.providerId ?? 'agentmux' }
       : record.author ? speakerOfUserMessage({ author: record.author, ...(authorProfile ? { authorProfile } : {}) }) : undefined
-    return { ...record, ...(referenceEvidence ? { referenceEvidence } : {}), ...(savedNotice ? { presentationKey: savedNotice.id } : {}), ...(invocationKey ? { invocationKey } : {}), ...(sources ? { sources } : {}), coverage: reading.timeline.coverage, ...(speaker ? { speaker } : {}) }
+    return { ...record, ...(referenceEvidence ? { referenceEvidence } : {}), ...(bodyOwner ? { presentationKey: bodyOwner.id } : {}), ...(invocationKey ? { invocationKey } : {}), ...(sources ? { sources } : {}), coverage: reading.timeline.coverage, ...(speaker ? { speaker } : {}) }
   }
   return { timeline: reading.timeline, records: reading.records.map(describe), originalRecords: reading.originalRecords.map(describe), inputs: reading.inputs }
 }

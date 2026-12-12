@@ -20,7 +20,7 @@ import { ConversationOriginalRecords, ConversationOriginalRecordContent } from '
 import { conversationDeferredMountKey, useConversationRecordLayout, type ConversationPresentationPort } from '../lib/use-conversation-record-layout.js'
 import { conversationSelectedRange, useConversationReadingSelection } from '../lib/use-conversation-reading-selection.js'
 import type { AgentCapabilities, AgentMuxRunRef, AgentSessionHistorySource, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
-import { conversationMessageEvidence, conversationRecordTurnOutcome, type ConversationRecord } from '../lib/conversation-records.js'
+import { capturedBodyOwnsReceipt, conversationMessageEvidence, conversationRecordTurnOutcome, type ConversationRecord } from '../lib/conversation-records.js'
 import { ConversationTurnFailure } from './ConversationTurnFailure.js'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
@@ -305,7 +305,7 @@ export const ConversationView = memo(function ConversationView({
   function renderCapturedEvent(record: ConversationRecord, disclosure?: ConversationProcessProps['disclosure'], primaryId?: string): ReactNode {
     const contributors = originalContributors(record, primaryId)
     const hasReceipt = record.original.kind === 'captured' && record.role === 'message' &&
-      record.original.item.inputRef?.kind === 'prompt' && record.speaker?.role === 'human'
+      capturedBodyOwnsReceipt(record.original.item, record.speaker)
     const received = hasReceipt ? contributors.filter(source => source.original.kind === 'native') : []
     return <div data-conversation-layout-key={record.presentationKey ?? record.id}>{renderCaptured(record, disclosure, true, undefined, receiptOriginals(received))}
       {renderOriginals(contributors.filter(source => !received.includes(source)))}</div>
