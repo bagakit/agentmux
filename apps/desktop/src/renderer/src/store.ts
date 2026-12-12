@@ -51,6 +51,7 @@ import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOp
 import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordDelete } from './lib/session-record-delete'
 import type { AgentSessionRecordDeleteInput } from '@agentmux/core/agent-session-record'
 import { readingProjection, sameReadingPosition, type FileViewReadingBinding, type FileViewReadingProjection, type FileViewReadings } from './lib/file-view-reading'
+import { checkpointSourceSetupDrafts } from './lib/source-setup-draft'
 import { checkpointKnowledgeDrafts } from './lib/knowledge-draft-session'
 import { checkpointSideQuestionDrafts } from './lib/side-question-draft'
 import { checkpointAttentionQuestionDrafts } from './lib/attention-question-draft'
@@ -17916,7 +17917,7 @@ export async function prepareRendererUpdate(intent: 'reload' | 'quit' = 'reload'
 }
 
 async function saveRendererState(intent: 'reload' | 'quit' | 'retry'): Promise<void> {
-  const questionDrafts = Promise.all([checkpointSideQuestionDrafts(), checkpointAttentionQuestionDrafts(), checkpointKnowledgeDrafts()])
+  const questionDrafts = Promise.all([checkpointSideQuestionDrafts(), checkpointAttentionQuestionDrafts(), checkpointKnowledgeDrafts(), checkpointSourceSetupDrafts()])
     .then(() => null, error => error as unknown)
   // No writes have been admitted during cold hydration. Quitting must preserve that durable record,
   // without qualifying an empty loading projection as an original workbench.

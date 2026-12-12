@@ -1,7 +1,9 @@
-import { useCallback, useLayoutEffect, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SearchInput, TextInput } from '@agentmux/client-ui/input'
 import type { ContextSource, HumanSource, UserContextParamsMap } from '@agentmux/core'
+import type { PendingSourceSetup } from '../../../../../shared/source-setup-draft'
+import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
@@ -162,7 +164,24 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   // Reuse only a successful selection on this visit. Never retain a token or carry over its policy.
   const [recent, remember] = useState<VerifiedAccount>()
   const [saved, setSaved] = useState(new Map<string, SavedSource>())
-  const [selected, setSelected] = useState(new Map<string, ReturnType<typeof grantSelection>>())
+  const [session] = useState(() => sourceSetupDraftSession(api.ui))
+  const { draft, issue } = useSyncExternalStore(session.subscribe, session.get)
+  useLayoutEffect(() => { if (active) void session.load() }, [active, session])
+  const selected = useMemo(() => new Map(draft?.selected.map(item => [sourceKey(item.source), item])), [draft?.selected])
+  function setSelected(update: typeof selected | ((current: typeof selected) => typeof selected)) {
+    const next = typeof update === 'function' ? update(selected) : update
+    if (next === selected) return
+    const pending = session.get().draft?.adding ?? null
+    session.edit(next.size || pending ? { adding: pending, selected: [...next.values()] } : null)
+  }
+  function edit(adding: PendingSourceSetup | null, flush = false) {
+    const current = session.get().draft
+    // A late save from a closed editor cannot clear a newer draft.
+    if (current?.adding !== draft?.adding || !adding && !current?.adding) return
+    const selected = current?.selected ?? []
+    session.edit(adding || selected.length ? { adding, selected } : null)
+    if (flush) void session.checkpoint().catch(() => { /* the draft owner keeps the failed write for retry */ })
+  }
   const [query, filter] = useState('')
   function select(item: HumanSource, checked: boolean) {
     setSelected(current => {
@@ -225,9 +244,10 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     move(cursor)
   }
   return <SourcePolicies><div className="settings-pane-stack context-settings">
-    {adding ? <AddSource active={active} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId}
+    {issue && <div role="alert">{issue} <Button onClick={() => void session.retry().catch(() => {})}>Retry draft</Button></div>}
+    {adding ? <AddSource active={active} edit={edit} pending={draft?.adding ?? null} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId}
       initialFile={navigationRequest?.humanAccountFile} previous={recent}
-      cancel={() => { remember(undefined); add(false) }}
+      cancel={() => { edit(null, true); remember(undefined); add(false) }}
       onSaved={(values, done, verified) => {
         if (values.length) setSaved(previous => {
           const receipts = new Map(previous)
@@ -242,7 +262,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         <h3>Personal sources</h3>
         <div className="context-actions">
           <Button onClick={() => { setSaved(new Map()); reload() }}>Refresh</Button>
-          <Button variant="primary" onClick={() => { filter(''); setSaved(new Map()); add(true) }}>Add source</Button>
+          <Button variant="primary" onClick={() => { filter(''); setSaved(new Map()); add(true) }}>{draft?.adding ? 'Resume adding sources' : 'Add source'}</Button>
         </div>
       </div>
       {!adding && (query || visible.size > 0) && <SearchInput aria-label="Filter personal sources" placeholder="Filter this page by name, ID or account"

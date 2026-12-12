@@ -5,6 +5,7 @@ import { NativeSelect } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { ContextSource, HumanSource } from '@agentmux/core'
+import type { PendingSourceSetup } from '../../../../../shared/source-setup-draft'
 import { api } from '../../../lib/api'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
@@ -72,21 +73,40 @@ export type SavedSource = HumanSource & { existing?: true }
 type Account = Omit<ContextSource, 'channelId'>
 export type VerifiedAccount = { account: Account; fromFile: boolean }
 
-export function AddSource({ active, previous, initialAdapter, initialAccountId, initialFile, onSaved, cancel }: {
+export function AddSource({ active, previous, initialAdapter, initialAccountId, initialFile, onSaved, cancel, pending, edit }: {
   active: boolean; initialAdapter: string | undefined; initialAccountId: string | undefined; initialFile: true | undefined
   previous: VerifiedAccount | undefined
+  pending: PendingSourceSetup | null
+  edit(next: PendingSourceSetup | null, flush?: boolean): void
   onSaved(values: SavedSource[], done: boolean, verified?: VerifiedAccount): void; cancel(): void
 }) {
-  const [verified, setVerified] = useState(previous)
+  // A stored owner is only a hint for the verification form, never proof.
+  const [original] = useState(pending)
+  const [verified, setVerified] = useState(original ? undefined : previous)
   const account = verified?.account
-  const [chats, setChats] = useState(new Map<string, Conversation>())
-  const [manual, setManual] = useState<string>()
-  const [policy, setPolicy] = useState(defaultPolicy)
+  const [chats, setChats] = useState(() => new Map<string, Conversation>(original?.chats.map(item => [item.channelId, item])))
+  const [manual, setManual] = useState(original?.manual)
+  const [policy, setPolicy] = useState(original?.policy ?? defaultPolicy)
   const [errors, setErrors] = useState(new Map<string, string>())
   const [savedCount, setSavedCount] = useState(0)
   const action = useSettingsSave()
   const visit = useRef(0)
-  const draftOwner = useRef(previous?.account)
+  const draftOwner = useRef<VerifiedAccount | undefined>(original ?
+    { account: { adapterId: original.adapterId, accountId: original.accountId }, fromFile: original.fromFile } : previous)
+  const [mismatch, setMismatch] = useState(false)
+  function retain(next: { chats?: Map<string, Conversation>; manual?: string | undefined; policy?: Policy }, flush = false) {
+    if (!verified) return
+    const choices = next.chats ?? chats
+    const input = 'manual' in next ? next.manual : manual
+    const settings = next.policy ?? policy
+    setChats(choices)
+    setManual(input)
+    setPolicy(settings)
+    const hasEdit = choices.size || input !== undefined || settings.retention !== defaultPolicy.retention ||
+      !settings.enabled || settings.continuous
+    edit(hasEdit ? { ...verified.account, fromFile: verified.fromFile, policy: { ...settings, continuous: !!settings.continuous }, manual: input,
+      chats: Array.from(choices.values(), ({ channelId, name }) => ({ channelId, ...(name && { name }) })) } : null, flush)
+  }
   useLayoutEffect(() => { if (!active) visit.current++ }, [active])
   function resetDraft() {
     setChats(new Map())
@@ -94,7 +114,9 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
     setPolicy(defaultPolicy)
     setErrors(new Map())
     setSavedCount(0)
+    setMismatch(false)
     draftOwner.current = undefined
+    edit(null, true)
   }
   const { connectors } = useContext(PolicyCatalog)!
   const connector = connectors?.find(item => item.adapterId === account?.adapterId)
@@ -106,8 +128,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   function toggle(chat: Conversation) {
     const next = new Map(chats)
     if (!next.delete(chat.channelId)) next.set(chat.channelId, chat)
-    if (id === chat.channelId) setManual(undefined)
-    setChats(next)
+    retain({ chats: next, manual: id === chat.channelId ? undefined : manual })
     if (errors.has(chat.channelId)) {
       const remaining = new Map(errors)
       remaining.delete(chat.channelId)
@@ -131,9 +152,9 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
           }))
         } catch (cause) { failures.set(channelId, presentError(cause)) }
       }
-      setManual(undefined)
       setErrors(failures)
-      setChats(new Map([...selection].filter(([key]) => failures.has(key))))
+      if (failures.size) retain({ manual: undefined, chats: new Map([...selection].filter(([key]) => failures.has(key))) }, true)
+      else edit(null, true)
       setSavedCount(n => n + saved.length)
       // A late success refreshes the list without pinning obsolete revisions.
       if (visit.current === submitted) onSaved(saved, !failures.size, verified)
@@ -143,25 +164,32 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
 
   return <fieldset disabled={action.saving} className="source-setup">
     <ContextScene scene="addSource" />
-    <AccountPicker active={active} initialAdapter={previous?.account.adapterId ?? initialAdapter}
-      initialAccountId={previous?.account.accountId ?? initialAccountId} initialFile={previous ? previous.fromFile || undefined : initialFile}
+    {!account && pending && <p role="status">Check the original account to resume your source draft.</p>}
+    {mismatch && <p role="alert">This account differs from the draft. Restore the original account or choose Change account to discard the draft.</p>}
+    <AccountPicker active={active} initialAdapter={original?.adapterId ?? previous?.account.adapterId ?? initialAdapter}
+      initialAccountId={original?.accountId ?? previous?.account.accountId ?? initialAccountId}
+      initialFile={original ? original.fromFile || undefined : previous ? previous.fromFile || undefined : initialFile}
       initialAccount={account?.accountId} onReset={reason => {
         if (reason === 'change') resetDraft()
         setVerified(undefined)
       }}
       onVerified={(adapterId, accountId, fromFile) => {
         const owner = draftOwner.current
-        if (owner && (owner.adapterId !== adapterId || owner.accountId !== accountId)) resetDraft()
-        draftOwner.current = { adapterId, accountId }
-        setVerified({ account: draftOwner.current, fromFile })
+        if (owner && (owner.account.adapterId !== adapterId || owner.account.accountId !== accountId || owner.fromFile !== fromFile)) {
+          setMismatch(true)
+          return
+        }
+        setMismatch(false)
+        draftOwner.current = { account: { adapterId, accountId }, fromFile }
+        setVerified(draftOwner.current)
       }} />
     {account && <>
       <ConversationPicker picker={picker} multiple={chats} choice={manual}
-        onSelect={item => typeof item === 'object' ? toggle(item) : setManual(item)} />
+        onSelect={item => typeof item === 'object' ? toggle(item) : retain({ manual: item })} />
       {chats.size > 0 && <div className="source-selection">
         <div className="context-line">
           <strong>{chats.size} selected</strong>
-          <Button onClick={() => { setChats(new Map()); setManual(undefined); setErrors(new Map()) }}>Clear selection</Button>
+          <Button onClick={() => { retain({ chats: new Map(), manual: undefined }); setErrors(new Map()) }}>Clear selection</Button>
         </div>
         <div className="source-selection__items">
           {[...chats.values()].map(chat => <button type="button" key={chat.channelId} title={chat.channelId}
@@ -174,7 +202,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
       {savedCount > 0 && <p role="status">{savedCount} confirmed. Only the remaining selection will be saved.</p>}
       {errors.size > 0 && <div role="alert">{[...errors].map(([key, error]) =>
         <p key={key}><code>{key}</code> · {error}</p>)}</div>}
-      <PolicyFields adapterId={account.adapterId} value={policy} onChange={setPolicy} />
+      <PolicyFields adapterId={account.adapterId} value={policy} onChange={policy => retain({ policy })} />
     </>}
     <div className="source-setup__actions">
       {account && <span>Existing sources keep their settings and progress.</span>}
