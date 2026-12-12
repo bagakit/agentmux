@@ -1,8 +1,9 @@
 import { WebContentsView, type BrowserWindow, type NativeImage } from 'electron'
+import { join } from 'node:path'
 import type { BrowserBounds } from '../shared/contracts.js'
 import { normalizeBrowserBounds } from '../shared/browser-bounds.js'
 import { nativeOverlayScrimScript, type NativeScrimExclusion } from './native-overlay-scrim.js'
-import { boundsOverlap, NATIVE_OVERLAY_LIMIT, NATIVE_OVERLAY_PIXEL_LIMIT, type NativeBrowserInput, type NativeOverlayReceipt, type NativeOverlayRegion } from '../shared/native-overlay.js'
+import { boundsOverlap, NATIVE_OVERLAY_WHEEL_CHANNEL, type NativeOverlayWheel, NATIVE_OVERLAY_LIMIT, NATIVE_OVERLAY_PIXEL_LIMIT, type NativeBrowserInput, type NativeOverlayReceipt, type NativeOverlayRegion } from '../shared/native-overlay.js'
 import type { BrowserViewManager, NativeBrowserOwner, NativeBrowserPageInput, NativeBrowserInputBarrier } from './browser-view-manager.js'
 
 const CHROME_DOCUMENT = 'data:text/html,' + encodeURIComponent('<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}img,svg{display:block;width:100%;height:100%;pointer-events:none}svg{display:none}</style><img alt="" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg"><defs><mask id="chrome-clear" maskUnits="userSpaceOnUse"></mask></defs><path mask="url(#chrome-clear)"/></svg>')
@@ -80,7 +81,7 @@ export class NativeOverlaySurfaces {
         if (!atPoint(owner.bounds, x, y)) return false
         // CDP and other native producers also emit input-event. Never relay an action from a
         // page covered by another actual native owner, even when the source Browser is alive.
-        const topmost = [...this.window.contentView.children].reverse().find(view => view.getVisible() && atPoint(view.getBounds(), x, y))
+        const topmost = this.hitTest(x, y)
         if (topmost !== owner.view && topmost !== owner.inputShield) return false
       }
       const zoom = this.window.webContents.getZoomFactor()
@@ -185,7 +186,8 @@ export class NativeOverlaySurfaces {
           const cold = projection === undefined
           if (!projection) {
             // Loading a projection must not claim the original input's focus.
-            const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, focusOnNavigation: false } })
+            const view = new WebContentsView({ webPreferences: {
+              preload: join(import.meta.dirname, '../preload/native-overlay-wheel.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, focusOnNavigation: false } })
             view.setBackgroundColor('#00000000')
             view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
             view.webContents.on('will-navigate', event => event.preventDefault())
@@ -195,7 +197,16 @@ export class NativeOverlaySurfaces {
             projection = { view, region, ready: boundedChromePaint(view.webContents.loadURL(CHROME_DOCUMENT), 5000), revision: 0, paintStage: 'Chrome document', interactive: false, throttlingSynchronized: false, pressedButtons: new Set() }
             this.projections.set(region.id, projection)
             const owner = projection
-            view.webContents.on('input-event', (_event, input) => this.forward(owner, input))
+            // Electron's input-event omits wheel coordinates and deltas. Only this
+            // private document can relay the original trusted DOM wheel instead.
+            view.webContents.on('input-event', (_event, input) => {
+              if (input.type !== 'mouseWheel') this.forward(owner, input)
+            })
+            view.webContents.on('ipc-message', (event, channel, wheel: NativeOverlayWheel) => {
+              if (channel !== NATIVE_OVERLAY_WHEEL_CHANNEL || !this.current(owner) || !owner.interactive ||
+                event.senderFrame?.url !== CHROME_DOCUMENT || event.senderFrame !== view.webContents.mainFrame) return
+              this.forwardWheel(owner, wheel)
+            })
           }
           projection.region = region
           prepared.push(projection)
@@ -458,6 +469,27 @@ export class NativeOverlaySurfaces {
         previous = this.window.contentView.children.indexOf(view)
       }
     }
+  }
+
+  private hitTest(x: number, y: number) {
+    const views = this.window.contentView.children
+    for (let index = views.length - 1; index >= 0; --index) {
+      const view = views[index]!
+      if (view.getVisible() && atPoint(view.getBounds(), x, y)) return view
+    }
+    return undefined
+  }
+
+  private forwardWheel(projection: Projection, wheel: NativeOverlayWheel): void {
+    if (!wheel || this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
+    const { x, y, deltaX, deltaY } = wheel
+    if (![x, y, deltaX, deltaY].every(Number.isFinite) || !deltaX && !deltaY) return
+    const bounds = projection.view.getBounds()
+    if (x < 0 || x >= bounds.width || y < 0 || y >= bounds.height ||
+      this.hitTest(bounds.x + x, bounds.y + y) !== projection.view) return
+    const modifiers = (['shift', 'control', 'alt', 'meta'] as const).filter(key => wheel[key] === true)
+    this.window.webContents.sendInputEvent({ type: 'mouseWheel', x: bounds.x + x, y: bounds.y + y,
+      deltaX, deltaY, modifiers, hasPreciseScrollingDeltas: true })
   }
 
   private forward(projection: Projection, input: Electron.InputEvent): void {

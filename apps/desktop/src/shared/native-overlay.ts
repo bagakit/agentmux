@@ -4,6 +4,13 @@ import type { WorkbenchWindowDocument } from './workbench-windows'
 /** Synchronous observation of an attached Chrome projection in its focused App window. */
 export const NATIVE_OVERLAY_FOCUS_CHANNEL = 'ui:nativeOverlayFocus'
 
+/** Input from the isolated bitmap window only. Coordinates and deltas are in window DIP. */
+export const NATIVE_OVERLAY_WHEEL_CHANNEL = 'native-overlay:wheel'
+export type NativeOverlayWheel = {
+  x: number; y: number; deltaX: number; deltaY: number
+  shift: boolean; control: boolean; alt: boolean; meta: boolean
+}
+
 /** Main-owned physically visible Browser rectangles; revision orders initial/read-event races. */
 export interface NativeBrowserVisibility {
   revision: number
