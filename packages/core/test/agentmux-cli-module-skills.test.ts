@@ -234,8 +234,12 @@ describe('local progressive AgentMux module skills', () => {
     expect(connections).toBe(0)
     expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
 
-    // Use only the two published Markdown examples in a fresh, synthetic Home.
+    // A handover may need both the live watch and an earlier private reply.
     const manual = output.result.document as string
+    expect(manual).toContain('amux mote playbook watch')
+    expect(manual).toContain('amux mote playbook main')
+
+    // Use only the two published Markdown examples in a fresh, synthetic Home.
     const blocks = [...manual.matchAll(/~~~markdown\n([\s\S]+?)\n~~~/gu)].map(match => match[1]!)
     expect(blocks).toHaveLength(2)
     const [index, page] = blocks as [string, string]
