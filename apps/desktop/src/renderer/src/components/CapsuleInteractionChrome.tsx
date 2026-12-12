@@ -28,11 +28,18 @@ export function CapsuleInteractionChrome({ capsuleId, browserId, active, visible
   const [issue, setIssue] = useState('')
   const panelRef = useRef<HTMLElement>(null)
   const generation = useRef(0)
+  const refreshing = useRef(false)
+  const remoteBrowserId = remote && browserId
   const refresh = useCallback(async () => {
+    if (refreshing.current) return
+    refreshing.current = true
     const observed = ++generation.current
     setLoading(true)
     try {
-      const [inspection, result] = await Promise.allSettled([remote && browserId ? api.capsulePages.call(browserId, 'capsule.inspect', { capsuleId }) : api.capsules.call('capsule.inspect', { capsuleId }), remote && browserId ? api.capsulePages.call(browserId, 'capsule.interaction.ls', { capsuleId }) : api.capsules.call('capsule.interaction.ls', { capsuleId })])
+      const [inspection, result] = await Promise.allSettled([
+        remoteBrowserId ? api.capsulePages.call(remoteBrowserId, 'capsule.inspect', { capsuleId }) : api.capsules.call('capsule.inspect', { capsuleId }),
+        remoteBrowserId ? api.capsulePages.call(remoteBrowserId, 'capsule.interaction.ls', { capsuleId }) : api.capsules.call('capsule.interaction.ls', { capsuleId })
+      ])
       if (generation.current !== observed) return
       const issues: string[] = []
       // Page details are context for the answer; their refresh failure stays a quiet status after the questions.
@@ -51,9 +58,14 @@ export function CapsuleInteractionChrome({ capsuleId, browserId, active, visible
       } else issues.push(`Page requests could not be refreshed. Existing questions and drafts are retained. ${presentError(result.reason)}`)
       setNotice(issues.join(' '))
     } catch (error) { if (generation.current === observed) setNotice(`Page requests could not be refreshed. Existing questions and drafts are retained. ${presentError(error)}`) }
-    finally { if (generation.current === observed) setLoading(false) }
-  }, [capsuleId, browserId, remote])
-  useEffect(() => { if (visible) void refresh(); return () => { generation.current++ } }, [visible, refresh])
+    finally {
+      if (generation.current === observed) { refreshing.current = false; setLoading(false) }
+    }
+  }, [capsuleId, remoteBrowserId])
+  useEffect(() => {
+    if (visible) void refresh()
+    return () => { generation.current++; refreshing.current = false }
+  }, [visible, refresh, browserId, remote?.hostId, remote?.runtimeId])
   // Only a question that can reach an exact recipient asks the person for an answer.
   const pending = questions?.filter(question => question.target && (question.status === 'pending' || question.reply?.phase === 'prepared')).length
   // Unread is unknown, never "nothing pending"; only the original list confirms what waits for the person.
