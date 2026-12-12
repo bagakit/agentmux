@@ -26,6 +26,10 @@ it.each([true, false])('preserves the successful discovery observation through t
     try {
       await adapter.connect(serverTransport)
       await client.connect(clientTransport)
+      const call = (await client.listTools()).tools.find(tool => tool.name === 'browser_call')
+      expect(call?.description).toMatch(/browser\.run.*isError.*structuredContent\.result\.outcome\.kind/)
+      expect(call?.description).toMatch(/completed.*site/)
+      expect(call?.description).toMatch(/script-failed.*stopped.*indeterminate.*structuredContent\.result\.runOperation\.id/)
       const result = await client.callTool({ name: 'browser_discover', arguments: {} })
       expect(result.isError).not.toBe(true)
       if (catalogAvailable) {
