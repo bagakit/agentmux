@@ -135,3 +135,23 @@ it('requires explicit subscription delegation for observation and binds the rece
   expect(() => page({ ...managed, destination: { kind: 'mote' } })).not.toThrow()
   expect(agentMuxCommandHelp('automation.hook', 'full')).toContain('delegatedObservation')
 })
+
+it('requires the reviewed live context on both sides of a conditional rule creation', () => {
+  const settings = { event:'group', thread:'shared', prompt:'Review', revision:0, debounceMs:0, maxWaitMs:1000 }
+  const context = { receiving:true, read:'summary', retention:'metadata', archive:false }
+  const create = { ...rule, rule:settings, expectedContext:context }
+  const input = request('automation.hook', create)
+  const saved = { ...applied, enabled:false, rules:[{ ...settings, enabled:true, revision:1 }] }
+  expect(input).toEqual(create)
+  expect(receipt('automation.hook', { ...saved, context }, input).context).toEqual(context)
+  for (const extra of [{ enabled:false }, { rule:{ ...settings, revision:1 } }, { rule:undefined }])
+    expect(() => request('automation.hook', { ...create, ...extra })).toThrow()
+  for (const extra of [{}, { delegated:true }])
+    expect(() => request('automation.hook', { ...rule, expectedContext:context, ...extra })).toThrow()
+  for (const extra of [{ receiving:false }, { archive:true }, { retention:'summary' }, { read:undefined }, { unknown:true }])
+    expect(() => request('automation.hook', { ...create, expectedContext:{ ...context, ...extra } })).toThrow()
+  expect(() => receipt('automation.hook', saved, input)).toThrow()
+  for (const change of [{ receiving:false }, { archive:true }, { retention:'full' }, { read:'full' }])
+    expect(() => receipt('automation.hook', { ...saved, context:{ ...context, ...change } }, input)).toThrow()
+  expect(agentMuxCommandHelp('automation.hook', 'full')).toContain('expectedContext')
+})

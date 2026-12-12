@@ -30,8 +30,8 @@ function signal(id: string, deleted = false): ContextSignal & { automationEvent:
 function configure(path: string, quotaBytes?: number) {
   const store = new ContextStore(path,quotaBytes)
   store.sources.configure({source,enabled:true,retention:'full'})
-  const grant = store.grant({userId:'local',subscriptionId:'first',source,target},'mote')
-  store.hooks.set({target,subscriptionId:'first',enabled:true,rule},'mote',true,false,grant.subscription)
+  store.grant({userId:'local',subscriptionId:'first',source,target},'mote')
+  store.hooks.set({target,subscriptionId:'first',enabled:true,rule},'mote',()=>true)
   const db = new DatabaseSync(path)
   db.exec("UPDATE hook_rules SET start=0 WHERE subscription='first'")
   db.close()

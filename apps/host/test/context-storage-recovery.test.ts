@@ -387,7 +387,7 @@ it('restores submitted receipts for reconcile-only polling and supports re-confi
   store.hooks.set({
     target, subscriptionId:subscription.subscriptionId, enabled:true,
     rule:{event:'group',thread:'reuse',revision:0,prompt:'test-only',debounceMs:0,maxWaitMs:2_000}
-  },'mote',true,false,subscription)
+  },'mote',()=>true)
   const rules = store.hooks.rules!
   const event = {id:'hook',kind:'text' as const,senderId:'sender',at:Date.now(),text:'hook',automationEvent:'group' as const}
   rules.page(subscription,scopeKey(target,'mote'),null,'hook-cursor',false,[event])

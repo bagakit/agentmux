@@ -268,3 +268,69 @@ it('seeks a dense receipt page by Home and ID without sorting the rest of the sa
     }
   } finally { db.close() }
 })
+
+const newRule = { target, ...ref, enabled:true, rule:{
+  event:'mention', thread:'shared', prompt:'Review', revision:0, debounceMs:0, maxWaitMs:30000
+} } as const
+
+it('binds a live rule to the reviewed grant and retention without changing calendar or delegation', async () => {
+  const f = fixture(true)
+  const hooks = () => f.host.automationHooks
+  const read = async () => (await hooks().call('automation.hooks', { target, ...ref }, person)).hooks[0]!
+  await f.host.owner.call('context.subscribe', { target, source, ...ref, userId:'local', scope:{ read:'summary' } }, person)
+  const original = (await read()).context!
+  expect(original).toEqual({ receiving:true, archive:false, read:'summary', retention:'full' })
+  const write = (expectedContext: typeof original) => hooks().call('automation.hook', { ...newRule, expectedContext }, person)
+  await expect(write({ ...original, read:'full' })).rejects.toMatchObject({ code:'INVALID_CONTROL_REQUEST' })
+  await f.host.owner.call('context.source', { source, enabled:true, retention:'metadata' }, person)
+  await expect(write(original)).rejects.toMatchObject({ code:'INVALID_CONTROL_REQUEST' })
+  const checked = await read()
+  expect(checked).toMatchObject({ enabled:false, delegated:false, rules:[], context:{ retention:'metadata' } })
+  await expect(write(checked.context!)).resolves.toMatchObject({ enabled:false, delegated:false, context:checked.context,
+    rules:[{ ...newRule.rule, enabled:true, revision:1 }] })
+  // A retry after a missing response must keep the original revision and prompt.
+  f.reopen()
+  await expect(hooks().call('automation.hook', { ...newRule, expectedContext:checked.context!,
+    rule:{ ...newRule.rule, prompt:'Replacement' } }, person)).rejects.toThrow()
+  expect((await read()).rules).toMatchObject([{ ...newRule.rule, enabled:true, revision:1 }])
+  expect(f.collect).not.toHaveBeenCalled()
+})
+
+it('rechecks receiving inside the transaction and preserves unconditional single-rule saves while paused', async () => {
+  const f = fixture(true)
+  await f.grant()
+  const hooks = f.host.automationHooks
+  const read = async () => (await hooks.call('automation.hooks', { target, ...ref }, person)).hooks[0]!
+  const expectedContext = (await read()).context!
+  const db = new DatabaseSync(f.path)
+  const exec = DatabaseSync.prototype.exec
+  // Another writer pauses delivery immediately before the Host acquires the write lock.
+  const pause = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+    if (sql === 'BEGIN IMMEDIATE') {
+      pause.mockRestore()
+      db.prepare('INSERT INTO context_delivery(subscription,receiving,revision) VALUES (?,0,1)').run(ref.subscriptionId)
+    }
+    return exec.call(this, sql)
+  })
+  try {
+    await expect(hooks.call('automation.hook', { ...newRule, expectedContext }, person))
+      .rejects.toMatchObject({ code:'INVALID_CONTROL_REQUEST' })
+    expect(await read()).toMatchObject({ context:{ receiving:false }, rules:[] })
+    await expect(hooks.call('automation.hook', newRule, person)).resolves.toMatchObject({
+      context:{ receiving:false }, rules:[{ ...newRule.rule, enabled:true, revision:1 }]
+    })
+  } finally { pause.mockRestore(); db.close() }
+})
+
+it('keeps reviewed subscription limits private even when Main may create a count-only rule', async () => {
+  const f = fixture(true)
+  await f.grant()
+  const hooks = f.host.automationHooks
+  const grant = await hooks.call('automation.hook', { target, ...ref, enabled:false, delegated:true }, person)
+  const main = { ...person, agent:{ hostId:'local', agentSessionId:'private' } }
+  await expect(hooks.call('automation.hook', { ...newRule, expectedContext:grant.context! }, main))
+    .rejects.toMatchObject({ code:'CONTROL_PERMISSION_DENIED' })
+  const saved = await hooks.call('automation.hook', newRule, main)
+  expect(saved.rules).toMatchObject([{ ...newRule.rule, enabled:true, revision:1 }])
+  expect(saved.context).toBeUndefined()
+})
