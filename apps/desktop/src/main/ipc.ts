@@ -2660,10 +2660,9 @@ export async function registerIpc(args: {
   handle('browser:forward', async (id: string) => { await ensureBrowser(id); await browsers.forward(id) })
   const reloadBrowser = async (id: string) => {
     await ensureBrowser(id)
-    const capsuleId = browsers.capsuleId(id)
-    const remote = browsers.capsuleRemote(id)
-    return capsuleId ? await browsers.reloadCapsule(id, remote ? await remoteCapsules.inspect(remote, capsuleId) : await capsuleClient.call('capsule.inspect', { capsuleId }))
-      : await browsers.reload(id)
+    return browsers.reload(id, (capsuleId, remote) => remote
+      ? remoteCapsules.inspect(remote, capsuleId)
+      : capsuleClient.call('capsule.inspect', { capsuleId }))
   }
   browsers.contextMenuReload = reloadBrowser
   handle('browser:reload', async (id: string) => { await reloadBrowser(id) })

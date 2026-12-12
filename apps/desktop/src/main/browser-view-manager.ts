@@ -2487,9 +2487,28 @@ export class BrowserViewManager {
     }
   }
 
-  async reload(id: string): Promise<BrowserSnapshot> {
+  private committedOutsideCapsule(entry: BrowserEntry, origin: string): boolean {
+    const contents = entry.view.webContents
+    if (entry.committedNavigationId !== entry.navigationId || contents.isDestroyed() || contents.isLoadingMainFrame()) return false
+    const frame = contents.mainFrame
+    if (!frame || frame.detached || frame.isDestroyed()) return false
+    try {
+      const url = new URL(contents.getURL())
+      return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin !== origin && new URL(frame.url).origin === url.origin
+    } catch { return false }
+  }
+
+  async reload(id: string, inspectCapsule?: (capsuleId: string, remote?: import('../shared/contracts.js').CapsuleRemoteSource) => Promise<CapsuleInspection>): Promise<BrowserSnapshot> {
     const entry = this.require(id)
     this.requireHumanInput(entry)
+    const { storage, navigationId, view } = entry
+    if (inspectCapsule && 'capsule' in storage && !this.committedOutsideCapsule(entry, storage.capsuleOrigin)) {
+      const inspection = await inspectCapsule(storage.capsule.record.capsuleId, storage.capsuleRemote)
+      if (!this.owns(entry, view) || entry.navigationId !== navigationId || entry.storage !== storage) {
+        throw new Error('The original Browser document changed during Capsule inspection. Check the current page before reloading.')
+      }
+      return this.reloadCapsule(id, inspection)
+    }
     this.cancelPendingSwitchForNavigation(entry, new Error('Browser profile switch was superseded by reload'))
     entry.nativeChild?.closing?.settle(false)
     entry.error = null
