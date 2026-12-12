@@ -812,3 +812,45 @@ it.each([['skill', '%'], ['command', '!']])('explains the configured %s prefix i
   expect(button.hasAttribute('title')).toBe(false)
   expect(document.querySelector('[role="tooltip"]')).toBeNull()
 })
+
+it('keeps one active search when the pointer crosses adjacent tool buttons', async () => {
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await dom.click('.composer-tool--mode')
+  await dom.click('[aria-label="Choose a skill"]')
+  const search = document.querySelector<HTMLInputElement>('[aria-label="Find skills"]')!
+  await act(async () => search.focus())
+  for (const name of ['reference', 'command']) {
+    const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Choose a ' + name + '"]')!
+    await act(async () => {
+      button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+      button.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 360))
+    })
+    expect(document.querySelectorAll('.composer-picker-help')).toHaveLength(1)
+    expect(document.activeElement).toBe(search)
+  }
+})
+
+it('keeps a hover preview reachable across a tall draft, then closes it when the pointer leaves', async () => {
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await dom.click('.composer-tool--mode')
+  const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Choose a command"]')!
+  const preview = () => document.querySelector<HTMLElement>('.search-choice[role="dialog"]')
+  const point = (node: EventTarget, type: string, y: number) => act(async () => {
+    node.dispatchEvent(new PointerEvent(type, { pointerType: 'mouse', bubbles: true, clientX: 45, clientY: y }))
+  })
+  await point(button, 'pointerover', 400)
+  await wait(() => expect(preview()).not.toBeNull())
+  const rect = (y: number, height: number) => ({ x: 20, y, left: 20, right: 240, width: 220, top: y, bottom: y + height, height, toJSON() {} })
+  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(rect(400, 22))
+  vi.spyOn(preview()!, 'getBoundingClientRect').mockReturnValue(rect(50, 100))
+  await point(button, 'pointerout', 399)
+  for (const y of [350, 280, 200]) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 85)) })
+    await point(document, 'pointermove', y)
+  }
+  expect(preview()).not.toBeNull()
+  await point(preview()!, 'pointerover', 140)
+  await point(preview()!, 'pointerout', 45)
+  await wait(() => expect(preview()).toBeNull())
+})
