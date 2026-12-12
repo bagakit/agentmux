@@ -746,6 +746,46 @@ describe('runScript waiting follows the Core capability effects', () => {
     } finally { contents.debugger.off = originalOff; manager.dispose() }
   }, 30_000)
 
+  it.each(['take', 'stop'] as const)('preserves a completed program on %s while page cleanup is pending', async handoff => {
+    const root = mkdtempSync(join(tmpdir(), 'amux-browser-finished-'))
+    const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(root, 'journal.json')))
+    const { manager, sentEvents } = await managerWithBrowser(journal)
+    let release!: () => void, entered!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const cleanup = new Promise<void>(resolve => { entered = resolve })
+    createDispatch.mockImplementationOnce(context => {
+      context.registerCleanup?.(async () => { entered(); await pending })
+      return async () => 17
+    })
+    const id = 'completed-operation'
+    const running = manager.runScript('b1', 'return await pageInfo()', undefined, undefined, id)
+    try {
+      await cleanup
+      if (handoff === 'take') {
+        expect(manager.takeControl('b1')).toMatchObject({
+          driving: false, control: { owner: 'human', activeOperationId: null, inputIsolation: 'inactive' },
+          activity: { operation: { id, phase: 'completed' } }
+        })
+      } else {
+        expect(await manager.stopOperationById(id)).toMatchObject({
+          id, phase: 'completed', control: { owner: 'agent', activeOperationId: null }
+        })
+        await expect(manager.runScript('b1', 'return 2')).rejects.toThrow('Another Browser operation')
+      }
+      expect(sentEvents().at(-1)?.browser).toMatchObject({ driving: false, control: { activeOperationId: null } })
+      expect(await manager.getOperation(id)).toMatchObject({ id, phase: 'completed' })
+      release()
+      expect(await running).toMatchObject({ result: 17, outcome: { kind: 'completed' },
+        runOperation: { phase: 'completed', control: { owner: handoff === 'take' ? 'human' : 'agent', activeOperationId: null } } })
+      expect(await journal.get(id)).toMatchObject({ phase: 'completed' })
+    } finally {
+      release()
+      await running
+      manager.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('records a completed action and releases the original Browser when page cleanup rejects', async () => {
     const root = mkdtempSync(join(tmpdir(), 'amux-browser-cleanup-'))
     const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(root, 'journal.json')))
