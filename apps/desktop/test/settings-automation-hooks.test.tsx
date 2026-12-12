@@ -689,3 +689,20 @@ it('marks retained rules after a failed refresh and keeps that distinction while
   expect(pane().textContent).not.toContain('Last confirmed')
   expect(call).toHaveBeenCalledTimes(3)
 })
+
+it('offers only the source’s declared document rule and sends the original subscription on enable', async () => {
+  const document: AutomationHook = { ...source, eventTypes:['document'],
+    source:{adapterId:'feishu-docx',accountId:'ou_reader',channelId:'DocFirst'},
+    context:{receiving:true,archive:false,read:'metadata',retention:'metadata'} }
+  const result = { ...document, rules:[{ ...group, event:'document' as const, revision:1, enabled:true }] }
+  const call = vi.spyOn(api.automation,'call').mockResolvedValueOnce({hooks:[document],next:null})
+    .mockResolvedValueOnce(result).mockResolvedValueOnce({hooks:[result],next:null})
+  await open()
+  expect(pane().textContent).toContain('When another person edits the document')
+  expect(pane().querySelector('[aria-label="Set up Group messages"]')).toBeNull()
+  await action('Set up Document edits')
+  await field('Hook prompt','Check this edit')
+  await click('Enable hook')
+  expect(call.mock.calls[1]).toMatchObject(['automation.hook',{subscriptionId:source.subscriptionId,enabled:true,
+    rule:{event:'document',prompt:'Check this edit'}}])
+})
