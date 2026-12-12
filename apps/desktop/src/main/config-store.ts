@@ -2,7 +2,7 @@ import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { parseFocusProjects } from '../shared/focus-project-preferences.js'
 import { readMeshLocation } from '../shared/mesh-map-locations.js'
 import { parseFocusZonePresentations } from '../shared/focus-zone-presentation.js'
-import { parseGoalsCommonActions } from '@agentmux/core'
+import { isSurveySiteNotesPreference, parseGoalsCommonActions } from '@agentmux/core'
 import { validateReservedWorkspaceConfigEdit } from './workspace-location.js'
 import { SURVEY_THUMBNAIL_HEIGHT, SURVEY_THUMBNAIL_COLUMNS } from '../shared/survey-thumbnail-layout.js'
 import { SURVEY_GROUP_GAP_MINUTES, SURVEY_PAGE_GROUPINGS } from '../shared/survey-browsing.js'
@@ -208,6 +208,7 @@ const browserSchema = z.object({
     height: z.number().int().min(SURVEY_THUMBNAIL_HEIGHT.min).max(SURVEY_THUMBNAIL_HEIGHT.max).optional(),
     maxColumns: z.number().int().min(SURVEY_THUMBNAIL_COLUMNS.min).max(SURVEY_THUMBNAIL_COLUMNS.max).optional()
   }).strict().optional(),
+  surveySiteNotes: z.string().refine(isSurveySiteNotesPreference).optional(),
   surveyBrowsing: z.object({
     reuseOpenPages: z.boolean().optional(),
     pageGrouping: z.enum(SURVEY_PAGE_GROUPINGS).optional(),

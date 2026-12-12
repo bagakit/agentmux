@@ -1,3 +1,4 @@
+import { isSurveySiteNotesPreference, SURVEY_SITE_NOTES_KEY } from '@agentmux/core'
 import { BROWSER_TOOLBAR_ITEM_ORDER } from '../../../shared/browser-toolbar.js'
 import { DEFAULT_CONFIG } from '../../config-store.js'
 import { booleanSetting, enumSetting, integerSetting, textSetting, invalid } from '../scalar-setting.js'
@@ -24,6 +25,8 @@ export const browserSettings = [
     config => config.browser.automaticMemoryRelease !== false,
     (config, automaticMemoryRelease) => ({ ...config, browser: { ...config.browser, automaticMemoryRelease } })),
   ...browserAgentControlSettings,
+  textSetting(SURVEY_SITE_NOTES_KEY, config => config.browser.surveySiteNotes ?? 'off',
+    (config, surveySiteNotes) => ({ ...config, browser: { ...config.browser, surveySiteNotes } }), isSurveySiteNotesPreference, 'off'),
   booleanSetting('browser.surveyBrowsing.reuseOpenPages', DEFAULT_SURVEY_BROWSING.reuseOpenPages,
     config => resolveSurveyBrowsing(config.browser.surveyBrowsing).reuseOpenPages,
     (config, value) => writeSurveyBrowsing(config, 'reuseOpenPages', value)),

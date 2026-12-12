@@ -100,6 +100,7 @@ function effective(path: string, value: unknown): unknown {
     return parentDomain.field ? parentDomain.field(key, value, fallback) : value ?? fallback
   }
   if (path === 'browser.automaticMemoryRelease') return value ?? true
+  if (path === 'browser.surveySiteNotes') return value ?? 'off'
   if (path === 'appearance.conversationDetailLevel') return value === undefined ? CONVERSATION_DETAIL_LEVEL_DEFAULT : value
   if (path === 'appearance.conversationShowSendReceipts') return value === undefined ? resolveConversationShowSendReceipts(undefined) : value
   if (path === 'appearance.conversationConfirmedSendReceipt') return value === undefined ? resolveConversationConfirmedSendReceipt(undefined) : value
