@@ -19,8 +19,8 @@ const mutations = [
     before: "const recap = context.bucket !== 'attention' ? context.recap : null", after: "const recap = context.bucket !== 'attention' && context.processState !== 'interrupted' ? context.recap : null" },
   { label: 'diagnostic-adds-a-second-card-body', file: content,
     before: 'const showActivity = !scanCard && showsActivity(context, presentation)', after: 'const showActivity = showsActivity(context, presentation)' },
-  { label: 'unobserved-run-loses-short-status', file: row,
-    before: 'const shortIssue = context.sourceIssueLabel ??', after: 'const shortIssue = context.runUnobserved ? undefined : context.sourceIssueLabel ??' },
+  { label: 'unobserved-run-loses-recovery-route', file: row,
+    before: 'context.recovery && !context.access ? <button', after: 'context.recovery && !context.access && !context.runUnobserved ? <button' },
   { label: 'activity-observation-crowds-the-held-recap', file: row,
     before: "context.detailKind === 'observation' && !context.recap", after: "context.detailKind === 'observation'" },
   { label: 'activity-clock-lost', file: row,
@@ -28,9 +28,9 @@ const mutations = [
   { label: 'no-full-title-on-hover', file: content,
     before: 'title={scanCard ? context.name : undefined}', after: 'title={undefined}' },
   { label: 'original-topic-tag-lost', file: row,
-    before: '<FocusZoneFooter zone={topic} card metadata=', after: '<FocusZoneFooter zone={undefined} card metadata=' },
+    before: '<FocusZoneFooter zone={topic} card status=', after: '<FocusZoneFooter zone={undefined} card status=' },
   { label: 'same-name-selects-another-Agent', file: row,
-    before: 'hover.close(); onSelect(context.id)', after: "hover.close(); onSelect('summary-first')" }
+    before: 'onSelect(context.id, click)', after: "onSelect('summary-first', click)" }
 ]
 const fixtureInputs = ['test/fixture-values.mjs', 'apps/desktop/scripts/lib/fixture-values.mjs',
   'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'apps/desktop/test/helpers/client-ui-render.tsx', 'apps/desktop/test/helpers/agent-information-root.tsx']

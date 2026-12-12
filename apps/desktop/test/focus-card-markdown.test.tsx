@@ -49,7 +49,9 @@ it.each(['Focus', 'Workspace'] as const)('%s renders actual bounded recap throug
   expect(h.card.detailKind).toBe('observation'); expect(h.card.activitySemantic).toBe('unknown')
   expect(reads).not.toHaveBeenCalled(); expect(appearance).not.toHaveBeenCalled()
   expect(parse).toHaveBeenCalledWith(prose)
-  await act(async () => card.click()); expect(select).toHaveBeenCalledExactlyOnceWith(h.session.id)
+  await act(async () => card.click())
+  if (surface === 'Focus') expect(select).toHaveBeenCalledExactlyOnceWith(h.session.id, { start: expect.any(Number), eventTimestamp: null })
+  else expect(select).toHaveBeenCalledExactlyOnceWith(h.session.id)
   expect(useAppStore.getState().sessions).toBe(before.sessions); expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(h.reading.items[0]!.content).toBe(prose); expect(h.card.recap!.reading!.text).toBe(prose)
 })
@@ -92,10 +94,15 @@ it.each(['waiting', 'error', 'disconnected', 'disconnected-without-detail', 'int
   } else {
     expect(card.querySelector('.focus-context__recap')?.textContent).toContain('根因已确认')
     expect(card.querySelector('.focus-context__activity')).toBeNull()
-    expect(card.parentElement?.querySelector(kind === 'interrupted' ? '.focus-context__recovery-route' : '.focus-context__footer-status')?.textContent).toBe(c.stateLabel)
+    if (kind === 'interrupted' || kind === 'unobserved') {
+      const route = card.parentElement?.querySelector('.focus-context__recovery-route')
+      expect(route?.textContent).toBe('Recovery unconfirmed')
+      expect(route?.getAttribute('aria-label')).toContain('Open session')
+      expect(route?.getAttribute('aria-description')).toBe('Original service reason')
+      expect(card.getAttribute('aria-label')).toContain(kind === 'interrupted' ? 'Run interrupted' : 'Run not observed')
+    } else expect(card.parentElement?.querySelector('.focus-context__footer-status')?.textContent).toBe(c.stateLabel)
     expect(card.parentElement?.querySelector('[data-focus-card-footer] .focus-context__state')?.getAttribute('title')).toContain(c.detail)
   }
-  if (kind === 'interrupted') expect(card.parentElement?.querySelector('.focus-context__recovery-route')?.getAttribute('aria-label')).toContain('Open session')
   expect(card.parentElement?.querySelector('[data-focus-card-footer] .focus-state-mark svg')).not.toBeNull()
   expect(card.getAttribute('aria-label')).toContain(c.detail)
 })
