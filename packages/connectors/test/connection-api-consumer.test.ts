@@ -274,6 +274,10 @@ it('uses a confirmed Main bot through CLI and RPC without intake, fences role ch
   await save(1, { mainIdentity: null })
   expect((await discover()).identities, 'legacy receive-only settings').toEqual([])
   await save(2, { confirmMainBot: true })
+  const missing = vi.spyOn(services.bindings!, 'bindingIds').mockImplementationOnce(() => { throw Error('ordinary index unavailable') })
+  // Main independently checks its publication audience through the healthy owner.
+  expect(await cli(['identities', '--session', 'original-agent'])).toMatchObject({ identities: [{ moteSpaceId: target.spaceId }], bindingsUnconfirmed: true })
+  missing.mockRestore()
   const page = await cli(['identities', '--session', 'original-agent'])
   expect(page.identities).toHaveLength(1)
   const { moteSpaceId, bindingId, bindingRevision, connectionId, connectionRevision } = page.identities[0]

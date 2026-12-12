@@ -79,7 +79,7 @@ it('retains the original connection directory during a publication table failure
   database.exec('CREATE TABLE connector_publication_operation (retained TEXT)')
   database.close()
   const noSource = vi.fn(async () => { throw Error('An empty binding owner cannot read a conversation') })
-  const services = await createConnectionServices({ directory, adapters: [], publication: {
+  const services = await createConnectionServices({ directory, adapters: [], ingress: { core: () => undefined }, publication: {
     checkpoint: noSource, changes: noSource, inspect: noSource, observe: noSource, notification: noSource, message: noSource
   }, bindings: { spatial: { read: async () => null }, checkpoint: noSource } })
   cleanup.push(() => services.close())
@@ -101,6 +101,11 @@ it('retains the original connection directory during a publication table failure
   expect((await c.service!.get({})).enabled).toBe(false)
   expect(await c.api!.inspect({ operationId: 'missing' }, { actor })).toEqual({ operation: null })
   expect(await c.bindings!.list({})).toEqual({ bindings: [] })
+  expect(await c.ingress!.list({ connectionId: 'original' })).toMatchObject({ ingresses: [] })
+  const authorize = vi.fn()
+  expect(await c.ingress!.inspect({ ingressId: 'original-read' }, { authorize })).toMatchObject({ ingress: null })
+  expect(authorize).toHaveBeenCalledWith(null)
+  expect(services.publication).toBeNull()
   original.prepare('INSERT INTO connection_configuration VALUES(?,?,?)').run('broken', '{}', 1)
   expect(await c.list()).toMatchObject({ connections: [{ config: { connectionId: 'original' } }], unconfirmed: 1 })
   await expect(c.inspect({ connectionId: 'broken' })).rejects.toThrow()
@@ -113,4 +118,22 @@ it('retains the original connection directory during a publication table failure
   await expect(services.connections.delivery!.list({ connectionId: 'original', bindingId: 'absent', bindingRevision: 1 })).rejects.toMatchObject({ code: 'PUBLICATION_SOURCE_CONFLICT' })
   expect(await services.openDatabase()).toBe(original)
   expect(noSource).not.toHaveBeenCalled()
+})
+
+it('reads original delivery receipts without a healthy ingress runtime', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'amux-receipt-reader-'))
+  cleanup.push(() => rm(directory, { recursive: true, force: true }))
+  const database = new DatabaseSync(join(directory, 'connections.sqlite'))
+  database.exec('CREATE TABLE connection_ingress_message (retained TEXT)')
+  database.close()
+  const unused = vi.fn(async () => { throw Error('receipt reads should not start live traffic') })
+  const services = await createConnectionServices({ directory, adapters: [], ingress: { core: () => undefined },
+    publication: { checkpoint: unused, changes: unused, inspect: unused, observe: unused, notification: unused, message: unused },
+    bindings: { spatial: { read: async () => null }, checkpoint: unused } })
+  cleanup.push(() => services.close())
+  expect(services.publication).toBeNull()
+  expect(await services.connections.delivery!.inspect({ operationId: 'receipt' })).toEqual({ delivery: null })
+  await expect(services.connections.delivery!.list({ connectionId: 'original', bindingId: 'absent', bindingRevision: 1 })).rejects.toMatchObject({ code: 'PUBLICATION_SOURCE_CONFLICT' })
+  expect(services.ingress).toBeNull()
+  expect(unused).not.toHaveBeenCalled()
 })

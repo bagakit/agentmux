@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../../core/dist/index.js'
 import type { AgentProviderPreparedNativeInput } from '../../core/src/agent-provider.js'
-import { codexQuestionAnswers } from '../../core/src/providers/codex-question.js'
+import { codexQuestionAnswers } from '../../core/src/providers/app-server.js'
 import { savedQuestionEvent, savedQuestionJsonl, savedQuestionId } from '../../core/test/helpers/codex-saved-question.js'
 import { imagePng } from '../../../apps/desktop/test/fixtures/mote-identity-image.js'
 import { feishuCardElements } from './fixtures/feishu-publication.js'
@@ -42,10 +42,12 @@ async function fixture(outcome: 'admitted' | 'unknown' = 'admitted') {
     const admission = await new AgentMuxFileAgentSessionStore(f.original.store.path).readPromptAdmission('original-agent', original.run, plan.clientCorrelation ? JSON.parse(Buffer.from(plan.clientCorrelation.split('.')[1]!, 'base64url').toString()).key.submissionId : '')
     expect(admission, 'The original answer is durable before native dispatch').toBeDefined()
     if (outcome === 'unknown') throw Error('Controlled native reply loss')
-    return { outcome: 'admitted', turnId: 'answer-native-turn' }
+    return plan.operation === 'queue-idle'
+      ? { outcome: 'admitted', queuedSubmissionId: 'answer-native-queue-item' }
+      : { outcome: 'admitted', turnId: 'answer-native-turn' }
   })
   f.original.client.providers.get('codex').prepareNativeInput = async (_context, source) => ({
-    plan: { kind: 'native-rpc', protocolId: actor.protocolId, sourceId: JSON.stringify([source.providerId, source.nativeSessionId]), actorId: actor.actorId, threadId: source.nativeSessionId, operation: 'start-or-steer' },
+    plan: { kind: 'native-rpc', protocolId: actor.protocolId, sourceId: JSON.stringify([source.providerId, source.nativeSessionId]), actorId: actor.actorId, threadId: source.nativeSessionId, operation: source.idleOnly ? 'queue-idle' : 'start-or-steer' },
     assertCurrent: async () => {}, send, dispose() {}
   })
   // A genuine preceding message lets the existing nonblocking avatar upload settle.

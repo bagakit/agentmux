@@ -21,7 +21,7 @@ async function fixture(perform?: ConnectionApiAdapter['request']) {
   const resolve = vi.fn(async () => credential)
   const options = { databasePath: join(directory, 'connections.sqlite'), secrets: { resolve }, adapters: [{ adapterId: 'native-chat', api: adapter, test: async () => ({ authentication: { state: 'ready' as const }, transport: { state: 'ready' as const }, intake: { state: 'ready' as const }, delivery: { state: 'ready' as const } }) }] }
   let connections = new ConnectionHost(options)
-  const owner = { list: async () => ({ bindings: state.binding ? [state.binding] : [] }), current: () => state.binding }
+  const owner = { sources: [() => state.binding ? [state.binding.bindingId] : []], current: () => state.binding }
   let api = new ConnectionApiHost(connections, owner)
   await connections.configure({ operationId: 'save-bot', expectedRevision: null, connection: { connectionId: binding.connectionId, adapterId: 'native-chat', application: binding.application, label: 'Original bot', enabled: true, credentialRef: 'opaque-original-reference' } })
   clean.push(() => connections.close())
@@ -92,4 +92,26 @@ it('keeps ambiguous original failures inspect-only and rechecks authority after 
   expect(f.calls).toHaveBeenCalledTimes(1)
   await expect(f.api.request({ ...request, operationId: 'wrong-revision', identity: { ...request.identity, connectionRevision: 2 } }, actor)).rejects.toMatchObject({ code: 'CONNECTION_API_IDENTITY_CHANGED' })
   expect((await f.connections.test({ connectionId: binding.connectionId })).observation.authentication.state).toBe('ready')
+})
+
+it('isolates discovery failures per binding and source without weakening actor checks', async () => {
+  const f = await fixture(), input = { agentSessionId: 'self' }
+  const mainCandidates = vi.fn(() => ({ spaceIds: [], incomplete: false }))
+  const broken = { ...binding, bindingId: 'broken', connectionId: 'unreadable' }
+  const read = f.connections.readConfiguration.bind(f.connections)
+  vi.spyOn(f.connections, 'readConfiguration').mockImplementation(id => {
+    if (id === broken.connectionId) throw Error('one unavailable configuration')
+    return read(id)
+  })
+  const api = new ConnectionApiHost(f.connections, {
+    sources: [() => [broken.bindingId, binding.bindingId]],
+    current: id => id === broken.bindingId ? broken : binding,
+    main: { mainCandidates, withMainBot: async () => { throw Error('no Main') } }
+  })
+  expect(await api.identities(input, actor)).toMatchObject({ identities: [{ bindingId: binding.bindingId }], bindingsUnconfirmed: true })
+  expect(mainCandidates).toHaveBeenCalledTimes(1)
+  mainCandidates.mockImplementationOnce(() => { throw Error('index unavailable') })
+  expect(await api.identities(input, actor)).toMatchObject({ identities: [{ bindingId: binding.bindingId }], mainUnconfirmed: true })
+  await expect(api.identities(input, { ...actor, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' })
+  expect(f.resolve).not.toHaveBeenCalled()
 })

@@ -411,28 +411,30 @@ it.each(['applied', 'local-revoke'] as const)('application access permission kee
     expect((await f.cli(['connection', 'application', 'access', 'inspect', '--input', '-'], { operationId: 'application-permission' })).operation).toEqual(app)
   }
   release()
+  const row = (await f.cli(['connection', 'ingress', 'ls', '--connection', 'feishu-connection'])).ingresses[0]
   if (mode === 'applied') {
     await expect(original.callback).resolves.toMatchObject({ hookSpecificOutput: { decision: { behavior: 'deny' } } })
-    await vi.waitFor(async () => {
-      const row = (await f.cli(['connection', 'ingress', 'ls', '--connection', 'feishu-connection'])).ingresses[0]
-      expect((await f.cli(['connection', 'ingress', 'inspect', '--ingress', row.ingressId])).interactionReceipt?.delivery).toBe('hook-written')
-    })
+    await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: row.ingressId })).interactionReceipt?.delivery).toBe('hook-written'))
+    expect((await f.cli(['connection', 'ingress', 'inspect', '--ingress', row.ingressId])).interactionReceipt?.delivery).toBe('hook-written')
   } else {
-    await vi.waitFor(async () => {
-      const row = (await f.cli(['connection', 'ingress', 'ls', '--connection', 'feishu-connection'])).ingresses[0]
-      const authority = await f.cli(['connection', 'ingress', 'authority', '--operation-id', row.input.operationId])
-      applicationFacts['interleaved-local-revoke'] = { authority: authority.authority, appRevision: app.grant.revision, originalSource: row.input.author.grantSource,
-        nativeResponseDelivery: f.original.client.agentSession('original-agent').pendingInteraction?.request.permissionHook?.response?.delivery ?? null,
-        originalInput: row.input.operationId, dispatches: dispatch.mock.calls.length }
-      expect(authority.authority, 'A later exact local revoke prevents the original application claim from reaching the native permission responder').toBe('refused')
-    })
+    await vi.waitFor(async () => expect((await f.services.ingress!.authority({ operationId: row.input.operationId })).authority).toBe('refused'))
+    const authority = await f.cli(['connection', 'ingress', 'authority', '--operation-id', row.input.operationId])
+    applicationFacts['interleaved-local-revoke'] = { authority: authority.authority, appRevision: app.grant.revision, originalSource: row.input.author.grantSource,
+      nativeResponseDelivery: f.original.client.agentSession('original-agent').pendingInteraction?.request.permissionHook?.response?.delivery ?? null,
+      originalInput: row.input.operationId, dispatches: dispatch.mock.calls.length }
+    expect(authority.authority, 'A later exact local revoke prevents the original application claim from reaching the native permission responder').toBe('refused')
     expect(f.original.client.agentSession('original-agent').pendingInteraction?.request.permissionHook?.response).toBeUndefined()
-    const row = (await f.cli(['connection', 'ingress', 'ls', '--connection', 'feishu-connection'])).ingresses[0]
     expect((await f.cli(['connection', 'binding', 'member', 'inherit', '--input', '-'], { operationId: 'restore-inherit', bindingId: f.binding.bindingId, expectedBindingRevision: f.binding.revision, actor: f.actor, expectedGrant: { grantId: 'original-member', revision: 1 } })).state).toBe('applied')
+    expect((await f.services.ingress!.authority({ operationId: row.input.operationId })).authority).toBe('refused')
     await f.services.ingress!.dispatch(row.ingressId)
     expect((await f.services.ingress!.inspect({ ingressId: row.ingressId })).ingress!.input).toEqual(row.input)
     expect(dispatch).toHaveBeenCalledOnce()
     expect(f.original.client.agentSession('original-agent').pendingInteraction?.request.permissionHook?.response).toBeUndefined()
+    const fresh = () => f.buttons().find(button => button.value.actionRef !== ref && /deny|reject/i.test(button.text.content))
+    await vi.waitFor(() => expect(fresh()).toBeDefined())
+    await f.sdk.receive(f.action(fresh()!.value.actionRef, 'new-choice-after-inherit'))
+    await expect(original.callback).resolves.toMatchObject({ hookSpecificOutput: { decision: { behavior: 'deny' } } })
+    expect(dispatch).toHaveBeenCalledTimes(2)
   }
   expect(f.original.inner.kernel.input).not.toHaveBeenCalled()
   expect(f.original.client.agentSession('original-agent').run.runId).toBe('run-original-agent')

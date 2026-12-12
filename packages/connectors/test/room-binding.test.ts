@@ -295,3 +295,28 @@ describe('original room binding and grants', () => {
     expect(() => parseRoomBindingResult('connection.bind', { ...result, binding: { ...result.binding, agentSessionId: 'another-session' } }, f.input)).toThrow()
   })
 })
+
+it('preserves local inspection when application defaults are unavailable and reads them once', async () => {
+  const f = await fixture(), bindingId = f.input.bindingId
+  await f.bindings.bind(f.input, context)
+  const actor = { application: config.application, idType: 'open_id', userId: 'actor' }
+  await f.bindings.grant({ operationId: 'grant-local', bindingId, expectedBindingRevision: 1, grantId: 'local', expectedRevision: null, actor, capabilities: ['input'], state: 'active' }, context)
+  const defaults = vi.spyOn(f.connections.applicationAccess, 'grants').mockImplementationOnce(() => { throw Error('unavailable defaults') })
+  const inspect = async () => parseRoomBindingResult('connection.binding.inspect', await f.bindings.inspect({ bindingId }), { bindingId })
+  expect(await inspect()).toMatchObject({ current: { bindingId }, grants: [{ grantId: 'local' }], accessIssue: 'application-unconfirmed',
+    access: [{ actor, local: { kind: 'override' }, effective: { capabilities: ['input'], source: { kind: 'room' } } }] })
+  expect(await inspect()).not.toHaveProperty('accessIssue')
+  expect(defaults).toHaveBeenCalledTimes(2)
+})
+it('allows only a strict reduction of current local rights while paused', async () => {
+  const f = await fixture(), bindingId = f.input.bindingId
+  await f.bindings.bind(f.input, context)
+  const actor = { application: config.application, idType: 'open_id', userId: 'actor' }
+  const input = { bindingId, grantId: 'local', actor, state: 'active' as const }
+  await f.bindings.grant({ ...input, operationId: 'both', expectedBindingRevision: 1, expectedRevision: null, capabilities: ['input', 'answer'] }, context)
+  await f.bindings.pause({ operationId: 'pause', bindingId, expectedRevision: 1 }, context)
+  const paused = { ...input, expectedRevision: 2, expectedBindingRevision: 2 }
+  expect(await f.bindings.grant({ ...paused, operationId: 'swap', capabilities: ['permission'] }, context)).toMatchObject({ state: 'refused' })
+  expect(await f.bindings.grant({ ...paused, operationId: 'reduce', capabilities: ['input'] }, context)).toMatchObject({ state: 'applied', binding: { state: 'paused' }, grant: { revision: 3, capabilities: ['input'] } })
+  expect(await f.bindings.grant({ ...paused, operationId: 'expand', expectedRevision: 3, capabilities: ['input', 'answer'] }, context)).toMatchObject({ state: 'refused' })
+})
