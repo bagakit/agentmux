@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,12 +11,21 @@ import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from 
 import { messageJournalIo } from './helpers/message-journal-io.js'
 
 const count = 12
-const samples = ['repeated', 'mixed', 'shortMixed', 'small'] as const
+const samples = ['repeated', 'mixed', 'shortMixed', 'dense', 'small'] as const
+
+// Printable, distinct bytes. The record clears the size threshold but would
+// save too little to pay for an extra index row.
+function denseOutput(seed: string) {
+  const alphabet = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).filter(c => c !== '"' && c !== '\\')
+  return Array.from({ length: 56 }, (_, i) =>
+    Array.from(createHash('sha256').update(seed + '/' + i).digest(), byte => alphabet[byte % alphabet.length]).join('')).join('')
+}
 
 function records(sample: typeof samples[number]) {
   return capturedStorageRecords(count).filter(item => item.kind === 'tool_call').map(item => {
     // Same number of commits and records per page. Mixed rows have stable fields and unique values.
     const body = sample === 'small' ? '' : sample === 'repeated' ? 'result 中🙂\n'.repeat(6144)
+      : sample === 'dense' ? denseOutput(item.id)
       : mixedToolOutput(item.id, sample === 'shortMixed' ? 60 : 1024)
     return { ...item, toolOutput: item.toolOutput! + body }
   })
@@ -82,7 +92,8 @@ it('measures committed tool results and reads the complete original page through
         // include journal requests. Only storedBytes measures the encoded bodies alone.
         const usedPageBytes = after.used - before.used
         expect(usedPageBytes).toBeGreaterThan(0)
-        if (sample === 'small') {
+        if (sample === 'small' || sample === 'dense') {
+          if (sample === 'dense') expect(inputBytes).toBeGreaterThan(count * 2048)
           expect(after.texts).toBe(count)
           expect(after.stored).toBe(inputBytes)
         } else {
@@ -107,16 +118,31 @@ it('measures committed tool results and reads the complete original page through
         const usage = await reader.readCapturedUsage(id, { limit: count })
         expect(usage).toMatchObject({ status: 'measured', complete: true, records: count, logicalBytes: inputBytes })
         if (usage.status !== 'measured') throw Error('Expected the original committed stream')
-        expect(await append(items.at(-1)!)).toMatchObject({ changed: false, stream: last.stream, position: last.position })
+        const original = items.at(-1)!
+        probe.reset()
+        expect(await append(original)).toMatchObject({ changed: false, stream: last.stream, position: last.position })
+        const replay = probe.stats()
+        expect(replay).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
         expect(storage(path).versions).toBe(count)
         const saved = await capture(root, store)
         const restored = new AgentMuxFileAgentSessionStore(saved.file)
         expect(await restored.readCapturedHistory(id, { limit: count })).toEqual(page)
         expect(await restored.readMetadata(id)).toEqual(session)
+        const changed = { ...original, toolOutput: original.toolOutput + 'tail' }
+        probe.reset()
+        const update = await store.applyTimelineMutation({ type: 'upsert', agentSessionId: id, item: changed })
+        const replaced = probe.stats()
+        expect(replaced.failures).toBe(0)
+        expect(update.position.sequence).toBe(last.position.sequence + 1)
+        const exact = { recordId: original.id }
+        expect((await reader.readCapturedHistory(id, exact)).records[0]!.item).toEqual(changed)
+        expect((await restored.readCapturedHistory(id, exact)).records[0]!.item).toEqual(original)
         benchmark[sample] = { records: count, outputBytes, inputBytes, logicalBytes: usage.logicalBytes, storedBytes: after.stored,
-          backupObjectBytes: saved.bytes, serializedRatio: inputBytes / outputBytes, storedRatio: after.stored / inputBytes,
+          replayWriteBytes: replay.writeBytes, replaceWriteBytes: replaced.writeBytes, replaceRatio: replaced.writeBytes / Buffer.byteLength(JSON.stringify(changed)),
+          backupObjectBytes: saved.bytes, backupRatio: saved.bytes / inputBytes,
+          serializedRatio: inputBytes / outputBytes, storedRatio: after.stored / inputBytes,
           pageRatio: usedPageBytes / inputBytes, writeRatio: written.writeBytes / inputBytes, readRatio: read.readBytes / inputBytes,
-          usedPageBytes, writeBytes: written.writeBytes, readBytes: read.readBytes,
+          usedPageBytes, syncs: written.syncs, writeBytes: written.writeBytes, readBytes: read.readBytes,
           writeMs, readMs, writeBytesPerSecond: inputBytes * 1000 / writeMs, readBytesPerSecond: inputBytes * 1000 / readMs }
       } finally { await rm(root, { recursive: true, force: true }) }
     }
@@ -124,12 +150,19 @@ it('measures committed tool results and reads the complete original page through
   // The same twelve commits have a fixed schema and journal cost. Bound it
   // independently so a regression in the control cannot mask extra body IO.
   const small = benchmark.small!
-  expect(small.writeBytes).toBeLessThan(3 * 1024 * 1024)
+  // Two durable transactions per append (original and both projections),
+  // plus stream setup. Instrumented at the existing SQLite VFS boundary.
+  for (const sample of samples) expect(benchmark[sample]!.syncs, sample).toBeLessThanOrEqual(3 * (2 * count + 2))
+  expect(small.writeBytes).toBeLessThan(2 * 1024 * 1024)
   expect(small.readBytes).toBeLessThan(128 * 1024)
+  expect(benchmark.shortMixed!.writeRatio).toBeLessThan(37)
+  expect(benchmark.shortMixed!.readRatio).toBeLessThan(2)
   for (const name of ['repeated', 'mixed']) {
     const sample = benchmark[name]!
     const fraction = name === 'repeated' ? 0.3 : 0.8
+    expect(sample.replaceRatio!, name + ' replacement').toBeLessThan(name === 'repeated' ? 1.6 : 3)
     expect(sample.writeBytes! - small.writeBytes!, name + ' incremental writes').toBeLessThan(sample.inputBytes! * fraction)
+    expect(sample.backupObjectBytes! - small.backupObjectBytes!, name + ' backup growth').toBeLessThan(sample.inputBytes! * fraction)
     expect(sample.readBytes!, name + ' page reads').toBeLessThan(sample.inputBytes! * fraction)
   }
   Object.assign(task.meta, { benchmark })
