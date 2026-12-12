@@ -165,12 +165,16 @@ export async function applyProjectTemplate(
           }
         } else {
           const request = { ...base, path, expectedResource: expected, content: readme, expectedRevision: null }
-          const receipt = await files.create(request, { ...context, actor, beforeWrite: async () => {
-            await context?.beforeWrite?.()
-            await verifyParents()
-            await target(path)
-            await original(path)
-          } })
+          const receipt = await files.create(request, {
+            ...context, actor,
+            ...(topicId ? { expectedCreateScope: { root: observation.root, parent: observation.parent } } : {}),
+            beforeWrite: async () => {
+              await context?.beforeWrite?.()
+              await verifyParents()
+              await target(path)
+              await original(path)
+            }
+          })
           const { result } = parseFileCreateResult(receipt, request)
           item.status = result.status === 'written' ? 'created' : result.status === 'unknown' ? 'unknown' : 'failed'
           if (result.status !== 'written') item.message = result.status === 'conflict' ? 'A file already exists. The original was kept.' : result.message
