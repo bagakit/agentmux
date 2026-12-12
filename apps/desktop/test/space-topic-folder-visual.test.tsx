@@ -52,7 +52,12 @@ it('makes nonempty Topic and Folder rows recognizable without changing their nav
     topicRows = [...container.querySelectorAll<HTMLButtonElement>('.space-topic-row')]
     expect(topicRows.map(row => row.querySelector('strong')?.textContent)).toEqual(['Topic one', 'Topic two'])
     expect(topicsOverview.querySelector('small')?.textContent).toBe('2 shown')
-    for (const row of topicRows) expect(getComputedStyle(row).display).toBe('flex')
+    for (const row of topicRows) {
+      expect(getComputedStyle(row).display).toBe('flex')
+      const subtitle = getComputedStyle(row.querySelector('small')!)
+      expect(subtitle.display).toBe('block')
+      expect(subtitle.textOverflow).toBe('ellipsis')
+    }
   } finally { style.remove() }
   expect(topicRows[0]?.style.getPropertyValue('--rail-depth')).toBe('1')
   expect(topicRows.map((row) => row.querySelector('[data-monogram]')?.textContent)).toEqual(['T', 'T'])
