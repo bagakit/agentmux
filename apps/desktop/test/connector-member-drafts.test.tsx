@@ -13,7 +13,8 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 
 const f = connectorJourneyFixture({ platform: async request => request.url?.endsWith('/members')
-  ? { code: 0, data: { items: [{ member_id_type: 'open_id', member_id: 'ou_ada', name: 'Ada' }, { member_id_type: 'open_id', member_id: 'ou_ben', name: 'Ben' }], has_more: false } }
+  ? { code: 0, data: { items: [{ member_id_type: 'open_id', member_id: 'ou_ada', name: 'Ada' }, { member_id_type: 'open_id', member_id: 'ou_ben', name: 'Ben' },
+    { member_id_type: 'open_id', member_id: 'ou_a_1234', name: 'Kai' }, { member_id_type: 'open_id', member_id: 'ou_b_1234', name: 'Kai' }], has_more: false } }
   : { code: 0, data: { name: 'Original members group', chat_status: 'normal', chat_mode: 'group' } } })
 const facts: Record<string, unknown> = {}
 afterEach(async () => {
@@ -37,6 +38,20 @@ async function bind() {
 async function open() { await f.mount(); await f.journey('details'); await wait(() => { expect(row('ou_ada')).toBeDefined(); expect(row('ou_ben')).toBeDefined() }) }
 async function ready() { await wait(() => expect(row('ou_ada').dataset.memberState).not.toBe('unconfirmed')) }
 const grantCalls = () => f.calls.filter(call => call.method === 'connection.grant')
+
+it('identifies same-name members with matching suffixes throughout the original access editor', async () => {
+  await bind(); await open(); await ready()
+  const labels = []
+  for (const id of ['ou_a_1234', 'ou_b_1234']) {
+    const label = row(id).querySelector('.connector-entity__name')!.textContent!
+    labels.push(label)
+    await click(id, '[data-member-edit]')
+    expect(row(id).querySelector('select')!.getAttribute('aria-label')).toBe('Access source for ' + label)
+    expect(checkbox(id, 'Send requests').getAttribute('aria-label')).toBe('Send requests for ' + label)
+  }
+  expect(new Set(labels).size).toBe(2)
+  expect(grantCalls()).toHaveLength(0)
+})
 
 it('keeps per-member edits through another row and real unmount/restore, then saves only a changed member through public IPC and CLI', async () => {
   const binding = await bind(); await open(); await ready()
