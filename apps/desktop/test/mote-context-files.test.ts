@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ScratchTopics } from '../src/main/scratch-topics'
 import { SCRATCH_WORKSPACE_ID, DEFAULT_MOTE_AGENT_INSTRUCTIONS, DEFAULT_TOPIC_AGENT_INSTRUCTIONS, DEFAULT_MOTE_MEMORY } from '@agentmux/host/mote-model'
+import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { goalRoleGuidanceContract } from '@agentmux/core/goal-role-guidance'
 import { AGENT_LAUNCH_CONTEXT_BUDGET_BYTES } from '@agentmux/core/agent-prompt-budget'
 import type { WorkspaceRecord } from '../src/shared/contracts'
@@ -124,7 +125,10 @@ it('creates distinct short Topic and Mote entry points and delivers them even wh
     expect(preparedContext(prepared)).toMatch(/Original AGENTS.md \(version [0-9a-f]{16}; loaded for this new Session only\)/)
     expect(preparedContext(prepared)).toContain('Topic Wiki injection is disabled')
     expect(prepared.prompt).toContain('Inspect .agents/ to discover collaborators.')
-    expect(prepared.prompt).toContain('Read topic.md for the')
+    const resource = getAmuxProtocolTemplate('topic-context', mote ? 'mote-resource' : 'topic-resource')
+    const other = getAmuxProtocolTemplate('topic-context', mote ? 'topic-resource' : 'mote-resource')
+    expect(prepared.prompt).toContain(resource)
+    expect(prepared.prompt).not.toContain(other)
     if (!mote) expect(preparedContext(prepared)).not.toContain('## Remember usefully')
   }
 })
@@ -157,7 +161,8 @@ it('does not guess Topic instructions when the original object kind is unknown',
   const prepared = await h.owner.prepareAgent(h.workspace, mote.id, { providerId: 'codex', sessionId: 'unknown-kind-new' })
   expect(prepared.snapshot.kind).toBeUndefined()
   expect(prepared.prompt).toContain('Inspect .agents/ to discover collaborators.')
-  expect(prepared.prompt).not.toContain('Read topic.md for the')
+  expect(prepared.prompt).not.toContain(getAmuxProtocolTemplate('topic-context', 'topic-resource'))
+  expect(prepared.prompt).not.toContain(getAmuxProtocolTemplate('topic-context', 'mote-resource'))
   expect(preparedContext(prepared)).toContain('Original AGENTS.md was not loaded:')
   expect(preparedContext(prepared)).not.toContain(DEFAULT_TOPIC_AGENT_INSTRUCTIONS)
   expect(preparedContext(prepared)).not.toContain('"$AGENTMUX_CLI" topic --skill')
