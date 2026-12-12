@@ -33,6 +33,10 @@ const port = vi.hoisted(() => {
     readProfileTrash: vi.fn<BrowserApi['readProfileTrash']>(),
     restoreProfile: vi.fn<BrowserApi['restoreProfile']>(),
     purgeProfile: vi.fn<BrowserApi['purgeProfile']>(),
+    listProfileBookmarks: vi.fn(),
+    openProfileBookmark: vi.fn(),
+    listTargets: vi.fn(),
+    onTargetsChanged: vi.fn(() => () => {}),
     listProfileSites: vi.fn(async () => [{ site: 'github.com', cookies: 3 }, { site: 'example.com', cookies: 1 }]),
     clearProfileSite: vi.fn(async () => {}),
     readProfileProxySignIn: vi.fn(async (_id: string) => null as { username: string } | null),
@@ -51,6 +55,8 @@ const store = vi.hoisted(() => ({
   config: { browser: { agentAutomation: true } } as { browser: { agentAutomation: boolean; exitCheckUrl?: string } },
   layouts: {} as Record<string, { activeGroupId: string; groups: { id: string; tabOrder: string[] }[] }>,
   activeWorkspaceId: 'ws-1' as string | null,
+  surveyPageReferences: [] as { regionId: string; browserId: string }[],
+  recordSurveyPageOpen: vi.fn(),
   selectMainRegion: vi.fn((_reference: unknown) => true),
   createBrowser: vi.fn(async (..._args: unknown[]) => {}),
   reportError: vi.fn()
@@ -101,6 +107,31 @@ describe('Settings › Browser Profiles', () => {
     expect(rows[1]!.textContent).toContain('1 open')
     expect(rows.every(row => row.querySelector('.profile-mark'))).toBe(true)
     expect($('.browser-profile-editor__name')?.textContent).toBe('Personal')
+  })
+
+  it('records an opened Profile bookmark only for a collected Browser still in the original Profile', async () => {
+    const page = { regionId: 'b-open', browserId: 'b-open' }
+    port.listProfileBookmarks.mockResolvedValue({ profileId: client.id, revision: 'library', folderId: null, ancestors: [], folders: [], pending: [],
+      bookmarks: [{ id: 'bookmark', folderId: null, title: 'Reading', url: 'https://reader.example/', revision: 'entry' }] })
+    port.listTargets.mockResolvedValue({ coverage: 'complete', targets: [{ id: page.browserId, profile: { id: client.id } }] })
+    port.openProfileBookmark.mockImplementation(async (profileId, entryId, browserId, expectedRevision, operationId) => ({
+      profileId, revision: expectedRevision, receipt: { operationId, kind: 'open', status: 'completed', expectedRevision, entryId, browserId, createdIds: [], conflicts: [] }
+    }))
+    await select(client.label)
+    await act(async () => $<HTMLButtonElement>('.profile-bookmarks__heading')!.click())
+    const target = $<HTMLSelectElement>('[aria-label="Bookmark Browser"]')!
+    await act(async () => { target.value = page.browserId; target.dispatchEvent(new Event('change', { bubbles: true })) })
+    const open = () => act(async () => $<HTMLButtonElement>('[data-bookmark-entry]')!.click())
+    await open()
+    expect(store.recordSurveyPageOpen).not.toHaveBeenCalled()
+    store.surveyPageReferences = [page]
+    await open()
+    expect(store.recordSurveyPageOpen).toHaveBeenCalledExactlyOnceWith(page)
+    store.tabs.t1 = browserTab(page.browserId, personal.id, false)
+    await open()
+    expect(port.openProfileBookmark).toHaveBeenCalledTimes(3)
+    expect(store.recordSurveyPageOpen).toHaveBeenCalledTimes(1)
+    store.surveyPageReferences = []
   })
 
   it('keeps every Profile tool reachable through local section navigation', async () => {
