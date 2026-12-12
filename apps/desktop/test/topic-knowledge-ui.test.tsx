@@ -30,6 +30,7 @@ import { TopicNavigationPanel } from '../src/renderer/src/components/TopicNaviga
 import { TopicKnowledgeCapture, TopicKnowledgeEditor } from '../src/renderer/src/components/TopicKnowledgeEditor'
 import { TopicCategoryDialog } from '../src/renderer/src/components/TopicCategoryDialog'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
+import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
 import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { WorkspaceFilesTool } from '../src/renderer/src/components/WorkspaceFilesTool'
@@ -249,6 +250,41 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     }
     return { launch, create, finish }
   }
+  it.each([
+    ['Create first Topic', 'Create first Topic'],
+    ['Create first Topic', 'Create new Topic'],
+    ['Create new Topic', 'Create first Topic'],
+    ['Create new Topic', 'Create new Topic']
+  ])('shares one Topic creation from %s then %s while the Host is writing', async (start, repeat) => {
+    const f = await fixture()
+    vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+    vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('No repository'))
+    const spaceId = f.category.spaceId
+    useAppStore.setState({ workbenchSpaceSelection: {
+      spaceId, workspaceId: f.workspace.id, zoneId: null, topicId: null, tabId: null, groupId: null, regionId: null
+    } })
+    const { launch, create, finish } = holdFirstTopicCreation()
+    await mount(createElement('div', {},
+      createElement(ProjectHomeSurface, { category: f.category, scratchWorkspace: f.workspace }),
+      createElement(WorkspaceTopicsPanel, { workspace: f.workspace, categorySpaceId: spaceId, onRevealDirectory: vi.fn() })))
+    const first = button(start), second = button(repeat)
+    try {
+      await act(async () => { first.click(); second.click() })
+      expect(button('Create first Topic').disabled).toBe(true)
+      expect(button('Create new Topic').disabled).toBe(true)
+      await click(second)
+      expect(launch).not.toHaveBeenCalled()
+    } finally {
+      await finish()
+    }
+    expect(create).toHaveBeenCalledExactlyOnceWith(undefined, undefined, { spaceId })
+    expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.create')).toHaveLength(1)
+    const { topics } = await f.owner.call('topic.ls', { categoryId: f.category.categoryId })
+    expect(topics).toHaveLength(1)
+    expect(await readFile(join(topics[0]!.directoryPath, 'topic.md'), 'utf8')).toContain('# New Topic')
+    expect(launch).toHaveBeenCalledOnce()
+    expect(button('Create new Topic').disabled).toBe(false)
+  })
   it('keeps a Focus resource and an initial request independent while the project menu is creating', async () => {
     const f = await fixture(), spaceId = f.category.spaceId
     const { launch, finish } = holdFirstTopicCreation()

@@ -76,7 +76,7 @@ it('keeps the original create callback and real create waiting feedback after di
   expect(dom.container.querySelector('.workspace-topic-index-header')?.textContent).toBe('All Topics')
   expect(dom.container.querySelector('[data-icon-animation="spin"]')).toBeNull()
   await act(async () => button.click())
-  expect(create).toHaveBeenCalledExactlyOnceWith(undefined, undefined, undefined)
+  expect(create).toHaveBeenCalledExactlyOnceWith()
   expect(button.disabled).toBe(true)
   expect(dom.container.querySelectorAll('[data-icon-animation="spin"]')).toHaveLength(2)
   await act(async () => reject(new Error('Original create failed')))
