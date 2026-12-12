@@ -29,6 +29,7 @@ const fixture = vi.hoisted(() => ({
     toolsOpen: false, workspaceTool: 'agents',
     selectWorkspace: vi.fn(async () => {}), setWorkspaceTool: vi.fn(), toggleTools: vi.fn(),
     toggleProjectGroup: vi.fn(), openScratchTopic: vi.fn(async () => {}),
+    pendingTopicCreations: new Map(),
     createScratchTopic: vi.fn(), renameScratchTopic: vi.fn(), setScratchTopicOrder: vi.fn(),
     selectSession: vi.fn(), openFile: vi.fn(), reportError: vi.fn(),
     activateTab: vi.fn(), togglePinnedItem: vi.fn(), refreshScratchTopics: vi.fn(async () => {})
