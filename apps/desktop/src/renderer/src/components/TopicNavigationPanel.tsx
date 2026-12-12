@@ -38,7 +38,7 @@ export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics
     <SurfaceModeSwitch value={view} active={visible} ariaLabel="Topic directory view"
       options={[{ value: 'topics', label: 'Topics', ariaLabel: 'Show Topics' }, { value: 'knowledge', label: 'Knowledge', ariaLabel: 'Show Knowledge' }]}
       onChange={next => { if (next === 'knowledge') setKnowledgeOpened(true); setView(next) }} />
-    <div className="topic-navigation-panel__topics" hidden={view !== 'topics'}>
+    <div className="topic-navigation-panel__topics" hidden={view !== 'topics'} data-topics-visible={visible && view === 'topics' || undefined}>
       {linkedViews}
       <WorkspaceTopicsPanel workspace={workspace} categorySpaceId={categorySpaceId} visible={visible && view === 'topics'} onRevealDirectory={onRevealDirectory} />
     </div>

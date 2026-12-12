@@ -29,6 +29,7 @@ import {
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { agentActivityCounts } from '../lib/project-board'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
+import { openProjectBranches } from '../lib/project-branch-navigation'
 import { originalSpaceWorkspace } from '../lib/original-space-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
@@ -477,16 +478,9 @@ function PinnedBranch({ project, branch, depth }: { project: ProjectRailNode['pr
     : matches.length ? 'Choose a worktree' : 'No registered worktree · Find this branch in Git'
   const style = { '--rail-depth': depth } as CSSProperties
 
-  async function open(workspaceId: string, showBranches = false) {
-    try {
-      await useAppStore.getState().selectWorkspace(workspaceId)
-      const state = useAppStore.getState()
-      if (showBranches && state.activeWorkspaceId === workspaceId && state.mainSurface === 'workbench') {
-        state.setWorkspaceGitView('branches')
-        state.setWorkspaceTool('git')
-        sidebars?.revealTools?.()
-      }
-    } catch (error) { useAppStore.getState().reportError(error) }
+  function open(workspaceId: string) {
+    const state = useAppStore.getState()
+    return state.selectWorkspace(workspaceId).catch(state.reportError)
   }
 
   const row = <button type="button" className="project-rail-row project-rail-row--pinned-child"
@@ -508,7 +502,7 @@ function PinnedBranch({ project, branch, depth }: { project: ProjectRailNode['pr
             <DropdownMenu.Label className="tab-context-menu__heading">{branch} · {matches.length ? 'Choose worktree' : 'No registered worktree'}</DropdownMenu.Label>
             {matches.map(workspace => <DropdownMenu.Item key={workspace.id} className="tab-context-menu__item"
               onSelect={() => void open(workspace.id)}>{displayPath(workspace.path, workspace.hostId)}</DropdownMenu.Item>)}
-            <DropdownMenu.Item className="tab-context-menu__item" onSelect={() => void open(project.preferredWorkspaceId, true)}>
+            <DropdownMenu.Item className="tab-context-menu__item" onSelect={() => void openProjectBranches(project.preferredWorkspaceId, sidebars?.revealTools).catch(useAppStore.getState().reportError)}>
               Open Branches in {project.name}
             </DropdownMenu.Item>
           </DropdownMenu.Content>
