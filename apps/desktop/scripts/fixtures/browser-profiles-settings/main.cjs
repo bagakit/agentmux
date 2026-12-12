@@ -200,7 +200,7 @@ app.whenReady().then(async () => {
     await capture('profiles-bookmarks-tools-dark', 1250, 860)
     await click('.profile-bookmarks__heading')
     await click('[aria-label="Profile sections"] button:first-child')
-    await click('[aria-label="Sites with sign-ins"] button')
+    await click('[aria-label="Sites with cookies"] button')
     await ready('document.querySelectorAll(\'.browser-profile-editor__sites li\').length === 3')
     await click('[aria-label="Clear figma.com"]')
     await capture('profiles-default-sites-dark', 1250, 860)

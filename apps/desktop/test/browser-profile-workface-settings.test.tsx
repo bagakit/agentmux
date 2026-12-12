@@ -34,13 +34,14 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 it('keeps sign-ins, pages and Agent access in the daily surface; optional settings do not change the saved route', async () => {
   const disclosure = container.querySelector<HTMLDetailsElement>('.browser-profile-editor__advanced')!
   expect(disclosure.open).toBe(false)
-  for (const label of ['Agents', 'In use', 'Sites with sign-ins']) {
+  for (const label of ['Agents', 'In use', 'Sites with cookies']) {
     const section = container.querySelector(`[aria-label="${label}"]`)
     expect(section, label).not.toBeNull()
     expect(disclosure.contains(section), label).toBe(false)
   }
   expect(container.querySelector('.browser-profile-editor__identity')?.textContent).toContain('Open Browser')
-  expect(container.querySelector('.browser-profile-editor__note')?.textContent).toContain('environment')
+  expect(disclosure.querySelector('summary')?.textContent).toContain('Network and device settings')
+  expect(disclosure.querySelector('.browser-profile-editor__quiet')?.textContent).toContain('environment')
   expect(disclosure.querySelector('[aria-label="Environment"]')).not.toBeNull()
   expect(disclosure.querySelector<HTMLInputElement>('[aria-label="Proxy server"]')?.value).toBe('socks5://127.0.0.1:1080')
   await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })

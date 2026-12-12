@@ -3,8 +3,8 @@ import { createBrowserProfileSiteData } from '../src/main/browser-profile-site-d
 
 /**
  * Clearing one site's data inside one Profile. The approval must name exactly this Profile and site,
- * the clear stays inside that Profile's own session, and it covers every origin of the site that holds
- * cookies, because Chromium clears all cookies under the site anyway while storage is per origin.
+ * the clear stays inside that Profile's own session, and it asks for default HTTP(S) origins of the registrable
+ * domain and cookie hosts. Cookie observations cannot establish other origins or ports.
  */
 function fakeSession(cookies: { domain: string; name: string; value: string }[]) {
   return {
@@ -33,7 +33,7 @@ describe('Browser Profile site data', () => {
     expect(JSON.stringify(listed)).not.toContain('secret')
   })
 
-  it('clears every origin of that site in that Profile only, then flushes', async () => {
+  it('requests only default ports for the site and cookie hosts in the approved Profile, then flushes', async () => {
     const work = fakeSession(cookies), other = fakeSession(cookies)
     const sessionFor = vi.fn((profileId: string) => (profileId === 'p-work' ? work : other) as never)
     const sites = createBrowserProfileSiteData({ session: sessionFor })
@@ -43,6 +43,15 @@ describe('Browser Profile site data', () => {
     expect(work.flushStorageData).toHaveBeenCalledOnce()
     expect(other.clearData).not.toHaveBeenCalled()
     expect(sessionFor.mock.calls.every(([id]) => id === 'p-work')).toBe(true)
+  })
+
+  it('cannot discover a storage-only site or infer a non-default port from cookies', async () => {
+    const work = fakeSession([])
+    const sites = createBrowserProfileSiteData({ session: () => work as never })
+    expect(await sites.list('p-work')).toEqual([])
+    await sites.clear('p-work', 'localhost', approval('p-work', 'localhost'))
+    expect(work.clearData).toHaveBeenCalledExactlyOnceWith({ origins: ['https://localhost', 'http://localhost'] })
+    expect(work.clearData.mock.calls[0]![0].origins).not.toContain('http://localhost:8080')
   })
 
   it('refuses without an approval for exactly this Profile and site, and clears nothing', async () => {

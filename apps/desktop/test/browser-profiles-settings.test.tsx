@@ -702,7 +702,8 @@ describe('Settings › Browser Profiles by keyboard', () => {
 })
 
 describe('Settings › Browser Profiles clears one site', () => {
-  const section = () => container.querySelector('[aria-label="Sites with sign-ins"]')!
+  beforeEach(() => { port.listProfileSites.mockReset(); port.clearProfileSite.mockReset() })
+  const section = () => container.querySelector('[aria-label="Sites with cookies"]')!
   const button = (text: string) => [...section().querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === text)
 
   it('reads sites only when asked, confirms in place, and clears only the confirmed site', async () => {
@@ -714,18 +715,43 @@ describe('Settings › Browser Profiles clears one site', () => {
 
     await act(async () => section().querySelector<HTMLButtonElement>('[aria-label="Clear github.com"]')!.click())
     const confirm = section().querySelector('[role="alertdialog"]')!
-    expect(confirm.textContent).toContain('Sign out of github.com and remove its site data in this Profile?')
+    expect(confirm.textContent).toContain('Clear cookies for github.com in Personal?')
+    expect(confirm.textContent).toContain('default ports')
+    expect(confirm.textContent).toContain('may sign you out')
     expect(document.activeElement?.textContent).toBe('Cancel')
     await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(section().querySelector('[role="alertdialog"]')).toBeNull()
     expect(port.clearProfileSite).not.toHaveBeenCalled()
 
     await act(async () => section().querySelector<HTMLButtonElement>('[aria-label="Clear github.com"]')!.click())
+    port.listProfileSites.mockResolvedValueOnce([{ site: 'example.com', cookies: 1 }])
     await act(async () => section().querySelector<HTMLButtonElement>('[role="alertdialog"] .danger-button')!.click())
     expect(port.clearProfileSite).toHaveBeenCalledExactlyOnceWith('p-personal', 'github.com',
       { kind: 'user-confirmed', operation: 'clear-site-data', scope: 'profile-site', profileId: 'p-personal', site: 'github.com' })
     expect([...section().querySelectorAll('li')].map(li => li.textContent)).toEqual(['example.com1 cookieClear…'])
-    expect(section().querySelector('[role="status"]')?.textContent).toBe('Signed out of github.com in Personal. Reload its open pages to see it.')
+    expect(section().querySelector('[role="status"]')?.textContent).toContain('Sign-out is unconfirmed')
+    expect(port.listProfileSites).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not infer sign-in state from the absence of cookies', async () => {
+    port.listProfileSites.mockResolvedValueOnce([])
+    await act(async () => button('Show sites')!.click())
+    expect(section().textContent).toContain('No sites with cookies found')
+    expect(section().textContent).toContain('Sites without cookies')
+  })
+
+  it('keeps the last observed list if verification fails and retries only the read', async () => {
+    port.clearProfileSite.mockClear()
+    await act(async () => button('Show sites')!.click())
+    await act(async () => section().querySelector<HTMLButtonElement>('[aria-label="Clear example.com"]')!.click())
+    port.listProfileSites.mockRejectedValueOnce(new Error('EBUSY'))
+    await act(async () => section().querySelector<HTMLButtonElement>('[role="alertdialog"] .danger-button')!.click())
+    expect(section().querySelector('[role="alert"]')?.textContent).toContain('couldn’t refresh')
+    expect(section().querySelectorAll('li')).toHaveLength(2)
+    port.listProfileSites.mockResolvedValueOnce([{ site: 'github.com', cookies: 1 }])
+    await act(async () => button('Refresh sites')!.click())
+    expect(section().querySelectorAll('li')).toHaveLength(1)
+    expect(port.clearProfileSite).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the site and says why when clearing is refused', async () => {
@@ -734,7 +760,7 @@ describe('Settings › Browser Profiles clears one site', () => {
     await act(async () => section().querySelector<HTMLButtonElement>('[aria-label="Clear example.com"]')!.click())
     await act(async () => section().querySelector<HTMLButtonElement>('[role="alertdialog"] .danger-button')!.click())
     expect([...section().querySelectorAll('li')].map(li => li.textContent)).toContain('example.com1 cookieClear…')
-    expect(section().querySelector('[role="alert"]')?.textContent).toContain('example.com was not cleared.')
+    expect(section().querySelector('[role="alert"]')?.textContent).toContain('Clearing example.com is unconfirmed.')
   })
 })
 
