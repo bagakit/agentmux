@@ -140,7 +140,7 @@ export function useHumanConnectors(active: boolean) {
 }
 
 const labels: Record<ContextCapability, string> = {
-  account: 'Account check', discover: 'Browse conversations', 'search-groups': 'Search joined groups', history: 'History', range: 'Date range', edits: 'Detect edits', deletions: 'Detect deletions',
+  account: 'Account check', discover: 'Browse conversations', 'search-groups': 'Search joined groups', 'search-direct': 'Find existing direct chats', history: 'History', range: 'Date range', edits: 'Detect edits', deletions: 'Detect deletions',
   'on-demand': 'On demand only', send: 'Send with approval', automation: 'Automation events',
   ingress: 'Incoming messages', publish: 'Publishing', rooms: 'Rooms', api: 'API'
 }

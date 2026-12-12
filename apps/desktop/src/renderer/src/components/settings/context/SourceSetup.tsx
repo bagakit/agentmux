@@ -85,7 +85,7 @@ export function AddSource({ active, initialAdapter, initialAccountId, initialFil
   const channelId = conversationId(chat)
   const { connectors } = useContext(PolicyCatalog)!
   const connector = connectors?.find(item => item.adapterId === account?.adapterId)
-  const picker = useConversationPicker(active ? account : undefined, connector?.capabilities.includes('search-groups'))
+  const picker = useConversationPicker(active ? account : undefined, connector?.capabilities)
   const canSave = active && account && !picker.open && validChannelId(account.adapterId, channelId)
   return <fieldset disabled={action.saving} className="source-setup">
     <ContextScene scene="addSource" />

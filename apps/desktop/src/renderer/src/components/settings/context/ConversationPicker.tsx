@@ -2,15 +2,16 @@ import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { NativeSelect, SearchInput, TextInput } from '@agentmux/client-ui/input'
-import type { ContextSource, HumanSource } from '@agentmux/core'
-import { humanConversationMatcher, type HumanConversation as Conversation } from '@agentmux/core/context-discovery'
+import type { ContextCapability, ContextSource, HumanSource } from '@agentmux/core'
+import { humanConversationMatcher, type HumanConversation } from '@agentmux/core/context-discovery'
 import { channelHint, ConversationIdHelp, humanConnectorName, validChannelId } from './HumanConnectorCatalog'
 import { useContextRead } from './useContextRead'
 import './ConversationPicker.css'
 
+type Conversation = HumanConversation & { kind?: 'Direct' | 'Group' }
 type Account = Omit<ContextSource, 'channelId'>
 type ConversationCursor = {
-  groupQuery: string | undefined
+  query: string | undefined
   after?: string
   loaded: Conversation[]
   visited: Set<string>
@@ -50,50 +51,82 @@ function ConversationLabel({ item, compact }: { item: Conversation; compact?: bo
       {item.name && <strong dir="auto">{item.name}</strong>}
       <code dir="ltr" title={id}>{short ? id.slice(0, 7) + '…' + id.slice(-6) : id}</code>
     </span>
+    {item.kind && <span className="conversation-choice__kind">{item.kind}</span>}
   </>
 }
 
 const ConversationOption = memo(function ConversationOption({ item, id, selected, activeRow, choose }: {
   item: Conversation; id: string; selected: boolean; activeRow: Ref<HTMLDivElement> | undefined; choose(item: Conversation): void
 }) {
-  return <div role="option" id={id} aria-label={item.name ? item.name + ' · ' + item.channelId : item.channelId}
+  return <div role="option" id={id} aria-label={[item.kind, item.name, item.channelId].filter(Boolean).join(' · ')}
     aria-selected={selected} ref={activeRow} className="conversation-choice" data-active={!!activeRow} onClick={() => choose(item)}>
     <ConversationLabel item={item} compact />
     {selected && <SemanticIcon name="control.checkbox-checked" size={16} aria-hidden="true" />}
   </div>
 })
 
-type PickerMode = 'groups' | 'browse'
-const firstPage = (groupQuery?: string): ConversationCursor => ({ groupQuery, loaded: [], visited: new Set() })
+type PickerMode = 'both' | 'groups' | 'direct' | 'browse'
+const firstPage = (query?: string): ConversationCursor => ({ query, loaded: [], visited: new Set() })
+const searchAction = { both: 'Search chats', groups: 'Search groups', direct: 'Find direct chats' }
 
-function ConversationList({ account, groups, selected, choose, close }: {
-  account: Account; groups: boolean; selected: string; choose(item: Conversation): void; close(): void
+// Show early hits from each native ranking without comparing unrelated scores.
+function combineChats(groups: Conversation[], direct: Conversation[]) {
+  const results: Conversation[] = []
+  const seen = new Set<string>()
+  function add(item: Conversation | undefined, kind: 'Group' | 'Direct') {
+    if (!item || seen.has(item.channelId)) return
+    seen.add(item.channelId)
+    results.push({ ...item, kind })
+  }
+  for (let i = 0; i < Math.max(groups.length, direct.length); ++i) {
+    add(groups[i], 'Group')
+    add(direct[i], 'Direct')
+  }
+  return results
+}
+
+function ConversationList({ account, mode, selected, choose, close }: {
+  account: Account; mode: PickerMode; selected: string; choose(item: Conversation): void; close(): void
 }) {
+  const search = mode !== 'browse'
+  const groups = mode === 'both' || mode === 'groups'
+  const direct = mode === 'both' || mode === 'direct'
   const [cursor, setCursor] = useState(() => firstPage())
   const [draft, setDraft] = useState('')
   const term = draft.trim()
-  const editing = groups && term !== cursor.groupQuery
-  const tooLong = groups && Array.from(term).length > 64
-  const { page, error, reload } = useContextRead(!groups || !!cursor.groupQuery, 'context.discover', {
-    ...account, ...(cursor.groupQuery && { groupQuery: cursor.groupQuery }), ...(cursor.after && { after: cursor.after })
+  const editing = search && term !== cursor.query
+  const limit = groups ? 64 : 50
+  const tooLong = search && Array.from(term).length > limit
+  const { page, error, reload } = useContextRead(!search || (groups && !!cursor.query), 'context.discover', {
+    ...account, ...(cursor.query && { groupQuery: cursor.query }), ...(cursor.after && { after: cursor.after })
   })
+  const directTooLong = direct && Array.from(cursor.query ?? '').length > 50
+  const people = useContextRead(direct && !!cursor.query && !directTooLong, 'context.discover',
+    { ...account, directQuery: cursor.query ?? '' })
   const mismatch = page && (page.adapterId !== account.adapterId || page.accountId !== account.accountId)
+  const wrongPeer = people.page && (people.page.adapterId !== account.adapterId || people.page.accountId !== account.accountId)
   const items = useMemo(() => page && !mismatch ? mergeConversations(cursor.loaded, page.conversations) : cursor.loaded,
     [cursor.loaded, page, mismatch])
   const next = page?.next
   const repeated = next && cursor.visited.has(next)
   const [highlight, setHighlight] = useState(selected)
   const results = useMemo(() => {
-    if (editing || mismatch) return []
-    return groups ? items : filterConversations(items, term)
-  }, [items, term, groups, mismatch, editing])
+    if (editing) return []
+    if (!search) return mismatch ? [] : filterConversations(items, term)
+    const found = mismatch ? [] : items
+    return direct ? combineChats(found, wrongPeer ? [] : people.page?.conversations ?? []) : found
+  }, [items, term, search, direct, mismatch, wrongPeer, people.page, editing])
   const index = Math.max(0, results.findIndex(item => item.channelId === highlight))
   const current = results[index]
   const listId = useId()
   const field = useRef<HTMLInputElement>(null)
   const row = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => { field.current?.focus() }, [])
-  useLayoutEffect(() => { row.current?.scrollIntoView({ block: 'nearest' }) }, [index, current])
+  // A later reply from the other search must not move Enter to a different chat.
+  useLayoutEffect(() => {
+    if (current && !highlight && direct) setHighlight(current.channelId)
+    row.current?.scrollIntoView({ block: 'nearest' })
+  }, [index, current, direct, highlight])
 
   function submit() {
     if (!term || tooLong || !editing) return
@@ -102,12 +135,19 @@ function ConversationList({ account, groups, selected, choose, close }: {
   }
 
   const count = results.length
-  const status = !page ? (groups ? 'Searching groups…' : 'Loading conversations…') :
-    !count && groups ? (next ? 'No groups on this page.' : 'No groups found. Try another keyword or enter an ID.') :
+  const directCount = people.page?.conversations.length ?? 0
+  const status = search ? [
+    groups && !mismatch && !error && (!page ? 'Searching groups…' : items.length === 1 ? '1 group' : items.length + ' groups'),
+    direct && !wrongPeer && !people.error && !directTooLong && (!people.page ? 'Searching direct chats…' :
+      directCount === 1 ? '1 direct chat' : directCount + ' direct chats')
+  ].filter(Boolean).join(' · ') :
+    !page ? 'Loading conversations…' :
     !count && term ? 'No matches in loaded conversations.' :
     !count ? (next ? 'No conversations on this page.' : 'No conversations found. Try Enter ID.') :
-    groups ? (count === 1 ? '1 group found' : count + ' groups found') :
     term ? count + ' of ' + items.length + ' loaded' : count + ' loaded'
+  const empty = search && !people.page?.refine && !count && !next && !mismatch && !wrongPeer && (!groups || page) && (!direct || people.page)
+  const label = mode === 'both' ? 'Search groups and direct chats' : groups ? 'Search joined groups' :
+    direct ? 'Find direct chats by name' : 'Filter loaded conversations'
 
   return <div className="conversation-list" onKeyDown={event => {
     if (event.key === 'Escape') {
@@ -119,12 +159,12 @@ function ConversationList({ account, groups, selected, choose, close }: {
     <div className="conversation-list__input">
       <SearchInput ref={field} role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={current ? listId + '-' + index : undefined}
-        aria-label={groups ? 'Search joined groups' : 'Filter loaded conversations'}
-        placeholder={groups ? 'Search joined groups' : 'Filter loaded names or IDs'}
+        aria-label={label}
+        placeholder={search ? label : 'Filter loaded names or IDs'}
         value={draft} clearLabel="Clear search" spellCheck={false}
         onValueChange={value => {
           setDraft(value)
-          if (groups && !value.trim()) setCursor(firstPage())
+          if (search && !value.trim()) setCursor(firstPage())
           setHighlight('')
         }}
         onKeyDown={event => {
@@ -138,41 +178,53 @@ function ConversationList({ account, groups, selected, choose, close }: {
             setHighlight(results[(next + results.length) % results.length]!.channelId)
           }
         }} />
-      {groups && <Button variant="primary" disabled={!editing || !term || tooLong} onClick={submit}>Search</Button>}
+      {search && <Button variant="primary" disabled={!editing || !term || tooLong} onClick={submit}>Search</Button>}
     </div>
-    {groups && <small>Search sends your keyword to the platform via {humanConnectorName(account.adapterId)}. Only joined groups are included.</small>}
+    {search && <small>Search sends your keyword to {humanConnectorName(account.adapterId)} for {
+      mode === 'both' ? 'joined groups and people you’ve chatted with' : groups ? 'joined groups' : 'people you’ve chatted with'}.</small>}
     <div className="conversation-list__results" id={listId} role="listbox" aria-label="Conversations">
       {results.map((item, i) => <ConversationOption key={item.channelId} item={item} id={listId + '-' + i}
         selected={item.channelId === selected} activeRow={i === index ? row : undefined} choose={choose} />)}
     </div>
-    {tooLong ? <p role="alert">Use up to 64 characters.</p> :
-      editing ? null :
-      mismatch ? <p role="alert">Account changed. Check the account again.</p> :
-      repeated ? <p role="alert">The service returned a previous page. Reopen the list to try again.</p> :
-      error ? <div className="context-line context-notice" role="alert">
+    {tooLong ? <p role="alert">Use up to {limit} characters.</p> : !editing && <>
+      {(mismatch || wrongPeer) && <p role="alert">Account changed. Check the account again.</p>}
+      {repeated && <p role="alert">The service returned a previous page. Reopen the list to try again.</p>}
+      {error && <div className="context-line context-notice" role="alert">
         <div><strong>{groups ? 'Couldn’t search groups' : 'Couldn’t load conversations'}</strong><p>{error}</p></div>
-        <Button onClick={reload}>Retry</Button>
-      </div> :
-      <div className="conversation-list__footer">
-        <span role="status">{status}</span>
-        {next && <Button onClick={() => {
+        <Button onClick={reload}>{mode === 'both' ? 'Retry groups' : 'Retry'}</Button>
+      </div>}
+      {people.error && <div className="context-line context-notice" role="alert">
+        <div><strong>Couldn’t find direct chats</strong><p>{people.error}</p></div>
+        <Button onClick={people.reload}>Retry direct chats</Button>
+      </div>}
+      {directTooLong && <p role="status">Use up to 50 characters to include direct chats.</p>}
+      {people.page?.refine && !wrongPeer && <p role="status">More direct chats match. Try a more specific name.</p>}
+      {status && <div className="conversation-list__footer">
+        <span role="status">{empty ? 'No chats found. Try another name or enter an ID.' : status}</span>
+        {next && !mismatch && !repeated && <Button onClick={() => {
           field.current?.focus({ preventScroll: true })
           setCursor({ ...cursor, loaded: items, after: next, visited: new Set(cursor.visited).add(next) })
-        }}>Load more</Button>}
+        }}>{direct ? 'More groups' : 'Load more'}</Button>}
       </div>}
+    </>}
   </div>
 }
 
-export function useConversationPicker(account: Account | undefined, canSearch = false) {
+export function useConversationPicker(account: Account | undefined, capabilities?: readonly ContextCapability[]) {
   const [open, show] = useState<PickerMode>()
   useLayoutEffect(() => { show(undefined) }, [account])
-  return { account, open, show, canSearch }
+  const groups = capabilities?.includes('search-groups')
+  const direct = capabilities?.includes('search-direct')
+  const mode = groups ? direct ? 'both' : 'groups' : direct ? 'direct' : undefined
+  return { account, open, show, mode } as const
 }
 
 export function ConversationPicker({ picker, choice, onSelect, children }: {
   picker: ReturnType<typeof useConversationPicker>; choice: ConversationChoice; onSelect(value: ConversationChoice): void; children?: ReactNode
 }) {
-  const { account, open, show, canSearch } = picker
+  const { account, open, show, mode } = picker
+  const searching = open && open !== 'browse'
+  const searchMode = searching ? open : mode
   const focusManual = useRef(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const channelId = conversationId(choice)
@@ -193,14 +245,14 @@ export function ConversationPicker({ picker, choice, onSelect, children }: {
       <div className="conversation-picker__row">
         {choice && !manual && <div className="conversation-choice" role="status"><ConversationLabel item={choice} /></div>}
         <div className="conversation-picker__actions">
-          {(canSearch || open === 'groups') && <Button aria-expanded={open === 'groups'}
+          {searchMode && <Button aria-expanded={!!searching}
             variant={choice === undefined && !open ? 'primary' : 'secondary'}
-            onClick={event => toggle('groups', event.currentTarget)}>
-            {open === 'groups' ? 'Close search' : 'Search groups'}
+            onClick={event => toggle(searchMode, event.currentTarget)}>
+            {searching ? 'Close search' : searchAction[searchMode]}
           </Button>}
-          <Button aria-expanded={open === 'browse'} variant={!canSearch && choice === undefined && !open ? 'primary' : 'secondary'}
+          <Button aria-expanded={open === 'browse'} variant={!searchMode && choice === undefined && !open ? 'primary' : 'secondary'}
             onClick={event => toggle('browse', event.currentTarget)}>
-            {!open && (!canSearch || (choice && !manual)) && <SemanticIcon name={choice && !manual ? 'action.edit' : 'action.search'} size={13} aria-hidden="true" />}
+            {!open && (!searchMode || (choice && !manual)) && <SemanticIcon name={choice && !manual ? 'action.edit' : 'action.search'} size={13} aria-hidden="true" />}
             {open === 'browse' ? 'Close list' : choice && !manual ? 'Change conversation' : 'Browse conversations'}
           </Button>
           {(choice === undefined || open) && <Button onClick={() => {
@@ -210,7 +262,7 @@ export function ConversationPicker({ picker, choice, onSelect, children }: {
           }}>Enter ID</Button>}
         </div>
       </div>
-      {open ? <ConversationList key={open} groups={open === 'groups'} account={account} selected={channelId} close={close} choose={item => { onSelect(item); close() }} /> :
+      {open ? <ConversationList key={open} mode={open} account={account} selected={channelId} close={close} choose={item => { onSelect(item); close() }} /> :
         manual && <div>
           <label>Conversation ID
             <TextInput aria-label="Conversation ID" spellCheck={false} value={choice}

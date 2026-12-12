@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
-import { chatPage, chats, groupSearchPage, joinedGroupTypes, invalid, messagePage, messagePageBytes, messages, record } from './feishu-history.js'
+import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, messagePage, messagePageBytes, messages, record } from './feishu-history.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuTextBody } from '../adapters/feishu/protocol.js'
@@ -91,7 +91,7 @@ function matchesText(body: unknown, expected: string) {
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
   return {
     adapterId: 'feishu',
-    capabilities: ['account', 'discover', 'search-groups', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
+    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
     nativeAccount(accountId) {
       return isOpenId(accountId) ? { namespace: 'feishu', accountId } : undefined
     },
@@ -106,6 +106,14 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       await assertCurrent()
       signal?.throwIfAborted()
       return page.decode(await request(chats + '?' + new URLSearchParams(page.params), token, signal))
+    },
+    async searchDirect(accountId, query, assertCurrent, signal) {
+      const { token } = await userIdentity(directory, signal, accountId)
+      const body = JSON.stringify({ query, filter: { has_contact: true } })
+      await assertCurrent()
+      signal?.throwIfAborted()
+      const data = await request('/contact/v3/users/search?page_size=' + directSearchSize, token, signal, { kind: 'search', body })
+      return directSearchPage(data, 'api')
     },
     async searchGroups(accountId, query, after, assertCurrent, signal) {
       const { params } = chatPage(after)

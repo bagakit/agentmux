@@ -3,7 +3,7 @@ import { rpcRecord } from '../rpc-data.js'
 
 /** User-account channels have no bot binding, raw credentials or caller-selected API path. */
 export type ContextSource = { adapterId: string; accountId: string; channelId: string }
-export const contextCapabilities = ['account', 'discover', 'search-groups', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
+export const contextCapabilities = ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
 export type ContextCapability = typeof contextCapabilities[number]
 /** UTC epoch milliseconds. Includes from and excludes to. */
 export type ContextRange = { from: number; to: number }
@@ -33,6 +33,9 @@ export type UserContextChannel = {
   discover?(accountId: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<ConversationPage>
   /** Submit an explicit keyword to this account's platform for joined groups only. Preserve native rank. */
   searchGroups?(accountId: string, query: string, after: string | undefined, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<ConversationPage>
+  /** Find existing direct conversations by peer. A truncated result must be narrowed by the user. */
+  searchDirect?(accountId: string, query: string, assertCurrent: () => Promise<void>, signal?: AbortSignal):
+    Promise<Pick<ConversationPage, 'conversations'> & { refine?: true }>
   /** Build a durable first-page cursor, or reopen the same unfinished window without its page token. No I/O. */
   openWindow?(source: ContextSource, cursor: string | null, range?: ContextRange): string
   /** Freeze an initial live window from this inclusive UTC millisecond. Unlike a backfill,

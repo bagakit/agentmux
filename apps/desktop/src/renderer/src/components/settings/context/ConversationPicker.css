@@ -53,6 +53,7 @@
   background: color-mix(in srgb, var(--green) 14%, var(--surface-1));
   color: var(--text);
 }
+.conversation-choice__kind { font-size: var(--fs-meta); color: var(--text-2); }
 .conversation-choice__label { display: grid; flex: 1; min-width: 0; }
 .conversation-choice__label strong { font-weight: 550; font-size: var(--fs-prose); }
 .context-settings .conversation-choice__label code { color: var(--text-2); }

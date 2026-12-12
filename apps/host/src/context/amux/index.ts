@@ -46,8 +46,16 @@ export class ContextMux implements UserContextPort {
       case 'context.query': return this.store.query(input as UserContextParamsMap['context.query'], this.adapters.nativeAccount)
       case 'context.around': return this.store.around(input as UserContextParamsMap['context.around'])
       case 'context.discover': {
-        const { adapterId, accountId, after, groupQuery } = input as UserContextParamsMap['context.discover']
+        const { adapterId, accountId, after, groupQuery, directQuery } = input as UserContextParamsMap['context.discover']
         const channel = this.adapters.channel(adapterId)
+        const current = () => caller.assertCurrent()
+        if (directQuery !== undefined) {
+          if (!channel.searchDirect || !channel.capabilities?.includes('search-direct'))
+            throw new AgentMuxError('Direct chat search unavailable. Browse conversations or enter an exact ID.', 'CONTROL_UNAVAILABLE')
+          const { conversations, refine } = await channel.searchDirect(accountId, directQuery, current, caller.signal)
+          await current()
+          return { adapterId, accountId, conversations, next: null, ...(refine && { refine }) }
+        }
         const scope = groupQuery === undefined ? [adapterId, accountId] : [adapterId, accountId, 'search-groups', groupQuery]
         let cursor: string | undefined
         if (after) {
@@ -59,7 +67,6 @@ export class ContextMux implements UserContextPort {
           if (typeof position !== 'string' || !position) denied()
           cursor = position
         }
-        const current = () => caller.assertCurrent()
         let page
         if (groupQuery !== undefined) {
           if (!channel.searchGroups || !channel.capabilities?.includes('search-groups'))

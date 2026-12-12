@@ -1,5 +1,5 @@
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
-import { chatPage, chats, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages } from './feishu-history.js'
+import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, unconfirmed } from './lark-cli.js'
@@ -104,6 +104,10 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
     read(path: typeof chats | typeof messages, params: Record<string, string>, assertCurrent: () => Promise<void>) {
       return read(get(path), params, assertCurrent, path === messages ? messagePageBytes : undefined)
     },
+    searchDirect(query: string, assertCurrent: () => Promise<void>) {
+      return read(['contact', '+search-user', ...asUser, '--query', query, '--has-chatted',
+        '--page-size', String(directSearchSize)], undefined, assertCurrent)
+    },
     searchGroups(query: string, after: string | undefined, assertCurrent: () => Promise<void>) {
       const args = ['im', '+chat-search', ...asUser, '--query', query,
         '--search-types', joinedGroupTypes.join(','), '--page-size', String(discoverySize)]
@@ -116,7 +120,7 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
 export function createFeishuCliContextChannel(): UserContextChannel {
   return {
     adapterId,
-    capabilities: ['account', 'discover', 'search-groups', 'history', 'range', 'edits', 'deletions', 'on-demand'],
+    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'on-demand'],
     nativeAccount(accountId) {
       const account = parseAccount(accountId)
       return account && { namespace: account.brand, accountId: account.openId }
@@ -126,6 +130,10 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     },
     async account(signal, expected) {
       return (await verify(expected === undefined ? undefined : selection(expected), signal)).accountId
+    },
+    async searchDirect(accountId, query, assertCurrent, signal) {
+      const user = await verify(selection(accountId), signal)
+      return directSearchPage(await user.searchDirect(query, assertCurrent), 'cli')
     },
     async searchGroups(accountId, query, after, assertCurrent, signal) {
       const user = await verify(selection(accountId), signal)

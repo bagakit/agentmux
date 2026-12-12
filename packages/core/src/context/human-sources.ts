@@ -19,12 +19,16 @@ export type HumanSource = {
   /** With partial coverage this is the pending backfill, otherwise the last finished backfill. */
   range: ContextRange | null
 }
+type ContextAccount = Pick<ContextSource, 'adapterId' | 'accountId'>
 type SourceMutation = { source: ContextSource; expectedRevision?: string }
 type SourcePolicy = Pick<HumanSource, 'enabled' | 'retention'>
 export type HumanSourceParamsMap = {
   'context.query': ContextQuery
   'context.around': ContextAround
-  'context.discover': { adapterId:string; accountId:string; after?:string; groupQuery?:string }
+  'context.discover': ContextAccount & (
+    { after?: string; groupQuery?: string; directQuery?: never } |
+    { directQuery: string; after?: never; groupQuery?: never }
+  )
   'context.accounts': { adapterId: string }
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
@@ -37,7 +41,7 @@ export type HumanSourceParamsMap = {
 export type HumanSourceResultMap = {
   'context.query': ContextQueryResult
   'context.around': ContextAroundResult
-  'context.discover': { adapterId:string; accountId:string; conversations:{channelId:string; name?:string}[]; next:string|null }
+  'context.discover': { adapterId:string; accountId:string; conversations:{channelId:string; name?:string}[]; next:string|null; refine?:true }
   'context.accounts': { adapterId: string; accountIds: string[]; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
@@ -57,7 +61,7 @@ export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod 
   typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
 
 const fields = {
-  'context.discover':['adapterId','accountId','after','groupQuery'],
+  'context.discover':['adapterId','accountId','after','groupQuery','directQuery'],
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
@@ -83,9 +87,13 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       id(p.adapterId,code)
       id(p.accountId,code)
       if ('after' in p) discoveryPosition(p.after,code)
-      if ('groupQuery' in p) {
-        if (typeof p.groupQuery !== 'string' || !p.groupQuery.trim() || Array.from(p.groupQuery.trim()).length > 64 || /[\0-\x1f\x7f]/u.test(p.groupQuery)) invalid(code)
-        p.groupQuery = p.groupQuery.trim()
+      if ('directQuery' in p && ('after' in p || 'groupQuery' in p)) invalid(code)
+      for (const key of ['groupQuery', 'directQuery'] as const) {
+        if (!(key in p)) continue
+        const term = p[key]
+        if (typeof term !== 'string' || !term.trim() || Array.from(term.trim()).length > (key === 'directQuery' ? 50 : 64) ||
+          /[\0-\x1f\x7f]/u.test(term)) invalid(code)
+        p[key] = term.trim()
       }
       break
     case 'context.accounts':
@@ -153,9 +161,11 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   if (method==='context.around') return parseAroundResult(value,input as ContextAround) as HumanSourceResultMap[M]
   if (method==='context.discover') {
     const request = input as HumanSourceParamsMap['context.discover']
-    const page = rpcRecord(value,['adapterId','accountId','conversations','next'],protocol)
+    const page = rpcRecord(value,['adapterId','accountId','conversations','next','refine'],protocol)
+    const direct = request.directQuery !== undefined
+    if (direct && page.next !== null || 'refine' in page && (!direct || page.refine !== true)) invalid()
     if (page.adapterId!==request.adapterId || page.accountId!==request.accountId ||
-      !Array.isArray(page.conversations) || page.conversations.length>50 || page.next!==null && discoveryPosition(page.next)===request.after) invalid()
+      !Array.isArray(page.conversations) || page.conversations.length > (direct ? 30 : 50) || page.next!==null && discoveryPosition(page.next)===request.after) invalid()
     const seen = new Set<string>()
     for (const raw of page.conversations) {
       const item = rpcRecord(raw,['channelId','name'],protocol)
