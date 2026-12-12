@@ -43,6 +43,7 @@ import { GOAL_DELEGATION_METHODS } from './goal-delegation-methods.js'
 import type { GoalDelegationParamsMap, GoalDelegationResultMap } from './goal-delegation.js'
 import { AGENTMUX_RPC_MOTE_AVATAR_WRITE_METHODS, type MoteAvatarParameterMap, type MoteAvatarResultMap, type MoteAvatarMethod } from './mote/avatar-write.js'
 import { AGENTMUX_RPC_MOTE_AVATAR_METHODS } from './mote/avatar-series.js'
+import type { ProjectFact, ProjectTopicFact } from './project-model.js'
 import { AGENTMUX_RPC_TOPIC_METHODS } from './public-rpc-topics.js'
 import type { TopicParameterMap, TopicResultMap, TopicMethod } from './public-rpc-topics.js'
 import { AGENTMUX_RPC_FILE_METHODS } from './public-rpc-files.js'
@@ -305,7 +306,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'space.project-topic.archive': import('./project-topic.js').ArchiveProjectTopic
   'space.project-topic.transfer': import('./project-topic.js').TransferProjectTopic
   'space.project-topic.delete': import('./project-topic.js').DeleteProjectTopic
-  'project.ls': { spaceId?: string }
+  'project.ls': { spaceId?: string; materials?: boolean }
   'space.state': Record<string, never>
   'space.agent-locations': { runtimeId: string; agentSessionIds: string[] }
   'space.commit': import('./spatial-state.js').AgentMuxSpatialCommit
@@ -466,7 +467,11 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'space.project-topic.archive': import('./project-topic.js').ProjectTopicMutationReceipt
   'space.project-topic.transfer': import('./project-topic.js').ProjectTopicMutationReceipt
   'space.project-topic.delete': import('./project-topic.js').ProjectTopicMutationReceipt
-  'project.ls': import('./project-model.js').ProjectCatalog & { revision: number | null }
+  'project.ls': {
+    revision: number | null
+    projects: ProjectFact[]
+    topics: (Omit<ProjectTopicFact, 'materials'> & { materials?: ProjectTopicFact['materials'] })[]
+  }
   'space.state': { state: import('./spatial-state.js').AgentMuxSpatialState | null }
   'space.agent-locations': { runtimeId: string; catalog: import('./space-control.js').AgentMuxSpaceCatalog }
   'space.commit': { state: import('./spatial-state.js').AgentMuxSpatialState }

@@ -553,7 +553,7 @@ const NATIVE_FIELDS = {
   'space.link.ensure': ['target','operationId'], 'space.link.resolve': ['address'],
   'space.snapshot': ['reference'], 'space.apply': ['reference','expectedRevision','changes'], 'space.watch': ['reference','after'],
   'space.project-topic.create': ['spaceId','sourceZoneId','topicId','title','expectedRevision'],
-  'project.ls': ['spaceId'],
+  'project.ls': ['spaceId', 'materials'],
   'space.state': [], 'space.commit': ['expectedRevision','graph','allowEntityRemoval','removedProjectGroupIds'],
   'space.agent-locations': ['runtimeId','agentSessionIds'],
   'space.resolve': ['tabId','regionId','direction'],
@@ -4530,6 +4530,8 @@ export class AgentMuxRpcService {
         break
       }
       case 'project.ls': {
+        if (p.materials !== undefined && typeof p.materials !== 'boolean')
+          throw new AgentMuxError('Choose whether to include Topic materials with a boolean.', 'INVALID_CONTROL_REQUEST')
         const scope = p.spaceId === undefined ? undefined : rpcString(p.spaceId, 'Project Space')
         const state = await this.spatial.read()
         if (!state) {
@@ -4537,11 +4539,13 @@ export class AgentMuxRpcService {
           break
         }
         const catalog = projectCatalog(state.graph)
-        // Keep original ownership and references even in a scoped view.
-        result = scope === undefined ? { revision: state.revision, ...catalog } : {
+        // Keep the original ownership and references, including in a scoped view.
+        const topics = scope === undefined ? catalog.topics : catalog.topics.filter(topic => topic.spaceIds.includes(scope))
+        result = {
           revision: state.revision,
-          projects: catalog.projects.filter(project => project.spaceId === scope),
-          topics: catalog.topics.filter(topic => topic.spaceIds.includes(scope))
+          projects: scope === undefined ? catalog.projects : catalog.projects.filter(project => project.spaceId === scope),
+          // Existing clients validate the exact set of fields.
+          topics: p.materials ? topics : topics.map(({ materials: _materials, ...topic }) => topic)
         }
         break
       }

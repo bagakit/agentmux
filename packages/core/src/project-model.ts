@@ -1,8 +1,11 @@
 import { AgentMuxError } from './errors.js'
 import type { TopicCategory } from './public-rpc-topics.js'
 import { homeZoneId } from './space-identity.js'
+import { projectTopicMaterials, type ProjectTopicMaterials } from './project-topic-address.js'
 import type { AgentMuxSpaceFact, AgentMuxZoneFact } from './space-control.js'
 import type { AgentMuxSpatialGraph, SpatialJson } from './spatial-graph.js'
+
+export type { ProjectTopicMaterials } from './project-topic-address.js'
 
 /** A read model over original spatial facts. No layout or Session scan is required. */
 export type ProjectGraph = Pick<AgentMuxSpatialGraph, 'spaces' | 'zones' | 'bindings' | 'resources'>
@@ -33,6 +36,8 @@ export type ProjectTopicFact = {
   spaceIds: string[]
   ownerSpaceId: string | null
   source: 'managed' | 'directory'
+  /** Paths relative to this Zone. Files confirms whether the materials exist. */
+  materials: ProjectTopicMaterials | null
   title: string | null
   archived: boolean | null
   hostId: string | null
@@ -127,6 +132,7 @@ function resolveTopic(zone: AgentMuxZoneFact, bindings: string[], members: Proje
   const original = typeof origin?.spaceId === 'string' ? spaces.get(origin.spaceId) : undefined
   if (origin?.contentKind === 'mote' || original?.kind === 'mote') return
   const resource = { zoneId, workspaceId, hostId, directoryPath }
+  const located = !!hostId && !!workspaceId && !!directoryPath
   const spaceIds = members.map(project => project.spaceId)
   let topic: ProjectTopicFact
   let unclaimed = false
@@ -139,6 +145,8 @@ function resolveTopic(zone: AgentMuxZoneFact, bindings: string[], members: Proje
       origin?.workspaceId === workspaceId && origin.contentKind === undefined && origin.topicId === undefined &&
       (origin.directoryPath === undefined || directoryPath === null || origin.directoryPath === directoryPath))
     topic = { ...resource, source: 'directory', topicId: projectTopic.topicId, title: projectTopic.title,
+      materials: located && (zone.kind === 'directory' || zone.kind === 'worktree')
+        ? projectTopicMaterials('directory', projectTopic.topicId) : null,
       archived: projectTopic.archived ?? false, spaceIds, ownerSpaceId: confirmed ? owner.spaceId : null }
   } else {
     if (zone.kind !== 'home' && zone.kind !== 'unknown' ||
@@ -155,6 +163,7 @@ function resolveTopic(zone: AgentMuxZoneFact, bindings: string[], members: Proje
     const content = metadata?.get(zoneId)
     const verified = content?.topicId === topicId ? content : undefined
     topic = { ...resource, source: 'managed', topicId, spaceIds,
+      materials: located && zone.kind === 'home' ? projectTopicMaterials('managed', topicId) : null,
       ownerSpaceId: candidates.length === 1 ? candidates[0]!.spaceId : null,
       title: verified?.title ?? null, archived: verified?.archived ?? null }
   }

@@ -1,5 +1,6 @@
 import { AgentMuxError } from './errors.js'
-import { deriveObjectId, isObjectId } from './object-id.js'
+import { isObjectId } from './object-id.js'
+import { projectTopicZoneId } from './project-topic-address.js'
 import { legacyProjectLinksResourceKey, projectLinksResourceEquivalent, projectLinksResourceKey } from './public-rpc-project-links.js'
 import { isProjectDirectory, isProjectSpace, originalTopicZone, projectCatalog, type ProjectTopicOrigin } from './project-model.js'
 import type { AgentMuxSpatialGraph } from './spatial-graph.js'
@@ -33,17 +34,7 @@ export function isProjectTopic(value: unknown): value is ProjectTopic {
     (t.archived === undefined || typeof t.archived === 'boolean')
 }
 
-const materialsRoot = '.amux/topics'
-
-/** Relative to the original directory Zone. Titles and display projects never participate. */
-export function projectTopicMaterialsPath(topicId: string): string {
-  if (!isObjectId(topicId)) throw new AgentMuxError('Choose an existing directory Topic.', 'INVALID_CONTROL_REQUEST')
-  return `${materialsRoot}/${topicId}`
-}
-
-export function projectTopicZoneId(topicId: string): string {
-  return deriveObjectId('project-topic-zone', topicId)
-}
+export { projectTopicMaterialsPath, projectTopicZoneId } from './project-topic-address.js'
 
 export function isProjectTopicZone(value: unknown, zoneId: unknown, kind: unknown): value is ProjectTopic {
   return isProjectTopic(value) && kind !== 'home' && zoneId === projectTopicZoneId(value.topicId)

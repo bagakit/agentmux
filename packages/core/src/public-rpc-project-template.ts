@@ -1,6 +1,6 @@
 import { AgentMuxError } from './errors.js'
 import { isObjectId } from './object-id.js'
-import { projectTopicMaterialsPath, projectTopicZoneId } from './project-topic.js'
+import { knowledgeOverviewPath, projectTopicMaterialsPath, projectTopicZoneId } from './project-topic-address.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { parseTopicKnowledgeResource, sameTopicKnowledgeResource, type TopicKnowledgeResource } from './public-rpc-topics.js'
 
@@ -11,8 +11,8 @@ type TemplateEntry = { path: string; kind: 'directory' | 'file'; reusable: boole
 export function projectTemplateEntries(topicId?: string): TemplateEntry[] {
   const entries: TemplateEntry[] = []
   let prefix = ''
-  if (topicId !== undefined) {
-    const folder = projectTopicMaterialsPath(topicId)
+  const folder = topicId === undefined ? '.' : projectTopicMaterialsPath(topicId)
+  if (folder !== '.') {
     for (const segment of folder.split('/')) {
       const path = prefix + segment
       entries.push({ path, kind: 'directory', reusable: path !== folder })
@@ -20,7 +20,7 @@ export function projectTemplateEntries(topicId?: string): TemplateEntry[] {
     }
   }
   return entries.concat([
-    { path: prefix + 'README.md', kind: 'file', reusable: false },
+    { path: knowledgeOverviewPath(folder), kind: 'file', reusable: false },
     { path: prefix + 'refs', kind: 'directory', reusable: false },
     { path: prefix + 'outcome', kind: 'directory', reusable: false }
   ])

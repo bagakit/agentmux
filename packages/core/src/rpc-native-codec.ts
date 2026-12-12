@@ -113,6 +113,7 @@ import { parseFileUploadIdentity, parseFileUploadParams, parseFileUploadResult }
 import { isDeepStrictEqual } from 'node:util'
 import { homeZoneId } from './space-identity.js'
 import { projectTopicZoneId, isProjectTopic } from './project-topic.js'
+import { projectTopicMaterials } from './project-topic-address.js'
 import { assertAgentMuxSpatialGraph } from './spatial-graph.js'
 import { normalizeAgentTimelineMutation } from './session-timeline.js'
 import { normalizeSessionHistoryPage, sessionHistoryWithoutMetrics } from './session-history.js'
@@ -1343,7 +1344,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
           }
         })
         array(p.topics, item => {
-          const row = record(item, ['topicId', 'zoneId', 'spaceIds', 'ownerSpaceId', 'source', 'title', 'archived', 'hostId', 'workspaceId', 'directoryPath'])
+          const row = record(item, ['topicId', 'zoneId', 'spaceIds', 'ownerSpaceId', 'source', 'title', 'archived', 'hostId', 'workspaceId', 'directoryPath', 'materials'])
           string(row.topicId); string(row.zoneId); string(row.workspaceId); string(row.ownerSpaceId, true)
           string(row.hostId, true); string(row.directoryPath, true); member(row.source, ['directory', 'managed'])
           if (row.title !== null) text(row.title)
@@ -1367,6 +1368,13 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
             if (project.owned && project.owned.has(id) !== (space === row.ownerSpaceId)) fail()
             if (project.directories?.has(id) && (row.source !== 'directory' || project.hostId !== row.hostId || row.directoryPath === null)) fail()
             if (space === row.ownerSpaceId) project.legacyOwned?.push(id)
+          }
+          if (row.materials !== undefined && input.materials !== true) fail()
+          if (row.materials != null) {
+            const address = record(row.materials, ['path', 'overview', 'template'])
+            const expected = projectTopicMaterials(row.source as 'managed' | 'directory', row.topicId as string)
+            if (!row.hostId || !row.directoryPath || !(row.topicId as string).trim() || !expected || address.path !== expected.path ||
+                address.overview !== expected.overview || address.template !== expected.template) fail()
           }
           seen.add(id)
         })
