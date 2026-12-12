@@ -82,9 +82,15 @@ expectedRevision, action ("add" or "remove") and source with kind ("directory" o
 zoneId and zonePath. Removing a reference leaves original files in place. Inclusion
 does not add startup instructions.
 
-Only for an explicitly requested empty-directory template, run
+For an explicitly requested knowledge template, run
 `topic knowledge template --input FILE` with spaceId, resource and action "preview".
-Review the actual targets. To proceed, use the same target with action "apply",
+Omit topicId only to initialize the empty working directory itself.
+For a directory Topic, include its topicId and original Zone in the owning project.
+This targets `.amux/topics/<topicId>/` under that working directory, even when
+the project has other files. Review the paths to README.md, refs and outcome.
+The preview may reuse existing parent directories. It must never replace a Topic
+folder. Creating materials does not change the working directory or add a source.
+Use the same target, including any topicId, with action "apply",
 a new operationId and expectedPreview from that preview. Check every item. After
 a partial or unknown write use action "inspect" with the original operationId
 and target. Current files cannot confirm a lost write receipt. Never replay
