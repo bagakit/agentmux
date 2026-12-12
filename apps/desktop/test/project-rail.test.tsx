@@ -242,6 +242,16 @@ describe('Project Rail selection and running signals', () => {
     expect(markup).toContain('#agentmux-icon-object.topic')
   })
 
+  it('keeps the folder path without inventing a worktree or showing zero Sessions', () => {
+    fixture.state.config = structuredClone(config)
+    fixture.state.sessions = []
+    const surface = document.createElement('aside')
+    surface.innerHTML = renderRail()
+    const detail = surface.querySelector('[data-workspace-id="project-a"]')?.getAttribute('aria-description')
+    expect(detail).toContain(_hygiene_fixturePath('alpha'))
+    expect(detail).not.toMatch(/worktrees?|0 sessions/i)
+  })
+
   it('counts running Agents in the badge, not worktrees', () => {
     // 这一条守的是**代码与设计文档的漂移**，不是样式：徽章此前显示 project.workspaces.length
     // （worktree 数），而密度合同《身份归属》写明这行答的是"在跑几个 Agent"。用户报"数字不准"，

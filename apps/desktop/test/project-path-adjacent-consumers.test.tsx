@@ -43,7 +43,9 @@ describe('actual adjacent project path consumers', () => {
   it.each([[local, false, '~/projects/one'], [local, true, path], [remote, false, path]] as const)(
     'keeps project body, hover, and the current branch consistent for %j / absolute=%s', async (host, absolute, expected) => {
       const workspaces = await mount(host, absolute)
-      expect(titles('[data-workspace-id="one"].project-rail-row')[0]).toBe(`${expected} · 1 worktree · 0 sessions`)
+      const detail = dom.container.querySelector('[data-workspace-id="one"].project-rail-row')?.getAttribute('aria-description')
+      expect(detail?.split('\n')).toEqual(expect.arrayContaining([expected, '1 worktree']))
+      expect(detail).not.toContain('0 sessions')
       expect(titles('.breadcrumbs strong')).toEqual([expected])
       const launcher = dom.container.querySelector<HTMLElement>('.launcher-environment__path')!
       expect(launcher).not.toBeNull()
@@ -56,7 +58,7 @@ describe('actual adjacent project path consumers', () => {
   it('reacts to the existing preference both ways without changing resource identity', async () => {
     const workspaces = await mount(local)
     const config = useAppStore.getState().config!
-    const group = () => titles('.project-rail-group__header')[0]!
+    const group = () => dom.container.querySelector('.project-rail-group__header')?.getAttribute('aria-description')
     expect(group()).toBe('~/projects · 2 projects')
     await act(async () => useAppStore.setState({ config: { ...config, copyPathsAsAbsolute: true } }))
     expect(titles('.breadcrumbs strong')).toEqual([path])
