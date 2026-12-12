@@ -9,14 +9,21 @@ Review authorized episodes only. Preserve the current method. Adoption requires 
 
 [Method](../../protocols/knowledge-consolidation.amux.prompt.md#method "amux:include")
 
-Trace a later decision back to its effective approvals and saved rule. Ignore
+Start with the authorized user corrections and signed decisions in this review window,
+including those with no ticket, no index change or no later failure. Follow each to
+its original by stable identity and scope. Check the latest effective decision,
+including renames and withdrawals. Repeated Agent summaries are one lead. Ignore
 expired exceptions, unapproved suggestions and repeated copies of one error.
 If the original is already correct, leave it alone.
 
 For a managed scope run amux knowledge dream --input - (see --help). Pending may
 still be in progress. Only an explicit omission triggers the isolated AMUX Mem Bench.
 Require both a candidate verdict and independent evidence of the missed save.
-For unregistered notes compare the original approval and saved text directly.
+For unregistered notes compare the approval and saved text directly. For a unique
+mismatch use amux knowledge dream --input - with unregistered:{sourceRef,entry}.
+Use the original resource, revision and exact fragments. Require candidate and
+independent decision evidence. Report the affected rule, latest source and a
+neighbor to preserve. Unclear scope, missing originals and conflicts stay open.
 Never invent a ticket or infer failure from missing registration.
 
 [Review history](../../protocols/knowledge-consolidation.amux.prompt.md#cooling "amux:include")

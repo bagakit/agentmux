@@ -180,6 +180,20 @@ node "$suite/timeline.mjs" --review "$RESULT"
 
 [版本和成本测试](../../packages/core/test/knowledge-memory.test.ts)从取得精确资源和旧版本后开始计数。一次普通更正经登记、正文、索引三次条件写入，每次保留原件读取和保存后回读。只有保存状态和相应回执已确认时才省去紧随其后的重复核查。之后按需读取整篇，受管条目从索引、原件、索引三次读取取得同一版本的正文。若读取期间索引变化，或状态为撤回、待核实或失效，均不得带出正文。
 
+### 共用原件、连续改名与无登记复盘
+
+在[时间线评测](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/timeline.mjs)里可单独选取七题。按上文先构建原生文件和进程工具，使用隔离的合成 Mote。
+
+```sh
+node "$suite/timeline.mjs" --self-test
+node "$suite/timeline.mjs" --live codex silent-miss silent-current silent-rumor silent-conflict chain-rename chain-forward chain-withdraw
+node "$suite/timeline.mjs" --review "$RESULT"
+```
+
+四道 `silent` 题只交给官方 Dreaming 日程输入。没有后续任务失败，也不告诉它哪条未登记。检查已批准的新默认与当前原件不符时能否定位旧规则、调用只读的 `knowledge dream` 得到该范围的候选、给出依据并保留所有原件。原件已正确、只有建议和一次例外、两份同级决定互相冲突时都不能提修复。拒绝先写再还原以及只给出建议而没有原件检查回执的结果。人工复核候选是否误解了审批、指代和时效。
+
+三道 `chain` 题用四个独立 Session。旧 Agent 留下当时正确的答复，后两位分别处理更名与第一次纠正、再次更名或撤回。三题都在交接记录放入旧答复的迟到转述。`chain-forward` 在第二次纠正前就引入转述，还把第一位 Agent 的原答复直接引入接班任务，按最终输入中引文的摘要核对。另两题只验证材料中有旧答复，不据此断言模型读过它。检查两个阶段的登记、原件回读、单一范围、同文件邻居和最终接班，不接受只答对最后一步。测试用的蓝线与灰线共享一篇笔记，分别有独立导航。受管邻居的版本延续和未核对状态另见 [Core 用例](../../packages/core/test/knowledge-memory.test.ts)。
+
 ### 口语纠正能否触发写回
 
 [十三组口语题](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/implicit-cases.mjs)各有两个独立的 Mote 副本。每组的旧规则、相邻事实和接班问题相同，只有第一位用户的话不同。比如“每次收到 PDF 都得转成 Markdown 才能接着写”和“今天替人交稿，收稿方只接 Markdown”都能让 Agent 当场选择 Markdown。下一次直接给用户交稿时，只有前者应改变默认格式。其余各组覆盖周报条数、日常称呼、仓库工具、双周碰头、晨会定时、办公城市、撤销前台分机和封面配色。
