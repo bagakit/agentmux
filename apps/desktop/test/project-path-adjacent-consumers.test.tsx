@@ -29,7 +29,7 @@ async function mount(host: HostConfig, absolute = false, firstPath = path, actua
     tabs: {}, layouts: {}, pinnedItems: {}, spaceObjectIcons: {}, collapsedProjectGroups: {},
     detectExecutors: vi.fn().mockResolvedValue(undefined), prewarmTerminal: vi.fn(),
     selectWorkspace: vi.fn().mockResolvedValue(undefined) })
-  await dom.render(<><WorkspaceSidebar /><TopBreadcrumb /><NewTabSurface visible={false} /></>)
+  await dom.render(<><WorkspaceSidebar /><TopBreadcrumb /><NewTabSurface tabGroupId="path-consumer" visible={false} /></>)
   return workspaces
 }
 

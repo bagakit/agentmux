@@ -234,8 +234,8 @@ it('actual size presets, preview and fine slider share one draft, saved through 
 
 it('cold confirmed Mote with unavailable detail stays in the actual roster and retains existing work', async () => {
   const { topics, read } = seed()
-  const original = topics.find(t => t.id === customMoteId)!
-  const partial = { ...original, kind: 'mote' as const, soul: undefined, moteArchive: undefined, readError: '.agents: collaborator details unavailable' }
+  const { soul: _soul, moteArchive: _archive, ...original } = topics.find(t => t.id === customMoteId)!
+  const partial = { ...original, kind: 'mote' as const, readError: '.agents: collaborator details unavailable' }
   const observed = topics.map(t => t.id === customMoteId ? partial : t)
   read.mockResolvedValue(observed)
   useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: {
