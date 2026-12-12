@@ -29,6 +29,9 @@ function fixture() {
       return { outcome: 'registered', reference, save: null, issues: [] }
     }),
     setSurveyPageOpening: vi.fn((value: unknown) => { state.surveyPageOpening = value }),
+    recordSurveyPageOpen: vi.fn((page: object, reveal: 'select') => {
+      if (reveal === 'select') state.surveyZoneSelection = { kind: 'page', ...page }
+    }),
     setSurveyZoneSelection: vi.fn((value: unknown) => { state.surveyZoneSelection = value }),
     setMainSurface: vi.fn((value: string) => { state.mainSurface = value })
   }
@@ -63,6 +66,7 @@ it('a cold system open confirms the default environment and selects the exact ex
   expect(f.state.openLauncher).not.toHaveBeenCalled()
   expect(f.state.createBrowser).not.toHaveBeenCalled()
   expect(f.state.surveyZoneSelection).toEqual({ kind: 'page', ...f.page })
+  expect(f.state.recordSurveyPageOpen).toHaveBeenCalledExactlyOnceWith(f.page, 'select')
   expect(f.state.surveyProfileView).toEqual({ kind: 'default' })
   expect(f.state.tabs.original.regions.original).toBe(f.original)
 })
@@ -94,6 +98,7 @@ it.each([false, true])('a held default Profile read shows Survey promptly and re
   expect(f.state.mainSurface).toBe(move ? 'workbench' : 'survey')
   expect(f.state.surveyPageOpening).toBeNull()
   expect(f.state.surveyZoneSelection).toEqual(move ? null : { kind: 'page', ...f.page })
+  expect(f.state.recordSurveyPageOpen).toHaveBeenCalledTimes(move ? 0 : 1)
   expect(f.state.createBrowser).not.toHaveBeenCalled()
 })
 

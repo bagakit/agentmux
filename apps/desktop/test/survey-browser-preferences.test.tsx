@@ -88,6 +88,9 @@ const savedNames = (group: Element) => [...group.querySelectorAll('.survey-item 
 
 it('submits the actual Survey start address once and restores the saved Browser choice without reopening it', async () => {
   const f = setupPages()
+  const yesterday = new Date().setHours(-1, 0, 0, 0)
+  const key = surveyPageKey(f.refs[0]!)
+  useAppStore.setState({ surveyPageReferences: [...f.refs.slice(1), f.refs[0]!], surveyPageAddedAt: { [key]: yesterday } })
   await dom.render(<GlobalSurveySurface catalog={null} selection={null} projection={null} />)
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search or enter a web address"]')!
   await act(async () => {
@@ -97,7 +100,41 @@ it('submits the actual Survey start address once and restores the saved Browser 
   await dom.click('[aria-label="Search or open page"]')
   await vi.waitFor(() => expect(useAppStore.getState().surveyZoneSelection).toEqual({ kind: 'page', ...f.refs[0] }))
   expect(f.create).not.toHaveBeenCalled()
-  expect(useAppStore.getState().tabs).toBe(f.tabs)
+  const after = useAppStore.getState()
+  expect(after.tabs).toBe(f.tabs)
+  expect(after.surveyPageReferences).toEqual(f.refs)
+  expect(after.surveyPageAddedAt[key]).toBeGreaterThan(yesterday)
+  expect(restorePersistedUiState(f.config, { surveyPageReferences: after.surveyPageReferences,
+    surveyPageAddedAt: after.surveyPageAddedAt, workbenchSpaceSelection: null }).surveyPageAddedAt).toEqual(after.surveyPageAddedAt)
+})
+
+it.each(['day', 'time', 'site', 'none'] as const)('explicit return to the current page updates %s without moving pins or reordering passive selections', async pageGrouping => {
+  const { refs, config, catalog } = setupPages(true)
+  const [first, second, article, pin] = refs
+  const selected = { kind: 'page' as const, ...article! }
+  const pinnedItems = { [SURVEY_PIN_SCOPE]: [surveyPinKey({ kind: 'page', ...pin! })] }
+  const times = { [surveyPageKey(first!)]: Date.now(), [surveyPageKey(article!)]: new Date().setHours(-1, 0, 0, 0) }
+  useAppStore.setState({ config: { ...config, browser: { ...config.browser, surveyBrowsing: { pageGrouping, groupGapMinutes: 60 } } },
+    surveyPageAddedAt: times, surveyZoneSelection: selected, pinnedItems })
+  await dom.render(<GlobalSurveySurface catalog={catalog} selection={null} projection={null} />)
+  const initial = useAppStore.getState()
+  await act(async () => initial.recordSurveyPageOpen(article!, 'select'))
+  const next = useAppStore.getState(), temporal = pageGrouping === 'day' || pageGrouping === 'time'
+  expect(next.surveyPageReferences).toEqual(temporal ? [article, first, second, pin] : refs)
+  expect(next.surveyZoneSelection).toBe(selected)
+  expect(next.surveyPageAddedAt[surveyPageKey(article!)]).toBeGreaterThan(times[surveyPageKey(article!)]!)
+  expect(next.surveyPageAddedAt[surveyPageKey(second!)]).toBeUndefined()
+  if (temporal) expect(savedNames(dom.container.querySelector('.survey-page-list')!)).toEqual(['other-profile', 'article', 'first-doc', 'second-doc'])
+  await act(async () => next.setSurveyZoneSelection({ kind: 'page', ...second! }))
+  expect(useAppStore.getState().surveyPageAddedAt).toBe(next.surveyPageAddedAt)
+  await act(async () => next.recordSurveyPageOpen(pin!))
+  const after = useAppStore.getState()
+  expect(after.surveyPageReferences).toBe(next.surveyPageReferences)
+  expect(after.pinnedItems).toBe(pinnedItems)
+  expect(after.surveyPageAddedAt[surveyPageKey(pin!)]).toBeGreaterThan(0)
+  expect(after.surveyZoneSelection).toMatchObject(second!)
+  after.recordSurveyPageOpen({ ...article!, browserId: 'different' })
+  expect(useAppStore.getState()).toBe(after)
 })
 
 it('groups only the current environment’s saved webpages and restores actual admission times without assigning one to older pages', async () => {
