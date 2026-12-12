@@ -177,7 +177,10 @@ try {
   const daemon = spawn(daemonPath, [
     '--socket', socketPath, '--state-dir', stateDirectory + '/ctxmux',
     '--resource-limits', JSON.stringify(limits), '--readiness-fd', '3'
-  ], { stdio: ['ignore', 'ignore', 'inherit', 'pipe'] })
+  ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] })
+  // An inherited stderr would keep the worker's pipe open after cancellation,
+  // making its parent wait for the very daemon it still needs to clean up.
+  daemon.stderr.pipe(process.stderr, { end: false })
   await Promise.race([
     once(daemon.stdio[3], 'data'),
     once(daemon, 'exit').then(() => { throw new Error('Replay owner exited before readiness') })
