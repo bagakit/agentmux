@@ -30,8 +30,12 @@ it('renders preference, resource and connection entries, with Overview before th
   expect(groups.length).toBeGreaterThan(0)
   expect([...dom.container.querySelectorAll('nav[aria-label="Settings sections"] [data-settings-group-toggle]')].map(node => node.getAttribute('aria-label') ?? node.textContent))
     .toEqual(groups.filter(group => group.items.length !== 1 || group.title !== group.items[0]?.title).map(group => group.title))
-  expect([...dom.container.querySelectorAll('nav[aria-label="Settings sections"] button[data-settings-target]:not([data-settings-overview-nav])')].map(node => node.textContent))
-    .toEqual(groups.flatMap(group => group.items.flatMap(item => [('branch' in item ? item.branch : '') + item.title, ...('subpages' in item ? item.subpages.map(child => child.title) : [])])))
+  const entries = dom.container.querySelectorAll('nav[aria-label="Settings sections"] button[data-settings-target]:not([data-settings-overview-nav])')
+  expect([...entries].map(node => [node.closest('[role="group"]')?.getAttribute('aria-label'), node.textContent]))
+    .toEqual(groups.flatMap(group => group.items.flatMap(item => [
+      ['branch' in item ? item.branch : undefined, item.title],
+      ...('subpages' in item ? item.subpages.map(child => [item.title, child.title]) : [])
+    ])))
   expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Overview')
   expect(dom.container.querySelectorAll('[data-settings-pane]')).toHaveLength(0)
   await section('Appearance')

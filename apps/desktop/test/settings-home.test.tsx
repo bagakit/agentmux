@@ -110,6 +110,25 @@ it('an external exact route during a search visit reveals the new destination gr
   expect(node('nav [data-settings-target="hosts"]').getAttribute('aria-current')).toBe('page')
 })
 
+it('keeps one context label with its own destinations, including a single filtered child', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} />)
+  const destinations = (name: string) => {
+    const branch = node(`nav [role="group"][aria-label="${name}"]`)
+    expect(node('nav').textContent?.match(new RegExp(name, 'g'))).toEqual([name])
+    return [...branch.querySelectorAll('button')].map(button => button.textContent)
+  }
+  expect(destinations('Communication')).toEqual(['A2A'])
+  expect(destinations('Human Context')).toEqual(['Sources', 'Sharing Overview'])
+  expect(destinations('Agent Context')).toEqual(['Subscriptions'])
+  await dom.click('nav [data-settings-target="context-sharing"]')
+  expect(node('nav [aria-current="page"]').dataset.settingsTarget).toBe('context-sharing')
+  expect(node('[data-settings-pane="context-sharing"]').hidden).toBe(false)
+  await query('Sharing Overview')
+  expect(destinations('Human Context')).toEqual(['Sharing Overview'])
+  await query('')
+  expect(destinations('Human Context')).toEqual(['Sources', 'Sharing Overview'])
+})
+
 it('every sidebar group starts expanded with Runtime, Derived actions and Session recovery together', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} />)
   const toggles = [...dom.container.querySelectorAll('[data-settings-group-toggle]')]

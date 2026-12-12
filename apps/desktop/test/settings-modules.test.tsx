@@ -87,7 +87,7 @@ it('a contributed module reaches Overview, sidebar, compact menu, search and its
   expect(new Set([...catalog.map(module => module.id), ...details])).toEqual(new Set([...registration.originalIds, 'fixture-module']))
   expect(catalog.length + details.length).toBe(registration.originalIds.length + 1)
   const navigation = settingsNavGroups('').flatMap(group => group.items)
-  const navigationTitles = navigation.flatMap(module => [('branch' in module ? module.branch : '') + module.title, ...('subpages' in module ? module.subpages.map(child => child.title) : [])])
+  const menuTitles = navigation.flatMap(module => [('branch' in module ? module.branch : '') + module.title, ...('subpages' in module ? module.subpages.map(child => child.title) : [])])
   expect(settingsNavGroups('').find(group => group.id === 'browser-use')?.items.map(module => module.id)).toEqual(['browser', 'browser-profiles', 'browser-agent-control'])
   expect(new Set(navigation.map(module => module.id))).toEqual(new Set(catalog.map(module => module.id)))
   expect(navigation).toHaveLength(catalog.length)
@@ -95,7 +95,8 @@ it('a contributed module reaches Overview, sidebar, compact menu, search and its
   expect([...dom.container.querySelectorAll('[data-settings-overview] [data-settings-section]')]
     .map(node => node.getAttribute('data-settings-section'))).toEqual(navigation.map(module => module.id))
   expect([...dom.container.querySelectorAll('nav[aria-label="Settings sections"] button[data-settings-target]:not([data-settings-overview-nav])')]
-    .map(node => node.textContent)).toEqual(navigationTitles)
+    .map(node => node.textContent)).toEqual(navigation.flatMap(module =>
+      [module.title, ...('subpages' in module ? module.subpages.map(child => child.title) : [])]))
   expect(overviewRow().textContent).toContain('Saved abbreviated paths')
   expect(mountedPanes()).toEqual([])
   const search = connected<HTMLInputElement>('[aria-label="Search settings"]')
@@ -106,7 +107,7 @@ it('a contributed module reaches Overview, sidebar, compact menu, search and its
   })))
   const menu = connected('[role="menu"]', document)
   const choices = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-  expect(choices.map(node => node.textContent)).toEqual(['Overview', ...navigationTitles])
+  expect(choices.map(node => node.textContent)).toEqual(['Overview', ...menuTitles])
   expect(document.activeElement).toBe(search)
   const contributedChoice = choices.find(node => node.textContent === 'Fixture module')
   expect(contributedChoice).toBeDefined()
