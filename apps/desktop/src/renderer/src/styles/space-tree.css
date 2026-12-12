@@ -20,6 +20,7 @@
 .space-devices-title { margin-top: var(--rail-section-gap); }
 .space-devices-title strong { color: var(--text-2); font-weight: 560; }
 .space-devices-title .space-section-add { margin-left: auto; }
+.project-groups ~ .space-devices-empty,
 .space-devices:not(:empty) + .space-devices-empty { display: none; }
 .space-device { container-type: inline-size; display: grid; gap: var(--sp-1); margin-top: var(--rail-section-gap); }
 .space-devices-title + .space-devices .space-device:first-child, .space-device .project-list { margin-top: 0; }
