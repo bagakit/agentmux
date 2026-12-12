@@ -1,5 +1,6 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
+import { deferred } from './helpers/deferred'
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
@@ -771,7 +772,7 @@ it.each([
     expect(child.visibilityState).toBe('visible')
   }
   const classified = { profile: 'xterm_sixel_identity', queryEndBytes: [] } as const
-  const first = Promise.withResolvers<void>(), tail = Promise.withResolvers<void>()
+  const first = deferred<void>(), tail = deferred<void>()
   const wait = vi.spyOn(api, 'waitForTerminalBatch').mockReturnValueOnce(first.promise).mockReturnValueOnce(tail.promise)
   let now = Math.ceil(performance.now())
   vi.spyOn(performance, 'now').mockImplementation(() => now)

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { deferred } from './helpers/deferred'
 import { act, Profiler } from 'react'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -222,7 +223,7 @@ it('keeps the original name and activity paired after a same-size Session reorde
 })
 
 it.each([4, 40])('updates a working detail without rebuilding directories for %i mounted Focus rows', async size => {
-  const history = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.historySources>>>()
+  const history = deferred<Awaited<ReturnType<typeof api.sessions.historySources>>>()
   vi.spyOn(api.sessions, 'historySources').mockReturnValue(history.promise)
   await scene(size)
   await act(async () => useAppStore.setState({ focusTaskLayout: 'list' }))
