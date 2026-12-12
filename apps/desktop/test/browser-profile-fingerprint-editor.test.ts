@@ -163,8 +163,11 @@ describe('Profile environment editor on the original update API', () => {
   })
 
   it('restores engine defaults only after the explicit original Profile save', async () => {
-    await render({ ...profile, environment: all })
+    await render({ ...profile, environment: { ...all, fingerprint: { seed: 123, surfaces: ['canvas'] } } })
+    expect(input('Fingerprint seed').value).toBe('123')
     await click('Restore defaults')
+    expect(input('Fingerprint seed').value).toBe('')
+    expect(profileEnvironmentDrafts.get(profile.id)?.active?.fields).toEqual(environmentFields())
     expect(input('Time zone').value).toBe('')
     expect(port.update).not.toHaveBeenCalled()
     await click('Apply environment')
