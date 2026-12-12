@@ -120,6 +120,22 @@ function owner() {
 const settled = () => new Promise(resolve => setImmediate(resolve))
 
 describe('Browser page zoom per site and Profile', () => {
+  it('orders live publications within the original owner and keeps observations read-only', async () => {
+    const { manager, latest, published } = owner()
+    await manager.create('page', 'https://site.test/page', 'workspace', 'personal')
+    await settled()
+    const before = latest('page')!, count = published('page').length
+    expect(before.presentationRevision).toBeGreaterThan(0)
+    const observation = await manager.restore('page')
+    expect(observation.presentationRevision).toBe(before.presentationRevision)
+    expect(published('page')).toHaveLength(count)
+    expect(manager.zoom('page', 'in')).toBeUndefined()
+    expect(published('page')).toHaveLength(count + 1)
+    expect(latest('page')).toMatchObject({ presentationOwnerId: before.presentationOwnerId,
+      navigationId: before.navigationId, presentationRevision: before.presentationRevision! + 1, zoomFactor: 1 })
+    expect((await manager.restore('page')).presentationRevision).toBe(latest('page')!.presentationRevision)
+  })
+
   it.each([0, 200])('[zoom-cost] reads only related native pages with %i unrelated pages', async unrelated => {
     const { manager, contents, published } = owner()
     await manager.create('source', 'https://shared.test/source', 'workspace', 'personal')
@@ -183,8 +199,9 @@ describe('Browser page zoom per site and Profile', () => {
     expect(native.View.instances[0]!.options.webPreferences).toMatchObject({ zoomFactor: 0.9 })
     await settled()
     expect(latest('page')?.zoomFactor).toBe(0.9)
-    expect(manager.zoom('page', 'in').zoomFactor).toBe(1)
-    expect(manager.zoom('page', 'in').zoomFactor).toBe(1.1)
+    manager.zoom('page', 'in')
+    expect(latest('page')?.zoomFactor).toBe(1)
+    manager.zoom('page', 'in')
     expect(latest('page')?.zoomFactor).toBe(1.1)
 
     await manager.navigate('page', 'https://site.test/two'); await settled()
@@ -193,9 +210,11 @@ describe('Browser page zoom per site and Profile', () => {
     await manager.create('other', 'https://site.test/three', 'workspace', 'personal'); await settled()
     expect([latest('page')?.zoomFactor, latest('other')?.zoomFactor]).toEqual([1.1, 1.1])
 
-    expect(manager.zoom('other', 'reset').zoomFactor).toBe(0.9)
+    manager.zoom('other', 'reset')
+    expect(latest('other')?.zoomFactor).toBe(0.9)
     expect(latest('page')?.zoomFactor).toBe(0.9)
-    expect(manager.zoom('page', 'out').zoomFactor).toBe(0.8)
+    manager.zoom('page', 'out')
+    expect(latest('page')?.zoomFactor).toBe(0.8)
     expect(() => manager.zoom('page', 'sideways' as never)).toThrow('Unknown Browser zoom step')
   })
 
@@ -232,11 +251,12 @@ describe('Browser page zoom per site and Profile', () => {
   })
 
   it('switches Profile to the target Profile\'s own zoom for the site and keeps each Profile\'s', async () => {
-    const { manager } = owner()
+    const { manager, latest } = owner()
     await manager.create('page', 'https://site.test/a', 'workspace', 'personal'); await settled()
     for (let step = 0; step < 3; step++) manager.zoom('page', 'in')
     expect((await manager.switchProfile('page', 'work')).zoomFactor).toBe(0.9)
-    expect(manager.zoom('page', 'out').zoomFactor).toBe(0.8)
+    manager.zoom('page', 'out')
+    expect(latest('page')?.zoomFactor).toBe(0.8)
     expect((await manager.switchProfile('page', 'personal')).zoomFactor).toBe(1.25)
     expect((await manager.switchProfile('page', 'work')).zoomFactor).toBe(0.8)
   })

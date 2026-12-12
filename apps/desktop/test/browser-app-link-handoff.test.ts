@@ -428,7 +428,8 @@ describe('应用链接回执与页面生命周期相互独立', () => {
     expect(current.requestId).not.toBe(old.requestId)
     await expect(manager.answerAppLink('b1', old.requestId, true, true)).rejects.toThrow(/current request/u)
     expect(latest(fixture).appLinkPrompt).toEqual(current)
-    const snapshot = await manager.answerAppLink('b1', current.requestId, false, false)
+    await expect(manager.answerAppLink('b1', current.requestId, false, false)).resolves.toBeUndefined()
+    const snapshot = latest(fixture)
     expect(snapshot).toMatchObject({ error: null, appLinkPrompt: null, appLinkNotice: { requestId: expect.any(String), message: expect.stringContaining('Select the link again') } })
     expect(snapshot.appLinkNotice?.message).not.toContain('Settings')
     expect(host.saved).toEqual([])
@@ -527,11 +528,11 @@ describe('回答那一问', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    const snapshot = await manager.answerAppLink('b1', latest(fixture).appLinkPrompt.requestId, true, true)
+    await manager.answerAppLink('b1', latest(fixture).appLinkPrompt.requestId, true, true)
 
     expect(host.opened).toEqual(['customapp://open?token=3'])
     expect(host.saved).toEqual([{ scheme: 'customapp', choice: 'allow' }])
-    expect(snapshot.appLinkPrompt, '答完了还挂着那一问').toBeNull()
+    expect(latest(fixture).appLinkPrompt, '答完了还挂着那一问').toBeNull()
   })
 
   it('没勾记住就只答这一次：开了，但什么都没存', async () => {
@@ -555,13 +556,14 @@ describe('回答那一问', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    const snapshot = await manager.answerAppLink('b1', latest(fixture).appLinkPrompt.requestId, false, true)
+    await manager.answerAppLink('b1', latest(fixture).appLinkPrompt.requestId, false, true)
 
     expect(host.opened, '答了 Not now 还是开了').toEqual([])
     expect(host.saved).toEqual([{ scheme: 'customapp', choice: 'deny' }])
+    const snapshot = latest(fixture)
     expect(snapshot.appLinkPrompt).toBeNull()
     expect(snapshot.error).toBeNull()
-    expect(latest(fixture).appLinkNotice?.message).toContain('Settings › Browser')
+    expect(snapshot.appLinkNotice?.message).toContain('Settings › Browser')
   })
 
   it('没有待答的提问时回答会抛，而不是默默开一个上次的地址', async () => {

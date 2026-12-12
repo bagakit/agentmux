@@ -675,7 +675,8 @@ describe('Browser exact Agent association and trusted handoff', () => {
     const handler = new Function('browsers', `${emitted}; return handle;`)(manager)
     expect(read).not.toHaveBeenCalled()
     const result = await handler(trusted, 'ipc-handoff', input(manager, 'ipc-handoff'))
-    expect(result.control).toMatchObject({ owner: 'agent', agent: identity })
+    expect(result).toEqual({ id: 'ipc-handoff', navigationId: manager.target('ipc-handoff')!.navigationId,
+      control: expect.objectContaining({ owner: 'agent', agent: identity }) })
     expect(read).toHaveBeenCalledExactlyOnceWith(recipient)
     manager.close('ipc-handoff')
   })
@@ -1968,8 +1969,9 @@ describe('BrowserViewManager', () => {
     })
     const pending = await manager.navigate(original.id, target)
     expect(pending.loading).toBe(true)
-    const stopped = manager.stopLoading(original.id, pending.navigationId)
-    expect(stopped).toMatchObject({ id: original.id, navigationId: pending.navigationId, loading: false })
+    expect(manager.stopLoading(original.id, pending.navigationId)).toBeUndefined()
+    expect(fixture.sent.at(-1)).toMatchObject({ type: 'updated', browser: {
+      id: original.id, navigationId: pending.navigationId, loading: false } })
     expect(fixture.children[0]).toBe(view)
     expect(contents.getURL()).toBe(original.url)
     expect(contents.stop).toHaveBeenCalledOnce()

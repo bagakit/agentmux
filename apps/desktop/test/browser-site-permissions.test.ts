@@ -32,6 +32,29 @@ function current(owner: BrowserSitePermissions, scope = context()) {
 }
 
 describe('original native website permissions', () => {
+  it('publishes a permission reread once to the initiating page, including after a choice settled', async () => {
+    const { owner, path, changed } = await fixture()
+    const page = context(), answer = vi.fn()
+    await owner.retryRead()
+    owner.request(page, ['camera'], answer)
+    const pending = current(owner)
+    changed.mockClear()
+    await writeFile(path, 'unreadable permission data')
+    await owner.retryRead(page.browserId)
+    expect(changed).toHaveBeenCalledExactlyOnceWith(page.browserId)
+    expect(owner.state(page).warning).toContain('could not be read')
+    expect(answer).not.toHaveBeenCalled()
+    await owner.answer(page.browserId, { ...pending, allow: false, remember: false })
+    expect(answer).toHaveBeenCalledExactlyOnceWith(false)
+    changed.mockClear()
+    await rm(path)
+    await owner.retryRead(page.browserId)
+    expect(changed).toHaveBeenCalledExactlyOnceWith(page.browserId)
+    expect(owner.state(page).warning).toBeUndefined()
+    expect(owner.state(page).requests).toEqual([])
+    expect(answer).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps a native request pending until an exact trusted choice, independent of saved-policy readability', async () => {
     const { path, owner } = await fixture(); await writeFile(path, 'unreadable permission document')
     const answer = vi.fn(), scope = context()
