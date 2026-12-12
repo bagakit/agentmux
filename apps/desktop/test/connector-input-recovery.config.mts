@@ -14,7 +14,7 @@ export default defineConfig({ ...base, cacheDir: resolve(root, '.cache/connector
     if (!/^(?:apps\/(?:desktop|host)|packages\/(?:core|connectors))\/src\/.+\.[cm]?[jt]sx?$/u.test(path)) return
     let code = source
     if (mutant && path === 'apps/desktop/src/renderer/src/components/OriginalInputWaitingControl.tsx') {
-      const before = 'const result = await api.sessions.rejoinInputWaiting(control, ref)'
+      const before = 'const result = retry ? await api.sessions.rejoinInputWaiting(control, ref) : await api.sessions.rejoinInputWaiting(control, ref, "wake-only")'
       if (mutant !== 'disconnect-rejoin' || source.split(before).length !== 2) throw Error('Unknown or non-unique original input mutation')
       code = source.replace(before, 'const result = receipt')
     }

@@ -93,7 +93,7 @@ it('passes only the original reference through direct manual input and joins Cor
   vi.mocked(api.sessions.inspectInput).mockResolvedValue(receipt)
   const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockResolvedValue(receipt)
   await expect(send(id)).resolves.toBe('unconfirmed')
-  expect(rejoin).toHaveBeenCalledExactlyOnceWith(session().control, receipt.ref)
+  expect(rejoin).toHaveBeenCalledExactlyOnceWith(session().control, receipt.ref, 'wake-only')
   expect(submit).toHaveBeenCalledOnce()
   expect(JSON.stringify(submit.mock.calls)).not.toContain('inputContextCaptureProof')
 })

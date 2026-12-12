@@ -661,7 +661,7 @@ it('retains the original rejoin receipt when a newer generation arrives through 
     await dom.click('[data-input-wait-action="rejoin"]')
     await toggleJournalDisclosure(disclosure, false)
     expect(rejoin).toHaveBeenCalledExactlyOnceWith(
-      { kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: original.key.expectedRun }, original.ref)
+      { kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: original.key.expectedRun }, original.ref, 'wake-only')
   } finally {
     observed = { ...f.receipt, ref, control: { ...original.control, ref }, observation: 'owned' }
     await act(async () => reply?.(observed))

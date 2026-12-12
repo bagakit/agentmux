@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { fixtureEpoch as _reshape_fixtureEpoch } from "../../../test/fixture-values.mjs"
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -465,3 +466,15 @@ it.each([['terminal-confirmed', '终端已确认写入'], ['launch-carried', '�
     expect(retained.title).toBe('上次已确认接收')
     expect(retained.state).toContain(transport)
   })
+
+it('shows the original unavailable image in delivery details only before dispatch', async () => {
+  const inputReceipt = savedInput()
+  inputReceipt.control.waiting = { phase: 'input-environment', reason: 'original-input-unconfirmed', wake: 'explicit-rejoin',
+    failure: { name: 'AgentMuxError', message: 'Upload unavailable', code: 'AGENT_PROMPT_IMAGE_UNAVAILABLE', detail: '2',
+      controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } } }
+  await render(<MessageDeliveryFailure compact inputReceipt={inputReceipt} error={null} copyText={async () => true} />)
+  expect(container.textContent).toContain('第 2 张图片不可用')
+  expect(presentMessageDeliveryFailure({ error: null, inputSubmission: { status: 'waiting', observation: 'rejoin-needed', unavailableImage: 2 } }).title).toBe('第 2 张图片不可用')
+  inputReceipt.control.state = 'dispatch-authorized'
+  expect(presentMessageDeliveryFailure({ error: null, inputReceipt }).kind).toBe('unknown')
+})

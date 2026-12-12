@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { parseAgentMuxMessageFrame, renderHumanMessage } from '@agentmux/core/agent-message-render'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -629,7 +630,7 @@ it('keeps another wait from rejoining when a selected input actually permits con
   expect(rejoin).not.toHaveBeenCalled()
   inspect.mockResolvedValue({ ...saved, observation: 'rejoin-needed' })
   await expect(send()).resolves.toBe('unconfirmed')
-  expect(rejoin).toHaveBeenCalledExactlyOnceWith(agent.control, ref)
+  expect(rejoin).toHaveBeenCalledExactlyOnceWith(agent.control, ref, 'wake-only')
   expect(submit).not.toHaveBeenCalled()
 })
 
@@ -707,7 +708,9 @@ it.each(['native', 'terminal'] as const)('settles a compiled CLI Send through th
     if (carrier === 'native') {
       expect(nativeSend).toHaveBeenCalledOnce()
       const [text, plan] = nativeSend.mock.calls[0]!
-      expect(text).toBe(originalText)
+      const frame = parseAgentMuxMessageFrame(text)
+      if (frame?.kind !== 'content' || !frame.declaredHumanMessageId) throw new Error('Expected one human message frame')
+      expect(text).toBe(renderHumanMessage(frame.declaredHumanMessageId, originalText))
       expect(plan.threadId).toBe(source.nativeSessionId)
       const correlation = JSON.parse(Buffer.from(plan.clientCorrelation!.split('.')[1]!, 'base64url').toString('utf8'))
       expect(correlation.key).toEqual(inputReceipt!.key)

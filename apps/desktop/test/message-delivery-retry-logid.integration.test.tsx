@@ -501,7 +501,7 @@ it('checks an observed handoff without rejoining until Core confirms the origina
   expect(rejoin).not.toHaveBeenCalled()
   vi.mocked(api.sessions.inspectInput).mockResolvedValue(durable)
   await click(action(card(), '立即发送这条待发消息'))
-  await settled(() => expect(rejoin).toHaveBeenCalledExactlyOnceWith(session.control, ref))
+  await settled(() => expect(rejoin).toHaveBeenCalledExactlyOnceWith(session.control, ref, 'wake-only'))
   expect(original().inputReceipt).toMatchObject({ ref, persistence: 'confirmed', continuation: 'continue-handoff' })
   expect(action(card(), '继续原投递').disabled).toBe(false)
   expect(submit).not.toHaveBeenCalled()
@@ -671,7 +671,7 @@ it('keeps current-terminal manual input on the original Core key and rejoins fro
  const readsBefore = inspect.mock.calls.length
  await click(action(disclosure, '接回原等待'))
  await settled(() => expect(rejoin).toHaveBeenCalledOnce())
- expect(rejoin.mock.calls[0]).toEqual([session.control, first.inputReceipt!.ref])
+ expect(rejoin.mock.calls[0]).toEqual([session.control, first.inputReceipt!.ref, 'wake-only'])
  expect(inspect).toHaveBeenCalledTimes(readsBefore)
  expect(submit).toHaveBeenCalledOnce()
  expect(queue()[0]?.operationId).toBe(first.operationId)

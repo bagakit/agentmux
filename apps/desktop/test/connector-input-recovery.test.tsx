@@ -54,7 +54,7 @@ async function originalWait(automatic = false) {
   const controller = new RuntimeController(f.store, async () => hosted); closes.push(() => controller.dispose())
   controller.commit(await controller.prepare(composerConfig))
   const inspect = vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async (target, key) => unwrapSessionInputOperationResult(structuredClone(await sessionInputOperationResult(() => controller.inspectInput(target, key)))))
-  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation(async (target, ref) => unwrapSessionInputOperationResult(structuredClone(await sessionInputOperationResult(() => controller.rejoinInputWaiting(target, ref)))))
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation(async (...args) => unwrapSessionInputOperationResult(structuredClone(await sessionInputOperationResult(() => controller.rejoinInputWaiting(...args)))))
   const stop = vi.spyOn(api.sessions, 'stopInputWaiting').mockImplementation(async (target, ref, id) => unwrapSessionInputOperationResult(structuredClone(await sessionInputOperationResult(() => controller.stopInputWaiting(target, ref, id)))))
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>(), hostingTarget = { hostId: 'local', runtimeId: 'original-runtime' }
   registerConnectorIpc({ handleWithEvent: (channel, handler) => { handlers.set(channel, handler) },  metadata: { publish() {}, observation() {} }, runtime: {
@@ -85,10 +85,10 @@ it('opens the original saved connector input and explicitly rejoins through Main
   await dom.click('[data-input-wait-action="rejoin"]')
   await wait(() => expect(dom.container.querySelector('[data-input-rejoin-outcome]')).not.toBeNull())
   await wait(async () => expect((await f.client.inspectAgentInput({ key: f.receipt.key }))?.status).toBe('terminal-confirmed'))
-  expect(f.rejoin).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', hostId: 'local', agentSessionId: f.receipt.key.agentSessionId, run: f.receipt.key.expectedRun }, f.receipt.ref)
+  expect(f.rejoin).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', hostId: 'local', agentSessionId: f.receipt.key.agentSessionId, run: f.receipt.key.expectedRun }, f.receipt.ref, 'wake-only')
   const after = await f.client.inspectAgentInput({ key: f.receipt.key })
   expect(after?.key).toEqual(f.receipt.key); expect(after?.ref).toEqual(f.receipt.ref)
-  expect(f.coreRejoin).toHaveBeenCalledOnce(); expect(f.coreRejoin.mock.calls[0]![0].ref).toEqual(f.receipt.ref)
+  expect(f.coreRejoin).toHaveBeenCalledOnce(); expect(f.coreRejoin.mock.calls[0]![0]).toMatchObject({ ref: f.receipt.ref, scope: 'wake-only' })
   expect(f.coreRejoin.mock.calls[0]![1]?.externalAuthor?.identity).toEqual(f.original.ingress!.input!.author)
   expect(after?.admission).not.toBeNull(); expect(dom.container.textContent).not.toContain('Accepted by Agent')
   expect(submit).not.toHaveBeenCalled(); expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
@@ -157,7 +157,11 @@ it('reconciles a lost rejoin ACK by inspecting the original input instead of rep
   expect(f.rejoin).toHaveBeenCalledTimes(1)
   await dom.click('[data-input-wait-action="check"]')
   await settled()
-  expect(dom.container.querySelector('[data-input-wait-observation]')?.textContent).toContain('原输入仍在等待')
+  // Connector details show the full receipt. Only the compact mailbox renders a separate observation line.
+  expect(await f.inspect.mock.results[0]!.value).toMatchObject({ ref: f.receipt.ref, status: 'waiting' })
+  const details = dom.container.querySelector('[data-original-input-waiting][data-show-receipt]')!
+  expect(details.querySelector('small')?.textContent).toContain('explicit resume')
+  expect(details.querySelector<HTMLButtonElement>('[data-input-wait-action="rejoin"]')?.disabled).toBe(false)
   expect(f.rejoin).toHaveBeenCalledTimes(1); expect(f.coreRejoin).toHaveBeenCalledTimes(1)
   expect(f.inspect.mock.calls[0]![1]).toEqual(f.receipt.key)
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
@@ -190,7 +194,8 @@ it('keeps the original target after a Session resumes onto a different Run and n
   await wait(() => expect(dom.container.querySelector('[data-input-wait-action="rejoin"]')).not.toBeNull())
   const saved = await f.store.readMetadata(f.receipt.key.agentSessionId)
   if (!saved) throw Error('Original fixture Session required')
-  await f.store.compareAndSwap(saved, { ...saved, run: { runId: 'another-current-run' } })
+  const { nativeBinding: _priorRunBinding, ...resumed } = saved
+  await f.store.compareAndSwap(saved, { ...resumed, run: { runId: 'another-current-run' } })
   await f.inner.registry.load('local')
   await dom.click('[data-input-wait-action="rejoin"]')
   await settled()

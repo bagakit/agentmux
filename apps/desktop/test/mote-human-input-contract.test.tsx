@@ -460,8 +460,8 @@ it.each(['same', 'changed'] as const)('rejoins only the explicitly selected orig
     return f.mainRpc.call('space.mote.dialogue.input.submit', { target: input.target, thread: input.thread })
   })
   vi.spyOn(api.moteDialogue, 'inspectInput').mockImplementation(input => f.mainRpc.call('space.mote.dialogue.input.inspect', input))
-  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation((_control, ref) =>
-    f.mainRpc.call('agent.input.rejoin', { ref }))
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation((_control, ref, scope) =>
+    f.mainRpc.call('agent.input.rejoin', { ref, ...(scope ? { scope } : {}) }))
   const operationId = await f.send('Resume my pending question')
   const row = () => useAppStore.getState().agentSteerQueues.primary?.find(item => item.operationId === operationId)
   await wait(async () => expect((await f.client.inspectAgentInput({ key: f.inputKey(operationId) }))?.observation).toBe('rejoin-needed'))
@@ -481,7 +481,7 @@ it.each(['same', 'changed'] as const)('rejoins only the explicitly selected orig
     expect(f.writes).toHaveLength(0)
     return
   }
-  expect(rejoin).toHaveBeenCalledExactlyOnceWith(f.session.control, receipt.ref)
+  expect(rejoin).toHaveBeenCalledExactlyOnceWith(f.session.control, receipt.ref, 'wake-only')
   await wait(async () => expect((await f.client.inspectAgentInput({ key: receipt.key }))?.status).toBe('admitted'))
   expect(f.threadSubmit).toHaveBeenCalledOnce()
   expect(f.writes).toHaveLength(1)
