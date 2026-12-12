@@ -666,7 +666,7 @@ export class AgentMuxStorageRecovery {
     }
     if (removed) await syncPath(join(this.directory, 'objects'))
   }
-  private async planRetention(entries: readonly RetentionEntry[], ordinaryGenerations: number, compactProviderCoverage: boolean): Promise<RetentionSelection> {
+  private async planRetention(entries: readonly RetentionEntry[], ordinaryGenerations: number, compactProviderCoverage: boolean, publishedId?: string): Promise<RetentionSelection> {
     // Repeated references share content, not authority. Validate each
     // manifest and each declared size, but probe a digest only once per plan.
     const checked = new Map<string, number>()
@@ -679,6 +679,9 @@ export class AgentMuxStorageRecovery {
     // Coverage gaps cannot evict the last fully covered generation.
     const fullCuts = entries.filter(entry => !entry.manifest.retainedProviderCoverage)
     const ordinary = new Set(fullCuts.slice(0, ordinaryGenerations).map(entry => entry.generationId))
+    // A clock step or a tie can sort this publication behind an older cut.
+    // Its receipt must survive this sweep. Later plans use normal retention.
+    if (publishedId) ordinary.add(publishedId)
     const retained = new Set(ordinary)
     // An admitted recovery operation pins its immutable evidence across captures
     // and owner restarts, including an operation with an unknown apply reply.
@@ -741,7 +744,7 @@ export class AgentMuxStorageRecovery {
   private async prune(generationId: string): Promise<void> {
     const generations = await this.retentionEntries()
     const policy = await this.retentionPolicyAfterPublication(generationId, generations)
-    const selection = await this.planRetention(generations, policy.ordinaryGenerations, policy.configuration !== 'existing')
+    const selection = await this.planRetention(generations, policy.ordinaryGenerations, policy.configuration !== 'existing', generationId)
     await this.applyRetentionSelection(selection)
   }
 }
