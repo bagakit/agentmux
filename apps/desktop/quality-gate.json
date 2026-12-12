@@ -982,7 +982,11 @@
     "project-search-continuity": "apps/desktop/test/topic-knowledge-ui.test.tsx",
     "project-empty-workface": "apps/desktop/test/topic-empty-workbench.test.tsx",
     "mote-display-isolation": "apps/desktop/test/topic-mote-isolation.test.ts",
-    "zone-file-navigation": "apps/desktop/test/workspace-zones.test.tsx"
+    "zone-file-navigation": "apps/desktop/test/workspace-zones.test.tsx",
+    "browser-history-lookup": "apps/desktop/test/browser-input-history-ipc.test.ts",
+    "browser-memory-scope": "apps/desktop/test/browser-page-memory.test.ts",
+    "browser-reopen": "apps/desktop/test/workbench-close-browser-receipt.test.ts",
+    "survey-revisit": "apps/desktop/test/survey-system-url.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1190,7 +1194,8 @@
       "focus-card-previews",
       "browser-profile-usage-cost",
       "run-tool-usage",
-      "run-tool-disclosure"
+      "run-tool-disclosure",
+      "browser-history-lookup"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1508,7 +1513,9 @@
       "project-search-continuity",
       "project-empty-workface",
       "mote-display-isolation",
-      "zone-file-navigation"
+      "zone-file-navigation",
+      "browser-reopen",
+      "survey-revisit"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1568,8 +1575,9 @@
       "project-icon-discovery",
       "native-mesh-space-workface",
       "toolkit-status-metrics",
-      "run-tool-usage"
+      "run-tool-usage",
+      "browser-memory-scope"
     ]
   },
-  "revision": "f0d5f4267dd48732b99c4b45be4b482b66e26765fa736dbd25f1a638e551681a"
+  "revision": "04ed116be0da5fe7149412edb5a6e8b3abddf8862320213769ec4825534ff17e"
 }
