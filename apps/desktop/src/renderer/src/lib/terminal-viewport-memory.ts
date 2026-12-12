@@ -4,10 +4,6 @@ export type TerminalViewportMemory =
   | { kind: 'latest' }
   | { kind: 'line'; line: number }
 
-export type TerminalViewportRestoreTarget =
-  | { kind: 'latest' }
-  | { kind: 'line'; line: number }
-
 /** Programmatic scrolling and replay do not supersede the user's reading position. */
 export function observeTerminalReadingIntent(host: HTMLElement, changed: (event: Event) => void): () => void {
   const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
@@ -87,7 +83,7 @@ export function rememberTerminalViewport(
 export function restoreTerminalViewport(
   memory: TerminalViewportMemory,
   baseY: number
-): TerminalViewportRestoreTarget {
+): TerminalViewportMemory {
   if (memory.kind === 'latest') return memory
   return { kind: 'line', line: Math.min(safeLine(memory.line), safeLine(baseY)) }
 }

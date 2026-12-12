@@ -141,6 +141,13 @@ function importWebglAddon() {
   )
 }
 
+function applyTerminalViewport(terminal: Terminal, memory: TerminalViewportMemory): void {
+  const buffer = terminal.buffer.active
+  const target = restoreTerminalViewport(memory, buffer.baseY)
+  // After resize the DOM can still have the old scroll range. Set the buffer row first.
+  if (target.kind === 'latest') terminal.scrollToLine(buffer.baseY)
+  else terminal.scrollToLine(target.line)
+}
 
 function terminalSelectionText(terminal: Terminal | null): string {
   return terminal?.hasSelection() ? terminal.getSelection() : ''
@@ -324,6 +331,7 @@ function TerminalViewOwner({
   const viewportMemoryMarkerRef = useRef<{ terminal: Terminal; buffer: IBuffer; marker: IMarker } | null>(null)
   // The caret request whose one-time reveal of the live output already ran.
   const revealedCaretNonceRef = useRef<number | null>(null)
+  const followLatestRef = useRef<(() => void) | null>(null)
   const terminalGenerationRef = useRef(0)
   const nextLinkRequestIdRef = useRef(0)
   const linkRequestRef = useRef<TerminalLinkRequest | null>(null)
@@ -518,12 +526,7 @@ function TerminalViewOwner({
       // If that retained line was evicted, resume at the first available line.
       viewportMemoryRef.current = { kind: 'line', line: Math.max(0, retained.marker.line) }
     }
-    const target = restoreTerminalViewport(
-      viewportMemoryRef.current,
-      terminal.buffer.active.baseY
-    )
-    if (target.kind === 'latest') terminal.scrollToBottom()
-    else terminal.scrollToLine(target.line)
+    applyTerminalViewport(terminal, viewportMemoryRef.current)
   }
 
   useEffect(() => {
@@ -545,9 +548,7 @@ function TerminalViewOwner({
     // a later focus retry for the same request never pulls a reader back down.
     if (!search && request.reveal === 'latest' && revealedCaretNonceRef.current !== request.nonce) {
       revealedCaretNonceRef.current = request.nonce
-      releaseViewportMemoryMarker()
-      viewportMemoryRef.current = { kind: 'latest' }
-      terminalRef.current?.scrollToBottom()
+      followLatestRef.current?.()
     }
     target.focus()
     // A retained View can still be in its private parking host when this child mounts.
@@ -989,7 +990,6 @@ function TerminalViewOwner({
     }
     terminalDocumentRef.current = root.ownerDocument
     terminalRef.current = terminal
-    consumeCaretFocus()
 
     // 宽度表必须在**任何回放字节写入之前**激活：单元格宽度在字节写入那一刻按当时的
     // Unicode 版本定型，先写进去的 CJK/emoji 会按默认的 v6 宽度串行，之后再切版本也救不回来。
@@ -1253,10 +1253,11 @@ function TerminalViewOwner({
       if (pending.reading) return pending.reading
       const reading = captureTerminalReading(terminal)
       if (!reading) return
-      const release = observeTerminalReadingIntent(root, () => {
-        release()
+      const release = () => {
+        stop()
         delete pending.reading
-      })
+      }
+      const stop = observeTerminalReadingIntent(root, release)
       pending.reading = { ...reading, markerLine: historyMarker?.isDisposed ? undefined : historyMarker?.line, release }
       return pending.reading
     }
@@ -1267,23 +1268,32 @@ function TerminalViewOwner({
     let readingSeedId: string | undefined
     let readingUnconfirmed = false
     let newReadingIntent: 'interacted' | 'moved' | undefined
-    const caretAtMount = revealedCaretNonceRef.current
+    function confirmReadingChoice(): void {
+      newReadingIntent = 'moved'
+      stopReadingIntent?.()
+      if (readingUnconfirmed) {
+        readingUnconfirmed = false
+        setReadingPositionUnavailable(false)
+      }
+    }
     const stopReadingIntent = readingRegionId
       ? observeTerminalReadingChoice(root, terminal, choice => {
         newReadingIntent = 'interacted'
         if (choice !== 'moved') return
         const buffer = terminal.buffer.active
-        // Without a seed a historical line cannot replace an exact old cut.
-        // Keep observing so an explicit return to the tail can still clear it.
-        if (!readingSeedId && buffer.viewportY < buffer.baseY) return
-        newReadingIntent = 'moved'
-        stopReadingIntent?.()
-        if (readingUnconfirmed) {
-          readingUnconfirmed = false
-          setReadingPositionUnavailable(false)
-        }
+        // Without a seed only returning to the tail can replace the old cut.
+        if (readingSeedId || buffer.viewportY >= buffer.baseY) confirmReadingChoice()
       })
       : undefined
+    // A command can precede the first replay or arrive mid-repair, without a DOM gesture.
+    followLatestRef.current = () => {
+      pendingLiveRepair?.reading?.release()
+      confirmReadingChoice()
+      releaseViewportMemoryMarker()
+      viewportMemoryRef.current = { kind: 'latest' }
+      applyTerminalViewport(terminal, viewportMemoryRef.current)
+    }
+    consumeCaretFocus()
     const readingSource = { hostId: session.control.hostId, sessionId: session.id,
       runId: session.control.run.runId, runtimeId: readingRuntimeId }
     const readingRegion = (): string | undefined => {
@@ -1493,11 +1503,7 @@ function TerminalViewOwner({
           const anchored = reading.kind === 'line' && readingAnchor
             ? { kind: 'line' as const, line: Math.max(0, resolved?.y ?? (readingAnchor.marker?.isDisposed ? 0 : reading.line)) }
             : reading
-          const target = restoreTerminalViewport(anchored, buffer.baseY)
-          // Confirm the absolute viewport even when resize already moved the buffer to its base.
-          // A zero-delta relative scroll leaves xterm's cached DOM position at the old row.
-          if (target.kind === 'latest') terminal.scrollToLine(buffer.baseY)
-          else terminal.scrollToLine(target.line)
+          applyTerminalViewport(terminal, anchored)
           viewportMemoryRef.current = anchored
           // Carry only the original cell through a replay resize. A retired
           // marker remains evidence of loss even after another grid change.
@@ -1759,7 +1765,7 @@ function TerminalViewOwner({
       let stopRepairReading: (() => void) | undefined
       const inspectHistoricalSelection = () => {
         if (!historicalSelection) return
-        if (repair ? repair.reading === repair.pending.reading : !newReadingIntent && revealedCaretNonceRef.current === caretAtMount) {
+        if (repair ? repair.reading === repair.pending.reading : !newReadingIntent) {
           if (gridMatches && historicalSelection.isRetained()) return
           terminal.clearSelection()
         }
@@ -2455,7 +2461,7 @@ function TerminalViewOwner({
         let readingRestored = false
         const restoreReading = () => {
           const regionId = readingRegion()
-          if (!regionId || !stopReadingIntent || newReadingIntent || revealedCaretNonceRef.current !== caretAtMount) return false
+          if (!regionId || !stopReadingIntent || newReadingIntent) return false
           const reading = takeTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {}) }, terminal)
           if (!reading) return false
           viewportMemoryRef.current = reading.viewport
@@ -2635,6 +2641,7 @@ function TerminalViewOwner({
       delivery.flush()
       // Pending requests retain this marker; an Error created here would also retain its old effect stack.
       historyAction.current = null
+      followLatestRef.current = null
       observationLifetime.abort(Symbol('retired-terminal-observation'))
       workVisibility?.abort()
       let disposalFailure: { error: unknown } | undefined
@@ -2939,7 +2946,7 @@ function TerminalViewOwner({
         onPaste={pasteClipboard}
         onSelectAll={() => terminalRef.current?.selectAll()}
         onSearch={() => setSearchOpen(true)}
-        onScrollToBottom={() => terminalRef.current?.scrollToBottom()}
+        onScrollToBottom={() => followLatestRef.current?.()}
         onClear={() => terminalRef.current?.clear()}
       >
         <div
