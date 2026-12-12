@@ -38,7 +38,7 @@ vi.mock('electron', () => ({ WebContentsView: class {
   visible = false
   setVisible = vi.fn(value => { this.visible = value })
   getVisible = () => this.visible
-  constructor() { fake.views.push(this) }
+  constructor(readonly options: { webPreferences: { preload: string } }) { fake.views.push(this) }
 } }))
 
 function fixture() {
@@ -842,6 +842,35 @@ describe('actual native Chrome owner', () => {
     fake.views[0].listeners['input-event']({}, {type:'mouseDown',x:5,y:7,button:'left'})
     expect(contents.sendInputEvent).toHaveBeenCalledWith({type:'mouseDown',x:25,y:37,button:'left'})
   })
+  it('reports a wheel preload failure only for its live owner without disabling mouse or keyboard', async () => {
+    const f = fixture()
+    try {
+      await f.owner.update([float])
+      const [view] = fake.views
+      const failed = (path = view.options.webPreferences.preload) => view.listeners['preload-error']({}, path, new Error('private detail'))
+      failed('unrelated preload')
+      expect(f.warning).not.toHaveBeenCalled()
+      failed()
+      failed()
+      const message = f.warning.mock.calls[0]?.[0]
+      expect(message).toMatch(/wheel.*click.*keyboard.*reopen/i)
+      expect(message).not.toMatch(/private|\.cjs/)
+      expect(f.warning).toHaveBeenCalledExactlyOnceWith(message)
+      expect(await f.owner.refresh()).toMatchObject({ projected: 1, warning: message })
+      view.listeners['input-event']({}, { type: 'rawKeyDown', key: 'ArrowDown', modifiers: [] })
+      view.listeners['input-event']({}, { type: 'mouseDown', x: 5, y: 7, button: 'left' })
+      expect(f.contents.sendInputEvent.mock.calls.map(([input]) => input)).toEqual([
+        { type: 'rawKeyDown', keyCode: 'Down', modifiers: [] },
+        { type: 'mouseDown', x: 125, y: 157, button: 'left' }
+      ])
+      expect(f.pageView.webContents.sendInputEvent).not.toHaveBeenCalled()
+      await f.owner.update([])
+      expect(await f.owner.update([float])).toEqual({ projected: 1, capturedPixels: 8000 })
+      failed()
+      expect(f.warning).toHaveBeenCalledOnce()
+    } finally { f.owner.dispose() }
+  })
+
   it('forwards a wheel only from the current top projection and never focuses or replays the underlying page', async () => {
     const { owner, contents, pageView, window } = fixture()
     await owner.update([float])
@@ -1220,27 +1249,27 @@ describe('original Renderer compositor frames', () => {
     try {
       await f.owner.update([float])
       const [view] = fake.views, displayed: string[] = []
-      const read = Promise.withResolvers<ReturnType<typeof sourceFrame>['cropped']>()
-      const decode = Promise.withResolvers<void>()
+      let finishRead!: (image: ReturnType<typeof sourceFrame>['cropped']) => void, finishDecode!: () => void
+      const decode = new Promise<void>(resolve => { finishDecode = resolve })
       class Image {
         src = ''
         setAttribute() {}
-        decode() { return decode.promise }
+        decode() { return decode }
         replaceWith(next: Image) { displayed.push(Buffer.from(next.src.split(',')[1]!, 'base64').toString()) }
       }
       const context = { Image, document: { documentElement: { dataset: {} },
         querySelector: (selector: string) => selector === 'img' ? new Image() : { style: {} } } }
       view.webContents.executeJavaScript.mockImplementation((script: string) => runInNewContext(script, context))
-      f.contents.capturePage.mockImplementationOnce(() => read.promise)
+      f.contents.capturePage.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
       f.emitFrame(sourceFrame('A'))
       await vi.waitFor(() => expect(f.contents.capturePage).toHaveBeenCalledTimes(2))
       const b = sourceFrame('B')
       f.emitFrame(b)
       if (when === 'before-read') f.emitFrame(sourceFrame('A'))
-      read.resolve(b.cropped)
+      finishRead(b.cropped)
       await vi.waitFor(() => expect(imageScripts(view)).toHaveLength(2))
       if (when === 'during-decode') f.emitFrame(sourceFrame('A'))
-      decode.resolve()
+      finishDecode()
       await new Promise(resolve => setImmediate(resolve))
       expect(displayed.at(-1)).toBe('A')
       expect(f.contents.capturePage).toHaveBeenCalledTimes(3)
