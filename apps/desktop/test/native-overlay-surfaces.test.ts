@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { runInNewContext } from 'node:vm'
 import { NativeOverlaySurfaces } from '../src/main/native-overlay-surfaces'
-import type { NativeOverlayRegion } from '../src/shared/native-overlay'
+import type { NativeBrowserOwner } from '../src/main/browser-view-manager'
+import { NATIVE_OVERLAY_WHEEL_CHANNEL, type NativeOverlayRegion } from '../src/shared/native-overlay'
 
 const fake = vi.hoisted(() => ({ views: [] as any[], load: null as Promise<void> | null, image: null as Promise<void> | null, radiusError: null as Error | null }))
 vi.mock('electron', () => ({ WebContentsView: class {
@@ -43,7 +44,7 @@ vi.mock('electron', () => ({ WebContentsView: class {
 function fixture() {
   let frameListener: ((image: any, rect: any) => void) | undefined
   const frameListeners: ((image: any, rect: any) => void)[] = []
-  let currentImage = { isEmpty: () => false, toPNG: () => Buffer.from('chrome-frame') }
+  let currentImage: { isEmpty(): boolean; toPNG(): Buffer } = { isEmpty: () => false, toPNG: () => Buffer.from('chrome-frame') }
   const contents = { capturePage: vi.fn(async () => currentImage),
     getZoomFactor: () => 1.25, sendInputEvent: vi.fn(), isDestroyed: () => false, focus: vi.fn(),
     beginFrameSubscription: vi.fn((_onlyDirty: boolean, listener: (image: any, rect: any) => void) => { frameListener = listener; frameListeners.push(listener) }),
@@ -64,7 +65,10 @@ function fixture() {
   })
   const visible = vi.fn(() => [{ x: 100, y: 100, width: 600, height: 500 }])
   const pages = new Map([['page', pageView]])
-  const nativeOwner = vi.fn((browserId: string) => { const view = pages.get(browserId); return view ? { browserId, bounds: view.getBounds(), view } : undefined })
+  const nativeOwner = vi.fn((browserId: string): NativeBrowserOwner | undefined => {
+    const view = pages.get(browserId)
+    return view ? { browserId, bounds: view.getBounds(), view: view as unknown as NativeBrowserOwner['view'] } : undefined
+  })
   const nativeOwnerForView = vi.fn((view: unknown) => { for (const [id, candidate] of pages) if (candidate === view) return nativeOwner(id) })
   const warning = vi.fn(), pointer = vi.fn()
   const barrierRelease = vi.fn(), barrierReady = Promise.resolve()
@@ -353,8 +357,10 @@ function lateDocumentAfterRemoval(): {
 } {
   const script = String.raw`
     const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
-    const ts = require('typescript'), { createRequire } = require('node:module');
+    const { createRequire } = require('node:module');
     const root = process.cwd(), requirePackage = createRequire(path.join(root, 'package.json'));
+    const requireDesktop = createRequire(path.join(root, 'apps/desktop/package.json'))
+    const { transformSync } = createRequire(requireDesktop.resolve('vite'))('esbuild')
     const modules = new Map(), views = [], unhandled = [];
     let rejectDocument;
     process.on('unhandledRejection', error => unhandled.push(error.message));
@@ -376,9 +382,9 @@ function lateDocumentAfterRemoval(): {
     function load(file) {
       if (modules.has(file)) return modules.get(file).exports;
       const module = { exports: {} }; modules.set(file, module);
-      const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
-      }).outputText;
+      const { code } = transformSync(fs.readFileSync(file, 'utf8'), {
+        loader: 'ts', format: 'cjs', platform: 'node', define: { 'import.meta.dirname': JSON.stringify(path.dirname(file)) }
+      });
       const requireModule = id => id === 'electron' ? { WebContentsView: View }
         : id.startsWith('.') ? load(path.resolve(path.dirname(file), id.replace(/\.js$/, '.ts')))
         : requirePackage(id);
@@ -425,7 +431,7 @@ describe('actual native Chrome owner', () => {
     expect(fake.views).toHaveLength(1)
     expect(window.contentView.children).toEqual([pageView, unrelated, fake.views[0], inside])
     expect(window.contentView.addChildView.mock.calls.map(call => call[0])).toEqual([fake.views[0], inside])
-    const origin = nativeOwner('inside') as any
+    const origin = nativeOwner('inside')!
     owner.forwardBrowserInput(origin, { type: 'pointer', event: { type: 'mouseMove', x: 20, y: 20 } })
     expect(pointer.mock.calls).toEqual([[{ type: 'pointerMove', browserId: 'inside', overlayId: 'chrome-1', x: 120, y: 144, button: 0 }]])
     expect(owner.forwardBrowserInput(origin, { type: 'escape' })).toBe(true)
@@ -836,6 +842,34 @@ describe('actual native Chrome owner', () => {
     fake.views[0].listeners['input-event']({}, {type:'mouseDown',x:5,y:7,button:'left'})
     expect(contents.sendInputEvent).toHaveBeenCalledWith({type:'mouseDown',x:25,y:37,button:'left'})
   })
+  it('forwards a wheel only from the current top projection and never focuses or replays the underlying page', async () => {
+    const { owner, contents, pageView, window } = fixture()
+    await owner.update([float])
+    const chrome = fake.views[0]
+    const frame = { url: chrome.webContents.loadURL.mock.calls[0][0] }
+    chrome.webContents.mainFrame = frame
+    const input = { x: 5, y: 7, deltaX: 1.25, deltaY: -12.5, shift: true, control: false, meta: false, alt: false }
+    const send = (wheel = input, senderFrame = frame) =>
+      chrome.listeners['ipc-message']({ senderFrame }, NATIVE_OVERLAY_WHEEL_CHANNEL, wheel)
+    chrome.listeners['input-event']({}, { type: 'mouseWheel', modifiers: [], _modifiers: 0 })
+    send()
+    expect(contents.sendInputEvent).toHaveBeenCalledExactlyOnceWith({ type: 'mouseWheel', x: 125, y: 157,
+      deltaX: 1.25, deltaY: -12.5, modifiers: ['shift'], hasPreciseScrollingDeltas: true })
+    send({ ...input, x: -2 })
+    send({ ...input, deltaY: NaN })
+    send(input, { ...frame })
+    const covering = originalPage(float.bounds)
+    window.contentView.addChildView(covering)
+    send()
+    window.contentView.removeChildView(covering)
+    await owner.update([])
+    send()
+    expect(contents.sendInputEvent).toHaveBeenCalledOnce()
+    expect(contents.focus).not.toHaveBeenCalled()
+    expect(pageView.webContents.sendInputEvent).not.toHaveBeenCalled()
+    expect(covering.webContents.sendInputEvent).not.toHaveBeenCalled()
+    owner.dispose()
+  })
   it('real native pointer and keyboard input goes to the original Renderer at current window coordinates', async () => {
     const { owner, contents } = fixture()
     await owner.update([float])
@@ -863,7 +897,7 @@ describe('actual native Chrome owner', () => {
     fake.views[0].listeners['input-event']({}, { type, key, modifiers })
     expect(contents.sendInputEvent).toHaveBeenCalledExactlyOnceWith({ type, keyCode, modifiers })
     expect(contents.focus).toHaveBeenCalledOnce()
-    expect(contents.focus.mock.invocationCallOrder[0]).toBeLessThan(contents.sendInputEvent.mock.invocationCallOrder[0])
+    expect(contents.focus.mock.invocationCallOrder[0]).toBeLessThan(contents.sendInputEvent.mock.invocationCallOrder[0]!)
     owner.dispose()
   })
   it.each([
@@ -1220,7 +1254,7 @@ describe('original Renderer compositor frames', () => {
   it('does no frame work without visible content and releases exact subscriptions on hide and disposal', async () => {
     const f = fixture()
     await f.owner.update([])
-    await f.owner.update(modal().slice(0, 1).map(region => ({ ...region, modal: undefined })))
+    await f.owner.update(modal().slice(0, 1).map(({ modal, ...region }) => region))
     expect(f.contents.beginFrameSubscription).not.toHaveBeenCalled()
     await f.owner.update([float])
     expect(f.contents.beginFrameSubscription).toHaveBeenCalledOnce()
