@@ -23,7 +23,7 @@ import { composerDOM, composerConfig, composerSession } from './helpers/composer
 
 const provider = createCodexProvider(defineAgentProvider).catalog
 const catalog = [{ ...provider, composer: { skillRoots: provider.composer?.skillRoots ?? [],
-  commands: [{ text: '/context', description: 'Provider context command' }] } }]
+  commands: [{ text: '/status', description: 'Status' }, { text: '/context', description: 'Provider context command' }] } }]
 const dom = composerDOM()
 const editor = () => dom.container.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!.editor
 const wait = async (assert: () => void) => { await vi.waitFor(async () => { await act(async () => {}); assert() }) }
@@ -55,6 +55,102 @@ beforeEach(() => {
     sessions: [composerSession(), composerSession('peer-one'), composerSession('peer-two')],
     agentNames: { 'peer-one': 'Review Agent', 'peer-two': 'Review Agent' }, agentComposerDrafts: { 'agent-1': '' }, timelines: {},
     config: { ...composerConfig, composerShortcuts: [{ id: 'shortcut', keyword: 'brief', label: 'Write a brief', body: 'Exact original prompt' }] } })
+})
+
+async function historySession(...entries: string[]) {
+  useAppStore.setState({ agentComposerHistory: { 'agent-1': entries }, agentComposerHistoryNavigation: {},
+    agentComposerDrafts: { 'agent-1': 'Keep draft' } })
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await act(async () => { editor().view.dom.focus(); editor().commands.setTextSelection(4) })
+}
+
+const pressActive = (key: string, repeat = false) => dom.press(key, { repeat }, document.activeElement as HTMLElement)
+
+it('keeps repeated arrows in history across commands, prompts, mentions, skills and materials without querying them', async () => {
+  const entries = ['older', '@Review', '$rev', '&', 'brief', '/status']
+  await historySession(...entries)
+  for (const [key, values] of [['ArrowUp', entries.slice().reverse()], ['ArrowDown', [...entries.slice(1), 'Keep draft']]] as const) {
+    for (const [index, value] of values.entries()) {
+      await pressActive(key, index > 0)
+      expect(editor().getText()).toBe(value)
+      expect(document.querySelector('.composer-completion-popover')).toBeNull()
+      expect(document.activeElement).toBe(editor().view.dom)
+      expect(dom.draft()).toBe('Keep draft')
+    }
+  }
+  expect(editor().state.selection.from).toBe(4)
+  expect(api.ui.listAgentSkills).not.toHaveBeenCalled()
+  expect(api.files.readDirectory).not.toHaveBeenCalled()
+  expect(api.browser.listTargets).not.toHaveBeenCalled()
+})
+
+it('does not expand a prompt with Tab during history preview', async () => {
+  await historySession('brief')
+  await pressActive('ArrowUp')
+  await pressActive('Tab')
+  expect(editor().getText()).toBe('brief')
+  expect(dom.draft()).toBe('Keep draft')
+})
+
+it('does not query the last history preview during restore and resumes completion on the first edit', async () => {
+  await historySession('$re')
+  await pressActive('ArrowUp')
+  await pressActive('ArrowDown')
+  expect(editor().getText()).toBe('Keep draft')
+  expect(api.ui.listAgentSkills).not.toHaveBeenCalled()
+  await pressActive('ArrowUp')
+  await act(async () => { editor().commands.insertContent('v') })
+  await wait(() => expect(options()).toHaveLength(1))
+  expect(dom.draft()).toBe('$rev')
+  await pressActive('ArrowDown')
+  expect(document.activeElement).toBe(options()[0])
+  await pressActive('Escape')
+  await pressActive('ArrowUp')
+  expect(editor().getText()).toBe('$re')
+  expect(document.querySelector('.composer-completion-popover')).toBeNull()
+})
+
+it.each(['loading', 'failure'])('keeps history behind a visible skill %s panel until Escape', async phase => {
+  const skills = vi.mocked(api.ui.listAgentSkills)
+  if (phase === 'loading') skills.mockReturnValue(new Promise(() => {}))
+  else skills.mockRejectedValue(new Error('Skills offline'))
+  await historySession('older')
+  await text('$')
+  await wait(() => expect(document.querySelector('.composer-completion-popover')?.textContent).toContain(phase === 'loading' ? 'Reading skills' : 'Retry'))
+  await pressActive('ArrowUp')
+  expect(editor().getText()).toBe('$')
+  await pressActive('Escape')
+  await pressActive('ArrowUp')
+  expect(editor().getText()).toBe('older')
+})
+
+it('allows history without matches and leaves an explicit toolbar choice available on a preview', async () => {
+  await historySession('/status')
+  await text('/no-such-command')
+  await pressActive('ArrowUp')
+  expect(editor().getText()).toBe('/status')
+  await dom.click('.composer-tool--mode')
+  await dom.click('[aria-label="Choose a command"]')
+  await wait(() => expect(document.querySelector('.search-choice [data-choice]')).toBeTruthy())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[data-choice]')].find(item => item.textContent?.includes('/context'))!.click())
+  expect(expandSemanticReferences(dom.draft()!)).toContain('/context')
+})
+
+it('keeps a pending toolbar choice out of history even with identical text and ignores its result after Escape', async () => {
+  const note = slowNote()
+  await historySession('older', 'Keep draft')
+  await act(async () => { editor().commands.setTextSelection('Keep draft'.length + 1) })
+  await dom.click('.composer-tool--mode')
+  await pickMaterial('Plan')
+  await wait(() => expect(document.body.textContent).toContain('Preparing reference'))
+  await pressActive('ArrowUp')
+  expect(useAppStore.getState().agentComposerHistoryNavigation['agent-1']).toBeUndefined()
+  await pressActive('Escape')
+  await pressActive('ArrowUp')
+  await pressActive('ArrowUp')
+  await act(async () => note.finish())
+  expect(editor().getText()).toBe('older')
+  expect(dom.draft()).toBe('Keep draft')
 })
 
 it('actual Session uses the original skill owner at an interior caret, preserves following text and Undo, and tool selection emits the same payload', async () => {
