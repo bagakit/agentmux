@@ -677,7 +677,7 @@
     "prepack": "pnpm build",
     "typecheck": "node scripts/generate-guides.mjs --check && tsc --noEmit -p tsconfig.json && node scripts/check-guides.mjs",
     "test": "pnpm build && vitest run --exclude test/reliability-stress.integration.test.ts --exclude test/security-fuzz.test.ts",
-    "test:messages": "vitest run --maxWorkers=1 test/message-attachment-recovery.test.ts test/agent-global-message-queue.test.ts test/controlled-input-retry.test.ts test/session-input-recovery.test.ts test/durable-input-handoff.test.ts test/agent-message-authorization.test.ts test/agent-message.test.ts",
+    "test:messages": "vitest run --maxWorkers=1 test/message-attachment-recovery.test.ts test/agent-global-message-queue.test.ts test/controlled-input-retry.test.ts test/session-input-recovery.test.ts test/durable-input-handoff.test.ts test/agent-message-authorization.test.ts test/input-authority-cancellation.test.ts test/agent-message.test.ts",
     "test:messages:integration": "vitest run --maxWorkers=1 test/agent-input-mailbox.test.ts test/agent-input-image.test.ts test/controlled-input-retry-restart.test.ts test/message-attachment-process-restart.test.ts",
     "test:real-codex": "pnpm build && AGENTMUX_REAL_CODEX_E2E=1 vitest run --maxWorkers=1 test/real-codex.integration.test.ts",
     "test:security": "pnpm build && vitest run test/acp-adapter.test.ts test/agent-session-store-limits.test.ts test/client-event-publisher.test.ts test/control-host.test.ts test/hook-server.test.ts test/managed-hook-installer.test.ts",

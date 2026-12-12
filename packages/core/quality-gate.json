@@ -325,6 +325,8 @@
     "terminal-input-receipt": "packages/core/test/current-terminal-prompt.test.ts",
     "terminal-readiness": "packages/core/test/prompt-receipt-preservation.test.ts",
     "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts",
+    "message-engine": "packages/message-engine/test/control.test.mjs",
+    "input-authority-cancellation": "packages/core/test/input-authority-cancellation.test.ts",
     "original-input-retry": "packages/core/test/controlled-input-retry.test.ts",
     "message-attachment-recovery": "packages/core/test/message-attachment-recovery.test.ts",
     "message-attachment-process-restart": "packages/core/test/message-attachment-process-restart.test.ts",
@@ -577,5 +579,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "17908b1625668ef272d3b2d10ecca3949fbc5e53890a1e27459cdf9c524cc85d"
+  "revision": "d53bf228559fb16c05cf2b5315bd999274e29b330afed151ccde7ed791ef8c65"
 }

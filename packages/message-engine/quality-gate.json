@@ -5,10 +5,18 @@
     "journal-consumer": "packages/core/test/session-input-recovery.test.ts"
   },
   "coverage": {
-    "performance": ["control-recovery"],
-    "fluency": { "notApplicable": "纯状态计算无视图和输入事件循环。" },
-    "disk": { "notApplicable": "引擎无文件访问，事务与恢复由 Core 验证。" },
-    "memory": ["control-recovery"]
+    "performance": [
+      "control-recovery"
+    ],
+    "fluency": {
+      "notApplicable": "纯状态计算无视图和输入事件循环。"
+    },
+    "disk": {
+      "notApplicable": "引擎无文件访问，事务与恢复由 Core 验证。"
+    },
+    "memory": [
+      "control-recovery"
+    ]
   },
-  "revision": ""
+  "revision": "2b752f07b2b7af29a45ff039dbc15e86326887813f4f791d335d469aefa533d1"
 }
