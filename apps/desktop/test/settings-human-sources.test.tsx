@@ -77,8 +77,8 @@ beforeEach(async () => {
     calls.push([method, input])
     let value: unknown
     if (method === 'context.sources') value = 'after' in input ? { sources: [], next: null } : { sources: items, next: null }
-    else if (method === 'context.connectors') value = { connectors: ['feishu','slack'].map(adapterId =>
-      ({ adapterId, identity: 'human', capabilities: ['account','history','range','automation',...(adapterId === 'feishu' ? directSearch ? ['search-groups','search-direct'] : ['search-groups'] : [])] })) }
+    else if (method === 'context.connectors') value = { connectors: ['feishu','slack','feishu-docx'].map(adapterId =>
+      ({ adapterId, identity: 'human', capabilities: adapterId === 'feishu-docx' ? ['account','document','automation'] : ['account','history','range','automation',...(adapterId === 'feishu' ? directSearch ? ['search-groups','search-direct'] : ['search-groups'] : [])] })) }
     else if (method === 'context.accounts') value = { ...input, accountIds: [], hasDefault: true, custom: false }
     else if (method === 'context.account') value = 'adapterId' in input && input.adapterId === 'feishu' ? groupsAccount : directoryAccount
     else if (method === 'context.discover') value = { adapterId: source.adapterId, accountId: source.accountId,
@@ -1135,4 +1135,57 @@ it('keeps the latest input after a lost local write reply and clears only the ac
   expect(dom.container.textContent).not.toContain('Resume adding sources')
   expect(await api.ui.readSourceSetupDraft()).toBeNull()
   expect(calls.some(([method]) => method === 'context.source')).toBe(false)
+})
+
+it('keeps document tokens separate from chat IDs, saves only edit details and offers no backfill', async () => {
+  items = []
+  await render()
+  await click('Add source')
+  await dom.click('[data-connector-instance="feishu:file"]')
+  await click('Check account')
+  await click('Documents')
+  const token = () => dom.container.querySelector<HTMLInputElement>('[aria-label="Document token"]')!
+  await change(token(),'https://invalid.example/docx/other')
+  expect(saveButton()?.disabled).toBe(true)
+  await change(token(),'DocFirst')
+  await click('Add document')
+  await change(token(),'DocSecond')
+  expect(dom.container.textContent).not.toContain('Full message')
+  await checkpointSourceSetupDrafts()
+  await dom.render(null)
+  await render()
+  await click('Resume adding sources')
+  expect(dom.container.textContent).not.toContain('DocFirst')
+  await click('Check account')
+  expect(token().value).toBe('DocSecond')
+  await click('Save 2 sources')
+  expect(calls.filter(([name]) => name === 'context.source')).toEqual(['DocFirst','DocSecond'].map(channelId =>
+    ['context.source',{ source:{adapterId:'feishu-docx',accountId:groupsAccount.accountId,channelId},
+      enabled:true,createOnly:true,continuous:false,retention:'metadata' }]))
+  expect(dom.container.textContent).not.toContain('Backfill dates')
+  expect(dom.container.textContent).toContain('Latest edit only')
+  expect(calls.some(([name])=> name === 'context.subscribe' || name === 'context.collect')).toBe(false)
+})
+
+it('creates a separate verified source only after reviewing the exact saved revision, retaining the original on failure', async () => {
+  const origin = {adapterId:'feishu-cli',accountId:'feishu:work:cli_app:ou_self',channelId:'oc_team'}
+  const target = {...groupsAccount,channelId:origin.channelId}
+  items = [row({source:origin,backgroundSource:target,retention:'full'})]
+  await render()
+  await click('Set up background checks')
+  expect(dom.container.textContent).toContain('Lark OpenAPI')
+  expect(dom.container.textContent).toContain('Existing settings stay unchanged')
+  const call = vi.mocked(api.userContext.call)
+  expect(call.mock.calls.map(([method]) => method)).toEqual(['context.sources'])
+  call.mockRejectedValueOnce(Error('Original account not confirmed'))
+  await click('Verify and create source')
+  expect(dom.container.textContent).toContain('Original account not confirmed')
+  expect(dom.container.textContent).toContain(origin.accountId)
+  call.mockResolvedValueOnce(row({source:target,continuous:true}))
+  await click('Verify and create source')
+  expect(call.mock.calls.filter(([method]) => method === 'context.background-source')).toEqual(
+    Array(2).fill(['context.background-source',{source:origin,expectedRevision:'initial'}]))
+  expect(dom.container.textContent).toContain('Background')
+  expect(dom.container.querySelectorAll('[data-personal-source=oc_team]')).toHaveLength(2)
+  expect(call.mock.calls.some(([method]) => method === 'context.subscribe' || method === 'context.delivery')).toBe(false)
 })
