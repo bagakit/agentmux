@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserProfileBookmarkList, BrowserProfileBookmarkReceipt } from '@agentmux/core/control'
 const ports = vi.hoisted(() => ({ listProfileBookmarks: vi.fn(), editProfileBookmark: vi.fn(), importProfileBookmarks: vi.fn(), exportProfileBookmarks: vi.fn(), openProfileBookmark: vi.fn(), listTargets: vi.fn(), onTargetsChanged: vi.fn(() => vi.fn()), chooseFiles: vi.fn(), chooseDirectory: vi.fn() }))
 vi.mock('../src/renderer/src/lib/api', () => ({ api: { browser: ports, ui: ports } }))
-import { BrowserProfileBookmarks } from '../src/renderer/src/components/settings/BrowserProfileBookmarks'
+import { BrowserProfileBookmarks, bookmarkOperations } from '../src/renderer/src/components/settings/BrowserProfileBookmarks'
 const profile = { id: 'exact-profile', label: 'Original Profile', revision: 'profile-r1', createdAt: 1, isDefault: false, source: null }
 const exactUrl = 'https://reader.example.test/view?edition=2&chapter=4#original-heading'
 const base: BrowserProfileBookmarkList = { profileId: profile.id, revision: 'library-r1', folderId: null, ancestors: [], folders: [{ id: 'folder-a', parentId: null, label: 'Research', revision: 'folder-r1' }], bookmarks: [{ id: 'bookmark-a', folderId: null, title: 'Original reading', url: exactUrl, revision: 'entry-r1' }], pending: [] }
@@ -32,6 +32,20 @@ async function mount(active = true) {
   return { host, root, render, button, click, input, select, close: async () => { await act(async () => root.unmount()); host.remove() } }
 }
 describe('original Profile bookmark Renderer consumer', () => {
+  it('indexes original targets once regardless of the number of visible bookmarks', () => {
+    let reads = 0
+    const operations = Array.from({ length: 50 }, (_, i) => ({
+      get operationId() { reads++; return 'op-' + i },
+      unknown: true, kind: 'open' as const, get entryId() { reads++; return 'entry-' + i }, browserId: 'selected'
+    }))
+    const pending = Array.from({ length: 100 }, (_, i) => receipt('op-' + i, 'open', {
+      status: 'pending', entryId: 'entry-' + i, browserId: 'other'
+    }))
+    const { receipts, pendingOpens } = bookmarkOperations(operations, pending, 'selected')
+    expect(receipts).toHaveLength(100)
+    for (let i = 0; i < 200; i++) expect(pendingOpens.has('entry-' + i)).toBe(i < 50)
+    expect(reads).toBeLessThanOrEqual(operations.length * 3)
+  })
   it('reads only expanded active sections and keeps the original draft across collapse and activation', async () => {
     const m = await mount(false)
     try {
@@ -57,6 +71,22 @@ describe('original Profile bookmark Renderer consumer', () => {
       ports.listProfileBookmarks.mockResolvedValueOnce({ ...base, revision: 'library-later' })
       await m.click('Refresh library'); await m.click('Save')
       expect(ports.editProfileBookmark).toHaveBeenCalledWith(profile.id, 'library-r1', expect.any(String), { kind: 'save', id: 'bookmark-a', folderId: null, title: 'Revised reading' })
+    } finally { await m.close() }
+  })
+  it('opens another bookmark without clearing the active edit, then saves the original draft', async () => {
+    const next = { ...base.bookmarks[0]!, id: 'bookmark-b', title: 'Other', url: 'https://other.example.test/' }
+    ports.listProfileBookmarks.mockResolvedValue({ ...base, bookmarks: [...base.bookmarks, next] })
+    const m = await mount()
+    try {
+      await m.click('› Bookmarks'); await m.select('exact-browser')
+      await m.click('Edit'); await m.input('form input', 'Draft A')
+      await m.click(next.title + next.url)
+      expect(ports.openProfileBookmark).toHaveBeenCalledExactlyOnceWith(profile.id, next.id, 'exact-browser', 'library-r1', expect.any(String))
+      expect(m.host.querySelector<HTMLInputElement>('form input')?.value).toBe('Draft A')
+      await m.click('Save')
+      expect(ports.editProfileBookmark).toHaveBeenCalledExactlyOnceWith(profile.id, 'library-r1', expect.any(String),
+        { kind: 'save', id: 'bookmark-a', folderId: null, title: 'Draft A' })
+      expect(m.host.querySelector('form')).toBeNull()
     } finally { await m.close() }
   })
   it('creates a bookmark with its complete entered address and exact folder', async () => {
@@ -103,7 +133,18 @@ describe('original Profile bookmark Renderer consumer', () => {
   it('discovers original durable pending IDs on a fresh mount and keeps an absent receipt unknown', async () => {
     ports.listProfileBookmarks.mockResolvedValue({ ...base, pending: [receipt('saved-original-id', 'open', { status: 'pending', entryId: 'bookmark-a', browserId: 'exact-browser' })], receipt: null })
     const m = await mount()
-    try { await m.click('› Bookmarks'); expect(m.host.textContent).toContain('saved-original-id'); await m.click('Check original operation'); expect(ports.listProfileBookmarks).toHaveBeenLastCalledWith(profile.id, null, 'saved-original-id'); expect(m.host.textContent).toContain('Original operation unconfirmed'); expect(ports.openProfileBookmark).not.toHaveBeenCalled() } finally { await m.close() }
+    try { await m.click('› Bookmarks'); expect(m.host.textContent).toContain('saved-original-id')
+      await m.select('exact-browser')
+      expect(m.button('Original reading' + exactUrl).disabled).toBe(true)
+      await m.click('Check original operation')
+      expect(m.button('Original reading' + exactUrl).disabled).toBe(true)
+      expect(ports.listProfileBookmarks).toHaveBeenLastCalledWith(profile.id, null, 'saved-original-id')
+      expect(m.host.textContent).toContain('Original operation unconfirmed')
+      ports.listProfileBookmarks.mockResolvedValueOnce({ ...base, receipt: receipt('saved-original-id', 'open', { entryId: 'bookmark-a', browserId: 'exact-browser' }) })
+      await m.click('Check original operation')
+      expect(m.button('Original reading' + exactUrl).disabled).toBe(false)
+      expect(ports.openProfileBookmark).not.toHaveBeenCalled()
+    } finally { await m.close() }
   })
   it('opens only the explicitly chosen exact same-Profile Browser and reports request ACK separately from loading', async () => {
     const m = await mount()
