@@ -61,6 +61,12 @@ it('the Core-owned gateway actually admits and routes its original publisher wit
   const endpoint = `127.0.0.1:${observation.gateway.listener!.port}`
   const response = await fetch(`http://${endpoint}/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'system.endpoint', params: {} }) })
   expect(response.status).toBe(404)
+  const unmatched = new WebSocket(`ws://${endpoint}/outside`)
+  unmatched.on('error', () => {})
+  cleanup.push(() => unmatched.terminate())
+  const [, declined] = await once(unmatched, 'unexpected-response')
+  expect(declined.statusCode).toBe(404)
+  declined.resume()
   const control = new WebSocket(`ws://${endpoint}/ws?v=2&serverId=original-publisher&role=server`, { headers: { Authorization: 'Bearer private-publisher-grant' } })
   cleanup.push(() => control.terminate())
   const synced = once(control, 'message'); await once(control, 'open')

@@ -1,6 +1,6 @@
 import { once } from 'node:events'
-import { createServer, IncomingMessage } from 'node:http'
-import { Socket } from 'node:net'
+import { createServer } from 'node:http'
+import { requestUpgrade } from '../../../test/helpers/upgrade-peer.js'
 import { attachRelayGateway } from '../src/gateway.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
@@ -63,26 +63,6 @@ const refused = (ws: WebSocket) => new Promise<number>((resolve, reject) => {
   ws.once('open', () => { ws.terminate(); reject(Error('Unauthorized transport opened')) })
 })
 
-// Exercise the actual upgrade handlers with a deterministic peer reset. Do not attach
-// an error listener in the test: the server owns the socket after HTTP hands it off.
-class DisconnectingPeer extends Socket {
-  response = ''
-  override _write(data: Buffer, _encoding: BufferEncoding, done: (error?: Error | null) => void) {
-    this.response += data.toString()
-    process.nextTick(done, Object.assign(new Error('Peer disconnected'), { code: 'EPIPE' }))
-  }
-}
-
-function requestUpgrade(server: ReturnType<typeof createServer>, url: string, authorization?: string) {
-  const peer = new DisconnectingPeer()
-  const closed = new Promise<void>(resolve => peer.once('close', () => resolve()))
-  const request = new IncomingMessage(peer)
-  request.url = url
-  if (authorization) request.headers.authorization = authorization
-  server.emit('upgrade', request, peer, Buffer.alloc(0))
-  return { peer, closed }
-}
-
 it('contains a broken refusal write and preserves the live publisher and its clients', async () => {
   const f = await fixture(), publisher = await f.publisher('alpha')
   const client = await f.client('alpha', publisher.keys.publicKey)
@@ -115,6 +95,23 @@ it.each(['/ws', '/mesh', '/mesh/data', '/mesh/admission'])('isolates a failed re
   const { peer, closed } = requestUpgrade(server, path)
   await closed
   expect(peer.response).toMatch(/^HTTP\/1.1 403 Forbidden/)
+})
+
+it('leaves unowned upgrades to a borrowed listener and answers unmatched paths on a dedicated listener', async () => {
+  const gateway = attachRelayGateway(createServer(), { publishers: [{ serverId: 'alpha', tokenHash: hashPublisherToken(credential.alpha) }] })
+  cleanups.push(() => gateway.stop())
+  const shared = createServer(), dedicated = createServer()
+  gateway.attach(shared)
+  gateway.attach(dedicated, { owned: true })
+  for (const [path, status] of [['/other', 404], ['http://[', 400]] as const) {
+    const borrowed = requestUpgrade(shared, path)
+    expect(borrowed.peer.writableEnded).toBe(false)
+    borrowed.peer.destroy()
+    const owned = requestUpgrade(dedicated, path)
+    expect(owned.peer.writableEnded).toBe(true)
+    await owned.closed
+    expect(owned.peer.response).toContain('HTTP/1.1 ' + status)
+  }
 })
 
 it('routes two real encrypted publishers independently and retains the other during one publisher failure', async () => {
