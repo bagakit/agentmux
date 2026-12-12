@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import type { AgentProvider } from '../agent-provider.js'
 import { AgentMuxError } from '../errors.js'
 import { nativeProcessBirth, nativeProcessTcpListeners, verifyNativeLoopbackListener } from '../agent-native-process.js'
+import { CODEX_NATIVE_INPUT_PROTOCOL } from '@agentmux/providers/codex/input-protocol'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
 import { parseTerminalFrontendObservation, type AgentTerminalFrontendObservation, type AgentTerminalFrontendRecoveryRequest } from '../agent-terminal-frontend.js'
 import { parseCodexConfigurationPacket, type CodexConfigurationPacket } from './codex-configuration-source.js'
@@ -227,7 +228,7 @@ export const reconnectCodexTerminalFrontend: NonNullable<AgentProvider['reconnec
   if (request.target.kind === 'initialization' && !context.nativeActor.initializationControl) throw unavailable('The original Run did not declare native initialization control. Its Session and existing channels are kept.')
   if (request.target.kind === 'native-session') {
     const target = context.nativeHandle
-    if (context.nativeActor.protocolId !== 'codex-app-server-v2-0.163' || target?.kind !== 'provider' ||
+    if (context.nativeActor.protocolId !== CODEX_NATIVE_INPUT_PROTOCOL || target?.kind !== 'provider' ||
         target.providerId !== 'codex' || target.sessionId !== request.target.nativeSessionId) throw unavailable('The original native recovery target is unconfirmed. No frontend was dispatched.')
     const { processId, nativeActor, signal } = context
     const listener = await originalCodexListener({ processId, nativeActor, signal })

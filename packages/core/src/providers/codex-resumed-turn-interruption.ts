@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { AgentProvider } from '../agent-provider.js'
 import { originalCodexListener } from './codex-managed-frontend.js'
 import { readCodexPromptExecutionEvidence } from './codex-prompt-execution-evidence.js'
+import { CODEX_NATIVE_INPUT_PROTOCOL } from '@agentmux/providers/codex/input-protocol'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
 import { codexFailure } from '@agentmux/providers/codex/errors'
 
@@ -10,7 +11,7 @@ import { codexFailure } from '@agentmux/providers/codex/errors'
  */
 export const readCodexResumedTurnInterruption: NonNullable<AgentProvider['readResumedTurnInterruption']> = async context => {
   const { processId, nativeActor, nativeHandle, previousTurn, signal } = context
-  if (nativeActor.protocolId !== 'codex-app-server-v2-0.163' || nativeHandle.kind !== 'provider' ||
+  if (nativeActor.protocolId !== CODEX_NATIVE_INPUT_PROTOCOL || nativeHandle.kind !== 'provider' ||
     nativeHandle.providerId !== 'codex' || !previousTurn.nativeTurnId || !previousTurn.sourceId || !previousTurn.id) return null
   const readOriginalSource = () => readCodexPromptExecutionEvidence({ args: [], workspacePath: context.workspacePath, nativeHandle, signal })
   const matchesOriginalSource = (evidence: Awaited<ReturnType<typeof readOriginalSource>>) =>
