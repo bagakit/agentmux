@@ -174,8 +174,8 @@ async function cancel(method: 'Cancel' | 'Escape') {
     else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })
   // Unexported marks ask once before closing; confirming is part of the actual cancel flow.
-  const discard = container.querySelector<HTMLButtonElement>('.image-annotation-editor__discard .danger-button')
-  if (discard) await act(async () => discard.click())
+  const prompt = container.querySelector('[role="group"][aria-label="Unsaved screenshot edits"]')
+  if (prompt) await act(async () => button(prompt, 'Discard & close').click())
   await flushFrames()
 }
 function originalPageKept() {
@@ -201,7 +201,7 @@ async function copyInput(opened: HTMLElement) {
 }
 
 describe('original Browser screenshot workface', () => {
-  it.each(['Enter', 'Escape'] as const)('%s finishes the actual text field, returns focus to its Canvas, and lets the next Escape exit', async key => {
+  it.each(['Enter', 'Escape'] as const)('%s finishes the actual text field, returns focus to its Canvas, and preserves committed text until explicit discard', async key => {
     await mount(); const opened = await openScreenshot(), pointer = pointerInput(opened)
     await act(async () => button(opened, 'Text').click())
     await act(async () => { pointer('pointerdown', 85, 90); pointer('pointerup', 85, 90) })
@@ -229,10 +229,15 @@ describe('original Browser screenshot workface', () => {
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     if (key === 'Enter') {
       await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
-      expect(opened.querySelector('.image-annotation-editor__discard')?.textContent).toContain('Discard 1 annotation?')
+      expect(opened.querySelector('[aria-label="Unsaved screenshot edits"] [role="status"]')?.textContent).toBe('Discard 1 annotation and close?')
     }
     const exit = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     await act(async () => window.dispatchEvent(exit))
+    if (key === 'Enter') {
+      expect(editor()).toBe(opened)
+      expect(opened.querySelector('[aria-label="Unsaved screenshot edits"]')).toBeNull()
+      await cancel('Cancel')
+    }
     await flushFrames()
     expect({ canvasFocused: focused === canvas, exitConsumed: exit.defaultPrevented,
       editorClosed: !container.querySelector('[aria-label="Screenshot editor"]') },
@@ -390,7 +395,9 @@ describe('original Browser screenshot workface', () => {
       expect(opened.querySelector('.image-annotation-editor__discard'), 'an unconfirmed copy keeps the discard confirmation').not.toBeNull()
       expect(editor()).toBe(opened)
       expect(fixture.state.reportError).toHaveBeenCalledExactlyOnceWith(new Error('Clipboard unavailable'))
-      await cancel('Escape'); fixture.state.reportError.mockClear()
+      await act(async () => button(opened, 'Discard & close').click())
+      await flushFrames()
+      fixture.state.reportError.mockClear()
     } else expect(opened.querySelector('.image-annotation-editor__discard'), 'a confirmed copy closes without asking').toBeNull()
     expect(container.querySelector('[aria-label="Screenshot editor"]')).toBeNull()
     originalPageKept()
