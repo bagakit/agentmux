@@ -817,14 +817,90 @@ async function nativeHistoryFixture() {
   return { history, source, close: h.close }
 }
 
+it('keeps the published receipt through a clock rollback without permanently pinning a cut', async () => {
+  const path = await root(), draft = join(path, 'draft')
+  const recovery = owner(path, [fileSource('draft', draft)], 1)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    await writeFile(draft, 'before')
+    const first = await recovery.capture()
+    vi.setSystemTime(first.createdAt - 1)
+    await writeFile(draft, 'current')
+    const current = await recovery.capture()
+    expect((await recovery.list()).map(point => point.generationId)).toContain(current.generationId)
+    expect((await recovery.inspect(current.generationId)).manifestHash).toBe(current.manifestHash)
+    vi.setSystemTime(first.createdAt + 1)
+    await writeFile(draft, 'next')
+    const next = await recovery.capture()
+    expect((await recovery.list()).map(point => point.generationId)).toEqual([next.generationId])
+  } finally { vi.useRealTimers() }
+})
+
+it('coalesces large Session cuts while drafts, manual captures and the original receipt stay available', async ({ task }) => {
+  const path = await root(), draft = join(path, 'draft')
+  await writeFile(draft, 'before')
+  const store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  const original = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 'original', providerId: 'codex', executorId: 'codex',
+    hostId: 'local', workspacePath: path, run: { runId: 'original-run' }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'binding', hookToken: 'token' })
+  await store.compareAndSwap(null, original)
+  const db = new DatabaseSync(store.path)
+  try { db.exec('CREATE TABLE history AS SELECT zeroblob(64 * 1024 * 1024) AS body') } finally { db.close() }
+  const sessions = sessionRecoverySource(store), captures = vi.spyOn(store, 'captureRecovery')
+  const recovery = owner(path, [sessions, fileSource('draft', draft)], 1)
+  let hashed = 0
+  control.hashed = bytes => { hashed += bytes }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  const automatic = (ms: number) => {
+    vi.advanceTimersByTime(ms)
+    expect(recovery.status().state).toBe('capturing')
+    return recovery.capture({ changedOnly: true })
+  }
+  const read = async (id: string) => {
+    const { manifest } = await recovery.readManifest(id)
+    const database = manifest.sources.find(s => s.id === sessions.id)!.members.find(m => m.id === 'database')!
+    return new AgentMuxFileAgentSessionStore(recovery.blobPath(database.sha256)).readMetadata(original.agentSessionId)
+  }
+  try {
+    recovery.changed()
+    const first = await automatic(30_000)
+    const initialBytes = hashed
+    expect(initialBytes).toBeGreaterThanOrEqual(64 * 1024 * 1024)
+    const second = { ...original, updatedAt: 2 }
+    await store.compareAndSwap(original, second)
+    await writeFile(draft, 'after')
+    recovery.changed()
+    const interim = await automatic(30_000)
+    const interimBytes = hashed - initialBytes
+    expect(captures).toHaveBeenCalledTimes(1)
+    expect(interimBytes).toBe(0)
+    expect(interim.gaps).toEqual([{ sourceId: sessions.id, code: 'RECOVERY_CAPTURE_PENDING' }])
+    expect(recovery.status()).toMatchObject({ pending: true, issue: null })
+    const { manifest } = await recovery.readManifest(interim.generationId)
+    expect(manifest.sources.find(s => s.id === 'draft')!.members[0]!.sha256).toBe(recoveryDigest('after'))
+    expect(await read(first.generationId)).toMatchObject({ run: original.run, updatedAt: 1 })
+    recovery.changed(sessions.id)
+    const next = await automatic(35_000)
+    expect(next.gaps).toEqual([])
+    expect(await read(next.generationId)).toMatchObject({ run: original.run, updatedAt: 2 })
+    expect(recovery.status().pending).toBe(false)
+    expect(captures).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(1)
+    await store.compareAndSwap(second, { ...second, updatedAt: 3 })
+    recovery.changed(sessions.id)
+    const manual = await recovery.capture()
+    expect(await read(manual.generationId)).toMatchObject({ run: original.run, updatedAt: 3 })
+    Object.assign(task.meta, { benchmark: { sessionCoalescing: { initialBytes, interimBytes, captures: captures.mock.calls.length } } })
+  } finally { vi.useRealTimers() }
+})
+
 it('limits native digest deferral without pacing unrelated sources or scheduling idle work', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-  const trigger = vi.fn(), native = 'provider.native'
-  const sources = new Map([native, 'other'].map(id => [id, fileSource(id, id)]))
+  const trigger = vi.fn(), native = 'provider.native', sessions = 'core.sessions'
+  const sources = new Map([native, sessions, 'other'].map(id => [id, fileSource(id, id)]))
   const scheduler = new BackupScheduler(sources, trigger)
   try {
     const work = { elapsedMs: 1, hashedBytes: 760 * 1024 * 1024 }
-    scheduler.published(undefined, [], new Map([[native, work], ['other', work]]))
+    scheduler.published(undefined, [], new Map([[native, work], [sessions, work], ['other', work]]))
     expect(vi.getTimerCount()).toBe(0)
     scheduler.changed()
     vi.advanceTimersByTime(30_000)
@@ -835,16 +911,18 @@ it('limits native digest deferral without pacing unrelated sources or scheduling
     expect(trigger).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(1)
     expect(trigger).toHaveBeenCalledTimes(2)
-    expect(scheduler.begin(true, true)).toEqual(new Set([native]))
+    expect(scheduler.begin(true, true)).toEqual(new Set([native, sessions]))
     // A changing sibling leaves the source retryable but does not undo a completed digest.
-    scheduler.published(new Set([native]), [{ sourceId: native, memberId: 'busy', code: 'RECOVERY_SOURCE_CHANGED' }],
-      new Map([[native, { elapsedMs: 1, hashedBytes: 64 * 1024 * 1024 }]]))
+    const retry = { elapsedMs: 1, hashedBytes: 64 * 1024 * 1024 }
+    const ids = [native, sessions]
+    scheduler.published(new Set(ids), ids.map(sourceId => ({ sourceId, code: 'RECOVERY_SOURCE_CHANGED' })),
+      new Map(ids.map(id => [id, retry])))
     scheduler.finish()
     vi.advanceTimersByTime(63_999)
     expect(trigger).toHaveBeenCalledTimes(2)
     vi.advanceTimersByTime(1)
     expect(trigger).toHaveBeenCalledTimes(3)
-    expect(scheduler.begin(true, true)).toEqual(new Set([native]))
+    expect(scheduler.begin(true, true)).toEqual(new Set([native, sessions]))
   } finally { scheduler.dispose(); vi.useRealTimers() }
 })
 

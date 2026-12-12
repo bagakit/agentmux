@@ -35,9 +35,14 @@
     "backup-integrity-and-incremental-cost": {
       "config": "packages/core/test/storage-recovery-capture.config.mts",
       "scenario": "Capture Session and native history while foreground commits, unrelated drafts and source watch failures overlap.",
-      "invariant": "Preserve original receipts, accept new writes during capture, retry a racing commit and avoid online page copies on a qualified snapshot.",
+      "invariant": "Preserve original receipts, accept concurrent writes, retry racing commits, coalesce large Session reads independently of drafts and avoid online page copies on a qualified snapshot.",
       "adversary": "Race the snapshot and its verification, change the journal mode and mix partial reads with repeated subscription failures.",
       "samples": {
+        "sessionCoalescing": [
+          "initialBytes",
+          "interimBytes",
+          "captures"
+        ],
         "complete": [
           "historyBytes",
           "initialWorkerBytes",
