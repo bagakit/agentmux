@@ -6,6 +6,7 @@ import { api } from '../../../lib/api'
 import { hookLabels } from '../../../lib/mote-automation'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
+import { HookActivity } from '../automation/HookActivity'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { ContextHome } from './ContextHome'
 import { RangeLabel } from './ContextRange'
@@ -104,11 +105,12 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                       {home?.archived && ' · Archived'}</p>
                   </div>
                   <ContextDeliverySwitch subscription={sub} disabled={action.saving || (!home || home.archived) && sub.receiving === false}
-                    label={'Receive ' + suffix(chat.channelId) + ' for ' + name + ' · ' + suffix(subscriptionId)}
+                    label={(sub.scope?.range ? 'Read archive ' : 'Receive ') + suffix(chat.channelId) + ' for ' + name + ' · ' + suffix(subscriptionId)}
                     onChange={reload} />
                 </div>
                 {(!home || home.archived) && sub.receiving === false && <p>Restore this Mote’s original home to resume.</p>}
                 <SharingDetails item={item} archived={home?.archived} />
+                {active && home && item.latest && <HookActivity name={name} target={target} source={chat} subscriptionId={subscriptionId} />}
                 <div className="context-actions">
                   {!source && <Button onClick={() => show(chat)}>Same conversation</Button>}
                   {home ? <>

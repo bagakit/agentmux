@@ -13,10 +13,11 @@ export function ContextDeliverySwitch({ subscription, disabled, label, onChange,
 }) {
   const save = useSettingsSave()
   const { target, subscriptionId, receiving = true, deliveryRevision = 0 } = subscription
+  const archive = !!subscription.scope?.range
   return <div className="context-delivery">
     <div>
-      <strong>{save.saving ? 'Updating…' : save.error ? 'Check status' : receiving ? 'Receiving' : 'Paused'}</strong>
-      <Switch aria-label={label ?? 'Receive messages for ' + subscriptionId} checked={receiving}
+      <strong>{save.saving ? 'Updating…' : save.error ? 'Check status' : !receiving ? 'Paused' : archive ? 'Archive reading on' : 'Receiving'}</strong>
+      <Switch aria-label={label ?? (archive ? 'Read archive for ' : 'Receive messages for ') + subscriptionId} checked={receiving}
         disabled={disabled || save.saving || !!save.error} onChange={() => void save.run(async () => {
           onPending?.()
           onChange(await api.userContext.call('context.delivery', { target, subscriptionId,

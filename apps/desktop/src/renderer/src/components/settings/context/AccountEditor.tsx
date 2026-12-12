@@ -12,7 +12,7 @@ type Account = UserContextResultMap['context.account']
 export type Selection = { adapter: HumanAdapter; accountId?: string; file?: boolean; expectedFileAccount?: string }
 export type AccountEvents = {
   initialAccount?: string | undefined
-  onVerified(adapterId: string, accountId: string): void
+  onVerified(adapterId: string, accountId: string, fromFile: boolean): void
   onReset(): void
 }
 
@@ -69,7 +69,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
       if (save || profile) bind(account.accountId)
       setVerified(account)
       setUpdating(false)
-      onVerified?.(account.adapterId, account.accountId)
+      onVerified?.(account.adapterId, account.accountId, !save && !profile && !managed)
     } catch (cause) {
       if (request === generation.current) setFailure(describeError(cause))
     } finally {

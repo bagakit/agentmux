@@ -93,8 +93,10 @@ export function AccountPicker({ initialAdapter, initialAccountId, initialFile, .
 }) {
   function initialSelection(): Selection | undefined {
     const adapter = humanAdapter(initialAdapter ?? '')
-    if (adapter && initialFile && initialAccountId) return { adapter, file: true, expectedFileAccount: initialAccountId }
-    if (adapter) return { adapter, ...(initialAccountId && { accountId: initialAccountId }) }
+    // A verified draft seeds this editor only on mount. Only a navigation target can request a switch.
+    const accountId = initialAccountId ?? props.initialAccount
+    if (adapter && initialFile && accountId) return { adapter, file: true, expectedFileAccount: accountId }
+    if (adapter) return { adapter, ...(accountId && { accountId }) }
   }
   const [selected, select] = useState(initialSelection)
   const target = initialAdapter && JSON.stringify([initialAdapter,initialAccountId,initialFile])
