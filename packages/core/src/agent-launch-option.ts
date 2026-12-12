@@ -189,7 +189,8 @@ export function resolveLaunchOptionArgv(
   declarations: readonly LaunchOptionDeclaration[],
   selections: LaunchOptionSelection,
   args: readonly string[] = [],
-  takesLaunchValue?: TakesLaunchValue
+  takesLaunchValue?: TakesLaunchValue,
+  firstOption = 0
 ): string[] {
   const declaredById = new Map(declarations.map((option) => [option.id, option]))
   for (const optionId of Object.keys(selections)) {
@@ -213,23 +214,23 @@ export function resolveLaunchOptionArgv(
     }
     selected.push({ option, choice })
   }
-  return applyLaunchOptionArgs(args, selected, takesLaunchValue)
+  return applyLaunchOptionArgs(args, selected, takesLaunchValue, firstOption)
 }
 
 /** Apply only explicitly declared unrestricted choices to a future launch's authored args. */
 export function withUnrestrictedLaunchOptionArgs(
-  declarations: readonly LaunchOptionDeclaration[], args: readonly string[], takesLaunchValue?: TakesLaunchValue
+  declarations: readonly LaunchOptionDeclaration[], args: readonly string[], takesLaunchValue?: TakesLaunchValue, firstOption = 0
 ): string[] | null {
   const selected = declarations.flatMap(option => {
     const choice = option.choices.find(value => value.unrestricted === true)
     return choice ? [{ option, choice }] : []
   })
-  return selected.length ? applyLaunchOptionArgs(args, selected, takesLaunchValue) : null
+  return selected.length ? applyLaunchOptionArgs(args, selected, takesLaunchValue, firstOption) : null
 }
 
 function applyLaunchOptionArgs(
   args: readonly string[], selected: readonly { option: LaunchOptionDeclaration; choice: LaunchOptionChoiceDeclaration }[],
-  takesLaunchValue?: TakesLaunchValue
+  takesLaunchValue: TakesLaunchValue | undefined, firstOption: number
 ): string[] {
   if (!selected.length) return [...args]
   const replaced = new Map<string, number>()
@@ -245,8 +246,8 @@ function applyLaunchOptionArgs(
     for (const alias of option.argumentAliases ?? []) replaced.set(alias.flag, alias.arity)
   }
   const contribution = selected.flatMap(({ choice }) => [...choice.argv])
-  const result: string[] = []
-  for (let index = 0; index < args.length; index++) {
+  const result = args.slice(0, firstOption)
+  for (let index = result.length; index < args.length; index++) {
     const token = args[index]!
     if (token === '--') return [...result, ...contribution, ...args.slice(index)]
     const flag = token.split('=', 1)[0]!

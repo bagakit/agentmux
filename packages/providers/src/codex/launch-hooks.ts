@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { parse, type TomlValue } from 'smol-toml'
 
-import { codexConfigValue, codexTakesLaunchValue } from './launch-options.js'
+import { codexConfigValue, codexLaunchOptionStart, codexTakesLaunchValue } from './launch-options.js'
 export const CODEX_HOOK_EVENTS = [
   'SessionStart', 'PermissionRequest', 'PreToolUse', 'PostToolUse', 'UserPromptSubmit',
   'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt'
@@ -15,7 +15,7 @@ const SWITCHES = new Set(['--strict-config', '--oss', '--approve-for-me', '--dan
   '--dangerously-bypass-hook-trust', '--yolo', '--worktree', '--search', '--no-alt-screen', '--no-daemon', '-h', '--help', '-V', '--version'])
 
 export function codexOptionBoundary(args: readonly string[]): number {
-  for (let index = 0; index < args.length; index++) {
+  for (let index = codexLaunchOptionStart(args); index < args.length; index++) {
     const token = args[index]!
     if (token === '--') return index
     if (codexTakesLaunchValue(token, args[index + 1])) index++

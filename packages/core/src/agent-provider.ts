@@ -350,6 +350,8 @@ export type AgentProviderDefinition = {
   buildArgs(prompt: string, args: readonly string[]): string[]
   hook: AgentNativeHookSpecification
   launchOptions?: readonly LaunchOptionDeclaration[]
+  /** Preserve a Provider's launcher routing prefix when composing native choices. */
+  launchOptionStart?(args: readonly string[]): number
   takesLaunchValue?: TakesLaunchValue
   launchOptionsForReopen?: AgentProvider['launchOptionsForReopen']
   terminalHandshake?: AgentTerminalHandshake
@@ -728,8 +730,9 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
         env: { ...context.env }
       }
     },
-    resolveLaunchArgv(selections, args) {
-      return resolveLaunchOptionArgv(catalog.id, launchOptionDeclarations, selections, args, definition.takesLaunchValue)
+    resolveLaunchArgv(selections, args = []) {
+      return resolveLaunchOptionArgv(catalog.id, launchOptionDeclarations, selections, args,
+        definition.takesLaunchValue, definition.launchOptionStart?.(args))
     },
     planPromptInput(prompt, context) {
       const immediate = context?.execution === 'immediate'

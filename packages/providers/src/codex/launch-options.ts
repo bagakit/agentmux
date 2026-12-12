@@ -67,8 +67,14 @@ export function codexTakesLaunchValue(arg: string, next: string | undefined): bo
   return codexValueOptions.has(arg) && !(isPolicyFlag(arg) && next !== undefined && codexValueOptions.has(next))
 }
 
+/** Only the as-ops routing command declares a forwarding separator. Other commands can carry literal prompt data. */
+export function codexLaunchOptionStart(args: readonly string[]): number {
+  return args[0] === 'as-ops' && /^--mode=\S+$/.test(args[1] ?? '') && args[2] === '--' ? 3 : 0
+}
+
 export const CODEX_LAUNCH = {
   launchOptions: CODEX_LAUNCH_OPTIONS,
+  launchOptionStart: codexLaunchOptionStart,
   takesLaunchValue: codexTakesLaunchValue
 }
 
@@ -81,8 +87,8 @@ export function codexConfigValue(arg: string, next: string | undefined): string 
 
 /** Only the private reader replaces policy. Native option values and the literal footer are opaque. */
 export function codexNativeReadArgs(args: readonly string[]): string[] {
-  const result: string[] = []
-  let index = 0
+  let index = codexLaunchOptionStart(args)
+  const result = args.slice(0, index)
   for (; index < args.length && args[index] !== '--'; index++) {
     const arg = args[index]!
     const next = args[index + 1]

@@ -23,6 +23,7 @@ export {
 
 const launches: Readonly<Record<string, {
   launchOptions: readonly LaunchOptionDeclaration[]
+  launchOptionStart?(args: readonly string[]): number
   takesLaunchValue?: TakesLaunchValue
 }>> = Object.freeze({
   codex: CODEX_LAUNCH,
@@ -45,5 +46,5 @@ export const LAUNCH_OPTIONS_BY_PROVIDER_ID: Readonly<Record<string, readonly Lau
 /** Built-in Provider contributions are lightweight and safe to use from settings/preview consumers. */
 export function withUnrestrictedLaunchArgs(providerId: string, args: readonly string[]): string[] | null {
   const launch = Object.hasOwn(launches, providerId) ? launches[providerId] : undefined
-  return launch ? withUnrestrictedLaunchOptionArgs(launch.launchOptions, args, launch.takesLaunchValue) : null
+  return launch ? withUnrestrictedLaunchOptionArgs(launch.launchOptions, args, launch.takesLaunchValue, launch.launchOptionStart?.(args)) : null
 }
