@@ -5,6 +5,7 @@ import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { PersonalChecks } from '../human/checks.js'
 import { HumanContext, type HumanContextOptions } from '../human/index.js'
 import { humanChannels, supportsDiscovery } from '../connectors/human.js'
+import type { createMoteContext } from '../mote/index.js'
 import { denied, ContextStore } from '../store.js'
 
 type SharedMethod = Exclude<UserContextMethod,HumanSourceMethod | 'context.sharing'>
@@ -13,6 +14,7 @@ type Options = {
   profile: HumanContextOptions['profile']
   path: string
   resumeHooks?(): void
+  qualify?: ReturnType<typeof createMoteContext>['qualify']
   authorize(target: MotePreferencesTarget, caller: UserContextCaller): Promise<string>
 }
 
@@ -146,6 +148,15 @@ export class ContextMux implements UserContextPort {
     }
   }
 
+  private async bind(target: MotePreferencesTarget, caller: UserContextCaller) {
+    if (caller.agent && this.options.qualify) return (await this.options.qualify(target,caller)).apply
+    return async <T>(work: (mote: string) => T) => {
+      const mote = await this.options.authorize(target,caller)
+      await caller.assertCurrent()
+      return work(mote)
+    }
+  }
+
   private async execute(method: SharedMethod, input: UserContextParamsMap[SharedMethod], caller: UserContextCaller) {
     if ('expectedRevision' in input) {
       const mote = input.receiving ? await this.options.authorize(input.target,caller) : undefined
@@ -155,51 +166,54 @@ export class ContextMux implements UserContextPort {
       return result
     }
     if ('target' in input) {
-      const mote = await this.options.authorize(input.target,caller)
-      await caller.assertCurrent()
-      if ('source' in input) {
-        this.adapters.channel(input.source.adapterId, !input.scope?.range)
-        return this.store.grant(input,mote)
-      }
-      return this.store.list(input.target,mote,input.after,input.subscriptionId,!!caller.agent)
+      const apply = await this.bind(input.target,caller)
+      return apply(mote => {
+        if ('source' in input) {
+          this.adapters.channel(input.source.adapterId, !input.scope?.range)
+          return this.store.grant(input,mote)
+        }
+        return this.store.list(input.target,mote,input.after,input.subscriptionId,!!caller.agent)
+      })
     }
     if (method === 'context.revoke') return this.store.revoke(input.subscriptionId)
     const { subscription: sub, mote } = this.store.get(input.subscriptionId)
     if (!caller.agent && method === 'context.inspect' && 'operationId' in input) return this.store.action(sub,input.operationId)
-    const current = async () => {
-      if (!sub.active || await this.options.authorize(sub.target,caller) !== mote) denied()
-      await caller.assertCurrent()
+    const apply = await this.bind(sub.target,caller)
+    const authorized = <T>(work: () => T) => apply(original => {
+      if (!sub.active || original !== mote) denied()
       if (caller.agent || method === 'context.sync') {
         if (!sub.receiving || !this.store.receiving(sub.subscriptionId,sub.deliveryRevision)) denied()
       } else if (!this.store.get(sub.subscriptionId).subscription.active) denied()
-    }
-    await current()
+      return work()
+    })
+    const current = () => authorized(() => {})
     switch (method) {
       case 'context.profile': {
-        const profile = await this.human.profile(Boolean(caller.agent))
         await current()
-        return { userId: 'local', profile }
+        const profile = await this.human.profile(Boolean(caller.agent))
+        return authorized(() => ({ userId: 'local' as const, profile }))
       }
       case 'context.sync':
         // An archive grant permits inspection of its local window only.
-        if (sub.scope?.range) return this.store.get(sub.subscriptionId).subscription
-        await this.human.collect(sub,'restartWindow' in input,current,caller.signal)
-        await current()
-        return this.store.get(sub.subscriptionId).subscription
+        if (!sub.scope?.range) {
+          await current()
+          await this.human.collect(sub,'restartWindow' in input,current,caller.signal)
+        }
+        return authorized(() => this.store.get(sub.subscriptionId).subscription)
       case 'context.events': {
         const p = input as UserContextParamsMap['context.events']
-        return this.store.events(this.store.get(sub.subscriptionId).subscription,p.after,p.limit)
+        return authorized(() => this.store.events(this.store.get(sub.subscriptionId).subscription,p.after,p.limit))
       }
-      case 'context.read': return this.store.read(sub,(input as UserContextParamsMap['context.read']).sequence)
-      case 'context.review': return this.store.review(sub,(input as UserContextParamsMap['context.review']).sequence)
+      case 'context.read': return authorized(() => this.store.read(sub,(input as UserContextParamsMap['context.read']).sequence))
+      case 'context.review': return authorized(() => this.store.review(sub,(input as UserContextParamsMap['context.review']).sequence))
       case 'context.disclose':
       case 'context.approve':
         if (!this.adapters.channel(sub.source.adapterId).send) denied()
-        return this.store.approve(sub,input as UserContextParamsMap['context.approve'],method === 'context.disclose')
-      case 'context.inspect': return this.store.receipt(sub,(input as UserContextParamsMap['context.inspect']).operationId,!!caller.agent)
+        return authorized(() => this.store.approve(sub,input as UserContextParamsMap['context.approve'],method === 'context.disclose'))
+      case 'context.inspect': return authorized(() => this.store.receipt(sub,(input as UserContextParamsMap['context.inspect']).operationId,!!caller.agent))
       case 'context.send': {
         const { operationId } = input as UserContextParamsMap['context.send']
-        const receipt = this.store.receipt(sub,operationId,!!caller.agent)
+        const receipt = await authorized(() => this.store.receipt(sub,operationId,!!caller.agent))
         if (receipt.status !== 'approved') return receipt
         const channel = this.adapters.channel(sub.source.adapterId)
         if (!channel.send) denied()
@@ -210,8 +224,7 @@ export class ContextMux implements UserContextPort {
         const beforeSend = async () => {
           let claimed: boolean
           try {
-            await current()
-            claimed = this.store.claim(sub,operationId)
+            claimed = await authorized(() => this.store.claim(sub,operationId))
           } catch (error) { authorityFailure = { error }; throw error }
           if (!claimed) denied()
           admitted = true
@@ -226,8 +239,7 @@ export class ContextMux implements UserContextPort {
             throw new AgentMuxError('No message was submitted. Check the original user credential and approval, then inspect this operation.', 'CONTROL_UNAVAILABLE')
           // Once admitted only a platform receipt may replace unknown.
         }
-        await current()
-        return this.store.receipt(sub,operationId,!!caller.agent)
+        return authorized(() => this.store.receipt(sub,operationId,!!caller.agent))
       }
       default: return denied()
     }

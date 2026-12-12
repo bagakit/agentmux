@@ -28,7 +28,8 @@ export function createHostContext(options: {
       return (config as { profile?: Partial<UserProfile> }).profile
     },
     resumeHooks: () => runner.wake(),
-    authorize: mote.authorize
+    authorize: mote.authorize,
+    qualify: mote.qualify
   }, store)
   const runner = new HookRunner(store,owner,mote.authorize,privateAgentCheck(options.agentAudience))
   const automationHooks = new AutomationHooks(store,mote,adapter => owner.supportsAutomation(adapter),runner,

@@ -44,7 +44,18 @@ export function createMoteContext(options: MoteContextOptions) {
       await options.assertPrivateAgent(target, caller.agent, caller.assertCurrent)
       await options.main.assertCurrent(original, caller.signal)
     }
-    return { confirm, mote: original.identity.moteId }
+    const mote = original.identity.moteId
+    // One request can yield for profile or platform I/O. Reuse its original
+    // role generation, locking only the final recheck and synchronous action.
+    const apply = <T>(work: (mote: string) => T) => {
+      const commit = async () => {
+        await caller.assertCurrent()
+        await confirm()
+        return work(mote)
+      }
+      return caller.agent && options.main.withRole ? options.main.withRole(target, commit) : commit()
+    }
+    return { confirm, mote, apply }
   }
 
   async function authorize(target: MotePreferencesTarget, caller: UserContextCaller & { scheduledMain?: MoteMainSnapshot }) {
@@ -57,18 +68,12 @@ export function createMoteContext(options: MoteContextOptions) {
   // generation. Serialize only its final checks and synchronous store access with Main changes.
   async function withHookRole<T>(target: MotePreferencesTarget, caller: UserContextCaller, apply: (mote: string) => T,
     prepare?: (mote: string) => Promise<void>) {
-    const { confirm, mote } = await qualify(target, caller)
-    // Reconcile outside the role lock, then confirm the same role generation at the read.
+    const role = await qualify(target, caller)
     if (prepare) {
-      await confirm()
-      await prepare(mote)
+      await role.confirm()
+      await prepare(role.mote)
     }
-    const commit = async () => {
-      await confirm()
-      await caller.assertCurrent()
-      return apply(mote)
-    }
-    return caller.agent && options.main.withRole ? options.main.withRole(target, commit) : commit()
+    return role.apply(apply)
   }
 
   // Only coalesce notifications for the same original Home, Main and schedule.
@@ -173,7 +178,7 @@ export function createMoteContext(options: MoteContextOptions) {
     return true
   }
 
-  return { authorize, withHookRole, heartbeat, close() {
+  return { authorize, withHookRole, qualify, heartbeat, close() {
     shutdown.abort()
     for (const resume of waiting.splice(0)) resume()
     active.clear()
