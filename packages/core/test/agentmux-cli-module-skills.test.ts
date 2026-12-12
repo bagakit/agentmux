@@ -1,6 +1,6 @@
 import { browserProgramGuide } from '../src/agentmux-cli-browser-guide.js'
 import { guideActionsAgentOpen, guideSharedDiagnostic, guideActionsAgentNative, guideSharedSpatial, guideActionsBrowserTargets, guideActionsBrowserTask } from '../src/generated/agentmux-guides.js'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -216,6 +216,49 @@ describe('local progressive AgentMux module skills', () => {
     expect(connections).toBe(0)
     expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
   }, 30000)
+
+  it('finds a matter from Mote and Watch and follows a single relative index link on a later visit', async () => {
+    const route = 'amux mote playbook matter'
+    const watch = await run(['--endpoint', endpoint, 'mote', 'playbook', 'watch'])
+    expect(watch.code, watch.stderr).toBe(0)
+    const mote = await run(['--endpoint', endpoint, 'mote', '--skill'])
+    expect(mote.code, mote.stderr).toBe(0)
+    for (const guide of [mote.stdout, JSON.parse(watch.stdout).result.document as string]) {
+      expect(guide).toContain(route)
+      expect(guide).not.toContain('wiki/matters/index.md')
+    }
+    const read = await run(['--endpoint', endpoint, 'mote', 'playbook', 'matter'])
+    expect(read.code, read.stderr).toBe(0)
+    const output = JSON.parse(read.stdout)
+    expect(output).toMatchObject({ ok: true, operation: 'mote.playbook.matter', result: { readOnly: true, format: 'markdown' } })
+    expect(connections).toBe(0)
+    expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
+
+    // Use only the two published Markdown examples in a fresh, synthetic Home.
+    const manual = output.result.document as string
+    const blocks = [...manual.matchAll(/~~~markdown\n([\s\S]+?)\n~~~/gu)].map(match => match[1]!)
+    expect(blocks).toHaveLength(2)
+    const [index, page] = blocks as [string, string]
+    expect(manual).toContain('wiki/matters/index.md')
+    const home = await mkdtemp(join(tmpdir(), 'amux-matter-'))
+    try {
+      const folder = join(home, 'wiki', 'matters')
+      await mkdir(folder, { recursive: true })
+      const name = 'release-window.md'
+      const content = page.replace('Matter title', 'Release window')
+        .replace(/(## Next check\n+)[^#]+/u, '$1Check the release decision on Thursday\n')
+      await writeFile(join(folder, name), content, { flag: 'wx' })
+      const listing = index.replace('Matter title', 'Release window').replace('one-pager.md', name)
+      await writeFile(join(folder, 'index.md'), listing, { flag: 'wx' })
+      const reopened = await readFile(join(folder, 'index.md'), 'utf8')
+      const link = /\[Release window\]\(([^)]+)\)/u.exec(reopened)?.[1]
+      expect(link).toBe(name)
+      expect(reopened).not.toContain('Thursday')
+      const record = await readFile(join(folder, link!), 'utf8')
+      expect(record).toMatch(/^# Release window$/mu)
+      expect(record).toContain('Check the release decision on Thursday')
+    } finally { await rm(home, { recursive: true, force: true }) }
+  })
 
   it('routes a private conversation watch to an offline guide with a usable Main rule', async () => {
     expect(agentMuxBaseSkill()).toMatch(/\| mote \| .*watch .*amux mote --skill/u)
