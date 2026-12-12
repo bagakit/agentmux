@@ -216,6 +216,10 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       const archive = await call('context.history', { source })
       expect(archive).toMatchObject({ source, events: [{ text: 'private' }], next: null })
       const sequence = archive.events[0]!.sequence
+      expect(await call('context.sources', { previews: true })).toMatchObject({ sources: [
+        { source, latest: { sequence, text: 'private' } }
+      ] })
+      expect(await call('context.history', { source, recent: true })).toMatchObject({ events: [{ sequence, text: 'private' }] })
       const item = await call('context.item', { source, sequence })
       expect(item.event).toMatchObject({ id: 'signal', text: 'private' })
       const expectedPolicy = { enabled: true, retention: 'full' as const }
@@ -378,6 +382,10 @@ it('recovers one submitted group hook across Settings Host restarts and cancels 
       const events = await history()
       expect(events).toMatchObject([{ ...ref, scheduleId: submitted.scheduleId, at: submitted.occurrenceAt, submissionId: submitted.operationId,
         execution: { status: 'unknown', event: 'group', count: 1, threadId: submitted.threadId, agentSessionId: submitted.agentSessionId } }])
+      const recent = await call('context.history', { source, recent: true })
+      expect(recent.events).toMatchObject([{ retained: 'metadata', text: '', hooks: [
+        { ...ref, receiptId: events[0]!.id, at: events[0]!.at, event: 'group', status: 'unknown' }
+      ] }])
       return { submitted, unconfirmed: events[0]! }
     })
 
@@ -393,6 +401,8 @@ it('recovers one submitted group hook across Settings Host restarts and cancels 
       expect(await history()).toMatchObject([unknown])
       expect((await poll({ now: nextCheck(), accepted: submitted })).dispatches).toEqual([])
       expect(await history()).toMatchObject([accepted])
+      expect((await call('context.history', { source, recent: true })).events[0]?.hooks)
+        .toMatchObject([{ ...ref, receiptId: accepted.id, status: 'accepted' }])
       expect(await sharing()).toMatchObject([{ latest: accepted }])
     })
 

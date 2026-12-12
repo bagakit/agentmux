@@ -19,7 +19,7 @@ const open = vi.fn()
 const back = vi.fn()
 const submit = vi.fn<(request: UserContextParamsMap['context.source']) => Promise<UserContextResultMap['context.source']>>()
 const calls: [string, unknown][] = []
-const render = (busy = false) => dom.render(<FindConversation onBack={back} onOpen={open} busy={busy} />)
+const render = (busy = false) => dom.render(<FindConversation collecting={() => busy} onBack={back} onOpen={open} />)
 
 beforeEach(() => {
   open.mockClear()
@@ -145,7 +145,7 @@ it('does not reopen or collect a late receipt after leaving the reader', async (
   submit.mockReturnValue(new Promise(resolve => { finish = resolve }))
   await select()
   await render(true)
-  await click('Save and collect')
+  await click('Collecting…')
   expect(submit).not.toHaveBeenCalled()
   await render()
   const trigger = dom.container.querySelector<HTMLButtonElement>('.inbox-find__save .primary-button')!
