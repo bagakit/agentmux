@@ -1,14 +1,36 @@
 import { createBatchedPersistentStorage } from './persisted-ui-writer.js'
 
+type DraftSnapshot<Draft> = { draft: Draft | null; issue: string | null; busy: 'saving' | 'checking' | null }
+
+// Keep the shared editor contract independent of the private persistence queue.
+export interface DraftSession<Draft> {
+  readonly key: string
+  get(): DraftSnapshot<Draft>
+  subscribe(listener: () => void): () => void
+  openEditor(): void
+  closeEditor(): void
+  load(): Promise<void>
+  begin(busy: NonNullable<DraftSnapshot<Draft>['busy']>): boolean
+  end(): void
+  edit(draft: Draft | null): void
+  retry(): Promise<void>
+  checkpoint(): Promise<void>
+  clear(): Promise<boolean>
+}
+
 /** A private Workbench row, keyed by an editor's exact owner. Native writes
  * compare revisions. Failed replies are reconciled before another edit. */
 export function createWorkbenchDraftSessions<Draft, Port>(
   read: (port: Port, key: string) => Promise<{ revision: string; draft: Draft } | null>,
   write: (port: Port, key: string, expected: string | null, next: { revision: string; draft: Draft } | null) => Promise<string | null>
-) {
+): {
+  Session: new (key: string, port: Port) => DraftSession<Draft>
+  open(key: string, port: Port): DraftSession<Draft>
+  checkpointAll(): Promise<void>
+} {
   type Saved = { revision: string; draft: Draft }
   type Value = Draft | null
-  type Snapshot = { draft: Value; issue: string | null; busy: 'saving' | 'checking' | null }
+  type Snapshot = DraftSnapshot<Draft>
   const sessions = new Map<string, Session>()
   const dirty = new Set<Session>()
 
