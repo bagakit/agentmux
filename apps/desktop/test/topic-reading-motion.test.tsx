@@ -14,7 +14,7 @@ const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, name: 'Scratch', 
 function prepare() {
   useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] }, sessions: [], scratchTopicSnapshots: {}, layouts: {}, tabs: {}, spaceZoneBindings: {}, topicCategories: [] })
 }
-it('uses the real request reading flag, stops both initial loaders after failure, and keeps the original create qualification', async () => {
+it('uses the real request reading flag, keeps loading separate from creation through failure, and keeps the original create qualification', async () => {
   prepare()
   let reject!: (error: Error) => void
   vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => new Promise((_resolve, failed) => { reject = failed }))
@@ -22,12 +22,14 @@ it('uses the real request reading flag, stops both initial loaders after failure
   const create = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create new Topic"]')!
   expect(create, 'real nonempty Topic header').not.toBeNull()
   expect(create.disabled).toBe(true)
-  expect(dom.container.querySelectorAll('[data-icon-animation="spin"]')).toHaveLength(2)
+  expect(dom.container.querySelectorAll('[data-icon-animation="spin"]')).toHaveLength(1)
+  expect(create.querySelector('[data-icon-animation="spin"]')).toBeNull()
   expect(dom.container.textContent).toContain('Loading Topics')
   await act(async () => { reject(new Error('Original directory unavailable')) })
   expect(useAppStore.getState().scratchTopicSnapshots[workspace.id]?.reading).toBe(false)
   expect(dom.container.querySelectorAll('[data-icon-animation="spin"]')).toHaveLength(0)
-  expect(dom.container.textContent).toContain('Topics not confirmed')
+  expect(dom.container.textContent).toContain('Topics could not be refreshed')
+  expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
   expect(dom.container.textContent).toContain('Original directory unavailable')
   expect(dom.container.textContent).not.toContain('Loading Topics')
   expect(dom.container.querySelector('[aria-label="Create new Topic"]')).toBe(create)
@@ -44,14 +46,22 @@ it('retains the same confirmed Topic and existing actions through an in-flight r
   list.mockImplementation(() => new Promise((_resolve, failed) => { reject = failed }))
   let pending!: Promise<void>
   await act(async () => { pending = useAppStore.getState().refreshScratchTopics(workspace.id, true) })
-  expect(dom.container.querySelector('[data-icon-animation="spin"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Refreshing Topics"] [data-icon-animation="spin"]')).not.toBeNull()
+  const create = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create new Topic"]')!
+  expect(create.disabled).toBe(false)
+  expect(create.querySelector('[data-icon-animation="spin"]')).toBeNull()
   expect(dom.container.querySelector('.workspace-topic-item')).toBe(row)
   await act(async () => { reject(new Error('Refresh observation failed')); await pending })
   expect(dom.container.querySelector('[data-icon-animation="spin"]')).toBeNull()
   expect(dom.container.querySelector('.workspace-topic-item')).toBe(row)
   expect(dom.container.textContent).toContain('Original Topic')
   expect(dom.container.textContent).toContain('Refresh observation failed')
-  expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Create new Topic"]')!.disabled).toBe(false)
+  expect(create.disabled).toBe(true)
+  expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
+  list.mockResolvedValue([topic])
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Retry Topics"]')!.click())
+  expect(create.disabled).toBe(false)
+  expect(dom.container.querySelector('.workspace-topic-item')).toBe(row)
 })
 it('keeps the original create callback and real create waiting feedback after directory reading has finished', async () => {
   prepare()
@@ -62,6 +72,8 @@ it('keeps the original create callback and real create waiting feedback after di
   await dom.render(<WorkspaceTopicsPanel workspace={workspace} onRevealDirectory={vi.fn()} />)
   const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create new Topic"]')!
   expect(button.disabled).toBe(false)
+  expect(button.title).toBe('Create a Topic in default project')
+  expect(dom.container.querySelector('.workspace-topic-index-header')?.textContent).toBe('All Topics')
   expect(dom.container.querySelector('[data-icon-animation="spin"]')).toBeNull()
   await act(async () => button.click())
   expect(create).toHaveBeenCalledExactlyOnceWith(undefined, undefined, undefined)
