@@ -2394,10 +2394,10 @@ export class RuntimeController {
     const route = this.assertInputControl(control, ref.key)
     return await this.withAgentInputClient(route, false, async client => await client.stopAgentInputWaiting({ ref, cancelOperationId }))
   }
-  async rejoinInputWaiting(control: AgentSessionControl | AgentInputTarget, ref: import('@agentmux/core').AgentInputWaitRef) {
+  async rejoinInputWaiting(control: AgentSessionControl | AgentInputTarget, ref: import('@agentmux/core').AgentInputWaitRef, scope?: 'wake-only') {
     const route = this.assertInputControl(control, ref.key)
     return await this.trackHostOperation(route.hostId, async () => await this.withAgentInputClient(route, false,
-      async client => await client.rejoinAgentInputWaiting({ ref })))
+      async client => await client.rejoinAgentInputWaiting({ ref, ...(scope === undefined ? {} : { scope }) })))
   }
 
   async respondInteraction(

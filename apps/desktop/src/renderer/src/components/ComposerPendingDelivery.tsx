@@ -307,9 +307,10 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const state = queuedMessageState(entry, pendingInteraction)
             const immediate = entry.immediateSend ?? sendImmediately
             const continuation = queuedInputContinuationLabel(entry)
-            const moveToDraft = entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED'
+            const conditionChanged = entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED'
             const accepted = queuedInputAccepted(entry)
-            const canSend = !accepted && !moveToDraft && entry.id !== editingId && !state.busy && Boolean(onSend)
+            const moveToDraft = conditionChanged || Boolean(entry.imageWait && !accepted)
+            const canSend = !accepted && !conditionChanged && entry.id !== editingId && !state.busy && Boolean(onSend)
             const editing = entry.id === editingId && Boolean(onEdit)
             const storageWaiting = !accepted && entry.storageWait === 'waiting'
             const diagnostic = queuedMessageDiagnostic(entry)
@@ -324,7 +325,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
               (entry.inputReceipt ? entry.inputReceipt.status === 'waiting' : entry.preparationWait?.state === 'waiting')
             const confirmed = outcome?.kind === 'native-admitted' || outcome?.kind === 'admitted' || outcome?.kind === 'terminal-confirmed'
             const unknown = outcome ? outcome.kind === 'unknown' : entry.unconfirmed
-            const attention = outcome && !['saved-waiting', 'stopped', 'launch-carried'].includes(outcome.kind)
+            const attention = entry.imageWait && !accepted || outcome && !['saved-waiting', 'stopped', 'launch-carried'].includes(outcome.kind)
             const Icon = state.busy ? ThemeStatusLoadingIcon : confirmed ? ThemeStatusConfirmedIcon : unknown ? ThemeStatusUnknownIcon
               : attention || (!outcome && (!entry.deliverable || entry.error || entry.status === 'failed')) ? ThemeStatusWarningIcon : entry.archived ? ThemeHistoryIcon : ThemeQueuedIcon
             const copied = copyResult?.id === entry.id && copyResult.text === entry.text ? copyResult.state : 'idle'
@@ -360,8 +361,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                   onCancelPreparation(entry.id)
                 }}><span>停止等待</span></button> : <>
                 {hasDetails && !cancel ? null : archive}
-                {!editing && moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool composer-pending__recover" disabled={Boolean(editingId) || state.busy} title="保留原投递记录，将正文追加到当前草稿；不会立即发送" onClick={() => { void onMoveToDraft(entry.id, entry.text) }}>移至草稿</button> : null}
-                {!editing && !accepted && !moveToDraft && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
+                {!editing && moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool composer-pending__recover" disabled={Boolean(editingId) || state.busy} title={entry.imageWait ? '停止原等待并移至草稿，替换图片后再发送' : '保留原投递记录，将正文追加到当前草稿；不会立即发送'} onClick={() => { void onMoveToDraft(entry.id, entry.text, entry.imageWait) }}>移至草稿</button> : null}
+                {!editing && !accepted && !conditionChanged && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
                   disabled={!canSend} onClick={() => {
                     if (originalInputIsInspectionOnly(entry.inputReceipt)) { select(entry.id); setDetailsId(entry.id) }
                     onSend?.(entry.id)

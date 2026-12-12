@@ -2411,7 +2411,7 @@ export type AgentMuxDesktopApi = {
     inspectInput(session: AgentSessionControl | AgentInputTarget, key: import('@agentmux/core').AgentPromptInputKey, inspectNativeAdoption?: true): Promise<import('@agentmux/core').AgentInputSubmissionReceipt | null>
     inspectSubmission(session: AgentSessionControl | AgentInputTarget, key: import('@agentmux/core').AgentPromptInputKey): Promise<import('@agentmux/core').AgentPromptSubmissionRecord | null>
     stopInputWaiting(session: AgentSessionControl | AgentInputTarget, ref: import('@agentmux/core').AgentInputWaitRef, cancelOperationId: string): Promise<import('@agentmux/core').AgentInputWaitStopReceipt>
-    rejoinInputWaiting(session: AgentSessionControl | AgentInputTarget, ref: import('@agentmux/core').AgentInputWaitRef): Promise<import('@agentmux/core').AgentInputSubmissionReceipt>
+    rejoinInputWaiting(session: AgentSessionControl | AgentInputTarget, ref: import('@agentmux/core').AgentInputWaitRef, scope?: 'wake-only'): Promise<import('@agentmux/core').AgentInputSubmissionReceipt>
     respondInteraction(
       session: AgentSessionControl,
       response: AgentMuxInteractionResponse,

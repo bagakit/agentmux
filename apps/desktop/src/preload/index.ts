@@ -871,7 +871,7 @@ const api: AgentMuxPreloadApi = {
     inspectInput: (session, key, inspectNativeAdoption) => ipcRenderer.invoke('sessions:inspectInput', session, key, inspectNativeAdoption),
     inspectSubmission: (session, key) => ipcRenderer.invoke('sessions:inspectSubmission', session, key),
     stopInputWaiting: (session, ref, cancelOperationId) => ipcRenderer.invoke('sessions:stopInputWaiting', session, ref, cancelOperationId),
-    rejoinInputWaiting: (session, ref) => ipcRenderer.invoke('sessions:rejoinInputWaiting', session, ref),
+    rejoinInputWaiting: (...args) => ipcRenderer.invoke('sessions:rejoinInputWaiting', ...args),
     respondInteraction: (session, response, intent) =>
       ipcRenderer.invoke('sessions:respondInteraction', session, response, intent),
     inspectInteraction: (session, operationId) => ipcRenderer.invoke('sessions:inspectInteraction', session, operationId),

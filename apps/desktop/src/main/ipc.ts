@@ -2559,8 +2559,8 @@ export async function registerIpc(args: {
   handleWithEvent('sessions:stopInputWaiting', async (event, session: AgentSessionControl, ref: import('@agentmux/core').AgentInputWaitRef, cancelOperationId: string) => sessionInputOperationResult(async () => {
     return await args.runtime.stopInputWaiting(session, ref, cancelOperationId)
   }))
-  handleWithEvent('sessions:rejoinInputWaiting', async (event, session: AgentSessionControl, ref: import('@agentmux/core').AgentInputWaitRef) => sessionInputOperationResult(async () => {
-    return await args.runtime.rejoinInputWaiting(session, ref)
+  handleWithEvent('sessions:rejoinInputWaiting', async (event, session: AgentSessionControl, ref: import('@agentmux/core').AgentInputWaitRef, scope?: 'wake-only') => sessionInputOperationResult(async () => {
+    return await args.runtime.rejoinInputWaiting(session, ref, scope)
   }))
   handleWithEvent('sessions:respondInteraction', async (
     event,

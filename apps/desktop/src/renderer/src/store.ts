@@ -108,7 +108,7 @@ import { restoredMoteConnectionSaveIntents, type MoteConnectionSaveIntent } from
 import { moteChatHostingKey, restoredMoteChatHosting, restoredMoteChatIntents, type MoteChatIntent } from './lib/mote-chat-intent'
 import { defaultNoteCanvasLayout, mergeNoteCanvasLayout, noteCanvasScopeKey, restoreNoteCanvasLayouts, type NoteCanvasLayout, type NoteCanvasScope } from './lib/note-canvas-state'
 import { moteThreadLaunchReceipt } from '@agentmux/core/mote-dialogue'
-import { originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, projectInputReceipt as retainInputReceipt } from '@agentmux/core/input-receipt-projection'
+import { originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, originalInputUnavailableImage, projectInputReceipt as retainInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { restoredCapsuleQuestionEditors, type CapsuleQuestionEditor } from './lib/capsule-question-editors'
 import { rejectedQuestionReply, restoredQuestionReplies, type DesktopQuestionReplies, type DesktopQuestionReplyAttempt, type DesktopQuestionDrafts } from './lib/conversation-question-intent'
 import { fileWorkbenchIdentity } from './lib/file-workbench-state'
@@ -1008,7 +1008,7 @@ function clearAgentInputIntakeRetry(sessionId: string, operationId: string): boo
   return true
 }
 
-type SteerDeliveryAttempt = { seed: DeliveryAttemptSeed; stage: string; diagnostic?: { logId: string; notice: string } }
+type SteerDeliveryAttempt = { seed: DeliveryAttemptSeed; selectedInput?: AgentInputSubmissionReceipt | null; selectedStop?: boolean; stage: string; diagnostic?: { logId: string; notice: string } }
 // A click's diagnostic follows its one ordered consumer; it never grants input.
 const configurationAttempts = new Map<string, Promise<import('@agentmux/core').AgentConfigurationReceipt>>()
 const postureInFlight = new Map<string, Promise<void>>()
@@ -1186,6 +1186,26 @@ function directSteerInputKey(sessionId: string, entry: AgentSteerQueueEntry) {
     { presentationSessionId: sessionId, hostId: control.hostId, sessionId: agentSessionId }))) return
   return { kind: 'prompt' as const, agentSessionId,
     expectedRun: binding.expectedRun, submissionId: entry.operationId }
+}
+
+/** The active Session owns its draft. The frozen input (possibly from its prior Run) owns Stop. */
+export function agentSteerImageDraftRef(control: AgentSessionControl | undefined, entry: AgentSteerQueueEntry) {
+  const receipt = entry.inputReceipt, route = entry.directInputControl
+  if (!entry.inputImages?.length || !control || !route || entry.originalMember || entry.mainThread || entry.origin !== 'manual' ||
+      entry.archived || entry.movedToDraft || entry.browserInput || entry.resumeInputIntent ||
+      control.hostId !== route.hostId || control.agentSessionId !== route.agentSessionId ||
+      !receipt || receipt.persistence !== 'confirmed' || receipt.admission !== null || receipt.admissionFailure ||
+      receipt.nativeAdoption?.state === 'observed' || !dequal(receipt.key, directSteerInputKey(control.agentSessionId, entry)) ||
+      !dequal(receipt.ref.key, receipt.key) || !dequal(receipt.ref, receipt.control.ref)) return
+  const image = originalInputUnavailableImage(receipt)
+  if (image !== undefined && entry.inputImages[image - 1] ||
+      receipt.status === 'stopped' && receipt.control.state === 'stopped-before-dispatch') return receipt.ref
+}
+
+function hasOriginalStopAck(entry: AgentSteerQueueEntry) {
+  const stop = entry.inputStopReceipt
+  return stop?.outcome === 'stopped-before-dispatch' && stop.cancelOperationId === entry.inputStopIntent?.cancelOperationId &&
+    dequal(stop.ref, entry.inputStopIntent.ref) && dequal(stop.ref, entry.inputReceipt?.ref)
 }
 
 function originalInputRoute(entry: Pick<AgentSteerQueueEntry, 'originalMember' | 'directInputControl'>): AgentSessionControl | AgentInputTarget {
@@ -2176,7 +2196,7 @@ export type AppState = GitReadingActions & {
   clearAgentComposerDraftIfUnchanged(sessionId: string, expectedText: string): void
   /** Queue a steer. `false` means it was refused (empty, not an Agent, or over the size budget) and the caller must keep the draft. */
   enqueueAgentSteer(sessionId: string, text: string, onRejected?: (error: unknown) => void, operationId?: string, origin?: 'manual', agentMuxNote?: string, options?: AgentSteerOptions): boolean
-  moveQueuedAgentSteerToDraft(sessionId: string, operationId: string, expectedText: string, expectedRunId: string, moteDraftKey?: string): Promise<void>
+  moveQueuedAgentSteerToDraft(sessionId: string, operationId: string, expectedText: string, expectedRunId: string, moteDraftKey?: string, imageWait?: AgentInputSubmissionReceipt['ref']): Promise<void>
   archiveAgentSteer(sessionId: string, operationId: string, expectedText: string, archive: boolean | 'cancel'): Promise<{ changed: boolean; entry: AgentSteerQueueEntry }>
   moveAgentSteer(sessionId: string, operationId: string, direction: 'up' | 'down'): void
   editQueuedAgentSteer(sessionId: string, operationId: string, expectedText: string, nextText: string): void
@@ -15636,12 +15656,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const binding = options?.execution === 'immediate' ? manualComposerBinding(sessionId, text, origin, options) : undefined
     return admitAgentSteer(sessionId, text, onRejected, operationId, origin, agentMuxNote, options, binding) !== false
   },
-  async moveQueuedAgentSteerToDraft(sessionId, operationId, expectedText, expectedRunId, moteDraftKey) {
+  async moveQueuedAgentSteerToDraft(sessionId, operationId, expectedText, expectedRunId, moteDraftKey, imageWait) {
     const readOriginal = (state: ReturnType<typeof get>) => {
       const queue = state.agentSteerQueues[sessionId], entry = queue?.find(item => item.operationId === operationId)
       const session = state.sessions.find(item => item.id === sessionId)
       if (!entry || entry.text !== expectedText ||
-          entry.errorCode !== 'AGENT_PROMPT_CONDITION_CHANGED' && !entry.movedToDraft) {
+          !imageWait && entry.errorCode !== 'AGENT_PROMPT_CONDITION_CHANGED' && !entry.movedToDraft) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The original message changed or is unavailable. Read its current record before moving it to the draft.')
       }
       // A repeated activation only retries the save; never append the authored body twice.
@@ -15651,7 +15671,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This message was archived without moving its text. Read the original archive before composing another message.')
       }
       if (session?.kind !== 'agent' || session.control.agentSessionId !== sessionId || session.hostId !== session.control.hostId ||
-          session.control.run.runId !== expectedRunId || entry.runId !== expectedRunId || entry.promptCondition?.expectedRun.runId !== expectedRunId) {
+          session.control.run.runId !== expectedRunId || (imageWait
+            ? !dequal(agentSteerImageDraftRef(session.control, entry), imageWait)
+            : entry.runId !== expectedRunId || entry.promptCondition?.expectedRun.runId !== expectedRunId)) {
         throw controlFailure('STALE_AGENT_SESSION', 'The original Session or Run binding changed. Its message and current draft are kept.')
       }
       if (state.agentSteerInFlight[sessionId] === operationId) throw controlFailure('AGENT_PROMPT_SUBMISSION_BUSY', 'This original call is still active. Its message and draft are kept.')
@@ -15661,6 +15683,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { entry, session }
     }
     const { entry: original } = readOriginal(get())
+    const verifyStopped = (entry: AgentSteerQueueEntry) => {
+      if (!imageWait || entry.archived) return
+      if (!dequal(entry.inputImages, original.inputImages) || !dequal(entry.directInputControl, original.directInputControl) ||
+          !(original.inputReceipt?.status === 'stopped' || hasOriginalStopAck(entry))) {
+        throw controlFailure('CONTROL_REQUEST_CONFLICT', '未确认这条原消息已在派发前停止。原消息和草稿已保留，请查看投递详情。')
+      }
+    }
+    if (imageWait && !original.archived && original.inputReceipt?.status !== 'stopped' && !hasOriginalStopAck(original)) {
+      await get().cancelAgentSteerPreparation(sessionId, operationId)
+      verifyStopped(readOriginal(get()).entry)
+    }
     const move = { operationId, sessionId, runId: expectedRunId, text: expectedText, body: restoreComposerInput(original.text, original.inputImages) }
     if (moteDraftKey && !original.archived) {
       if (!replaceMoteComposerDraft(moteDraftKey, () => useLauncherState.getState().retainQueuedInputInDraft(moteDraftKey, move))) throw new Error('The original queued input remains available. Saving its destination draft is unconfirmed.')
@@ -15670,6 +15703,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     setAuthoredWorkbench(state => {
       const { entry } = readOriginal(state)
       if (entry.archived) return state
+      verifyStopped(entry)
       const draft = moteDraftKey ? useLauncherState.getState().drafts[moteDraftKey]?.prompt ?? '' : state.agentComposerDrafts[sessionId] ?? ''
       return {
         ...(!moteDraftKey ? { agentComposerHistoryNavigation: exitComposerHistory(state.agentComposerHistoryNavigation, sessionId),
@@ -15901,6 +15935,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             conditionState: entry.promptCondition === undefined ? 'unknown' : entry.promptCondition === null ? 'unbound' : 'bound' })
         })
       }
+      // Keep the user's selection even if a newer receipt arrives before the queue drains.
+      attempt.selectedInput = entry.inputReceipt ?? null
+      attempt.selectedStop = hasOriginalStopAck(entry)
       manualSteerAttempts.set(attemptKey, attempt)
       if (changedRun && entry.browserRecipient) throw controlFailure('STALE_AGENT_SESSION',
         'This opinion belongs to the original captured Run. Its message and capture are retained; inspect that delivery before composing a new opinion.')
@@ -16003,16 +16040,19 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         : !control || control.agentSessionId !== entry.inputReceipt.key.agentSessionId || control.run.runId !== entry.inputReceipt.key.expectedRun.runId) return false
       const ref = entry.inputReceipt.ref
       const previous = entry.inputStopIntent
-      const intent = previous && previous.ref.waitGeneration === ref.waitGeneration && previous.ref.key.kind === ref.key.kind &&
-        previous.ref.key.agentSessionId === ref.key.agentSessionId && previous.ref.key.expectedRun.runId === ref.key.expectedRun.runId
+      const intent = previous && dequal(previous.ref, ref)
         ? previous : { ref: structuredClone(ref), cancelOperationId: mintObjectId() }
       set(current => ({ agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: (current.agentSteerQueues[sessionId] ?? []).map(item =>
         item.operationId === operationId ? { ...item, inputStopIntent: intent } : item) } }))
       const stopped = await api.sessions.stopInputWaiting(originalInputRoute(entry), intent.ref, intent.cancelOperationId)
+      if (stopped.cancelOperationId !== intent.cancelOperationId || !dequal(stopped.ref, intent.ref)) {
+        throw controlFailure('CONTROL_REQUEST_CONFLICT', '停止回执与原等待不匹配，请核对原消息。')
+      }
       // The original stop ACK is already known. A later read failure must not
       // discard it or replace that original cancellation operation with a new identity.
       set(current => ({ agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: (current.agentSteerQueues[sessionId] ?? []).map(item =>
-        item.operationId === operationId ? { ...item, inputStopReceipt: stopped } : item) } }))
+        item.operationId === operationId && dequal(item.inputStopIntent, intent) && dequal(item.inputReceipt?.ref, intent.ref)
+          ? { ...item, inputStopReceipt: stopped } : item) } }))
       try {
         const projection = await api.sessions.inspectInput(originalInputRoute(entry), entry.inputReceipt.key)
         if (projection) consumeInputReceipt(sessionId, projection)
@@ -16163,14 +16203,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               const carried = moteThreadLaunchReceipt(result!, entry.operationId, entry.text)
               // A Thread lookup is read-only. An explicit continuation belongs to
               // the wait the user selected, even after the Main has moved.
-              const selectedWait = entry.inputReceipt
+              const selectedWait = manualSteerAttempts.get(JSON.stringify([sessionId, entry.operationId]))?.selectedInput ?? entry.inputReceipt
               if (!carried && !retryRecovery && entry.inputIntakeStarted && !entry.movedToDraft &&
-                  drain.explicitSteers.has(entry.operationId) && selectedWait && originalInputCanRejoin(selectedWait) &&
-                  receipt && result?.route && originalInputCanRejoin(receipt) && receipt.status === selectedWait.status &&
+                  drain.explicitSteers.has(entry.operationId) && selectedWait && !originalInputIsInspectionOnly(selectedWait) &&
+                  receipt && result?.route && originalInputCanRejoin(receipt) &&
+                  (receipt.status !== 'not-applied' || selectedWait.status === 'not-applied') &&
                   dequal(receipt.ref, selectedWait.ref)) {
                 const { agentSessionId, expectedRun: run } = receipt.key
                 const control = { kind: 'agent' as const, hostId: result.route.reference.hostId, agentSessionId, run }
-                const resumed = await api.sessions.rejoinInputWaiting(control, selectedWait.ref)
+                const resumed = receipt.status === "not-applied" ? await api.sessions.rejoinInputWaiting(control, selectedWait.ref) : await api.sessions.rejoinInputWaiting(control, selectedWait.ref, "wake-only")
                 if (!dequal(resumed.key, receipt.key) || !dequal(resumed.ref.key, receipt.key)) throw controlFailure(
                   'CONTROL_REQUEST_CONFLICT', '接回回执与原主对话输入不匹配，请核对原消息。')
                 receipt = resumed
@@ -16313,8 +16354,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               savingOriginalInput = !observed && !saved
               // Only Core's live dispatch may retry automatically. A restored row
               // or a lost first reply must not replay a previous refusal on read.
-              const rejoin = observed && !originalInputIsInspectionOnly(saved) &&
-                (observed.status !== 'not-applied' || explicitlySelected) &&
+              const selectedInput = deliveryAttempt.selectedInput === undefined ? saved : deliveryAttempt.selectedInput
+              const restart = observed?.status === 'not-applied' || observed?.status === 'stopped' ||
+                observed?.status === 'waiting' && deliveryAttempt.selectedStop
+              const rejoin = observed && !originalInputIsInspectionOnly(saved) && !originalInputIsInspectionOnly(selectedInput ?? undefined) &&
+                (!selectedInput || dequal(selectedInput.ref, observed.ref)) &&
+                (!restart || explicitlySelected && (selectedInput?.status === observed.status ||
+                  observed.status === 'stopped' && deliveryAttempt.selectedStop)) &&
                 (originalInputCanRejoin(observed) || observed.status === 'stopped' && observed.persistence === 'confirmed')
               dispatchStarted = savingOriginalInput || Boolean(rejoin)
               if (dispatchStarted) deliveryAttempt.stage = 'core-submit'
@@ -16323,7 +16369,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 receipt = { ...receipt, nativeAdoption: { state: 'unavailable' } }
               }
               if (rejoin) {
-                receipt = await api.sessions.rejoinInputWaiting(route, observed.ref)
+                receipt = restart ? await api.sessions.rejoinInputWaiting(route, observed.ref)
+                  : await api.sessions.rejoinInputWaiting(route, observed.ref, 'wake-only')
               } else if (!receipt) {
                 receipt = await api.sessions.submitPrompt(route, entry.text, entry.operationId, entry.directInputBinding,
                     { execution: 'immediate', ...(retryEntry === entry ? { resumeOriginalSave: true as const } : {}), ...(entry.focusTask ? { focusTask: entry.focusTask } : {}), ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.moteSource ? { moteSource: entry.moteSource } : {}) }, entry.origin === 'manual', entry.agentMuxNote, entry.sourceChannel, undefined, undefined, undefined, entry.browserInput?.capture.reference, entry.inputImages)

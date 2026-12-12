@@ -4,7 +4,7 @@ import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import { readAgentPromptPreparationWait } from '@agentmux/core/prompt-preparation'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt, AgentSessionUserMessage } from '@agentmux/core'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
-import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
+import { originalInputAcceptance, originalInputUnavailableImage } from '@agentmux/core/input-receipt-projection'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 
 export type MessageDeliveryDiagnostic = {
@@ -123,6 +123,10 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
       ? '旧 Run 上的原消息曾进入派发阶段，结果仍待核实。当前终端的新输入有独立回执。'
       : '这条消息此前是否已输入仍待核实，原消息和操作会保留。'].filter(Boolean).join('\n'),
     action: '先查看原对话与投递记录，避免重复发送。' }
+  const unavailable = receipt ? originalInputUnavailableImage(receipt)
+    : input.inputSubmission?.status === 'waiting' ? input.inputSubmission.unavailableImage : undefined
+  if (unavailable !== undefined) return { kind: 'saved-waiting', title: `第 ${unavailable} 张图片不可用`,
+    state: `第 ${unavailable} 张图片不可用，原消息已保存，尚未派发。`, action: '可接回原等待，或停止等待后更换图片。' }
   if (receipt) {
     if (receipt.status === 'stopped') return { kind: 'stopped', title: '已停止等待',
       state: 'Core 已确认停止这一代等待，原消息保留。', action: '再次发送会重新确认这条原消息。' }

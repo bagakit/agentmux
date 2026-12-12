@@ -41,7 +41,7 @@ import {
   historyForSession
 } from '../lib/composer-history'
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
-import { editedThreadDraftOperation, useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
+import { editedThreadDraftOperation, useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentSteerImageDraftRef, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
 import { originalInputDeliveryConfirmed } from '@agentmux/core/input-receipt-projection'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
@@ -651,6 +651,7 @@ export function AgentSessionComposer({
   const continuityOperations = session?.kind === 'agent' ? session.continuityOperations : undefined
   const presentQueueEntry = useCallback((entry: AgentSteerQueueEntry) => {
     const storageWait = agentInputIntakeWait(ownerKey, entry)
+    const imageWait = !source && agentSteerImageDraftRef(control, entry)
     const recoveryNotSent = originalMoteRecoveryNotSent(control, continuityOperations, entry)
     const immediateSend = capabilities !== undefined && agentSteerExecution(entry, capabilities) === 'immediate'
     return {
@@ -668,6 +669,7 @@ export function AgentSessionComposer({
       ...(entry.inputReceipt ? { inputReceipt: entry.inputReceipt } : {}),
       ...(entry.resumeInputReceipt ? { resumeInputReceipt: entry.resumeInputReceipt } : {}),
       ...(entry.inputStopReceipt ? { inputStopReceipt: entry.inputStopReceipt } : {}),
+      ...(imageWait ? { imageWait } : {}),
       ...(entry.enqueuedAt !== undefined ? { enqueuedAt: entry.enqueuedAt } : {}),
       status: entry.status,
       cancellable: agentSteerCanCancel(entry, sendingId, ownerKey),
@@ -691,7 +693,7 @@ export function AgentSessionComposer({
       ...(entry.error ? { error: entry.error } : {}),
       ...(entry.preparationWait ? { preparationWait: entry.preparationWait } : {}),
     }
-  }, [ownerKey, control, continuityOperations, capabilities, structuredInput, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
+  }, [ownerKey, source, control, continuityOperations, capabilities, structuredInput, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
   const queued = useMemo(() => queuedEntries.map(presentQueueEntry), [queuedEntries, presentQueueEntry])
   const sendImmediately = useMemo(() => queued.some(entry => entry.immediateSend), [queued])
   const inlineRollover = moteWorkface?.inlineRollover
@@ -726,8 +728,8 @@ export function AgentSessionComposer({
         {...(!readOnly ? { onArchiveQueued: async (operationId: string, expectedText: string, archive: boolean | 'cancel') => {
           await feedback.run(async () => { await archiveAgentSteer(ownerKey, operationId, expectedText, archive) })
         } } : {})}
-        {...(!readOnly && session?.kind === 'agent' ? { onMoveQueuedToDraft: async (operationId: string, expectedText: string) => {
-          await feedback.run(async () => { await useAppStore.getState().moveQueuedAgentSteerToDraft(ownerKey, operationId, expectedText, session.control.run.runId, moteDraftKey) })
+        {...(!readOnly && session?.kind === 'agent' ? { onMoveQueuedToDraft: async (operationId: string, expectedText: string, imageWait?: import('@agentmux/core').AgentInputWaitRef) => {
+          await feedback.run(async () => { await useAppStore.getState().moveQueuedAgentSteerToDraft(ownerKey, operationId, expectedText, session.control.run.runId, moteDraftKey, imageWait) })
         } } : {})}
         onMoveQueued={(operationId, direction) => moveAgentSteer(ownerKey, operationId, direction)}
         sendImmediately={sendImmediately}

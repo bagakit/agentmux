@@ -61,7 +61,7 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
         }
         setAck(result)
       } else if (action === 'rejoin') {
-        const result = await api.sessions.rejoinInputWaiting(control, ref)
+        const result = retry ? await api.sessions.rejoinInputWaiting(control, ref) : await api.sessions.rejoinInputWaiting(control, ref, "wake-only")
         if (!alive.current) return
         if (JSON.stringify(inputKey(result.key)) !== JSON.stringify(inputKey(ref.key))) throw new Error('接回回执与原输入不匹配。')
         setChecked({ source: receipt, value: result }); setRejoined(true); setRejoinUnconfirmed(false)

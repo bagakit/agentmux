@@ -51,6 +51,7 @@ export type ComposerQueuedMessage = {
   inputReceipt?: AgentInputSubmissionReceipt
   resumeInputReceipt?: NonNullable<NonNullable<import('@agentmux/core').AgentMuxAgentSession['continuity']>['launchInput']>
   inputStopReceipt?: AgentInputWaitStopReceipt
+  imageWait?: AgentInputSubmissionReceipt['ref']
   preparing?: boolean
   sending?: boolean
   unconfirmed?: boolean
@@ -153,7 +154,7 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
   return { label: '排队中', detail: '尚未发送。点击发送只提交这条消息；其他消息继续保留。', busy: false }
 }
 
-export type MoveQueuedMessageToDraft = (id: string, expectedText: string) => Promise<void>
+export type MoveQueuedMessageToDraft = (id: string, expectedText: string, imageWait?: AgentInputSubmissionReceipt['ref']) => Promise<void>
 
 export type ArchiveQueuedMessage = (id: string, expectedText: string, archive: boolean | 'cancel') => Promise<void>
 
@@ -240,13 +241,14 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
         if (query && !entry.text.includes(query)) return null
         const selected = selectedId === entry.id, state = queuedMessageState(entry,pendingInteraction)
         if (selectedId && !selected) return null
-        const moveToDraft = entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED'
+        const conditionChanged = entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED'
+        const moveToDraft = conditionChanged || Boolean(entry.imageWait && !queuedInputAccepted(entry))
         const launchCarried = entry.inputReceipt?.persistence === 'confirmed' && entry.inputReceipt.status === 'launch-carried'
         const continuation = queuedInputContinuationLabel(entry)
         const accepted = queuedInputAccepted(entry)
         const confirmed = accepted || entry.confirmed || launchCarried || historyConfirmed
         const cancel = canCancelQueuedSend(entry)
-        const send = !accepted && !moveToDraft && !launchCarried && !entry.archived ? onSend : undefined
+        const send = !accepted && !conditionChanged && !launchCarried && !entry.archived ? onSend : undefined
         const canSend = Boolean(send) && !state.busy && editingId !== entry.id
         const diagnostic = selected ? queuedMessageDiagnostic(entry) : undefined
         const deliverySummary = diagnostic ? presentMessageDeliveryFailure(diagnostic) : undefined
@@ -278,9 +280,9 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
           onClick={() => send(entry.id)}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null
         const fillAction = onFill ? <MailboxDraftAction key={`fill:${entry.id}`} value={entry.text} onFill={() => onFill(entry.text)} /> : null
         const secondaryQueueActions = <>
-            {moveToDraft && !entry.archived && onMoveToDraft ? <button type="button" className="composer-tool" disabled={state.busy || Boolean(editingId)} aria-label="移至草稿" title="退出待发队列并追加正文到草稿；保留原投递记录，不会发送" onClick={async () => {
+            {moveToDraft && !entry.archived && onMoveToDraft ? <button type="button" className="composer-tool" disabled={state.busy || Boolean(editingId)} aria-label="移至草稿" title={entry.imageWait ? '停止原等待并移至草稿，替换图片后再发送' : '退出待发队列并追加正文到草稿；保留原投递记录，不会发送'} onClick={async () => {
               setFailure(null)
-              try { await onMoveToDraft(entry.id, entry.text) } catch (error) { setFailure({ id: entry.id, text: entry.text, message: presentError(error) }) }
+              try { await onMoveToDraft(entry.id, entry.text, entry.imageWait) } catch (error) { setFailure({ id: entry.id, text: entry.text, message: presentError(error) }) }
             }}><DraftIcon size={14} aria-hidden="true" /></button> : null}
             {!moveWaitingActions && canStop && onCancelPreparation ? <button type="button" className="composer-tool" aria-label="停止等待" title="停止这一代等待，保留原消息与投递记录" onClick={() => onCancelPreparation(entry.id)}><StopIcon size={14} aria-hidden="true" /></button> : null}
             {showRetainedEdit ? <button key="edit" type="button" className="composer-tool" aria-label="编辑这条待发消息" title="编辑原消息，保存不会发送"
