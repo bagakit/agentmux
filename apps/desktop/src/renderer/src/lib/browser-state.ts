@@ -1,4 +1,4 @@
-import type { BrowserEvent } from '../../../shared/contracts'
+import type { BrowserControlReceipt, BrowserEvent, BrowserSnapshot } from '../../../shared/contracts'
 import { browserViewportsEqual } from '../../../shared/browser-viewport'
 import type { WorkspaceLayout } from '@agentmux/layout'
 import {
@@ -58,66 +58,97 @@ export function createBrowserProjectionEventQueue() {
   }
 }
 
+/** A creation reply can include state measured after its last publication. Only a newer
+ * publication from the same owner, or a replacement already observed, supersedes it. */
+export function acquiredBrowser(reply: BrowserSnapshot, observed: BrowserSnapshot | undefined): BrowserSnapshot {
+  if (!observed || observed.id !== reply.id) return reply
+  if (observed.presentationOwnerId !== reply.presentationOwnerId) return observed
+  return observed.presentationRevision !== undefined && reply.presentationRevision !== undefined &&
+    observed.presentationRevision <= reply.presentationRevision ? reply : observed
+}
+
+export function browserOwnerMissing(surface: BrowserWorkbenchSurface): boolean {
+  return Boolean(surface.nativeOwnerReleased || surface.nativeOwnerDeferred || surface.nativeOwnerUnavailable)
+}
+
+/** All projections of one Browser see the same change without replacing unrelated work. */
+function updateBrowser(state: BrowserProjectionState, id: string,
+  update: (surface: BrowserWorkbenchSurface) => BrowserWorkbenchSurface): BrowserProjectionState {
+  let tabs = state.tabs
+  for (const [tabId, tab] of Object.entries(state.tabs)) {
+    let regions = tab.regions
+    for (const surface of Object.values(tab.regions)) {
+      if (surface.kind !== 'browser' || surface.browserId !== id) continue
+      const next = update(surface)
+      if (next === surface) continue
+      if (regions === tab.regions) regions = { ...regions }
+      regions[surface.regionId] = next
+    }
+    if (regions === tab.regions) continue
+    if (tabs === state.tabs) tabs = { ...tabs }
+    tabs[tabId] = { ...tab, regions }
+  }
+  return tabs === state.tabs ? state : { ...state, tabs }
+}
+
+function retireFinishedAssociation(surface: BrowserWorkbenchSurface, control: BrowserSnapshot['control']) {
+  if (!surface.control?.agent || control?.agent !== null) return surface
+  const { agentCreationRequestId: _finished, ...rest } = surface
+  return rest
+}
+
+/** A control receipt can fill a missing association, but cannot roll back activity at the same revision. */
+export function reduceBrowserControl(state: BrowserProjectionState, receipt: BrowserControlReceipt) {
+  const control = receipt.control
+  if (!control) return state
+  return updateBrowser(state, receipt.id, surface => {
+    if (surface.navigationId !== receipt.navigationId || browserOwnerMissing(surface)) return surface
+    const current = surface.control
+    if (current && current.revision > control.revision) return surface
+    if (current?.revision === control.revision) {
+      if (current.agent !== undefined || control.agent === undefined) return surface
+      return { ...surface, control: { ...current, agent: control.agent } }
+    }
+    return { ...retireFinishedAssociation(surface, control), control }
+  })
+}
+
+function updatePage(surface: BrowserWorkbenchSurface, browser: BrowserSnapshot): BrowserWorkbenchSurface {
+  // A parked page keeps the icon last seen at the same address until its own document reports one.
+  const remembered = !browser.faviconDataUrl && surface.faviconDataUrl && surface.url === browser.url &&
+    (surface.nativeOwnerDeferred || surface.nativeOwnerReleased || surface.faviconRemembered) ? surface.faviconDataUrl : undefined
+  if (!browserOwnerMissing(surface) && surface.objectLink === browser.objectLink &&
+    Object.entries(browser).every(([key, value]) => key === 'presentationRevision' ? true : key === 'viewport'
+      ? browserViewportsEqual(surface.viewport, browser.viewport)
+      : key === 'faviconDataUrl' && remembered ? true
+      : Object.is(surface[key as keyof BrowserWorkbenchSurface], value))) return surface
+  const { nativeOwnerUnavailable: _unavailable, nativeOwnerDeferred: _deferred, nativeOwnerReleased: _released,
+    restoredViewportUnknown: _unknownViewport, objectLink: _objectLink, faviconRemembered: _remembered, privateSessionEnded,
+    ...available } = retireFinishedAssociation(surface, browser.control)
+  return { ...available, ...browser, regionId: surface.regionId,
+    ...(privateSessionEnded && browser.mode === 'private' && browser.url === 'about:blank' ? { privateSessionEnded } : {}),
+    ...(remembered ? { faviconDataUrl: remembered, faviconRemembered: true as const } : {}) }
+}
+
 export function reduceBrowserEvent(
   state: BrowserProjectionState,
   event: BrowserEvent,
-  expectedNavigationId?: string
+  restoringNavigationId?: string
 ): BrowserProjectionState {
   // Native creation is projected by the Store before ordinary Browser updates.
   if (event.type === 'native-opened') return state
-  if (event.type === 'released') {
-    let tabs = state.tabs
-    for (const tab of Object.values(state.tabs)) {
-      const affected = workbenchSurfaces(tab).filter((surface): surface is BrowserWorkbenchSurface =>
-        surface.kind === 'browser' && surface.browserId === event.id && surface.navigationId === event.navigationId)
-      if (!affected.length) continue
-      const regions = { ...tab.regions }
-      for (const surface of affected) regions[surface.regionId] = { ...surface, loading: false, nativeOwnerReleased: true }
-      tabs = { ...tabs, [tab.id]: { ...tab, regions } }
-    }
-    return tabs === state.tabs ? state : { ...state, tabs }
-  }
-  if (event.type === 'unavailable') {
-    let tabs = state.tabs
-    for (const tab of Object.values(state.tabs)) {
-      const affected = workbenchSurfaces(tab).filter((surface): surface is BrowserWorkbenchSurface => surface.kind === 'browser' && surface.browserId === event.id)
-      if (affected.length === 0) continue
-      const regions = { ...tab.regions }
-      for (const surface of affected) regions[surface.regionId] = { ...surface, loading: false, error: event.error, nativeOwnerUnavailable: true }
-      tabs = { ...tabs, [tab.id]: { ...tab, regions } }
-    }
-    return tabs === state.tabs ? state : { ...state, tabs }
-  }
-  if (event.type === 'updated') {
-    let tabs = state.tabs
-    for (const [tabId, tab] of Object.entries(state.tabs)) {
-      let regions = tab.regions
-      for (const surface of Object.values(tab.regions)) {
-        if (surface.kind !== 'browser' || surface.browserId !== event.browser.id) continue
-        if (expectedNavigationId !== undefined && surface.navigationId !== expectedNavigationId) continue
-        // A parked page keeps the icon last seen at the same address until its own document reports one.
-        const remembered = !event.browser.faviconDataUrl && surface.faviconDataUrl && surface.url === event.browser.url &&
-          (surface.nativeOwnerDeferred || surface.nativeOwnerReleased || surface.faviconRemembered) ? surface.faviconDataUrl : undefined
-        if (!surface.nativeOwnerUnavailable && !surface.nativeOwnerDeferred && !surface.nativeOwnerReleased && surface.objectLink === event.browser.objectLink && Object.entries(event.browser).every(([key, value]) => key === 'viewport'
-          ? browserViewportsEqual(surface.viewport, event.browser.viewport)
-          : key === 'faviconDataUrl' && remembered ? true
-          : Object.is(surface[key as keyof BrowserWorkbenchSurface], value))) continue
-        if (regions === tab.regions) regions = { ...regions }
-        const { nativeOwnerUnavailable: _unavailable, nativeOwnerDeferred: _deferred, nativeOwnerReleased: _released, restoredViewportUnknown: _unknownViewport, objectLink: _objectLink, faviconRemembered: _remembered, privateSessionEnded, ...availableSurface } = surface
-        // Main cleared an Agent association because Core retired that Session. The creation request that
-        // made it is finished history, so this Browser offers a new Agent instead of re-reading it.
-        const released = Boolean(surface.control?.agent) && event.browser.control?.agent === null
-        const { agentCreationRequestId: _finished, ...withoutCreation } = availableSurface
-        regions[surface.regionId] = { ...(released ? withoutCreation : availableSurface), ...event.browser, regionId: surface.regionId,
-          ...(privateSessionEnded && event.browser.mode === 'private' && event.browser.url === 'about:blank' ? { privateSessionEnded } : {}),
-          ...(remembered ? { faviconDataUrl: remembered, faviconRemembered: true as const } : {}) }
-      }
-      if (regions === tab.regions) continue
-      if (tabs === state.tabs) tabs = { ...tabs }
-      tabs[tabId] = { ...tab, regions }
-    }
-    return tabs === state.tabs ? state : { ...state, tabs }
-  }
+  if (event.type === 'released') return updateBrowser(state, event.id, surface =>
+    surface.navigationId !== event.navigationId || surface.nativeOwnerReleased
+      ? surface : { ...surface, loading: false, nativeOwnerReleased: true })
+  if (event.type === 'unavailable') return updateBrowser(state, event.id, surface =>
+    surface.nativeOwnerUnavailable && surface.error === event.error
+      ? surface : { ...surface, loading: false, error: event.error, nativeOwnerUnavailable: true })
+  if (event.type === 'updated') return updateBrowser(state, event.browser.id, surface => {
+    // The Store can already hold a live update before React commits it, even on the same navigation.
+    if (restoringNavigationId !== undefined &&
+      (surface.navigationId !== restoringNavigationId || !browserOwnerMissing(surface))) return surface
+    return updatePage(surface, event.browser)
+  })
   let changed = false
   const tabs = { ...state.tabs }
   let layouts = state.layouts

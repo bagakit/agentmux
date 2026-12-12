@@ -284,7 +284,9 @@ import type {
   AgentTimelineSnapshot,
   AppConfig,
   WorkspaceRecord,
+  BrowserControlReceipt,
   BrowserEvent,
+  BrowserSnapshot,
   CreateWorkspacePathInput,
   FileDocument,
   HostConfig,
@@ -407,7 +409,7 @@ import {
   restorePersistedWorkbench,
   type PersistedWorkbench
 } from './lib/workbench-persistence'
-import { createBrowserProjectionEventQueue, reduceBrowserEvent } from './lib/browser-state'
+import { acquiredBrowser, createBrowserProjectionEventQueue, reduceBrowserControl, reduceBrowserEvent } from './lib/browser-state'
 import { nativeBrowserContainerChanged, projectNativeBrowserOpening } from './lib/browser-child-projection'
 import {
   bumpWorkspaceFileRevision,
@@ -2129,7 +2131,7 @@ export type AppState = GitReadingActions & {
     /** A normal Browser opens in this exact Profile instead of the default one. */
     profileId?: string,
     /** The original Survey preparation performs one explicit membership change. */
-    surveyPreparation?: { onCreated(browser: import('../../shared/contracts').BrowserSnapshot): void }
+    surveyPreparation?: { onCreated(browser: BrowserSnapshot): void }
   ): Promise<void>
   openHttpLink(origin: OpenHttpLinkOrigin, url: string, destination: OpenDestination, presentation?: Pick<WorkbenchPresentation, 'surface' | 'onSelectRegion'>): Promise<void>
   /**
@@ -2138,7 +2140,8 @@ export type AppState = GitReadingActions & {
    * 时抛，由调用方（BrowserPane 的 run）报到错误面。
    */
   saveBrowserBookmark(workspaceId: string, url: string, title: string): Promise<string>
-  applyBrowserEvent(event: BrowserEvent, expectedNavigationId?: string): void
+  applyBrowserControl(receipt: BrowserControlReceipt): void
+  applyBrowserEvent(event: BrowserEvent, restoringNavigationId?: string): void
   addBrowserAnnotation(annotation: BrowserAnnotation): void
   deleteBrowserAnnotation(browserId: string, annotationId: string): void
   clearBrowserAnnotations(browserId: string): void
@@ -7741,6 +7744,27 @@ export async function handoffOriginalGoalDiscussions(goalId?: string): Promise<v
   }
 }
 
+// A Launcher has no Browser surface yet. Keep only the original page's in-flight
+// publication until its caller can attach it, then let the normal reducer take over.
+type BrowserCreation = { observed?: BrowserSnapshot; closed?: true }
+const creatingBrowsers = new Map<string, Set<BrowserCreation>>()
+function trackBrowserCreation(id: string) {
+  const pending = creatingBrowsers.get(id) ?? new Set<BrowserCreation>()
+  const opening: BrowserCreation = {}
+  pending.add(opening)
+  creatingBrowsers.set(id, pending)
+  return {
+    finish() {
+      pending.delete(opening)
+      if (!pending.size) creatingBrowsers.delete(id)
+    },
+    page(reply: BrowserSnapshot) {
+      if (opening.closed) throw new Error('The original Browser was closed before its page attached.')
+      return acquiredBrowser(reply, opening.observed)
+    }
+  }
+}
+
 // Undelivered display projections retain the exact native creation event, never a URL replay.
 const pendingNativeBrowsers = new Map<string, Extract<BrowserEvent, { type: 'native-opened' }>>()
 
@@ -10797,10 +10821,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       throw primary
     }
+    const opening = trackBrowserCreation(browserId)
     try {
-      const browser = request.capsuleId === undefined
-        ? await api.browser.create(browserId, request.url, workspace.id, request.profileId, request.mode)
-        : await api.browser.create(browserId, request.url, workspace.id, undefined, request.mode, undefined, request.capsuleId, request.requestId)
+      let browser: BrowserSnapshot
+      try {
+        browser = request.capsuleId === undefined
+          ? await api.browser.create(browserId, request.url, workspace.id, request.profileId, request.mode)
+          : await api.browser.create(browserId, request.url, workspace.id, undefined, request.mode, undefined, request.capsuleId, request.requestId)
+      } finally { opening.finish() }
       if (browser.id !== browserId) {
         throw controlFailure('LAUNCH_RESULT_MISMATCH', 'Main returned another Browser identity. Its returned page is kept and is not this operation’s confirmed creation. Inspect the requested and returned Browser IDs in the structured failure facts before another action.', {
           details: {
@@ -10827,7 +10855,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       if (signal?.aborted) await cleanup(controlCancellation(signal))
       const surface: BrowserWorkbenchSurface = {
-        ...browser, regionId: plan.regionId, kind: 'browser', workspaceId: workspace.id, browserId
+        ...opening.page(browser), regionId: plan.regionId, kind: 'browser', workspaceId: workspace.id, browserId
       }
       let attached = false
       set((current) => {
@@ -14853,13 +14881,19 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }))
       get().selectMainRegion({ displayWorkspaceId: displayWorkspaceId!, groupId: tabGroupId, tabId, regionId }, state.workbenchSpaceSelection)
     }
+    const opening = trackBrowserCreation(regionId)
     try {
-      const browser = capsuleId
-        ? await api.browser.create(regionId, url, workspaceId, undefined, mode, undefined, capsuleId)
-        : await api.browser.create(regionId, url, workspaceId, mode === 'private' ? undefined : profileId, mode)
+      let browser: BrowserSnapshot
+      try {
+        browser = capsuleId
+          ? await api.browser.create(regionId, url, workspaceId, undefined, mode, undefined, capsuleId)
+          : await api.browser.create(regionId, url, workspaceId, mode === 'private' ? undefined : profileId, mode)
+      } finally { opening.finish() }
+      if (browser.id !== regionId) throw new Error('Main returned another Browser. Its original page is kept and was not attached here.')
+      const page = opening.page(browser)
       surveyPreparation?.onCreated(browser)
       const surface: BrowserWorkbenchSurface = {
-        ...browser,
+        ...page,
         regionId,
         kind: 'browser',
         workspaceId,
@@ -14887,6 +14921,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
       })
       if (!attached) {
+        const existing = findWorkbenchRegion(get().tabs, regionId)?.surface
+        if (existing?.kind === 'browser' && existing.browserId === browser.id) {
+          throw new Error('This Browser is already attached to the original Region. Its current page is kept.')
+        }
         const primary = new Error('Browser launch owner disappeared before it could attach.')
         try {
           await api.browser.close(browser.id)
@@ -15100,7 +15138,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       throw error
     } finally { unsubscribe(); unsubscribeLocal() }
   },
-  applyBrowserEvent(event, expectedNavigationId) {
+  applyBrowserControl(receipt) {
+    set(state => reduceBrowserControl(state, receipt))
+  },
+  applyBrowserEvent(event, restoringNavigationId) {
     if (event.type === 'native-opened') {
       const projection = projectNativeBrowserOpening(get(), event)
       if (projection.issue) {
@@ -15134,8 +15175,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       return
     }
-    if (event.type === 'closed') pendingNativeBrowsers.delete(event.id)
-    if (event.type === 'updated') {
+    if (event.type === 'closed') {
+      pendingNativeBrowsers.delete(event.id)
+      const pending = creatingBrowsers.get(event.id)
+      if (pending) for (const opening of pending) opening.closed = true
+    }
+    if (event.type === 'updated' && restoringNavigationId === undefined) {
+      const creating = creatingBrowsers.get(event.browser.id)
+      if (creating) for (const opening of creating) opening.observed = event.browser
       const pending = pendingNativeBrowsers.get(event.browser.id)
       if (pending) pendingNativeBrowsers.set(event.browser.id, { ...pending, browser: event.browser })
     }
@@ -15144,7 +15191,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         ? [{ tabId: tab.id, regionId: surface.regionId }] : [])) : []
     let surveyChanged = false
     set((state) => {
-      const topology = reduceBrowserEvent(state, event, expectedNavigationId)
+      const topology = reduceBrowserEvent(state, event, restoringNavigationId)
+      if (topology === state && event.type !== 'closed') return state
       let choice = state.workbenchSpaceSelection
       if (event.type === 'closed' && topology !== state) {
         // Native close can be confirmed before the close request returns. Reconcile
