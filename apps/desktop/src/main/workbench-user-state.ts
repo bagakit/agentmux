@@ -19,6 +19,8 @@ export type { WorkbenchUserStateFailure, WorkbenchUserStateReceipt, WorkbenchUse
 import { terminalRegionReadingRecord, type TerminalRegionReadingRecord } from '../shared/workbench-user-state.js'
 import { captureFileViewReadingOwner, encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, parseWorkbenchInputArchiveQuery,
   type FileViewReadingOwner, type FileViewReadingRecord, type FileViewReadingReceipt } from '../shared/workbench-user-state.js'
+import { readSourceSetupDraft, type SavedSourceSetupDraft } from '../shared/source-setup-draft.js'
+import type { DraftScope } from './workbench-user-database.js'
 import { readKnowledgeDraft, type SavedKnowledgeDraft } from '../shared/topic-knowledge-draft.js'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../shared/side-question-draft.js'
 import { attentionQuestionDraftAddress, validateAttentionQuestionAnswers,
@@ -366,6 +368,16 @@ export class WorkbenchUserStateStore {
     })
   }
 
+  // Settings is served by the primary app document and always uses the local
+  // Host. No renderer-chosen window, path or foreign Host can retarget this row.
+  readSourceSetupDraft(): Promise<SavedSourceSetupDraft | null> {
+    return this.readDraft('sourceSetupDraft', 'local-main', readSourceSetupDraft)
+  }
+
+  writeSourceSetupDraft(expected: string | null, value: SavedSourceSetupDraft | null): Promise<string | null> {
+    return this.writeDraft('sourceSetupDraft', 'local-main', expected, value === null ? null : readSourceSetupDraft(value))
+  }
+
   readSideQuestionDraft(owner: SideQuestionDraftOwner): Promise<SavedSideQuestionDraft | null> {
     return this.readDraft('sideQuestionDraft', sideQuestionDraftKey(owner), value => readSideQuestion(value, owner))
   }
@@ -374,7 +386,7 @@ export class WorkbenchUserStateStore {
     return this.readDraft('topicKnowledgeDraft', digest(key), value => readKnowledgeDraft(value, key))
   }
 
-  private readDraft<T>(scope: 'sideQuestionDraft' | 'topicKnowledgeDraft', key: string, decode: (value: unknown) => T): Promise<T | null> {
+  private readDraft<T>(scope: DraftScope, key: string, decode: (value: unknown) => T): Promise<T | null> {
     return this.queue(async () => {
       if (!await this.openRoot()) return null
       const original = await this.database.readDraft(scope, key)
@@ -390,9 +402,9 @@ export class WorkbenchUserStateStore {
     return this.writeDraft('topicKnowledgeDraft', digest(key), expected, value === null ? null : readKnowledgeDraft(value, key))
   }
 
-  private writeDraft(scope: 'sideQuestionDraft' | 'topicKnowledgeDraft', key: string, expected: string | null,
-    record: SavedSideQuestionDraft | SavedKnowledgeDraft | null): Promise<string | null> {
-    if (expected !== null && (typeof expected !== 'string' || !expected || scope === 'topicKnowledgeDraft' && expected === record?.revision)) {
+  private writeDraft(scope: DraftScope, key: string, expected: string | null,
+    record: SavedSideQuestionDraft | SavedKnowledgeDraft | SavedSourceSetupDraft | null): Promise<string | null> {
+    if (expected !== null && (typeof expected !== 'string' || !expected || scope !== 'sideQuestionDraft' && expected === record?.revision)) {
       throw new Error('A valid original draft revision and a distinct new revision are required.')
     }
     return this.queue(async () => {

@@ -15,7 +15,7 @@ import { meshDeviceMapId, readMeshDeviceLink } from '../shared/mesh-device-link.
 
 type JsonObject = Record<string, unknown>
 type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchUserStateDelta }
-type DraftScope = 'sideQuestionDraft' | 'topicKnowledgeDraft'
+export type DraftScope = 'sideQuestionDraft' | 'topicKnowledgeDraft' | 'sourceSetupDraft'
 type ArchiveReceipt = Pick<WorkbenchUserStateReceipt, 'inputQueueArchiveOwners' | 'inputQueueArchived'>
 type Commit = Metadata & { fileStamp: string }
 type Metadata = { incarnation: string; contentDigest: string; sizeBytes: number } & ArchiveReceipt
@@ -415,6 +415,7 @@ export class WorkbenchUserDatabase {
     const { before, after } = await this.update(database => {
       const row = database.prepare("SELECT json_extract(body, '$.revision') AS revision FROM document_rows WHERE scope = ? AND name = ?").get(scope, key)
       if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected) {
+        if (scope === 'sourceSetupDraft') throw issue('The source draft changed in another view. Its saved data is retained.', 'SOURCE_SETUP_DRAFT_CONFLICT')
         throw scope === 'sideQuestionDraft'
           ? issue('This side question changed in another view. Its saved text is retained.', 'SIDE_QUESTION_DRAFT_CONFLICT')
           : issue('This knowledge draft changed in another view. Its saved text is retained.', 'KNOWLEDGE_DRAFT_CONFLICT')
@@ -664,7 +665,7 @@ export class WorkbenchUserDatabase {
     try {
       let revision = metadata(snapshot).contentDigest
       const marker = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'recoveryRevisions' AND name = ?")
-      for (const scope of ['sideQuestionDraft', 'attentionQuestionDraft', 'topicKnowledgeDraft']) {
+      for (const scope of ['sideQuestionDraft', 'attentionQuestionDraft', 'topicKnowledgeDraft', 'sourceSetupDraft']) {
         const body = marker.get(scope)?.body
         if (typeof body === 'string') revision = digest(JSON.stringify([revision, body]))
       }

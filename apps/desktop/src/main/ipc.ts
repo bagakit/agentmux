@@ -1870,6 +1870,15 @@ export async function registerIpc(args: {
   handleWithEvent('ui:writeFileViewReading', (_event, record: import('../shared/workbench-user-state').FileViewReadingRecord) => ipcResult(() => {
     return workbenchUserState.writeFileViewReading(record)
   }))
+  handleWithEvent('ui:readSourceSetupDraft', event => ipcResult(() => {
+    assertAppDocumentSender(event, contents, args.appDocumentSources())
+    return workbenchUserState.readSourceSetupDraft()
+  }))
+  handleWithEvent('ui:writeSourceSetupDraft', (event, expected: string | null,
+    value: import('../shared/source-setup-draft').SavedSourceSetupDraft | null) => ipcResult(() => {
+    assertAppDocumentSender(event, contents, args.appDocumentSources())
+    return workbenchUserState.writeSourceSetupDraft(expected, value)
+  }))
   handleWithEvent('ui:readKnowledgeDraft', (event, key: string) => ipcResult(() => {
     assertAppDocumentSender(event, contents, args.appDocumentSources())
     return workbenchUserState.readKnowledgeDraft(key)
