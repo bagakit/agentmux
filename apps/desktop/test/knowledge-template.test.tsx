@@ -65,7 +65,8 @@ it('does not apply a stale preview across two same-name directories', async () =
 })
 
 const topicId = '23456789ABCD'
-const folder = { topicId, title: 'Research', path: projectTopicMaterialsPath(topicId), include: <button>Add only folder</button>, onOpen: vi.fn() }
+const folder = { topicId, title: 'Research', path: projectTopicMaterialsPath(topicId),
+  template: true, overview: projectTopicMaterialsPath(topicId) + '/README.md', include: <button>Add only folder</button>, onOpen: vi.fn() }
 const original = { ...target, topicId, resource: { ...resource, zoneId: projectTopicZoneId(topicId) } }
 function receipt(params: ProjectTemplateParams): ProjectTemplateResult {
   return {
