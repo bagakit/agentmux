@@ -713,6 +713,8 @@
     "browser-native-registration": "apps/desktop/test/browser-presentation-registration-recovery.test.tsx",
     "browser-preview-coverage": "apps/desktop/test/browser-presentation-native-coverage.test.tsx",
     "browser-address-editing": "apps/desktop/test/browser-address-input-callers.test.tsx",
+    "browser-overlay-wheel": "apps/desktop/scripts/verify-native-overlay-focus.mjs",
+    "browser-address-history": "apps/desktop/test/browser-address-input.test.tsx",
     "browser-recovery-dispatch": "apps/desktop/scripts/verify-browser-recovery-surface.mjs",
     "survey-page-finder": "apps/desktop/test/survey-profile-workface.test.tsx",
     "terminal-refresh-stream": "apps/desktop/test/terminal-checkpoint-continuation.test.tsx",
@@ -1310,6 +1312,8 @@
       "browser-native-registration",
       "browser-preview-coverage",
       "browser-address-editing",
+      "browser-overlay-wheel",
+      "browser-address-history",
       "browser-recovery-dispatch",
       "survey-page-finder",
       "terminal-refresh-stream",
@@ -1594,5 +1598,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "2fe1d5492f70e660fc19a010a2d8ed23d26741a6d9b958efdc0ac46eada88faf"
+  "revision": "0cca11b393c72cfa2eddc8fbcb0906a1b614ab418fb967da0bc65eb10ae82dae"
 }
