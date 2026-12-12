@@ -795,12 +795,12 @@ export function AgentSessionComposer({
       commands={completion.commands} skills={completion.skills} references={completion.references} materials={completion.materials}
       promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
       completionFeedback={completion.completionFeedback}
-      tools={(referenceTools) => <AgentComposerTools key={completion.scope} active={visible} disabled={!submitMode.canType} materialPicker={{ context: completion.materialContext, onPick: item => { void feedback.run(() => completion.insertCandidate(item)) } }} commands={completion.commands}
+      tools={(referenceTools) => <AgentComposerTools key={completion.scope} active={visible} disabled={!submitMode.canType} materialPicker={{ context: completion.materialContext, onPick: completion.insertCandidate }} commands={completion.commands}
         referenceTools={<>{referenceTools}{submitMode.canType && workspace ? <ActiveFileReference visible={visible}
           workspaceId={workspace.id} onReference={path => { void attachments.referencePaths([path]) }} /> : null}</>}
         viewMode={viewMode} onViewModeChange={(mode) => source ? setViewMode(sessionId, mode, { focus: false }) : setViewMode(sessionId, mode)}
-        skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills} onChooseSkill={skill => { void feedback.run(() => completion.insertCandidate(skillComposerSuggestion(skill))) }}
-        onCommand={(_command, candidate) => { void feedback.run(() => completion.insertCandidate(candidate)) }}
+        skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills} onChooseSkill={skill => completion.insertCandidate(skillComposerSuggestion(skill))}
+        onCommand={(_command, candidate) => completion.insertCandidate(candidate)}
         {...(source || session?.hostId === 'local' ? { onCapture: attachments.capture } : {})} runAction={feedback.run} />}
       draftKey={moteDraftKey ? null : ownerKey} scope={consumerScope}
       disabled={!submitMode.canType}

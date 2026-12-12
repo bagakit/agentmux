@@ -503,11 +503,12 @@ export function NewTabSurface({
   // 同一概念判得不一样，症状是按钮灰着而键盘照旧发车（或反过来）。
   const launchInputReady = originalInputReady || Boolean(regionId && !sourceMode && !focusProject &&
     (splitExecution ? agentTarget?.agentExecutor : explicitSavedExecutor))
+  const [choosing, setChoosing] = useState(false)
   const canLaunchDraft = launcherCanLaunch({
     hasWorkspace: sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
       launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && effectiveWorkspacePath &&
         (!focusTopic || focusTopicConfirmed) && agentWorkspace && (!splitExecution || splitWorkspaceSupported)),
-    busy: !launchInputReady || busyKind !== null || executionPreparing || attachments.preparingImage,
+    busy: !launchInputReady || choosing || busyKind !== null || executionPreparing || attachments.preparingImage,
     selectedExecutor
   })
   const launchLabel = retainedSourceRequests.inputs.length ? 'Launch new task' : 'Launch'
@@ -744,19 +745,23 @@ export function NewTabSurface({
 
         {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
           checking={sourceLauncher.checking} alternatives={sourceLauncher.hasAlternative} onCheck={sourceLauncher.checkAgain} /> : null}
-        <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionScope={completion.scope} completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
+        <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor onChoiceBlockedChange={setChoosing} completionScope={completion.scope} completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
           references={completion.references} materials={completion.materials} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
           onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles} preparingImage={attachments.preparingImage}
           autoFocus={visible && presentationActive && inputRegionActive && !controlNavigation && shouldFocusLauncherPrompt} value={prompt} onValueChange={setPrompt}
-          onKeyDown={event => { if (!launcherSubmitShortcut(event, isMacPlatform())) return; event.preventDefault(); launchFromLauncher() }}
+          onKeyDown={event => {
+            if (!launcherSubmitShortcut(event, isMacPlatform())) return
+            event.preventDefault()
+            if (!event.repeat) launchFromLauncher()
+          }}
           placeholder="What would you like to work on?" /></div>
         <div className="composer__toolbar launcher-tools" onFocusCapture={attachments.claimScreenshotTarget}><div>
           <AgentComposerTools key={completion.scope} active={visible && presentationActive} layoutControl={false} disabled={busyKind !== null || !workspace}
-            materialPicker={{ context: completion.materialContext, onPick: item => { void feedback.run(() => completion.insertCandidate(item)) } }} commands={completion.commands} skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills}
-            onChooseSkill={skill => { void feedback.run(() => completion.insertCandidate(skillComposerSuggestion(skill))) }}
-            onCommand={(_command, candidate) => { void feedback.run(() => completion.insertCandidate(candidate)) }}
+            materialPicker={{ context: completion.materialContext, onPick: completion.insertCandidate }} commands={completion.commands} skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills}
+            onChooseSkill={skill => completion.insertCandidate(skillComposerSuggestion(skill))}
+            onCommand={(_command, candidate) => completion.insertCandidate(candidate)}
             referenceTools={<ComposerReferenceTool disabled={busyKind !== null || !workspace} onSelect={() => { void attachments.chooseFiles() }} label="Reference files for the Agent" />}
             {...(host?.kind === 'local' ? { onCapture: attachments.capture } : {})} runAction={feedback.run} />
         </div><LaunchRefine options={launchOptions} selection={launchOptionSelection} expanded={optionsExpanded} active={motionActive}
@@ -771,7 +776,7 @@ export function NewTabSurface({
           <small>Open on the project device</small>
         </div> : <LauncherMoteAction workspace={location} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId}
           {...(focusTopic ? { assertSource: assertFocusProject } : {})}
-          disabled={!originalInputReady || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
+          disabled={!originalInputReady || choosing || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
         <div className="launcher-primary-actions"><LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} />
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>

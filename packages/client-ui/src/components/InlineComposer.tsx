@@ -1,7 +1,7 @@
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { composerPendingInsertion, pendingInsertion } from '../lib/composer-pending-insertion.js'
-import { appendComposerSuffix, insertComposerContent, insertComposerLineBreak, pasteComposerText, replaceComposerDraft, replaceComposerRange, type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
+import { appendComposerSuffix, insertComposerContent, insertComposerLineBreak, pasteComposerText, replaceComposerDraft, replaceComposerChoice, type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
 import { useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import type { Editor, EditorOptions } from '@tiptap/core'
 import { EditorContent, useEditor } from '@tiptap/react'
@@ -377,13 +377,9 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       const first = editor.view.coordsAtPos($head.start()), caret = editor.view.coordsAtPos($head.pos)
       return (caret.top + caret.bottom) / 2 <= first.bottom
     },
-    replaceRange: (range, value) => {
+    replaceRange: (range, value, separate = false) => {
       if (!editor || editor.isDestroyed || !editor.isEditable || latest.current.disabled || !editor.view.dom.isConnected || editor.view.composing) return false
-      if (range.from < 0 || range.to > editor.state.doc.content.size || editor.state.doc.textBetween(range.from, range.to, '\n', '\ufffc') !== range.expected) return false
-      // The caller names the original range; never replace the controlled draft or its following text.
-      replaceComposerRange(editor, draftDocument(value), range)
-      editor.commands.focus()
-      return true
+      return replaceComposerChoice(editor, range, value, separate)
     },
     replace: (value) => {
       if (!editor || editor.isDestroyed || !editor.view.dom.isConnected) throw unavailableEditor()

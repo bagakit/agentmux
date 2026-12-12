@@ -5,6 +5,7 @@ import { selectionToInsertionEnd, type Editor, type JSONContent } from '@tiptap/
 
 export type { ComposerImagePreparation } from './composer-image-preparation.js'
 import { draftDocument } from './composer-document.js'
+import type { ComposerSuggestion } from './composer-completion.js'
 import { pendingInsertion } from './composer-pending-insertion.js'
 import { createImagePreviews, type ComposerImagePreparation } from './composer-image-preparation.js'
 
@@ -19,9 +20,11 @@ export type ComposerInsertionHandle = {
   compositionEnd?(): Promise<void> | undefined
   insert: ComposerInsert
   replace(value: string): void
-  /** Replace a confirmed original editor range; returns false if that exact text no longer exists. */
-  replaceRange?(range: { from: number; to: number; expected: string }, value: string): boolean
+  /** The editor owns both typed completions and explicit picks at the retained selection. */
+  chooseSuggestion?(item: ComposerSuggestion): boolean
+  replaceRange?(range: ComposerReplacement | null, value: string, separate?: boolean): boolean
 }
+type ComposerReplacement = { from: number; to: number; expected: string }
 export type ComposerPasteImage = (file: File, insert: ComposerInsert) => void
 
 /** An open document slice joins its edge paragraphs to the surrounding text, like a native paste. */
@@ -73,6 +76,22 @@ export function pasteComposerText(editor: Editor, text: string, rich?: Slice): v
 
 export function replaceComposerRange(editor: Editor, content: JSONContent, range: { from: number; to: number } = editor.state.selection): void {
   dispatchReplacement(editor, replaceRange(editor.state, content, range, true))
+}
+
+/** Reuse an existing right space, including its caret stop, without consuming user-authored whitespace. */
+export function replaceComposerChoice(editor: Editor, target: ComposerReplacement | null, value: string, separate: boolean): boolean {
+  const { state } = editor
+  const { from, to } = target ?? state.selection
+  if (target && (from < 0 || to > state.doc.content.size || state.doc.textBetween(from, to, '\n', '\ufffc') !== target.expected)) return false
+  const before = state.doc.textBetween(Math.max(0, from - 1), from, '\n', '\ufffc')
+  const after = state.doc.textBetween(to, Math.min(state.doc.content.size, to + 1), '\n', '\ufffc')
+  const prefix = !target && separate && before && !/\s/u.test(before) ? ' ' : ''
+  const needsSeparator = separate && !/\s$/u.test(value)
+  const suffix = needsSeparator && !/\s/u.test(after) ? ' ' : ''
+  const tr = replaceRange(state, draftDocument(prefix + value + suffix), { from, to }, true)
+  if (needsSeparator && after === ' ') tr.setSelection(TextSelection.create(tr.doc, tr.selection.head + 1))
+  dispatchReplacement(editor, tr)
+  return true
 }
 
 function dispatchReplacement(editor: Editor, tr: Transaction): void {

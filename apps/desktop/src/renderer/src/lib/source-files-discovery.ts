@@ -92,10 +92,15 @@ export async function readWorkspaceDirectory(workspaceId: string, path: string, 
 /** Both file picker and completion resolve the project, independently of the Agent's device. */
 export async function readComposerDirectory(workspace: WorkspaceRecord, path: string,
   mount?: SpaceMountRecord | null, signal?: AbortSignal) {
-  if (mount === undefined) return api.files.readDirectory(workspace.id, path)
+  return (await listComposerDirectory(workspace, path, mount, signal)).entries
+}
+
+export async function listComposerDirectory(workspace: WorkspaceRecord, path: string,
+  mount?: SpaceMountRecord | null, signal?: AbortSignal): Promise<Pick<FileDirectoryListing, 'entries' | 'complete' | 'partialReason'>> {
+  if (mount === undefined) return { entries: await api.files.readDirectory(workspace.id, path), complete: true, partialReason: null }
   const result = await mountedComposerListing(workspace, path, mount, 'directory', signal)
   if (result.status !== 'directory-listed') throw sourceUnavailable()
-  return directoryChildren(result, path)
+  return { ...result, entries: directoryChildren(result, path) }
 }
 
 /** One bounded name search per open query, using the same project owner as the folder list. */

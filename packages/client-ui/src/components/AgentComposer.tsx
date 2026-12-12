@@ -1,5 +1,5 @@
 import type { ComposerInsertionHandle, ComposerPasteImage, ComposerDropFiles } from '../lib/composer-insertion.js'
-import { type ReactNode, type Ref, type FocusEventHandler, useMemo } from 'react'
+import { type ReactNode, type Ref, type FocusEventHandler, useMemo, useState } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { ComposerCompletionEditor, type ComposerCompletionProps } from './ComposerCompletionEditor.js'
@@ -9,7 +9,7 @@ import * as DropdownMenu from './DropdownMenu.js'
 import type { ReadPastedImage } from './ConversationImage.js'
 import type { ComposerSemanticReference } from '../lib/composer-semantic-reference.js'
 
-export type AgentComposerProps = ComposerCompletionProps & {
+export type AgentComposerProps = Omit<ComposerCompletionProps, 'onChoiceBlockedChange'> & {
   collapseLongPastes?: boolean
   surfaceRef?: Ref<HTMLDivElement>
   onFocusCapture?: FocusEventHandler<HTMLDivElement>
@@ -106,7 +106,8 @@ export function AgentComposer({
 }: AgentComposerProps) {
   const value = typeof historyNavigation === 'object' ? historyNavigation.preview : draft
   const hasContent = Boolean(value.trim()) || hasPendingContent
-  const canSubmit = !disabled && !preparingImage && !!onSubmit && hasContent
+  const [choosing, setChoosing] = useState(false)
+  const canSubmit = !disabled && !choosing && !preparingImage && !!onSubmit && hasContent
   const sendLabel = submitLabel ?? 'Send'
   const draftTools = useMemo(() => {
     const references = onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
@@ -141,7 +142,7 @@ export function AgentComposer({
     {typeof aboveInput === 'function' ? aboveInput(value) : aboveInput}
     <div ref={surfaceRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture} className="composer" data-agent-composer="true" data-has-content={hasContent || undefined} title={submitHint}>
       {/* The maintained editor owns composition, selection and undo; the host owns the draft. */}
-      <ComposerCompletionEditor
+      <ComposerCompletionEditor onChoiceBlockedChange={setChoosing}
         collapseLongPastes={collapseLongPastes}
         active={active}
         aria-label={editorLabel}
@@ -182,7 +183,7 @@ export function AgentComposer({
           // Cmd/Ctrl+Enter follows immediate submission when available; Shift+Enter and IME stay editing.
           if (shortcut !== 'message-tool.send' && shortcut !== 'message-tool.send-immediately') return
           // A held Enter must never submit the draft restored after the first keypress.
-          if (event.repeat || preparingImage) {
+          if (event.repeat || choosing || preparingImage) {
             event.preventDefault()
             return
           }

@@ -141,12 +141,8 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
     const withIcon = (item: ComposerSuggestion): ComposerSuggestion => ({ ...item, icon: <SemanticIcon name="object.subcommand" size={15} /> })
     return { prompts: shortcuts, commands: items.map(withIcon), promptKeywords: promptKeywords.map(withIcon) }
   }, [prompts, providerId, commands])
-  const insertCandidate = useCallback(async (item: ComposerSuggestion) => {
-    if (current.current !== scope) return
-    await insertion.current?.insert(async () => {
-      const text = item.resolveInsertText ? await item.resolveInsertText() : item.insertText ?? item.text
-      return current.current === scope ? text : null
-    }, { separate: !item.keepOpen })
+  const insertCandidate = useCallback((item: ComposerSuggestion) => {
+    if (current.current === scope) insertion.current?.chooseSuggestion?.(item)
   }, [scope, insertion])
   const skillState = skills?.scope === scope ? skills : null
   const skillValues = skillState?.value
