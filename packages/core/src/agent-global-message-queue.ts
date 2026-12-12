@@ -171,6 +171,17 @@ export type AgentMuxMessageAppendInput = Omit<AgentMuxMessageEnvelope, 'schema' 
 export { renderAgentMuxMessageEnvelope } from './agent-message-render.js'
 
 const processQueueTails = new Map<string, Promise<void>>()
+function trackQueueTail(key: string, tail: Promise<void>) {
+  processQueueTails.set(key, tail)
+  void tail.then(() => { if (processQueueTails.get(key) === tail) processQueueTails.delete(key) })
+}
+function inProcessQueue<T>(key: string, operation: (tail: Promise<void>) => Promise<T>): Promise<T> {
+  const previous = processQueueTails.get(key) ?? Promise.resolve()
+  const result: Promise<T> = previous.then(() => operation(tail))
+  const tail = result.then(() => undefined, () => undefined)
+  trackQueueTail(key, tail)
+  return result
+}
 type JournalTransaction = { readonly snapshot?: boolean; readonly signal?: AbortSignal }
 const inputMailboxCursorKey = randomBytes(32)
 type InputMailboxCursor = { queueId: string; incarnation: string; agentSessionId: string; through: number; before: number; offset?: number; digest?: string }
@@ -369,7 +380,7 @@ export class DurableAgentMuxMessageQueue {
       }, restoreMissing:member=>this.restoreRecoveryMember(member), get ownedPaths() { return [...owned] },
       capture: async output => {
         for (const watcher of watchers) watcher.ensure()
-        const { archives, ...capture } = await captureMessageJournalRecovery(this.path, output)
+        const { archives, ...capture } = await captureMessageJournalRecovery(this.path, output, inProcessQueue)
         for (const path of archives) if (!owned.includes(path)) owned.push(path)
         if ([...watchers].some(watcher => !watcher.active())) capture.gaps.push({ sourceId: 'core.message-intents', code: 'RECOVERY_MESSAGE_WATCH_UNAVAILABLE' })
         return capture
@@ -423,17 +434,10 @@ export class DurableAgentMuxMessageQueue {
   }
 
   private withLock<T>(operation: () => Promise<T>, durableReceipt = false, transaction: JournalTransaction = {}): Promise<T> {
-    const key = `${this.path}.mutex.sqlite`
-    const processTail = processQueueTails.get(key) ?? Promise.resolve()
-    const result = processTail.then(() => this.withFileLock(operation, durableReceipt, transaction))
-    const tail = result.then(() => undefined, () => undefined)
-    processQueueTails.set(key, tail)
-    // Do not retain a settled queue path forever; concurrent callers already hold this tail.
-    void tail.then(() => { if (processQueueTails.get(key) === tail) processQueueTails.delete(key) })
-    return result
+    return inProcessQueue(this.path + '.mutex.sqlite', tail => this.withFileLock(operation, durableReceipt, transaction, tail))
   }
 
-  private async withFileLock<T>(operation: () => Promise<T>, durableReceipt: boolean, transaction: JournalTransaction): Promise<T> {
+  private async withFileLock<T>(operation: () => Promise<T>, durableReceipt: boolean, transaction: JournalTransaction, tail: Promise<void>): Promise<T> {
     // SQLite's exclusive transaction is the original cross-process writer mutex. The kernel releases it when a
     // process dies, including a crash during append, so there is no pathname to reclaim with a
     // check-then-unlink race. A legacy orphan .lock file is deliberately ignored.
@@ -460,7 +464,16 @@ export class DurableAgentMuxMessageQueue {
           const opened = await openMessageJournalMutex(this.path, transaction.snapshot)
           mutex = opened.mutex
           if (mutexIdentity !== undefined && mutexIdentity !== opened.identity) throw new Error('The original message mutex changed while waiting for its lock.')
-          mutexIdentity = opened.identity
+          if (mutexIdentity === undefined) {
+            mutexIdentity = opened.identity
+            // All directory aliases share this mutex. Join a pending raw FD
+            // close before acquiring SQLite locks, only once across retries.
+            if (process.platform === 'darwin') {
+              const previous = processQueueTails.get(mutexIdentity)
+              trackQueueTail(mutexIdentity, tail)
+              if (previous) await previous
+            }
+          }
           if (!transaction.snapshot) {
             stage = 'mutex-configure'; await chmod(mutexPath, 0o600); configureMessageJournal(mutex)
           } else mutex.exec('PRAGMA busy_timeout = 0')

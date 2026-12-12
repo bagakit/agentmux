@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { constants, statSync, statfsSync, watch, type BigIntStats, type FSWatcher } from 'node:fs'
+import { constants, lstatSync, statSync, statfsSync, watch, type BigIntStats, type FSWatcher } from 'node:fs'
 import { chmod, copyFile, link, lstat, mkdir, open, readdir, rm, statfs } from 'node:fs/promises'
 import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
@@ -201,6 +201,59 @@ export async function verifyRecoverySqlite(file: string, verifyOwner: () => Prom
 type RecoverySqliteSource = {
   readonly isOpen: boolean
   prepare(sql: string): { get(): Record<string, unknown> | undefined }
+}
+
+/** Only a DELETE-mode main file proven to match a committed read may be cloned.
+ * The owner serializes raw close(2) with its writers to preserve POSIX record locks. */
+export async function cloneRecoverySqlite(db: RecoverySqliteSource & { exec(sql: string): void }, path: string,
+  original: { dev: bigint; ino: bigint }, destination: string, betweenWrites: (action: () => Promise<void>) => Promise<void>): Promise<boolean> {
+  if (process.platform !== 'darwin') return false
+  await requireRecoverySpace(dirname(destination), 0n)
+  const source = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const held = await source.stat({ bigint: true })
+    const sameSource = () => {
+      const current = lstatSync(path, { bigint: true })
+      if (!current.isFile() || current.dev !== original.dev || current.ino !== original.ino ||
+          held.dev !== original.dev || held.ino !== original.ino)
+        throw new AgentMuxError('The original SQLite file was replaced during capture.', 'RECOVERY_SOURCE_CHANGED')
+    }
+    sameSource()
+    // fclonefileat preserves mode. A read-only cut cannot split its extents
+    // on the private O_RDWR descriptor, but online backup still works.
+    if (held.nlink !== 1n || (held.mode & 0o200n) === 0n || dataGeneration(source) === undefined) return false
+    let generation: number | undefined
+    // Establish and release the read synchronously. Never hold it across the
+    // asynchronous clone, extent separation, verification or publication.
+    db.exec('BEGIN')
+    try {
+      db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()
+      if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete' ||
+          ['-journal', '-wal', '-shm'].some(suffix => lstatSync(path + suffix, { throwIfNoEntry: false }))) return false
+      generation = dataGeneration(source)
+    } catch (error) {
+      if (issueCode(error) === 'ERR_SQLITE_ERROR') return false
+      throw error
+    } finally { db.exec('ROLLBACK') }
+    if (generation === undefined) return false
+    try {
+      const cut = await cloneNativeFile(source, dirname(destination), basename(destination), undefined, {
+        dataOnly: true, isolateSourceWrites: settled => { void betweenWrites(() => settled) }
+      })
+      if (cut.dataGeneration !== generation) {
+        await rm(destination)
+        return false
+      }
+    } catch (error) {
+      if (['AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE', 'AGENT_SESSION_HISTORY_BUSY'].includes(issueCode(error))) return false
+      throw error
+    }
+    sameSource()
+  } finally { await betweenWrites(() => source.close()) }
+  await chmod(destination, 0o600)
+  await requireRecoverySpace(dirname(destination), 0n)
+  await syncFile(destination)
+  return true
 }
 
 /** Copy a live original into a private recovery candidate. The caller owns the source and verifies its identity. */

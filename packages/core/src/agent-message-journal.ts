@@ -342,11 +342,12 @@ function recoveryMutexIdentity(db: DatabaseSync): string {
 }
 
 /** Complete owner cuts, including unknown private tables. No original writer mutex or read transaction crosses backup I/O. */
-export async function captureMessageJournalRecovery(path: string, directory: string): Promise<{
+export async function captureMessageJournalRecovery(path: string, directory: string,
+  betweenWrites: (mutexIdentity: string, action: () => Promise<void>) => Promise<void>): Promise<{
   revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[]; archives: string[]
 }> {
   const { DatabaseSync } = await import('node:sqlite'), sourceId = 'core.message-intents'
-  const { backupRecoverySqlite, snapshotRecoveryFile, verifyRecoverySqlite } = await import('./storage-snapshot.js')
+  const { backupRecoverySqlite, cloneRecoverySqlite, snapshotRecoveryFile, verifyRecoverySqlite } = await import('./storage-snapshot.js')
   const members: RecoverySourceMember[] = [], gaps: RecoveryGap[] = [], archives: string[] = []
   const unavailable = (id: string, error?: unknown) => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code
@@ -354,9 +355,14 @@ export async function captureMessageJournalRecovery(path: string, directory: str
   }
   await mkdir(directory, { recursive: true, mode: 0o700 })
   let journal: DatabaseSync | undefined, mutex: DatabaseSync | undefined, incarnation: string | undefined, acknowledged: string | undefined
+  let original: { dev: bigint; ino: bigint } | undefined, mutexIdentity: string | undefined
   const readable = async (target: string): Promise<DatabaseSync> => {
     const attributes = await lstat(target)
     if (!attributes.isFile() || (attributes.mode & 0o077) !== 0) throw new Error('The original message recovery source is not a protected regular file.')
+    if (Number.isSafeInteger(attributes.ino) && Number.isSafeInteger(attributes.dev)) {
+      if (target === path) original = { dev: BigInt(attributes.dev), ino: BigInt(attributes.ino) }
+      else mutexIdentity = fileIdentity(attributes)
+    }
     const db = new DatabaseSync(target, { readOnly: true })
     try { db.exec('PRAGMA busy_timeout = 0'); return db } catch (error) { db.close(); throw error }
   }
@@ -368,14 +374,16 @@ export async function captureMessageJournalRecovery(path: string, directory: str
     if (journal && mutex && incarnation !== acknowledged) {
       gaps.push({ sourceId, code: 'RECOVERY_MESSAGE_IDENTITY_CONFLICT' })
     } else {
-      // The mutex marker is immutable after cutover. Each online backup has its
+      // The mutex marker is immutable after cutover. Each database has its
       // own committed cut; no in-flight transaction pages or invented ACK enter either file.
       for (const [id, db, target] of [['mutex', mutex, path + '.mutex.sqlite'], ['journal', journal, path]] as const) {
         if (!db) continue
         const file = join(directory, id + '.sqlite')
         try {
           if (db.isTransaction) throw new Error('Recovery cannot retain a read transaction across backup.')
-          await backupRecoverySqlite(db, file)
+          const cloned = id === 'journal' && original && mutex && mutexIdentity &&
+            await cloneRecoverySqlite(db, target, original, file, action => betweenWrites(mutexIdentity!, action))
+          if (!cloned) await backupRecoverySqlite(db, file)
           await verifyRecoverySqlite(file, async () => {
             const verified = new DatabaseSync(file, { readOnly: true })
             try {
