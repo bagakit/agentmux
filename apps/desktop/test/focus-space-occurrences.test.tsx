@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { createWorkspaceLayout } from '@agentmux/layout'
+import { createWorkspaceLayout, focusWorkbenchRegion, setWorkbenchRegionSplitRatio } from '@agentmux/layout'
 import { spatialCatalog as coreCatalog } from '@agentmux/core/spatial-graph'
 import { parseAgentMuxControlRequest } from '../../../packages/core/src/control-codec'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
@@ -212,6 +212,55 @@ const shared = addWorkbenchRegion(tab, reference.regionId, 'right', {
 })
 const workingEvent = () => ({ type: 'core', hostId: original.hostId, event: { type: 'agent-status', agentSessionId: original.control.agentSessionId,
   state: 'working', evidence: { source: 'native-hook', observedAt: Date.now(), run: original.control.run } } } as const)
+
+it('keeps the split preview when focus moves to its neighbour and updates its geometry and labels', () => {
+  const state = { ...useAppStore.getState(), sessions: [splitPeer, original], tabs: { [shared.id]: shared } }
+  const rows = createFocusProjectionSelector()(state), select = createFocusContextIdentitySelector()
+  const executionFor = ({ agentSessionId }: { agentSessionId: string }) => ({ hostId: agentSessionId === original.control.agentSessionId ? 'farm' : 'local' })
+  const read = (value: typeof shared, config = state.config!) => {
+    const tabs = { [value.id]: value }
+    const catalog = coreCatalog(desktopSpatialGraph({ ...state, tabs, config }, []))
+    return select(catalog, tabs, rows, config, state.layouts, executionFor, true)
+  }
+  const first = read(shared)
+  const next = { ...shared, layout: focusWorkbenchRegion(shared.layout, reference.regionId) }
+  expect(next.layout.activeRegionId).not.toBe(shared.layout.activeRegionId)
+  expect(read(next)).toBe(first)
+  const peer = focusContextIdentityKey(splitPeer.hostId, splitPeer.id)
+  const resized = { ...next, layout: setWorkbenchRegionSplitRatio(next.layout, '', 0.7) }
+  expect(read(resized).get(peer)?.tabs[0]?.regions[0]?.bounds.width).toBe(0.7)
+  const renamed = { ...resized, name: 'Shared work' }
+  const titled = read(renamed)
+  expect(titled.get(peer)?.tabs[0]?.title).toBe(renamed.name)
+  const config = state.config!
+  const relabelled = read(renamed, { ...config, workspaces: config.workspaces.map(item => item.id === project.id ? { ...item, name: 'New display' } : item) })
+  expect(relabelled.get(peer)?.tabs[0]?.locationLabel).toBe('New display · Group 1')
+  expect(first.get(peer)?.tabs[0]?.locationLabel).toBe('Human teams · Group 1')
+  expect(first.get(peer)?.tabs[0]?.regions[0]?.bounds.width).toBe(0.5)
+  expect(first.get(peer)?.tabs[0]?.title).not.toBe(renamed.name)
+})
+
+it.each([true, false])('removes an unconfirmed split peer from the neighbour preview (another match remains: %s)', anotherMatch => {
+  const copy = (id: string) => createWorkbenchTab(id, { kind: 'agent', phase: 'attached', regionId: id, workspaceId: home.id, sessionId: original.id })
+  const tabs = { [shared.id]: shared, second: copy('second'), unknown: copy('unknown') }
+  const state = { ...useAppStore.getState(), sessions: [splitPeer, original], tabs,
+    layouts: { [project.id]: createWorkspaceLayout(reference.groupId, Object.keys(tabs)) } }
+  const rows = createFocusProjectionSelector()(state), select = createFocusContextIdentitySelector()
+  const catalog = coreCatalog(desktopSpatialGraph(state, []))
+  const read = (firstMatch: boolean) => select(catalog, tabs, rows, state.config, state.layouts, ({ agentSessionId, tabId }) => {
+    if (agentSessionId === splitPeer.control.agentSessionId) return { hostId: splitPeer.hostId }
+    return (tabId === shared.id && firstMatch) || (tabId === 'second' && anotherMatch) ? { hostId: original.hostId } : null
+  }, true)
+  const preview = (index: ReturnType<typeof read>) => index.get(focusContextIdentityKey(splitPeer.hostId, splitPeer.id))!
+    .tabs[0]!.regions.find(cell => cell.regionId === reference.regionId)!.agent
+  const first = read(true)
+  expect(first.get(focusContextIdentityKey(original.hostId, original.id))?.locations.status).toBe('unconfirmed')
+  expect(preview(first)?.sessionId).toBe(original.id)
+  const next = read(false)
+  expect(next.placements).toBe(first.placements)
+  expect(preview(next)).toBeUndefined()
+  expect(preview(first)?.sessionId).toBe(original.id)
+})
 
 it.for([8, 192])('updates a shared Tab on one status without reading %i idle placements', (count, { task }) => {
   const idle = Array.from({ length: count }, (_, i) => ({ ...composerSession('idle-' + i), workspacePath: home.path, processState: 'interrupted' as const }))
