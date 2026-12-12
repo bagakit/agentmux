@@ -548,7 +548,7 @@ function ProfileTextFeedback({ id, field, editor }: {
 }
 
 /**
- * Sites holding sign-ins in this Profile, read only when asked: the list is private metadata and
+ * Sites identified by cookies in this Profile, read only when asked: the list is private metadata and
  * reading it touches the Profile's session. Clearing one site is confirmed in place and names its result.
  */
 function ProfileSites({ profile }: { profile: BrowserProfileSummary }) {
@@ -568,24 +568,33 @@ function ProfileSites({ profile }: { profile: BrowserProfileSummary }) {
     setState('clearing')
     try {
       await api.browser.clearProfileSite(profile.id, site, { kind: 'user-confirmed', operation: 'clear-site-data', scope: 'profile-site', profileId: profile.id, site })
-      setSites(current => current?.filter(entry => entry.site !== site) ?? null)
-      setResult({ kind: 'cleared', text: `Signed out of ${site} in ${profile.label}. Reload its open pages to see it.` })
-    } catch (cause) { setResult({ kind: 'failed', text: `${site} was not cleared. ${presentError(cause)}` }) }
+      const message = `Browser completed the clear request for ${site} in ${profile.label}. Sign-out is unconfirmed.`
+      try {
+        setSites(await api.browser.listProfileSites(profile.id))
+        setResult({ kind: 'cleared', text: message })
+      } catch (cause) {
+        setResult({ kind: 'failed', text: `${message} We couldn’t refresh the cookie list. Showing the previous list. ${presentError(cause)}` })
+      }
+    } catch (cause) { setResult({ kind: 'failed', text: `Clearing ${site} is unconfirmed. Refresh the list to check cookies. ${presentError(cause)}` }) }
     finally { setState('idle'); setConfirm(null) }
   }
   return (
-    <section className="browser-profile-editor__section" aria-label="Sites with sign-ins">
-      <h4>Sites with sign-ins</h4>
-      {sites === null ? <p className="browser-profile-editor__quiet">
-        <button type="button" className="browser-profile-editor__link" disabled={state !== 'idle'} onClick={() => void read()}>
-          {state === 'reading' ? 'Reading…' : 'Show sites'}</button></p>
-        : sites.length === 0 ? <p className="browser-profile-editor__quiet">No site has sign-ins in this Profile.</p>
+    <section className="browser-profile-editor__section" aria-label="Sites with cookies">
+      <h4>Sites with cookies</h4>
+      <p className="browser-profile-editor__quiet">
+        <button type="button" className="browser-profile-editor__link" disabled={state !== 'idle' || !!confirm} onClick={() => void read()}>
+          {state === 'reading' ? 'Reading…' : sites === null ? 'Show sites' : 'Refresh sites'}</button>
+        {sites !== null ? ' Sites without cookies can still store data.' : null}
+      </p>
+      {sites === null ? null : sites.length === 0 ? <p className="browser-profile-editor__quiet">No sites with cookies found in this Profile.</p>
         : <ul className="browser-profile-editor__sites">
           {sites.map(entry => <li key={entry.site}>
             {confirm === entry.site ? <div className="browser-profile-editor__site-confirm" role="alertdialog" aria-label={`Clear ${entry.site}`}
               onKeyDown={event => { if (event.key === 'Escape' && state !== 'clearing') { event.preventDefault(); event.stopPropagation(); setConfirm(null) } }}>
-              <span>Sign out of <strong>{entry.site}</strong> and remove its site data in this Profile?</span>
-              <button ref={cancel} type="button" className="small-button" onClick={() => setConfirm(null)}>Cancel</button>
+              <span>Clear cookies for <strong>{entry.site}</strong> in {profile.label}? This may sign you out across subdomains.
+                Also clear site data on default ports for HTTP and HTTPS at this domain and hosts with cookies.
+                Other ports and subdomains without cookies may keep data.</span>
+              <button ref={cancel} type="button" className="small-button" disabled={state === 'clearing'} onClick={() => setConfirm(null)}>Cancel</button>
               <button type="button" className="danger-button" disabled={state === 'clearing'} onClick={() => void clear(entry.site)}>
                 {state === 'clearing' ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : null}Clear {entry.site}</button>
             </div> : <>

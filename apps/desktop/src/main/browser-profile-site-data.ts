@@ -8,7 +8,8 @@ import type { BrowserProfileClearSiteApproval, BrowserProfileSite } from '../sha
  *
  * A "site" is the registrable domain (example.co.uk, not www.example.co.uk): Chromium clears every
  * cookie under it for one origin, so naming anything narrower would promise to keep sign-ins it removes.
- * Site storage is per origin, so the clear names every origin of the site that holds cookies.
+ * Storage is per origin. Cookies only identify hosts, so we request default HTTP(S) ports for
+ * the domain and observed hosts. Other ports and storage-only subdomains may retain data.
  * The list shows site names and counts only, never cookie names or values.
  */
 export type BrowserProfileSiteDataPorts = {

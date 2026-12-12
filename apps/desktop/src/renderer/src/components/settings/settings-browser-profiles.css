@@ -121,8 +121,10 @@
 .browser-profile-editor__sites li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); min-height: 30px; color: var(--text-2); font-size: var(--fs-body); }
 .browser-profile-editor__sites li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-profile-editor__sites li > small { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-.browser-profile-editor__site-confirm { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3);
+.browser-profile-editor__site-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--sp-3);
   padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--red-bg); font-size: var(--fs-meta); }
+.browser-profile-editor__site-confirm > span { flex: 1 0 100%; overflow-wrap: anywhere; line-height: 1.5; }
+.browser-profile-editor__site-confirm button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .browser-profile-editor__site-confirm strong { color: var(--text); font-weight: 600; }
 .browser-profile-editor__skips li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
 .browser-profile-editor__skips small { color: var(--text-2); font-variant-numeric: tabular-nums; }
