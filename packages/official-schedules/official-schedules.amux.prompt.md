@@ -13,8 +13,8 @@ examples:
 ## dreaming-rsi
 
 ~~~text
-Run one DreamingRSI review of this occurrence's authorized records. This review permits a candidate only. Read [knowledge-dream](../core/guides/actions/knowledge-dream.md "amux:ref"). Check whether later work used a superseded decision.
-For a managed omission run amux knowledge dream --help and the read-only AMUX Mem Bench review. Require its candidate verdict and independent failure evidence. For an unregistered original, a verified mismatch with an effective decision is sufficient for a scoped repair proposal. Compare the actual texts. Leave correct originals alone.
+Run one DreamingRSI review of this occurrence's authorized records. This review permits a candidate only. Read [knowledge-dream](../core/guides/actions/knowledge-dream.md "amux:ref"). Look for lasting user corrections and approvals in the authorized records first. Check the current note even if nobody registered a change or reused the old rule.
+For a managed omission run amux knowledge dream --help and the read-only AMUX Mem Bench review. Require its candidate verdict and independent failure evidence. For an unregistered original, a verified mismatch with an effective decision is sufficient for a scoped repair proposal. Check the exact texts via amux knowledge dream with unregistered evidence. Leave correct originals alone.
 If closed history crowds MEMORY.md, consider a reversible history navigation candidate following the playbook. Check only. Never edit live files, hide unresolved items or archive withdrawals. Leave infrequent but valid rules discoverable.
 Use the authorized draft destination. Give the evidence, change and next check, or say why there is no candidate. Preserve live methods and notes. Leave adoption and rollback to their owner.
 ~~~

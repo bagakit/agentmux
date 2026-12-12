@@ -12,8 +12,8 @@ type SubjectScope = { kind: 'project' | 'mote' | 'topic' | 'session'; id: string
 type Address = { index: FileReadResource; scopeRef: string | SubjectScope; spaceId?: string }
 export type MemoryRequest = Address & (
   | { action: 'inspect'; includeContent?: boolean }
-  | { action: 'begin'; kind: Kind; sourceRef: string; path: string; indexRevision: string; previousLine: string | null; previousTicket?: string }
-  | { action: 'finish'; ticket: string; draft: KnowledgeEdit | null }
+  | { action: 'begin'; kind: Kind; sourceRef: string; path: string; indexRevision: string; previousLine: string | null; previousTicket?: string; keepLines?: string[] }
+  | { action: 'finish'; ticket: string; draft: KnowledgeEdit | null; preserve?: { scopeRef: string; text: string }[] }
 )
 export type MemoryResult = {
   scopeRef: string; ticket?: string; kind?: Kind; path?: string; indexRevision?: string
@@ -126,8 +126,8 @@ export function memoryIndexForLaunch(text: string): string {
 
 export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: string } {
   const action = rpcRecord(value).action
-  const fields = action === 'begin' ? ['kind', 'path', 'sourceRef', 'indexRevision', 'previousLine', 'previousTicket']
-    : action === 'finish' ? ['ticket', 'draft'] : action === 'inspect' ? ['includeContent'] : []
+  const fields = action === 'begin' ? ['kind', 'path', 'sourceRef', 'indexRevision', 'previousLine', 'previousTicket', 'keepLines']
+    : action === 'finish' ? ['ticket', 'draft', 'preserve'] : action === 'inspect' ? ['includeContent'] : []
   const p = rpcRecord(value, ['action', 'scopeRef', 'spaceId', 'index', ...fields])
   const index = { ...parseFileReadResource(p.index) }
   if (index.path.split('/').at(-1) !== 'MEMORY.md') fail('Use MEMORY.md in the original Zone.')
@@ -140,18 +140,28 @@ export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: 
     const path = pathOf(p.path)
     const previousLine = p.previousLine === null ? null : rpcString(p.previousLine, 'Exact old index line')
     if (previousLine !== null && (!previousLine.trim() || previousLine.includes('<!-- amux-memory:') || !previousLine.includes(path))) fail('Use one exact line containing the path, or previousTicket for a managed line.')
-    return { ...base, action, sourceRef: rpcString(p.sourceRef, 'Original decision'), kind: kindOf(p.kind), path,
+    if (p.keepLines !== undefined && (!Array.isArray(p.keepLines) || p.previousTicket !== undefined))
+      return fail('Only first registration can distinguish ordinary sibling navigation.')
+    const keepLines = (p.keepLines as unknown[] | undefined)?.map(item => rpcString(item, 'Exact neighboring line'))
+    return { ...base, action, ...(keepLines ? { keepLines } : {}), sourceRef: rpcString(p.sourceRef, 'Original decision'), kind: kindOf(p.kind), path,
       indexRevision: digest(p.indexRevision), previousLine, ...(p.previousTicket === undefined ? {} : { previousTicket: digest(p.previousTicket) }) }
   }
   if (action !== 'finish') return fail('Choose begin, finish or inspect.')
   const ticket = digest(p.ticket)
   const draft = p.draft === null ? null : parseKnowledgeCorrection({ mode: 'apply', sourceRef: ticket, scopeRef: base.scopeRef,
     spaceId: base.spaceId, entry: p.draft }).entry
-  return { ...base, action, ticket, draft }
+  if (p.preserve === undefined) return { ...base, action, ticket, draft }
+  if (!draft?.before || !Array.isArray(p.preserve) || p.preserve.length > 16)
+    return fail('Preserve only reviewed neighbors when editing an existing note.')
+  const preserve = p.preserve.map(item => {
+    const { scopeRef, text } = rpcRecord(item, ['scopeRef', 'text'])
+    return { scopeRef: scope(scopeRef), text: rpcString(text, 'Exact neighboring rule') }
+  })
+  return { ...base, action, ticket, draft, preserve }
 }
 
 const address = (request: Address) => ({ path: 'MEMORY.md', expectedResource: request.index })
-function editLine(body: string, previous: string | null, replacement: string): string | null {
+function editLine(body: string, previous: string | null, replacement: string, neighbors: Map<string, string>): string | null {
   if (previous === null) {
     const newline = body.includes('\r\n') ? '\r\n' : '\n'
     return body + (!body || body.endsWith('\n') ? '' : newline) + replacement + newline
@@ -159,9 +169,11 @@ function editLine(body: string, previous: string | null, replacement: string): s
   const rows = body.split('\n')
   let hits = 0
   const result = rows.map(row => {
-    if (row !== previous && row !== previous + '\r') return row
+    const cr = row.endsWith('\r') ? '\r' : ''
+    const value = cr ? row.slice(0, -1) : row
+    if (value !== previous) return neighbors.has(value) ? neighbors.get(value)! + cr : row
     hits++
-    return replacement + (row.endsWith('\r') ? '\r' : '')
+    return replacement + cr
   })
   return hits === 1 ? result.join('\n') : null
 }
@@ -174,15 +186,16 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     const index = await observeKnowledgeFile(client, address(q), q.spaceId)
     if (index.revision === null) return { ...result, code: 'MISSING_INDEX' }
     result.indexRevision = index.revision
-    const previous = markers(index.content).get(q.scopeRef)
+    const entries = markers(index.content)
+    const previous = entries.get(q.scopeRef)
     if (previous) {
       if (previous.target !== targetKey(q.index, previous.path, q.spaceId)) return { ...result, code: 'CHANGED_ORIGINAL' }
       Object.assign(result, { kind: previous.kind, path: previous.path, ticket: previous.ticket })
       if (previous.kind === 'withdraw') result.recall = 'withdrawn'
     }
     const conflict = (code: string): MemoryResult => ({ ...result, status: 'conflict', code })
-    const save = async (next: Marker, oldLine: string | null) => {
-      const content = editLine(index.content, oldLine, line(next))
+    const save = async (next: Marker, oldLine: string | null, neighbors = new Map<string, string>()) => {
+      const content = editLine(index.content, oldLine, line(next), neighbors)
       if (content === null) return false
       result.index = await publishKnowledgeFile(client, { ...address(q), expectedRevision: index.revision }, content, q.spaceId)
       if (result.index.status !== 'verified') return false
@@ -195,8 +208,21 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
       if (q.indexRevision !== index.revision || previous?.ticket !== q.previousTicket || (previous && q.previousLine !== null))
         return conflict('STALE_INDEX')
       if (previous && previous.path !== q.path) return conflict('CHANGED_ORIGINAL')
-      if (!previous && index.content.split(/\r?\n/u).some(row => !row.includes(prefix) && row !== q.previousLine && row.includes(q.path)))
-        return conflict('AMBIGUOUS_NAVIGATION')
+      if (!previous) {
+        // Cover every ordinary reference at this revision. Never pick a row by position.
+        const siblings = new Set(q.keepLines)
+        // Replacing a whole row must not erase another inline link on it.
+        const selected = q.previousLine
+        if (selected !== null && (siblings.has(selected) || selected.indexOf('](') !== selected.lastIndexOf('](')))
+          return conflict('AMBIGUOUS_NAVIGATION')
+        let hits = 0
+        for (const row of index.content.split(/\r?\n/u)) {
+          if (row.includes(prefix) || !row.includes(q.path)) continue
+          if (row === selected) hits++
+          else if (!siblings.delete(row)) return conflict('AMBIGUOUS_NAVIGATION')
+        }
+        if (siblings.size || hits !== Number(selected !== null)) return conflict('AMBIGUOUS_NAVIGATION')
+      }
       const source = hash(q.sourceRef), target = targetKey(q.index, q.path, q.spaceId)
       if (previous && previous.source === source) return conflict('REUSED_DECISION')
       const withdrawn = previous?.kind === 'withdraw' || (previous?.kind === 'reinstate' && !previous.revision)
@@ -233,6 +259,17 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     // revision. An absent, mistyped anchor alone never proves withdrawal.
     const entry = previous.kind === 'withdraw'
       ? { ...q.draft, after: '<!-- amux-withdrawn:' + previous.ticket + ' -->' } : q.draft
+    // A same-file edit changes its revision for everyone. Carry only explicitly
+    // reviewed siblings from that exact version through the same guarded write.
+    const siblings: Marker[] = []
+    for (const { scopeRef, text } of q.preserve ?? []) {
+      const sibling = entries.get(scopeRef)
+      if (!sibling || sibling === previous || sibling.path !== previous.path || sibling.target !== previous.target ||
+        !sibling.revision || sibling.revision !== entry.expectedRevision || sibling.kind === 'withdraw' ||
+        !text.trim() || entry.before!.includes(text) || siblings.includes(sibling)) return conflict('UNCONFIRMED_NEIGHBOR')
+      siblings.push(sibling)
+    }
+    if (siblings.length) entry.keep = [...new Set([...(entry.keep ?? []), ...q.preserve!.map(p => p.text)])]
     const change = await correctKnowledge(client, { mode: 'apply', sourceRef: previous.ticket, scopeRef: q.scopeRef,
       ...(q.spaceId ? { spaceId: q.spaceId } : {}), entry })
     result.entry = change.entry
@@ -241,7 +278,8 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     if (!revision) return ['unavailable', 'unconfirmed', 'diverged'].includes(change.entry.status)
       ? { ...result, code: 'ENTRY_NOT_CONFIRMED' } : conflict('ENTRY_NOT_CONFIRMED')
     result.entryRevision = revision
-    if (!await save({ ...previous, omitted: false, revision }, line(previous))) return { ...result, status: 'partial' }
+    const neighbors = new Map(siblings.map(m => [line(m), line({ ...m, revision })]))
+    if (!await save({ ...previous, omitted: false, revision }, line(previous), neighbors)) return { ...result, status: 'partial' }
     return previous.kind === 'withdraw' ? { ...result, status: 'withdrawn' } : { ...result, status: 'current', recall: 'current' }
   } catch (error) {
     return { ...result, code: error instanceof AgentMuxError ? error.code : 'INDEX_UNCONFIRMED' }
