@@ -58,17 +58,22 @@ only. Keep uncertain inputs on their original operation.
 
 ## Inspect the matches
 
-A user can opt a dedicated reuse rule into access "hits" or "around". Main can request
-hits under either dedicated grant and around only under around. Omit access for counts
-only. Changing access separates future execution from the old Thread. A shared Thread
-receives counts only. Editing, pausing or revoking stops new reads under the former rule.
+- The current private Main can check this Mote's Main receipts after a handover
+  within the original subscription. Omit access on the mote destination.
+  For a conditional alert follow [Watch](../actions/mote-watch.md "amux:ref code").
+- For a dedicated reuse Thread, choose access "hits" or "around". Main can request
+  hits under either dedicated grant and around only under around. Omit access for
+  counts only. Changing access separates future execution from the old Thread.
+  Shared Threads receive counts only.
+
+Editing, pausing or revoking stops new reads under the former rule.
 It cannot erase previously disclosed content.
 
 <!-- amux:generated command:automation.hits -->
 <!-- amux:generated command:automation.hit -->
 
-Use the original target and receiptId from a live event. The authenticated private executor needs
-the original accepted input in the same Session and Run. A number alone grants no access.
+Use the original target and receiptId. A dedicated Thread's executor needs the original
+accepted input in the same Session and Run. A number alone grants no access.
 Use next as after. For an exact match pass its sequence to hit. Only full grants expose a full
 current original. Previews of structured text or native mentions can be withheld. With around,
 before and after select bounded previews of adjacent shared arrivals, never personal-only items.
