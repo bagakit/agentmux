@@ -53,6 +53,7 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
   const [, select] = useContext(ContextHome)!
   const [source, filter] = useState<ContextSource>()
   const [after, move] = useState<string>()
+  const [revealed, reveal] = useState<Sharing>()
   const [revoking, confirm] = useState<string>()
   const action = useSettingsSave()
   const [uncertain, setUncertain] = useState<Set<Sharing>>(new Set())
@@ -93,6 +94,8 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
               const candidate = byZone.get(target.zoneId)
               const home = candidate && sameMotePreferencesTarget(candidate.target, target) ? candidate : undefined
               const name = home?.name ?? (directory.reading ? 'Loading home…' : 'Home unavailable')
+              const title = item.personal?.displayName
+              const identified = revealed === item
               const navigate = (section: 'context-subscriptions' | 'context-access' | 'automation-hooks') => {
                 if (home) select(home.id)
                 onNavigate(section, JSON.stringify({ target, subscriptionId }))
@@ -100,12 +103,14 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
               return <li key={subscriptionId}>
                 <div className="context-line">
                   <div>
-                    <h3><HumanConnectorIcon adapterId={chat.adapterId} />{humanConnectorName(chat.adapterId)} · {suffix(chat.channelId)} → {name}</h3>
+                    <h3><HumanConnectorIcon adapterId={chat.adapterId} />{title && <><bdi>{title}</bdi> · </>}{humanConnectorName(chat.adapterId)} · {suffix(chat.channelId)} → {name}</h3>
                     <p className="context-home">Account {suffix(chat.accountId)} · Grant {suffix(subscriptionId)}
                       {home?.archived && ' · Archived'}</p>
+                    <Button aria-expanded={identified} onClick={() => reveal(identified ? undefined : item)}>{identified ? 'Hide IDs' : 'Show IDs'}</Button>
+                    {identified && <p>Source <code>{chat.channelId}</code><br />Account <code>{chat.accountId}</code></p>}
                   </div>
                   <ContextDeliverySwitch subscription={sub} disabled={action.saving || (!home || home.archived) && sub.receiving === false}
-                    label={(sub.scope?.range ? 'Read archive ' : 'Receive ') + suffix(chat.channelId) + ' for ' + name + ' · ' + suffix(subscriptionId)}
+                    label={(sub.scope?.range ? 'Read archive ' : 'Receive ') + (title || suffix(chat.channelId)) + ' for ' + name + ' · ' + suffix(subscriptionId)}
                     onChange={reload} />
                 </div>
                 {(!home || home.archived) && sub.receiving === false && <p>Restore this Mote’s original home to resume.</p>}

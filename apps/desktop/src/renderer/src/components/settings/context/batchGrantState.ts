@@ -1,7 +1,7 @@
 import { forSelected } from './selected-sources'
 import { useLayoutEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { ContextSubscription, HumanSource, UserContextResultMap } from '@agentmux/core'
+import type { ContextSource, ContextSubscription, HumanSource, UserContextResultMap } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { api } from '../../../lib/api'
 import { defaultPolicy, type subscribe } from './BatchGrantPolicy'
@@ -84,8 +84,8 @@ type Page = ContextSubscription[] | undefined
 
 // Absence is conclusive only on a complete page or at the end of this source's
 // sharing history. Never reuse another page's negative observation on refresh.
-export function useExistingGrants(home: Home, entries: Entry[], subscriptions: Page, paginated: boolean, error: string | undefined) {
-  const [extra, setExtra] = useState<{ page: Page; results: Map<string, Lookup> }>()
+export function useExistingGrants(home: Home, sources: readonly ContextSource[], subscriptions: Page, paginated: boolean, error: string | undefined) {
+  const [extra, setExtra] = useState<{ page: Page; sources: readonly ContextSource[]; results: Map<string, Lookup> }>()
   const known = new Map<string, ContextSubscription>()
   for (const item of subscriptions ?? []) if (item.active) known.set(sourceKey(item.source), item)
   useLayoutEffect(() => {
@@ -97,14 +97,15 @@ export function useExistingGrants(home: Home, entries: Entry[], subscriptions: P
     const results = new Map<string, Lookup>()
     function report(key: string, result: Lookup) {
       results.set(key, result)
-      setExtra({ page: subscriptions, results: new Map(results) })
+      setExtra({ page: subscriptions, sources, results: new Map(results) })
     }
-    void forSelected(entries.filter(entry => !known.has(entry.key)), async ({ key, saved }) => {
+    void forSelected(sources.filter(source => !known.has(sourceKey(source))), async source => {
+      const key = sourceKey(source)
       try {
         let after: string | null = null
         while (active) {
           const page: UserContextResultMap['context.sharing'] = await api.userContext.call('context.sharing',
-            { source: saved.source, ...(after && { after }) })
+            { source, ...(after && { after }) })
           if (!active) return
           const match = page.items.find(({ subscription }) => subscription.active &&
             sourceKey(subscription.source) === key && sameMotePreferencesTarget(subscription.target, home.target))
@@ -118,11 +119,11 @@ export function useExistingGrants(home: Home, entries: Entry[], subscriptions: P
       } catch (cause) { if (active) report(key, { error: presentError(cause) }) }
     })
     return () => { active = false }
-  }, [subscriptions, paginated])
+  }, [subscriptions, paginated, sources])
   return (key: string): Lookup | undefined => {
     if (!subscriptions) return error ? { error } : undefined
     const item = known.get(key)
     if (item || !paginated) return { item: item ?? null }
-    return extra?.page === subscriptions ? extra.results.get(key) : undefined
+    return extra?.page === subscriptions && extra.sources === sources ? extra.results.get(key) : undefined
   }
 }

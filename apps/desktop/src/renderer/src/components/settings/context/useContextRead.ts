@@ -5,11 +5,11 @@ import { api } from '../../../lib/api'
 
 /** Retire late replies when leaving a page or choosing another source, filter or record. */
 export function useContextRead<M extends 'context.sharing' | 'context.ls' | 'context.events' | 'context.connectors' | 'context.accounts' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'>(
-  active: boolean, method: M, input: UserContextParamsMap[M]
+  active: boolean, method: M, input: UserContextParamsMap[M], refreshKey?: number
 ) {
   const [revision, refresh] = useState(0)
   const [result, setResult] = useState<{ key: string; page?: UserContextResultMap[M]; error?: string }>()
-  const key = JSON.stringify([method, input, revision])
+  const key = JSON.stringify([method, input, revision, refreshKey])
   useEffect(() => {
     if (!active) return
     let current = true

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
 import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
@@ -9,7 +9,8 @@ import { MessageApproval, ReceiptLookup } from './ContextApproval'
 import { ConversationTitle, GrantTarget, sourceKey } from './ContextConversation'
 import { parseRange } from './ContextRange'
 import { BatchGrant } from './BatchGrant'
-import { clearUnsubmittedDrafts, type BatchDrafts, type SavedSelection } from './batchGrantState'
+import { acceptRetention, grantSelection, GrantWrites, useGrantWaiters } from './grantReview'
+import { clearUnsubmittedDrafts, useExistingGrants, type BatchDrafts, type SavedSelection } from './batchGrantState'
 import { defaultPolicy, GrantLimits, GrantPolicy, levels, ReadingScope, subscribe } from './BatchGrantPolicy'
 import { selectedSubscription } from './ContextHome'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
@@ -60,7 +61,10 @@ function latestSavedSource(drafts: Drafts, homeId: string) {
   return [...drafts].reverse().find(([key]) => key.startsWith(prefix))?.[1].saved
 }
 
-function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, connectors, initialSaved }: {
+function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, connectors, initialSaved, inventory, writes, inspect }: {
+  inventory: { subscriptions: ContextSubscription[] | undefined; paginated: boolean; error: string | undefined; revision: number; reload(): void }
+  writes: GrantWrites
+  inspect(item: ContextSubscription): void
   connectors: ReturnType<typeof useHumanConnectors>['connectors']
   home: Home & { id: string }; active: boolean; savedMode: boolean; toggle(): void; drafts: Drafts
   onGranted(subscription: ContextSubscription): void
@@ -84,7 +88,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   }, [drafts, key, form])
   const picker = useConversationPicker(active ? account : undefined, connector?.capabilities)
   const checking = active && !!saved
-  const check = useContextRead(checking, 'context.sources', saved ? { source: saved.source } : {})
+  const check = useContextRead(checking, 'context.sources', saved ? { source: saved.source } : {}, inventory.revision)
   // A draft survives leaving this Home. An observation must not survive leaving it.
   useLayoutEffect(() => { if (!checking && (check.page || check.error)) check.reload() }, [checking])
   const current = checking ? check.page?.sources[0] : undefined
@@ -93,6 +97,19 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const source = savedMode ? saved?.source :
     account && validChannelId(account.adapterId, channelId) ? { ...account, channelId } : undefined
   const range = history ? parseRange(draft) : undefined
+  const identity = source && sourceKey(source)
+  const sources = useMemo(() => source ? [source] : [], [identity])
+  const waiting = useGrantWaiters(writes, home.id, active && identity && !form.pending ? [identity] : [], inventory.reload)
+  const access = useExistingGrants(home, sources, inventory.subscriptions, active && !!saved && inventory.paginated, inventory.error)
+  const observed = identity ? access(identity) : undefined
+  const shared = observed && 'item' in observed && observed.item
+  const unresolved = identity && waiting.has(identity)
+  const savedHere = shared && shared.subscriptionId === request
+  const [confirmedRequest, setConfirmedRequest] = useState<string>()
+  useLayoutEffect(() => {
+    if (shared) setConfirmedRequest(request)
+  }, [shared, request])
+  const removed = confirmedRequest === request && observed && 'item' in observed && !shared
 
   function edit(next: Partial<typeof form>) {
     const request = crypto.randomUUID()
@@ -100,12 +117,12 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   }
 
   function submit() {
-    if (!source || drafts.get(key)?.pending) return
+    if (!source || !identity || shared || removed || drafts.get(key)?.pending || !writes.reserve(home.id, [identity])) return
     const pending = subscribe({
       subscriptionId: request, target: home.target, userId: 'local', source, receiving,
       ...(saved && { expectedRetention: saved.retention }),
       scope: { read: document ? 'metadata' : read, ...(range && { range }) }
-    })
+    }).finally(() => writes.finish(home.id, identity))
     const submitting = { ...form, pending, error: undefined }
     drafts.set(key, submitting)
     // Settle the original draft even if its editor has gone away. A later visit reads current grants.
@@ -143,12 +160,12 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
       </div>
       {savedMode ? <>
         {saved ? <div className="context-line">
-          <div><ConversationTitle source={saved.source} displayName={current?.displayName ?? saved.displayName} /><p>Account <code>{saved.source.accountId}</code></p>
+          <div className={shared ? 'context-grant-target' : undefined}><ConversationTitle source={saved.source} displayName={current?.displayName ?? saved.displayName} /><p>Account <code>{saved.source.accountId}</code></p>
             {current ? <>
               <p>{document ? 'This source records the latest observed change.' : current.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
                 'New records may include full messages.'}</p>
-              {!confirmed && <p role="alert">Retention changed from {levels[saved.retention].toLowerCase()} to {levels[current.retention].toLowerCase()}.
-                <Button onClick={() => edit({ saved: { source: current.source, retention: current.retention } })}>Use current retention</Button>
+              {!confirmed && <p className="context-actions" role="alert">Retention changed from {levels[saved.retention].toLowerCase()} to {levels[current.retention].toLowerCase()}.
+                <Button onClick={() => { acceptRetention(current); edit({ saved: grantSelection(current) }) }}>Use current retention</Button>
               </p>}
             </> : check.error || check.page ? <p role="alert">{check.error || 'Saved source unavailable.'}
               <Button onClick={check.reload}>Retry source</Button>
@@ -165,34 +182,53 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
         }} />}
       {(saved || account) && <fieldset>
         <ConversationPicker picker={picker} choice={chat} onSelect={chat => edit({ chat })}>
-          <GrantPolicy documents={document} form={form} edit={edit} available={!!connector} archiveOnly={archiveOnly}
-            automation={!!connector?.capabilities.includes('automation')} />
-          <p className="context-policy-note" data-context-boundary="retention">
-            {saved && !current ? check.error || check.page ? 'Current source retention could not be confirmed.' : 'Checking the current source retention…'
-              : document ? 'No title or document text is shared.' : contextRetentionNotice(current?.retention, read)}
-          </p>
-          <div className="context-line context-grant-review">
-            <div>
-              {source && <GrantTarget name={home.name} source={source} />}
-              <GrantLimits documents={document} read={read} history={history} available={!!connector} />
+          {shared ? <div className="context-detail">
+            {!saved && <GrantTarget name={home.name} source={shared.source} />}
+            <p role="status">{savedHere ? 'Grant saved' : 'Already shared'} with <strong>{home.name}</strong></p>
+            <ReadingScope item={shared} label="Read access" />
+            <p>{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</p>
+            {form.pending && <p>Waiting for receipt from this request.</p>}
+            <Button onClick={() => inspect(shared)}>View grant</Button>
+          </div> : removed ? <div className="context-actions">
+            <p role="status">No longer shared. Choose this source again to grant new access.</p>
+            <Button onClick={() => edit(savedMode ? emptyGrant() : { chat: undefined, ...defaultPolicy() })}>Choose again</Button>
+          </div> : unresolved ? <p role="status">Another request is in progress. Access will refresh when it finishes.</p> : <>
+            <GrantPolicy documents={document} form={form} edit={edit} available={!!connector} archiveOnly={archiveOnly}
+              automation={!!connector?.capabilities.includes('automation')} />
+            <p className="context-policy-note" data-context-boundary="retention">
+              {saved && !current ? check.error || check.page ? 'Current source retention could not be confirmed.' : 'Checking the current source retention…'
+                : document ? 'No title or document text is shared.' : contextRetentionNotice(current?.retention, read)}
+            </p>
+            <div className="context-line context-grant-review">
+              <div>
+                {source && <GrantTarget name={home.name} source={source} />}
+                <GrantLimits documents={document} read={read} history={history} available={!!connector} />
+              </div>
+              <Button variant="primary" disabled={!confirmed || !connector || !source || !observed || (history && !range)} onClick={submit}>
+                {form.pending ? 'Granting…' : observed && 'error' in observed ? 'Check and grant via Host' : 'Grant read access'}
+              </Button>
             </div>
-            <Button variant="primary" disabled={!confirmed || !connector || !source || (history && !range)} onClick={submit}>
-              {form.pending ? 'Granting…' : 'Grant read access'}
-            </Button>
-          </div>
-          {form.error && <p role="alert">{form.error}</p>}
+            {observed && 'error' in observed && <p role="alert">Access could not be checked. Existing access will stay unchanged. <Button onClick={inventory.reload}>Retry check</Button></p>}
+            {form.error && <p role="alert">{form.error}</p>}
+          </>}
         </ConversationPicker>
       </fieldset>}
     </fieldset>
   </section>
 }
 
-function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts, batches, selection, clearSelection, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
+function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts, batches, writes, selection, clearSelection, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
   home: Home & { id: string }; drafts: Drafts; view: View; active: boolean; remember(ref: ReceiptRef): void
-  batches: BatchDrafts; selection: { single: SavedSelection | undefined; sources: readonly SavedSelection[]; visit: number }; clearSelection(): void
+  batches: BatchDrafts; writes: GrantWrites
+  selection: { seen: Map<string, Set<string>>; linked: Set<string>; single: SavedSelection | undefined; sources: readonly SavedSelection[]; visit: number }; clearSelection(): void
 }) {
   const access = view === 'access'
   const requestedSaved = selection.single
+  const [revision, refresh] = useState(0)
+  // A detour or a different Home unmounts the review. Only an explicit
+  // selection starts a new history of grants seen for this Home.
+  const seen = useMemo(() => selection.seen.get(home.id) ?? new Set<string>(), [selection.seen, home.id])
+  useLayoutEffect(() => { selection.seen.set(home.id, seen) }, [selection.seen, home.id, seen])
   const [mode, setMode] = useState(() => ({
     request: requestedSaved, visit: 0,
     saved: !!requestedSaved || (!drafts.get(draftKey(home.id, false))?.chat && !!latestSavedSource(drafts, home.id)),
@@ -202,6 +238,9 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
     setMode({ request: requestedSaved, initial: requestedSaved, saved: !!requestedSaved || mode.saved,
       visit: requestedSaved ? mode.visit + 1 : mode.visit })
   }
+  useLayoutEffect(() => {
+    if (requestedSaved) selection.linked.add(draftKey(home.id, true, requestedSaved.source))
+  }, [selection.linked, home.id, requestedSaved])
   const [after, move] = useState<string | null>(null)
   const [cleared, clear] = useState<SettingsPaneProps['navigationRequest']>()
   const focus = cleared === navigationRequest ? undefined : selectedSubscription(navigationRequest?.field, home.target)
@@ -252,15 +291,17 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
     {access && !home.archived && !focus && (selection.sources.length ? active && <BatchGrant
       inspect={(subscriptionId, receiving) => onNavigate(receiving ? 'automation-hooks' : 'context-subscriptions',
         JSON.stringify({ target: home.target, subscriptionId }))}
-      key={selection.visit} selection={selection.sources} home={home} drafts={batches} connectors={discovery.connectors}
+      key={selection.visit} selection={selection.sources} home={home} writes={writes} previouslyShared={seen} revisionKey={revision} drafts={batches} connectors={discovery.connectors}
       subscriptions={page?.subscriptions} inventoryError={error}
       onSaved={item => {
         if (!after && !page?.next) patch(current => current.subscriptions.some(row => row.subscriptionId === item.subscriptionId)
           ? current : { ...current, subscriptions: [item, ...current.subscriptions] })
       }} paginated={!!after || !!page?.next} reload={reload} retryConnectors={discovery.reload}
-      change={() => onNavigate('context-sources')} close={clearSelection} /> :
+      change={() => onNavigate({ section: 'context-sources', humanSources: selection.sources })} close={clearSelection} /> :
       <GrantAccess connectors={discovery.connectors}
-        key={mode.visit} home={home} active={active}
+        key={selection.visit + '/' + mode.visit} home={home} active={active} writes={writes}
+        inventory={{ subscriptions: page?.subscriptions, paginated: !!after || !!page?.next, error, revision, reload }}
+        inspect={item => open(item, 'context-access')}
         savedMode={mode.saved} toggle={() => {
           // A deliberate switch to manual entry also retires this navigation on the next Home.
           if (requestedSaved) clearSelection()
@@ -271,7 +312,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
     <section>
       <div className="context-line">
         <h3>{access ? 'Read access' : 'Subscribed sources'}</h3>
-        <Button disabled={action.saving} onClick={() => go(after)}>Refresh</Button>
+        <Button disabled={action.saving} onClick={() => { refresh(n => n + 1); go(after) }}>Refresh</Button>
       </div>
       {focus && <div className="context-line"><p>Showing the selected grant.</p>
         <Button onClick={() => { clear(navigationRequest); go(null) }}>Show all</Button></div>}
@@ -354,27 +395,37 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
 export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }: SettingsPaneProps & { view: View }) {
   const [drafts] = useState<Drafts>(() => new Map())
   const [batches] = useState<BatchDrafts>(() => new Map())
+  const [writes] = useState(() => new GrantWrites())
   // Navigation metadata is transient. Keep the selection while visiting another Settings page.
-  const [selection, setSelection] = useState(() => ({ request: navigationRequest, single: navigationRequest?.humanSource, sources: navigationRequest?.humanSources ?? [], visit: 0 }))
-  if (selection.request !== navigationRequest) {
-    const sources = navigationRequest?.humanSource ? [] : navigationRequest?.humanSources ?? selection.sources
-    setSelection({ request: navigationRequest, single: navigationRequest?.humanSource, sources, visit: navigationRequest?.humanSources ? selection.visit + 1 : selection.visit })
+  function fromRequest(request: typeof navigationRequest) {
+    const single = request?.humanSource
+    const marks = sourceSetupDraftSession(api.ui).get().draft?.selected
+    return { request, single, sources: request?.humanSources ?? [], linked: new Set<string>(), seen: new Map<string, Set<string>>(),
+      checked: single && marks?.length === 1 && marks[0] === single ? sourceKey(single.source) : undefined }
   }
-  // The Sources editor owns the selection. Retire the review on an actual edit,
-  // including a clear from another Settings route, but not on a navigation detour.
+  const [selection, setSelection] = useState(() => ({ ...fromRequest(navigationRequest), visit: 0 }))
+  if (selection.request !== navigationRequest) {
+    setSelection(navigationRequest?.humanSource || navigationRequest?.humanSources
+      ? { ...fromRequest(navigationRequest), visit: selection.visit + 1 }
+      : { ...selection, request: navigationRequest, single: undefined })
+  }
+  // A selection edit retires only the linked review. Changes to titles or
+  // acknowledged retention are not a new choice of source.
   useLayoutEffect(() => {
-    if (!selection.sources.length) return
+    if (!selection.sources.length && !selection.checked) return
     const session = sourceSetupDraftSession(api.ui)
-    const original = session.get().draft?.selected
-    if (!original) return
+    const original = session.get().draft?.selected ?? []
     return session.subscribe(() => {
-      const next = session.get().draft?.selected
-      if (next === original || (next?.length === original.length &&
+      const next = session.get().draft?.selected ?? []
+      if (next === original || (next.length === original.length &&
         next.every((item, index) => sourceKey(item.source) === sourceKey(original[index]!.source)))) return
-      setSelection(previous => ({ ...previous, sources: [] }))
-      if (!next?.length) clearUnsubmittedDrafts(batches)
+      if (selection.checked) {
+        for (const key of selection.linked) if (!drafts.get(key)?.pending) drafts.delete(key)
+      }
+      setSelection(previous => ({ ...previous, single: undefined, checked: undefined, sources: [], visit: previous.visit + 1 }))
+      if (!next.length) clearUnsubmittedDrafts(batches)
     })
-  }, [selection.sources, batches])
+  }, [selection.sources, selection.checked, selection.linked, batches, drafts])
   // Keep only receipt identifiers, even if the original Home or draft is gone.
   const [receipts, setReceipts] = useState<ReceiptRef[]>([])
   function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }
@@ -387,7 +438,7 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
           <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
         </div>
       </section>}>
-    {home => <SubscriptionPage key={home.id} drafts={drafts} batches={batches} selection={selection} clearSelection={() => setSelection({ ...selection, single: undefined, sources: [] })}
+    {home => <SubscriptionPage key={home.id} drafts={drafts} batches={batches} writes={writes} selection={selection} clearSelection={() => setSelection({ ...selection, single: undefined, checked: undefined, sources: [] })}
       navigationRequest={navigationRequest} home={home} active={active} view={view} remember={remember} onNavigate={onNavigate} />}
   </LocalMotePane>
 }

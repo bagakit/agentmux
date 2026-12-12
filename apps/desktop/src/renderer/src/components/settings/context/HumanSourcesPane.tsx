@@ -8,6 +8,7 @@ import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
+import { grantSelection } from './grantReview'
 import { ContextScene } from './ContextScene'
 import { ConversationTitle, sourceKey } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
@@ -16,10 +17,6 @@ import { humanConnectorName, humanConnectorPage, larkDocument } from './HumanCon
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 import { AddSource, PolicyFields, SourcePolicies, retentionTitles, type Policy, type SavedSource, type VerifiedAccount } from './SourceSetup'
-
-function grantSelection({ source, retention, displayName }: HumanSource) {
-  return { source, retention, ...(displayName && { displayName }) }
-}
 
 type Selection = ReturnType<typeof grantSelection>
 function selections(rows: readonly Selection[] = []) {
@@ -50,6 +47,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
   const [check, setCheck] = useState<Check>()
   const { source, enabled, continuous = false, issue, more, range, retention } = item
   const [tool, setTool] = useState<'background' | 'account' | 'policy' | 'history' | 'range' | 'cancel'>()
+  const [resumePolicy, setResumePolicy] = useState(false)
   const [name, setName] = useState(initial.displayName ?? '')
   const renamed = name.trim() !== (item.displayName ?? '')
   const invalidName = renamed && (!name.trim() || /[\u0000-\u001f\u007f]/u.test(name))
@@ -59,7 +57,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
   const action = useSettingsSave()
   const [observed, setObserved] = useState(initial)
   const [base, setBase] = useState(initial.revision)
-  const editing = tool === 'policy' || tool === 'range' || tool === 'background'
+  const editing = resumePolicy || tool === 'policy' || tool === 'range' || tool === 'background'
   const changed = editing && item.revision !== base
   const keep = editing || action.saving || !!action.error
   useLayoutEffect(() => {
@@ -73,7 +71,18 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
     if (!action.saving) update(initial)
   }
   function choose(next?: typeof tool) {
+    if (tool === 'policy' && next === 'history') {
+      setResumePolicy(true)
+      setTool('history')
+      return
+    }
+    if (resumePolicy && (next === 'policy' || next === 'history')) {
+      setResumePolicy(false)
+      setTool('policy')
+      return
+    }
     action.resolve()
+    setResumePolicy(false)
     setBase(item.revision)
     setName(item.displayName ?? '')
     setPolicy({ enabled, continuous, retention })
@@ -237,6 +246,19 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   }
   const [query, filter] = useState('')
   const [expanded, expand] = useState(false)
+  // Opening a save receipt leaves the user's other choices alone. Only Change
+  // sources makes the reviewed set editable, with a way back to those choices.
+  const [previous, restore] = useState<typeof selected>()
+  const requested = navigationRequest?.humanSources
+  useLayoutEffect(() => {
+    if (!active || !requested) return
+    const incoming = selections(requested)
+    if (incoming.size === selected.size && [...incoming.keys()].every(key => selected.has(key))) return
+    if (selected.size) restore(selected)
+    setSelected(incoming)
+    filter('')
+    expand(true)
+  }, [requested, active])
   function remove(key: string) {
     const next = new Map(selected)
     next.delete(key)
@@ -254,6 +276,21 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       : { section: 'context-access', humanSources: values })
   }
   const { page, error, reload, update } = useContextRead(active, 'context.sources', after ? { after } : {})
+  // Refresh labels without silently accepting a different retention policy.
+  useLayoutEffect(() => {
+    if (!page || !active) return
+    setSelected(current => {
+      let next = current
+      for (const item of page.sources) {
+        const key = sourceKey(item.source)
+        const row = current.get(key)
+        if (!row || row.displayName === item.displayName) continue
+        if (next === current) next = new Map(current)
+        next.set(key, grantSelection({ ...item, retention: row.retention }))
+      }
+      return next
+    })
+  }, [page, active])
   // Edits and collection update the same page used for filtering, even if the row unmounts.
   function committed(before: HumanSource, item: HumanSource) {
     const key = sourceKey(item.source)
@@ -297,6 +334,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   const rows = new Map(visible)
   for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
   const batch = [...saved.values()].filter(item => item.inBatch)
+  const existing = batch.filter(item => item.existing).length
   function created(values: SavedSource[], inBatch = false) {
     if (values.length) setSaved(previous => {
       const receipts = new Map(previous)
@@ -330,10 +368,14 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       {!adding && (query || visible.size > 0) && <SearchInput aria-label="Filter personal sources" placeholder="Filter this page by name, ID or account"
         value={query} onValueChange={filter} clearLabel="Clear filter" />}
       {batch.length > 1 && !query.trim() && <div className="context-line context-detail" data-saved-batch>
-        <span>Review access for the sources you just saved.</span>
+        <span>{batch.length - existing} new · {existing} already saved. Review all {batch.length} before granting access.</span>
         <Button variant="primary" onClick={() => onNavigate({ section: 'context-access', humanSources: batch.map(grantSelection) })}>
           Grant {batch.length} saved sources to a Mote
         </Button>
+      </div>}
+      {previous && <div className="context-line">
+        <span>Previous selection kept separately.</span>
+        <Button onClick={() => { setSelected(previous); restore(undefined); expand(true) }}>Restore previous selection ({previous.size})</Button>
       </div>}
       {selected.size > 0 && <div className="source-grant-actions">
         <div className="context-line">
