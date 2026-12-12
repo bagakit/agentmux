@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { WindowSidebarLayoutContext } from '../src/renderer/src/components/TopRowChrome'
 import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { originalTopicAddress } from '../src/shared/space-addresses'
@@ -41,7 +42,10 @@ it('renders a Project home and routes actions through existing Topic and Workspa
   const zoneId = originalTopicAddress(scratch, topic, {})!.zoneId
   const create = vi.fn(async () => topic)
   const open = vi.fn(async () => true)
-  const selectWorkspace = vi.fn(async () => {})
+  const revealTools = vi.fn()
+  const selectWorkspace = vi.fn(async (id: string) => {
+    useAppStore.setState({ activeWorkspaceId: id, mainSurface: 'workbench' })
+  })
   const setWorkspaceTool = vi.fn()
   const setWorkspaceGitView = vi.fn()
   useAppStore.setState({
@@ -59,7 +63,9 @@ it('renders a Project home and routes actions through existing Topic and Workspa
     reportError: vi.fn(),
     workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
   })
-  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  await dom.render(<WindowSidebarLayoutContext.Provider value={{ toolsOpen: false, revealTools }}>
+    <ProjectHomeSurface category={category} scratchWorkspace={scratch} />
+  </WindowSidebarLayoutContext.Provider>)
 
   expect(dom.container.querySelector('[data-project-home]')).not.toBeNull()
   expect(dom.container.textContent).toContain('Product research')
@@ -67,6 +73,7 @@ it('renders a Project home and routes actions through existing Topic and Workspa
   expect(dom.container.textContent).toContain('Recent work')
   expect(dom.container.textContent).toContain('Branches & worktrees')
   expect(dom.container.textContent).toContain('In progress')
+  expect(dom.container.textContent).toContain('Browse Topics')
   expect(dom.container.querySelector('[aria-label="Continue Design direction"]')).not.toBeNull()
 
   await dom.click('[aria-label="Open Design direction"]')
@@ -84,6 +91,12 @@ it('renders a Project home and routes actions through existing Topic and Workspa
   const branches = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Open branches & worktrees'))!
   await act(async () => branches.click())
   expect(setWorkspaceGitView).toHaveBeenCalledWith('branches')
+  expect(setWorkspaceTool).toHaveBeenCalledWith('git')
+  expect(revealTools).toHaveBeenCalledTimes(2)
+  selectWorkspace.mockImplementationOnce(async () => { useAppStore.setState({ activeWorkspaceId: scratch.id }) })
+  await act(async () => branches.click())
+  expect(setWorkspaceGitView).toHaveBeenCalledTimes(1)
+  expect(revealTools).toHaveBeenCalledTimes(2)
 })
 
 it('opens the current project Knowledge view and hides Git when no repository is confirmed', async () => {
@@ -180,15 +193,18 @@ it('keeps Topic creation unknown until the first directory result is confirmed',
     workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
   })
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
-  expect(dom.container.textContent).toContain('Topic count unavailable')
+  expect(dom.container.querySelector('.project-home__hero-meta')?.textContent).not.toContain('Topic')
   expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
-  expect(dom.container.textContent).toContain('still being checked')
+  expect(dom.container.querySelector('.project-home__lead [role="status"]')?.textContent).toContain('directory loads')
+  expect(dom.container.querySelector('.project-home__lead h2')?.textContent).toBe('Checking Topics…')
+  expect(dom.container.textContent).not.toContain('Start your first Topic')
 
   await act(async () => useAppStore.setState({
     scratchTopicSnapshots: { [scratch.id]: { ...snapshot, topics: [], reading: false } }
   }))
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
-  expect(dom.container.textContent).toContain('0 Topics')
+  expect(dom.container.textContent).not.toContain('0 Topics')
+  expect(dom.container.querySelector('.project-home__lead h2')?.textContent).toBe('Start your first Topic')
   expect(dom.container.querySelector('[aria-label="Create first Topic"]')).not.toBeNull()
 })
 
@@ -312,6 +328,8 @@ it('keeps the first-read failure unknown and offers retry without creating', asy
     await refreshPromise
   })
   expect(dom.container.textContent).toContain('Topics could not be refreshed: Topics directory unavailable')
+  expect(dom.container.querySelector('.project-home__lead h2')?.textContent).toBe('Topics unavailable')
+  expect(dom.container.textContent).not.toContain('Start your first Topic')
   expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
   expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
 })
@@ -328,8 +346,9 @@ it('keeps a partial scan unknown when its known Topic belongs to another project
     workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
   })
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
-  expect(dom.container.textContent).toContain('Topic count unavailable')
-  expect(dom.container.textContent).toContain('scan incomplete')
+  expect(dom.container.querySelector('.project-home__hero-meta')?.textContent).not.toContain('Topic')
+  expect(dom.container.querySelectorAll('[aria-label="Retry Topics"]')).toHaveLength(1)
+  expect(dom.container.querySelector('.project-home__lead')?.textContent).toContain('scan incomplete')
   expect(dom.container.querySelector('[aria-label="Create first Topic"]')).toBeNull()
   expect(dom.container.querySelector('[aria-label="Retry Topics"]')).not.toBeNull()
 })
@@ -414,7 +433,8 @@ it.each([
   })
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
 
-  expect(dom.container.textContent).toContain(`${expectedCount} ${expectedCount === 1 ? 'Topic' : 'Topics'}`)
+  if (expectedCount === 0) expect(dom.container.textContent).not.toContain('0 Topics')
+  else expect(dom.container.textContent).toContain(`${expectedCount} Topic`)
   expect(dom.container.querySelector('[aria-label="Create first Topic"]') !== null).toBe(expectedCount === 0)
 })
 
