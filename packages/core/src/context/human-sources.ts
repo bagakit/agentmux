@@ -54,7 +54,8 @@ export type HumanSourceResultMap = {
   'context.sources': { sources: HumanSource[]; next: ContextSource | null }
   'context.source': HumanSource & { existing?: true }
   'context.background-source': HumanSourceResultMap['context.source']
-  'context.collect': HumanSource
+  /** Counts belong only to this caller's committed page, never to the durable source. */
+  'context.collect': HumanSource & { page?: { received: number; written: number } }
   'context.history': { source: ContextSource; events: (ContextSignal & { sequence: number; truncated: boolean })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal }
 }
@@ -243,7 +244,19 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
         return value as HumanSourceResultMap[M]
       }
     }
-    const current = parseHumanSource(value)
+    let record = value
+    if (method === 'context.collect') {
+      const receipt = rpcRecord(value, undefined, protocol)
+      if ('page' in receipt) {
+        const { page, ...source } = receipt
+        const counts = rpcRecord(page, ['received', 'written'], protocol)
+        const received = integer(counts.received)
+        if (received > 50 || integer(counts.written) > received ||
+            !source.enabled || source.issue !== null || source.collectedAt === null) invalid()
+        record = source
+      }
+    }
+    const current = parseHumanSource(record)
     if (!('source' in input) || !sameSource(current.source, input.source)) invalid()
     if ('range' in input && input.range && (current.range?.from !== input.range.from || current.range.to !== input.range.to)) invalid()
     if ('cancelRange' in input && (current.range || current.more || current.issue)) invalid()
