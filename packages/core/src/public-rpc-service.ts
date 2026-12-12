@@ -6701,7 +6701,8 @@ export class AgentMuxRpcService {
     if (original?.admissionIntent && addressed && !isDeepStrictEqual(original.admissionIntent, addressed)) throw new AgentMuxError('The original native target cannot be changed by a retry.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     // A new direct producer saves its exact durable target before requiring a
     // Runtime connection. Catalog selects a contract, never Native readiness.
-    const recipient = terminalManual || referenceIntake ? durable : await recipientOwner.client.refreshAgentSession(recipientId, durable.run)
+    const recipient = terminalManual || referenceIntake ? durable :
+      await recipientOwner.client.refreshAgentSession(recipientId, durable.run, { probeManagedLaunch: false })
     const queuePath = (caller?.client ?? recipientOwner.client).agentMessageQueuePath()
     if (original && queuePath !== local[0]!.client.agentMessageQueuePath()) throw new AgentMuxError('The original journal route changed; no input will follow another owner.', 'CONTROL_UNAVAILABLE')
     const envelope = { operationId, createdAt: Date.now(),
@@ -6762,7 +6763,8 @@ export class AgentMuxRpcService {
         if (recorded.recipientRunId !== recipient.run.runId || recorded.recipientSessionId !== recipientId) {
           throw new AgentMuxError('Queued recipient Run changed.', 'MESSAGE_RECIPIENT_MISMATCH')
         }
-        if (!this.ports.execute) return agentPromptCondition(await recipientOwner.client.refreshAgentSession(recipientId, recipient.run))
+        if (!this.ports.execute) return agentPromptCondition(
+          await recipientOwner.client.refreshAgentSession(recipientId, recipient.run, { probeManagedLaunch: false }))
         const active = await this.execute(this.request('list.active-agents', { agentSessionId: recipientId }))
         if (active.operation !== 'list.active-agents') throw new AgentMuxError('Prompt facts are unavailable.', 'CONTROL_PROTOCOL_ERROR')
         return validateAgentPromptCondition(active.agents.find(agent => agent.agentSessionId === recipientId)?.promptCondition)
@@ -7142,7 +7144,8 @@ export class AgentMuxRpcService {
       } else if (method === 'agent.output') {
         const owner = outputOwner!
         const cursor = rpcCount(params.afterByte, 0)
-        const current = await owner.client.refreshAgentSession(owner.agentSessionId, owner.session.run), runId = current.run.runId
+        const current = await owner.client.refreshAgentSession(owner.agentSessionId, owner.session.run, { probeManagedLaunch: false })
+        const runId = current.run.runId
         const ordered = new OrderedSessionOutputFollow(runId, cursor,
           async event => { for (let offset = 0; offset < event.dataBytes.length && !closed; offset += 128 * 1024) {
             const dataBytes = event.dataBytes.subarray(offset, offset + 128 * 1024), startByte = event.startByte + offset

@@ -3420,8 +3420,10 @@ export class AgentMuxClient {
     return this.projectSession(this.registry.get(agentSessionId))
   }
 
-  /** Read one canonical Session; a supplied Run remains an exact fence. Passive identity observation may follow. */
-  async refreshAgentSession(agentSessionId: string, expectedRun?: AgentMuxRunRef): Promise<AgentMuxAgentSession> {
+  /** Refresh the canonical Session and fence any supplied Run. Operations on a live Run
+   * can keep the last launch diagnostic without inspecting the executable on disk. */
+  async refreshAgentSession(agentSessionId: string, expectedRun?: AgentMuxRunRef,
+    options?: { probeManagedLaunch?: boolean }): Promise<AgentMuxAgentSession> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
     let session = await this.registry.refresh(agentSessionId, expectedRun)
@@ -3429,7 +3431,7 @@ export class AgentMuxClient {
       session = await this.registry.refresh(agentSessionId, session.run)
     }
     const observeRelease = this.providers.get(session.providerId).readManagedLaunchRelease
-    if (session.managedLaunchRelease && observeRelease) {
+    if (options?.probeManagedLaunch !== false && session.managedLaunchRelease && observeRelease) {
       let release: import('./types.js').AgentManagedLaunchRelease | undefined
       try {
         const run = await this.requireCurrentAgentRun(session)
