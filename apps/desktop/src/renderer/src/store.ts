@@ -2063,7 +2063,7 @@ export type AppState = GitReadingActions & {
     reveal?: boolean
     preparation?: { topicId: string; tabId: string; createPresentation?: boolean; expectedResource?: import('@agentmux/core/mote-preferences').MotePreferencesTarget['expectedResource'] }
     /** Register the original Topic only. The caller places its own workface after checking the receipt. */
-    resourceOnly?: { topicId: string; spaceId: string }
+    resourceOnly?: { topicId: string; spaceId: string } | { topicId: string; inbox: true }
   }): Promise<ScratchTopicSnapshot>
   refreshScratchTopics(workspaceId: string, force?: boolean, topicId?: string): Promise<void>
   invalidateScratchTopicPaths(workspaceId: string, paths: readonly string[], structural?: boolean): Promise<void>
@@ -13214,7 +13214,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const workspace = state.config?.workspaces.find((item) => item.id === SCRATCH_WORKSPACE_ID)
     if (!workspace) throw new Error('Topics workspace is unavailable')
     const { preparation, resourceOnly } = options ?? {}
-    if (resourceOnly && (preset || preparation || initialRequest || !knowledge?.spaceId || knowledge.spaceId !== resourceOnly.spaceId))
+    if (resourceOnly && (preset || preparation || initialRequest ||
+      ('inbox' in resourceOnly ? knowledge?.spaceId !== undefined : !knowledge?.spaceId || knowledge.spaceId !== resourceOnly.spaceId)))
       throw new Error('Choose the original Project and create the Topic before starting a Session.')
     if (preparation && (preset !== 'mote' || initialRequest || knowledge)) throw new Error('A retained Club preparation can only continue its original empty Club creation. Existing work is kept.')
     const layout = state.layouts[workspace.id] ?? createWorkspaceLayout(newTabGroupId())

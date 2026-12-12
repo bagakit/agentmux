@@ -93,6 +93,8 @@ export type LauncherWorkbenchSurface = {
   regionId: string
   kind: 'launcher'
   workspaceId: string
+  /** Retained Inbox creation intent, consumed with this Launcher. The Tab owns the confirmed Topic. */
+  inboxTopicId?: string
   /** Explicit split execution; workspaceId remains the project/tools resource. */
   agentWorkspaceId?: string
   /** Ephemeral Source projection only; never a durable Launcher kind or local control grant. */

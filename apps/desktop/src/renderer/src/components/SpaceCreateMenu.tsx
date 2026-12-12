@@ -4,12 +4,14 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { useState } from 'react'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { openInboxLauncher } from '../lib/inbox-agent-launcher'
 import { defaultTopicProjectName } from '../lib/topic-creation-authorization'
 import { newTopicTitle, useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { useAppStore } from '../store'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
 const ThemeActionCreateSpaceIcon = semanticIconComponent('action.create-space')
+const NewAgentIcon = semanticIconComponent('action.create-agent')
 const ThemeObjectFolderOpenIcon = semanticIconComponent('object.folder-open')
 const ThemeObjectTopicIcon = semanticIconComponent('object.topic')
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
@@ -40,6 +42,10 @@ export function SpaceCreateMenu({ onOpenFolder, onCreateTopicProject, onCreatePr
             <ThemeObjectTopicIcon size={14} /><span>Create project</span>
           </DropdownMenu.Item> : null}
           {!workspace ? <DropdownMenu.Label className="tab-context-menu__heading">Topic workspace unavailable</DropdownMenu.Label> : null}
+          <DropdownMenu.Item className="tab-context-menu__item" disabled={workspace?.hostId !== 'local'}
+            title="Start a separate Topic when you launch the Agent" onSelect={() => void run(async () => openInboxLauncher())}>
+            <NewAgentIcon size={14} /><span>New Agent in {destination}</span>
+          </DropdownMenu.Item>
           <DropdownMenu.Item className="tab-context-menu__item" disabled={!workspace || creating} aria-busy={creating || undefined}
             title={newTopicTitle(destination)} onSelect={() => void createTopic().catch(reportError)}>
             <ThemeObjectTopicIcon size={14} /><span>New Topic in {destination}</span>

@@ -13,10 +13,11 @@ const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 
 
 /** The project and its device come from the Space entry; the start page only reads them. */
-export function LauncherEnvironment({ workspace, host, check, displayPath, executionControl, projectDeviceName }: {
+export function LauncherEnvironment({ workspace, host, check, displayPath, executionControl, projectDeviceName, inboxName }: {
   workspace: WorkspaceRecord | undefined
   host: HostConfig | undefined
   check: HostCheckState | undefined
+  inboxName?: string | undefined
   displayPath: string
   projectDeviceName?: string | undefined
   executionControl?: ReactNode
@@ -24,13 +25,14 @@ export function LauncherEnvironment({ workspace, host, check, displayPath, execu
   const identity = hostIdentityProjection(workspace?.hostId, host)
   const label = projectDeviceName ?? identity.label
   const connection = useHostConnectionHint(identity.id, label)
-  const path = workspace?.path && workspace.path !== displayPath ? workspace.path : displayPath
+  const target = inboxName ? 'Launch creates a separate Topic for this Agent' : displayPath
+  const path = inboxName ? target : workspace?.path && workspace.path !== displayPath ? workspace.path : displayPath
   // The home affordance belongs to the Space device entry, not to this read-only label.
   const channel = connection.detail.split('\n').filter(line => !line.startsWith('~ opens')).join('\n')
   const detail = [path || 'No working directory selected', channel, check ? `Last check: ${hostCheckLabel(check)}${check.detail ? ` · ${check.detail}` : ''}` : '']
     .filter(Boolean).join('\n')
   const tooltip = useWorkbenchNameTooltip(connection.name, detail, false, { pointerPassThrough: true })
-  const name = workspace?.name ?? 'Choose a workspace'
+  const name = inboxName ?? workspace?.name ?? 'Choose a workspace'
   return <header className="launcher-environment">
     <div className="launcher-environment__project">
       <div className="launcher-environment__title">
@@ -40,7 +42,7 @@ export function LauncherEnvironment({ workspace, host, check, displayPath, execu
           {projectDeviceName ? <MeshIcon size={12} /> : <HostIcon kind={identity.kind} size={12} />}<span>{label}</span>
         </span>
       </div>
-      <span className="launcher-environment__path" title={displayPath || undefined}>{displayPath || 'No working directory selected'}</span>
+      <span className="launcher-environment__path" title={target || undefined}>{target || 'No working directory selected'}</span>
     </div>
     {executionControl ? <div className="launcher-environment__execution">
       <span className="launcher-environment__execution-label">Agent device</span>
