@@ -1649,38 +1649,52 @@ function TerminalViewOwner({
     }
     const yieldReplay = () => yieldTerminalWork('hidden-replay')
 
+    const recordOutputGap = () => {
+      // The delivery cursor may cross unseen bytes, including a buffer switch.
+      continuationKnown = readingCutKnown = false
+      if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
+      gapIncidentActive = true
+    }
+    const cancelSequenceAcrossGap = () => {
+      recordOutputGap()
+      liveGapRedrawPending = true
+      // VT CAN keeps a partial sequence from consuming or acting on later live bytes.
+      return writeHistoricalOutput(Uint8Array.of(0x18))
+    }
+
     const backfillRetainedOutput = async (throughByte: number): Promise<void> => {
-      if (attachmentId === null || disposed) return
-      try {
-        const recovered = await recoverTerminalRetainedOutput({
-          cursor,
-          throughByte,
-          signal: observationLifetime.signal,
-          read: async (afterByte) => {
-            try {
-              return await observeRead(boundedTerminalHistoryRead(sessions.replay(attachmentId!, afterByte)), observationLifetime.signal)
-            } finally {
-              // Reads may settle together. Even empty or failed reads can lead
-              // directly to a parser write (cancel a split sequence, then go live).
-              if (!disposed && !visibleRef.current) await yieldReplay()
-            }
-          },
-          yieldWork: yieldReplay,
-          write: writeHistoricalOutput
-        })
-        if (disposed) return
-        if (recovered.cursor > cursor) parserAppliedBytes = recovered.cursor
-        cursor = recovered.cursor
-        if (recovered.incomplete) recordMissedHistory(throughByte)
-        else historyReadIncidentActive = false
-        if (recovered.gap) {
-          readingCutKnown = false
-          if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
-          gapIncidentActive = true
-          setRuntimeHistoryGap(true)
-          setReplayGap(true)
-          liveGapRedrawPending = true
+      const lease = attachmentId
+      if (lease === null || disposed) return
+      const read = async (afterByte: number) => {
+        try {
+          return await observeRead(boundedTerminalHistoryRead(sessions.replay(lease, afterByte)), observationLifetime.signal)
+        } finally {
+          // Reads may settle together. Even empty or failed reads can lead
+          // directly to a parser write (cancel a split sequence, then go live).
+          if (!disposed && !visibleRef.current) await yieldReplay()
         }
+      }
+      try {
+        // A short page can end before the queued resize or live byte boundary.
+        while (cursor < throughByte) {
+          const recovered = await recoverTerminalRetainedOutput({
+            cursor, throughByte, signal: observationLifetime.signal, read, yieldWork: yieldReplay, write: writeHistoricalOutput
+          })
+          if (disposed) return
+          if (recovered.cursor > cursor) parserAppliedBytes = cursor = recovered.cursor
+          else if (recovered.incomplete) {
+            recordMissedHistory(throughByte)
+            return
+          }
+          if (recovered.gap) {
+            recordOutputGap()
+            setRuntimeHistoryGap(true)
+            setReplayGap(true)
+            liveGapRedrawPending = true
+            break
+          }
+        }
+        historyReadIncidentActive = false
       } catch (error) {
         if (disposed && error === observationLifetime.signal.reason) return
         // Keep live/input available. A failed read says nothing about Runtime eviction, and a
@@ -2001,6 +2015,12 @@ function TerminalViewOwner({
           if (resize.resizeRevision <= resizeRevision) continue
           if (resize.throughByte > cursor) await backfillRetainedOutput(resize.throughByte)
           if (disposed) return
+          if (resize.throughByte > cursor) {
+            // The unread suffix belongs to the old grid. Keep it available for text-only retry.
+            skipUnparsedOutput(resize.throughByte)
+            await cancelSequenceAcrossGap()
+            if (disposed) return
+          }
           if (resize.resizeRevision !== resizeRevision + 1 || resize.throughByte !== cursor) {
             // Original byte backfill cannot reconstruct a lost resize. Keep the current grid
             // usable while stating that the earlier terminal state is no longer proven.
@@ -2035,16 +2055,8 @@ function TerminalViewOwner({
         }
         const composed = delivery.compose(taken.batch, cursor)
         if (composed.gap) {
-          readingCutKnown = false
-          if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
-          gapIncidentActive = true
-          // Recovery either confirmed a Runtime gap or could not read history. Keep that fact
-          // outside the PTY screen; a repaint can repair only the current screen.
-          // The service window owns the notice; a healthy Run gets one current-screen repaint below.
-          liveGapRedrawPending = true
-          // VT CAN cancels a pending control sequence. A fragment before a missing
-          // interval must not combine with later live bytes to manufacture a reply.
-          await writeHistoricalOutput(Uint8Array.of(0x18))
+          await cancelSequenceAcrossGap()
+          if (disposed) return
         }
         if (composed.dataBytes.byteLength === 0) {
           // 整批都已在屏上。cursor 仍要跟上（它只增不减），否则同一批会被反复认成新字节。
@@ -2449,8 +2461,7 @@ function TerminalViewOwner({
         setReplaySizeUnknown(hasReplay && !restored && result.currentSize === null)
         if (result.terminal.type === 'unknown' || result.terminal.type === 'unavailable') setContinuationAbsence(result.terminal)
         if (result.gap && !restored && result.gap.firstAvailableByte > cursor) {
-          if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
-          gapIncidentActive = true
+          recordOutputGap()
           setReplayGap(true)
           setRuntimeHistoryGap(true)
           if (pendingLiveRepair === null) skipUnparsedOutput(result.gap.firstAvailableByte)
