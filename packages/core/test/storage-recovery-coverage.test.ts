@@ -12,6 +12,7 @@ import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../s
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxStorageRecovery, recoveryDirectorySource, snapshotRecoveryFile } from '../src/storage-recovery.js'
+import { planRecoveryCoverage } from '../src/storage-recovery-coverage.js'
 import { startAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { recoveryDigest } from '../src/storage-snapshot.js'
@@ -392,4 +393,77 @@ it('reports omitted original sources as gaps during real data-only maintenance a
   const stored = await maintenance.recovery.readManifest(projected.generationId)
   expect(stored.hash).toBe(projected.manifestHash)
   expect(stored.manifest.sources).toEqual([f.cohort])
+})
+
+it.each([false, true])('narrows a published supplement after one Session returns, unless pinned by restore (pinned = %s)', async pinned => {
+  const f = await nativeCoverageFixture()
+  const first = await f.addSession('first')
+  const complete = await f.owner.capture()
+  expect(complete.gaps).toEqual([])
+  await rename(first.directory, first.directory + '-absent')
+  const wanted = await f.addSession('wanted'), peer = await f.addSession('peer')
+  const original = await f.owner.capture()
+  await rename(wanted.directory, wanted.directory + '-absent')
+  await rename(peer.directory, peer.directory + '-absent')
+  await f.owner.capture()
+  const policy = { ordinaryGenerations: 1 }
+  await f.owner.retentionApply(await f.owner.retentionPreview(policy))
+  const parent = await f.owner.inspect(deriveObjectId('storage-recovery-provider-coverage', original.manifestHash))
+  const source = (await f.owner.readManifest(parent.generationId)).manifest.sources[0]!
+  const remaining = source.members.filter(member => member.target.startsWith(wanted.directory + '/'))
+  const superseded = source.members.find(member => member.target === join(peer.directory, 'updates.jsonl'))!
+  expect(source.members).toHaveLength(6)
+  expect(remaining).toHaveLength(3)
+  expect((await f.owner.retentionPreview(policy)).removeGenerations).toEqual([])
+  if (pinned) {
+    const operation = await f.owner.restorePreflight({ operationId: 'pin-peer', generationId: parent.generationId, manifestHash: parent.manifestHash,
+      selectors: [{ sourceId: source.id, memberId: superseded.id }] })
+    expect(operation.state).toBe('unavailable')
+  }
+
+  await rename(peer.directory + '-absent', peer.directory)
+  await appendFile(superseded.target, JSON.stringify(grokUser(peer.nativeSessionId, 'new message', 'prompt-2')) + '\n')
+  const childId = deriveObjectId('storage-recovery-provider-coverage', parent.manifestHash)
+  fault.directory = join(f.owner.directory, 'generations')
+  fault.supplemental = join(fault.directory, childId + '.json')
+  const latest = await f.owner.capture()
+  await f.owner.dispose()
+  const cold = f.open()
+  await expect(cold.inspect(parent.generationId)).resolves.toMatchObject({ manifestHash: parent.manifestHash })
+  if (pinned) {
+    expect((await cold.retentionPreview(policy)).extraRetainedGenerations).toContainEqual(expect.objectContaining({
+      generationId: parent.generationId, reasons: expect.arrayContaining(['restore-operation']) }))
+    await expect(cold.inspect(childId)).rejects.toMatchObject({ code: 'ENOENT' })
+    return
+  }
+  expect((await cold.list()).map(point => point.generationId)).toContain(childId)
+  const { manifest, hash } = await cold.readManifest(childId, true)
+  expect(manifest.gaps).toEqual(parent.gaps)
+  expect(manifest.sources).toEqual([{ ...source, members: remaining }])
+  expect(manifest.retainedProviderCoverage).toEqual({ generationId: parent.generationId, manifestHash: parent.manifestHash })
+  // The directory can return either ID first after the lost acknowledgement.
+  const newest = await cold.readManifest(latest.generationId), before = await cold.readManifest(parent.generationId)
+  const confirm = vi.fn(async () => true)
+  for (const pair of [[before, { manifest, hash }], [{ manifest, hash }, before]]) {
+    const retained = new Set([latest.generationId])
+    const retry = await planRecoveryCoverage([newest, ...pair], retained, confirm)
+    expect(retry.publications).toEqual([manifest])
+    expect([...retained]).toEqual([latest.generationId, childId])
+  }
+  expect(confirm).not.toHaveBeenCalled()
+  await expect(cold.retentionApply(await cold.retentionPreview(policy))).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_UNCONFIRMED' })
+  await expect(cold.inspect(parent.generationId)).resolves.toMatchObject({ manifestHash: parent.manifestHash })
+  fault.directory = ''
+  const socketPath = join(f.root, 'supplement.sock'), server = new AgentMuxControlServer({ socketPath, storageRecovery: cold })
+  await server.start(); cleanups.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+  cleanups.push(() => rpc.dispose())
+  const { plan } = await rpc.call('storage.retention.preview', policy)
+  expect(plan.reclaimableBytes).toBeGreaterThanOrEqual(superseded.bytes)
+  const { receipt } = await rpc.call('storage.retention.apply', { ...policy, planHash: plan.planHash })
+  expect(receipt.removedGenerationIds).toContain(parent.generationId)
+  await expect(lstat(cold.blobPath(superseded.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(cold.inspect(childId)).resolves.toMatchObject({ manifestHash: hash, memberCount: 3 })
+  await expect(cold.inspect(complete.generationId)).resolves.toMatchObject({ manifestHash: complete.manifestHash })
+  expect((await cold.retentionPreview(policy)).removeGenerations).toEqual([])
 })
