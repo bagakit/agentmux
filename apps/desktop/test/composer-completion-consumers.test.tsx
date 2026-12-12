@@ -3,7 +3,7 @@ import { fixturePath as _historyFixturePath } from "../../../test/fixture-values
 import { act } from 'react'
 import { emptyNotebookState } from '@agentmux/core/notebook-catalog'
 import type { Editor } from '@tiptap/core'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { defineAgentProvider } from '../../../packages/core/src/agent-provider'
 import { createCodexProvider } from '../../../packages/core/src/providers/codex'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
@@ -18,6 +18,7 @@ import { installFocusDirectorySource } from './helpers/focus-agent-directory-sou
 import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import * as speakerMetadata from '../src/renderer/src/lib/conversation-sender-details'
 import { expandSemanticReferences, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
+import { previewVisibility } from './helpers/preview-visibility'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
 
 const provider = createCodexProvider(defineAgentProvider).catalog
@@ -575,4 +576,183 @@ it('explains a failed picker lookup and requires an edit, retry or explicit dism
   await confirmKey('Escape')
   await confirmKey('Enter')
   expect(send.mock.calls.map(call => call[1])).toEqual(['recover'])
+})
+
+function referenceFilter(label: string) {
+  const button = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Reference type"] [aria-pressed]')]
+    .find(item => item.textContent === label)
+  expect(button, label).toBeDefined()
+  return button!
+}
+
+it.each(['prefix', 'picker'])('filters by reference type and pages through original matches without editing or rereading via %s', async via => {
+  const rows = Array.from({ length: 65 }, (_, i) => ({ name: 'Plan-' + i, path: 'Plan-' + i, isDirectory: false, isSymlink: false }))
+  vi.mocked(api.files.readDirectory).mockResolvedValue(rows)
+  const note = slowNote()
+  const send = vi.spyOn(useAppStore.getState(), 'send')
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  const before = via === 'prefix' ? 'find &Plan' : 'find '
+  const draft = before + ' here'
+  await text(draft, before.length)
+  const choices = () => via === 'prefix' ? options() : [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-choice]')]
+  if (via === 'picker') {
+    await dom.click('.composer-tool--mode')
+    await dom.click('[aria-label="Choose a reference"]')
+    const field = document.querySelector<HTMLInputElement>('[aria-label="Find references"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'Plan')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  await wait(() => expect(choices().length).toBeGreaterThan(30))
+  expect(referenceFilter('All').getAttribute('aria-pressed')).toBe('true')
+  await act(async () => referenceFilter('Recall').click())
+  expect(choices()).toHaveLength(1)
+  expect(choices()[0]?.textContent).toContain('today.recall.md')
+  await act(async () => referenceFilter('Browser').click())
+  expect(choices()).toHaveLength(0)
+  expect(document.body.textContent).toContain('No matching browser pages')
+  await act(async () => referenceFilter('Files').click())
+  const page = async (name: string) => act(async () => document.querySelector<HTMLButtonElement>('[aria-label="' + name + ' references"]')!.click())
+  expect(choices()).toHaveLength(30)
+  await page('Next')
+  expect(choices()[0]!.textContent).toContain('Plan-30')
+  const next = document.querySelector<HTMLButtonElement>('[aria-label="Next references"]')!
+  await act(async () => next.focus())
+  await page('Next')
+  expect(document.activeElement).toBe(next)
+  expect(next.getAttribute('aria-disabled')).toBe('true')
+  await page('Next')
+  expect(choices()).toHaveLength(5)
+  await page('Previous')
+  expect(api.files.readDirectory).toHaveBeenCalledOnce()
+  expect(api.notebooks.readLibrary).toHaveBeenCalledOnce()
+  expect(api.browser.listTargets).toHaveBeenCalledOnce()
+  expect(note.read).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe(draft)
+  await act(async () => choices()[1]!.click())
+  expect(expandSemanticReferences(dom.draft()!)).toBe('find @Plan-31 here')
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => editor().commands.undo())
+  expect(dom.draft()).toBe(draft)
+})
+
+it('starts each new material query on its first page and retires the filter when the menu is closed', async () => {
+  vi.mocked(api.files.readDirectory).mockResolvedValue(Array.from({ length: 61 }, (_, i) => ({
+    name: 'doc-' + i, path: 'doc-' + i, isDirectory: false, isSymlink: false
+  })))
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('&doc')
+  await wait(() => expect(options()).toHaveLength(30))
+  await act(async () => referenceFilter('Files').click())
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Next references"]')!.click())
+  await text('&doc-60')
+  await wait(() => expect(options()).toHaveLength(1))
+  expect(referenceFilter('Files').getAttribute('aria-pressed')).toBe('true')
+  await confirmKey('Escape')
+  await text('ordinary draft')
+  expect(document.querySelector('[aria-label="Reference type"]')).toBeNull()
+  await text('&doc')
+  await wait(() => expect(referenceFilter('All').getAttribute('aria-pressed')).toBe('true'))
+})
+
+it('retains a visible Browser preview while narrowing a query, without traversing files for a site path', async () => {
+  previewVisibility()
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const read = vi.spyOn(api.browser, 'getRecoveryPreview').mockResolvedValue({ status: 'missing' })
+  vi.mocked(api.browser.listTargets).mockResolvedValue({ coverage: 'complete', targets: [{
+    id: 'tab-a', workspaceId: 'workspace', source: 'embedded', status: 'ready', mode: 'normal', profile: { id: 'work', label: 'Work' },
+    title: 'Brief/design', url: 'https://example.org/brief', navigationId: 'nav', capabilities: []
+  }] })
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('&')
+  await wait(() => expect(read).toHaveBeenCalledOnce())
+  await act(async () => referenceFilter('Browser').click())
+  for (const value of ['&b', '&br', '&bri', '&brief/d']) await text(value)
+  expect(options()).toHaveLength(1)
+  expect(read).toHaveBeenCalledOnce()
+  expect(api.files.readDirectory).toHaveBeenCalledOnce()
+  expect(api.files.list).not.toHaveBeenCalled()
+  await act(async () => referenceFilter('Files').click())
+  expect(api.files.readDirectory).toHaveBeenLastCalledWith('workspace', 'brief')
+})
+
+it('reaches type controls from empty results and the first row and returns to the matching choice by keyboard', async () => {
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('&notes')
+  await wait(() => expect(options()).toHaveLength(1))
+  await act(async () => referenceFilter('Browser').click())
+  await confirmKey('ArrowUp')
+  expect(document.activeElement).toBe(referenceFilter('Browser'))
+  const key = async (key: string) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, keyCode: 229 })) })
+  expect(document.activeElement).toBe(referenceFilter('Browser'))
+  await key('ArrowLeft')
+  expect(referenceFilter('Files').getAttribute('aria-pressed')).toBe('true')
+  await key('ArrowDown')
+  expect(document.activeElement).toBe(options()[0])
+  await key('ArrowUp')
+  expect(document.activeElement).toBe(referenceFilter('Files'))
+  expect(dom.draft()).toBe('&notes')
+  await key('ArrowDown')
+  await key('Enter')
+  expect(expandSemanticReferences(dom.draft()!).trim()).toBe('@notes.md')
+})
+
+it('returns to the available matches when another window removes the last note on this page', async () => {
+  const workspace = composerConfig.workspaces[0]!
+  const state = emptyNotebookState()
+  for (let i = 0; i < 31; i++) {
+    const noteId = 'note-' + i
+    const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: noteId + '.recall.md' }
+    state.pages[noteId] = { noteId, resource, title: 'Sheet ' + i, notebookId: 'book', parentNoteId: null, createdAt: 1, updatedAt: i + 1, sources: [], topics: [] }
+  }
+  vi.mocked(api.notebooks.readLibrary).mockResolvedValue({ libraryId: 'work', state })
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('&Sheet')
+  await wait(() => expect(options()).toHaveLength(30))
+  await act(async () => referenceFilter('Recall').click())
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Next references"]')!.click())
+  expect(options()).toHaveLength(1)
+  expect(options()[0]!.textContent).toContain('Sheet 0')
+  delete state.pages['note-0']
+  await act(async () => { vi.mocked(api.notebooks.onChange).mock.calls.at(-1)![0]({ state }) })
+  await wait(() => expect(options()).toHaveLength(30))
+  expect(document.querySelector('[aria-label="Next references"]')).toBeNull()
+  expect(referenceFilter('Recall').getAttribute('aria-pressed')).toBe('true')
+  expect(dom.draft()).toBe('&Sheet')
+})
+
+it('navigates rendered rows in the References picker without moving the editor caret', async () => {
+  const rows = Array.from({ length: 4 }, (_, i) => ({ name: 'Doc-' + i, path: 'Doc-' + i, isDirectory: false, isSymlink: false }))
+  vi.mocked(api.files.readDirectory).mockResolvedValue(rows)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('left right', 5)
+  await dom.click('.composer-tool--mode')
+  await dom.click('[aria-label="Choose a reference"]')
+  await act(async () => referenceFilter('Files').click())
+  const field = document.querySelector<HTMLInputElement>('[aria-label="Find references"]')!
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-choice]')]
+  expect(buttons).toHaveLength(4)
+  buttons.forEach((button, i) => {
+    const x = i % 2 * 220, y = Math.floor(i / 2) * 34
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue({ x, y, width: 220, height: 34, left: x, top: y, right: x + 220, bottom: y + 34, toJSON() {} })
+    Object.defineProperty(button, 'scrollIntoView', { value: vi.fn() })
+  })
+  const key = async (key: string) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  field.focus()
+  await key('ArrowRight')
+  expect(document.activeElement).toBe(field)
+  await key('ArrowDown')
+  expect(document.activeElement).toBe(buttons[0])
+  await key('ArrowRight')
+  expect(document.activeElement).toBe(buttons[1])
+  await key('ArrowDown')
+  expect(document.activeElement).toBe(buttons[3])
+  await key('Enter')
+  expect(expandSemanticReferences(dom.draft()!)).toBe('left @Doc-3 right')
 })

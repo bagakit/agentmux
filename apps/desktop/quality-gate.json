@@ -837,6 +837,7 @@
     "input-correlation": "apps/desktop/test/terminal-input-performance.test.ts",
     "composer-candidate-cost": "apps/desktop/test/composer-candidate-cost.test.tsx",
     "composer-folder-discovery": "apps/desktop/test/composer-folder-discovery.test.tsx",
+    "composer-browser-preview": "apps/desktop/test/composer-browser-preview.test.tsx",
     "composer-material-sources": "apps/desktop/test/composer-material-sources.test.tsx",
     "composer-completion-consumers": "apps/desktop/test/composer-completion-consumers.test.tsx",
     "composer-mote-mentions": "apps/desktop/test/composer-mote-mentions.test.tsx",
@@ -1154,6 +1155,7 @@
       "input-correlation",
       "composer-candidate-cost",
       "composer-folder-discovery",
+      "composer-browser-preview",
       "composer-material-sources",
       "composer-completion-consumers",
       "composer-mote-mentions",
@@ -1434,6 +1436,7 @@
       "input-correlation",
       "composer-candidate-cost",
       "composer-folder-discovery",
+      "composer-browser-preview",
       "composer-material-sources",
       "composer-completion-consumers",
       "composer-mote-mentions",
@@ -1620,5 +1623,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "3287583448bbdb4d78f6e88ec10561ab5fce6d96301ff1b990fd24b324a195bf"
+  "revision": "61c0bed7f85588fc1f77254d9e09f0337f44fc5ae621cb28590101123ec62e4a"
 }
