@@ -86,6 +86,25 @@ it('retains the original connection directory during a publication table failure
   expect(await services.connections.list()).toEqual({ connections: [] })
   expect((await services.connections.enrollment!.list({})).operations).toEqual([])
   const original = await services.openDatabase()
+  const actor = { kind: 'user' as const, id: 'management' }
+  const application = { domain: 'chat.example', appId: 'chat' }
+  const connection = { connectionId: 'original', adapterId: 'sample', label: 'Bot', enabled: true, application, credentialRef: 'fixture' }
+  const c = services.connections
+  await c.configure({ operationId: 'save', expectedRevision: null, connection })
+  const grant = { connectionId: 'original', expectedConnectionRevision: 1, grantId: 'member', actor: { application, idType: 'user', userId: 'person' }, capabilities: ['input' as const] }
+  await c.applicationAccess!.configure({ ...grant, operationId: 'allow', expectedRevision: null, state: 'active' }, { actor })
+  await c.applicationAccess!.configure({ ...grant, operationId: 'revoke', expectedRevision: 1, state: 'revoked' }, { actor })
+  expect((await c.applicationAccess!.get({ connectionId: 'original' })).grants[0]?.state).toBe('revoked')
+  await c.configure({ operationId: 'disable', expectedRevision: 1, connection: { ...connection, enabled: false } })
+  expect((await c.inspect({ connectionId: 'original' })).connection?.config.enabled).toBe(false)
+  await c.service!.configure({ operationId: 'stop', expectedRevision: 0, service: { enabled: false } })
+  expect((await c.service!.get({})).enabled).toBe(false)
+  expect(await c.api!.inspect({ operationId: 'missing' }, { actor })).toEqual({ operation: null })
+  expect(await c.bindings!.list({})).toEqual({ bindings: [] })
+  original.prepare('INSERT INTO connection_configuration VALUES(?,?,?)').run('broken', '{}', 1)
+  expect(await c.list()).toMatchObject({ connections: [{ config: { connectionId: 'original' } }], unconfirmed: 1 })
+  await expect(c.inspect({ connectionId: 'broken' })).rejects.toThrow()
+  original.prepare('DELETE FROM connection_configuration WHERE connection_id=?').run('broken')
   expect(original.prepare('SELECT * FROM connector_publication_operation').all()).toEqual([])
   await expect(services.connections.delivery!.inspect({ operationId: 'original-delivery' })).rejects.toMatchObject({ code: 'CONNECTION_STORAGE_UNAVAILABLE' })
   expect(await services.secrets.inspect('unchanged')).toBeNull()

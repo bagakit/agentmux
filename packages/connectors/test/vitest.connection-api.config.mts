@@ -14,6 +14,10 @@ const coreSourceAliases = Object.entries(JSON.parse(readFileSync(new URL('packag
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.CONNECTION_API_HOST_MUTANT
 const mutations = {
+  'require-publication': { path: 'packages/connectors/src/connection-services.ts', before: 'await directoryServices(), result = await owner.connections.applicationAccess.configure', after: 'await ensure(), result = await owner.connections.applicationAccess.configure' },
+  'require-executor': { path: 'packages/connectors/src/mote-chat.ts', before: 'if (opening) await this.options.assertReady', after: 'if (input.values.enabled || moteChatGroupsEnabled(input.values)) await this.options.assertReady' },
+  'freeze-private-settings': { path: 'packages/connectors/src/mote-chat.ts', before: '(original.groupRouteRevision ?? original.revision)', after: 'original.revision' },
+  'grant-while-paused': { path: 'packages/connectors/src/room-binding.ts', before: "binding.state === 'paused' && input.state === 'revoked'", after: "binding.state === 'paused'" },
   'image-message-scope': { path: 'packages/connectors/src/adapters/feishu/image-resource.ts', before: 'message.chat_id !== conversationId || ', after: '' },
   'wrong-bot': { path: 'packages/connectors/src/connection-api.ts', before: 'await adapter.authenticate?.(originalConfig, credential)', after: 'void originalConfig' },
   'foreign-binding': { path: 'packages/connectors/src/connection-api.ts', before: "return context.actor.kind !== 'agent' || context.session?.agentSessionId === binding.agentSessionId && context.session.hostId === binding.executionHostId", after: 'return true' },
@@ -38,4 +42,4 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/connection-a
     loaded = `import {appendFileSync as __nativeApiLoaded} from 'node:fs'; __nativeApiLoaded(${JSON.stringify(process.env.CONNECTION_API_HOST_LOADED)},${JSON.stringify(JSON.stringify(row) + '\n')});\n` + loaded
   }
   return { code: loaded, map: null }
-} }], test: { passWithNoTests: false, fileParallelism: false, include: ['packages/connectors/test/connection-api-host.test.ts', 'packages/connectors/test/connection-api-consumer.test.ts'], setupFiles: [resolve(root, 'vitest.setup.ts')], maxWorkers: 1, testTimeout: 25_000 } })
+} }], test: { passWithNoTests: false, fileParallelism: false, include: ['packages/connectors/test/room-binding.test.ts', 'packages/connectors/test/human-accounts.test.ts', 'packages/connectors/test/connection-services-owner.test.ts', 'packages/connectors/test/mote-chat-owner.test.ts', 'packages/connectors/test/connection-api-host.test.ts', 'packages/connectors/test/connection-api-consumer.test.ts'], setupFiles: [resolve(root, 'vitest.setup.ts')], maxWorkers: 1, testTimeout: 25_000 } })

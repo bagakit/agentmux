@@ -131,6 +131,11 @@ describe('original room binding and grants', () => {
     await f.bindings.pause({ operationId: 'pause', bindingId: f.input.bindingId, expectedRevision: 1 }, context)
     expect(f.bindings.readGrant(input.grantId, 1)?.bindingRevision).toBe(1)
     expect((await f.bindings.inspect({ bindingId: f.input.bindingId })).grants).toEqual([expect.objectContaining({ grantId: input.grantId, revision: 2, bindingRevision: 2, capabilities: ['input'] })])
+    const paused = { ...input, expectedRevision: 2, expectedBindingRevision: 2 }
+    expect(await f.bindings.grant({ ...paused, operationId: 'paused-expand' }, context)).toMatchObject({ state: 'refused' })
+    expect(await f.bindings.grant({ ...paused, state: 'revoked', capabilities: [], operationId: 'paused-revoke' }, context)).toMatchObject({
+      state: 'applied', binding: { state: 'paused' }, grant: { state: 'revoked', revision: 3 }
+    })
     expect((await f.bindings.inspect({ operationId: input.operationId })).operation).toEqual(granted)
   })
   it('releases only stale grant routing after explicit relink while retaining original grant identity and receipt', async () => {

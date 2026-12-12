@@ -210,7 +210,7 @@ it('refuses an unknown renewal and never overwrites a saved account with damaged
   await accounts.save({ adapterId, token })
   const marker = join(directory, files().find(name => name.endsWith('/account'))!)
   writeFileSync(marker, lark.other)
-  await expect(accounts.list(adapterId)).rejects.toMatchObject(unconfirmed)
+  await expect(accounts.list(adapterId)).resolves.toMatchObject({ accountIds: [], unconfirmed: 1 })
   await expect(accounts.save(renewal)).rejects.toMatchObject(unconfirmed)
   expect(readFileSync(tokenPath(), 'utf8')).toBe(token)
   await accounts.save({ adapterId: 'slack', token: slack.token })

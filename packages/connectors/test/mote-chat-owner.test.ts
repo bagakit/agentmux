@@ -55,6 +55,33 @@ async function fixture(limit = 4, confirmedCreator = true) {
   fixtures.push(f); return f
 }
 
+it('keeps intake through private edits, allows reductions offline and rejects a reopened group generation', async () => {
+  const f = await fixture()
+  const assertReady = vi.fn(async () => { throw new Error('executor offline') })
+  const host = new MoteChatHost({ ...f.options, assertReady, ordinaryAudience: () => null })
+  const original = { ...f.incoming('mention', creator), conversationKind: 'group' as const }
+  const intake = host.groupAtIntake(original)!
+  const incoming = { ...original, group: { mote: intake } } as Parameters<typeof host.groupInputGuidance>[0]
+  const change = (revision: number, values: typeof f.input.values, extra = {}) => ({
+    operationId: 'edit-' + revision, target, expectedConnectionRevision: 1, expectedRevision: revision, values, ...extra
+  })
+  const reduced = { ...f.input.values, strangerMessageLimit: 0 }
+  await host.configure(change(1, reduced), context)
+  await host.configure(change(2, reduced, { mainIdentity: null }), context)
+  const groups = { ...reduced, enabled: false, groupsEnabled: true }
+  await host.configure(change(3, groups), context)
+  expect(host.groupAtIntake(original)).toEqual(intake)
+  await expect(host.groupInputGuidance(incoming, true)).resolves.toMatchObject({ reply: 'required' })
+  await host.configure(change(4, { ...groups, groupsEnabled: false }), context)
+  expect(assertReady).not.toHaveBeenCalled()
+  await expect(host.configure(change(5, groups), context)).rejects.toThrow('executor offline')
+  await f.host.configure(change(5, groups), context)
+  await expect(host.groupInputGuidance(incoming, true)).rejects.toMatchObject({ code: 'MOTE_CHAT_ROUTE_CHANGED' })
+  await f.connections.configure({ operationId: 'disable', expectedRevision: 1, connection: { ...f.connection, enabled: false } })
+  await expect(host.configure(change(6, groups, { mainIdentity: null, expectedConnectionRevision: 2 }), context)).resolves.toMatchObject({ configuration: { revision: 7 } })
+  expect(assertReady).toHaveBeenCalledTimes(1)
+})
+
 it('keeps configuration and original operation readable without launching, with exact trusted management and application ownership', async () => {
   const f = await fixture()
   expect((await f.host.inspect({ operationId: f.input.operationId }, context)).operation).toMatchObject({ action: 'configure', configuration: { creator, revision: 1 } })
