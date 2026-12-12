@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, watch, type FSWatcher } from 'node:fs'
+import { closeSync, fsyncSync, openSync, watch } from 'node:fs'
 import { link, lstat, mkdir, rm } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -126,14 +126,17 @@ export function createHostContextStorageRecoverySource(directory: string): Recov
       if (target.id === databaseName) return restoreMissingContextDatabase(member)
       return restoreMissingRecoveryFile(member.file, target.target, member.sha256)
     },
-    subscribe(changed) {
-      const watchers: FSWatcher[] = []
+    subscribe(changed, unavailable) {
       const targetPaths = new Set(targets.map(item => item.target))
       const watcher = watch(directory, (_event, name) => {
         if (name && targetPaths.has(join(directory, String(name)))) changed()
       })
-      watchers.push(watcher)
-      return () => { for (const item of watchers) item.close() }
+      watcher.on('error', error => {
+        watcher.close()
+        if (unavailable) unavailable({ sourceId, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_WATCH_UNAVAILABLE' })
+        else changed()
+      })
+      return () => watcher.close()
     }
   }
 }
