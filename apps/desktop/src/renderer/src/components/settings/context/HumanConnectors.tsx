@@ -30,7 +30,7 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
       const update = (result: Inventory | string) => {
         if (current) setResults(saved => ({ ...saved, [adapter.id]: result }))
       }
-      void api.userContext.call('context.accounts', { adapterId: adapter.id }).then(update, cause => update(presentError(cause)))
+      void api.userContext.call('context.accounts', { adapterId: adapter.id }).then(update, cause => update(presentError(cause).trim() || 'The Host did not confirm the saved accounts.'))
     }
     return () => { current = false }
   }, [active, revision])
@@ -51,19 +51,20 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
     const common = { icon: icon(adapter), keywords: adapter.id }
     for (const accountId of result.accountIds)
       rows.push({ ...common, id: adapter.id + ':' + accountId, title: adapter.mode === 'CLI' ? adapter.name : accountId,
-        description: adapter.mode === 'CLI' ? accountId : adapter.name, status: adapter.mode === 'CLI' ? 'Profile' : 'Saved', onOpen: () => open({ adapter, accountId }) })
+        description: adapter.mode === 'CLI' ? accountId : adapter.name, status: adapter.mode === 'CLI' ? 'Profile' : 'Saved', onOpen: () => open({ adapter, accountId, inventory: result }) })
     if (adapter.mode === 'API' && (result.hasDefault || result.custom))
       rows.push({ ...common, id: adapter.id + ':file', title: adapter.name, description: result.custom ? 'Custom token file' : 'Default token file',
-        status: 'File', onOpen: () => open({ adapter, file: true }) })
+        status: 'File', onOpen: () => open({ adapter, file: true, inventory: result }) })
   }
-  const loading = Object.keys(results).length < humanAdapters.length
+  const waiting = humanAdapters.filter(adapter => !results[adapter.id])
+  const loading = waiting.length > 0
   return <div className="context-account-picker">
     <div className="context-line">
       <h3>Personal accounts on this Host</h3>
       <Button onClick={() => refresh(n => n + 1)}>Refresh accounts</Button>
     </div>
     <ConnectorInstanceList items={rows} />
-    {loading && <p role="status">Loading accounts…</p>}
+    {loading && <p role="status">Looking for accounts on this Host · {waiting.map(adapter => adapter.name).join(', ')}</p>}
     {Array.from(issues, ([message, names]) => <div key={message} role="alert" className="context-notice">
       <strong>{names.join(' · ')}</strong>
       <p>{message}</p>
@@ -78,11 +79,11 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
     </div>
     <ConnectorTypeGrid items={humanAdapters.map(adapter => {
       const result = results[adapter.id]
-      const custom = typeof result !== 'string' && result?.custom
+      const inventory = typeof result !== 'string' ? result : undefined
       return { id: adapter.page, title: adapter.name, icon: icon(adapter), keywords: adapter.id,
         description: adapter.mode === 'CLI' && typeof result === 'string' ? 'Check local setup' :
-          custom ? 'Check custom file' : adapter.description,
-        onOpen: () => open(custom ? { adapter, file: true } : { adapter }) }
+          inventory?.custom ? 'Check custom file' : adapter.description,
+        onOpen: () => open({ adapter, ...(inventory && { inventory }), ...(inventory?.custom && { file: true }) }) }
     })} />
   </div>
 }
@@ -120,12 +121,11 @@ export function AccountPicker({ initialAdapter, initialAccountId, initialFile, .
   }
   const changeAccount = () => { props.onReset('change'); acknowledge(target); select(undefined) }
   return selected ? <div className="context-account-picker">
-    {!props.initialAccount && <div><Button onClick={changeAccount}>Change account</Button></div>}
     {requested && <p role="status">Your {selected.adapter.name} draft is still open. Choose Change account to switch to {requested.name}{initialAccountId && <> <code>{initialAccountId}</code></>}.</p>}
     <AccountEditor selection={selected} changeAccount={changeAccount} {...props}
       onVerified={(adapterId, accountId, fromFile) => {
-        // Rechecking the same file selection must still verify the original account.
-        if (fromFile || selected.file) select(accountSelection(selected.adapter, accountId, fromFile))
+        // Recheck this exact account or file even if the directory changes.
+        select(accountSelection(selected.adapter, accountId, fromFile))
         props.onVerified(adapterId, accountId, fromFile)
       }} />
   </div> : <HumanDirectory active={props.active} open={value => { acknowledge(target); select(value) }} />

@@ -9,7 +9,13 @@ import { useContextRead } from './useContextRead'
 import { HumanConnectorIcon, type HumanAdapter, TokenSetup, SetupHelp, tokenVariable } from './HumanConnectorCatalog'
 
 type Account = UserContextResultMap['context.account']
-export type Selection = { adapter: HumanAdapter; accountId?: string; file?: boolean; expectedFileAccount?: string }
+export type Selection = {
+  adapter: HumanAdapter
+  accountId?: string
+  file?: boolean
+  expectedFileAccount?: string
+  inventory?: UserContextResultMap['context.accounts']
+}
 export type AccountEvents = {
   initialAccount?: string | undefined
   onVerified(adapterId: string, accountId: string, fromFile: boolean): void
@@ -23,17 +29,31 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
   const fixed = profile ? original?.accountId ?? selection.accountId : undefined
   const [managed, bind] = useState(selection.accountId ?? (profile ? initialAccount : undefined))
   const [verified, setVerified] = useState<Account | undefined>(() => initialAccount ? { adapterId: adapter.id, accountId: initialAccount } : undefined)
-  const { page, error, reload } = useContextRead(active && !verified && !fixed, 'context.accounts', { adapterId: adapter.id })
+  // Reuse the directory only to present this editor. Verification always asks
+  // the Host about the selected identity, even when listing is still pending.
+  const [inventory, forgetInventory] = useState(selection.inventory)
+  const read = useContextRead(active && !verified && !fixed && !inventory, 'context.accounts', { adapterId: adapter.id })
+  const page = inventory ?? read.page
+  const error = read.error === undefined ? undefined : read.error.trim() || 'The Host returned no details.'
+  const loading = !page && !error && !fixed
+  function reload() {
+    forgetInventory(undefined)
+    read.reload()
+  }
   const profiles = page?.accountIds ?? []
   const selected = managed ? profiles.find(id => id === managed) : profiles.length === 1 ? profiles[0] : undefined
   const accountId = profile ? fixed ?? verified?.accountId ?? selected : managed ?? (original && page?.accountIds.includes(original.accountId) ? original.accountId : undefined)
   const [failure, setFailure] = useState<ReturnType<typeof describeError> & { fileMismatch?: true }>()
-  const [pending, setPending] = useState(false)
+  const [operation, setOperation] = useState<'check' | 'save'>()
+  const pending = !!operation
   const [updating, setUpdating] = useState(false)
   const token = useRef<HTMLInputElement>(null)
   const generation = useRef(0)
   useLayoutEffect(() => {
-    if (!active) setPending(false)
+    if (!active) {
+      setOperation(undefined)
+      forgetInventory(undefined)
+    }
     return () => { generation.current++ }
   }, [active])
 
@@ -48,7 +68,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
     if (token.current) token.current.value = ''
     const request = ++generation.current
     onReset?.('check')
-    setPending(true)
+    setOperation(save ? 'save' : 'check')
     setVerified(undefined)
     setFailure(undefined)
     const identity = { adapterId: adapter.id, ...(accountId && { accountId }) }
@@ -76,24 +96,24 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
     } catch (cause) {
       if (request === generation.current) setFailure(describeError(cause))
     } finally {
-      if (request === generation.current) setPending(false)
+      if (request === generation.current) setOperation(undefined)
     }
   }
 
   const refreshProfiles = <Button disabled={pending} onClick={() => { bind(undefined); setFailure(undefined); reload() }}>Refresh profiles</Button>
-  if (!fixed && !page && !verified && !error) return <p role="status">Loading accounts…</p>
-  const custom = !profile && (page?.custom || failure?.detail === tokenVariable(adapter))
-  const editing = !profile && !verified && !custom && (updating || !file && !accountId)
-  const showFile = file || custom || page?.hasDefault && !accountId
+  const custom = !profile && (page?.custom || failure?.detail === tokenVariable(adapter) || failure?.code === 'HUMAN_ACCOUNT_CUSTOM')
+  const editing = !profile && !verified && !custom && (updating || !!page && !file && !accountId)
+  const showFile = file || custom || !page || page.hasDefault && !accountId
   const checkButton = <Button onClick={() => check(false)} disabled={!active || pending || profile && !accountId}
     variant={verified || editing ? 'secondary' : 'primary'}>{pending ? 'Checking…' : editing ? 'Check token file' : verified || failure ? 'Check again' : 'Check account'}</Button>
+  const change = changeAccount && <Button onClick={changeAccount}><SemanticIcon name="action.edit" size={13} aria-hidden="true" />Change account</Button>
   if (verified && changeAccount) return <div className="verified-account" data-account-editor={adapter.id}>
     <HumanConnectorIcon adapterId={adapter.id} size={27} />
     <details>
       <summary><strong>{adapter.name}</strong> <span>Verified</span></summary>
       <div role="status">Verified user <code>{verified.accountId}</code> {checkButton}</div>
     </details>
-    <Button onClick={changeAccount}><SemanticIcon name="action.edit" size={13} aria-hidden="true" />Change account</Button>
+    {change}
   </div>
   return <div className="context-account-picker" data-account-editor={adapter.id}>
     <div className="context-line">
@@ -104,17 +124,23 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
           profile ? <p>Choose a local profile to read messages on demand. Credentials stay with the CLI.</p> :
           accountId ? <p><code>{accountId}</code></p> : null}
       </div>
+      {change}
       {verified && <div className="context-actions">
         {checkButton}
         {openSources && <Button variant="primary" onClick={() => openSources(verified.accountId, !profile && !managed)}>Open Sources</Button>}
       </div>}
     </div>
-    {failure && <p role="alert">{failure.message}</p>}
+    {operation === 'check' && <div><Button onClick={() => {
+      generation.current++
+      setOperation(undefined)
+    }}>Stop waiting</Button></div>}
+    {failure && <p role="alert">{failure.message.trim() || 'Account verification failed. Check the original account and try again.'}</p>}
     {!verified && profile && <>
       {fixed ? <p>Original profile <code>{fixed}</code></p> : error ? <div className="context-line context-notice" role="alert">
         <div><strong>Could not load local profiles</strong><p>{error}</p></div>
         {refreshProfiles}
       </div> :
+        loading ? <p role="status">Looking for local profiles on this Host…</p> :
         profiles.length ? <label>Local profile
           <NativeSelect disabled={pending} value={accountId ?? ''} onChange={e => { bind(e.target.value); setFailure(undefined) }}>
             {!accountId && <option value="">Choose a profile</option>}
@@ -134,14 +160,15 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
       </div>
     </>}
     {!verified && !profile && <>
-      {error && <div className="context-line context-notice" role="alert">
-        <div><strong>Could not load saved accounts</strong><p>{error}</p></div>
+      {(loading || error) && <div className="context-line context-notice" role={error ? 'alert' : 'status'}>
+        {error ? <div><strong>Could not load saved accounts</strong><p>{error}</p></div>
+          : <span>Looking for saved accounts. You can check {accountId || file || original ? 'this account' : 'the token file'} now.</span>}
         <Button onClick={reload}>Refresh accounts</Button>
       </div>}
       {custom && <TokenSetup adapter={adapter} source={tokenVariable(adapter)} />}
       {!editing && <div className="context-actions">
         {checkButton}
-        {!custom && <Button onClick={() => setUpdating(true)}>{accountId ? 'Update token' : 'Connect with a token'}</Button>}
+        {!custom && <Button disabled={pending} onClick={() => setUpdating(true)}>{accountId ? 'Update token' : 'Connect with a token'}</Button>}
       </div>}
       {editing && active && <>
         <label>{adapter.token}
