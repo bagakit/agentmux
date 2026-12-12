@@ -100,14 +100,20 @@ it('checks document rules at the Host, starts at activation, and writes one real
     const hooks = await host.automationHooks.call('automation.hooks',{target},person)
     expect(hooks.hooks[0]?.eventTypes).toEqual(['document'])
     expect(()=>parseAutomationHookResult('automation.hooks',{...hooks,hooks:[{...result,eventTypes:['video']}]},{target})).toThrow()
-    const threads = {dispatch:vi.fn(),isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
+    const dispatch = vi.fn(async () => ({ conversationId: 'thread', agentSessionId: 'worker', messageId: 'received' }))
+    const threads = {dispatch,isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
     host.runner.start({threads,resource:async()=>({path:'/homes'})})
     vi.mocked(Date.now).mockReturnValue(time*1000)
     page()
     await host.runner.poll()
+    await host.runner.poll()
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    const args = JSON.stringify(dispatch.mock.calls)
+    expect(args).toContain('Review')
+    for (const detail of ['Do not retain', 'ou_editor', source.channelId]) expect(args).not.toContain(detail)
     const range = {target,from:0,to:time*1000+1}
     const history = await host.automationHooks.call('automation.history',range,person)
-    expect(parseAutomationHookResult('automation.history',history,range).events).toMatchObject([{execution:{event:'document',count:1}}])
+    expect(parseAutomationHookResult('automation.history',history,range).events).toMatchObject([{execution:{event:'document',count:1,status:'accepted'}}])
     const events = await host.owner.call('context.events',{subscriptionId:ref.subscriptionId},{...person,agent:{agentSessionId:'main',hostId:'local'}})
     expect(events.events).toMatchObject([{kind:'document',senderId:'ou_editor',text:''}])
     const receiptId = history.events[0]!.id

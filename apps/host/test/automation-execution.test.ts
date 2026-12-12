@@ -32,6 +32,13 @@ function live(accountId=source.accountId) {
   return {f,threads,start,edit,advance,poll,page,message}
 }
 
+it('rejects document events on chat subscriptions before collection', async () => {
+  const { f, edit } = live()
+  await f.grant(ref.subscriptionId, privateFields.channelId)
+  await expect(edit({ ...group, event: 'document' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(f.collect).not.toHaveBeenCalled()
+})
+
 it('keeps approved native hits independent of history, Main heartbeat and review, with bounded debounce and restart',async()=>{
   const {f,threads,start,edit,advance,poll,page,message} = live(privateFields.accountId)
   await f.grant(ref.subscriptionId,privateFields.channelId)
@@ -61,7 +68,7 @@ it('keeps approved native hits independent of history, Main heartbeat and review
   expect(threads.dispatch).toHaveBeenCalledTimes(2)
   const body = threads.dispatch.mock.calls[1]![1]
   expect(body).toContain(group.prompt)
-  expect(body).toContain('2 messages')
+  expect(body).toContain('2 events')
   const history = await f.history()
   expect(history.events.map(e=>e.execution?.status)).toEqual(['accepted','accepted'])
   expect(f.collect.mock.calls[0]![0]).toMatchObject({accountId:privateFields.accountId,channelId:privateFields.channelId})
