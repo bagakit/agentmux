@@ -87,3 +87,8 @@
 .context-sharing-facts dt { font-size: var(--fs-meta); color: var(--text-3); }
 .context-sharing-facts dd { color: var(--text); margin: 0; overflow-wrap: anywhere; }
 .context-sharing-facts + .context-actions { gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.context-settings .hook-activity { min-width: 0; }
+.hook-activity > section { padding: var(--sp-3); background: var(--surface-1); border-radius: var(--radius); margin-top: var(--sp-2); }
+.hook-activity .context-grant-target { margin: 0; }
+.hook-activity summary { margin-top: var(--sp-2); color: var(--text); cursor: pointer; }
+.hook-activity + .context-actions { margin-top: var(--sp-2); }

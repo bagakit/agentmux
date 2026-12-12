@@ -4,6 +4,7 @@ import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
 import type { AutomationHook, AutomationHookParamsMap, AutomationConversationChoice, AutomationConversationTarget } from '@agentmux/core'
 import { hookLabels, threadLabels, type HookRule } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
+import { HookDestinationPicker } from './HookDestinationPicker'
 
 type RuleInput = NonNullable<AutomationHookParamsMap['automation.hook']['rule']>
 type Place = NonNullable<RuleInput['thread']> | AutomationConversationTarget['kind']
@@ -32,8 +33,9 @@ function milliseconds(seconds: string) {
   return /^\d+(?:\.\d{1,3})?$/.test(seconds) ? Math.round(Number(seconds) * 1000) : NaN
 }
 
-export function HookRuleEditor({ event, rule, available, executable, saving, onSave, receiving, drafts, draftKey, moteName, source, subscriptionId }: {
+export function HookRuleEditor({ event, rule, available, executable, saving, onSave, receiving, drafts, draftKey, moteName, source, subscriptionId, target, active, hooks }: {
   drafts: HookDrafts; draftKey: string
+  target: AutomationHookParamsMap['automation.hooks']['target']; active: boolean; hooks: readonly AutomationHook[]
   event: HookRule['event']; receiving: boolean | undefined; rule: HookRule | undefined; available: boolean; executable: boolean; saving: boolean
   moteName: string; source: AutomationHook['source']; subscriptionId: string
   onSave(enabled: boolean, input: RuleInput): Promise<boolean>
@@ -97,13 +99,10 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
         {(['reuse','shared','thread','mote','agent','per-occurrence'] as const).map(value =>
           <option key={value} value={value}>{places[value]}</option>)}
       </NativeSelect></label>
-      {(draft.place === 'thread' || draft.place === 'agent') && <label>
-        {draft.place === 'agent' ? 'Persistent Agent ID' : 'Thread ID'}
-        <Textarea rows={3} spellCheck={false} aria-label="Hook destination ID" value={draft.id} onChange={e => setDraft({...draft,id:e.target.value.trim()})}/>
-      </label>}
+      {active && (draft.place === 'thread' || draft.place === 'agent') && <HookDestinationPicker
+        key={draftKey + draft.place} kind={draft.place} target={target} hooks={hooks}
+        value={draft.id} onChange={id => setDraft({ ...draft, id })} />}
       {draft.place === 'mote' && <p>New events go to this Mote’s current private Main, even after a handoff. Count only.</p>}
-      {draft.place === 'thread' && <p>Use threadId from amux schedule history or amux automation history in this Mote. Only reusable internal Threads without message access can be joined. Count only.</p>}
-      {draft.place === 'agent' && <p>Use a private member’s targetAgentId from amux schedule inspect. Events follow the Agent across Sessions. Count only.</p>}
       {draft.place === 'per-occurrence' && <p>Each batch starts a separate Thread with the match count.</p>}
       {draft.place === 'shared' && <p>Shared Threads receive only the match count. Other schedules and hooks can use this Thread.</p>}
       {draft.place === 'reuse' && <>

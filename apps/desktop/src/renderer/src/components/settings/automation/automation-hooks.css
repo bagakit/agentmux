@@ -11,6 +11,16 @@
 .hook-edit-context__save .human-connector-icon { margin: 0 var(--sp-1); }
 .hook-rule fieldset > p { margin-top: calc(-1 * var(--sp-2)); }
 .hook-rule textarea { resize: vertical; min-height: 5rem; }
+.hook-destination, .hook-destination__choices { display: grid; min-width: 0; gap: var(--sp-2); }
+.hook-destination { max-width: 32rem; }
+.hook-destination textarea { min-height: 3.5rem; }
+.hook-destination p, .hook-destination details { margin: 0; font-size: var(--fs-meta); }
+.hook-destination__choices { padding: var(--sp-3); background: var(--surface-1); border-radius: var(--radius); }
+.hook-destination__rows { max-height: 13rem; overflow: auto; }
+.hook-destination__rows button { display: grid; width: 100%; gap: var(--sp-1); padding: var(--sp-2); background: transparent; border: 0; text-align: start; cursor: pointer; color: var(--text-2); font: inherit; font-size: var(--fs-meta); }
+.hook-destination__rows button + button { border-top: 1px solid var(--line-soft); }
+.hook-destination__rows button:is(:hover, [aria-current=true]) { background: var(--surface-2); }
+.hook-destination__rows button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .hook-timing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); max-width: 32rem; }
 .hook-source summary { cursor: pointer; width: fit-content; color: var(--text-2); }
 .hook-source .hook-preview { gap: var(--sp-3); }

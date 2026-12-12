@@ -5,6 +5,11 @@ export function ConversationTitle({ source }: { source: ContextSource }) {
   return <h3><HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>
 }
 
+export function GrantTarget({ name, source }: { name: string; source: ContextSource }) {
+  return <p className="context-grant-target"><strong>{name}</strong> · {humanConnectorName(source.adapterId)} · <code>{source.channelId}</code>
+    <br />Account <code>{source.accountId}</code></p>
+}
+
 export function MessageBody({ event, truncated }: { event: ContextSignal; truncated?: boolean }) {
   return <div className="context-message">
     <p><code>{event.senderId}</code> · {event.kind} · {new Date(event.at).toLocaleString()}

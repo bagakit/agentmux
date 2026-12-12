@@ -10,7 +10,7 @@ import { validateScheduleRpcResult, type ScheduleResultMap } from '@agentmux/cor
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleOccurrence, ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
 import { calendarPlanStatus, deliveryLabel, editableCalendarOccurrence, needsAttention, turnLabel } from '../lib/mote-calendar-range'
-import { hookLabels } from '../lib/mote-automation'
+import { hookLabels, hookStatus } from '../lib/mote-automation'
 import { useCalendarHooks } from '../lib/mote-calendar-hooks'
 import { api } from '../lib/api'
 import type { CalendarSchedule } from '../lib/mote-calendar-range'
@@ -48,11 +48,6 @@ function eventHeadline(label: string) {
   const firstClause = label.split(/[，。！？；]|[.!?;](?=\s|$)/u, 1)[0]?.trim() || label
   const preview = firstClause.match(/^.{1,72}/u)?.[0]
   return preview && preview.length < firstClause.length ? preview.trimEnd() + '…' : firstClause
-}
-
-const hookStatus = {
-  pending: 'Matched · Pending', accepted: 'Input accepted', unknown: 'Outcome unknown',
-  cancelled: 'Cancelled', completed: 'Completed', failed: 'Failed'
 }
 
 function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: number) {

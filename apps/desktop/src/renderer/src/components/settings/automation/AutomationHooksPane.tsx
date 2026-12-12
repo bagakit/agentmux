@@ -8,6 +8,7 @@ import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnecto
 import { selectedSubscription } from '../context/ContextHome'
 import { AutomationFlow } from './AutomationFlow'
 import { HookPreview } from './HookPreview'
+import { HookActivity } from './HookActivity'
 import { HookRuleEditor, type HookDrafts } from './HookRuleEditor'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
@@ -101,6 +102,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             <Button onClick={() => onNavigate('context-subscriptions', route)}>Subscriptions</Button>
             <Button onClick={() => onNavigate('context-access', route)}>Access &amp; Permissions</Button>
           </div>
+          {active && <HookActivity name={home.name} target={home.target} source={source} subscriptionId={subscriptionId} />}
           <div className="context-line">
             <div><h4>Calendar records</h4><p>At a heartbeat, record new unread activity without message text. This does not run a Hook. Turning it off stops Calendar records only. Neither rules nor records mark messages as reviewed.</p></div>
             <Switch aria-label={'Record activity in Calendar for ' + chat}
@@ -130,18 +132,19 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
           <details><summary>What can Main see?</summary>
             <p>This Mote’s private Main can see the subscription ID, account, chat and calendar setting. Managing hooks grants no message access to Main. Check Access &amp; Permissions for its separate reading limits.</p>
           </details>
-          <section aria-label="Event execution rules">
+          {(available || !!hook.rules?.length) && <section aria-label="Event execution rules">
             <h4>Event execution rules</h4>
             <p>Enabled rules run the Mote when matching chat events arrive. Pausing a rule stops that rule’s event execution. Calendar records and Main’s management permission stay independent.</p>
             {hookEvents.map(event => {
               const rule = hook.rules?.find(item => item.event === event)
               return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule}
+                target={home.target} active={active} hooks={page.hooks}
                 drafts={drafts} draftKey={JSON.stringify([key, subscriptionId, event])}
                 receiving={hook.context?.receiving} executable={!!executable} available={available} saving={save.saving}
                 moteName={home.name} source={source} subscriptionId={subscriptionId}
                 onSave={(enabled, input) => change(hook, { enabled, rule: input })} />
             })}
-          </section>
+          </section>}
         </li>
       })}</ul> : <p>{selected ? 'This subscription is unavailable. Check access for this Mote or show all chats.'
         : after ? 'No more chats.' : 'Share a chat with this Mote in Access & Permissions before setting up rules.'}</p>}

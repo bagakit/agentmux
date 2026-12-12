@@ -1,7 +1,11 @@
-import type { AutomationHook } from '@agentmux/core'
+import type { AutomationHook, AutomationHookExecution } from '@agentmux/core'
 import type { MoteScheduleThreadPolicy } from '@agentmux/core/schedule-rpc'
 
 export type HookRule = NonNullable<AutomationHook['rules']>[number]
+export const hookStatus = {
+  pending: 'Matched · Pending', accepted: 'Input accepted', unknown: 'Outcome unknown',
+  cancelled: 'Cancelled', completed: 'Completed', failed: 'Failed'
+} satisfies Record<AutomationHookExecution['status'], string>
 export const hookEvents = ['group', 'mention', 'direct'] as const
 export const hookLabels = {
   group: 'Group messages',
