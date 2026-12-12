@@ -24,7 +24,6 @@ import type { AppConfig, ComposerShortcut, SessionSnapshot } from '../../../shar
 import { configValuesEqual } from '../../../shared/config-edit'
 import type { AgentCatalogEntry } from '@agentmux/core'
 import { postureChoice } from '@agentmux/core/agent-posture'
-import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
 import { sameMoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
 import { SCRATCH_WORKSPACE_ID, workspaceOwnsSessionPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
@@ -57,7 +56,7 @@ import { composerFollowUpReading, followUpInsertion, type ComposerFollowUpSource
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { ComposerFeedback, useComposerFeedback } from './ComposerFeedback'
-import { createSessionServiceNoticeSelector } from '../lib/session-service-notices'
+import { createSessionServiceNoticeSelector, originalDeliveryRunChanged } from '../lib/session-service-notices'
 import { useRunService } from '../lib/run-service-projection'
 import { SessionMailbox } from './SessionMailbox'
 import { useComposerInputHistory, type ComposerInputReading } from '../lib/use-composer-input-history'
@@ -134,7 +133,7 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
   const common = { id, hostId, workspacePath, processState, state: status.state,
     ...(nativeService === undefined ? {} : { nativeService }) }
   if (session.kind === 'terminal') return { ...common, kind: session.kind, control: session.control }
-  const { control, providerId, executorId, label, capabilities, inputEpoch, structuredPromptInput, nativeHandle, terminalFrontend,
+  const { control, providerId, executorId, label, capabilities, inputEpoch, structuredPromptInput, nativeHandle, observedNativeHandle, terminalFrontend,
     toolExecution, workPlacement, pendingInteraction, nativeConfiguration, nativeInformation,
     nativeBinding, nativeConfirmation, nativeSourceObservation, mainSessionActivity } = session
   return { ...common, kind: session.kind, control, providerId, executorId, label, capabilities,
@@ -143,12 +142,14 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
     continuity: status.continuity, continuityReason: status.continuityReason,
     ...(includeRecoveryFacts && session.continuityOperations ? { continuityOperations: session.continuityOperations } : {}),
     ...(inputEpoch === undefined ? {} : { inputEpoch }), ...(structuredPromptInput ? { structuredPromptInput } : {}),
+    ...(observedNativeHandle ? { observedNativeHandle } : {}),
     ...(nativeHandle ? { nativeHandle } : {}), ...(terminalFrontend ? { terminalFrontend } : {}),
     ...(toolExecution ? { toolExecution } : {}), ...(workPlacement ? { workPlacement } : {}),
     ...(pendingInteraction ? { pendingInteraction } : {}),
     ...(session.interactionResponseUnavailableReason ? { interactionResponseUnavailableReason: session.interactionResponseUnavailableReason } : {}),
     ...(nativeConfiguration ? { nativeConfiguration } : {}),
     nativeInformation, mainSessionActivity,
+    terminalPromptDelivery: visible ? session.terminalPromptDelivery : undefined,
     nativeTurnModel: session.nativeTurnModel,
     turnUsage: visible ? session.turnUsage : undefined,
     contextWindowUsage: visible ? session.contextWindowUsage : undefined,
@@ -198,26 +199,29 @@ function createComposerNoticeSelector() {
   }
 }
 
-// The mailbox retains this layout across Composer renders. Its methods need only
-// the supplied layout and the original rollover node, not the Composer's Session.
-function rolloverDeliveryLayout(pendingLayout: PendingDeliveryLayout | undefined, rolloverSurface: RefObject<HTMLDetailsElement | null>): PendingDeliveryLayout | undefined {
-  return pendingLayout ? {
-    ...pendingLayout,
+// Pending delivery floats above the same input as the follow-ups and rollover controls.
+function composerDeliveryLayout(layout: PendingDeliveryLayout | undefined, rollover: RefObject<HTMLDetailsElement | null>,
+  followUps: HTMLElement | null): PendingDeliveryLayout | undefined {
+  return layout ? {
+    ...layout,
     readOverlapTop(popup) {
-      const original = pendingLayout.readOverlapTop(popup), surface = rolloverSurface.current
-      if (!surface?.isConnected || surface.closest('[hidden], [inert]')) return original
-      const rect = surface.getBoundingClientRect()
-      return popup.left < rect.right && popup.right > rect.left && popup.top < rect.bottom && popup.bottom > rect.top
-        ? Math.min(original ?? rect.top, rect.top) : original
+      let top = layout.readOverlapTop(popup)
+      for (const surface of [rollover.current, followUps]) {
+        if (!surface?.isConnected || surface.closest('[hidden], [inert]')) continue
+        const rect = surface.getBoundingClientRect()
+        if (popup.left < rect.right && popup.right > rect.left && popup.top < rect.bottom && popup.bottom > rect.top)
+          top = Math.min(top ?? rect.top, rect.top)
+      }
+      return top
     },
     subscribe(onChange) {
-      const stop = pendingLayout.subscribe(onChange), resize = new ResizeObserver(onChange)
-      if (rolloverSurface.current) resize.observe(rolloverSurface.current)
+      const stop = layout.subscribe(onChange), resize = new ResizeObserver(onChange)
+      if (rollover.current) resize.observe(rollover.current)
+      if (followUps) resize.observe(followUps)
       return () => { stop(); resize.disconnect() }
     }
   } : undefined
 }
-
 
 /** Only an open tool row consumes this shortcut. Hidden rows read the current path on reveal. */
 function ActiveFileReference({ visible, workspaceId, onReference }: {
@@ -362,9 +366,9 @@ export function AgentSessionComposer({
   const queuedEntries = useObservedAppStore('composer', visible, consumerScope, (state) => state.agentSteerQueues?.[ownerKey] ?? EMPTY_QUEUE)
   const rollovers = queuedEntries.filter(entry => !entry.archived && entry.mainRollover)
   const rolloverSurface = useRef<HTMLDetailsElement>(null)
-  // The existing pending popup must clear the original continuation controls,
-  // just as it already clears an interaction card in this workface.
-  const deliveryLayout = useMemo(() => rolloverDeliveryLayout(pendingLayout, rolloverSurface), [pendingLayout, rollovers.length > 0])
+  const [followUpSurface, setFollowUpSurface] = useState<HTMLElement | null>(null)
+  const deliveryLayout = useMemo(() => composerDeliveryLayout(pendingLayout, rolloverSurface, followUpSurface),
+    [pendingLayout, rollovers.length > 0, followUpSurface])
   const openRollover = (entry: AgentSteerQueueEntry) => {
     const rollover = moteRolloverStart(ownerKey, entry)
     if (!rollover || !moteWorkface?.startRollover) return
@@ -472,7 +476,6 @@ export function AgentSessionComposer({
   const followUps: ComposerFollowUpSource | undefined = followUp && followUpScope ? {
     scope: followUpScope,
     ...composerFollowUpReading(followUp, originalHistory),
-    report: feedback.report,
     async insert(prompt, isCurrent) {
       const editor = insertionRef.current
       if (!editor) { feedback.report('输入框不可用，未写入'); return }
@@ -643,6 +646,7 @@ export function AgentSessionComposer({
   const capabilities = session?.kind === 'agent' ? session.capabilities : undefined
   const structuredInput = session?.kind === 'agent' && session.structuredPromptInput === true
   const runId = control?.run.runId
+  const delivery = session?.kind === 'agent' ? session.terminalPromptDelivery : undefined
   const canDrain = session?.kind === 'agent' && steerQueueCanEverDrain(session.processState)
   const continuityOperations = session?.kind === 'agent' ? session.continuityOperations : undefined
   const presentQueueEntry = useCallback((entry: AgentSteerQueueEntry) => {
@@ -675,8 +679,7 @@ export function AgentSessionComposer({
       recoveryNotSent,
       unconfirmed: entry.resumeInputReceipt ? !confirmedResumeInputDelivery(entry.resumeInputReceipt) && entry.resumeInputReceipt.state !== 'not-applied' : entry.inputReceipt ? entry.inputReceipt.persistence === 'observed' || entry.inputReceipt.status === 'unknown'
         : !recoveryNotSent && (Boolean(entry.inputIntakeStarted) || entry.promptCondition !== null && !entry.preparationInputNotApplied && (entry.status === 'deferred' || entry.status === 'failed')),
-      originalDeliveryRunChanged: runId !== undefined && entry.inputReceipt?.status === 'unknown' && entry.inputReceipt.control.state === 'dispatch-authorized' &&
-        agentInputDeliveryKey(entry.inputReceipt.control).expectedRun.runId !== runId,
+      originalDeliveryRunChanged: originalDeliveryRunChanged(entry.inputReceipt, runId),
       ...(storageWait ? { storageWait } : {}),
       ...(entry.awaitingExplicitSend ? { awaitingExplicitSend: true as const } : {}),
       wakesItself: runId !== undefined && steerEntryWakesItself(entry, runId),
@@ -697,6 +700,7 @@ export function AgentSessionComposer({
     <SessionMailbox pendingLayout={deliveryLayout} pendingDeliveryObscured={pendingDeliveryObscured}
         inlinePendingId={inlineRollover?.sessionId === ownerKey && inlineRollover.hostId === control?.hostId ? inlineRollover.operationId : undefined}
         key={sessionId} inputHistory={inputHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
+        unverifiedDelivery={delivery && delivery.run.runId === runId ? delivery : undefined}
         noticePresentation={feedback.failure ? { id: 'tool', content: <ComposerFeedback compact failure={feedback.failure} onDismiss={feedback.dismiss} /> } : undefined}
         progressSession={!source && !readOnly && session?.kind === 'agent' ? session : undefined}
         originalProgress={!readOnly ? source?.originalProgress : undefined}
@@ -756,7 +760,7 @@ export function AgentSessionComposer({
       onBlurCapture={inputHistory.cancelRecall} active={visible} aboveInput={draft => <>
         {!moteComposer ? aboveInput : null}{pending}
         {rollovers.length > 0 && moteWorkface?.startRollover ? <details ref={rolloverSurface} className="mote-conversation__muted" open={rollovers.length === 1}><summary>待承接到新对话的输入</summary>{rollovers.map(entry => <div className="mote-conversation__handoff" data-mote-rollover={entry.operationId} key={entry.operationId}><p style={{ margin: 0, flex: '1 1 12rem' }}>{entry.text.slice(0, 80)}</p><button className="small-button" style={{ flexShrink: 0 }} type="button" onClick={() => openRollover(entry)}>接到新对话</button></div>)}</details> : null}
-        {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} draft={draft} /> : null}
+        {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} draft={draft} surface={composerRef} onSurface={setFollowUpSurface} /> : null}
       </>} mailbox={mailbox}
       readPastedImage={api.ui.readPastedImage}
       preparingImage={attachments.preparingImage}

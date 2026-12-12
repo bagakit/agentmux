@@ -5,10 +5,10 @@ import type { ComposerInputReading } from './use-composer-input-history'
 
 export type ComposerFollowUpSource = {
   scope: string
+  settled: boolean
   /** A successful empty page withdraws the choices. A failed check can be retried. */
-  read(signal: AbortSignal): Promise<FollowUpReply | undefined | null>
-  observe?(onChange: (available: boolean) => void, signal: AbortSignal): Promise<{ closed?: AbortSignal; dispose(): void } | undefined>
-  report(message: string, retry?: () => Promise<void>): void
+  read(signal: AbortSignal): Promise<FollowUpReply | undefined | null | 'source-changed'>
+  observe(onChange: (available: boolean) => void, signal: AbortSignal): Promise<{ closed?: AbortSignal; dispose(): void } | undefined>
   insert(text: string, isCurrent: () => boolean): Promise<void>
 }
 export type FollowUpReply = NonNullable<AgentSessionHistoryReadPage['followUpReply']> & { revision: string }
@@ -38,7 +38,7 @@ type FollowUpTarget = {
 }
 
 /** Both input surfaces read the same original native tail. Observation only invalidates draft suggestions. */
-export function composerFollowUpReading(target: FollowUpTarget, original?: ComposerInputReading): Pick<ComposerFollowUpSource, 'read' | 'observe'> {
+export function composerFollowUpReading(target: FollowUpTarget, original?: ComposerInputReading): Pick<ComposerFollowUpSource, 'read' | 'observe' | 'settled'> {
   const { agentSessionId, nativeSource, runId, settled, turnId } = target
   const reference = original?.reference ?? { hostId: target.hostId, agentSessionId }
   const sameSource = (value: AgentSessionHistorySource | undefined) => value?.providerId === nativeSource.providerId &&
@@ -51,13 +51,14 @@ export function composerFollowUpReading(target: FollowUpTarget, original?: Compo
   }
   const sourceChanged = { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' }
   return {
+    settled,
     async read(signal) {
       const options = { source: 'native', kind: 'follow-ups', limit: 12, expectedRun: { runId } } as const
       try {
         const page = await (original ? original.readHistory(options, signal) : api.sessions.readHistory(reference, options, { signal }))
         if (page.hostId !== reference.hostId || page.agentSessionId !== agentSessionId || !sameSource(page.nativeSource)) {
           unavailable(sourceChanged, signal)
-          return null
+          return 'source-changed'
         }
         if (page.kind !== options.kind) { unavailable({ code: 'CONTROL_PROTOCOL_ERROR' }, signal); return null }
         const reply = page.followUpReply
@@ -65,7 +66,7 @@ export function composerFollowUpReading(target: FollowUpTarget, original?: Compo
           return { ...reply, revision: page.revision }
       } catch (error) { unavailable(error, signal); return null }
     },
-    ...(settled ? {} : { async observe(onChange, signal) {
+    async observe(onChange, signal) {
       try {
         const conversation = original?.conversation ?? { reference, port: api.conversation }
         // Opening may replay newer native notifications before the handle resolves.
@@ -75,14 +76,18 @@ export function composerFollowUpReading(target: FollowUpTarget, original?: Compo
           if (value.source.kind === 'native' && sameSource(value.source)) {
             nativeAvailable = value.kind === 'invalidated'
             onChange(nativeAvailable)
-          } else if (nativeAvailable !== false && value.source.kind === 'captured' && value.kind === 'invalidated') onChange(true)
+          } else if (!settled && nativeAvailable !== false && value.source.kind === 'captured' && value.kind === 'invalidated') onChange(true)
         }, { signal })
         const coverage = handle.coverage.find(value => value.source.kind === 'native' && sameSource(value.source))
         if (!coverage) {
           handle.dispose()
           throw sourceChanged
         }
-        if (nativeAvailable === undefined && (coverage.current === 'unavailable' || coverage.current === 'unsupported')) {
+        if (coverage.current === 'unsupported') {
+          handle.dispose()
+          return
+        }
+        if (nativeAvailable === undefined && coverage.current === 'unavailable') {
           nativeAvailable = false
           onChange(false)
         }
@@ -92,6 +97,6 @@ export function composerFollowUpReading(target: FollowUpTarget, original?: Compo
         unavailable(error, signal)
         throw error
       }
-    } })
+    }
   }
 }

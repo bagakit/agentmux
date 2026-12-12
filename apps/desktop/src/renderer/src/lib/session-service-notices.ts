@@ -1,13 +1,20 @@
+import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { nativeSourceUnconfirmed } from '../../../shared/agent-native-source'
 import { continuitySupervisionPresentation } from './continuity-supervision'
 import type { AgentSteerQueueEntry } from '../store'
 import { steerEntryTargetsRun, steerQueueCanEverDrain } from './agent-steer-queue-drain'
+import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
 import { errorIdentity } from '@agentmux/client-ui/error-presentation'
 import { agentPromptDeliveryServiceOutcome, agentSessionServiceOutcome, nativeSessionServiceOutcome, nativeSessionServiceCause, hookIngressServiceOutcome, hookDeliveryServiceOutcome, classifyServiceNotice, serviceNoticeToRender } from './service-window-notice'
 import type { ServiceNoticeItem } from './use-service-notices'
 import { activitySourceConflict, observeAgentSession } from './agent-observation'
 import { activityObservationPresentation } from '@agentmux/client-ui/agent-presentation'
+
+export function originalDeliveryRunChanged(receipt: AgentSteerQueueEntry['inputReceipt'], runId: string | undefined) {
+  return runId !== undefined && receipt?.status === 'unknown' && receipt.control.state === 'dispatch-authorized' &&
+    agentInputDeliveryKey(receipt.control).expectedRun.runId !== runId
+}
 
 const NO_QUEUE: readonly AgentSteerQueueEntry[] = Object.freeze([])
 
@@ -155,8 +162,14 @@ export function sessionServiceNotices(session: SessionSnapshot | undefined, queu
   }
   const problem = queue.find(entry => !entry.archived && (entry.status === 'deferred' || entry.status === 'failed' || entry.status === 'restoring' ||
     !steerEntryTargetsRun(entry, session.control.run.runId) || !steerQueueCanEverDrain(session.processState)))
+  const queueReceipt = problem?.inputReceipt && presentMessageDeliveryFailure({
+    error: problem.error, errorCode: problem.errorCode, inputReceipt: problem.inputReceipt, inputStopReceipt: problem.inputStopReceipt,
+    originalDeliveryRunChanged: originalDeliveryRunChanged(problem.inputReceipt, session.control.run.runId)
+  })
   if (problem) notices.push({ id: 'queue', occurrence: JSON.stringify([...identity, problem.operationId]),
-    notice: { kind: observationAvailable ? 'process-degraded' : 'indeterminate', notice: {
+    notice: { kind: observationAvailable ? 'process-degraded' : 'indeterminate', notice: queueReceipt
+      ? { step: queueReceipt.title, mode: queueReceipt.state, restore: queueReceipt.action }
+      : {
       step: problem.status === 'restoring' && sendingId === problem.operationId
         ? 'Restoring the Agent before execution'
         : problem.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED' ? 'The original send condition changed'

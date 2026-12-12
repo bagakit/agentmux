@@ -9,19 +9,22 @@ const IncludedIcon = semanticIconComponent('action.confirm')
 const WaitingIcon = semanticIconComponent('status.waiting')
 const MoreIcon = semanticIconComponent('navigation.disclosure')
 
-export function ComposerFollowUps({ source, draft }: { source: ComposerFollowUpSource; draft: string }) {
-  const { reply, checking, notice, choose, dismiss, retry } = useComposerFollowUps(source)
+export function ComposerFollowUps({ source, draft, surface, onSurface }: {
+  source: ComposerFollowUpSource; draft: string; surface: React.RefObject<HTMLElement | null>; onSurface: React.RefCallback<HTMLElement>
+}) {
+  const { reply, checking, notice, choose, dismiss, retry } = useComposerFollowUps(source, surface)
   if (!reply && !notice) return null
-  return <FollowUpChoices key={reply?.recordId} prompts={reply?.prompts ?? []} draft={draft} checking={checking}
+  return <FollowUpChoices onSurface={onSurface} key={reply?.recordId} prompts={reply?.prompts ?? []} draft={draft} checking={checking}
     onChoose={text => { if (reply) choose(reply, text) }}
     status={notice ? <div role="status" className="composer-follow-ups__status">
       {notice.message}
-      {notice.retry ? <button type="button" onClick={retry}>重新读取</button> : null}
+      {notice.retry ? <button type="button" className="composer-follow-ups__retry" onClick={retry}>重新读取</button> : null}
       <button type="button" aria-label="关闭追问提示" onClick={dismiss}>×</button>
     </div> : null} />
 }
 
-function FollowUpChoices({ prompts, draft, checking, status, onChoose }: {
+function FollowUpChoices({ prompts, draft, checking, status, onChoose, onSurface }: {
+  onSurface: React.RefCallback<HTMLElement>
   prompts: readonly string[]; draft: string; checking: string | undefined; status: React.ReactNode; onChoose(text: string): void
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -45,7 +48,7 @@ function FollowUpChoices({ prompts, draft, checking, status, onChoose }: {
       }}><span dir="auto">{line}</span><Icon size={14} aria-hidden="true" /></button>
   }
   return <div className="composer-follow-ups__anchor">
-    <section className="composer-follow-ups" aria-label="Suggested follow-ups" data-expanded={open} data-stack={extra.length}
+    <section ref={onSurface} className="composer-follow-ups" aria-label="Suggested follow-ups" data-expanded={open} data-stack={extra.length}
       onPointerEnter={event => { if (event.pointerType === 'mouse' && extra.length) setPreview(true) }}
       onPointerLeave={() => setPreview(false)}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close() }}

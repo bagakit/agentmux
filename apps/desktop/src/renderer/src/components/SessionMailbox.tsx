@@ -15,6 +15,7 @@ import { MailboxLocationContext } from './MailboxLocationContext'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import type { AgentInputSubmissionReceipt, AgentSessionUserMessage, AgentTimelineSnapshot, AgentMuxMessageMetadata, DurableAgentMuxMessage } from '@agentmux/core'
+import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
 import { projectSessionInputs } from '@agentmux/core/conversation'
 import { projectMailboxInputs, type MailboxInputRow } from '../lib/mailbox-input-projection'
@@ -210,12 +211,13 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
 }
 
 /** Folders project durable delivery facts; read receipts never advance delivery state. */
-export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false, inlinePendingId, system, queued: workbenchQueue, archiveOwner, timeline, progressSession, originalProgress, originalMail, progressUnavailable, visible = true, control: propControl, userMessages: propUserMessages, onArchiveQueued, onMoveQueuedToDraft, onMoveQueued, onSendQueued, onCancelQueuedPreparation, onCopyQueued, onEditQueued, receiptTerminal, sendImmediately = false, reading: baseReading, onRevealMessage, mailboxOrigin, children, pendingInteraction = false, noticePresentation, inputHistory, historyResourceReader, onHistoryVisible }: {
+export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false, inlinePendingId, system, queued: workbenchQueue, archiveOwner, timeline, progressSession, originalProgress, originalMail, progressUnavailable, visible = true, control: propControl, userMessages: propUserMessages, onArchiveQueued, onMoveQueuedToDraft, onMoveQueued, onSendQueued, onCancelQueuedPreparation, onCopyQueued, onEditQueued, receiptTerminal, sendImmediately = false, reading: baseReading, onRevealMessage, mailboxOrigin, children, pendingInteraction = false, noticePresentation, unverifiedDelivery, inputHistory, historyResourceReader, onHistoryVisible }: {
   pendingLayout?: PendingDeliveryLayout | undefined
   pendingDeliveryObscured?: boolean | undefined
   inlinePendingId?: string | undefined
   children?: (mailbox: ReactNode, pending: ReactNode, composerRef: import('react').RefObject<HTMLDivElement | null>) => ReactNode
   /** Presentation of an existing notice, shared by this mailbox and its right dock. */
+  unverifiedDelivery?: import('@agentmux/core').AgentTerminalPromptDeliveryState | undefined
   noticePresentation?: { id: string; content: ReactNode } | undefined
   pendingInteraction?: boolean
   inputHistory?: ReturnType<typeof useComposerInputHistory>
@@ -332,11 +334,32 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const archivedQueue = useMemo(() => archiveVisible && presentArchived ? archive.entries.flatMap(({ entry }) =>
     !archiveTarget || archivedInputMatchesSession(entry, archiveTarget.hostId, archiveTarget.agentSessionId) ? [presentArchived(entry)] : []) : [],
   [archiveVisible, archive.entries, archiveTarget, presentArchived])
+  // A storage acknowledgement can evict the hot row before the user reads
+  // the alert. Keep only that archived row for this attempt, never a send intent.
+  const deliveryKey = unverifiedDelivery && JSON.stringify([scope, unverifiedDelivery.run.runId, unverifiedDelivery.submissionId])
+  const [dismissedDelivery, dismissDelivery] = useState<string>()
+  const [retained, retain] = useState<{ key: string; row: ComposerQueuedMessage }>()
+  const current = unverifiedDelivery && workbenchQueue.find(entry => {
+    if (entry.inputReceipt?.status !== 'terminal-confirmed' || !entry.archived || !entry.inputOrigin) return false
+    const key = agentInputDeliveryKey(entry.inputReceipt.control)
+    return key.kind === 'prompt' && entry.inputOrigin.hostId === (effectiveControl ?? inputHistory?.reference)?.hostId &&
+      key.agentSessionId === (effectiveControl ?? inputHistory?.reference)?.agentSessionId &&
+      key.expectedRun.runId === unverifiedDelivery.run.runId && agentPromptInputId(key) === unverifiedDelivery.submissionId
+  })
+  const previous = retained && retained.key === deliveryKey ? retained.row : undefined
+  const deliveryRecord = current ?? (previous && !workbenchQueue.some(entry => entry.id === previous.id) ? previous : undefined)
+  useEffect(() => {
+    if (deliveryKey && deliveryRecord && deliveryKey !== dismissedDelivery) {
+      if (deliveryRecord !== previous) retain({ key: deliveryKey, row: deliveryRecord })
+    } else if (retained) retain(undefined)
+  }, [deliveryKey, deliveryRecord, dismissedDelivery, previous, retained])
   const queued = useMemo(() => {
-    if (!archivedQueue.length) return workbenchQueue
-    const workbenchIds = new Set(workbenchQueue.map(entry => entry.id))
-    return [...workbenchQueue, ...archivedQueue.filter(entry => !workbenchIds.has(entry.id))]
-  }, [workbenchQueue, archivedQueue])
+    const missing = !current && deliveryRecord && !archivedQueue.some(entry => entry.id === deliveryRecord.id)
+    const local = missing ? [...workbenchQueue, deliveryRecord] : workbenchQueue
+    if (!archivedQueue.length) return local
+    const workbenchIds = new Set(local.map(entry => entry.id))
+    return [...local, ...archivedQueue.filter(entry => !workbenchIds.has(entry.id))]
+  }, [workbenchQueue, archivedQueue, current, deliveryRecord])
   const previousScope = useRef(scope)
   const navigationGeneration = useRef(0)
   const [navigationFeedback, setNavigationFeedback] = useState<{ scope: string; key: string; message: string } | null>(null)
@@ -526,6 +549,8 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const inputProjection = useMemo(() => projectMailboxInputs({ hostId: inputMailboxHost, sourceHostId, groups: inputGroups, queued, retainedLocal: selectedQueue }),
     [inputMailboxHost, sourceHostId, inputGroups, queued, selectedQueue])
   const { pending, pendingIntents } = inputProjection
+  const unconfirmed = deliveryRecord && inputProjection.visibleQueue.find(entry =>
+    entry.id === deliveryRecord.id && !queuedInputAccepted(entry))
   const pendingPreview = useMemo(() => inlinePendingId ? pendingIntents.filter(item => item.id !== inlinePendingId) : pendingIntents, [pendingIntents, inlinePendingId])
   const pendingCount = pendingIntents.filter(item => !queuedInputAccepted(item)).length
   const hasUserInputs = pending.length + inputProjection.rows.length > 0
@@ -800,6 +825,13 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
     ;(popover.current!.showPopover as (options: { source: HTMLButtonElement }) => void)
       .call(popover.current, { source: trigger.current! })
   }
+  const inlineNotice = noticePresentation?.content ?? (unconfirmed && deliveryKey !== dismissedDelivery
+    ? <div className="composer-feedback" role="status" data-operation-id={unconfirmed.id}>
+        <span>已写入终端，Agent 接收未确认</span>
+        <button type="button" onClick={() => showUserMessages(unconfirmed.id)}>查看原消息</button>
+        <button type="button" aria-label="关闭投递提示" onClick={() => dismissDelivery(deliveryKey)}>×</button>
+      </div>
+    : null)
   const mailbox = <>
     <button ref={trigger} type="button" className="composer__mailbox" data-unread={unread > 0}
       aria-label={mailboxLabel}
@@ -975,5 +1007,5 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       onOwnerRemoved={() => popover.current?.hidePopover()}
       onEscapeKeyDown={event => { if (event.defaultPrevented) return; event.preventDefault(); popover.current?.hidePopover(); trigger.current?.focus({ preventScroll: true }) }} />
   </>
-  return children ? children(mailbox, visible ? <ComposerPendingDelivery surfaceRef={dock} returning={!open && motion.retaining} notice={noticePresentation?.content} suppressed={open || pendingDeliveryObscured} anchorRef={trigger} composerRef={composerRef} layout={pendingLayout} queued={pendingPreview} pendingInteraction={pendingInteraction} onSend={onSendQueued} onCancelPreparation={onCancelQueuedPreparation} onCopy={onCopyQueued} onEdit={onEditQueued} onArchive={onArchiveQueued} onMoveToDraft={onMoveQueuedToDraft} sendImmediately={sendImmediately} onMore={showUserMessages} /> : null, composerRef) : mailbox
+  return children ? children(mailbox, visible ? <ComposerPendingDelivery surfaceRef={dock} returning={!open && motion.retaining} notice={inlineNotice} suppressed={open || pendingDeliveryObscured} anchorRef={trigger} composerRef={composerRef} layout={pendingLayout} queued={pendingPreview} pendingInteraction={pendingInteraction} onSend={onSendQueued} onCancelPreparation={onCancelQueuedPreparation} onCopy={onCopyQueued} onEdit={onEditQueued} onArchive={onArchiveQueued} onMoveToDraft={onMoveQueuedToDraft} sendImmediately={sendImmediately} onMore={showUserMessages} /> : null, composerRef) : mailbox
 }
