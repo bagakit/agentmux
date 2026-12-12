@@ -64,6 +64,21 @@ export async function execute(cwd, env, args, nativeProcessBirth, executable = e
   return { events: stdout.split(/\r?\n/u).filter(Boolean).map(line => JSON.parse(line)), process: await identity, cleanup }
 }
 
+export async function withPrivateLogin(auth, operation) {
+  // Only the CLI consumes login bytes. No copy, config, history, user hooks or AgentMux endpoint.
+  const source = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json')
+  const login = join(auth, 'auth.json')
+  const before = await stat(source)
+  await symlink(source, login)
+  try {
+    return await operation()
+  } finally {
+    await unlink(login)
+    const after = await stat(source)
+    assert.ok(before.ino === after.ino && before.mtimeMs === after.mtimeMs, 'Login metadata changed during evaluation')
+  }
+}
+
 export async function run({ root, cwd, text, guide, ledger, nativeProcessBirth, entry }) {
   const bin = join(root, 'bin'), home = join(root, 'home'), auth = join(root, 'auth'), temp = join(root, 'tmp')
   for (const dir of [bin, home, auth, temp]) await mkdir(dir, { mode: 0o700 })
@@ -80,20 +95,8 @@ exit 64
   const env = { HOME: home, CODEX_HOME: auth, TMPDIR: temp, XDG_CONFIG_HOME: home, AGENTMUX_CLI: cli,
     SHELL: '/bin/sh', LANG: 'en_US.UTF-8', PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':') }
   assert.equal(execFileSync(cli, ['mote', '--skill'], { env, encoding: 'utf8' }), guide)
-  // Only the CLI consumes login bytes. No copy, config, history, user hooks or AgentMux endpoint.
-  const source = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json')
-  const login = join(auth, 'auth.json')
-  const before = await stat(source)
   const started = Date.now()
-  await symlink(source, login)
-  let receipt
-  try {
-    receipt = await execute(cwd, env, [...flags, '--output-schema', schemaPath, text], nativeProcessBirth)
-  } finally {
-    await unlink(login)
-    const after = await stat(source)
-    assert.ok(before.ino === after.ino && before.mtimeMs === after.mtimeMs, 'Login metadata changed during evaluation')
-  }
+  const receipt = await withPrivateLogin(auth, () => execute(cwd, env, [...flags, '--output-schema', schemaPath, text], nativeProcessBirth))
   const { events } = receipt
   const records = await readPrivateNativeRecords(auth)
   assert.equal(records.length, 1, 'Expected one fresh native record')

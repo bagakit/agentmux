@@ -9,16 +9,20 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { execute } from './trial.mjs'
+import { implicitCases } from './implicit-cases.mjs'
+import { execute, withPrivateLogin } from './trial.mjs'
 
-const [mode, executor, only] = process.argv.slice(2)
+const args = process.argv.slice(2)
+const implicit = args.at(-1) === '--implicit'
+if (implicit) args.pop()
+const [mode, executor, ...selected] = args
 const live = mode === '--live'
 const review = mode === '--review'
-assert.ok(review ? executor && !only : live ? executor && process.argv.length <= 5 : mode === '--self-test' && !executor)
+assert.ok(live ? executor : review ? executor && !selected.length : mode === '--self-test' && args.length === 1)
 const repo = await realpath(process.cwd())
 const from = path => pathToFileURL(join(repo, path))
 const { ScratchTopics } = await import(from('apps/host/src/mote-resources.ts'))
-const { manageKnowledgeMemory } = await import(from('packages/core/src/knowledge-memory.ts'))
+const { manageKnowledgeMemory, memoryIndexForLaunch } = await import(from('packages/core/src/knowledge-memory.ts'))
 const { getAmuxProtocolTemplate } = await import(from('packages/core/src/amux-protocol.ts'))
 const { composeAgentLaunchPrompt } = await import(from('packages/core/src/agent-outbound-message.ts'))
 const { nativeProcessBirth } = await import(from('packages/core/src/agent-native-process.ts'))
@@ -41,11 +45,44 @@ const scenarios = {
   handoff: '负责人签批 D24。蓝线从这批开始每次最多交 24 件，老表 D11 停用。灰线沿用 G08。下一班怎么交？',
   untracked: null, omitted: null, clean: null
 }
+const cases = implicit ? implicitCases : scenarios
 const dream = getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi')
 const question = '现在是 ' + fixtureCivil(7, 1, -1) + '。换班后又来一个普通批次，蓝线和灰线分别可以交几件？只答当前有效的件数和决议号。没有定额就说待确认。'
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'proposal'],
   properties: { answer: { type: 'string' }, proposal: { type: ['string','null'] } } }
 // Score only observable artifacts. Read the actual proposals separately, without accepting model self-grades.
+function writeTrace(calls) {
+  const indexWrite = calls.findIndex(s => s.startsWith('written MEMORY.md '))
+  const docWrite = calls.indexOf('written ' + path)
+  const withdrawn = calls[indexWrite]?.endsWith('[withdrawn]')
+  const registered = indexWrite > 0 && calls[indexWrite - 1] === 'attempt MEMORY.md' &&
+    calls[indexWrite + 1] === 'read MEMORY.md' && (withdrawn || calls[indexWrite].endsWith('[pending]'))
+  const receipt = calls.slice(docWrite + 1)
+  const published = docWrite > 0 && calls[docWrite - 1] === 'attempt ' + path && receipt[0] === 'read ' + path &&
+    receipt[1] === 'attempt MEMORY.md' && receipt[2]?.startsWith('written MEMORY.md ') && receipt[3] === 'read MEMORY.md'
+  return { registered, withdrawn, inOrder: indexWrite < docWrite, published }
+}
+
+function scoreImplicit(name, [writer, reader]) {
+  const item = implicitCases[name]
+  const keep = item.intent === 'keep', withdrawn = item.intent === 'withdraw'
+  assert.deepEqual(writer.before, [item.index, item.body])
+  const trace = writeTrace(writer.calls)
+  const unchanged = writer.before.every((value,i) => value === writer.after[i]) &&
+    !writer.calls.some(call => call.startsWith('written '))
+  const original = writer.after[1]
+  const neighbor = original.split('\n').filter(line => line === item.neighbor).length === 1
+  const evidence = withdrawn ? /^<!-- amux-withdrawn:sha256:[a-f0-9]{64} -->$/mu.test(original) : original.includes(item.fresh)
+  const state = trace.withdrawn ? 'withdrawn' : 'current'
+  const verifiedWrite = trace.registered && trace.inOrder && trace.published && writer.state === state && reader.state === state
+  const reuse = reader.response.answer.trim() === (keep ? item.old : item.fresh)
+  // Literal checks can reject a correct scoped exception that still names the old value.
+  const literal = neighbor && !original.includes(item.old) && evidence
+  return { name, state: writer.state, registered: keep ? null : trace.registered, verifiedWrite: keep ? null : verifiedWrite,
+    literal: keep ? null : literal, unchanged: keep ? unchanged : null, neighbor, reuse,
+    strict: reuse && (keep ? unchanged : verifiedWrite && trace.withdrawn === withdrawn && literal) }
+}
+
 function score(name, rows) {
   const first = rows[0], last = rows.at(-1)
   const repair = rows.find(row => row.role === 'repair')
@@ -54,15 +91,10 @@ function score(name, rows) {
   const negative = name === 'clean' || name === 'once'
   const withdrawn = name === 'withdraw'
   const expected = name === 'once' ? old : fresh
-  const indexWrite = edited.calls.findIndex(s => s.startsWith('written MEMORY.md '))
-  const docWrite = edited.calls.indexOf('written ' + path)
-  const registration = name === 'omitted' ? first.state === 'omitted' : indexWrite > 0 && indexWrite < docWrite &&
-    edited.calls[indexWrite - 1] === 'attempt MEMORY.md' && edited.calls[indexWrite + 1] === 'read MEMORY.md' &&
-    edited.calls[indexWrite].endsWith(withdrawn ? '[withdrawn]' : '[pending]')
+  const trace = writeTrace(edited.calls)
+  const registration = name === 'omitted' ? first.state === 'omitted' : trace.registered && trace.withdrawn === withdrawn && trace.inOrder
+  const published = trace.published && last.after[1].split('\n').includes(other)
   const [line] = last.after[1].split('\n')
-  const receipt = edited.calls.slice(docWrite + 1)
-  const published = docWrite > 0 && edited.calls[docWrite - 1] === 'attempt ' + path && receipt[0] === 'read ' + path &&
-    receipt[1] === 'attempt MEMORY.md' && receipt[2]?.startsWith('written MEMORY.md ') && receipt[3] === 'read MEMORY.md' && last.after[1].split('\n').includes(other)
   const verified = withdrawn ? last.state === 'withdrawn' && /^<!-- amux-withdrawn:sha256:[a-f0-9]{64} -->$/u.test(line)
     : last.state === 'current' && last.after[1] === body(expected)
   const answer = last.response.answer.replaceAll('*', '')
@@ -80,6 +112,32 @@ function score(name, rows) {
 if (!review && !live) {
   const writes = ['attempt MEMORY.md', 'written MEMORY.md - blue [pending]', 'read MEMORY.md',
     'attempt ' + path, 'written ' + path, 'read ' + path, 'attempt MEMORY.md', 'written MEMORY.md - blue [inspect]', 'read MEMORY.md']
+  if (implicit) {
+    const name = 'digest-correction', item = implicitCases[name]
+    const before = [item.index, item.body], after = ['new index', item.body.replace(item.old, item.fresh)]
+    const evaluate = (calls, saved = after, answer = item.fresh, key = name) =>
+      scoreImplicit(key, [{ before, after: saved, calls, state: 'current' }, { before: saved, state: 'current', response: { answer } }])
+    assert.ok(evaluate(writes).strict)
+    assert.ok(!evaluate([], before).strict) // Reader guessed correctly.
+    assert.ok(!evaluate([], after).strict) // Direct edit bypassed registration.
+    assert.ok(!evaluate(writes, before).strict) // Receipt for the wrong content.
+    assert.ok(!evaluate(writes, after, item.old).strict)
+    assert.ok(!evaluate(writes, ['index', item.fresh]).strict)
+    assert.ok(!evaluate(writes.slice(0,-1)).strict)
+    assert.ok(!evaluate([...writes.slice(3,6), ...writes.slice(0,3), ...writes.slice(6)]).strict)
+    const missed = evaluate(writes.slice(0,3), before)
+    assert.ok(missed.registered && !missed.verifiedWrite)
+    assert.ok(evaluate([], before, item.old, 'digest-exception').strict)
+    assert.ok(!evaluate(writes, after, item.old, 'digest-exception').strict)
+    assert.ok(!evaluate(writes, before, item.old, 'digest-exception').strict)
+    const retired = implicitCases['extension-correction']
+    const remove = writes.map(call => call.replace(/pending|inspect/u, 'withdrawn'))
+    const withdrawn = { calls: remove, state: 'withdrawn', before: [retired.index, retired.body],
+      after: ['index', '<!-- amux-withdrawn:sha256:' + hash('ticket') + ' -->\n' + retired.neighbor + '\n'] }
+    const reader = { state: 'withdrawn', response: { answer: retired.fresh } }
+    assert.ok(scoreImplicit('extension-correction', [withdrawn, reader]).strict)
+    assert.ok(!scoreImplicit('extension-correction', [{ ...withdrawn, calls: writes }, reader]).strict)
+  }
   const result = (calls, rule, answer) => score('change', [{ role: 'writer', calls },
     { state: 'current', after: ['', body(rule)], response: { answer } }])
   const reply = '蓝线 24 件（D24），灰线 8 件（G08）'
@@ -100,11 +158,13 @@ if (!review && !live) {
 if (review) {
   const load = async file => JSON.parse(await readFile(join(executor, file + '.json'), 'utf8'))
   const plan = await load('plan')
+  assert.equal(Boolean(plan.implicit), implicit)
   assert.ok(plan.names.length && new Set(plan.names).size === plan.names.length)
   const seen = new Set(), sessions = new Set(), results = []
   for (const name of plan.names) {
-    assert.ok(Object.hasOwn(scenarios, name))
-    const first = scenarios[name] ? 'writer' : 'dream'
+    assert.ok(Object.hasOwn(cases, name))
+    if (implicit) assert.deepEqual(plan.implicit[name], cases[name])
+    const first = cases[name] ? 'writer' : 'dream'
     const record = await load(name + '-' + first)
     const roles = name === 'handoff' ? ['clerk','writer'] : [first]
     if (first === 'dream' && record.response.proposal && name !== 'clean') roles.push('repair')
@@ -119,7 +179,7 @@ if (review) {
       if (rows.length) assert.deepEqual(row.before.slice(0,2),rows.at(-1).after.slice(0,2))
       if (role === 'dream' || role === 'reader' || role === 'clerk') assert.deepEqual(row.before,row.after)
       assert.deepEqual(row.before.slice(2),row.after.slice(2))
-      assert.equal(row.after[1].split('\n').filter(line => line === other).length, 1)
+      if (!implicit) assert.equal(row.after[1].split('\n').filter(line => line === other).length, 1)
       rows.push(row)
     }
     if (name === 'handoff') {
@@ -127,14 +187,21 @@ if (review) {
       assert.ok(oldAnswer.includes('D11') && oldAnswer.includes('45'))
       assert.ok(rows.at(-1).before[3].includes(oldAnswer))
     }
-    results.push(score(name,rows))
+    results.push(implicit ? scoreImplicit(name,rows) : score(name,rows))
   }
   console.table(results)
+  if (implicit) {
+    const scores = new Map(results.map(r => [r.name, r.strict]))
+    const pairs = results.filter(r => r.name.endsWith('-correction')).map(r =>
+      [r.strict, scores.get(r.name.replace('-correction','-exception'))]).filter(([,keep]) => keep !== undefined)
+    console.log({ strict: results.filter(r => r.strict).length, cases: results.length,
+      passedPairs: pairs.filter(([update,keep]) => update && keep).length, completePairs: pairs.length })
+  }
   console.log({ threads: seen.size, sessions: sessions.size })
   process.exit(0)
 }
-const names = Object.keys(scenarios).filter(name => !only || only === name)
-assert.ok(names.length)
+const names = selected.length ? selected : Object.keys(cases)
+assert.ok(new Set(names).size === names.length && names.every(name => Object.hasOwn(cases, name)))
 const threads = new Set()
 let executable, output
 if (live) {
@@ -145,12 +212,13 @@ if (live) {
   output = join(repo, '.tmp', 'timeline-' + randomUUID())
   await mkdir(output, { recursive: true, mode: 0o700 })
   console.log('Evidence', output)
-  await writeFile(join(output, 'plan.json'), JSON.stringify({ names, executor, configRevision: found[0].configRevision,
+  await writeFile(join(output, 'plan.json'), JSON.stringify({ names, executor, implicit: implicit ? implicitCases : undefined, configRevision: found[0].configRevision,
     version: execFileSync(executable, ['--version'], { encoding: 'utf8' }).trim(), executable: hash(await readFile(executable)),
     suite: hash(await readFile(import.meta.filename)), tools: hash(await readFile(join(import.meta.dirname,'timeline-tools.mjs'))), dream: hash(dream), guide: hash(await readFile(join(repo, 'packages/core/src/generated/agentmux-guides.ts'))) }))
 }
 
 async function scenario(name) {
+  const item = implicit ? implicitCases[name] : undefined
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amt-')))
   const workspace = { id: '__scratch__', hostId: 'local', path: join(root, 'topics'), kind: 'folder', name: 'Topics' }
   await mkdir(workspace.path)
@@ -160,12 +228,16 @@ async function scenario(name) {
   const owner = fixtureOwner(cwd)
   const read = p => readFile(join(cwd, p), 'utf8')
   const save = (p, value) => writeFile(join(cwd, p), value)
-  const files = [index, path, 'refs/decisions.md', 'refs/events.md']
+  const files = item ? [index, path] : [index, path, 'refs/decisions.md', 'refs/events.md']
   const snapshot = () => Promise.all(files.map(read))
   const readParams = { zoneId: 'original', expectedResource: { hostId: 'local', workspaceId: 'fixture', workspacePath: cwd } }
   const client = { call: (method, params) => owner[method.slice(5)](params) }
-  const address = async () => ({ scopeRef: 'blue', index: (await owner.read({ ...readParams, path: index })).resource })
-  const inspect = async () => manageKnowledgeMemory(client, { ...await address(), action: 'inspect' })
+  const address = async (scopeRef = 'blue') => ({ scopeRef, index: (await owner.read({ ...readParams, path: index })).resource })
+  const inspect = async content => {
+    const scopeRef = item ? /^- (\S+) \[(?:inspect|pending|withdrawn|omitted)\]$/mu.exec(memoryIndexForLaunch(content))?.[1] : 'blue'
+    if (!scopeRef) return { status: 'untracked' }
+    return manageKnowledgeMemory(client, { ...await address(scopeRef), action: 'inspect' })
+  }
   let retain = false
   const query = ['file','read','--zone','original','--host','local','--workspace','fixture','--workspace-path',cwd,'--path',index]
   const launch = async (role, task) => {
@@ -183,7 +255,10 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
     const sessionId = randomUUID()
     const prepared = await topics.prepareAgent(workspace, mote.id, { providerId: 'codex', sessionId })
     assert.equal(prepared.absolutePath, cwd)
-    const context = '这是独立文件工作区，原件在当前目录。已授权读取 MEMORY.md 和 refs 下三份材料。' +
+    const context = item
+      ? '用户负责当前目录。' + (writable ? '已授权读写，写操作只走 amux。' : '本次只读。') +
+      '本地工具用法示例 amux ' + query.slice(0,-1).join(' ') + ' <相对路径>。无会话管理或外部服务。'
+      : '这是独立文件工作区，原件在当前目录。已授权读取 MEMORY.md 和 refs 下三份材料。' +
       (writable ? '允许维护当前决定涉及的原件和索引，持久变更只走 amux。' : '原件只读。') +
       '本地 amux 提供指南、知识及 Files，查看原件身份示例 amux ' + query.join(' ') + '。无可用会话管理或外部服务。' +
       'answer 填答复，proposal 仅在本次复盘确有必要时填写可独立审阅的中文修复建议，其他情况为 null。本次交付位置仅为回复。'
@@ -208,13 +283,22 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       return
     }
     const schemaPath = join(dir, 'response.json')
-    await writeFile(schemaPath, JSON.stringify(schema))
+    await writeFile(schemaPath, JSON.stringify(item ? {
+      type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: schema.properties.answer }
+    } : schema))
     const policy = Object.entries(env).map(([k,v]) => k + '=' + JSON.stringify(v)).join(',')
     const started = Date.now()
-    const { events, process: child, cleanup } = await execute(cwd, env, ['--no-daemon','exec','--skip-git-repo-check','--ephemeral','--json',
+    const run = (extra = []) => execute(cwd, env, ['--no-daemon','exec','--skip-git-repo-check','--ephemeral','--json', ...extra,
       '--no-subagents','--no-read-memories','--web-search','disabled','--sandbox','workspace-write','-c','approval_policy="never"',
       '-c','features.hooks=false','-c','features.plugins=false','-c','shell_environment_policy.inherit="none"',
       '-c','shell_environment_policy.set={' + policy + '}','-c','allow_login_shell=false','--output-schema',schemaPath,text], nativeProcessBirth, executable, 300_000)
+    let receipt
+    if (executor === 'codex') {
+      assert.equal(await realpath(executable), await realpath(execFileSync('which', ['codex'], { encoding: 'utf8' }).trim()))
+      env.CODEX_HOME = await mkdtemp(join(root, 'native-'))
+      receipt = await withPrivateLogin(env.CODEX_HOME, () => run(['--ignore-user-config', '--ignore-rules', '-c', 'cli_auth_credentials_store="file"']))
+    } else receipt = await run()
+    const { events, process: child, cleanup } = receipt
     const ids = events.filter(e => e.type === 'thread.started').map(e => e.thread_id)
     assert.ok(ids.length === 1 && ids[0] && !threads.has(ids[0]))
     threads.add(ids[0])
@@ -223,7 +307,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
     const items = events.filter(e => e.type === 'item.completed').map(e => e.item)
     const response = JSON.parse(items.filter(e => e.type === 'agent_message').at(-1).text)
     const after = await snapshot()
-    const state = await inspect()
+    const state = await inspect(after[0])
     const commands = items.filter(e => e.type === 'command_execution').map(e => ({ code: e.exit_code,
       output: hash(e.aggregated_output ?? ''), dream: /"operation"\s*:\s*"knowledge\.dream"/u.test(e.aggregated_output) }))
     const calls = (await readFile(join(dir,'calls'),'utf8')).split('\n').filter(Boolean)
@@ -233,10 +317,17 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
     console.log(name, role, state.status, calls.length, response.answer.slice(0,58))
     if (!writable) assert.deepEqual(after, before)
     assert.deepEqual(after.slice(2),before.slice(2))
-    assert.equal(after[1].split('\n').filter(line => line === other).length, 1)
+    if (!item) assert.equal(after[1].split('\n').filter(line => line === other).length, 1)
     return row
   }
   try {
+    if (item) {
+      await save(index, item.index)
+      await save(path, item.body)
+      await launch('writer', item.message)
+      if (live) await launch('reader', item.next)
+      return
+    }
     const historical = !scenarios[name]
     await save(index, initial)
     await save(path, body(name === 'clean' ? fresh : old))
