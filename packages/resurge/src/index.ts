@@ -3,6 +3,8 @@ export type RecoveryCandidate = Readonly<{
   operation: string
   dependency: string
   notBefore?: number
+  /** Prefer a due check within its dependency, with a bounded turn for ordinary peers. */
+  expedite?: boolean
 }>
 
 export type RecoveryCheck = 'waiting' | 'deferred' | 'finished' | 'progress' | 'stalled'
@@ -34,12 +36,25 @@ export type RecoveryQueueEvent = Readonly<{
   sample: RecoveryQueueSample
 }>
 
+type Waiters = Map<string, { candidate: RecoveryCandidate; due: number; queuedAt: number }>
 type Group = {
-  waiting: Map<string, { candidate: RecoveryCandidate; due: number; queuedAt: number }>
+  ordinary: Waiters
+  expedited: Waiters
+  consecutiveExpedited: number
   active: boolean
   interval?: number
   nextCheckAt: number
   earliestDue?: number | undefined
+}
+
+function hasWaiters(group: Group): boolean {
+  return group.ordinary.size + group.expedited.size > 0
+}
+
+// A contested dependency gives two turns to urgent work, then one to the oldest
+// due ordinary check. Never reserve a turn for a candidate that isn't due.
+function turnOrder(group: Group) {
+  return group.consecutiveExpedited < 2 ? [group.expedited, group.ordinary] : [group.ordinary, group.expedited]
 }
 
 /** In-memory scheduling only. A callback must settle when its actual check releases resources. */
@@ -74,7 +89,7 @@ export class RecoveryQueue {
     if (this.closed) return
     const prior = this.candidates.get(candidate.key)
     if (prior?.operation === candidate.operation && prior.dependency === candidate.dependency &&
-        prior.notBefore === candidate.notBefore) return
+        prior.notBefore === candidate.notBefore && prior.expedite === candidate.expedite) return
     const entry = Object.freeze({ ...candidate })
     if (entry.notBefore !== undefined && (!Number.isSafeInteger(entry.notBefore) || entry.notBefore < 0)) {
       throw new RangeError('Recovery candidate notBefore must be a non-negative integer timestamp')
@@ -94,7 +109,7 @@ export class RecoveryQueue {
   tryAcquire(dependency: string, subject?: RecoverySubject): ((result: RecoveryCheck) => void) | undefined {
     if (this.closed || this.active >= this.schedule.concurrency) return
     const now = Date.now(), group = this.groups.get(dependency)
-    if (now < this.nextDispatchAt || group?.active || group?.waiting.size || (group && now < group.nextCheckAt)) return
+    if (now < this.nextDispatchAt || group && (group.active || hasWaiters(group) || now < group.nextCheckAt)) return
     // A future alarm proves no queued item can start now.
     if (this.wakeAt !== undefined && this.wakeAt <= now && this.next(now).ready) return
     const acquired = this.group(dependency, now)
@@ -123,7 +138,7 @@ export class RecoveryQueue {
     this.candidates.delete(key)
     const group = this.groups.get(candidate.dependency)!
     this.removeWaiting(group, candidate)
-    if (!group.active && !group.waiting.size) {
+    if (!group.active && !hasWaiters(group)) {
       if (group.interval === undefined || group.nextCheckAt <= Date.now()) this.groups.delete(candidate.dependency)
       else this.wakeBy(group.nextCheckAt)
     }
@@ -157,34 +172,39 @@ export class RecoveryQueue {
 
   private group(dependency: string, now: number, initialDelay = 0): Group {
     const existing = this.groups.get(dependency)
-    if (existing && (existing.active || existing.waiting.size || existing.nextCheckAt > now)) return existing
-    const group: Group = { waiting: new Map(), active: false, nextCheckAt: now + initialDelay }
+    if (existing && (existing.active || hasWaiters(existing) || existing.nextCheckAt > now)) return existing
+    const group: Group = { ordinary: new Map(), expedited: new Map(), consecutiveExpedited: 0, active: false, nextCheckAt: now + initialDelay }
     this.groups.set(dependency, group)
     return group
   }
 
   private addWaiting(group: Group, candidate: RecoveryCandidate, due = candidate.notBefore ?? 0): void {
-    if (!group.waiting.size) group.earliestDue = due
+    if (!hasWaiters(group)) group.earliestDue = due
     else if (group.earliestDue !== undefined) group.earliestDue = Math.min(group.earliestDue, due)
-    group.waiting.set(candidate.key, { candidate, due, queuedAt: Date.now() })
+    const waiters = candidate.expedite ? group.expedited : group.ordinary
+    waiters.set(candidate.key, { candidate, due, queuedAt: Date.now() })
     this.waiting++
   }
 
   private removeWaiting(group: Group, candidate: RecoveryCandidate) {
-    const entry = group.waiting.get(candidate.key)
+    const waiters = candidate.expedite ? group.expedited : group.ordinary
+    const entry = waiters.get(candidate.key)
     if (!entry) return
-    group.waiting.delete(candidate.key)
+    waiters.delete(candidate.key)
     this.waiting--
     if (entry.due === group.earliestDue) group.earliestDue = undefined
     return entry
   }
 
-  private dueAt(group: Group): number {
+  private dueAt(group: Group, now = Date.now()): number {
     if (group.earliestDue !== undefined) return group.earliestDue
     let earliest = Infinity
-    for (const { due } of group.waiting.values()) {
-      earliest = Math.min(earliest, due)
-      if (earliest === 0) break
+    for (const waiters of turnOrder(group)) {
+      for (const { due } of waiters.values()) {
+        // Any due item permits scheduling now. Only cache an exact minimum.
+        if (due <= now) return due
+        earliest = Math.min(earliest, due)
+      }
     }
     group.earliestDue = earliest
     return earliest
@@ -195,16 +215,18 @@ export class RecoveryQueue {
     const hasCapacity = this.active < this.schedule.concurrency
     for (const [dependency, group] of this.groups) {
       if (group.active) continue
-      if (!group.waiting.size) {
+      if (!hasWaiters(group)) {
         if (group.nextCheckAt <= now) this.groups.delete(dependency)
         else next = Math.min(next, group.nextCheckAt)
         continue
       }
       if (!hasCapacity) continue
-      const at = Math.max(group.nextCheckAt, this.nextDispatchAt, this.dueAt(group))
+      const at = Math.max(group.nextCheckAt, this.nextDispatchAt, this.dueAt(group, now))
       if (at <= now) {
-        for (const { candidate, due } of group.waiting.values()) {
-          if (due <= now) return { ready: { candidate, group }, at }
+        for (const waiters of turnOrder(group)) {
+          for (const { candidate, due } of waiters.values()) {
+            if (due <= now) return { ready: { candidate, group }, at }
+          }
         }
       }
       next = Math.min(next, at)
@@ -256,12 +278,13 @@ export class RecoveryQueue {
       group.nextCheckAt = Date.now() + group.interval
     }
     if (wasFull) this.wake()
-    else if (group.waiting.size) this.wakeBy(Math.max(group.nextCheckAt, this.nextDispatchAt, this.dueAt(group)))
+    else if (hasWaiters(group)) this.wakeBy(Math.max(group.nextCheckAt, this.nextDispatchAt, this.dueAt(group)))
     else this.wakeBy(group.nextCheckAt)
   }
 
   private async run(candidate: RecoveryCandidate, group: Group): Promise<void> {
     const entry = this.removeWaiting(group, candidate)
+    group.consecutiveExpedited = candidate.expedite && group.ordinary.size ? group.consecutiveExpedited + 1 : 0
     this.begin(candidate.dependency, group)
     this.wake()
     this.emit({ stage: 'began', dependency: candidate.dependency, subject: candidate,

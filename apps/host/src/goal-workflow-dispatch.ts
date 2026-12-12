@@ -1,4 +1,4 @@
-import { AgentMuxError, decideContinuousProgress, observeRead, type AgentMuxRpcCallContext } from '@agentmux/core'
+import { AgentMuxError, observeRead, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS } from '@agentmux/core/control'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { goalDispatchSource, type GoalDelegationAuthority, type GoalDelegationParamsMap } from '@agentmux/core/goal-delegation'
@@ -53,7 +53,7 @@ export async function workflowDispatch(goal: Demand | null, input: Request, auth
     const runtimeId = await readWorker(goalHostRuntimeId(workerHostId), signal)
     assertPlanWorkRole(roles.get(agentSessionId), true, { actor: { kind: 'agent', id: agentSessionId }, hostId: workerHostId, runtimeId }, runtime)
     signal.throwIfAborted()
-    return await availableWorker(resolveGoalAgent, clear, agentSessionId, workerHostId, runtimeId, operationId, signal)
+    return await availableWorker(resolveGoalAgent, clear, agentSessionId, workerHostId, runtimeId, signal)
   }
   const worker = await firstAvailable(candidates, available, context.signal)
   await context.assertCurrent?.()
@@ -81,11 +81,12 @@ function readWorker<T>(read: Promise<T>, signal: AbortSignal) {
 }
 
 async function availableWorker(resolveGoalAgent: Runtime['resolveGoalAgent'], inputClear: GoalAdvancePort['inputClear'],
-  agentSessionId: string, workerHostId: string, runtimeId: string, operationId: string, signal: AbortSignal) {
-  const { status } = await readWorker(resolveGoalAgent(agentSessionId, workerHostId), signal)
-  const { session, observation, run } = status
-  const decision = decideContinuousProgress({ session, observation, inputByte: run.acceptedInputBytes, tickId: operationId, now: Date.now() })
-  if (decision.kind !== 'send') throw Error(decision.reason)
+  agentSessionId: string, workerHostId: string, runtimeId: string, signal: AbortSignal) {
+  const { status } = await readWorker(resolveGoalAgent(agentSessionId, workerHostId, { inspectAssignmentOpportunity: true }), signal)
+  const { session, assignmentOpportunity } = status
+  if (assignmentOpportunity === 'turn-end' || assignmentOpportunity === 'none')
+    throw Error('no automatic idle notification (' + assignmentOpportunity + '), use explicit delegation and check the original Inbox')
+  if (assignmentOpportunity !== 'idle-queue') throw Error('message opportunity ' + (assignmentOpportunity ?? 'unconfirmed'))
   const target = { hostId: workerHostId, agentSessionId, runtimeId, runId: session.run.runId, providerId: session.providerId, workspacePath: session.workspacePath }
   if (!await inputClear(target, signal)) throw Error('draft, queue or input observation pending')
   return target
@@ -98,7 +99,7 @@ export async function checkUnsubmittedWorker(intent: DemandDelegationIntent, run
   const { resolveGoalAgent, goalHostRuntimeId, inputClear: clear } = observers(runtime, inputClear)
   const target = await firstAvailable([intent.workerAgentSessionId], async (id, active) => {
     const runtimeId = await readWorker(goalHostRuntimeId(hostId), active)
-    return await availableWorker(resolveGoalAgent, clear, id, hostId, runtimeId, intent.operationId, active)
+    return await availableWorker(resolveGoalAgent, clear, id, hostId, runtimeId, active)
   }, signal)
   if (target.runId !== intent.workerRunId)
     throw new AgentMuxError('The original worker Run changed before its first submission. Inspect the retained attempt.', 'CONTROL_REQUEST_CONFLICT')

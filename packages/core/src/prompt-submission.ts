@@ -305,6 +305,23 @@ export type AgentPromptInputControl = {
   frozenImageWire?: { imageDelivery: 'file-references' | undefined }
 }
 
+export function promptInteractionUnsettled(pending: AgentMuxStoredAgentSession['pendingInteraction']): boolean {
+  return Boolean(pending && [pending.request, ...(pending.additionalRequests ?? [])].some(request =>
+    request.kind !== 'permission' || !request.permissionHook?.nativeTurnEnded))
+}
+
+/** The same target must be addressable at observation and at admission. A missing
+ * transcript locator cannot invalidate a known object. The Provider still checks the live actor. */
+export function defaultNativePromptSource(current: AgentMuxStoredAgentSession, pid: number | null) {
+  const handle = current.nativeHandle
+  if (current.hostId !== 'local' || pid === null || handle?.kind !== 'provider' || handle.providerId !== current.providerId ||
+      current.nativeBinding && !sameRun(current.nativeBinding.run, current.run) ||
+      !hasSelectedNativeTarget(current) && (current.observedNativeHandle && !sameNativeHandle(current.observedNativeHandle, handle) ||
+        current.nativeSourceObservation && sameRun(current.nativeSourceObservation.run, current.run) &&
+          current.nativeSourceObservation.state !== 'unknown')) return undefined
+  return { providerId: handle.providerId, nativeSessionId: handle.sessionId }
+}
+
 /**
  * Prompt 两阶段提交 owner（f-23q8faabh / T-004）：把 payload → 渲染验证 → submit 的状态机、
  * 服务窗降级（原则 11 第 2 类）与 composer readiness 观察从 client 里抽出来。client 退化为
@@ -790,9 +807,7 @@ export class AgentPromptSubmissionCoordinator {
           transportQualification.nativeHandleIdentity !== JSON.stringify(current.nativeHandle ?? null))) {
         throw new AgentMuxError('The original native Session changed during input preparation.', 'AGENT_PROMPT_IMMEDIATE_TRANSPORT_UNCONFIRMED')
       }
-      const pending = current.pendingInteraction
-      const unanswered = pending && [pending.request, ...(pending.additionalRequests ?? [])].some(request =>
-        request.kind !== 'permission' || !request.permissionHook?.nativeTurnEnded)
+      const unanswered = promptInteractionUnsettled(current.pendingInteraction)
       // Only a prepared, frozen semantic queue can carry this new explicit message while
       // preserving the original request. A method, catalog entry or PTY plan grants nothing.
       const interactionQueue = explicitConversationInput && selectedCarrier.kind === 'native' &&
@@ -902,21 +917,10 @@ export class AgentPromptSubmissionCoordinator {
     const nativeIdleOnly = Boolean(control?.idleOnly || control?.nativeIdleOnly || control?.recoveryInput || expectedCompletionId !== undefined || expectedFutureIntent !== undefined || restoredFrom !== undefined)
     const nativeInputAvailable = managedPlan ? !nativeIdleOnly && managed?.prepareInput !== undefined
       : provider.prepareNativeInput !== undefined && (!nativeIdleOnly || provider.catalog.capabilities.nativeConversationInput?.idleQueue !== false)
-    // An original Core initialization input already names its Provider-confirmed
-    // native object. An unknown transcript locator cannot revoke that input:
-    // prepareNativeInput still verifies the exact live actor/object before claim.
-    // Changed targets, conflicting handles and original unknown claims stay fenced.
     const defaultNativeSource = (current: AgentMuxStoredAgentSession) => {
-      const handle = current.nativeHandle
-      const selected = hasSelectedNativeTarget(current)
-      if (!defaultSemanticInput || !managedPlan && !sessionConversation && !defaultMessageInput && !selected || current.hostId !== 'local' || run.pid === null || !nativeInputAvailable ||
-          this.deps.registry.isDurabilityUnconfirmed(current.agentSessionId) ||
-          handle?.kind !== 'provider' || handle.providerId !== current.providerId ||
-          current.nativeBinding && !sameRun(current.nativeBinding.run, current.run) ||
-          !selected && (current.observedNativeHandle && !sameNativeHandle(current.observedNativeHandle, handle) ||
-            current.nativeSourceObservation && sameRun(current.nativeSourceObservation.run, current.run) &&
-              current.nativeSourceObservation.state !== 'unknown')) return undefined
-      const source = { providerId: handle.providerId, nativeSessionId: handle.sessionId }
+      if (!defaultSemanticInput || !managedPlan && !sessionConversation && !defaultMessageInput && !hasSelectedNativeTarget(current) ||
+          !nativeInputAvailable || this.deps.registry.isDurabilityUnconfirmed(current.agentSessionId)) return undefined
+      const source = defaultNativePromptSource(current, run.pid)
       if (control?.requiredNativeSource && !isDeepStrictEqual(source, control.requiredNativeSource)) return undefined
       return source
     }

@@ -12,7 +12,20 @@ import type { GoalRuntimePort } from './goal-runtime.js'
 export type GoalAttentionObservation = { state: 'prepared' | 'confirmed' | 'unknown'; reason: string }
 type Runtime = Pick<GoalRuntimePort, 'agentCreation' | 'observeCoreEvents' | 'observeOriginalRun' |
   'saveGoalAttention' | 'inspectGoalAttention' | 'observeContinuousProgress' | 'submitPrompt' | 'observeInputOccupation'>
-type Reference = { goalId: string; operationId: string; notice?: { messageId: string; stop(): void } }
+type Reference = {
+  goalId: string
+  operationId: string
+  epoch: string
+  releases: Array<() => void>
+  notice?: { messageId: string; stop(): void }
+}
+
+function register(index: Map<string, Set<Reference>>, id: string, ref: Reference) {
+  const refs = index.get(id) ?? new Set<Reference>()
+  refs.add(ref)
+  index.set(id, refs)
+  ref.releases.push(() => { refs.delete(ref); if (!refs.size) index.delete(id) })
+}
 const key = (hostId: string, id: string) => JSON.stringify([hostId, id])
 const describe = (error: unknown) => error instanceof Error ? error.message : String(error)
 
@@ -45,9 +58,8 @@ export class GoalDelegationAttentionOwner {
   private readonly controller = new AbortController()
   private disposers: Array<() => void> = []
   private startupIssue: string | undefined
-  private epochs = new Map<string, string>()
   private revision = -1
-  private readonly indexed = new Map<string, { operations: Map<string, Reference>; remove(): void }>()
+  private readonly indexed = new Map<string, Map<string, Reference>>()
   constructor(private readonly demands: DemandStore, private readonly runtime: Runtime,
     private readonly owner: GoalDelegationOwner, private readonly changed: (goalIds: string[]) => void,
     private readonly reportInbox?: GoalReportInbox) {}
@@ -55,7 +67,7 @@ export class GoalDelegationAttentionOwner {
   async start(): Promise<void> {
     this.disposers.push(this.demands.subscribe((snapshot, _ids, changes) => { this.startupIssue = undefined; this.index(snapshot, changes) }))
     this.disposers.push(this.runtime.observeCoreEvents(['process-state', 'agent-session', 'dispatch-changed', 'connection-state'],
-      (hostId, event) => this.event(hostId, event)))
+      (hostId, event) => this.event(hostId, event), undefined, hostId => this.recheckHost(hostId)))
     this.disposers.push(this.runtime.observeInputOccupation(control => {
       for (const ref of this.supervisors.get(key(control.hostId, control.agentSessionId)) ?? []) {
         const scope = this.scopes.get(key(ref.goalId, ref.operationId))
@@ -65,12 +77,11 @@ export class GoalDelegationAttentionOwner {
     }))
     try { this.index(await this.demands.snapshot()) }
     catch (error) { if (this.revision < 0) this.startupIssue = 'Observing original Goal responsibilities failed: ' + describe(error); return }
-    for (const refs of this.hosts.values()) for (const ref of refs) void this.check(ref)
   }
   dispose(): void {
     this.controller.abort()
     for (const dispose of this.disposers.splice(0)) dispose()
-    for (const { operations } of this.indexed.values()) for (const ref of operations.values()) ref.notice?.stop()
+    for (const operations of this.indexed.values()) for (const ref of operations.values()) ref.notice?.stop()
   }
   private index(snapshot: DemandStoreSnapshot, changes?: DemandStoreChanges): void {
     if (snapshot.revision <= this.revision) return
@@ -81,11 +92,14 @@ export class GoalDelegationAttentionOwner {
     if (complete) for (const id of this.indexed.keys()) if (!records.has(id)) records.set(id, null)
     this.revision = snapshot.revision
     for (const [goalId, goal] of records) {
-      const previous = this.indexed.get(goalId)
-      previous?.remove(); this.indexed.delete(goalId)
+      const operations = this.indexed.get(goalId) ?? new Map<string, Reference>()
       const current = pendingAttention(goal)
-      for (const [operationId, registered] of previous?.operations ?? []) {
+      for (const [operationId, registered] of operations) {
         const scope = this.scopes.get(key(goalId, operationId)), delegation = current.get(operationId)
+        if (!delegation) {
+          for (const release of registered.releases) release()
+          operations.delete(operationId)
+        }
         if (registered.notice && (!delegation || delegation.attention?.attemptedAt !== undefined)) {
           registered.notice.stop()
           delete registered.notice
@@ -93,39 +107,50 @@ export class GoalDelegationAttentionOwner {
         if (scope && (!delegation || goal?.supervisorSessionId !== scope.supervisor))
           scope.controller.abort(new Error('The original report no longer needs a collection reminder from this Supervisor.'))
       }
-      if (!goal) { this.epochs.delete(goalId); continue }
-      const removals: Array<() => void> = []
-      const add = (index: Map<string, Set<Reference>>, id: string, ref: Reference) => {
-        const refs = index.get(id) ?? new Set<Reference>(); refs.add(ref); index.set(id, refs)
-        removals.push(() => { const current = index.get(id)!; current.delete(ref); if (!current.size) index.delete(id) })
-      }
-      const operations = new Map<string, Reference>()
-      this.indexed.set(goalId, { operations, remove: () => { for (const remove of removals) remove() } })
-      const epoch = JSON.stringify([goal.supervisorSessionId, [...current.values()]])
-      const changed = this.epochs.get(goal.id) !== epoch; this.epochs.set(goal.id, epoch)
-      for (const delegation of current.values()) {
-        const ref: Reference = previous?.operations.get(delegation.operationId) ?? { goalId: goal.id, operationId: delegation.operationId }
-        operations.set(delegation.operationId, ref)
-        add(this.workers, key(delegationWorkerHostId(delegation), delegation.workerRunId), ref)
-        if (typeof goal.supervisorSessionId === 'string') add(this.supervisors, key(delegation.hostId, goal.supervisorSessionId), ref)
-        add(this.sources, key(delegation.hostId, delegation.sourceMessageId), ref)
-        add(this.hosts, delegation.hostId, ref)
-        if (delegationWorkerHostId(delegation) !== delegation.hostId) add(this.hosts, delegationWorkerHostId(delegation), ref)
-        if (changed && delegation.linkedAt) queueMicrotask(() => { if (!this.controller.signal.aborted) void this.check(ref) })
+      if (!goal || current.size === 0) { this.indexed.delete(goalId); continue }
+      this.indexed.set(goalId, operations)
+      // Reconcile each original responsibility independently. Adding another worker
+      // must not trigger Runtime reads or rebuild subscriptions for its peers.
+      for (const [operationId, delegation] of current) {
+        // Task, report and reminder bodies are frozen. Track their receipts, not their text.
+        const { report, attention } = delegation
+        const epoch = JSON.stringify([goal.supervisorSessionId, delegation.hostId, delegation.sourceMessageId,
+          delegationWorkerHostId(delegation), delegation.workerRunId, delegation.linkedAt, delegation.runtimeIdentity,
+          report?.replyMessageId, report?.submittedAt, report?.delivery?.hash, attention?.operationId, attention?.attemptedAt])
+        const previous = operations.get(operationId)
+        if (previous?.epoch === epoch) continue
+        const ref: Reference = previous ?? { goalId, operationId, epoch, releases: [] }
+        for (const release of ref.releases) release()
+        ref.releases.length = 0
+        ref.epoch = epoch
+        operations.set(operationId, ref)
+        const workerHost = delegationWorkerHostId(delegation)
+        register(this.workers, key(workerHost, delegation.workerRunId), ref)
+        if (typeof goal.supervisorSessionId === 'string') register(this.supervisors, key(delegation.hostId, goal.supervisorSessionId), ref)
+        register(this.sources, key(delegation.hostId, delegation.sourceMessageId), ref)
+        register(this.hosts, delegation.hostId, ref)
+        if (workerHost !== delegation.hostId) register(this.hosts, workerHost, ref)
+        if (delegation.linkedAt) queueMicrotask(() => {
+          if (!this.controller.signal.aborted && operations.get(operationId) === ref && ref.epoch === epoch) void this.check(ref)
+        })
       }
     }
   }
   private watchReport(ref: Reference, hostId: string, messageId?: string): void {
     if (!this.reportInbox || !messageId || ref.notice?.messageId === messageId || this.controller.signal.aborted ||
-        this.indexed.get(ref.goalId)?.operations.get(ref.operationId) !== ref) return
+        this.indexed.get(ref.goalId)?.get(ref.operationId) !== ref) return
     ref.notice?.stop()
     ref.notice = { messageId, stop: this.reportInbox.watch(hostId, messageId, () => { void this.check(ref) }) }
   }
+  private recheckHost(hostId: string): void {
+    for (const ref of this.hosts.get(hostId) ?? []) void this.check(ref)
+  }
   private event(hostId: string, event: AgentMuxClientEvent): void {
+    if (event.type === 'connection-state') return this.recheckHost(hostId)
     const refs = event.type === 'process-state' ? this.workers.get(key(hostId, event.run.runId))
       : event.type === 'agent-session' ? this.supervisors.get(key(hostId, event.session.agentSessionId))
       : event.type === 'dispatch-changed' ? this.sources.get(key(hostId, event.sourceMessageId))
-      : event.type === 'connection-state' ? this.hosts.get(hostId) : undefined
+      : undefined
     for (const ref of refs ?? []) {
       const scope = this.scopes.get(key(ref.goalId, ref.operationId))
       if (event.type === 'agent-session' && scope?.runId && event.session.run.runId !== scope.runId)

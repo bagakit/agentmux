@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
 import { AgentMuxError } from '../errors.js'
 import { isInitialContinuityObservationReason, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult, type AgentMuxContinuityOperation, type AgentMuxContinuitySupervision } from './continuity-contract.js'
-import { agentContinuityRetryBaseDelay, agentSessionHoldsNativeEvidence } from './continuity-policy.js'
+import { agentContinuityAdmission, agentContinuityRetryBaseDelay, agentSessionHoldsNativeEvidence } from './continuity-policy.js'
 import type { AgentMuxLifecycleReservation } from '../agent-session-store.js'
 import type { AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
 import type { CtxmuxAdapterRun } from '../ctxmux-run-adapter.js'
@@ -106,6 +106,15 @@ function startupQualificationDependency(session: AgentMuxStoredAgentSession, roo
   return reason && isInitialContinuityObservationReason(reason)
     ? startupObservationDependency(session, reason)
     : startupPreparationDependency(session)
+}
+
+// Only schedule a check. The original transaction still validates its target,
+// cancellation, policy and remaining attempts immediately before Start.
+function expediteStartup(session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation): boolean {
+  if (root.supervision?.attemptCount || root.interruptedWorking) return true
+  const admission = agentContinuityAdmission({ session, trigger: root.trigger, policy: root.policy,
+    admittedAt: root.admittedAt, now: Date.now(), ...(root.timingOverride ? { timingOverride: root.timingOverride } : {}) })
+  return admission.kind === 'resume' && admission.reason === 'recent-activity'
 }
 
 function startupPreparationDependency(session: AgentMuxStoredAgentSession): string {
@@ -363,7 +372,7 @@ export class AgentSessionContinuitySupervisor {
     }
     if (start) this.enqueueStartupStart(session, start)
     else if (startup) this.startupObservations.offer({ key: id, operation: startup.operationId,
-      dependency: startupObservationDependency(session, startup.reason) })
+      dependency: startupObservationDependency(session, startup.reason), expedite: expediteStartup(session, startup) })
     else this.startupObservations.remove(id)
     const roots = Object.values(session.continuityOperations ?? {}).filter(op => {
       const active = op.supervision && session.continuityOperations?.[op.supervision.activeAttemptOperationId]
@@ -446,7 +455,7 @@ export class AgentSessionContinuitySupervisor {
     const active = root.supervision && session.continuityOperations?.[root.supervision.activeAttemptOperationId]
     const at = root.supervision?.nextAttemptAt ?? active?.nextActionAt ?? root.observedAt
     this.startupObservations.offer({ key: session.agentSessionId, operation: root.operationId,
-      dependency: startupQualificationDependency(session, root), notBefore: at })
+      dependency: startupQualificationDependency(session, root), notBefore: at, expedite: expediteStartup(session, root) })
   }
 
   private async qualifyStartupStart(candidate: RecoveryCandidate, session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation): Promise<RecoveryCheck> {

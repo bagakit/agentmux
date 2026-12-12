@@ -60,7 +60,7 @@ export interface GoalRuntimePort {
   observeGoalAgent(hostId: string, agentSessionId: string): Promise<AgentMuxAgentRuntimeStatus>
   goalHostRuntimeId(hostId: string): Promise<string>
   locateGoalAgentHost(agentSessionId: string, expectedHostId?: string, verifiedHostIds?: readonly string[]): string
-  resolveGoalAgent(agentSessionId: string, expectedHostId?: string): Promise<{ hostId: string; status: AgentMuxAgentRuntimeStatus }>
+  resolveGoalAgent(agentSessionId: string, expectedHostId?: string, options?: { inspectAssignmentOpportunity: true }): Promise<{ hostId: string; status: AgentMuxAgentRuntimeStatus }>
   observeOriginalRun(hostId: string, runId: string): Promise<Pick<AgentMuxRun, 'runId' | 'state'>>
   observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void,
     selectedHost?: string, attached?: (hostId: string) => void): () => void
@@ -128,8 +128,8 @@ export function createGoalRuntime(options: {
     if (matches.length !== 1) throw new AgentMuxError('The exact Goal Agent has no unique retained Host binding. Reconnect its original owner; no unrelated Host was probed.', 'CONTROL_UNAVAILABLE')
     return matches[0]!.hostId
   }
-  const status = async (hostId: string, sessionId: string) => {
-    const client = exact(hostId), value = await client.statusAgent(sessionId)
+  const status = async (hostId: string, sessionId: string, options?: { inspectAssignmentOpportunity: true }) => {
+    const client = exact(hostId), value = await client.statusAgent(sessionId, options)
     if (exact(hostId) !== client || value.session.agentSessionId !== sessionId || value.session.hostId !== 'local' && value.session.hostId !== hostId)
       throw new AgentMuxError('The original Goal execution owner changed during observation. Retain its exact Session and operation.', 'STALE_AGENT_SESSION')
     return { ...value, session: { ...value.session, hostId } }
@@ -186,9 +186,9 @@ export function createGoalRuntime(options: {
     observeGoalAgent: status,
     readInputEpoch: hostId => exact(hostId).readAgentInputEpoch(),
     locateGoalAgentHost,
-    resolveGoalAgent: async (sessionId, expectedHostId) => {
+    resolveGoalAgent: async (sessionId, expectedHostId, options) => {
       const hostId = locateGoalAgentHost(sessionId, expectedHostId)
-      return { hostId, status: await status(hostId, sessionId) }
+      return { hostId, status: await status(hostId, sessionId, options) }
     },
     observeOriginalRun: async (hostId, runId) => { const value = await exact(hostId).runtimeSubject({ kind: 'terminal-run', runId }); return { runId: value.run.runId, state: value.run.state } },
     observeCoreEvents: (types, listener, selectedHost, attached) => {

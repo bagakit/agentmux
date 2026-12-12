@@ -204,7 +204,7 @@ import { initialHumanMessageId, promptMessageId } from './agent-message-identity
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
 import { parseScheduledPromptHistoryRequest } from './scheduled-prompt-history.js'
 import type { ScheduledPromptHistoryRequest, ScheduledPromptHistory } from './scheduled-prompt-history-contract.js'
-import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
+import { agentTurnCompletionIdentity, agentTurnEndBoundary, restoredInputOrigin, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
 import { finalPromptNativeResult, nativeAckTurnId, promptNativeResult, queuedPromptNativeCut, queuedPromptNativeResult } from './prompt-native-result.js'
 import { transitionAgentSemanticStatus, activityEvidenceSupersedes, nextActivityEvidenceRevision } from './agent-semantic-state.js'
 import { agentEvidenceStale, observeAgent, currentAgentSemanticStatus, isAgentActivityStatusSource } from './agent-status-freshness.js';
@@ -212,6 +212,8 @@ import { runDisplayState, runExitFacts } from './agent-run-status.js'
 import { AgentScreenEvidenceStore } from './screen-evidence.js'
 import {
   AgentPromptSubmissionCoordinator,
+  defaultNativePromptSource,
+  promptInteractionUnsettled,
   observePromptInput,
   promptPreparationFailure,
   creditNativeTerminalReplyInput,
@@ -5780,7 +5782,7 @@ export class AgentMuxClient {
       ...(cancelled ? { continuityCancelled: true } : restarting ? { restartInProgress: true } : {}) }
   }
 
-  async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string }): Promise<AgentMuxAgentRuntimeStatus> {
+  async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string; inspectAssignmentOpportunity?: true }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
     const original = await this.registry.refresh(agentSessionId, 'stored-local')
@@ -5833,7 +5835,10 @@ export class AgentMuxClient {
     // The Runtime read can outlive a native identity save or Session Run change.
     const takeoverRecipient = options?.inspectTakeover === undefined ? undefined :
       this.observeTakeoverRecipient(await this.registry.refresh(agentSessionId), projectedRun, options.inspectTakeover)
+    const assignmentOpportunity = options?.inspectAssignmentOpportunity &&
+      await this.inspectAssignmentOpportunity(stored, session, observation, run)
     return {
+      ...(assignmentOpportunity ? { assignmentOpportunity } : {}),
       ...(nativeRecoverySourceUnavailable ? { nativeRecoverySourceUnavailable: true as const } : {}),
       ...(takeoverRecipient ? { takeoverRecipient } : {}),
       session,
@@ -8394,7 +8399,40 @@ export class AgentMuxClient {
     if (automatic !== 'idle-queue') return { automatic }
     const current = await this.registry.refresh(id, this.registry.get(id).run)
     const run = await this.requireCurrentAgentRun(current)
-    const session = this.projectSession(current)
+    return this.readIdleOpportunity(current, this.projectSession(current), run)
+  }
+
+  /** A new assignment needs a way to wake now. A previous successful turn is optional.
+   * The journal rechecks the original boundary and owns the only actual submission. */
+  private async inspectAssignmentOpportunity(stored: AgentMuxStoredAgentSession, session: AgentMuxAgentSession,
+    observation: AgentMuxAgentRuntimeStatus['observation'], run: CtxmuxAdapterRun): Promise<NonNullable<AgentMuxAgentRuntimeStatus['assignmentOpportunity']>> {
+    const automatic = automaticNotification(this.providers.get(session.providerId))
+    if (automatic !== 'idle-queue') return automatic
+    if (observation.process !== 'running' || run.acceptedInputBytes === null ||
+        this.registry.isDurabilityUnconfirmed(stored.agentSessionId) || !defaultNativePromptSource(stored, run.pid)) return 'unconfirmed'
+    if (promptInteractionUnsettled(session.pendingInteraction) || observation.semantic === 'awaiting-input' || observation.semantic === 'active' ||
+        session.semanticStatus?.state === 'working' || session.currentActivity?.state === 'active') return 'busy'
+    const children = session.nativeSubagents
+    if (subagentScopeMatches(children, session) && (children.unconfirmed || agentHasActiveSubagents(children))) return 'unconfirmed'
+    const completion = agentTurnCompletionIdentity(session)
+    if (completion) {
+      if (observation.semantic !== 'idle' || session.promptCompletionAdmission?.completionId === completion) return 'unconfirmed'
+    } else {
+      if (session.promptCompletionAdmission && !agentPromptNotApplied(session)) return 'unconfirmed'
+      const origin = restoredInputOrigin(session)
+      if (origin && !agentTurnEndBoundary(session) && origin.inputByte !== run.acceptedInputBytes) return 'unconfirmed'
+    }
+    const opportunity = await this.readIdleOpportunity(stored, session, run)
+    if (!messageIdleBoundary(opportunity)) return 'unconfirmed'
+    // Refresh may replace a record with an equivalent snapshot while native I/O is pending.
+    const current = this.registry.get(session.agentSessionId)
+    if (current !== stored && !isDeepStrictEqual(current, stored)) return 'unconfirmed'
+    return automatic
+  }
+
+  private async readIdleOpportunity(current: AgentMuxStoredAgentSession, session: AgentMuxAgentSession, run: CtxmuxAdapterRun):
+    Promise<Extract<AutomaticInputOpportunity, { automatic: 'idle-queue' }>> {
+    const automatic = 'idle-queue' as const
     const provider = this.providers.get(session.providerId)
     const observation = { automatic, session, inputByte: run.acceptedInputBytes, processId: run.pid,
       ...(current.nativeActor ? { nativeActorId: current.nativeActor.actorId } : {}) }
