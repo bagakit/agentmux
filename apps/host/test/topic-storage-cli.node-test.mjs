@@ -7,7 +7,8 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { directoryIdentity, homeZoneId } from '@agentmux/core/space-identity'
-import { registerProjectDescription } from '@agentmux/core/spatial-graph'
+import { createWorkbenchViewLayout } from '@agentmux/core/spatial-layout'
+import { INBOX_CATEGORY_ID, registerProjectDescription } from '@agentmux/core/spatial-graph'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 
@@ -67,4 +68,72 @@ test('a fresh process resumes a confirmed ownership commit without replacing ori
     assert.equal((await stat(file)).ino, inode)
     assert.equal(await readFile(file, 'utf8'), '# Research\n')
   }
+})
+
+test('Inbox resumes an interrupted title update and attaches exact existing tabs without moving the Agent', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'inbox-resume-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const state = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  const path = join(root, 'scratch'), hostId = 'local', workspaceId = SCRATCH_WORKSPACE_ID
+  const scratch = directoryIdentity(hostId, path), zoneId = mintObjectId(), tabId = mintObjectId(), regionId = mintObjectId()
+  const folder = join(root, 'topics', 'category--' + INBOX_CATEGORY_ID), file = join(folder, 'category.md')
+  const spaceId = directoryIdentity(hostId, folder)
+  await mkdir(path)
+  await mkdir(folder, { recursive: true })
+  const before = '# 未分类\n'
+  await writeFile(file, before)
+  const graph = {
+    spaces: [{ spaceId: scratch, name: 'Scratch', hostId, kind: 'container', projectId: null, directoryPath: path }],
+    zones: [{ zoneId, kind: 'directory', hostId, workspaceId, directoryPath: path, branch: null }],
+    bindings: [{ zoneId, spaceId: scratch }],
+    tabs: [{ tabId, zoneId, workspaceId, name: 'Investigation', regionIds: [regionId] }],
+    regions: [{ tabId, regionId, kind: 'agent', agentSessionId: mintObjectId(), runId: mintObjectId(),
+      execution: { hostId, cwd: join(root, 'original') } }],
+    layouts: {}, tabLayouts: { [tabId]: createWorkbenchViewLayout(regionId) },
+    resources: { ['zone:' + zoneId]: { spaceId: scratch, workspaceId, workspacePath: path },
+      ['tab:' + tabId]: { space: { spaceId: scratch, zoneId }, draft: 'Not sent' } }
+  }
+  registerProjectDescription(graph, { categoryId: INBOX_CATEGORY_ID, title: '未分类', spaceId, hostId, directoryPath: folder, revision: null })
+  graph.spaces.find(s => s.spaceId === spaceId).name = '未分类'
+  const original = await state.commit({ expectedRevision: 0, graph })
+  const script = resolve(import.meta.dirname, '../scripts/upgrade-topic-storage.mjs')
+  const run = async (...args) => JSON.parse((await promisify(execFile)(process.execPath,
+    [script, '--scratch-root', path, '--state', state.path, ...args])).stdout)
+  const preview = await run()
+  assert.deepEqual(preview.inbox, { status: 'planned', spaceId, zoneIds: [zoneId], create: false, rename: true })
+  assert.equal(await readFile(file, 'utf8'), before)
+  assert.deepEqual(await state.read(), original)
+  const divergent = structuredClone(original.graph)
+  divergent.spaces.find(s => s.spaceId === spaceId).name = 'Personal queue'
+  const changed = await state.commit({ graph: divergent, expectedRevision: original.revision })
+  await assert.rejects(run('--execute', '--revision', String(changed.revision)), error => {
+    const conflict = JSON.parse(error.stdout)
+    assert.equal(conflict.issues.length, 1)
+    assert.deepEqual(conflict.indexes, [])
+    return true
+  })
+  assert.deepEqual(await state.read(), changed)
+  assert.equal(await readFile(file, 'utf8'), before)
+  const restoredName = await state.commit({ graph: original.graph, expectedRevision: changed.revision })
+  // Prior process saved the file but terminated before committing the graph.
+  await writeFile(file, '# Inbox\n')
+  const inode = (await stat(file)).ino
+  const apply = await run('--execute', '--revision', String(restoredName.revision))
+  assert.equal(apply.inbox.rename, false)
+  assert.equal(apply.inbox.status, 'updated')
+  assert.deepEqual(JSON.parse(await readFile(apply.backupPath, 'utf8')), restoredName)
+  const restored = await new AgentMuxSpatialStateStore(state.path).read()
+  assert.equal(restored.revision, restoredName.revision + 1)
+  const expected = structuredClone(original.graph)
+  const descriptor = restored.graph.resources['space:' + spaceId]
+  assert.equal(descriptor.title, 'Inbox')
+  assert.ok(descriptor.revision)
+  registerProjectDescription(expected, descriptor)
+  expected.bindings.push({ zoneId, spaceId })
+  assert.deepEqual(restored.graph, expected)
+  const repeat = await run('--execute', '--revision', String(restored.revision))
+  assert.equal(repeat.inbox, undefined)
+  assert.equal(repeat.revision, restored.revision)
+  assert.equal((await stat(file)).ino, inode)
+  assert.equal((await readdir(join(root, 'backups'))).length, 1)
 })
