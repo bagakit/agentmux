@@ -32,6 +32,7 @@ export class SettingsBrowserViews {
   async flushProfileActivity() {}
   setPresentationWindowOwner() {}
   async release() {}
+  resourceTargets() { return [] }
   dispose() {}
 }
 
