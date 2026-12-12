@@ -86,11 +86,57 @@ it('persists an explicit omission across CLI processes, compares both arms witho
       adoption: 'requires-separate-decision', observation: { ticket: registered.ticket, status: 'omitted' } })
     expect(f.calls).toEqual(['read ' + index, 'read ' + index])
     expect(await run('memory', { ...request, draft: f.draft() })).toMatchObject({ status: 'current', entry: { status: 'verified' } })
-    expect(await run('memory', { ...scope, action: 'inspect' })).toMatchObject({ recall: 'current', entryRevision: hash(f.body(path)) })
+    const inspect = { ...scope, action: 'inspect' }
+    const metadata = await run('memory', inspect)
+    expect(metadata).toMatchObject({ recall: 'current', entryRevision: hash(f.body(path)) })
+    expect(metadata).not.toHaveProperty('content')
+    f.calls.length = 0
+    expect(await run('memory', { ...inspect, includeContent: true })).toEqual({ ...metadata, content: f.body(path) })
+    expect(f.calls).toEqual(['read ' + index, 'read ' + path, 'read ' + index])
     expect(f.body(path)).toBe('东区周五\n' + other)
     expect((await f.dream()).status).toBe('unchanged')
   } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
 }, 90_000)
+
+it('returns the verified version only on explicit inspect, never on a stale or withdrawn read', async () => {
+  const f = fixture()
+  const read = () => f.submit({ ...scope, action: 'inspect', includeContent: true })
+  await expect(f.submit({ ...scope, action: 'inspect', includeContent: 'false' } as unknown as MemoryRequest)).rejects.toThrow()
+  await expect(f.submit({ ...f.begin(), includeContent: true } as MemoryRequest)).rejects.toThrow()
+  expect(f.calls).toEqual([])
+  const pending = await f.submit(f.begin())
+  const saved = await f.finish(pending.ticket!, f.draft())
+  expect(saved).toMatchObject({ status: 'current', entry: { status: 'verified', readBackRevision: hash(f.body(path)) },
+    index: { status: 'verified', readBackRevision: hash(f.body(index)) } })
+  expect(saved).not.toHaveProperty('content')
+  const save = (key: string) => ['read ' + key, 'save ' + key, 'read ' + key]
+  expect(f.calls).toEqual([...save(index), 'read ' + index, ...save(path), 'save ' + index, 'read ' + index])
+  expect(await f.submit({ ...scope, action: 'inspect', includeContent: false })).not.toHaveProperty('content')
+  expect((await f.dream()).observation).not.toHaveProperty('content')
+  const current = f.body(path)
+  f.calls.length = 0
+  expect(await read()).toMatchObject({ status: 'current', content: current, entryRevision: hash(current) })
+  expect(f.calls).toEqual(['read ' + index, 'read ' + path, 'read ' + index])
+  f.data.set(path, 'unreviewed')
+  const stale = await read()
+  expect(stale.status).toBe('stale')
+  expect(stale).not.toHaveProperty('content')
+  f.data.set(path, current)
+  const approved = f.body(index)
+  const withdrawal = await f.submit(f.begin('withdraw', pending.ticket))
+  const revoked = f.body(index)
+  f.data.set(index, approved)
+  f.hooks.after = call => { if (call === 'read ' + path) f.data.set(index, revoked) }
+  const raced = await read()
+  expect(raced).toMatchObject({ code: 'INDEX_CHANGED', recall: 'hold' })
+  expect(raced).not.toHaveProperty('content')
+  f.hooks.after = () => {}
+  expect(await read()).not.toHaveProperty('content')
+  expect((await f.finish(withdrawal.ticket!, f.draft('', '东区周五'))).status).toBe('withdrawn')
+  f.calls.length = 0
+  expect(await read()).not.toHaveProperty('content')
+  expect(f.calls).toEqual(['read ' + index])
+})
 
 it('distinguishes work in progress, a missing draft and a missing registration without scanning files', async () => {
   const f = fixture()

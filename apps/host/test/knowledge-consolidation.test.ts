@@ -26,7 +26,10 @@ it('delivers one short recall rule in daily Mote input and defers consolidation 
   expect(daily).toContain('Respect read-only and proposal-only limits')
   expect(daily).toContain('even without a request to remember')
   expect(daily).toContain('amux knowledge memory --help')
-  expect(daily).toContain('Begin before drafting, finish and inspect before claiming a save')
+  expect(daily).toContain('Begin before drafting')
+  expect(daily).toContain('Use finish receipts for the save')
+  expect(daily).toContain('Inspect on uncertainty and before later reuse')
+  expect(daily).toContain('includeContent:true if authorized to read the note')
   expect(daily).toContain('One-off exceptions and proposals leave defaults alone')
   expect(Buffer.byteLength(getAmuxProtocolTemplate('topic-context', 'mote-role'))).toBeLessThan(1800)
   const guide = agentMuxModuleSkill('mote')!

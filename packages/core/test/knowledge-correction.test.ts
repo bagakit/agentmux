@@ -124,13 +124,25 @@ it('blocks contamination, revision confusion and duplicate anchors before public
 it('validates both exact resources before any write', async () => {
   for (const patch of [{ expectedRevision: 'B2' }, { path, expectedResource: resource(path) },
     { expectedResource: { ...resource(index), zoneId: 'another' } }, { path: '../other.md' }, { path: 'other.note.md' },
-    { keep: Array(17).fill('x') }, { after: 'x'.repeat(1024 * 1024 + 1) }, { actor: 'someone' }]) {
+    { keep: Array(17).fill('x') }, { after: '东'.repeat(350000) }, { after: '\ud800' }, { actor: 'someone' }]) {
     const f = fixture(), p = plan()
     Object.assign(p.index!, patch)
     await expect(correctKnowledge(f.client, p)).rejects.toThrow()
     expect(f.calls).toEqual([])
   }
 })
+it.each(['check', 'apply'] as const)('limits the complete UTF-8 edit during %s, including unchanged bytes', async mode => {
+  const f = fixture(), p = plan()
+  const after = '🚲'.repeat(262144)
+  const request = { ...p, mode, index: undefined, entry: { ...p.entry, after } }
+  expect((await correctKnowledge(f.client, request)).entry).toMatchObject({ status: 'guard-failed', write: 'none' })
+  expect(f.calls).toEqual(['read ' + path])
+  const valid = after.slice(0, -32)
+  const result = await correctKnowledge(f.client, { ...request, entry: { ...p.entry, after: valid } })
+  expect(result.entry).toMatchObject({ status: mode === 'check' ? 'different' : 'verified',
+    proposedRevision: hash(original.replace(p.entry.before!, valid)) })
+})
+
 it('creates only from confirmed absence and withdraws the exact scoped text literally', async () => {
   const f = fixture(), p = plan()
   delete p.index

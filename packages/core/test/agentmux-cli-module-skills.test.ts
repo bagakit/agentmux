@@ -320,7 +320,7 @@ describe('local progressive AgentMux module skills', () => {
       expect(mote.code, mote.stderr).toBe(0); expect(mote.stderr).toBe('')
       for (const duty of [
         'before asking for a persona', 'source, date and evidence links',
-        'save with that revision/CAS and read back', 'source-only withdrawal marker',
+        'Use the original revision', 'Check the saved version in the receipt or read back manual edits', 'source-only withdrawal marker',
         'existing discussions keep their earlier context', 'authorized secure storage path',
         'do not persist the secret', 'amux mote playbook pmo', 'amux goal --skill',
         'Keep MEMORY.md a short current index', 'reusable results in outcome/',

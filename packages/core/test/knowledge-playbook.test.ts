@@ -19,7 +19,7 @@ const steps = {
     'remove the recall text within scope', 'Save and read back the original note before changing navigation',
     'Correct stale summaries and scope even if the path stays the same',
     'Report a partial save if only one change succeeded'],
-  verify: ['read back the exact resource and saved version']
+  verify: ['Verify each saved version on the exact resource', 'Memory and correct already read back their writes']
 }
 const stages: Record<string, string[]> = {
   consolidate: Object.keys(steps), extract: ['extract', 'compare', 'method'],
