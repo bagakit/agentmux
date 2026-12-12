@@ -278,6 +278,19 @@ static int path_original_directory(const path_info *info, const char *witness) {
   return !strcmp(expected, actual);
 }
 
+/* A worker can start after the selected directory changed. Check both the pinned
+ * cwd and its original name without following links, including after staging. */
+static void path_confirm_create_scope(int parent, const char *name, const workspace_create_scope *expected) {
+  path_info pinned;
+  if (path_fd_info(parent, &pinned)) workspace_errno();
+  path_scope scope = path_open_scope(expected->root, expected->path, 0);
+  const int current = !strcmp(name, scope.name) && path_original_directory(&scope.root_info, expected->root_witness) &&
+    path_original_directory(&scope.parent_info, expected->parent_witness) &&
+    path_identity_equal(&pinned, &scope.parent_info) && path_scope_current(&scope);
+  path_scope_close(&scope);
+  if (!current) workspace_error("FILE_PATH_SCOPE_CONFLICT", "The original file creation directory changed. Check the original location and file before continuing.");
+}
+
 static void path_mkdir_inspect(const path_scope *scope, const char *root_witness,
                               const char *parent_witness, const char *entry_witness) {
   if (!path_original_directory(&scope->root_info, root_witness) || !path_original_directory(&scope->parent_info, parent_witness)) {

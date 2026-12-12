@@ -10,6 +10,8 @@ typedef struct workspace_read_scope workspace_read_scope;
 static workspace_read_scope *workspace_read_scope_open(const char *root, int fd);
 static void workspace_read_scope_finish(workspace_read_scope *scope, int fd);
 static void workspace_read_scope_close(workspace_read_scope *scope);
+typedef struct { const char *root, *path, *root_witness, *parent_witness; } workspace_create_scope;
+static void path_confirm_create_scope(int parent, const char *name, const workspace_create_scope *expected);
 
 static int workspace_write_published = 0;
 static char *workspace_temporary = NULL;
@@ -269,11 +271,13 @@ static int workspace_expect(int exists, const char *revision, const char *expect
 }
 
 static void workspace_write(const char *name, const char *expected, int exclusive, int text_only,
-                            const char *fault, const unsigned char *bytes, size_t length, mode_t create_mode) {
+                            const char *fault, const unsigned char *bytes, size_t length, mode_t create_mode,
+                            const workspace_create_scope *scope) {
   const int parent = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (parent < 0) workspace_errno();
   /* stdin is complete; hold the actual parent across comparison, publication and ACK. */
   if (flock(parent, LOCK_EX)) workspace_errno();
+  if (scope) path_confirm_create_scope(parent, name, scope);
   char revision[72]; mode_t mode = create_mode; int binary = 0;
   const int exists = workspace_current(name, revision, &mode, &binary);
   if (text_only && binary) workspace_error("WORKSPACE_BINARY_FILE_NOT_EDITABLE", "The current file contains binary bytes. The original file and text draft were kept.");
@@ -306,6 +310,7 @@ static void workspace_write(const char *name, const char *expected, int exclusiv
     workspace_write_all(competitor, (const unsigned char *)"competing bytes", 15); close(competitor);
   }
   commit_barrier(!strcmp(fault, "before-publish-barrier"), 3, 4, "before-workspace-file-publish");
+  if (scope) path_confirm_create_scope(parent, name, scope);
   const int published = exclusive ? link(temporary, name) : rename(temporary, name);
   const int value = errno;
   unlink(temporary); workspace_temporary = NULL; free(temporary);
@@ -326,6 +331,7 @@ static void workspace_write(const char *name, const char *expected, int exclusiv
       fstatat(parent, name, &visible, AT_SYMLINK_NOFOLLOW) || !workspace_same_file(&published_info, &visible))
     workspace_error("WORKSPACE_FILE_PUBLISHED_CHANGED", "The newly published file changed before its receipt was confirmed");
   if (fsync(parent)) workspace_errno();
+  if (scope) path_confirm_create_scope(parent, name, scope);
   if (fstatat(parent, name, &visible, AT_SYMLINK_NOFOLLOW) || !workspace_same_file(&published_info, &visible))
     workspace_error("WORKSPACE_FILE_PUBLISHED_CHANGED", "The newly published file changed before its receipt was confirmed");
   close(fd);
@@ -564,6 +570,15 @@ static void workspace_list(void) {
 
 static int workspace_file_operation(int argc, char **argv) {
   if (argc < 2 || strcmp(argv[1], "--workspace-file")) return 0;
+  workspace_create_scope expected;
+  const workspace_create_scope *creation = NULL;
+  if (argc == 17 || argc == 18) {
+    argc -= 4;
+    if (strcmp(argv[argc], "--create-scope") || strcmp(argv[2], "write") || strcmp(argv[5], "null") || strcmp(argv[6], "1"))
+      workspace_error("WORKSPACE_FILE_INVALID_REQUEST", "A directory witness requires exclusive file creation");
+    expected = (workspace_create_scope){ argv[3], argv[argc + 1], argv[argc + 2], argv[argc + 3] };
+    creation = &expected;
+  }
   if (argc != 13 && argc != 14) workspace_error("WORKSPACE_FILE_INVALID_REQUEST", "Invalid local file helper arguments");
   const char *action = argv[2], *root = argv[3], *name = argv[4];
   mode_t create_mode = 0666;
@@ -608,7 +623,7 @@ static int workspace_file_operation(int argc, char **argv) {
     workspace_byte_range(root, name, (size_t)parse_identity(argv[9], "byte offset"),
       (size_t)parse_identity(argv[10], "byte length"), (size_t)parse_identity(argv[11], "file byte limit"), argv[12], input, length, argv[8]);
   } else if (!strcmp(action, "write")) {
-    workspace_write(name, argv[5], !strcmp(argv[6], "1"), !strcmp(argv[7], "1"), argv[8], input, length, create_mode);
+    workspace_write(name, argv[5], !strcmp(argv[6], "1"), !strcmp(argv[7], "1"), argv[8], input, length, create_mode, creation);
   #if defined(__APPLE__)
   } else if (!strcmp(action, "delete-exact")) {
     workspace_delete_exact(root, name, original_cwd, &original_parent, &original_root, argv);

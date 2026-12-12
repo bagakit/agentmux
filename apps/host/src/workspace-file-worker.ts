@@ -28,6 +28,7 @@ export type WorkspaceFileWorkerRequest =
       expectedRevision: string | null
       createMode?: number
       exclusive?: true
+      expectedCreateScope?: FilePathScopeWitness & { path: string }
       textOnly?: true
       fault?: 'temporary-write' | 'replace' | 'receipt' | 'occupy'
     }
@@ -48,6 +49,7 @@ export async function runWorkspaceFileWorker(
   const environment: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
   delete environment.NODE_OPTIONS
   const native = request.action !== 'observe' && request.action !== 'list-files'
+  const createScope = request.action === 'write' ? request.expectedCreateScope : undefined
   const pathWitness = (w: FilePathScopeWitness['root']) => [w.device, w.inode, w.size, w.ctimeNs, w.mtimeNs, w.birthtimeNs ?? 'unavailable'].join(':')
   const args = request.action === 'path-related' ? ['--workspace-path', 'related', pathWitness(request.entry), request.path]
     : request.action === 'path-move' || request.action === 'path-move-inspect' ? [
@@ -76,7 +78,9 @@ export async function runWorkspaceFileWorker(
     request.action === 'read-bytes' ? String(request.maxBytes) : '0',
     request.action === 'read-bytes' ? String(request.maxFileBytes) : '0',
     request.action === 'read-bytes' ? request.expectedRevision ?? 'null' : 'null',
-    ...(request.action === 'write' && request.createMode !== undefined ? [String(request.createMode)] : [])
+    ...(request.action === 'write' && request.createMode !== undefined ? [String(request.createMode)] : []),
+    // An older helper rejects the extended argument count before it can publish an unguarded create.
+    ...(createScope ? ['--create-scope', createScope.path, pathWitness(createScope.root), pathWitness(createScope.parent)] : [])
   ] : [
     '--input-type=module',
     '--eval',

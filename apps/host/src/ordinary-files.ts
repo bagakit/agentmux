@@ -399,7 +399,7 @@ export class OrdinaryWorkspaceFiles {
     return await this.writeContent(workspace, { ...input, ...(input.expectedRevision === null ? { exclusive: true } : {}) }, async () => {
       await this.options.beforeWrite?.(input)
       await context?.beforeWrite?.()
-    })
+    }, context?.expectedCreateScope)
   }
 
   /** Publish a new binary file through the same atomic, root-confined owner as editor saves. */
@@ -433,7 +433,8 @@ export class OrdinaryWorkspaceFiles {
   async writeContent(
     workspace: FileWorkspace,
     input: { path: string; content: string | Uint8Array; expectedRevision: string | null; exclusive?: true; createMode?: number },
-    beforeWrite?: () => void | Promise<void>
+    beforeWrite?: () => void | Promise<void>,
+    expectedCreateScope?: FilePathScopeWitness
   ): Promise<OrdinaryFileWriteResult> {
     const requestKey = `${workspace.hostId}\0${workspace.path}\0${input.path}`
     return await this.scope.serialize(this.scope.requests, requestKey, async () => {
@@ -454,6 +455,7 @@ export class OrdinaryWorkspaceFiles {
               name: resolved.name,
               expectedRevision: input.expectedRevision,
               ...(input.exclusive ? { exclusive: true as const } : {}),
+              ...(expectedCreateScope ? { expectedCreateScope: { ...expectedCreateScope, path: input.path } } : {}),
               ...(input.createMode === undefined ? {} : { createMode: input.createMode }),
               ...(typeof input.content === 'string' ? { textOnly: true as const } : {}),
               ...(fault ? { fault } : {})
