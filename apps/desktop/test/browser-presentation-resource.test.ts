@@ -210,6 +210,34 @@ it('keeps coverage unknown after a detached source or failed native hide without
   hide.mockRestore()
 })
 
+it.each(['hide', 'remove'] as const)('yields the same native page after a failed %s and keeps selection recoverable', async action => {
+  const f = await fixture(), lease = f.register('A')
+  const select = (id: string) => f.manager.activatePresentation(f.app as never, f.frame as never, id, { kind: 'select', focus: 'preserve' })
+  await select(lease.leaseId)
+  const capture = f.manager.armPresentationCapture(f.app as never, f.frame as never, lease.leaseId)
+  f.request()
+  f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'ready', trackIds: ['video'] })
+  const hide = () => f.manager.updatePresentation(f.app as never, f.frame as never, lease.leaseId, { visible: false })
+  const leave = action === 'hide' ? hide : () => f.manager.removePresentation(f.app as never, f.frame as never, lease.leaseId)
+  vi.spyOn(f.source, 'setVisible').mockImplementationOnce(() => { throw new Error('Native hide unavailable') })
+  expect(leave).toThrow('Native hide unavailable')
+  expect(f.views.includes(f.source) && f.source.getVisible()).toBe(false)
+  expect(f.manager.nativeOwner('browser')).toBeUndefined()
+  expect(f.events().slice(-2)).toEqual([
+    { type: 'input-owner-changed', browserId: 'browser', leaseId: null },
+    { type: 'capture-revoked', browserId: 'browser', captureId: capture.captureId, reason: 'no-visible-presentations' }
+  ])
+  if (action === 'hide') {
+    hide()
+    expect(f.source.getVisible()).toBe(false)
+    f.manager.updatePresentation(f.app as never, f.frame as never, lease.leaseId, geometry)
+  }
+  await select(action === 'hide' ? lease.leaseId : f.register('B').leaseId)
+  expect(f.manager.nativeOwner('browser')?.view).toBe(f.source)
+  expect(f.views).toContain(f.source)
+  expect(f.source.webContents.focus).not.toHaveBeenCalled()
+})
+
 it('retires coverage with the original capture and confirms a fresh source generation independently', async () => {
   const f = await fixture(), lease = f.register('A')
   const capture = f.manager.armPresentationCapture(f.app as never, f.frame as never, lease.leaseId)
