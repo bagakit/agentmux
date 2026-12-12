@@ -1006,7 +1006,8 @@
     "topic-loading-feedback": "apps/desktop/test/topic-reading-motion.test.tsx",
     "project-topic-creation": "apps/desktop/test/project-topic-creation.test.tsx",
     "space-topic-discovery": "apps/desktop/test/space-topic-discovery-entry.test.tsx",
-    "session-status-disclosure": "apps/desktop/test/session-continuity-supervision.test.tsx"
+    "session-status-disclosure": "apps/desktop/test/session-continuity-supervision.test.tsx",
+    "message-attachment-recovery": "apps/desktop/test/message-attachment-recovery.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1559,7 +1560,8 @@
       "topic-loading-feedback",
       "project-topic-creation",
       "space-topic-discovery",
-      "session-status-disclosure"
+      "session-status-disclosure",
+      "message-attachment-recovery"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1623,5 +1625,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "59252773be0b4d55e761bdf2aece68eab53b6f7dae834a5ea3a0aa3b44ba40c7"
+  "revision": "8f15896864ca7ab28ff68764fbca5f97c41d1dfab72e82f87db12f993f6095c0"
 }
