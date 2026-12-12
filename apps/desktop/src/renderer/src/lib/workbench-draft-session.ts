@@ -24,6 +24,7 @@ export function createWorkbenchDraftSessions<Draft, Port>(
     private attempted: Saved | null | undefined
     private loading: Promise<void> | undefined
     private conflict = false
+    private openedWithoutRead = false
     private attempt = 0
     private batch = createBatchedPersistentStorage<Value>({
       getItem: () => null,
@@ -53,13 +54,26 @@ export function createWorkbenchDraftSessions<Draft, Port>(
       this.publish({ issue: 'Local draft not confirmed. ' + (error instanceof Error ? error.message : String(error)) })
     }
 
+    // An editor may open before its original row can be observed. Starting
+    // fresh must not bind later typed input to a delayed, unrelated identity.
+    openEditor() { this.openedWithoutRead = this.saved === undefined }
+
+    closeEditor() {
+      this.openedWithoutRead = false
+      if (this.conflict && !dirty.has(this)) {
+        this.conflict = false
+        this.saved = undefined
+        void this.load()
+      }
+    }
+
     async load(): Promise<void> {
       if (this.loading) return this.loading
       if (this.saved !== undefined) return
-      this.loading = read(this.port, this.key).then(saved => {
+      this.loading = Promise.resolve().then(() => read(this.port, this.key)).then(saved => {
         // A late first read can hydrate a pristine editor only.
         this.saved = saved
-        if (saved && dirty.has(this)) {
+        if (saved && (this.openedWithoutRead || dirty.has(this))) {
           this.conflict = true
           throw new Error('Another saved draft is here. Copy your edits, then discard this local edit to reopen the saved draft.')
         }
@@ -91,6 +105,11 @@ export function createWorkbenchDraftSessions<Draft, Port>(
         this.conflict = false
         this.saved = undefined
         this.attempted = undefined
+        if (this.state.draft === null) {
+          dirty.delete(this)
+          await this.load()
+          this.release()
+        }
         return
       }
       if (this.conflict) throw new Error('This draft changed elsewhere. Copy your edits before discarding the local edit.')
