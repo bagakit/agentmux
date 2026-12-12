@@ -705,6 +705,53 @@ it('renders split original UTF-8 from byte-only Desktop events', async () => {
 
 const noNativeQueries = { profile: 'native_dsr_da', queryEndBytes: [] } as const
 
+it.each(['ordinary', 'unclassified'] as const)(
+  'keeps the hidden batch decision for %s bytes admitted during a parser write', async kind => {
+    const terminal = await ready(replay(''))
+    await render(session, false)
+    const held = holdWrite(terminal, 'A')
+    const before = fixture.writes.length
+    const start = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(start)
+    try {
+      await act(async () => {
+        receive(output(0, 'A', noNativeQueries))
+        await held.started
+        receive(output(1, 'B', kind === 'ordinary' ? noNativeQueries : undefined))
+        receive(output(2, 'C', noNativeQueries))
+      })
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      const origin = Date.now()
+      clock.mockImplementation(() => start + (Date.now() - origin))
+      const advanceTo = (elapsed: number) => vi.advanceTimersByTimeAsync(origin + elapsed - Date.now())
+      const turn = async () => {
+        await yieldTerminalWork(undefined, 'hidden-live')
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      await act(async () => {
+        await advanceTo(30)
+        held.release()
+        await turn()
+        await turn()
+        expect(contents(terminal).trim()).toBe(kind === 'ordinary' ? 'A' : 'ABC')
+        if (kind === 'ordinary') {
+          // The original deadline survives both a late callback and a later packet.
+          await advanceTo(60)
+          receive(output(3, 'D', noNativeQueries))
+          await advanceTo(80)
+          await turn()
+        }
+      })
+      const tail = kind === 'ordinary' ? 'BCD' : 'BC'
+      expect(contents(terminal).trim()).toBe('A' + tail)
+      expect(fixture.writes.slice(before).map(bytes => new TextDecoder().decode(bytes))).toEqual(['A', tail])
+      expect(write).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
 it.each(['reveal', 'document', 'retire', 'absent', 'unknown', 'owned', 'string', 'bytes', 'items'] as const)(
   'ends a hidden wait on %s without waiting for the cadence timer', async reason => {
     const terminal = await ready(replay(''))
