@@ -150,6 +150,8 @@ describe('local progressive AgentMux module skills', () => {
     expect(note.stdout.indexOf('## Edit an authorized Note')).toBeLessThan(note.stdout.indexOf('A minimal Note body is:'))
     for (const contract of ['::note-include', 'kind: shared-block', 'Copy/hover never creates an entity', 'forwardedBlockIds', 'mode:"request"', 'mode:"shared"', 'An absent whole batch stays unknown']) expect(note.stdout).toContain(contract)
     expect(note.stdout).not.toContain('A block stays inside its original file when referenced')
+    const read = AGENTMUX_CLI_COMMANDS.find(command => command.method === 'file.read')!
+    expect(file.stdout).toContain('amux file read ' + read.usage)
     expect(file.stdout).toContain('amux file share --help')
     expect(file.stdout).toContain('A current matching file cannot certify')
     expect(connections).toBe(0)
