@@ -21,3 +21,18 @@
   font: inherit;
 }
 .project-knowledge-template button:hover { background: var(--surface-3); }
+.project-knowledge-template--materials {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-2);
+  border-bottom: 1px solid var(--border);
+}
+.project-knowledge-template__heading { display: flex; align-items: baseline; gap: var(--sp-2); }
+.project-knowledge-template__heading > strong { color: var(--text); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.project-knowledge-template__heading > span { color: var(--text-3); flex: none; }
+.project-knowledge-template--materials details > summary { padding: var(--sp-1) 0; cursor: pointer; }
+.project-knowledge-template--materials > code { color: var(--text-2); white-space: normal; }
+.project-knowledge-template--materials > span { color: var(--text-3); }
+.project-knowledge-template--materials > button,
+.project-knowledge-template--materials > .project-knowledge-template-actions { margin-top: var(--sp-1); }
+.project-knowledge-template button:disabled { color: var(--text-3); cursor: default; }

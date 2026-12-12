@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { projectTopicMaterialsPath } from '@agentmux/core/spatial-graph'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { zoneFileResource } from '@agentmux/host/file-resource-model'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -59,6 +60,18 @@ function originalWorkspace(reference: TopicKnowledgeResource): WorkspaceRecord {
   return workspace
 }
 
+function useSourceIncluded(listing: ProjectKnowledgeListing | undefined, add: ProjectKnowledgeSource | undefined, spaceId: string) {
+  const matches = add ? listing?.sources.filter(s => sameDirectory(s.resource, add.resource) &&
+    s.path === add.path && s.kind === add.kind) ?? [] : []
+  const staleZone = matches.length === 1 ? matches[0]!.resource.zoneId : undefined
+  // Re-selecting identical files can repair one transferred source. Unknown
+  // membership cannot authorize replacing an existing source.
+  const canRebind = useAppStore(state => staleZone !== undefined && !!add && staleZone !== add.resource.zoneId &&
+    spaceZoneMembership(state.spaceZoneBindings[staleZone], spaceId) === false &&
+    spaceZoneMembership(state.spaceZoneBindings[add.resource.zoneId], spaceId) === true)
+  return matches.length > 0 && !canRebind
+}
+
 type Props = { workspace: WorkspaceRecord; spaceId: string; resource: TopicKnowledgeResource; candidate: ProjectKnowledgeSource | null
   onClear(): void; onClose(): void }
 
@@ -82,7 +95,13 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
   const [reading,setReading] = useState(false)
   const alive = useRef(false)
   const opening = useRef(0)
+  const currentProject = useRef(knowledgeSpaceId)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  useEffect(() => {
+    currentProject.current = knowledgeSpaceId
+    opening.current++
+    setNotice(undefined)
+  }, [knowledgeSpaceId])
   useEffect(() => {
     if (knowledgeSpaces.some(value => value.spaceId === knowledgeSpaceId) || knowledgeSpaceId === spaceId) return
     setKnowledgeSpaceId(spaceId)
@@ -122,7 +141,7 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
     setSaving(true); setNotice(undefined)
     try {
       const saved = await api.topics.call('topic.knowledge.source',{ spaceId: knowledgeSpaceId, source, action, expectedRevision:listing.revision })
-      if (alive.current) {
+      if (alive.current && currentProject.current === knowledgeSpaceId) {
         setListing({ ...saved, documents:[], unavailable:[] })
         setNotice(action === 'add' ? 'Source added' : 'Source removed. Files kept.')
         if (source === candidate) onClear()
@@ -130,7 +149,7 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
       }
     } catch (cause) {
       const error = presentError(cause) + ' Refresh sources to check the saved references.'
-      if (alive.current) setIssue(error)
+      if (alive.current && currentProject.current === knowledgeSpaceId) setIssue(error)
       else useAppStore.getState().reportError(new Error(error))
     } finally { if (alive.current) setSaving(false) }
   }
@@ -202,14 +221,12 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
     }
   }
   const add = candidate ?? { resource, path:'.', kind:'directory' as const }
-  const matches = listing?.sources.filter(s => sameDirectory(s.resource, add.resource) && s.path === add.path && s.kind === add.kind) ?? []
-  const staleZone = matches.length === 1 ? matches[0]!.resource.zoneId : undefined
-  // Re-selecting identical files can repair one transferred source. Unknown
-  // membership cannot authorize replacing an existing source.
-  const canRebind = useAppStore(state => staleZone !== undefined && staleZone !== add.resource.zoneId &&
-    spaceZoneMembership(state.spaceZoneBindings[staleZone], spaceId) === false &&
-    spaceZoneMembership(state.spaceZoneBindings[add.resource.zoneId], spaceId) === true)
-  const included = matches.length > 0 && !canRebind
+  const included = useSourceIncluded(listing, add, spaceId)
+  const materials = canEditKnowledge && selected?.source === 'directory' && selected.ownerSpaceId === spaceId &&
+    !selected.archived && selected.workspaceId === resource.workspaceId && selected.hostId === resource.hostId &&
+    selected.directoryPath === resource.zonePath ? selected : null
+  const folder = materials ? { resource, path: projectTopicMaterialsPath(materials.topicId), kind: 'directory' as const } : undefined
+  const folderIncluded = useSourceIncluded(listing, folder, spaceId)
   return <section className="topic-knowledge-panel project-knowledge" aria-label="Project knowledge">
     <header className="topic-knowledge-panel__header">
       <span className="topic-knowledge-scope"><Book size={14}/><strong>Project knowledge</strong></span>
@@ -242,6 +259,12 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
     </form>
     <div className="project-knowledge__body">
       {issue ? <div role="status" className="surface-inline-error">{issue}</div> : null}
+      {materials && folder ? <ProjectKnowledgeTemplate spaceId={spaceId} resource={resource} onCreated={refresh} onPreview={() => setNotice(undefined)}
+        materials={{ topicId: materials.topicId, title: materials.title ?? 'Original Topic', path: folder.path,
+          onOpen: path => void open(resource, path, undefined, spaceId),
+          include: <button type="button" disabled={!listing || saving || folderIncluded} onClick={() => void change(folder, 'add')}>
+            {folderIncluded ? 'Folder included' : 'Add folder to knowledge'}
+          </button> }} /> : null}
       {notice ? <p role="status">{notice}</p> : null}
       <ProjectSections key={resource.zoneId} spaceId={spaceId} topic={topic} file={selection?.zoneId === resource.zoneId ? selection.file : undefined} refresh={request}
         resolve={resolveSection}
@@ -256,7 +279,7 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
         </button>
         {candidate ? <IconButton type="button" title="Cancel source" aria-label="Cancel source" onClick={onClear}><Close size={13}/></IconButton> : null}
       </div>
-      {canEditKnowledge ? <ProjectKnowledgeTemplate spaceId={spaceId} resource={resource} onCreated={refresh}/> : null}
+      {canEditKnowledge ? <ProjectKnowledgeTemplate spaceId={spaceId} resource={resource} onCreated={refresh} onPreview={() => setNotice(undefined)}/> : null}
       {listing?.sources.length ? <details open={!request.query}>
         <summary>Sources · {listing.sources.length}</summary>
         {listing.sources.map((s,i)=><div className="project-knowledge__line" key={i}>
