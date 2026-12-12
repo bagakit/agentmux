@@ -12,7 +12,9 @@ Review authorized episodes only. Preserve the current method. Adoption requires 
 Start with the authorized user corrections and signed decisions in this review window,
 including those with no ticket, no index change or no later failure. Follow each to
 its original by stable identity and scope. Check the latest effective decision,
-including renames and withdrawals. Repeated Agent summaries are one lead. Ignore
+including renames and withdrawals. Resolve a pronoun against its own exchange
+or a direct reply. Time order across sessions alone cannot establish its subject.
+Repeated Agent summaries are one lead. Ignore
 expired exceptions, unapproved suggestions and repeated copies of one error.
 If the original is already correct, leave it alone.
 
@@ -23,7 +25,10 @@ For unregistered notes compare the approval and saved text directly. For a uniqu
 mismatch use amux knowledge dream --input - with unregistered:{sourceRef,entry}.
 Use the original resource, revision and exact fragments. Require candidate and
 independent decision evidence. Report the affected rule, latest source and a
-neighbor to preserve. Unclear scope, missing originals and conflicts stay open.
+neighbor to preserve. In the preview and the proposal, cite the actual source
+of the new rule in its replacement text. If the user gave no approval number,
+use the dated user message or session reference. Keep superseded approval IDs
+only in the evidence for the old text. Never invent an approval. Unclear scope, missing originals and conflicts stay open.
 Never invent a ticket or infer failure from missing registration.
 
 [Review history](../../protocols/knowledge-consolidation.amux.prompt.md#cooling "amux:include")
