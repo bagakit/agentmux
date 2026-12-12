@@ -254,19 +254,21 @@ it.each([1, 769].flatMap(count => [false, true].map(withSource => ({ count, with
     expect(store.getState().tabs.unplaced!.regions.parked).toMatchObject({ nativeOwnerReleased: true })
     publish({ type: 'unavailable', id: page.id, error: 'Original page unavailable' })
     expect(store.getState().tabs.placed!.regions.mirror).toMatchObject({ nativeOwnerUnavailable: true, error: 'Original page unavailable' })
-    update({ faviconDataUrl: 'data:image/png;base64,AA==', navigationId: 'next-navigation' })
+    const navigation = { faviconDataUrl: 'data:image/png;base64,AA==', navigationId: 'next-navigation' }
+    update(navigation)
     const current = store.getState().tabs.placed!.regions.page
     expect(current).toMatchObject({ faviconDataUrl: 'data:image/png;base64,AA==', navigationId: 'next-navigation', error: null })
     expect(current).not.toHaveProperty('nativeOwnerReleased')
     expect(current).not.toHaveProperty('nativeOwnerUnavailable')
-    expect(capture.mock.calls.length).toBe(0)
-    expect(reads).toBe(0)
+    expect(capture.mock.calls.length, 'Transient Browser spatial captures').toBe(0)
+    expect(reads, 'Transient Browser unrelated Region reads').toBe(0)
     expect(client.pendingChanges).toBe(false)
     expect(api.spatial.commit).not.toHaveBeenCalled()
 
-    const durable = { title: 'Next document', url: 'https://example.test/next', navigationId: 'next-navigation' }
+    // Change exactly one saved field, so the other cannot mask a missed write.
+    const durable = { ...page, ...navigation, ...(withSource ? { url: 'https://example.test/next' } : { title: 'Next document' }) }
     update(durable)
-    expect(capture.mock.calls.length).toBeGreaterThan(0)
+    expect(capture.mock.calls.length, 'Durable Browser spatial captures').toBeGreaterThan(0)
     await vi.waitFor(() => expect(client.pendingChanges).toBe(false))
     expect(api.spatial.commit).toHaveBeenCalledTimes(1)
     const saved = (await new AgentMuxSpatialStateStore(owner.path).readForLayout())!.graph

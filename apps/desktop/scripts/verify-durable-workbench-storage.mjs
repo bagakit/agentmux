@@ -14,7 +14,7 @@ const evidence = process.env.AGENTMUX_DURABLE_WORKBENCH_EVIDENCE
   ? resolve(process.env.AGENTMUX_DURABLE_WORKBENCH_EVIDENCE) : resolve(root, '.local/durable-workbench-user-state', mode.slice(2))
 mkdirSync(evidence, { recursive: true })
 const receipts = []
-function suite(label, config, { env = {}, file, test, failure } = {}) {
+function suite(label, config, { env = {}, file, test, failure, assertion } = {}) {
   const report = resolve(evidence, label + '.json')
   const args = ['node_modules/vitest/vitest.mjs', 'run', '--config', config, '--reporter=json', '--outputFile=' + report]
   if (file) args.push(file)
@@ -25,6 +25,9 @@ function suite(label, config, { env = {}, file, test, failure } = {}) {
   const data = JSON.parse(readFileSync(report, 'utf8'))
   if (data.numTotalTests < 1 || data.numTotalTestSuites < 1 || !failure && data.numPassedTests < 1) throw Error('Empty verification collection: ' + label)
   const failed = data.testResults.flatMap(item => item.assertionResults ?? []).filter(item => item.status === 'failed')
+  if (assertion && (failed.length !== 1 || !failed[0].failureMessages.some(message => message.includes('AssertionError: ' + assertion)))) {
+    throw Error('Missing expected assertion failure: ' + assertion + '; inspect ' + report)
+  }
   if (failure ? result.status === 0 || !failed.some(item => item.fullName.includes(failure)) : result.status !== 0 || !data.success) {
     throw Error('Unexpected verification result: ' + label + '; inspect ' + report)
   }
@@ -69,9 +72,13 @@ if (mode === '--owner') {
     'cross-owner-dispose': 'disposer', 'omit-owner-fence': 'owner replacement' }
   for (const [mutation, failure] of Object.entries(failures)) suite('mutant-' + mutation, config, {
     env: { AGENTMUX_SPATIAL_CHECKPOINT_MUTATION: mutation }, file: 'apps/desktop/test/spatial-workbench-checkpoint.test.ts', failure })
-  for (const mutation of ['capture-transient-browser', 'rescan-transient-browser']) suite('mutant-' + mutation, config, {
+  for (const [mutation, assertion] of Object.entries({
+    'capture-transient-browser': 'Transient Browser spatial captures',
+    'rescan-transient-browser': 'Transient Browser unrelated Region reads',
+    'reuse-durable-browser': 'Durable Browser spatial captures'
+  })) suite('mutant-' + mutation, config, {
     env: { AGENTMUX_SPATIAL_CHECKPOINT_MUTATION: mutation }, file: 'apps/desktop/test/spatial-workbench-checkpoint.test.ts',
-    test: 'publishes Browser activity.*1 Tabs, Source=true', failure: 'publishes Browser activity' })
+    test: 'publishes Browser activity.*1 Tabs, Source=true', failure: 'publishes Browser activity', assertion })
 } else if (mode === '--auxiliary') {
   const config = 'apps/desktop/test/vitest.workbench-auxiliary.config.mts'
   suite('native-auxiliary', config)

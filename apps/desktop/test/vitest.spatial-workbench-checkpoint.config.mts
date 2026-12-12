@@ -6,7 +6,7 @@ import base from './vitest.mote-context.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_SPATIAL_CHECKPOINT_MUTATION
-const mutations: Record<string, [string, string]> = {
+const mutations: Record<string, [string, string, string?]> = {
   'drop-checkpoint-capture': [
     '  spatial.stage(captureSpatialWorkbench(spatial))\n  await spatial.flush()',
     '  await spatial.flush()'
@@ -28,16 +28,20 @@ const mutations: Record<string, [string, string]> = {
   ],
   'rescan-transient-browser': [
     'samePersistedTabs(inputs.tabs, previousPersistedInputs.tabs)', 'inputs.tabs === previousPersistedInputs.tabs'
+  ],
+  'reuse-durable-browser': [
+    'durableChange ? { regions: index.regions } : index', 'index', 'lib/browser-state.ts'
   ]
 }
 if (mutation && !mutations[mutation]) throw new Error('Unknown spatial checkpoint mutation')
+const owner = (mutation && mutations[mutation]![2]) || 'store.ts'
 
 export default defineConfig({
   ...base,
   cacheDir: resolve(root, '.tmp/spatial-workbench-checkpoint-' + (mutation ?? 'candidate')),
   plugins: [...base.plugins ?? [], { name: 'spatial-workbench-checkpoint-proof', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (path !== 'apps/desktop/src/renderer/src/store.ts') return
+    if (path !== 'apps/desktop/src/renderer/src/' + owner) return
     let code = source
     if (mutation) {
       const [before, after] = mutations[mutation]!
