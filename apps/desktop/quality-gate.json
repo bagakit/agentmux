@@ -911,8 +911,10 @@
     "focus-project-bar-contrast": "apps/desktop/scripts/capture-focus-collection-layout.mjs",
     "automation-hooks-settings": "apps/desktop/test/settings-automation-hooks.test.tsx",
     "automation-navigation": "apps/desktop/test/settings-message-tool.test.tsx",
+    "automation-settings-control": "apps/desktop/test/automation-defaults-control.test.ts",
     "automation-fields": "apps/desktop/test/automation-defaults.test.tsx",
     "automation-calendar": "apps/desktop/test/mote-calendar.test.tsx",
+    "schedule-observation": "apps/desktop/test/calendar-schedule-observation.test.tsx",
     "schedule-occurrence-inspection": "apps/desktop/test/calendar-schedule-control.test.tsx",
     "automation-calendar-cost": "apps/desktop/test/mote-calendar-related-cost.test.tsx",
     "published-settings": "apps/desktop/test/settings-modules-control.test.ts",
@@ -1162,6 +1164,7 @@
       "focus-source-isolation",
       "automation-calendar-cost",
       "automation-hooks-settings",
+      "schedule-observation",
       "schedule-occurrence-inspection",
       "published-settings",
       "recall-card-attribution",
@@ -1448,8 +1451,10 @@
       "focus-project-bar-contrast",
       "automation-hooks-settings",
       "automation-navigation",
+      "automation-settings-control",
       "automation-fields",
       "automation-calendar",
+      "schedule-observation",
       "schedule-occurrence-inspection",
       "composer-line-selection",
       "composer-follow-up-refresh",
@@ -1564,5 +1569,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "ab6c84a4bf574ee7f7441631cd71665f52db9a7e4727634ff415f7e84ee0db37"
+  "revision": "c4fd15226bd8d9015b6d933866ecebf7c7a4e479097077407301cfc0f9ce206d"
 }

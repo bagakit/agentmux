@@ -47,7 +47,7 @@ it('hidden retained Calendar consumers start no polling even with status callbac
   const targets = Array.from({ length: 32 }, (_, index) => ({ ...target, agentSessionId: `retained-agent-${index}` }))
   const status = vi.fn()
   const render = (visible: boolean) => dom.render(<>{targets.map((exact, index) => <CalendarScheduleControl key={exact.agentSessionId}
-    target={exact} presented={visible && index === 0} onStatusChange={status} initialMessage={index === 0 ? 'Keep this arrangement draft' : undefined} />)}</>)
+    target={exact} presented={visible && index === 0} onStatusChange={status} {...(index === 0 && { initialMessage: 'Keep this arrangement draft' })} />)}</>)
   await render(false); await advance(30_000)
   expect(api.schedule.list).toHaveBeenCalledTimes(0)
   const original = dom.container.querySelector('textarea')!

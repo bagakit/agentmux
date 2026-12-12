@@ -1,4 +1,5 @@
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
+import { deepStrictEqual } from 'node:assert'
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -12,41 +13,49 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { settingsCliCommand as parseSettingsCommand } from '../../../packages/core/test/helpers/settings-command.js'
 import { executeSettingsControl } from '../src/main/settings-control.js'
 import { ConfigStore } from '../src/main/config-store.js'
-import { DEFAULT_AUTOMATION_PREFERENCES as defaults } from '../src/shared/automation-preferences.js'
+import { DEFAULT_AUTOMATION_PREFERENCES as defaults, type AutomationPreferences } from '../src/shared/automation-preferences.js'
 import { configOwnerFixture, deferred } from './helpers/config-owner-fixture.js'
-import type { AppConfig } from '../src/shared/contracts.js'
 
 function settings(f: Awaited<ReturnType<typeof configOwnerFixture>>) {
   const service = new AgentMuxRpcService({ execute: request => {
     if (request.operation !== 'settings.get' && request.operation !== 'settings.set') throw new Error('Settings must not create or change a task')
     return executeSettingsControl(request, f.owner)
   } })
-  return async (args: string[]) => { const parsed = await parseSettingsCommand(args); return service.call(parsed.method, parsed.params,
-    { transport: 'unix', principal: { kind: 'user', id: 'automation-settings-test' } }) }
+  const principal = { transport: 'unix', principal: { kind: 'user', id: 'automation-settings-test' } } as const
+  return {
+    async inspect(target: string) {
+      const command = await parseSettingsCommand(['inspect', target])
+      deepStrictEqual(command, { method: 'settings.inspect', params: { target } } as const)
+      return service.call(command.method, command.params, principal)
+    },
+    async set(key: string, value: string) {
+      const command = await parseSettingsCommand(['set', key, value])
+      deepStrictEqual(command, { method: 'settings.set', params: { key, value } } as const)
+      return service.call(command.method, command.params, principal)
+    }
+  }
 }
 it('discovers eight effective automation scalars without authoring absent defaults', async () => {
-  const f = await configOwnerFixture(), call = settings(f), before = await f.bytes()
-  const inspection = call(['inspect', 'automation'])
-  await expect(inspection).resolves.toMatchObject({ partial: true })
-  const result = await inspection
+  const f = await configOwnerFixture(), { inspect, set } = settings(f), before = await f.bytes()
+  const result = await inspect('automation')
   expect(result.partial).toBe(true)
   expect(Object.fromEntries(result.entries.map(entry => [entry.key.slice('automation.'.length), entry.value]))).toEqual(defaults)
   expect(result.entries).toHaveLength(8)
-  for (const entry of result.entries) await call(['set', entry.key, String(entry.value)])
+  for (const entry of result.entries) await set(entry.key, String(entry.value))
   expect(f.owner.current.automation).toBeUndefined(); expect(await f.bytes()).toBe(before)
   expect(f.save).not.toHaveBeenCalled(); expect(f.runtime.prepare).not.toHaveBeenCalled()
 })
 it('strict validation reuses the actual calendar and quiet policy while keeping original config', async () => {
-  const f = await configOwnerFixture(), call = settings(f), before = await f.bytes()
+  const f = await configOwnerFixture(), { set } = settings(f), before = await f.bytes()
   for (const automation of [{ unknown: true }, { calendarTimezone: 'not/an-IANA-zone' }, { checkInQuietStart: new Date(_batchFixtureEpoch(0, 8 * 60 * 60 + 0 * 60)).toISOString().slice(11, 16) },
     { checkInQuietEnd: '24:00' }, { checkInSilenceMs: 299999 }, { checkInMinIntervalMs: 30 * 86400000 + 1 },
     { checkInDailyBudget: 4 }, { checkInDailyBudget: 1.5 }, { progressIntervalMs: 59999 }]) {
-    expect(() => f.store.validate({ ...f.owner.current, automation: automation as AppConfig['automation'] })).toThrow()
+    expect(() => f.store.validate({ ...f.owner.current, automation: automation as AutomationPreferences })).toThrow()
   }
   for (const [key, value] of [['calendarTimezone', 'not/an-IANA-zone'], ['checkInQuietStart', new Date(_batchFixtureEpoch(0, 8 * 60 * 60 + 0 * 60)).toISOString().slice(11, 16)],
-    ['checkInDailyBudget', '4'], ['progressIntervalMs', 'Infinity']])
-    await expect(call(['set', 'automation.' + key, value!])).rejects.toMatchObject({ code: 'INVALID_SETTING_VALUE' })
-  await expect(call(['set', 'automation.unknown', 'true'])).rejects.toMatchObject({ code: 'UNSUPPORTED_SETTING' })
+    ['checkInDailyBudget', '4'], ['progressIntervalMs', 'Infinity']] as const)
+    await expect(set('automation.' + key, value)).rejects.toMatchObject({ code: 'INVALID_SETTING_VALUE' })
+  await expect(set('automation.unknown', 'true')).rejects.toMatchObject({ code: 'UNSUPPORTED_SETTING' })
   expect(await f.bytes()).toBe(before); expect(f.publish).not.toHaveBeenCalled()
 })
 it('merges concurrent first authored defaults and retains conflicting drafts and unrelated policy', async () => {
@@ -64,10 +73,10 @@ it('merges concurrent first authored defaults and retains conflicting drafts and
   expect(await f.bytes()).toBe(bytes)
 })
 it('waits for durable save before returning a settings receipt and never dispatches a task action', async () => {
-  const f = await configOwnerFixture(), call = settings(f), gate = deferred<void>(), save = f.save.getMockImplementation()!
+  const f = await configOwnerFixture(), { set } = settings(f), gate = deferred<void>(), save = f.save.getMockImplementation()!
   f.save.mockImplementationOnce(async next => { await gate.promise; return save(next) })
   let replied = false
-  const pending = call(['set', 'automation.progressPrompt', 'A later task instruction']).then(result => { replied = true; return result })
+  const pending = set('automation.progressPrompt', 'A later task instruction').then(result => { replied = true; return result })
   await new Promise(resolve => setTimeout(resolve, 20))
   expect(f.save).toHaveBeenCalledOnce(); expect(replied).toBe(false); expect(f.publish).not.toHaveBeenCalled()
   gate.resolve(); expect((await pending).entry.value).toBe('A later task instruction')
@@ -90,7 +99,8 @@ it('actual CLI persists all default types through the public socket and original
     expect((await command(['inspect', 'automation'])).entries).toHaveLength(8)
     for (const [key, value] of Object.entries(custom)) expect((await command(['set', `automation.${key}`, String(value)])).entry.value).toBe(value)
     expect(Object.fromEntries((await command(['inspect', 'automation'])).entries.map((entry: { key: string; value: unknown }) => [entry.key.slice('automation.'.length), entry.value]))).toEqual(custom)
-    expect((await new ConfigStore(f.store.filePath).get()).automation).toEqual(custom)
+    // get() runs startup migrations. A second reader must not rewrite the active owner's file.
+    expect((await new ConfigStore(f.store.filePath).readSaved()).automation).toEqual(custom)
     await command(['set', 'automation.calendarTimezone', ''])
     expect((await new ConfigStore(f.store.filePath).get()).automation?.calendarTimezone).toBe('')
   } finally { await server.stop(); await rm(directory, { recursive: true, force: true }) }

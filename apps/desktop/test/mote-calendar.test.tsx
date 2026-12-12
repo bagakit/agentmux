@@ -22,6 +22,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { calendarDayWindow, calendarHourWindows } from '../src/renderer/src/lib/mote-calendar-range'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { deferred } from './helpers/deferred'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { createScheduleRpcFixture } from './helpers/schedule-rpc-fixture'
 import { seedMoteWorkface, defaultAgent, neighborAgent, defaultTab, neighborTab, scratchWorkspace, moteDirectoryListing, moteTopics } from './fixtures/mote-workface'
@@ -58,6 +59,9 @@ async function owner(records: ContinuousProgressLoop[], readHistory?: FutureProg
     dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
     reportingInput: async () => null,
     hasUnpreparedOccurrence: () => false,
+    isDispatching: () => false,
+    inspectOccurrence: () => undefined,
+    reconcileOccurrence: async () => undefined,
     readHistory: async query => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null, ...(query.bucketStarts ? { buckets: [] } : {}) })
   })
   vi.spyOn(api.schedule, 'catalog').mockImplementation(() => rpc.call('schedule.catalog', {}))
@@ -346,7 +350,7 @@ describe('Calendar Automation hook history', () => {
   it('retires an outstanding match read when the receipt is closed', async () => {
     await owner([])
     const events = [{ ...receipts[0]!, execution: { event: 'direct' as const, status: 'accepted' as const, revision: 1, count: 1 } }]
-    const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.automation.call>>>()
+    const pending = deferred<Awaited<ReturnType<typeof api.automation.call>>>()
     const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockResolvedValueOnce({ events, next: null, buckets: [] })
       .mockReturnValueOnce(pending.promise)
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
@@ -365,7 +369,7 @@ describe('Calendar Automation hook history', () => {
 
   it('ignores late replies after moving off the exact local Home and never reads a remote one', async () => {
     await owner([])
-    const pending = Promise.withResolvers<typeof month>()
+    const pending = deferred<typeof month>()
     const read = vi.mocked(api.automation.call).mockReturnValueOnce(pending.promise)
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     expect(read).toHaveBeenCalledTimes(1)
@@ -408,7 +412,7 @@ describe('Calendar Automation hook history', () => {
 
   it.each([false, true])('keeps an unavailable history distinct from an empty grid (filtered %s)', async filtered => {
     await owner(filtered ? [saved('unrelated')] : [])
-    const pending = Promise.withResolvers<typeof month>()
+    const pending = deferred<typeof month>()
     const read = vi.mocked(api.automation.call).mockReturnValueOnce(pending.promise)
     const empty = filtered ? 'No matching arrangements' : 'No arrangements yet'
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
@@ -458,7 +462,7 @@ describe('Mote calendar original schedule consumer', () => {
     const records = Array.from({ length: 65 }, (_, index) => saved('paged-' + index))
     await owner(records)
     const call = vi.mocked(api.schedule.list).getMockImplementation()!
-    const held = Promise.withResolvers<void>()
+    const held = deferred<void>()
     let fail = true
     vi.mocked(api.schedule.list).mockImplementation(async params => {
       if (params.cursor && fail) { await held.promise; throw new Error('Continuation could not be confirmed') }
@@ -622,7 +626,7 @@ describe('Mote calendar original schedule consumer', () => {
   })
 
   it('shows the fifth confirmed history row while the first schedule read is held', async () => {
-    const held = Promise.withResolvers<void>()
+    const held = deferred<void>()
     const ids = ['01-held', '02-ready', '03-ready', '04-ready', '05-ready']
     const occurrenceAt = now - 60000
     await owner(ids.map(id => saved(id, { lastOccurrenceAt: occurrenceAt, lastOutcome: 'sent' })), async (loop, query) => {
@@ -902,7 +906,7 @@ describe('Mote calendar original schedule consumer', () => {
   it('keeps a keyboard user’s new focus while their original subscription saves', async () => {
     await owner([])
     const send = vi.mocked(api.schedule.subscribe).getMockImplementation()!
-    const held = Promise.withResolvers<void>()
+    const held = deferred<void>()
     vi.mocked(api.schedule.subscribe).mockImplementation(async params => { await held.promise; return send(params) })
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await button('Subscribe')
@@ -1920,7 +1924,7 @@ describe('Mote calendar Human Context', () => {
 
   it('keeps a failed page retryable and retires its response on a Home change', async () => {
     await owner([])
-    const late = Promise.withResolvers<{ subscriptions:typeof subscription[]; next:null }>()
+    const late = deferred<{ subscriptions:typeof subscription[]; next:null }>()
     const call = vi.spyOn(api.userContext,'call')
       .mockResolvedValueOnce({ subscriptions:[subscription],next:subscription.subscriptionId })
       .mockRejectedValueOnce(new Error('Read interrupted')).mockReturnValueOnce(late.promise)
