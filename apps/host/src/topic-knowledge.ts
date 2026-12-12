@@ -11,7 +11,7 @@ import { AgentMuxError, type AgentMuxRpcCallContext, type TopicCategory, type Kn
 import type { WorkspaceRecord } from './content-types.js'
 import { directoryIdentity } from './mote-model.js'
 import { isMoteDirectoryEntry, isMoteNewTarget, moteArchiveIssue, type MoteDirectoryView } from './mote-directory.js'
-import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from './topic-categories.js'
+import { INBOX_CATEGORY_ID, INBOX_TITLE, LEGACY_INBOX_TITLE, inboxProjectTitle } from '@agentmux/core/spatial-graph'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath,
   scratchTopicStorageRoots, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_TOPIC_WIKI_STATE_PATH, type ScratchTopicSnapshot, type ScratchTopicList } from './mote-topic-model.js'
 import { isTopicMethod, parseTopicParams, parseTopicResult, parseTopicKnowledge, sameTopicKnowledgeResource } from '@agentmux/core/control'
@@ -62,6 +62,14 @@ export interface TopicSpatialPort {
 }
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === 'ENOENT' }
 function hash(bytes: string): string { return 'sha256:' + createHash('sha256').update(bytes).digest('hex') }
+const originalInboxRevision = hash('# ' + LEGACY_INBOX_TITLE + '\n')
+
+/** Only the exact original scaffold may be upgraded automatically. */
+export function needsInboxTitleUpgrade(category: TopicCategory): boolean {
+  return category.categoryId === INBOX_CATEGORY_ID && !category.readError && category.revision === originalInboxRevision &&
+    inboxProjectTitle(category.categoryId, category.title) === INBOX_TITLE
+}
+
 function issue(error: unknown, source?: string) {
   return { code: error instanceof AgentMuxError ? error.code : 'TOPIC_CONTENT_UNAVAILABLE',
     message: error instanceof Error ? error.message : String(error),
@@ -157,7 +165,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     const directory = await regularDirectory(this.categoryPath(categoryId)), path = join(directory, 'category.md')
     const content = await boundedFile(path, 65536), title = /^#\s+(.+)$/mu.exec(content)?.[1]?.trim()
     if (!title || title.length > 120) throw new AgentMuxError('Topic Category needs a readable title in category.md.', 'TOPIC_CATEGORY_INVALID')
-    return { ...this.categoryDescriptor(categoryId, title), revision: hash(content) }
+    return { ...this.categoryDescriptor(categoryId, inboxProjectTitle(categoryId, title)), revision: hash(content) }
   }
   private async save(directory: string, path: string, content: string, expectedRevision: string | null, beforeWrite?: () => Promise<void>): Promise<string> {
     await regularDirectory(directory)
@@ -182,8 +190,31 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     await syncDirectory(root)
     return await this.readCategory(categoryId)
   }
+  async readInbox(): Promise<TopicCategory | undefined> {
+    try { await regularDirectory(scratchTopicStorageRoots(this.scope().path).topics) }
+    catch (cause) { if (missing(cause)) return; throw cause }
+    try { return await this.readCategory(INBOX_CATEGORY_ID) }
+    catch (cause) { if (!missing(cause)) throw cause }
+    try { await regularDirectory(this.categoryPath(INBOX_CATEGORY_ID)) }
+    catch (cause) { if (missing(cause)) return; throw cause }
+    throw new AgentMuxError('Restore the original Inbox category.md before updating this Project.', 'TOPIC_CATEGORY_INVALID')
+  }
   async ensureDefaultCategoryContent(): Promise<TopicCategory> {
-    return await this.createCategoryContent(UNCLASSIFIED_TOPIC_CATEGORY_ID, '未分类')
+    return await this.readInbox() ?? await this.createCategoryContent(INBOX_CATEGORY_ID, INBOX_TITLE)
+  }
+  async upgradeInboxTitle(category: TopicCategory, confirm?: () => Promise<void>): Promise<TopicCategory> {
+    if (!needsInboxTitleUpgrade(category)) return category
+    const original = this.categoryDescriptor(INBOX_CATEGORY_ID, INBOX_TITLE)
+    if (original.spaceId !== category.spaceId || original.hostId !== category.hostId || original.directoryPath !== category.directoryPath)
+      throw new AgentMuxError('The original Inbox Project changed. Check its directory before retrying.', 'TOPIC_DIRECTORY_UNCONFIRMED')
+    await regularDirectory(scratchTopicStorageRoots(this.scope().path).topics)
+    const directory = await confirmDirectory(await regularDirectory(original.directoryPath))
+    await this.save(original.directoryPath, 'category.md', '# ' + INBOX_TITLE + '\n', originalInboxRevision, async () => {
+      await confirm?.()
+      if (await regularDirectory(original.directoryPath) !== directory.path) originalKnowledgeUnavailable()
+      await retainDirectory(directory)
+    })
+    return await this.readCategory(INBOX_CATEGORY_ID)
   }
   async listTopicSnapshots(): Promise<ScratchTopicList> { return await this.scratch.list(this.scope()) }
   /** Client appearance borrows exact identity and directory facts, never knowledge-body reads. */

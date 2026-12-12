@@ -7,7 +7,7 @@ import { isMoteDirectoryEntry } from './mote-directory.js'
 import { directoryIdentity, homeZoneId } from './mote-model.js'
 type SpaceZoneBindings = Record<string, { topicId?: string; contentKind?: string; relations?: Record<string, boolean> }>
 
-export const UNCLASSIFIED_TOPIC_CATEGORY_ID = '00000000-0000-4000-8000-000000000000'
+export { INBOX_CATEGORY_ID as UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/core/spatial-graph'
 export function isKnowledgeTopic(topic: ScratchTopicSnapshot): boolean {
   return !isMoteDirectoryEntry(topic)
 }
