@@ -75,7 +75,7 @@ afterEach(async () => {
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }) })
 async function rows(path: string): Promise<any[]> { return await readFile(path, 'utf8').then(text => text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)), () => []) }
 
-async function fixture(options: { worker?: string; launcher?: boolean; accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
+async function fixture(options: { holdListener?: boolean; worker?: string; launcher?: boolean; accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
   settledError?: -32600 | -32602; extraListener?: boolean; postLoad?: boolean; transportClose?: boolean; wrongPolicy?: boolean; wrongTarget?: boolean; malformed?: boolean; resume?: boolean } = {}) {
   const directory = await realpath(await mkdtemp(join(root, 'case-')))
   const executable = join(directory, 'native'), log = join(directory, 'rpc.jsonl'), events = join(directory, 'frontends.jsonl'), heartbeat = join(directory, 'heartbeat.json')
@@ -84,7 +84,7 @@ async function fixture(options: { worker?: string; launcher?: boolean; accountFa
   if (options.nativeGate) await writeFile(gate, 'hold original response')
   const connectionGate = join(directory, 'connection-gate')
   if (options.readGate) await writeFile(readGate, 'hold original read response')
-  if (options.readGate === 'account/read') await writeFile(connectionGate, 'hold connection before the original preflight')
+  if (options.holdListener || options.readGate === 'account/read') await writeFile(connectionGate, 'hold connection before the original preflight')
   if (options.settledError) await writeFile(rejected, 'settled original response error')
   await writeFile(executable, `#!/usr/bin/env node
 const {createRequire}=require('node:module');const {WebSocketServer}=createRequire(${JSON.stringify(import.meta.url)} )(${JSON.stringify(createRequire(import.meta.url).resolve('ws'))});
@@ -96,6 +96,7 @@ if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--
  process.once('SIGTERM',()=>child.kill('SIGTERM'));
  child.once('exit',()=>process.exit(0));
 }else if(args.includes('app-server')){
+ if(${Boolean(options.holdListener)})while(existsSync(${JSON.stringify(connectionGate)}))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50)
  const beat=()=>{
   const path=${JSON.stringify(heartbeat)};
   writeFileSync(path+'.next',JSON.stringify({pid:process.pid,time:Date.now()}));
@@ -175,6 +176,24 @@ if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--
   return { child, ended, context, plan, log, events, heartbeat, fail, gate, readGate, connectionGate, rejected, loaded, directory, executable, wait,
     current: () => latest!, stderr: () => stderr, methods: async () => (await rows(log)).map(row => row.method) }
 }
+
+it.runIf(process.platform === 'darwin')('keeps the original startup pending until its late listener appears without a manual retry', async () => {
+  const f = await fixture({ holdListener: true })
+  const before = await f.wait(value => value.initialization?.phase === 'unknown' && value.initialization.failure?.step === 'connection', 15000)
+  // Exercise a live process whose listener appears beyond the former discovery cutoff.
+  await new Promise(resolve => setTimeout(resolve, 10500))
+  expect(f.child.exitCode).toBeNull()
+  expect(await f.methods()).toEqual([])
+  expect(f.current().initialization?.phase).toBe('unknown')
+  await rm(f.connectionGate)
+  const ready = await f.wait(value => value.initialization?.phase === 'ready' && value.state === 'detached', 15000)
+  expect(ready.initialization?.lifecycleOperationId).toBe(before.initialization?.lifecycleOperationId)
+  expect(ready.initialization?.native).toEqual({ state: 'confirmed', sessionId: sid })
+  const methods = await f.methods()
+  expect(methods.filter(method => method === 'initialize')).toHaveLength(1)
+  expect(methods.filter(method => method === 'thread/start')).toHaveLength(1)
+  expect(methods).not.toContain('turn/start')
+}, 45000)
 
 it.runIf(process.platform === 'darwin')('continues independent original startups through repeated settled account errors with bounded retry pacing', async () => {
   const [f, resumed, healthy] = await Promise.all([fixture({ accountInternalErrors: 5 }), fixture({ accountInternalErrors: 3, resume: true }), fixture()])
