@@ -28,7 +28,9 @@ export function bookmarkOperations(operations: Operation[], pending: BrowserProf
 }
 
 /** Only a projection of the original Profile library and its durable operation receipts. */
-export function BrowserProfileBookmarks({ profile, active = true }: { profile: BrowserProfileSummary; active?: boolean }) {
+export function BrowserProfileBookmarks({ profile, active = true, onOpened }: {
+  profile: BrowserProfileSummary; active?: boolean; onOpened?(browserId: string): void
+}) {
   const [open, setOpen] = useState(false), [folderId, setFolderId] = useState<string | null>(null)
   const [library, setLibrary] = useState<BrowserProfileBookmarkList | null>(null), [draft, setDraft] = useState<Draft | null>(null)
   const [targets, setTargets] = useState<AgentMuxBrowserTarget[]>([]), [browserId, setBrowserId] = useState(''), [targetError, setTargetError] = useState<string | null>(null)
@@ -75,6 +77,8 @@ export function BrowserProfileBookmarks({ profile, active = true }: { profile: B
     try {
       const result = parseBrowserProfileBookmarkResult(request.operation, await action())
       assertBrowserProfileBookmarkTarget(request, result)
+      if (result.operation === 'browser.profile.bookmark.open' && result.receipt.status === 'completed' &&
+        request.operation === 'browser.profile.bookmark.open') onOpened?.(request.browserId)
       if (!mounted.current || scope.current.profileId !== request.profileId || result.operation === 'browser.profile.bookmark.ls') return
       remember({ operationId: request.operationId, receipt: result.receipt })
       if (result.receipt.status === 'completed') setDraft(value => value?.operationId === request.operationId ? null : value)
