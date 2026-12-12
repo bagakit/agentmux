@@ -10,7 +10,8 @@ import { KeyboardShortcutsPane } from './KeyboardShortcutsPane'
 const completionFields = [
   { key: 'command', label: 'Commands', detail: 'Agent commands and saved prompts' },
   { key: 'skill', label: 'Skills', detail: 'Available skills' },
-  { key: 'reference', label: 'Agents & files', detail: 'Agent cards, files and folders' }
+  { key: 'reference', label: 'Mentions', detail: 'Agents and Motes' },
+  { key: 'material', label: 'References', detail: 'Files, pages, Capsules, Recall and knowledge' }
 ] as const
 
 export function MessageToolSettingsPane({ initialLayout, collapseLongPastes, completion, onSave, onSaveCollapseLongPastes, onSaveCompletion }: {
@@ -28,10 +29,10 @@ export function MessageToolSettingsPane({ initialLayout, collapseLongPastes, com
   const pasteDraft = useSettingDraft(collapseLongPastes)
   const pasteSave = useSettingsSave()
   const inputConfig = resolveComposerInputConfig(completion)
-  const inputDraft = useSettingDraftRecord({ command: inputConfig.command ?? '', skill: inputConfig.skill ?? '', reference: inputConfig.reference ?? '', keywords: inputConfig.keywords })
+  const inputDraft = useSettingDraftRecord({ command: inputConfig.command ?? '', skill: inputConfig.skill ?? '', reference: inputConfig.reference ?? '', material: inputConfig.material ?? '', keywords: inputConfig.keywords })
   const completionSave = useSettingsSave()
   const errorId = useId()
-  const toConfig = (fields: typeof inputDraft.value): ComposerInputConfig => ({ command: fields.command || null, skill: fields.skill || null, reference: fields.reference || null, keywords: fields.keywords })
+  const toConfig = (fields: typeof inputDraft.value): ComposerInputConfig => ({ command: fields.command || null, skill: fields.skill || null, reference: fields.reference || null, material: fields.material || null, keywords: fields.keywords })
   const errors = composerPrefixErrors(toConfig(inputDraft.value))
   const inputError = Object.keys(errors).length > 0
 

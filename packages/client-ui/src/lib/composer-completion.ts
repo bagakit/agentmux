@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import type { ComposerInputConfig } from './composer-input-config.js'
+import { COMPOSER_PREFIX_KEYS, type ComposerInputConfig } from './composer-input-config.js'
 
-export type ComposerSuggestionKind = 'command' | 'skill' | 'reference' | 'keyword'
+export type ComposerSuggestionKind = typeof COMPOSER_PREFIX_KEYS[number] | 'keyword'
 export type ComposerSuggestion = {
   text: string
   description: string
@@ -10,6 +10,8 @@ export type ComposerSuggestion = {
   label?: string
   searchText?: string
   insertText?: string
+  /** Resolve a durable object link only after the user chooses this item. */
+  resolveInsertText?: () => Promise<string>
   contextLabel?: string
   accessory?: ReactNode
   unavailableReason?: string
@@ -31,15 +33,20 @@ export function composerWordBefore(text: string, caret = text.length): string {
 /** The configured explicit grammar takes priority over bare Prompt keyword expansion. */
 export function hasExplicitComposerTrigger(text: string, caret: number, config: ComposerInputConfig): boolean {
   const word = composerWordBefore(text, caret)
-  return [config.command, config.skill, config.reference].some(prefix => prefix !== null && word.startsWith(prefix))
+  return COMPOSER_PREFIX_KEYS.some(key => {
+    const prefix = config[key]
+    return prefix != null && word.startsWith(prefix)
+  })
 }
 
 /** Only the editor's current, collapsed selection can name a completion range. */
 export function completionAtCaret(caret: ComposerCaret | null, config: ComposerInputConfig): ComposerCompletionRange | null {
   if (!caret || caret.composing || caret.from !== caret.to) return null
   const word = composerWordBefore(caret.before)
-  for (const kind of ['command', 'skill', 'reference'] as const) {
+  // A shell conjunction is ordinary text, including a caret between the two characters.
+  for (const kind of COMPOSER_PREFIX_KEYS) {
     const prefix = config[kind]
+    if (prefix === '&' && (word.startsWith('&&') || (word === '&' && caret.after === '&'))) return null
     if (prefix && word.startsWith(prefix)) return { kind, query: word.slice(prefix.length), from: caret.from - word.length, to: caret.to, expected: word }
   }
   if (config.keywords && /^[A-Za-z0-9_-]{2,}$/u.test(word)) return { kind: 'keyword', query: word, from: caret.from - word.length, to: caret.to, expected: word }
@@ -51,7 +58,7 @@ export function matchingComposerSuggestions(source: readonly ComposerSuggestion[
   return source.filter(item => {
     if (range.kind === 'keyword') return item.text.startsWith(range.query)
     if (range.kind === 'command') return [item.text, item.label, item.description, item.searchText].join(' ').toLocaleLowerCase().includes(query)
-    return (item.searchText ?? `${item.text.replace(/^[/$@]/u, '')} ${item.label ?? ''}`).toLocaleLowerCase().includes(query)
+    return (item.searchText ?? `${item.text.replace(/^[/$@&]/u, '')} ${item.label ?? ''}`).toLocaleLowerCase().includes(query)
   })
 }
 

@@ -744,9 +744,9 @@ export function NewTabSurface({
 
         {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
           checking={sourceLauncher.checking} alternatives={sourceLauncher.hasAlternative} onCheck={sourceLauncher.checkAgain} /> : null}
-        <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
+        <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionScope={completion.scope} completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
-          references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
+          references={completion.references} materials={completion.materials} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
           onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles} preparingImage={attachments.preparingImage}
           autoFocus={visible && presentationActive && inputRegionActive && !controlNavigation && shouldFocusLauncherPrompt} value={prompt} onValueChange={setPrompt}
@@ -754,7 +754,7 @@ export function NewTabSurface({
           placeholder="What would you like to work on?" /></div>
         <div className="composer__toolbar launcher-tools" onFocusCapture={attachments.claimScreenshotTarget}><div>
           <AgentComposerTools key={completion.scope} active={visible && presentationActive} layoutControl={false} disabled={busyKind !== null || !workspace}
-            commands={completion.commands} skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills}
+            materialPicker={{ context: completion.materialContext, onPick: item => { void feedback.run(() => completion.insertCandidate(item)) } }} commands={completion.commands} skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills}
             onChooseSkill={skill => { void feedback.run(() => completion.insertCandidate(skillComposerSuggestion(skill))) }}
             onCommand={(_command, candidate) => { void feedback.run(() => completion.insertCandidate(candidate)) }}
             referenceTools={<ComposerReferenceTool disabled={busyKind !== null || !workspace} onSelect={() => { void attachments.chooseFiles() }} label="Reference files for the Agent" />}

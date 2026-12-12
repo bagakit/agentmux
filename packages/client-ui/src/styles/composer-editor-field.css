@@ -31,6 +31,8 @@
 .composer__toolbar > div { min-width: 0; display: flex; gap:var(--sp-1); }
 .composer-tools { display: inline-flex; align-items: center; gap: var(--sp-3); }
 .composer-tool-group { display: inline-flex; flex: none; align-items: center; gap: var(--sp-1); }
+.composer-file-shortcuts { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.composer-file-shortcuts > .composer-tool:first-child .composer-tool__label { display: none; }
 .composer-tool-group + .composer-tool-group { padding-inline-start: var(--sp-3); border-inline-start: 1px solid var(--line-soft); }
 .composer-completion-editor { position: relative; min-width: 0; }
 .composer__suggestion-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -108,3 +110,22 @@
 .composer__toolbar { flex-wrap: nowrap; gap: var(--sp-2); }
 .composer__toolbar > div { flex-wrap: nowrap; align-items: center; }
 .composer-menu { max-height: min(50vh, 360px); max-width: min(90vw, 360px); overflow-y: auto; }
+
+.composer-material-detail {
+  box-sizing: border-box;
+  width: min(24rem, var(--choice-available-width, 90vw));
+  max-height: min(50vh, var(--choice-available-height, 50vh));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  user-select: text;
+}
+.composer-material-detail code { display: block; margin-block-start: var(--sp-1); color: var(--text-2); white-space: pre-wrap; }
+.composer-material-detail summary { margin-block-start: var(--sp-2); cursor: pointer; }

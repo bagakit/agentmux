@@ -1,5 +1,5 @@
 import { cloneElement, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react'
-import { AnchoredChoice } from '../../components/AnchoredChoice.js'
+import { AnchoredChoice, type ChoiceAnchorGap } from '../../components/AnchoredChoice.js'
 import { TextInput } from '../../input/TextInput.js'
 import { SemanticIcon } from '../../theme/semantic-icon.js'
 import { focusChoice } from '../../lib/choice-focus.js'
@@ -7,7 +7,7 @@ import { isImeOwnedKeyboardEvent } from '../../lib/ime-keyboard-event.js'
 
 /** A query and explicit actions in a named panel. The caller owns candidates and results. */
 export function SearchChoiceDialog({ open: controlled, onOpenChange, label, searchLabel, clearLabel, trigger,
-  className = "", boundary, previewOnHover = false, presented = true, children }: {
+  className = "", boundary, anchorGap, previewOnHover = false, presented = true, children }: {
   open?: boolean | undefined
   onOpenChange?(open: boolean): void
   label: string
@@ -15,11 +15,12 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
   clearLabel: string
   trigger: ReactElement<ComponentPropsWithoutRef<'button'>>
   className?: string
+  anchorGap?: ChoiceAnchorGap
   boundary?: (trigger: HTMLButtonElement) => Element | null
   /** A retained owner can hide its portal while keeping the current search. */
   presented?: boolean
   previewOnHover?: boolean
-  children(query: string, choose: (action: () => void) => void): ReactNode
+  children(query: string, choose: (action: () => void) => void, search: { value: string; refine(value: string): void }): ReactNode
 }) {
   const [localOpen, setLocalOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -69,7 +70,7 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
     action()
     change(false)
   }
-  return <AnchoredChoice open={presented && open} onOpenChange={change} label={label} boundary={boundary} onPlaced={() => { if (focusPending.current) enterSearch() }} trigger={cloneElement(trigger, {
+  return <AnchoredChoice open={presented && open} onOpenChange={change} label={label} boundary={boundary} anchorGap={anchorGap} onPlaced={() => { if (focusPending.current) enterSearch() }} trigger={cloneElement(trigger, {
     onPointerEnter: event => {
       if (previewOnHover && event.pointerType === 'mouse' && !event.buttons && !event.currentTarget.disabled) {
         clearTimeout(timer.current)
@@ -118,7 +119,7 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
       {query ? <button type="button" className="search-choice__clear" aria-label={clearLabel}
         onClick={() => { setQuery(''); enterSearch() }}><SemanticIcon name="action.close" size={12} /></button> : null}
     </div>
-    {open && <div className="search-choice__results">{children(query.trim().toLocaleLowerCase(), choose)}</div>}
+    {open && <div className="search-choice__results">{children(query.trim().toLocaleLowerCase(), choose, { value: query, refine(value) { setQuery(value); enterSearch() } })}</div>}
   </AnchoredChoice>
 }
 

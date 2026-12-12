@@ -81,7 +81,7 @@ export const conversationSettingsModule = {
       <section className="conversation-settings__destination" data-settings-field="input-preferences">
         <div><h3>User Input</h3>
         <p className="settings-group-note">Shared by every view using the same message input.</p>
-        <div className="conversation-settings__saved" data-conversation-input-summary><span>{layout === 'one-line' ? 'One line' : 'Two lines'}</span><span>Commands <kbd>{completion.command ?? 'Off'}</kbd></span><span>Skills <kbd>{completion.skill ?? 'Off'}</kbd></span><span>Agents & files <kbd>{completion.reference ?? 'Off'}</kbd></span></div></div>
+        <div className="conversation-settings__saved" data-conversation-input-summary><span>{layout === 'one-line' ? 'One line' : 'Two lines'}</span><span>Commands <kbd>{completion.command ?? 'Off'}</kbd></span><span>Skills <kbd>{completion.skill ?? 'Off'}</kbd></span><span>Mentions <kbd>{completion.reference ?? 'Off'}</kbd></span><span>References <kbd>{completion.material ?? 'Off'}</kbd></span></div></div>
         <Button type="button" onClick={() => onNavigate('message-tool')}>Open User Input</Button>
       </section>
       <section className="conversation-settings__destination" data-settings-field="appearance-preferences">

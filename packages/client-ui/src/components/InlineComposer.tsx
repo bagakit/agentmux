@@ -449,7 +449,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
     editor.commands.updateDecorations('promptKeywordUnderline')
-  }, [editor, keywordKey, props.completionConfig?.keywords, props.completionConfig?.reference, props.completionConfig?.command, props.completionConfig?.skill])
+  }, [editor, keywordKey, props.completionConfig?.keywords, props.completionConfig?.reference, props.completionConfig?.material, props.completionConfig?.command, props.completionConfig?.skill])
   return <div className="composer__editor" data-placeholder={props.placeholder} data-disabled={props.disabled} data-empty={props.value.length === 0 ? 'true' : 'false'}>
     <ComposerReferenceProvider activate={props.onActivateReference} editable={!props.disabled} readImage={props.readPastedImage} images={imageReferences}>
       <EditorContent editor={editor} />

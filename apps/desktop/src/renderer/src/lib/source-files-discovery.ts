@@ -93,6 +93,22 @@ export async function readWorkspaceDirectory(workspaceId: string, path: string, 
 export async function readComposerDirectory(workspace: WorkspaceRecord, path: string,
   mount?: SpaceMountRecord | null, signal?: AbortSignal) {
   if (mount === undefined) return api.files.readDirectory(workspace.id, path)
+  const result = await mountedComposerListing(workspace, path, mount, 'directory', signal)
+  if (result.status !== 'directory-listed') throw sourceUnavailable()
+  return directoryChildren(result, path)
+}
+
+/** One bounded name search per open query, using the same project owner as the folder list. */
+export async function listComposerFileNames(workspace: WorkspaceRecord, mount?: SpaceMountRecord | null,
+  signal?: AbortSignal): Promise<FileNameListing> {
+  if (mount === undefined) return api.files.list(workspace.id)
+  const result = await mountedComposerListing(workspace, '', mount, undefined, signal)
+  if (result.status !== 'listed') throw sourceUnavailable()
+  return result
+}
+
+async function mountedComposerListing(workspace: WorkspaceRecord, path: string,
+  mount: SpaceMountRecord | null, mode: 'directory' | undefined, signal?: AbortSignal) {
   if (!mount || mount.hostId !== workspace.hostId) throw sourceUnavailable()
   const target = { hostId: mount.hostId, reference: mount.reference }
   const resolved = await api.sourceFiles.resolve(target, { kind: 'mount', mount }, signal)
@@ -105,12 +121,11 @@ export async function readComposerDirectory(workspace: WorkspaceRecord, path: st
       resource.zoneId !== mount.zoneId || resource.workspacePath !== workspace.path) throw sourceUnavailable()
   signal?.throwIfAborted()
   const listing = await api.sourceFiles.call(target, 'file.list', {
-    ...sourceFilesQuery(locator, path), spaceId: mount.reference.spaceId, mode: 'directory'
+    ...sourceFilesQuery(locator, path), spaceId: mount.reference.spaceId, ...(mode ? { mode } : {})
   }, signal)
   if (!listing.carrierCurrent || !listing.result.resource ||
       !sourceFilesMappingMatches(locator, listing.result.resource, path)) throw sourceUnavailable()
   const result = listing.result.result
   if (result.status === 'unknown') throw new Error(result.message)
-  if (result.status !== 'directory-listed') throw sourceUnavailable()
-  return directoryChildren(result, path)
+  return result
 }

@@ -451,7 +451,7 @@ const configSchema = z
     copyPathsAsAbsolute: z.boolean().optional(),
     messageToolInitialLayout: z.enum(MESSAGE_TOOL_INITIAL_LAYOUT_IDS).optional(),
     messageToolCollapseLongPastes: z.boolean().optional(),
-    messageToolCompletion: z.object({ command: z.string().nullable(), skill: z.string().nullable(), reference: z.string().nullable(), keywords: z.boolean() }).strict().superRefine((value, context) => {
+    messageToolCompletion: z.object({ command: z.string().nullable(), skill: z.string().nullable(), reference: z.string().nullable(), material: z.string().nullable().optional(), keywords: z.boolean() }).strict().superRefine((value, context) => {
       const error = validateComposerInputConfig(value)
       if (error) context.addIssue({ code: 'custom', message: error })
     }).optional()

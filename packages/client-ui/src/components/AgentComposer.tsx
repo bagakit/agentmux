@@ -75,6 +75,8 @@ export function AgentComposer({
   commands = [],
   skills = [],
   references = [],
+  materials = [],
+  completionScope,
   onSelectSuggestion,
   onSuggestionApplied,
   suggestionListLabel,
@@ -152,7 +154,8 @@ export function AgentComposer({
         onValueChange={onChange}
         {...(onCompositionActivity ? { onCompositionActivity } : {})}
         {...(onSelectionChange ? { onSelectionChange } : {})}
-        commands={commands} skills={skills} references={references} promptKeywords={promptKeywords}
+        commands={commands} skills={skills} references={references} materials={materials} promptKeywords={promptKeywords}
+        {...(completionScope !== undefined ? { completionScope } : {})}
         {...(completionConfig ? { completionConfig } : {})}
         {...(onCompletionQuery ? { onCompletionQuery } : {})}
         {...(completionFeedback ? { completionFeedback } : {})}

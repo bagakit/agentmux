@@ -42,7 +42,7 @@ export function keywordUnderlineExtension(keywords: () => readonly string[], con
         create: ({ state }) => {
           const current = keywords(), settings = config()
           if (!current.length || !settings.keywords) return []
-          const key = JSON.stringify([current, settings.command, settings.skill, settings.reference])
+          const key = JSON.stringify([current, settings.command, settings.skill, settings.reference, settings.material])
           if (key !== previous) {
             previous = key
             matches = new WeakMap()

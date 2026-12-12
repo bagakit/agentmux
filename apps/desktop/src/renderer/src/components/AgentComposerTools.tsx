@@ -10,6 +10,8 @@ import type { AgentSkill } from '@agentmux/core'
 import type { SessionViewMode } from '../lib/session-state'
 import { SearchChoiceDialog, SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
 import { SemanticIcon } from './semantic-icons'
+import { ComposerMaterialsTool } from './ComposerMaterialsTool'
+import type { ComposerMaterialContext } from '../lib/use-composer-materials'
 import { useAppStore } from '../store'
 import { MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT } from '../../../shared/contracts'
 import { SCREENSHOT_SHORTCUTS } from '../../../shared/screenshot-shortcut'
@@ -28,7 +30,7 @@ const composerBoundary = (trigger: HTMLButtonElement) => trigger.closest('[data-
 
 export { nextToolDockPhase } from '@agentmux/client-ui/components/ComposerLayoutToggle'
 
-export function AgentComposerTools({ active = true, disabled, commands, skillDirectory, loadSkills, onChooseSkill, onCommand, onCapture, runAction, referenceTools, layoutControl = true, viewMode, onViewModeChange }: {
+export function AgentComposerTools({ active = true, disabled, commands, skillDirectory, loadSkills, onChooseSkill, onCommand, onCapture, runAction, referenceTools, materialPicker, layoutControl = true, viewMode, onViewModeChange }: {
   /** Skip only never-presented DOM; hooks and every previously shown tool stay mounted. */
   active?: boolean
   disabled: boolean
@@ -37,6 +39,7 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
   onViewModeChange?: (mode: SessionViewMode) => void
   commands: readonly ComposerSuggestion[]
   referenceTools?: ReactNode
+  materialPicker?: { context: ComposerMaterialContext; onPick(item: ComposerSuggestion): void }
   skillDirectory: ComposerSkillDirectory | null
   loadSkills(): Promise<AgentSkill[]>
   onChooseSkill(skill: AgentSkill): void
@@ -93,10 +96,8 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
     </span> : null}
     {layoutControl ? <ComposerLayoutToggle phase={mode} onChange={setMode} /> : null}
     </span> : null}
-    {mode !== 'collapsed' && <span className="composer-tool-group" role="group" aria-label="Draft tools">
-    {referenceTools}
-    {onCapture ? <button type="button" className="composer-tool" disabled={disabled || capturing}
-      aria-label="Capture a screen region" title={isMacPlatform() ? `Capture a screen region (${SCREENSHOT_SHORTCUTS.map(binding => `${formatChord(binding.chord, true).join('')} ${binding.background === 'included' ? 'includes' : 'hides'} AgentMux`).join(' · ')} · system-wide)` : 'Capture a screen region'} onClick={() => { void runAction(() => capture(), 'capture') }}>{capturing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCaptureIcon size={14} />} <span className="composer-tool__label">Capture</span></button> : null}
+    {mode !== 'collapsed' && <>
+    <span className="composer-tool-group" role="group" aria-label="Skills, commands and references">
     <SearchChoiceDialog label="Skills" searchLabel="Find skills" clearLabel="Clear skills search" previewOnHover
       boundary={composerBoundary} presented={active}
       trigger={<button type="button" className="composer-tool" disabled={disabled} aria-label="Choose a skill" title="Choose a skill">
@@ -140,6 +141,13 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
         </>
       }}
     </SearchChoiceDialog> : null}
-    </span>}
+    {materialPicker ? <>
+      <ComposerMaterialsTool {...materialPicker} presented={active} disabled={disabled} />
+      <span className="composer-file-shortcuts">{referenceTools}</span>
+    </> : referenceTools}
+    </span>
+    {onCapture ? <span className="composer-tool-group"><button type="button" className="composer-tool" disabled={disabled || capturing}
+      aria-label="Capture a screen region" title={isMacPlatform() ? `Capture a screen region (${SCREENSHOT_SHORTCUTS.map(binding => `${formatChord(binding.chord, true).join('')} ${binding.background === 'included' ? 'includes' : 'hides'} AgentMux`).join(' · ')} · system-wide)` : 'Capture a screen region'} onClick={() => { void runAction(() => capture(), 'capture') }}>{capturing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCaptureIcon size={14} />} <span className="composer-tool__label">Capture</span></button></span> : null}
+    </>}
   </span>
 }

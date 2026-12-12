@@ -1,4 +1,5 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { AnchoredChoice } from './AnchoredChoice.js'
 import { Node } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
 import { closeHistory } from '@tiptap/pm/history'
@@ -77,10 +78,19 @@ function ComposerImage({ node, editor, getPos, decorations, readImage }: Pick<No
   </NodeViewWrapper>
 }
 
-function ComposerFile({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos'>) {
+const references = {
+  agent: { type: 'Agent', icon: 'object.agent' },
+  file: { type: 'File', icon: 'conversation.reference-file' },
+  mention: { type: 'Mote', icon: 'object.mote' },
+  material: { type: 'Material', icon: 'object.link' }
+} as const
+const isInspectable = (kind: string): kind is keyof typeof references => Object.hasOwn(references, kind)
+
+function ComposerReference({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos'>) {
   const reference = node.attrs as ComposerSemanticReference
   const activate = useContext(ComposerReferenceActivation)
-  const isAgent = reference.kind === 'agent'
+  const { type, icon } = references[reference.kind as keyof typeof references]
+  const removeLabel = 'Remove ' + (reference.kind === 'file' ? 'file' : type) + ' from draft'
   const { editable, remove, element } = useDraftNode({ node, editor, getPos })
   const [revealed, setRevealed] = useState<typeof node | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -93,18 +103,37 @@ function ComposerFile({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'ed
     if (referenceBounds.bottom > bounds.bottom) viewport.scrollTop += referenceBounds.bottom - bounds.bottom
     else if (referenceBounds.top < bounds.top) viewport.scrollTop += referenceBounds.top - bounds.top
   }, [open, editor])
+  if (reference.kind === 'material') {
+    const address = reference.reference.split(' ', 1)[0]
+    return <NodeViewWrapper as="span" ref={element} className="composer-file" contentEditable={false} data-tool-reference={reference.kind}>
+      <AnchoredChoice label={reference.label} open={open} onOpenChange={next => setRevealed(next ? node : null)}
+        boundary={button => button.closest('[data-workbench-region-id]')} dismissWhenAnchorHidden
+        surface={{ className: 'composer-material-detail' }}
+        trigger={<button type="button" className="composer-file__name" title={reference.label} aria-label={'Material reference: ' + reference.label}>
+          <SemanticIcon name={icon} size={12} aria-hidden="true" /><span>{reference.label}</span>
+        </button>}>
+        <strong>{reference.label}</strong>
+        <code>{address}</code>
+        <details><summary>Read parameters</summary><code>{reference.reference}</code></details>
+      </AnchoredChoice>
+      {editable ? <button type="button" className="composer-file__remove" aria-label={removeLabel} title={removeLabel} onClick={remove}>
+        <SemanticIcon name="action.close" size={8} aria-hidden="true" />
+      </button> : null}
+    </NodeViewWrapper>
+  }
   return <NodeViewWrapper as="span" ref={element} className="composer-file" contentEditable={false} data-tool-reference={reference.kind}
     onKeyDown={(event: ReactKeyboardEvent) => { if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); setRevealed(null); trigger.current?.focus() } }}>
     <button ref={trigger} type="button" className="composer-file__name" title={reference.reference}
-      aria-label={(isAgent ? 'Agent reference: ' : 'File reference: ') + reference.reference} aria-expanded={open} aria-controls={contentId}
+      aria-label={type + ' reference: ' + reference.reference} aria-expanded={open} aria-controls={contentId}
       onClick={() => setRevealed(open ? null : node)}>
-      <SemanticIcon name={isAgent ? 'object.agent' : 'conversation.reference-file'} size={12} aria-hidden="true" /><span>{reference.label}</span>
+      <SemanticIcon name={icon} size={12} aria-hidden="true" /><span>{reference.label}</span>
     </button>
-    {editable ? <button type="button" className="composer-file__remove" aria-label={isAgent ? 'Remove Agent from draft' : 'Remove file from draft'} title={isAgent ? 'Remove Agent from draft' : 'Remove file from draft'} onClick={remove}>
+    {editable ? <button type="button" className="composer-file__remove" aria-label={removeLabel} title={removeLabel} onClick={remove}>
       <SemanticIcon name="action.close" size={8} aria-hidden="true" />
     </button> : null}
     {open ? <span ref={detail} id={contentId} className="composer-file__reference"><code>{reference.reference}</code>
-      {activate && !isAgent ? <button type="button" onClick={() => activate(reference)}>Open file</button> : null}
+      {activate && reference.kind === 'mention' ? <button type="button" onClick={() => activate(reference)}>Open Mote</button> : null}
+      {activate && reference.kind === 'file' ? <button type="button" onClick={() => activate(reference)}>Open file</button> : null}
     </span> : null}
   </NodeViewWrapper>
 }
@@ -123,9 +152,9 @@ export function composerReferenceNodes(onActivate: ((reference: ComposerSemantic
           return true
         }
       })
-      const renderFile = ReactNodeViewRenderer(ComposerFile, {
+      const renderReference = ReactNodeViewRenderer(ComposerReference, {
         update: ({ oldNode, newNode, updateProps }) => {
-          if (newNode.attrs.kind !== 'file' && newNode.attrs.kind !== 'agent') return false
+          if (!isInspectable(newNode.attrs.kind)) return false
           if (oldNode !== newNode) updateProps()
           return true
         },
@@ -135,7 +164,7 @@ export function composerReferenceNodes(onActivate: ((reference: ComposerSemantic
         const { node, editor, getPos } = props
         const reference = node.attrs as ComposerSemanticReference
         if (reference.kind === 'image') return renderImage(props)
-        if (reference.kind === 'file' || reference.kind === 'agent') return renderFile(props)
+        if (isInspectable(reference.kind)) return renderReference(props)
         if (reference.kind === 'mote') {
           const dom = props.view.dom.ownerDocument.createElement('span')
           dom.contentEditable = 'false'

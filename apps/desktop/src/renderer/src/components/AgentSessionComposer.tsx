@@ -459,7 +459,7 @@ export function AgentSessionComposer({
   const completion = useComposerCandidates({ scope: JSON.stringify([draftOwner, sessionId, session?.hostId, workspace?.id, session?.kind === 'agent' ? session.providerId : null, source?.inputReading?.conversation.identity]),
     active: visible && submitMode.canType, config, resourceWorkspace: workspace, runtimeWorkspace, resourceIssue: resource.issue,
     sessionId: !source && session?.kind === 'agent' ? session.control.agentSessionId : undefined,
-    sessionHostId: !source && session?.kind === 'agent' ? session.control.hostId : undefined,
+    sessionHostId: source?.target.hostId ?? (session?.kind === 'agent' ? session.control.hostId : undefined),
     providerId: !source && session?.kind === 'agent' ? session.providerId : undefined, ...(source ? { originalSkills: source.inputReading?.skills ?? originalSkillsUnavailable } : {}), commands: composerOptions?.commands, insertion: insertionRef })
   const requestPending = session?.kind === 'agent' && Boolean(session.pendingInteraction)
   const nativeQueuePending = session?.kind === 'agent' && Boolean(interactionNativeComposerBinding(session))
@@ -781,7 +781,8 @@ export function AgentSessionComposer({
         onSelect={sendStatusPrompt} resultReview={resultReview} /> : null}
       contextUsage={<AgentContextUsage visible={visible} source={session?.kind === 'agent' ? JSON.stringify([session.hostId, session.id, session.providerId, session.control.run.runId]) : sessionId} usage={session?.kind === 'agent' ? session.turnUsage : undefined} contextWindowUsage={session?.kind === 'agent' ? session.contextWindowUsage : undefined} conversation={session?.kind === 'agent' ? session.control : undefined} />}
       {...(workspace || runtimeWorkspace ? { onActivateSemanticReference: (reference: ComposerSemanticReference) => {
-        if (reference.kind === 'agent') { void api.ui.openObjectLink(reference.reference).catch(reportError); return }
+        if (reference.kind === 'material') return
+        if (reference.kind === 'agent' || reference.kind === 'mention') { void api.ui.openObjectLink(reference.reference).catch(reportError); return }
         const target = reference.kind === 'file' ? workspace : runtimeWorkspace
         if (!target) { feedback.report(new Error(resource.issue ?? 'The original file Workspace is unconfirmed. Your draft and Agent are kept.')); return }
         const path = reference.reference.startsWith('@') ? reference.reference.slice(1) : reference.reference
@@ -789,12 +790,12 @@ export function AgentSessionComposer({
         void store.selectWorkspace(target.id).catch(reportError)
         void store.openFile(path, undefined, undefined, target.id).catch(reportError)
       } } : {})}
-      completionConfig={completion.completionConfig}
+      completionScope={completion.scope} completionConfig={completion.completionConfig}
       collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
-      commands={completion.commands} skills={completion.skills} references={completion.references}
+      commands={completion.commands} skills={completion.skills} references={completion.references} materials={completion.materials}
       promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
       completionFeedback={completion.completionFeedback}
-      tools={(referenceTools) => <AgentComposerTools key={completion.scope} active={visible} disabled={!submitMode.canType} commands={completion.commands}
+      tools={(referenceTools) => <AgentComposerTools key={completion.scope} active={visible} disabled={!submitMode.canType} materialPicker={{ context: completion.materialContext, onPick: item => { void feedback.run(() => completion.insertCandidate(item)) } }} commands={completion.commands}
         referenceTools={<>{referenceTools}{submitMode.canType && workspace ? <ActiveFileReference visible={visible}
           workspaceId={workspace.id} onReference={path => { void attachments.referencePaths([path]) }} /> : null}</>}
         viewMode={viewMode} onViewModeChange={(mode) => source ? setViewMode(sessionId, mode, { focus: false }) : setViewMode(sessionId, mode)}

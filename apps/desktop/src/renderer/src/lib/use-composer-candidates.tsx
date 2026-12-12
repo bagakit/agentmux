@@ -5,21 +5,22 @@ import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentCom
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { encodeSemanticReference } from '@agentmux/client-ui/composer-semantic-reference'
 import { composerSkillCandidate } from '@agentmux/client-ui/composer-skill-candidates'
-import { formatFileReferences } from '@agentmux/client-ui/composer-file-reference'
+import type { ComposerCompletionQuery } from '@agentmux/client-ui/composer-completion'
+import { useComposerMaterials, type ComposerMaterialContext } from './use-composer-materials'
+import { useComposerMoteMentions } from './use-composer-mote-mentions'
 import { resolveComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { resolveComposerShortcuts } from '../../../shared/composer-shortcut-library'
-import type { AppConfig, WorkspaceDirectoryEntry, WorkspaceRecord } from '../../../shared/contracts'
+import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 import { ConversationMessageAvatar } from '../components/ConversationMessageAvatar'
 import { SemanticIcon } from '../components/semantic-icons'
 import { useAppStoreWhen } from './use-observed-app-store'
 import { api } from './api'
-import { readComposerDirectory } from './source-files-discovery'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
 import { createAgentDirectorySelector, filterAgentDirectory } from './agent-directory'
 import { formatRelativeAge } from './relative-age'
 
-export type ComposerCandidateQuery = { kind: 'command' | 'skill' | 'reference' | 'keyword'; query: string }
+export type ComposerCandidateQuery = ComposerCompletionQuery
 type Resource<T> = { scope: string; value: T[]; loading: boolean; error: string | null }
 export type ComposerSkillDirectory = Pick<Resource<AgentSkill>, 'value' | 'loading' | 'error'>
 const EMPTY: never[] = []
@@ -66,7 +67,6 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   const query = request?.scope === scope && active ? request.query : null
   const onCompletionQuery = useCallback((query: ComposerCandidateQuery | null) => { setRequest({ scope, query: active ? query : null }) }, [scope, active])
   const [skills, setSkills] = useState<Resource<AgentSkill> | null>(null)
-  const [files, setFiles] = useState<Resource<WorkspaceDirectoryEntry> | null>(null)
   const [revision, retry] = useState(0)
   const current = useRef(scope); current.current = scope
   const skillGeneration = useRef(0)
@@ -88,23 +88,6 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   useEffect(() => {
     if (kind === 'skill') void loadSkills().catch(() => {})
   }, [kind, loadSkills, revision])
-  // Path completion reads just the named directory. It does not recursively walk the project.
-  const requestedDirectory = kind === 'reference' && query?.query.includes('/') ? query.query.slice(0, query.query.lastIndexOf('/')) : ''
-  const directory = resourceDirectory && (!requestedDirectory || requestedDirectory === resourceDirectory || requestedDirectory.startsWith(resourceDirectory + '/'))
-    ? requestedDirectory || resourceDirectory
-    : resourceDirectory && requestedDirectory ? `${resourceDirectory}/${requestedDirectory}` : requestedDirectory
-  const fileScope = JSON.stringify([scope, workspace?.id, projectMount, directory])
-  useEffect(() => {
-    if (kind !== 'reference' || !workspace) return
-    const controller = new AbortController()
-    setFiles(previous => ({ scope: fileScope, value: previous?.scope === fileScope ? previous.value : [], loading: true, error: null }))
-    void readComposerDirectory(workspace, directory, projectMount, controller.signal).then(value => {
-      if (!controller.signal.aborted) setFiles({ scope: fileScope, value, loading: false, error: null })
-    }, error => {
-      if (!controller.signal.aborted) setFiles(previous => ({ scope: fileScope, value: previous?.scope === fileScope ? previous.value : [], loading: false, error: presentError(error) }))
-    })
-    return () => controller.abort()
-  }, [kind, workspace?.id, fileScope, directory, revision])
   useEffect(() => () => { skillGeneration.current++ }, [scope])
 
   // Keep the directory subscription dormant unless the editor actually requests references.
@@ -143,18 +126,13 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
       }
     })
   }, [directoryEntries, query?.query])
-  const references = useMemo<ComposerSuggestion[]>(() => {
-    if (!referenceOpen) return []
-    const entries = files?.scope === fileScope ? files.value : EMPTY
-    const relative = (path: string) => resourceDirectory && (path === resourceDirectory || path.startsWith(resourceDirectory + '/'))
-      ? path.slice(resourceDirectory.length + 1) : path
-    return [...agents, ...entries.map(entry => ({ id: `file:${workspace?.id}:${entry.path}`, text: `@${relative(entry.path)}`, label: entry.name,
-      description: entry.path, group: 'Files / Folders', searchText: entry.path,
-      insertText: entry.isDirectory ? `${inputConfig.reference ?? '@'}${relative(entry.path)}/`
-        : formatFileReferences([relative(entry.path)], workspace?.path),
-      keepOpen: entry.isDirectory,
-      icon: <SemanticIcon name={entry.isDirectory ? 'object.folder' : 'object.file'} size={15} /> }))]
-  }, [referenceOpen, agents, files, fileScope, workspace?.id, workspace?.path, inputConfig.reference])
+  const motes = useComposerMoteMentions(referenceOpen, referenceOpen ? query?.query ?? '' : '')
+  const references = useMemo(() => motes.length ? [...agents, ...motes] : agents, [agents, motes])
+  const materialContext: ComposerMaterialContext = {
+    scope, workspace, resourceDirectory, projectMount, resourceIssue, prefix: inputConfig.material,
+    recipientHostId: runtimeWorkspace?.hostId ?? sessionHostId ?? workspace?.hostId
+  }
+  const materials = useComposerMaterials(materialContext, query?.kind === 'material' ? query.query : null)
 
   // The toolbar also consumes these choices when no completion query is open.
   const prompts = resolveComposerShortcuts(config)
@@ -165,18 +143,19 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   }, [prompts, providerId, commands])
   const insertCandidate = useCallback(async (item: ComposerSuggestion) => {
     if (current.current !== scope) return
-    await insertion.current?.insert(() => current.current === scope ? item.insertText ?? item.text : null, { separate: true })
+    await insertion.current?.insert(async () => {
+      const text = item.resolveInsertText ? await item.resolveInsertText() : item.insertText ?? item.text
+      return current.current === scope ? text : null
+    }, { separate: !item.keepOpen })
   }, [scope, insertion])
   const skillState = skills?.scope === scope ? skills : null
   const skillValues = skillState?.value
   const skillCandidates = useMemo(() => skillValues ? skillChoices(skillValues, 'completion').map(({ skill, description, contextLabel }) =>
     ({ ...skillComposerSuggestion(skill), description, contextLabel })) : EMPTY, [skillValues])
-  const fileState = files?.scope === fileScope ? files : null
-  const source = kind === 'skill' ? skillState : kind === 'reference' && workspace ? fileState : null
-  const completionFeedback = kind === 'reference' && !workspace && resourceIssue ? <span role="status">{resourceIssue}</span>
-    : source?.loading ? <span role="status">{kind === 'skill' ? 'Reading skills…' : 'Reading this directory…'}</span>
-    : source?.error ? <span role="status">{kind === 'skill' ? 'Skills' : 'Files'}: {source.error} <button type="button" onClick={() => retry(value => value + 1)}>Retry</button></span> : null
+  const completionFeedback = kind === 'material' ? materials.feedback
+    : kind !== 'skill' ? null : skillState?.loading ? <span role="status">Reading skills…</span>
+    : skillState?.error ? <span role="status">Skills: {skillState.error} <button type="button" onClick={() => retry(value => value + 1)}>Retry</button></span> : null
   return { scope, completionConfig: inputConfig, ...candidates,
-    skills: skillCandidates, references, onCompletionQuery, completionFeedback,
+    skills: skillCandidates, references, materials: materials.items, materialContext, onCompletionQuery, completionFeedback,
     skillDirectory: skillState, loadSkills, insertCandidate }
 }

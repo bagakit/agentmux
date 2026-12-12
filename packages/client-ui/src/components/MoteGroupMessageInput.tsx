@@ -7,7 +7,7 @@ import { MoteGroupMemberAvatar, type RenderMoteGroupAvatar } from './MoteGroupSe
 import type { MoteGroupDraft } from './MoteGroupConversation.js'
 import '../styles/composer-editor.css'
 
-const completionConfig = { command: null, skill: null, reference: '@', keywords: false } as const
+const completionConfig = { command: null, skill: null, reference: '@', material: null, keywords: false } as const
 const groupMention = (member: MoteGroupMember) =>
   encodeSemanticReference({ kind: 'mote', token: '', label: '@' + member.name, reference: member.moteId })
 
