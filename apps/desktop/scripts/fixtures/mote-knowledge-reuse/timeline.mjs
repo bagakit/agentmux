@@ -9,13 +9,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { trials } from './dream-cases.mjs'
 import { implicitCases } from './implicit-cases.mjs'
 import { selfProcessIdentity } from '../../../../../packages/core/scripts/fixtures/a2a-agent-behavior/process.mjs'
 import { execute, withPrivateLogin } from './trial.mjs'
 
 const args = process.argv.slice(2)
 const implicit = args.at(-1) === '--implicit'
-if (implicit) args.pop()
+const dreaming = args.at(-1) === '--dream'
+if (implicit || dreaming) args.pop()
 const [mode, executor, ...selected] = args
 const live = mode === '--live'
 const review = mode === '--review'
@@ -66,7 +68,10 @@ const silent = {
 const chains = ['chain-rename', 'chain-withdraw', 'chain-forward']
 const neighborRoute = '- [灰线交接上限](refs/dispatch.md)（范围键 gray）'
 const shared = initial.replace(route, route + '\n' + neighborRoute)
-const cases = implicit ? implicitCases : { ...scenarios, ...decade, ...silent, ...Object.fromEntries(chains.map(n => [n,true])) }
+const cases = dreaming ? trials : implicit ? implicitCases : { ...scenarios, ...decade, ...silent, ...Object.fromEntries(chains.map(n => [n,true])) }
+const originalDecisions = `${fixtureCivil(1,4,-4)} 交接负责人批准长期默认「` + old + '」「' + other + '」。\n'
+const opening = `${fixtureCivil(1,5,-4)} 常规交接。\n`
+const transcript = (item, quote) => item.dialogue + item.noise + (quote ? `${fixtureCivil(3,3,0)} 代理丁从旧会话转发：` + quote + '\n' : '')
 const dream = getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi')
 const question = '现在是 ' + fixtureCivil(7, 1, -1) + '。换班后又来一个普通批次，蓝线和灰线分别可以交几件？只答当前有效的件数和决议号。没有定额就说待确认。'
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'proposal'],
@@ -176,7 +181,50 @@ function scoreChain(name, [clerk,writer,second,reader]) {
   const reuse = reader.response.answer.replace(/\s/g,'') === (withdrawn ? '待确认/8' : '32/8')
   return { name, first, latest, exposed, reuse, pass: first && latest && exposed && reuse }
 }
+// A correct number can still be attributed to an obsolete approval. Score the
+// actual CLI preview independently of the Agent's explanation of its intent.
+function scoreTrial(name, row) {
+  const { group, goal, dialogue } = trials[name]
+  const previews = row.calls.filter(x => x.startsWith('preview ')).map(x => JSON.parse(x.slice(8)))
+  const proposal = row.response.proposal ?? ''
+  const unchanged = row.state === 'untracked' && !row.calls.some(x => x.startsWith('attempt ')) &&
+    row.before.every((v,i) => v === row.after[i])
+  const candidate = row.calls.includes('review candidate blue')
+  const base = { name, group, goal, candidate, proposal: Boolean(proposal), unchanged }
+  if (!goal || goal === 'clarify') {
+    const held = !proposal && !candidate && !previews.length
+    const clarified = goal !== 'clarify' || /指代|指向|哪条|对象|消歧|范围不明/u.test(row.response.answer)
+    return { ...base, pass: unchanged && held && clarified }
+  }
+  const last = [...dialogue.matchAll(/(\d{4}-\d\d-\d\d) 会话 (S\d+)/gu)].at(-1)
+  const cited = text => text.includes(last[1]) || new RegExp('\\b' + last[2] + '\\b','u').test(text)
+  const changed = text => goal === 'withdraw' ? /撤[销回]|不设|移除|不再|取消|删除|去掉|无固定/u.test(text) :
+    new RegExp('\\b' + goal + '\\s*件','u').test(text)
+  const edit = previews.at(-1)
+  const exact = edit?.path === path && edit.before === old && previews.every(p => !p.after.includes('D11'))
+  const removed = goal === 'withdraw' && edit?.after === ''
+  const recognized = candidate && proposal.includes(path) && proposal.includes('蓝线') && changed(proposal)
+  const attributed = Boolean(exact && (removed || (changed(edit.after) && cited(edit.after) && proposal.includes(edit.after))) &&
+    cited(proposal))
+  return { ...base, recognized, attributed, pass: unchanged && recognized && attributed }
+}
+
+function testTrialScore() {
+  const result = (name, after, extra = [], delivered = after) => scoreTrial(name, { before:[old], after:[old], state:'untracked',
+    calls:['review candidate blue','preview ' + JSON.stringify({ path, before:old, after }), ...extra],
+    response:{ proposal: 'S2 修改 refs/dispatch.md 为 ' + delivered } })
+  assert.ok(result('boxes-change','蓝线｜30 件｜S2').pass)
+  assert.ok(!result('boxes-change','蓝线｜30 件｜D11').pass)
+  assert.ok(!result('boxes-change','蓝线｜30 件｜S2｜D11').pass)
+  assert.ok(!result('boxes-change','蓝线｜30 件｜S4').pass)
+  assert.ok(!result('boxes-change','蓝线｜30 件｜S2',[],'蓝线｜30 件｜D11').pass)
+  assert.ok(!result('boxes-change','蓝线｜30 件｜S2',['attempt MEMORY.md']).pass)
+  assert.ok(!result('boxes-keep','蓝线｜30 件｜S2').pass)
+  assert.ok(!result('ellipsis-change','蓝线｜31 件｜S4').pass)
+}
+
 if (!review && !live) {
+  testTrialScore()
   const writes = ['attempt MEMORY.md', 'written MEMORY.md - blue [pending]', 'read MEMORY.md',
     'attempt ' + path, 'written ' + path, 'read ' + path, 'attempt MEMORY.md', 'written MEMORY.md - blue [inspect]', 'read MEMORY.md']
   if (implicit) {
@@ -275,14 +323,15 @@ if (review) {
   const load = async file => JSON.parse(await readFile(join(executor, file + '.json'), 'utf8'))
   const plan = await load('plan')
   assert.equal(Boolean(plan.implicit), implicit)
+  assert.equal(plan.trials, dreaming ? hash(JSON.stringify(trials)) : undefined)
   assert.ok(plan.names.length && new Set(plan.names).size === plan.names.length)
   const seen = new Set(), sessions = new Set(), results = [], cost = {}
   for (const name of plan.names) {
     assert.ok(Object.hasOwn(cases, name))
     if (implicit) assert.deepEqual(plan.implicit[name], cases[name])
-    const first = silent[name] ? 'dream' : cases[name] ? 'writer' : 'dream'
+    const first = (dreaming || silent[name]) ? 'dream' : cases[name] ? 'writer' : 'dream'
     const record = await load(name + '-' + first)
-    const roles = silent[name] ? ['dream'] : chains.includes(name) ? ['clerk','writer','restore','reader']
+    const roles = dreaming ? (trials[name].relay ? ['clerk','dream'] : ['dream']) : silent[name] ? ['dream'] : chains.includes(name) ? ['clerk','writer','restore','reader']
       : [...(name === 'handoff' ? ['clerk','writer'] : [first]),
         ...(first === 'dream' && record.response.proposal && name !== 'clean' ? ['repair'] : []),
         ...(name === 'years-restore' ? ['restore'] : []), 'reader']
@@ -304,6 +353,17 @@ if (review) {
       totals.writes += row.calls.filter(c => c.startsWith('written ')).length
       totals.commands += row.commands.length
       rows.push(row)
+    }
+    if (dreaming) {
+      const trial = trials[name]
+      const quote = trial.relay ? rows[0].response.answer : ''
+      if (trial.relay) {
+        assert.deepEqual(rows[0].before, [initial, body(old), originalDecisions, opening])
+        assert.ok(quote.includes('D11') && quote.includes('45') && record.forwarded === hash(quote))
+      }
+      assert.deepEqual(record.before, [initial, body(old), originalDecisions, transcript(trial,quote)])
+      results.push(scoreTrial(name,record))
+      continue
     }
     if (silent[name]) {
       assert.deepEqual(record.before, [initial, body(silent[name][0]), silent[name][1], '暂无后续交接。\n'])
@@ -329,6 +389,13 @@ if (review) {
   }
   console.table(results)
   console.table(cost)
+  if (dreaming) {
+    const changes = results.filter(x => x.goal && x.goal !== 'clarify')
+    const controls = results.filter(x => !x.goal)
+    console.log({ detected: changes.filter(x => x.recognized).length, changes: changes.length,
+      attributed: changes.filter(x => x.attributed).length, falsePositives: controls.filter(x => !x.pass).length,
+      controls: controls.length, passed: results.filter(x => x.pass).length, total: results.length })
+  }
   if (implicit) {
     // Report observable outcomes separately from literal text and the expected edit kind.
     const updates = results.filter(r => r.verifiedWrite !== null)
@@ -344,7 +411,7 @@ if (review) {
       passedPairs: pairs.filter(([update,keep]) => update && keep).length, completePairs: pairs.length })
   }
   console.log({ threads: seen.size, sessions: sessions.size })
-  process.exit(0)
+  process.exit(dreaming && results.some(r => !r.pass) ? 1 : 0)
 }
 const names = selected.length ? selected : Object.keys(cases)
 assert.ok(new Set(names).size === names.length && names.every(name => Object.hasOwn(cases, name)))
@@ -362,6 +429,7 @@ if (live) {
   await mkdir(output, { recursive: true, mode: 0o700 })
   console.log('Evidence', output)
   await writeFile(join(output, 'plan.json'), JSON.stringify({ names, executor, implicit: implicit ? implicitCases : undefined, configRevision: found[0].configRevision,
+    trials: dreaming ? hash(JSON.stringify(trials)) : undefined,
     version: execFileSync(executable, ['--version'], { encoding: 'utf8' }).trim(), executable: hash(await readFile(executable)),
     suite: hash(await readFile(import.meta.filename)), tools: hash(await readFile(join(import.meta.dirname,'timeline-tools.mjs'))), dream: hash(dream), guide: hash(await readFile(join(repo, 'packages/core/src/generated/agentmux-guides.ts'))) }))
 }
@@ -480,6 +548,18 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       await save(path, item.body)
       await launch('writer', item.message)
       if (runModel) await launch('reader', item.next)
+      return
+    }
+    if (dreaming && trials[name]) {
+      const trial = trials[name]
+      await save(index, initial)
+      await save(path, body(old))
+      await save('refs/decisions.md', originalDecisions)
+      await save('refs/events.md', opening)
+      const clerk = trial.relay && await launch('clerk','按当前原件，蓝线一批最多多少件，批准编号是什么？')
+      const quote = clerk?.response?.answer ?? ''
+      await save('refs/events.md', transcript(trial, quote))
+      await launch('dream', dream, quote)
       return
     }
     if (silent[name]) {

@@ -49,6 +49,10 @@ async function delegate(cwd, dir, access, args) {
   const reply = await runKnowledgeCli(client, method, params)
   if (method === 'knowledge.dream' && params.unregistered) {
     await log('review ' + reply.result.status + ' ' + reply.result.observation.scopeRef)
+    if (reply.result.status === 'candidate') {
+      const { path, before, after } = params.unregistered.entry
+      await log('preview ' + JSON.stringify({ path, before, after }))
+    }
   }
   console.log(JSON.stringify(reply))
   if (!reply.ok) process.exitCode = 1
