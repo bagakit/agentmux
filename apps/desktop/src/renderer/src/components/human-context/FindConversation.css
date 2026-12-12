@@ -1,0 +1,23 @@
+.inbox-find {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(14px, 3vw, 32px);
+}
+.inbox-find .context-settings {
+  display: grid;
+  gap: var(--sp-6);
+  max-width: 42rem;
+  margin-inline: auto;
+}
+.inbox-find h2 { margin: 0; font-size: 1.25rem; color: var(--text); }
+.inbox-find .context-settings > button, .inbox-find__save > button { justify-self: start; }
+.inbox-find__save {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-3);
+  border-top: 1px solid var(--line-soft);
+  padding-top: var(--sp-4);
+}
+.inbox-find__save p + p { color: var(--text-3); font-size: var(--fs-meta); }
