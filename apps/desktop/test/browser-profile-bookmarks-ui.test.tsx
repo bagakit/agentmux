@@ -21,9 +21,9 @@ beforeEach(() => {
   ports.exportProfileBookmarks.mockImplementation(async (profileId, folderId, _r, id) => ({ profileId, revision: 'library-r1', receipt: receipt(id, 'export', { folderId }) }))
 })
 afterEach(() => { vi.clearAllMocks(); document.body.innerHTML = '' })
-async function mount(active = true) {
+async function mount(active = true, onOpened?: (browserId: string) => void) {
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
-  const render = async (nextActive: boolean) => { await act(async () => root.render(createElement(BrowserProfileBookmarks, { profile, active: nextActive }))) }
+  const render = async (nextActive: boolean) => { await act(async () => root.render(createElement(BrowserProfileBookmarks, { profile, active: nextActive, onOpened }))) }
   await render(active)
   const button = (label: string) => { const b = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label); expect(b, label).toBeDefined(); return b! }
   const click = async (label: string) => { await act(async () => button(label).click()) }
@@ -32,6 +32,20 @@ async function mount(active = true) {
   return { host, root, render, button, click, input, select, close: async () => { await act(async () => root.unmount()); host.remove() } }
 }
 describe('original Profile bookmark Renderer consumer', () => {
+  it('records only an acknowledged original open, never an uncertain open or a library refresh', async () => {
+    const recorded = vi.fn(), m = await mount(true, recorded)
+    try {
+      await m.click('› Bookmarks')
+      await m.select('exact-browser')
+      await m.click('Original reading' + exactUrl)
+      expect(recorded).toHaveBeenCalledExactlyOnceWith('exact-browser')
+      await m.render(false); await m.render(true)
+      ports.openProfileBookmark.mockRejectedValueOnce(new Error('ack unavailable'))
+      await m.click('Original reading' + exactUrl)
+      expect(ports.openProfileBookmark).toHaveBeenCalledTimes(2)
+      expect(recorded).toHaveBeenCalledTimes(1)
+    } finally { await m.close() }
+  })
   it('indexes original targets once regardless of the number of visible bookmarks', () => {
     let reads = 0
     const operations = Array.from({ length: 50 }, (_, i) => ({
