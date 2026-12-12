@@ -285,6 +285,31 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(launch).toHaveBeenCalledOnce()
     expect(button('Create new Topic').disabled).toBe(false)
   })
+  it('keeps a reopened project overview in front when its new Topic finishes writing', async () => {
+    const f = await fixture(), spaceId = f.category.spaceId
+    const { launch, finish } = holdFirstTopicCreation()
+    await mount(createElement('div', {}, createElement(WorkspaceSidebar),
+      createElement(WorkspaceTopicsPanel, { workspace: f.workspace, categorySpaceId: spaceId, onRevealDirectory: vi.fn() })))
+    const overview = () => host.querySelector<HTMLButtonElement>(`[data-space-nav="topic-category:${f.category.categoryId}"]`)!
+    await click(overview())
+    const before = useAppStore.getState()
+    expect(before.workbenchSpaceSelection).toMatchObject({ spaceId, topicId: null, zoneId: null })
+    try {
+      await click(button('Create new Topic'))
+      expect(button('Create new Topic').disabled).toBe(true)
+      await click(overview())
+      expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before.workbenchSpaceSelection)
+    } finally {
+      await finish()
+    }
+    const { topics } = await f.owner.call('topic.ls', { categoryId: f.category.categoryId })
+    expect(topics).toHaveLength(1)
+    expect(launch).toHaveBeenCalledOnce()
+    const current = useAppStore.getState()
+    expect(Object.values(current.tabs).filter(tab => tab.topicId === topics[0]!.topicId)).toHaveLength(1)
+    expect(current.workbenchSpaceSelection).toEqual(before.workbenchSpaceSelection)
+    expect(current.agentComposerDrafts).toEqual(before.agentComposerDrafts)
+  })
   it('keeps a Focus resource and an initial request independent while the project menu is creating', async () => {
     const f = await fixture(), spaceId = f.category.spaceId
     const { launch, finish } = holdFirstTopicCreation()

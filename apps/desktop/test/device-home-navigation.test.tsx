@@ -8,6 +8,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { api } from '../src/renderer/src/lib/api'
 import { fileNavigationSelection, useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { topicCategory, topicWorkspace } from './fixtures/topics-navigation-quality'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const dom = composerDOM(), R = 'studio-mac'
@@ -131,6 +132,35 @@ it('a late home reply cannot steal a later project or Tab selection, and busy st
   await act(async () => useAppStore.setState({ focusView: 'changed-reading-position' as never }))
   await act(async () => next.resolve({ routeHostId: R, homeDirectory: directory }))
   expect(useAppStore.getState().activeWorkspaceId).toBe('later-workspace'); expect(add).not.toHaveBeenCalled()
+})
+
+it.each([
+  { target: 'project', selector: `[data-space-nav="topic-category:${topicCategory.categoryId}"]`, step: 'read' },
+  { target: 'All Topics', selector: '[aria-label="All Topics overview"]', step: 'register' }
+])('reopening the same $target overview supersedes a delayed device home $step', async ({ selector, step }) => {
+  useAppStore.setState({ config: { ...config, workspaces: [...config.workspaces, topicWorkspace] }, topicCategories: [topicCategory] })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
+  const lookup = deferred<{ routeHostId: string; homeDirectory: string }>()
+  const registration = deferred<WorkspaceRecord>()
+  const reply = { routeHostId: R, homeDirectory: directory }
+  vi.spyOn(api.hosts, 'home').mockReturnValue(step === 'read' ? lookup.promise : Promise.resolve(reply))
+  const add = vi.spyOn(api.workspaces, 'add').mockReturnValue(step === 'register' ? registration.promise : Promise.resolve(home))
+  await mount()
+  await dom.click(selector)
+  const original = useAppStore.getState()
+  await click(R)
+  expect(title(R).disabled).toBe(true)
+  if (step === 'register') expect(add).toHaveBeenCalledOnce()
+  await dom.click(selector)
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(original.workbenchSpaceSelection)
+  await act(async () => { if (step === 'read') lookup.resolve(reply); else registration.resolve(home) })
+  const current = useAppStore.getState()
+  expect(current.activeWorkspaceId).toBe(topicWorkspace.id)
+  expect(current.workbenchSpaceSelection).toEqual(original.workbenchSpaceSelection)
+  expect(current.layouts).toBe(original.layouts)
+  expect(title(R).disabled).toBe(false)
+  if (step === 'read') expect(add).not.toHaveBeenCalled()
+  else expect(current.config!.workspaces).toContainEqual(home)
 })
 
 it('a slow home reply cannot reveal after a real same-Workspace Tab away-and-back navigation', async () => {
