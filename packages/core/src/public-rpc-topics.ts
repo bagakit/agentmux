@@ -77,8 +77,10 @@ export type TopicKnowledgeListing = {
   entries: TopicKnowledgeItem[]; documents: TopicKnowledgeDocument[]; unavailable: TopicUnavailable[]
   entryResources?: TopicKnowledgeEntryResource[]
 }
-export type TopicKnowledgeRead = { topicId: string; entryId: string; expectedResource?: TopicKnowledgeResource }
-export type TopicKnowledgeWrite = Omit<TopicKnowledge, 'revision' | 'updatedAt'> & { expectedRevision: string | null; expectedResource?: TopicKnowledgeResource }
+/** A consumer bound to an ordinary Topic must not follow a promotion into a Mote. */
+type KnowledgeTarget = { expectedResource?: TopicKnowledgeResource; ordinaryTopic?: true }
+export type TopicKnowledgeRead = KnowledgeTarget & { topicId: string; entryId: string }
+export type TopicKnowledgeWrite = Omit<TopicKnowledge, 'revision' | 'updatedAt'> & KnowledgeTarget & { expectedRevision: string | null }
 
 export function sameTopicKnowledgeResource(left: TopicKnowledgeResource, right: TopicKnowledgeResource): boolean {
   return left.hostId === right.hostId && left.workspaceId === right.workspaceId && left.workspacePath === right.workspacePath &&
@@ -351,7 +353,7 @@ const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.move': ['topicId','categoryId','targetSpaceId','expectedRevision'], 'topic.migrate.preview': [], 'topic.migrate.apply': ['expectedRevision'],
   'topic.knowledge.ls': ['topicId','limit','includeEntryResources'], 'topic.knowledge.search': ['topicId','query','limit','includeEntryResources','spaceId','categorySpaceId'],
   'topic.knowledge.history': ['spaceId','topicId','query','searchId','limit'],
-  'topic.knowledge.read': ['topicId','entryId','expectedResource'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource']
+  'topic.knowledge.read': ['topicId','entryId','expectedResource','ordinaryTopic'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource','ordinaryTopic']
 }
 export function parseTopicParams<M extends TopicMethod>(method: M, value: unknown): TopicParams<M> {
   if (method === 'space.project-topic.rename' || method === 'space.project-topic.archive' ||
@@ -397,6 +399,8 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
   if (method === 'topic.move' || method === 'topic.migrate.apply') count(p.expectedRevision, code)
   if (method === 'topic.knowledge.write') { knowledgePayload(p, code); revision(p.expectedRevision, code, true) }
   if (method === 'topic.knowledge.read') categoryId(p.entryId, code)
+  if (p.ordinaryTopic !== undefined && (p.ordinaryTopic !== true || method === 'topic.knowledge.write' && !p.expectedResource))
+    invalid('An ordinary Topic write requires its original resource from the exact read.', code)
   if (p.includeEntryResources !== undefined && p.includeEntryResources !== true) invalid('Entry resource discovery must be explicitly requested.', code)
   if ((method === 'topic.knowledge.read' || method === 'topic.knowledge.write') && p.expectedResource !== undefined) parseTopicKnowledgeResource(p.expectedResource, code)
   if (method === 'topic.knowledge.search') { string(p.query, code, 4096); if (!(p.query as string).trim()) invalid('Choose a nonempty knowledge query.', code) }
@@ -540,6 +544,7 @@ export function parseTopicResult<M extends TopicMethod>(method: M, value: unknow
     if (method === 'topic.knowledge.search') searchObservation(p.observation, input, p.entries.map(knowledgeItem), p.documents, p.unavailable as unknown[])
   } else if (method === 'topic.knowledge.read' || method === 'topic.knowledge.write') {
     const resource = p.resource === undefined ? undefined : parseTopicKnowledgeResource(p.resource, code)
+    if (input.ordinaryTopic && p.entry !== null && !resource) invalid('The ordinary Topic resource is unconfirmed.', code)
     if (input.expectedResource !== undefined &&
         (!resource || !sameTopicKnowledgeResource(resource, parseTopicKnowledgeResource(input.expectedResource, code))))
       invalid('The knowledge receipt does not confirm the original Topic resource.', code)
