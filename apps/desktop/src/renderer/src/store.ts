@@ -15085,14 +15085,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return current
       }
       if (destination === 'tab') {
-        const topicId = inheritedTopicIdForNewTab(
-          resourceWorkspaceId,
-          layout,
-          current.tabs,
-          originGroup.id
-        )
-        const createdTab = createWorkbenchTab(tabId, pendingLauncher)
-        const tab = topicId ? { ...createdTab, topicId } : createdTab
+        // An explicit source can be inactive or ungrouped. Active Tab context is only for a group-level opening.
+        const topicId = sourceTab ? sourceTab.topicId : inheritedTopicIdForNewTab(resourceWorkspaceId, layout, current.tabs, originGroup.id)
+        const tab = {
+          ...createWorkbenchTab(tabId, pendingLauncher),
+          ...(sourceTab?.space ? { space: { ...sourceTab.space } } : {}),
+          ...(topicId ? { topicId } : {})
+        }
         // 落点判定收在 addTabPlacement 里（同一族缺陷的唯一判据）。原先这里写的是
         // `nextLayout === layout` 的身份比较——对这条路径恰好等价，但那个判据认不出
         // 「Tab 已在别处、activateTab 返回同一对象」，换到别的调用点就会把正常路径判成失败。
