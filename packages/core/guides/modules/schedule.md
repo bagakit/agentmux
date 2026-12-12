@@ -211,11 +211,16 @@ from the Host use the confirmed execution Space's persistent Thread.
 
 After migration, `schedule.lastInputRef` still addresses the last direct input.
 Only inspecting that exact direct operation returns its `result.input`. For a
-pending Thread occurrence, read `pendingCompletion.operationId` and `lastDecision`
-on the schedule. Check `schedule history` for the occurrence time and original
-Thread input key. A later independent occurrence can proceed once Core confirms
-the earlier dispatch was bound to a now-retired delivery Run. Its original
-delivery remains `unconfirmed` until the exact receipt resolves. Never replay it.
+pending Thread occurrence, read `pendingCompletion.operationId` and `lastDecision`.
+A history row may still be absent. In a Thread row, `operationId` identifies
+the input and `runId` names the delivery Run. For `agent input inspect`, keep
+the original input key, including its `expectedRun` even after a Run change.
+
+If the receipt is missing or the input can still proceed, the scheduler waits.
+It can check the latest eligible independent occurrence only after Core confirms
+the original dispatch was bound to a Run the same Session has retired, with no
+active delivery or resumable handoff. The earlier delivery stays `unconfirmed`
+in history until its own receipt resolves. Never replay it.
 
 ## Manage future occurrences
 
