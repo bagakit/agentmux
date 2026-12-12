@@ -176,3 +176,22 @@ it('keeps the project Topic count unknown while directory discovery is pending',
   expect(overview.querySelector('small')).toBeNull()
   expect(overview.disabled).toBe(false)
 })
+
+it('opens the requested namesake project and its known pinned Topic during incomplete discovery', async () => {
+  seedTopicNavigation()
+  const known = qualityTopics[0]!
+  const other = { ...topicCategory, categoryId: 'other', spaceId: 'other-project', directoryPath: fixturePath('other') }
+  const open = vi.fn(async () => true)
+  useAppStore.setState({ topicCategories: [other, topicCategory], openScratchTopic: open, workbenchSpaceSelection: null,
+    pinnedItems: { [topicWorkspace.id]: [known.id] },
+    scratchTopicSnapshots: { [topicWorkspace.id]: { scope: scratchTopicsScope(topicWorkspace), revision: 1,
+      topics: [known], error: 'Incomplete scan', discoveryError: 'Incomplete scan', reading: false } } })
+  await dom.render(<WorkspaceSidebar />)
+  const overview = dom.container.querySelector<HTMLButtonElement>(`[data-space-nav="topic-category:${topicCategory.categoryId}"]`)!
+  expect(overview.getAttribute('aria-label')).toContain('Topic count unavailable')
+  expect(dom.container.querySelector('[aria-label="All Topics overview"] small')?.textContent).toBe('Incomplete')
+  await act(async () => overview.click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, topicId: null })
+  await dom.click(`[data-space-nav="topic:${known.id}"]`)
+  expect(open).toHaveBeenCalledExactlyOnceWith(known.id, topicWorkspace.id, { displaySpaceId: topicCategory.spaceId })
+})

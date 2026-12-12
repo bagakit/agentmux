@@ -8,7 +8,7 @@ import type { ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots.js'
-import { originalTopicAddress } from '../src/shared/space-addresses.js'
+import { directoryIdentity, originalTopicAddress } from '../src/shared/space-addresses.js'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 
@@ -252,7 +252,12 @@ describe('Topics tree and polished overview share filesystem and workface facts'
     fixture.state.activeWorkspaceId = 'another-project'
     await render()
     await act(async () => element<HTMLButtonElement>('[aria-label="All Topics overview"]').click())
-    expect(fixture.state.selectWorkspace).toHaveBeenCalledWith(workspace.id)
+    expect(fixture.state.selectWorkspace).not.toHaveBeenCalled()
+    expect(fixture.state).toMatchObject({
+      activeWorkspaceId: workspace.id,
+      workbenchSpaceSelection: { spaceId: directoryIdentity(workspace.hostId, workspace.path), workspaceId: workspace.id, topicId: null },
+      topicDirectoryViewRequest: { workspaceId: workspace.id, view: 'topics' }
+    })
     expect(fixture.state.workspaceTool).toBe('files-branches')
     expect(fixture.state.toolsOpen).toBe(true)
     expect(overviewTitles()).toEqual(['A Topic'])

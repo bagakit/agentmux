@@ -8,12 +8,13 @@ import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { composerConfig } from './helpers/composer-dom-fixture'
 import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
 import { topicCategory } from './fixtures/topics-navigation-quality'
-import { originalTopicAddress } from '../src/shared/space-addresses'
+import { directoryIdentity, originalTopicAddress } from '../src/shared/space-addresses'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { sessionPresentationsAtPath } from '../src/renderer/src/lib/session-presentation'
 import { TopicFilesTool } from '../src/renderer/src/components/TopicFilesTool'
 import type { ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts'
 import { SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
+import { useWindowSidebarLayout, WindowSidebarLayoutContext } from '../src/renderer/src/components/TopRowChrome'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import * as activityModule from '../src/renderer/src/components/ProjectActivity'
 import { useAppStore } from '../src/renderer/src/store'
@@ -44,6 +45,15 @@ function membership(topics: ScratchTopicSnapshot[]) {
 function Navigation() {
   const selected = useAppStore(state => state.activeWorkspaceId === scratch.id)
   return <><WorkspaceSidebar />{selected && <TopicFilesTool workspace={scratch} isScratch visible actions={null} />}</>
+}
+function CompactNavigation() {
+  const sidebars = useWindowSidebarLayout(true)
+  const selected = useAppStore(state => state.activeWorkspaceId === scratch.id)
+  return <WindowSidebarLayoutContext.Provider value={sidebars}>
+    <button aria-label="Choose projects" onClick={sidebars.toggleProjectRail}>Choose projects</button>
+    {sidebars.projectRailOpen && <WorkspaceSidebar />}
+    {selected && <TopicFilesTool workspace={scratch} isScratch visible={sidebars.toolsOpen} actions={null} />}
+  </WindowSidebarLayoutContext.Provider>
 }
 async function openProject() {
   await act(async () => button('[data-project-entry-space]').click())
@@ -96,6 +106,43 @@ async function choosePin(row: HTMLElement, name: string) {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount())
   root = undefined; container?.remove(); vi.restoreAllMocks(); useAppStore.setState(initial, true)
+})
+
+it('reveals each explicit overview in a compact window after choosing projects and keeps the original workface', async () => {
+  const notes = topic('view:notes', 'Notes')
+  const session = agent('owned', `${scratch.path}/${notes.directoryPath}`, 'working')
+  await mount([notes], [session])
+  const tab = { ...createWorkbenchTab('owned-tab', { kind: 'agent', phase: 'attached',
+    workspaceId: scratch.id, sessionId: session.id, regionId: 'owned-region' }), topicId: notes.id }
+  const selectWorkspace = vi.fn(async () => {})
+  await act(async () => {
+    useAppStore.setState({ tabs: { [tab.id]: tab }, layouts: { [scratch.id]: createWorkspaceLayout('owned-group', [tab.id]) },
+      selectWorkspace, toolsOpen: true })
+    root!.render(<CompactNavigation />)
+  })
+  const original = useAppStore.getState()
+  async function chooseProjects() {
+    await act(async () => button('[aria-label="Choose projects"]').click())
+    expect(container.querySelector('[data-topics-visible]')).toBeNull()
+  }
+  await chooseProjects()
+  await openProject()
+  expect(container.querySelector('[data-topics-visible]')).not.toBeNull()
+  await act(async () => button('[aria-label="Show Knowledge"]').click())
+  expect(container.querySelector('.topic-navigation-panel__knowledge:not([hidden])')).not.toBeNull()
+  await chooseProjects()
+  await openProject()
+  expect(container.querySelector('[data-topics-visible]')).not.toBeNull()
+  await chooseProjects()
+  await act(async () => button('[aria-label="All Topics overview"]').click())
+  expect(container.querySelector('[data-topics-visible]')).not.toBeNull()
+  const current = useAppStore.getState()
+  expect(current.workbenchSpaceSelection?.spaceId).toBe(directoryIdentity(scratch.hostId, scratch.path))
+  expect(selectWorkspace).not.toHaveBeenCalled()
+  expect(current.sessions).toBe(original.sessions)
+  expect(current.tabs).toBe(original.tabs)
+  expect(current.layouts).toBe(original.layouts)
+  expect(current.spaceZoneBindings).toBe(original.spaceZoneBindings)
 })
 
 it('creates each category through its existing owner without toggling or selecting another Space', async () => {

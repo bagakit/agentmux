@@ -84,7 +84,8 @@ it('renders a Project home and routes actions through existing Topic and Workspa
 
   const files = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Open Knowledge'))!
   await act(async () => files.click())
-  expect(selectWorkspace).toHaveBeenCalledWith(scratch.id)
+  expect(selectWorkspace).not.toHaveBeenCalled()
+  expect(useAppStore.getState().activeWorkspaceId).toBe(scratch.id)
   expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(category.spaceId)
   expect(useAppStore.getState().topicDirectoryViewRequest?.view).toBe('knowledge')
 
@@ -117,7 +118,8 @@ it('opens the current project Knowledge view and hides Git when no repository is
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
   await vi.waitFor(() => expect(dom.container.textContent).not.toContain('Branches & worktrees'))
   await dom.click('button[aria-label="Open project Knowledge"]')
-  expect(selectWorkspace).toHaveBeenCalledWith(scratch.id)
+  expect(selectWorkspace).not.toHaveBeenCalled()
+  expect(useAppStore.getState().activeWorkspaceId).toBe(scratch.id)
   expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(category.spaceId)
   expect(useAppStore.getState().topicDirectoryViewRequest?.view).toBe('knowledge')
 })
