@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 23 : 73, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 23 : 75, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -90,6 +90,7 @@ try {
     ['ignore-native-digest-work', 'coalesces repeated native'], ['pending-replaces-native-binding', 'coalesces repeated native'],
     ['ignore-session-digest-work', 'coalesces large Session'], ['skip-session-pending', 'coalesces large Session'],
     ['prune-published-receipt', 'keeps the published receipt'],
+    ['pending-replaces-session-cut', 'racing Session receipt'], ['alternate-pending-cuts', 'joins staggered dirty cuts'],
     ['ignore-partial-digest-work', 'limits native digest deferral'],
     ['publish-idle-cut', 'keeps the previous cut on a notification'], ['repeat-slow-source', 'paces expensive successful sources'],
     ['read-manifests-twice', 'charges retention object checks'], ['sqlite-default-steps', 'bounds synchronous volume checks'],

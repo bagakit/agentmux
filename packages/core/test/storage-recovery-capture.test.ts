@@ -893,6 +893,92 @@ it('coalesces large Session cuts while drafts, manual captures and the original 
   } finally { vi.useRealTimers() }
 })
 
+it('joins staggered dirty cuts without repeating large reads or pulling retries forward', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const session = 'core.sessions', history = 'provider.native'
+  const sources = new Map([session, history].map(id => [id, fileSource(id, id)]))
+  const cuts: string[][] = []
+  const costs = new Map([[session, { elapsedMs: 1, hashedBytes: 270 * 1024 * 1024 }],
+    [history, { elapsedMs: 1, hashedBytes: 300 * 1024 * 1024 }]])
+  let racing = false
+  const scheduler = new BackupScheduler(sources, () => {
+    const selected = scheduler.begin(true, true)!
+    cuts.push([...selected].sort())
+    scheduler.published(selected, racing ? [{ sourceId: history, code: 'RECOVERY_SOURCE_CHANGED' }] : [], costs)
+    scheduler.finish()
+  })
+  try {
+    scheduler.published(new Set([session]), [], costs)
+    scheduler.changed()
+    vi.advanceTimersByTime(30_000)
+    expect(cuts.splice(0)).toEqual([[history]])
+    for (let round = 0; round < 3; round++) {
+      scheduler.changed(session)
+      // Joining just before the first timer fires must not restart the batch.
+      if (round) vi.advanceTimersByTime(269_000)
+      scheduler.changed(history)
+      vi.advanceTimersByTime(round ? 31_000 : 270_000)
+      expect(cuts.splice(0)).toEqual([[session, history]])
+    }
+    racing = true
+    scheduler.changed(history)
+    vi.advanceTimersByTime(300_000)
+    expect(cuts.splice(0)).toEqual([[history]])
+    racing = false
+    scheduler.changed(session)
+    vi.advanceTimersByTime(30_000)
+    expect(cuts.splice(0)).toEqual([[session]])
+    vi.advanceTimersByTime(270_000)
+    expect(cuts.splice(0)).toEqual([[history]])
+    // A cheaper source can finish several cuts without waking its larger peer.
+    costs.set(session, { elapsedMs: 1, hashedBytes: 64 * 1024 * 1024 })
+    scheduler.published(undefined, [], costs)
+    for (let i = 0; i < 3; i++) {
+      scheduler.changed()
+      vi.advanceTimersByTime(64_000)
+      expect(cuts.splice(0)).toEqual([[session]])
+    }
+    scheduler.changed()
+    vi.advanceTimersByTime(108_000)
+    expect(cuts.splice(0)).toEqual([[session, history]])
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { scheduler.dispose(); vi.useRealTimers() }
+})
+
+it('keeps the last racing Session receipt while a pending draft cut reuses its bytes', async () => {
+  const path = await root(), data = join(path, 'session'), draft = join(path, 'draft')
+  const session = fileSource('core.sessions', data), gap = { sourceId: session.id, code: 'RECOVERY_SOURCE_CHANGED' }
+  let racing = true
+  const recovery = owner(path, [{ id: session.id, async capture(output) {
+    return { ...await session.capture(output), gaps: racing ? [gap] : [] }
+  } }, fileSource('draft', draft)], 1)
+  await writeFile(data, 'original')
+  await writeFile(draft, 'before')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  const next = () => {
+    vi.advanceTimersByTime(30_000)
+    expect(recovery.status().state).toBe('capturing')
+    return recovery.capture({ changedOnly: true })
+  }
+  try {
+    recovery.changed()
+    await next()
+    await writeFile(data, 'racing')
+    const original = await next()
+    expect(original.gaps).toEqual([gap])
+    await writeFile(draft, 'after')
+    recovery.changed('draft')
+    const interim = await next()
+    expect(interim.gaps).toEqual([gap, { sourceId: session.id, code: 'RECOVERY_CAPTURE_PENDING' }])
+    expect((await recovery.list()).map(point => point.generationId)).toContain(original.generationId)
+    expect((await recovery.inspect(original.generationId)).manifestHash).toBe(original.manifestHash)
+    racing = false
+    const stable = await next()
+    expect(stable.gaps).toEqual([])
+    expect((await recovery.list()).map(point => point.generationId)).toEqual([stable.generationId])
+  } finally { vi.useRealTimers() }
+})
+
 it('limits native digest deferral without pacing unrelated sources or scheduling idle work', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   const trigger = vi.fn(), native = 'provider.native', sessions = 'core.sessions'
