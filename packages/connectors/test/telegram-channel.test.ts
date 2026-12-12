@@ -102,6 +102,65 @@ async function fixture(backlog?: string | string[]) {
 }
 const speech = (uuid: string, text: string) => JSON.stringify({ sessionId: 'original-native', uuid, type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] } }) + '\n'
 
+async function pollingReceiver(poll: () => Response | Promise<Response>) {
+  const database = new DatabaseSync(':memory:')
+  cleanup.push(() => database.close())
+  const storage = new ChannelStorage(database).namespace(telegramConfig)
+  const adapter = new TelegramAdapter({ fetch: async input => {
+    if (String(input).endsWith('/getMe')) return Response.json({ ok: true, result: { id: 100, is_bot: true } })
+    return poll()
+  } })
+  cleanup.push(() => adapter.close())
+  const receive = vi.fn().mockImplementation(async (_event, ack) => ack())
+  const receiver = await adapter.transport.start({ config: telegramConfig, credential: telegramCredential,
+    signal: new AbortController().signal, storage: () => storage, receive })
+  return { receiver, storage, receive }
+}
+
+it.each([
+  [503, { ok: false, error_code: 409 }, true],
+  [403, { ok: false, error_code: 403, result: [] }, true],
+  [200, { ok: true, error_code: 429, result: [] }, true],
+  [409, { ok: false, error_code: 409 }, false],
+  [401, { ok: false, error_code: 401 }, false],
+  [403, { ok: false, error_code: 403 }, false]
+] as const)('Telegram polling requires consistent failure evidence for HTTP %i and %j', async (status, body, automatic) => {
+  const poll = vi.fn().mockReturnValueOnce(Response.json(body, { status }))
+  const { receiver, storage, receive } = await pollingReceiver(poll)
+  await until(() => expect(receiver.closed.aborted).toBe(true))
+  expect(poll).toHaveBeenCalledOnce()
+  expect(receiver.closed.reason.automatic).toBe(automatic)
+  expect(storage.get('telegram-initial-stream-boundary')).toBeNull()
+  expect(storage.get('telegram-update-offset')).toBeNull()
+  expect(receive).not.toHaveBeenCalled()
+})
+
+it('Telegram polling retains native retry advice and drops stale intake readiness on termination', async () => {
+  const poll = vi.fn()
+    .mockReturnValueOnce(Response.json({ ok: true, result: [] }))
+    .mockReturnValueOnce(Response.json({ ok: true, result: [{ update_id: 4, message: { from: { id: 400 } } }] }))
+    .mockReturnValueOnce(Response.json({ ok: false, error_code: 429, parameters: { retry_after: 61 } }, { status: 429 }))
+  const before = Date.now(), { receiver, storage, receive } = await pollingReceiver(poll)
+  await until(() => expect(receiver.closed.aborted).toBe(true))
+  expect(receive).toHaveBeenCalledOnce()
+  expect(storage.get('telegram-update-offset')?.value).toEqual({ kind: 'json', value: 5 })
+  expect(receiver.observation().intake.state).toBe('unknown')
+  expect(receiver.closed.reason.automatic).toBe(true)
+  expect(receiver.closed.reason.retryAt).toBeGreaterThanOrEqual(before + 61_000)
+})
+
+it('a late Telegram poll cannot advance the original stream after receiver release', async () => {
+  let deliver!: (value: Response) => void
+  const pending = new Promise<Response>(resolve => { deliver = resolve })
+  const poll = vi.fn().mockReturnValue(pending)
+  const { receiver, storage } = await pollingReceiver(poll)
+  expect(poll).toHaveBeenCalledOnce()
+  receiver.close()
+  deliver(Response.json({ ok: true, result: [] }))
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(storage.get('telegram-initial-stream-boundary')).toBeNull()
+})
+
 it('native Telegram speech quotes the exact request and confirms its native user mention', async () => {
   const f = await fixture()
   f.wire.message('Original request', { messageId: 901 })
