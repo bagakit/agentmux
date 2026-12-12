@@ -75,7 +75,7 @@ beforeEach(async () => {
     agentNames: { [agent.id]: 'FOCUS', [neighbor.id]: 'Neighbor' }, timelines: { [agent.id]: timeline },
     agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } },
     scratchTopicSnapshots: {}, spaceZoneBindings: {}, spatialRequests: {}, mainSurface: 'agents' })
-  vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
   await refreshCoreGraph()
 })
 
@@ -83,15 +83,28 @@ describe('mounted Focus consumes original workbench identity', () => {
   it.each(['local', 'other-host', ''])('matches spatial search identities only at the confirmed execution Host %s', async host => {
     await refreshCoreGraph(host); await mount()
     const before = useAppStore.getState(), reads = vi.spyOn(api.sessions, 'readHistory')
+    const history = vi.spyOn(api.search, 'query')
     await query('amux://region/subject-region')
+    const contexts = dom.container.querySelector<HTMLButtonElement>('[data-focus-search-segment="contexts"]')!
+    const locations = dom.container.querySelector<HTMLButtonElement>('[data-focus-search-segment="locations"]')!
+    expect((host === 'local' ? contexts : locations).getAttribute('aria-selected')).toBe('true')
+    // Check the card on the Contexts surface even when the search selected Locations.
+    await act(async () => contexts.click())
+    expect(contexts.getAttribute('aria-selected')).toBe('true')
     expect(Boolean(card())).toBe(host === 'local')
-    expect(dom.container.querySelectorAll('.focus-search-locations button')).toHaveLength(1)
-    expect(dom.container.querySelector('.focus-search-locations')?.textContent).toContain('subject-region')
+    await act(async () => locations.click())
+    const results = dom.container.querySelectorAll<HTMLElement>('[data-focus-search-result="location"]')
+    expect(results).toHaveLength(1)
+    const { displayWorkspaceId, groupId, tabId, regionId } = reference
+    expect(JSON.parse(results[0]!.dataset.focusSearchAddress!)).toEqual([displayWorkspaceId, groupId, tabId, regionId])
+    expect(results[0]!.querySelectorAll('button.focus-location-choice')).toHaveLength(1)
+    expect(results[0]!.querySelector('details')?.textContent).toContain(reference.regionId)
     await query(agent.id)
     expect(card()).not.toBeNull()
     expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
     expect(useAppStore.getState().tabs).toBe(before.tabs)
     expect(reads).not.toHaveBeenCalled()
+    expect(history).not.toHaveBeenCalled()
   })
 
   it('keeps fixed state, exact subject geometry and the full-width original result in separate rows', async () => {
@@ -105,7 +118,7 @@ describe('mounted Focus consumes original workbench identity', () => {
     expect(card().querySelector('.focus-context__recap > svg')).toBeNull()
     expect(card().querySelector('.focus-context__open')).toBeNull()
     expect(card().querySelector('button, [tabindex], [aria-pressed]')).toBeNull()
-    expect(card().getAttribute('aria-label')).toContain('Last assistant message (timeline)')
+    expect(card().getAttribute('aria-label')).toContain('Last reply observation (timeline)')
     expect(card().querySelector('[data-region-id="subject-region"] [data-executor-id="configured"]')).not.toBeNull()
     expect(card().querySelector('[data-region-id="subject-region"] [data-avatar-badge="shield"]')).not.toBeNull()
   })
@@ -113,14 +126,18 @@ describe('mounted Focus consumes original workbench identity', () => {
   it('uses the same exact highlighted map in the original keyboard reading preview', async () => {
     await mount(); await act(async () => card().focus())
     expect(fullPreview()).not.toBeNull(); expect(topologyPreview()).toBeNull()
-    const regions = fullPreview()!.querySelectorAll<HTMLElement>('.workbench-topology__tab-glyph__cell[data-subject-region="true"]')
-    expect(regions).toHaveLength(1); expect(regions[0]!.dataset.regionId).toBe('subject-region')
     expect(fullPreview()!.querySelector('.workbench-topology__inspector-regions')).toBeNull()
     expect(fullPreview()!.textContent).toContain(originalReply)
-    expect(fullPreview()!.querySelector('.focus-context-hover__recap small')?.textContent).toContain('Latest reply')
+    const source = fullPreview()!.querySelector('.focus-context-hover__recap small')!
+    expect(source.getAttribute('title')).toBe('Last reply observation · timeline')
+    expect(source.textContent).toContain('回复快照')
     await openSource()
-    expect(fullPreview()!.querySelector('.focus-context-hover__workbench')?.getAttribute('aria-label')).toBe('1 confirmed position')
+    const map = fullPreview()!.querySelector('.focus-context-hover__workbench')!
+    expect(map.getAttribute('aria-label')).toBe('1 confirmed position')
+    expect(marks(map)).toEqual(['subject-region'])
+    expect(fullPreview()!.querySelector('.workbench-topology__inspector-regions')).toBeNull()
     await act(async () => fullPreview()!.querySelector<HTMLButtonElement>('[aria-label="Back to original content"]')!.click())
+    expect(fullPreview()!.querySelector('.focus-context-hover__recap')?.textContent).toContain(originalReply)
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })))
     expect(fullPreview()).toBeNull()
   })
@@ -132,14 +149,14 @@ describe('mounted Focus consumes original workbench identity', () => {
     expect(identity).not.toBeNull()
     await pointer(identity, 'pointerover')
     await act(async () => identity.querySelector('.workbench-topology')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
-    await new Promise(resolve => setTimeout(resolve, 220))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
     expect(topologyPreview()).not.toBeNull(); expect(fullPreview()).toBeNull(); expect(history).not.toHaveBeenCalled()
     const regions = topologyPreview()!.querySelectorAll<HTMLElement>('[data-subject-region="true"]')
     expect(regions).toHaveLength(1); expect(regions[0]!.dataset.regionId).toBe('subject-region')
     const body = card().querySelector('.focus-context__detail')!
     await act(async () => identity.querySelector('.workbench-topology')!.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: body })))
     await pointer(identity, 'pointerout', body)
-    await new Promise(resolve => setTimeout(resolve, 220))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
     expect(topologyPreview()).toBeNull(); expect(fullPreview()).not.toBeNull(); expect(launch).not.toHaveBeenCalled()
     await pointer(body, 'pointerout', identity)
     await pointer(identity, 'pointerover', body)
