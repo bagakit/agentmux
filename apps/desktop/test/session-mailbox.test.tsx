@@ -11,6 +11,7 @@ import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/stor
 import { api } from '../src/renderer/src/lib/api'
 import type { AgentSessionUserMessage, ContinuousProgressLoop } from '@agentmux/core'
 import { composerDOM, composerSession as processSession } from './helpers/composer-dom-fixture'
+import { promptCarrierWaiting, promptCarrierUnknown, promptCarrierTerminal } from './helpers/prompt-carrier-receipt'
 import { journalMessage, mailboxJournal } from './helpers/mailbox-journal-fixture'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox'
 import { sessionServiceNotices } from '../src/renderer/src/lib/session-service-notices'
@@ -1055,4 +1056,50 @@ it('retains every progress field and unconfirmed composition through page, close
   expect(action).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts).toEqual(mainDrafts)
   expect(useAppStore.getState().agentSteerQueues).toEqual(mainQueues)
+})
+
+
+it.each([
+  ['waiting', promptCarrierWaiting, '已保存 · 等待确认'],
+  ['unknown', promptCarrierUnknown, '发送结果待核实']
+] as const)('uses the original receipt for a healthy Run queue notice %s', (_status, receipt, title) => {
+  const current = session(), runId = current.control.run.runId, operationId = 'original-input'
+  const result = sessionServiceNotices(current, [{ operationId, runId, text: 'private', status: 'deferred',
+    promptCondition: null, inputReceipt: receipt(current.id, runId, operationId) }]).find(entry => entry.id === 'queue')
+  expect(result?.notice.notice.step).toBe(title)
+  expect(result?.notice.notice.mode).not.toContain('Run is unavailable')
+  expect(result?.notice.notice.restore).not.toContain('send, copy or edit')
+})
+
+it('opens the exact original terminal input and clears its warning on native adoption or a different delivery', async () => {
+  const { control, terminalPromptDelivery } = session()
+  const system = { scope: control.agentSessionId, available: true, notices: [], unread: [], acknowledge: vi.fn() }
+  const text = 'Same original body'
+  const original = promptCarrierTerminal(control.agentSessionId, 'before-resume', 'logical', text)
+  const deliveryKey = { ...original.key, expectedRun: control.run, attemptId: 'second-attempt' }
+  const receipt = { ...original, control: { ...original.control, deliveryKey } }
+  const delivery = { ...terminalPromptDelivery, submissionId: 'second-attempt' }
+  const row = { id: 'logical', text, archived: true as const, confirmed: true, status: 'deferred' as const, deliverable: false,
+    inputReceipt: receipt, inputOrigin: { hostId: control.hostId, key: receipt.key } }
+  const render = (notice = delivery, state: 'hot' | 'archived' | 'accepted' = 'hot') => dom.render(
+    <SessionMailbox system={system} control={control} unverifiedDelivery={notice} queued={state === 'archived' ? [] : [{ ...row, ...(state === 'accepted' ? { nativeAdmitted: true as const } : {}) }]}>
+      {(tools, pending, ref) => <div ref={ref}>{tools}{pending}</div>}
+    </SessionMailbox>)
+  const warning = () => document.querySelector<HTMLElement>('.composer-feedback[role="status"]')
+  await render({ ...delivery, run: { runId: 'other' } })
+  expect(warning()).toBeNull()
+  await render({ ...delivery, submissionId: 'logical' })
+  expect(warning()).toBeNull()
+  await render()
+  expect(warning()?.textContent).toContain('查看原消息')
+  expect(trigger().title).toContain('Inputs 0 pending')
+  await render(delivery, 'archived')
+  expect(warning()?.textContent).toContain('查看原消息')
+  const popover = popoverMethods()
+  await act(async () => warning()!.querySelector('button')!.click())
+  expect(popover.show).toHaveBeenCalledOnce()
+  expect(mailbox().querySelector('[data-record-key="queue:logical"]')?.textContent).toContain(text)
+  await act(async () => popover.hide())
+  await render(delivery, 'accepted')
+  expect(warning()).toBeNull()
 })

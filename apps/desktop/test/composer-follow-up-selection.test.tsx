@@ -18,15 +18,21 @@ it('does not mistake a suggestion substring for an already selected sentence', (
   expect(followUpInsertion('Keep my draft', 'my draft')).toBe('\nmy draft')
 })
 
-async function open() {
+function deferredPage() {
+  let resolve!: (page: AgentSessionHistoryReadPage) => void, reject!: (cause: Error) => void
+  const promise = new Promise<AgentSessionHistoryReadPage>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+async function open(failures?: number, unsupported = false) {
   const session = composerSession()
   const nativeSource = { providerId: session.providerId, nativeSessionId: 'native-original' }
   const source = { kind: 'native', ...nativeSource } as const
-  const original = { ...session, capabilities: { ...session.capabilities, followUpPrompts: 'assistant-reply' as const },
+  const original = { ...session, ...(failures === undefined ? {} : { status: { state: 'done', source: 'native-hook', observedAt: 10 } as const }), capabilities: { ...session.capabilities, followUpPrompts: 'assistant-reply' as const },
     nativeHandle: { kind: 'provider', providerId: session.providerId, sessionId: nativeSource.nativeSessionId } as const }
   const available: AgentSessionHistoryReadPage = { hostId: session.hostId, agentSessionId: session.id, source: 'native', kind: 'follow-ups',
     nativeSource, revision: 'a'.repeat(64), availability: 'available', order: 'chronological-page', nextCursor: null, budgetBytes: 65536,
-    items: [], followUpReply: { recordId: 'reply', atHead: true, prompts: [prompt, 'Review the appearance'] } }
+    items: [], followUpReply: { recordId: 'reply', atHead: failures === undefined, prompts: [prompt, 'Review the appearance'] } }
   const listeners: ((value: ConversationObservation) => void)[] = []
   const watches: AbortController[] = []
   vi.spyOn(api.conversation, 'observeConversation').mockImplementation(async (_reference, listener) => {
@@ -34,16 +40,17 @@ async function open() {
     const watch = new AbortController()
     watches.push(watch)
     return { hostId: 'local', sourceHostId: 'local', agentSessionId: session.id, scope: { sources: [source] },
-      coverage: [{ source, current: 'complete-through-cut', earlier: 'unknown-before', origin: 'unknown', gaps: [] }],
-      closed: watch.signal, dispose() {} }
+      coverage: [{ source, current: unsupported ? 'unsupported' : 'complete-through-cut', earlier: 'unknown-before', origin: 'unknown', readExtent: { through: 'unread' }, gaps: [] }],
+      closed: watch.signal, dispose() { watch.abort() } }
   })
   const readOriginal = api.sessions.readHistory
   const read = vi.fn(async (): Promise<AgentSessionHistoryReadPage> => available)
+  for (let attempt = 0; attempt < (failures ?? 0); attempt++) read.mockRejectedValueOnce(new Error('private source'))
   vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) => args[1].kind === 'follow-ups' ? read() : readOriginal(...args))
   const send = vi.spyOn(useAppStore.getState(), 'send')
   useAppStore.setState({ sessions: [original], agentComposerDrafts: {} })
   await dom.render(<AgentSessionComposer sessionId={session.id} />)
-  expect(choice()?.textContent).toBe(prompt)
+  if (failures === undefined) expect(choice()?.textContent).toBe(prompt)
   const notify = (kind: ConversationObservation['kind'], index = 0) => listeners[index]!({ kind, hostId: 'local', sourceHostId: 'local', agentSessionId: session.id, source })
   return { available, read, send, watches, notify, invalidate: () => notify('invalidated'), interrupt: () => notify('unavailable') }
 }
@@ -87,7 +94,7 @@ it('reports a failed recheck and lets a fresh read restore choices without writi
   read.mockRejectedValueOnce(new Error('private native source'))
   await dom.click('.composer-follow-ups__choice')
   expect(choice()).toBeNull()
-  const feedback = document.querySelector('.composer-mailbox .composer-notice, .composer-feedback')
+  const feedback = status()
   expect(feedback?.textContent).toContain('追问读取失败，未写入')
   expect(feedback?.textContent).not.toContain('private native source')
   await act(async () => feedback!.querySelector('button')!.click())
@@ -134,7 +141,7 @@ it('interrupts an in-flight selection and the queued choices, then lets a person
 it('reopens a closed observation on request and never replays an interrupted click', async () => {
   const { available, read, send, watches } = await open()
   const baseline = watches.length
-  const late = Promise.withResolvers<AgentSessionHistoryReadPage>()
+  const late = deferredPage()
   read.mockReturnValueOnce(late.promise)
   await dom.click('.composer-follow-ups__choice')
   await act(async () => watches[0]!.abort())
@@ -160,7 +167,7 @@ it('reopens a closed observation on request and never replays an interrupted cli
 it('reopens a lost native source even if the outer watch stays alive and honors a newer recovery notice', async () => {
   const { available, read, send, watches, notify, interrupt } = await open()
   const baseline = watches.length
-  const late = Promise.withResolvers<AgentSessionHistoryReadPage>()
+  const late = deferredPage()
   read.mockReturnValueOnce(late.promise)
   await dom.click('.composer-follow-ups__choice')
   await act(async () => interrupt())
@@ -284,4 +291,84 @@ it.each([
   expect(event.defaultPrevented).toBe(false)
   expect(document.activeElement).toBe(more)
   expect(more.getAttribute('aria-expanded')).toBe('true')
+})
+
+
+it('recovers a settled reply once on opening, then ignores late notifications and focus', async () => {
+  const { watches, read, send, interrupt, invalidate } = await open(1)
+  expect(choice()?.textContent).toBe(prompt)
+  expect(watches).toHaveLength(1)
+  expect(watches[0]?.signal.aborted).toBe(true)
+  await act(async () => { interrupt(); invalidate(); dom.container.querySelector<HTMLElement>('[contenteditable=true]')!.focus() })
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(status()).toBeNull()
+  expect(choice()?.textContent).toBe(prompt)
+  expect(dom.draft()).toBeUndefined()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it.each(['focus', 'notification', 'button'] as const)('bounds settled recovery until %s and never inserts on recovery', async trigger => {
+  const { watches, read, send, invalidate, available } = await open(2)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(status()?.textContent).toContain('重新读取')
+  expect(status()?.textContent).not.toContain('private source')
+  if (trigger === 'button') {
+    const { followUpReply: _, ...empty } = available
+    read.mockResolvedValueOnce({ ...empty, availability: 'empty' })
+    await dom.click('.composer-follow-ups__status button')
+    expect(choice()).toBeNull()
+  } else {
+    await act(async () => {
+      if (trigger === 'notification') invalidate()
+      else dom.container.querySelector<HTMLElement>('[contenteditable=true]')!.focus()
+    })
+    expect(choice()?.textContent).toBe(prompt)
+  }
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(watches).toHaveLength(1)
+  expect(watches[0]?.signal.aborted).toBe(true)
+  expect(status()).toBeNull()
+  expect(dom.draft()).toBeUndefined()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('rejects a foreign confirmation without claiming that the original suggestion was withdrawn', async () => {
+  const { available, read, send } = await open()
+  read.mockResolvedValueOnce({ ...available, hostId: 'different-host' })
+  await dom.click('.composer-follow-ups__choice')
+  expect(choice()).toBeNull()
+  expect(status()?.textContent).toContain('重新读取')
+  expect(status()?.textContent).not.toContain('已撤回')
+  await dom.click('.composer-follow-ups__status button')
+  expect(choice()?.textContent).toBe(prompt)
+  expect(dom.draft()).toBeUndefined()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it.each(['late success', 'late failure'] as const)('dismisses settled recovery despite %s', async mode => {
+  const { read, send, watches, available, invalidate } = await open(2)
+  const late = deferredPage()
+  read.mockReturnValueOnce(late.promise)
+  await act(async () => invalidate())
+  await dom.click('[aria-label="关闭追问提示"]')
+  expect(watches[0]?.signal.aborted).toBe(true)
+  await act(async () => {
+    if (mode === 'late failure') late.reject(new Error('late'))
+    else late.resolve(available)
+  })
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(watches).toHaveLength(1)
+  expect(status()).toBeNull()
+  expect(choice()).toBeNull()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('keeps a direct read for a provider without native observation', async () => {
+  const { read, watches, send } = await open(undefined, true)
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(watches[0]?.signal.aborted).toBe(true)
+  await dom.click('.composer-follow-ups__choice')
+  expect(dom.draft()).toBe(prompt)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(send).not.toHaveBeenCalled()
 })

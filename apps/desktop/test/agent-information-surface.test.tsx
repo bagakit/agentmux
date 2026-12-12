@@ -61,6 +61,8 @@ it.each(['empty', 'failed', 'wrong-source', 'cancelled', 'suggestions'] as const
   const original = { ...base, capabilities: { ...base.capabilities, followUpPrompts: 'assistant-reply' as const },
     status: { state: 'done', source: 'native-hook', observedAt: 10 } as const,
     nativeHandle: { kind: 'provider', providerId: base.providerId, sessionId: 'native-original' } as const }
+  if (mode === 'failed') vi.spyOn(api.conversation, 'observeConversation').mockRejectedValue(
+    Object.assign(new Error('unsupported'), { code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED' }))
   const history = deferred<AgentSessionHistoryReadPage>()
   const readOriginal = api.sessions.readHistory
   const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) =>
@@ -91,6 +93,7 @@ it.each(['empty', 'failed', 'wrong-source', 'cancelled', 'suggestions'] as const
     }
   })
   if (mode === 'suggestions') expect(dom.container.querySelector('.composer-follow-ups__choice')?.textContent).toBe('Check the original reply')
+  else if (mode === 'failed') expect(dom.container.querySelector('.composer-follow-ups__status')?.textContent).toContain('重新读取')
   else expect(dom.container.querySelector('.composer-follow-ups__anchor')).toBeNull()
   expect(document.activeElement).toBe(editor)
   expect(dom.draft()).toBe('Keep my draft')
@@ -118,7 +121,7 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses the original Gro
     const followUpObserver = !observe
     if (followUpObserver) observe = listener
     return { hostId: 'local', sourceHostId: 'local', agentSessionId: base.id, scope: { sources: [source] },
-      coverage: [{ source, current: openingCoverage, earlier: 'unknown-before', origin: 'unknown', gaps: [] }],
+      coverage: [{ source, current: openingCoverage, earlier: 'unknown-before', origin: 'unknown', readExtent: { through: 'unread' }, gaps: [] }],
       closed: new AbortController().signal, dispose: followUpObserver ? dispose : () => {} } satisfies ConversationObservationHandle
   })
   const empty: AgentSessionHistoryReadPage = { hostId: 'local', agentSessionId: base.id, source: 'native', kind: 'follow-ups', revision: 'a'.repeat(64),

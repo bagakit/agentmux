@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { act } from 'react'
+import { parseAgentMuxMessageFrame, renderHumanMessage } from '../../../packages/core/src/agent-message-render'
+import { RESUBMIT_WINDOW_MS } from '../src/renderer/src/lib/composer-resubmit-guard'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -16,7 +18,8 @@ import { fileUploadRevision } from '@agentmux/core/files'
 import { encodeSelectedImageReference, expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { AgentMuxClient, AgentMuxError, AgentMuxMemoryAgentSessionStore, agentPromptCondition, issueAgentCapability, hashAgentCapability,
   type AgentMuxStoredAgentSession } from '@agentmux/core'
-import type { AppConfig } from '../src/shared/contracts'
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
+import type { AppConfig, ProviderCatalogObservation } from '../src/shared/contracts'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
 import { DEFAULT_CONFIG } from '../src/main/config-store'
@@ -39,6 +42,12 @@ let privateQueueDirectory: string, capability: string
 let immediateCapability: boolean
 let selectedImages: FileUploadOwner
 let originalProfileConfig: AppConfig
+
+function emptyProviders(options: { observation: true }): Promise<ProviderCatalogObservation>
+function emptyProviders(): Promise<ProviderCatalogObservation['catalog']>
+async function emptyProviders(options?: { observation: true }): Promise<ProviderCatalogObservation | ProviderCatalogObservation['catalog']> {
+  return options ? { catalog: [], catalogsByHost: { local: [] }, warnings: [] } : []
+}
 
 function deferred() {
   let resolve!: () => void
@@ -132,7 +141,7 @@ beforeEach(async () => {
     const {promptExecution:_native,...ordinary}=current.capabilities
     return {...current,capabilities:{...ordinary,...(immediateCapability ? {promptExecution:{immediate:'interrupt-before-input' as const}} : {})}}
   })
-  vi.spyOn(api.providers, 'list').mockImplementation(async options => options?.observation ? { catalog: [], warnings: [] } : [] as never)
+  vi.spyOn(api.providers, 'list').mockImplementation(emptyProviders)
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   disposeStore = await useAppStore.getState().initialize()
   useAppStore.setState({ config, sessions: [session], timelines: {}, agentComposerDrafts: {},
@@ -161,11 +170,40 @@ it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an
   expect(queue(), JSON.stringify(queue())).toEqual([expect.objectContaining({ text: 'ordinary queued message', status: 'queued',
     promptCondition: null, operationId: ordinary.operationId })])
   expect(writes).toEqual([])
-  await draft('first explicit steer'); await enter('metaKey'); await settled()
-  await draft('second explicit steer'); await enter('ctrlKey'); await settled()
-  const explicit = ['first explicit steer', 'second explicit steer']
-  const written = explicit.flatMap(body => [`\x1b[200~${body}\x1b[201~`, '\r'])
+  const explicit = ['same explicit steer', 'same explicit steer']
+  for (const modifier of ['metaKey', 'ctrlKey'] as const) {
+    // This is an intentional second submission, outside accidental double-tap suppression.
+    if (modifier === 'ctrlKey') await new Promise(resolve => setTimeout(resolve, RESUBMIT_WINDOW_MS))
+    await draft(explicit[0]!); await enter(modifier); await settled()
+    const operationId = String(bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt').at(-1)![3])
+    const key = { kind: 'prompt' as const, agentSessionId: ID, expectedRun: { runId: RUN }, submissionId: operationId }
+    await vi.waitFor(async () => expect(await client.inspectAgentInput({ key })).toMatchObject({ key, status: 'terminal-confirmed' }))
+    const receipt = (await client.inspectAgentInput({ key }))!
+    const session = client.agentSession(ID)
+    await act(async () => {
+      const store = useAppStore.getState()
+      store.applyEvent({ type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent({ type: 'agent-session', session }) })
+      store.applyEvent({ type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent({ type: 'agent-input', receipt }) })
+    })
+    const notice = document.querySelector<HTMLElement>('.composer-feedback[role="status"]')
+    expect(notice?.textContent).toContain('已写入终端，Agent 接收未确认')
+    expect(notice?.dataset.operationId).toBe(operationId)
+    expect(notice?.textContent).toContain('查看原消息')
+    await act(async () => notice!.querySelector<HTMLButtonElement>('[aria-label="关闭投递提示"]')!.click())
+    expect(document.querySelector('.composer-feedback[role="status"]')).toBeNull()
+  }
   const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
+  const mids = new Set<string>()
+  const packet = (index: number, body: string) => {
+    const wire = writes[index * 2]!.slice('\x1b[200~'.length, -'\x1b[201~'.length)
+    const frame = parseAgentMuxMessageFrame(wire)
+    expect(frame).toMatchObject({ body, declaredHumanMessageId: expect.any(String) })
+    const mid = frame!.declaredHumanMessageId!
+    expect(mids.has(mid)).toBe(false)
+    mids.add(mid)
+    return [`\x1b[200~${renderHumanMessage(mid, body)}\x1b[201~`, '\r']
+  }
+  const written = explicit.flatMap((body, index) => packet(index, body))
   expect(submits.map(call => call[2])).toEqual(explicit)
   expect(new Set(submits.map(call => call[3])).size).toBe(2)
   for (const call of submits) {
@@ -186,9 +224,10 @@ it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an
     ...current, semanticStatus: { state: 'done', source: 'native-hook', observedAt: Date.now() }, updatedAt: Date.now()
   }))
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local',
-    event: { type: 'agent-session', session: client.agentSession(ID) } }))
+    event: projectDesktopRuntimeEvent({ type: 'agent-session', session: client.agentSession(ID) }) }))
   await settled()
-  await vi.waitFor(() => expect(writes).toEqual([...written, '\x1b[200~ordinary queued message\x1b[201~', '\r']))
+  await vi.waitFor(() => expect(writes).toHaveLength(6))
+  expect(writes).toEqual([...written, ...packet(2, ordinary.text)])
   await vi.waitFor(() => expect(queue().filter(entry => !entry.archived)).toEqual([]))
   const ordinaryCalls = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt' && call[2] === ordinary.text)
   expect(ordinaryCalls.map(call => [call[3], call[5]])).toEqual([[ordinary.operationId, {}]])

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { parseAgentMuxMessageFrame } from '../../../packages/core/src/agent-message-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentTerminalInitialization } from '@agentmux/core'
 import { fileUploadRevision } from '@agentmux/core/files'
@@ -240,7 +241,7 @@ it('routes a selected image only through a managed conversation that supports th
 it('requires an exact live managed source when the frontend does not carry initialization', () => {
   const { initialization: _bootstrap, ...frontend } = startup('ready').terminalFrontend
   const session = { ...original, terminalFrontend: { ...frontend, state: 'detached' as const },
-    capabilities: { ...original.capabilities, nativeConversationInput: { managedRuns: true } },
+    capabilities: { ...original.capabilities, nativeConversationInput: { managedRuns: true as const } },
     nativeHandle: { kind: 'provider' as const, providerId: original.providerId, sessionId: 'original-native' },
     nativeBinding: { source: 'process-witness' as const, run: original.control.run, observedAt: 1 } }
   const bind = (value: Parameters<typeof managedComposerConversationBinding>[0], text = 'A regular message') =>
@@ -283,7 +284,7 @@ it.each(['detached', 'bootstrap omitted'] as const)('sends ordinary Composer pro
       unwrapSessionInputWriteResult(await sessionInputWriteResult(() => controller.submitPrompt(control, prompt, operationId, binding, undefined, choice, authorHuman, note, channel))))
     const { initialization, ...frontend } = startup('ready').terminalFrontend
     const session = { ...original, nativeHandle, nativeBinding,
-      capabilities: { ...original.capabilities, nativeConversationInput: { managedRuns: true } },
+      capabilities: { ...original.capabilities, nativeConversationInput: { managedRuns: true as const } },
       terminalFrontend: { ...frontend, state: mode === 'detached' ? 'detached' as const : 'attached' as const,
         ...(mode === 'detached' ? { initialization: { ...initialization, native: { state: 'confirmed' as const, sessionId: nativeHandle.sessionId } } } : {}) } }
     const prompt = 'Send to the original conversation with ' + mode
@@ -302,7 +303,7 @@ it.each(['detached', 'bootstrap omitted'] as const)('sends ordinary Composer pro
       expect(plan).toMatchObject({ threadId: nativeHandle.sessionId })
       expect(nativeInputCorrelationKey(plan.clientCorrelation!)).toEqual(key)
     })
-    expect(nativeSend.mock.calls[0]![0]).toBe(prompt)
+    expect(parseAgentMuxMessageFrame(nativeSend.mock.calls[0]![0])).toMatchObject({ body: prompt, declaredHumanMessageId: expect.any(String) })
     expect(submit).toHaveBeenCalledOnce()
     expect(owner.inner.kernel.input).not.toHaveBeenCalled()
   } finally { await owner.close() }
@@ -356,7 +357,7 @@ it('sends a managed composer message once to the same conversation after the Cor
     })
     expect(submit).toHaveBeenCalledOnce()
     expect(nativeSend).toHaveBeenCalledOnce()
-    expect(nativeSend.mock.calls[0]?.[0]).toBe(prompt)
+    expect(parseAgentMuxMessageFrame(nativeSend.mock.calls[0]![0])).toMatchObject({ body: prompt, declaredHumanMessageId: expect.any(String) })
     expect(owner.inner.kernel.input).not.toHaveBeenCalled()
   } finally { await owner.close() }
 })
@@ -391,4 +392,20 @@ it('keeps a visible recovery presentation waiting while the original location is
     expect(slot.textContent).toContain('Restoring your session')
     noSideEffects()
   } finally { await dom.render(null); slot.remove() }
+})
+
+it('retains a conflicting observed native handle through the actual Composer send', async () => {
+  const { initialization: _, ...frontend } = startup('ready').terminalFrontend
+  const nativeHandle = { kind: 'provider' as const, providerId: original.providerId, sessionId: 'original-native' }
+  const session = { ...original, nativeHandle, observedNativeHandle: { ...nativeHandle, sessionId: 'different-native' },
+    nativeBinding: { source: 'process-witness' as const, run: original.control.run, observedAt: 1 },
+    capabilities: { ...original.capabilities, nativeConversationInput: { managedRuns: true as const } },
+    terminalFrontend: { ...frontend, state: 'attached' as const } }
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('fixture stop'))
+  vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
+  useAppStore.setState({ sessions: [session], agentComposerDrafts: { [session.id]: 'Keep my original input' }, agentSteerQueues: {} })
+  await dom.render(<AgentSessionComposer sessionId={session.id}/>)
+  await dom.click('button[aria-label="Send"]')
+  await act(async () => vi.waitFor(() => expect(submit).toHaveBeenCalledOnce()))
+  expect(submit.mock.calls[0]![3]).toMatchObject({ expectedRun: original.control.run, admissionIntent: { kind: 'manual-actor' } })
 })
