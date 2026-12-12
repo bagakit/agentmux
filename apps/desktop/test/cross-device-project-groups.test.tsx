@@ -13,6 +13,7 @@ import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSideba
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { fixture, cleanupGroups, group, ids } from './helpers/cross-device-project-groups'
+import { readStyleSheet } from './helpers/styles'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 let root: Root | undefined, container: HTMLDivElement
@@ -33,6 +34,13 @@ function button(label: string) {
   return result!
 }
 async function click(element: HTMLElement) { await act(async () => element.click()) }
+async function search(value: string) {
+  const input = container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 describe('actual Space cross-device group interaction', () => {
   it('shows Git associations through the real API consumer and creates a manually chosen group', async () => {
     const owner = await mount()
@@ -127,6 +135,24 @@ describe('actual Space cross-device group interaction', () => {
     expect(useAppStore.getState().activeWorkspaceId).toBe('new-remote')
     expect(document.querySelector('[data-folder-host="farm"] [data-workspace-id="new-remote"]')).toBeTruthy()
   })
+  it('hides the empty Projects message for a group-only search and restores it for no matches', async () => {
+    await mount()
+    await act(async () => { await useAppStore.getState().saveProjectGroup({ ...group, name: 'Satellite' }) })
+    const style = document.createElement('style')
+    style.textContent = readStyleSheet('./space-tree.css')
+    document.head.append(style)
+    try {
+      const emptyMessage = () => container.querySelector<HTMLElement>('.space-devices-empty[role="status"]')!
+      await search('Satellite')
+      expect(container.querySelectorAll('[data-project-group-member]')).toHaveLength(2)
+      expect(container.querySelector('.space-devices')!.childElementCount).toBe(0)
+      expect(getComputedStyle(emptyMessage()).display).toBe('none')
+      await search('No such project')
+      expect(container.querySelector('.project-groups')).toBeNull()
+      expect(emptyMessage().textContent).toBe('No matching Projects')
+      expect(getComputedStyle(emptyMessage()).display).not.toBe('none')
+    } finally { style.remove() }
+  })
   it('navigates Project groups by keyboard without opening hidden members or changing the saved fold while searching', async () => {
     await mount()
     await act(async () => { await useAppStore.getState().saveProjectGroup(group) })
@@ -137,13 +163,6 @@ describe('actual Space cross-device group interaction', () => {
     async function press(key: string, target: HTMLElement) {
       await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
       expect(document.activeElement).toBe(target)
-    }
-    const search = async (value: string) => {
-      const input = container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-      })
     }
     header.focus()
     await press('ArrowRight', heading)
