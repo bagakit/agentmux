@@ -13,7 +13,9 @@ import { OrdinaryWorkspaceFiles } from '../src/ordinary-files.js'
 import { retainDirectoryIdentity } from '../src/mote-directory-identity.mjs'
 import { scratchIdentityContext } from '../src/mote-directories.js'
 import { SCRATCH_WORKSPACE_ID, SCRATCH_TOPIC_WIKI_PATH, scratchTopicDirectoryName, scratchTopicStorageRoots } from '../src/mote-topic-model.js'
-import { registerKnowledgeTopic } from '../src/topic-spatial-owner.js'
+import { registerKnowledgeTopic, TopicSpatialOwner } from '../src/topic-spatial-owner.js'
+import { TopicKnowledgeOwner } from '../src/topic-knowledge.js'
+import { ScratchTopics } from '../src/mote-resources.js'
 
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'projects-')))
@@ -92,6 +94,131 @@ async function originalHome(relocated: boolean) {
   }
   return { ...f, sourceSpaceId, name, topicId, resource: { hostId, workspaceId, workspacePath, zoneId, zonePath }, checkFiles }
 }
+
+function storageOwner(f: Awaited<ReturnType<typeof fixture>>) {
+  const workspace = () => f.scratch
+  const content = new TopicKnowledgeOwner(new ScratchTopics(), f.files, workspace)
+  const topics = vi.fn(() => content.listTopicSnapshots()), categories = vi.fn(() => content.listCategories())
+  const owner = new TopicSpatialOwner({ state: f.spatial, workspace, topics, categories,
+    ensureDefaultCategory: async () => { throw new Error('Ownership retention must not create Projects.') } })
+  return { owner, topics, categories }
+}
+
+function omitOwner(graph: AgentMuxSpatialGraph, zoneId: string) {
+  delete (graph.resources['zone:' + zoneId] as Record<string, unknown>).ownerSpaceId
+}
+
+it('records only implicit Home owners in one backed-up revision and skips discovery on restart', async () => {
+  const f = await originalHome(true)
+  const { spatial, client, category, change, topicId, resource, project, topic } = f
+  const { owner, topics, categories } = storageOwner(f)
+  const empty = { upgraded: [], pending: [], issues: [] }
+  expect(await owner.upgradeImplicitOwners(true)).toEqual(empty)
+  expect(topics).not.toHaveBeenCalled()
+  await client.call('topic.migrate.apply', { expectedRevision: (await spatial.read())!.revision })
+  await change(graph => {
+    omitOwner(graph, resource.zoneId)
+    omitOwner(graph, topic.zoneId)
+    graph.bindings.push({ spaceId: project.spaceId, zoneId: resource.zoneId })
+  })
+  const before = (await spatial.read())!
+  const ids = [topic.topicId, topicId]
+  await expect(owner.upgradeImplicitOwners(true, before.revision - 1)).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+  expect(topics).not.toHaveBeenCalled()
+  expect(await owner.upgradeImplicitOwners(false)).toEqual({ ...empty, pending: ids })
+  const preview = await client.call('topic.migrate.preview', {})
+  expect(preview).toMatchObject({ required: true, unavailable: [], topics: ids.map(id => ({ topicId: id, categorySpaceId: category.spaceId })) })
+  expect(await spatial.read()).toEqual(before)
+  const receipt = await owner.upgradeImplicitOwners(true, before.revision)
+  expect(receipt).toMatchObject({ ...empty, upgraded: ids })
+  expect(JSON.parse(await readFile(receipt.backupPath!, 'utf8'))).toEqual(before)
+  const expected = structuredClone(before.graph)
+  for (const id of [topic.zoneId, resource.zoneId]) Object.assign(expected.resources['zone:' + id]!, { ownerSpaceId: category.spaceId })
+  const after = (await new AgentMuxSpatialStateStore(spatial.path).read())!
+  expect(after.graph).toEqual(expected)
+  expect(after.revision).toBe(before.revision + 1)
+  topics.mockClear(); categories.mockClear()
+  expect(await owner.upgradeImplicitOwners(true)).toEqual(empty)
+  expect(topics).not.toHaveBeenCalled()
+  expect(categories).not.toHaveBeenCalled()
+  expect(await client.call('topic.migrate.preview', {})).toMatchObject({ required: false, topics: [], unavailable: [] })
+  expect(await spatial.read()).toEqual(after)
+  await f.checkFiles()
+})
+
+it('keeps a missing, mismatched, ambiguous or promoted Home untouched and upgrades independent Topics', async () => {
+  const f = await fixture()
+  const { client, category, topic, change, spatial } = f
+  const { owner } = storageOwner(f)
+  const create = async () => (await client.call('topic.create', { topicId: mintObjectId(), categoryId: category.categoryId, title: 'Reading' })).topic
+  const missing = await create(), moved = await create(), ambiguous = await create(), promoted = await create()
+  const repeated = await create(), explicit = await create()
+  const { category: other } = await client.call('topic.category.create', { categoryId: mintObjectId(), title: 'Other' })
+  await rm(join(missing.directoryPath, 'topic.md'))
+  await writeFile(join(promoted.directoryPath, 'SOUL.md'), '# Personality')
+  await change(graph => {
+    for (const entry of [topic, missing, moved, ambiguous, promoted, repeated]) omitOwner(graph, entry.zoneId)
+    Object.assign(graph.resources['zone:' + explicit.zoneId]!, { topicId: repeated.topicId })
+    graph.zones.find(zone => zone.zoneId === moved.zoneId)!.directoryPath = topic.directoryPath
+    graph.bindings.push({ spaceId: other.spaceId, zoneId: ambiguous.zoneId })
+  })
+  const before = (await spatial.read())!
+  const result = await owner.upgradeImplicitOwners(true)
+  expect(result.upgraded).toEqual([topic.topicId])
+  expect(result.issues.map(issue => issue.topicId)).toEqual([missing, moved, ambiguous, promoted, repeated].map(entry => entry.topicId))
+  const graph = structuredClone(before.graph)
+  Object.assign(graph.resources['zone:' + topic.zoneId]!, { ownerSpaceId: category.spaceId })
+  expect((await spatial.read())!.graph).toEqual(graph)
+  expect((await owner.upgradeImplicitOwners(true)).upgraded).toEqual([])
+  expect((await spatial.read())!.revision).toBe(before.revision + 1)
+})
+
+it('rechecks ordinary content and the original revision after the backup', async () => {
+  const f = await fixture()
+  const { change, spatial, topic } = f
+  await change(graph => omitOwner(graph, topic.zoneId))
+  const before = (await spatial.read())!
+  const { owner, topics, categories } = storageOwner(f)
+  const first = await topics(), current = await categories()
+  topics.mockResolvedValueOnce(first).mockImplementationOnce(async () => {
+    await writeFile(join(topic.directoryPath, 'SOUL.md'), '# Personality')
+    return new ScratchTopics().list(f.scratch)
+  })
+  expect(await owner.upgradeImplicitOwners(true)).toMatchObject({ upgraded: [], issues: [{ topicId: topic.topicId }] })
+  expect(await spatial.read()).toEqual(before)
+  await rm(join(topic.directoryPath, 'SOUL.md'))
+  categories.mockResolvedValueOnce(current).mockImplementationOnce(async () => {
+    await change(graph => { graph.resources['other'] = { draft: 'New edit' } })
+    return current
+  })
+  await expect(owner.upgradeImplicitOwners(true, before.revision)).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+  expect((await spatial.read())!.graph).toEqual({ ...before.graph, resources: { ...before.graph.resources, other: { draft: 'New edit' } } })
+})
+
+it('retains a classified Home through public migration and refuses stale category observations', async () => {
+  const f = await fixture()
+  const { client, change, spatial, category, topic } = f
+  await change(graph => omitOwner(graph, topic.zoneId))
+  const before = (await spatial.read())!
+  const { owner, topics, categories } = storageOwner(f)
+  const unknown = await topics()
+  delete unknown.find(entry => entry.id === topic.topicId)!.kind
+  topics.mockResolvedValueOnce(unknown)
+  expect(await owner.upgradeImplicitOwners(true)).toMatchObject({ upgraded: [], issues: [{ topicId: topic.topicId }] })
+  categories.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...category, categoryId: mintObjectId() }])
+  for (const execute of [false, true]) expect(await owner.upgradeImplicitOwners(execute)).toMatchObject({
+    pending: [], upgraded: [], issues: [{ topicId: topic.topicId }]
+  })
+  expect(await spatial.read()).toEqual(before)
+  const preview = await client.call('topic.migrate.preview', {})
+  expect(preview.topics).toMatchObject([{ topicId: topic.topicId, zoneId: topic.zoneId, categorySpaceId: category.spaceId }])
+  const receipt = await client.call('topic.migrate.apply', { expectedRevision: preview.spatialRevision })
+  expect(receipt.migratedTopicIds).toEqual([topic.topicId])
+  expect(JSON.parse(await readFile(receipt.backupPath!, 'utf8'))).toEqual(before)
+  const graph = structuredClone(before.graph)
+  Object.assign(graph.resources['zone:' + topic.zoneId]!, { ownerSpaceId: category.spaceId })
+  expect((await spatial.read())!.graph).toEqual(graph)
+})
 
 it.each([false, true])('keeps the same legacy Topic materials and workface through Project conversion (relocated=%s)', async relocated => {
   const { client, spatial, category, project, name, topicId, sourceSpaceId, resource, checkFiles } = await originalHome(relocated)
