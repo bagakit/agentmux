@@ -22,7 +22,7 @@ const wait = (assert: () => void) => vi.waitFor(async () => { await act(async ()
 const row = (id: string) => [...document.querySelectorAll<HTMLElement>('[data-member-row]')].find(node => node.dataset.memberRow === JSON.stringify(['open_id', id]))!
 const checkbox = (id: string, permission: 'Send requests' | 'Answer questions') => [...row(id).querySelectorAll<HTMLLabelElement>('label')].find(node => node.textContent === permission)!.querySelector<HTMLInputElement>('input')!
 async function toggle(id: string, permission: 'Send requests' | 'Answer questions') {
-  if (!row(id).querySelector('[data-member-editor]')) await act(async () => { const panel = row(id).closest('details')!; panel.open = true; row(id).querySelector<HTMLButtonElement>('[data-member-edit]')!.click() })
+  if (!row(id).querySelector('[data-member-editor]')) await act(async () => { row(id).querySelector<HTMLButtonElement>('[data-member-edit]')!.click() })
   const source = row(id).querySelector<HTMLSelectElement>('select')
   if (source && source.value !== 'room') await act(async () => { source.value = 'room'; source.dispatchEvent(new Event('change', { bubbles: true })) })
   await act(async () => checkbox(id, permission).click())
@@ -150,4 +150,20 @@ it('keeps earlier draft choices visible across a binding revision and sends no i
   const current = await f.services.connections.bindings!.inspect({ bindingId: binding.bindingId })
   expect(current.current).toMatchObject({ revision: 2, state: 'paused' })
   facts.paused = { originalDraftVisible: true, grants: grantCalls().length, current: current.current }
+})
+
+it('revokes saved room access without resuming paused sharing', async () => {
+  const binding = await bind()
+  await f.forward('connection.grant', { operationId: 'grant-before-pause', grantId: 'member-before-pause',
+    bindingId: binding.bindingId, expectedBindingRevision: binding.revision, expectedRevision: null,
+    actor: { application: binding.application, idType: 'open_id', userId: 'ou_ada' }, state: 'active', capabilities: ['input'] }, f.hostingTarget)
+  await open(); await ready()
+  await f.button('Pause sync')
+  await wait(() => expect(row('ou_ada').dataset.memberState).toBe('paused'))
+  await toggle('ou_ada', 'Send requests')
+  await click('ou_ada', '[data-member-save]')
+  await wait(() => expect(row('ou_ada').querySelector('[data-member-save]')).toBeNull())
+  const saved = await f.services.connections.bindings!.inspect({ bindingId: binding.bindingId })
+  expect(saved.current?.state).toBe('paused')
+  expect(saved.grants).toMatchObject([{ state: 'revoked', capabilities: [] }])
 })

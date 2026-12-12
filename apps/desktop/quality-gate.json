@@ -563,6 +563,8 @@
     }
   },
   "checks": {
+    "paused-member-revocation": "apps/desktop/test/connector-member-drafts.test.tsx",
+    "mote-chat-binding": "apps/desktop/test/mote-private-chat-profile.test.tsx",
     "takeover-first-run-exit-flow": "apps/desktop/test/takeover-flow.test.tsx",
     "takeover-first-run-exit-restart": "apps/desktop/scripts/fixtures/takeover-flow/capture.mjs",
     "local-render-work": "apps/desktop/test/browser-store-consumer-costs.test.tsx",
@@ -1569,5 +1571,5 @@
       "run-tool-usage"
     ]
   },
-  "revision": "164390c863eaa5d2fd09e32bb78c272f4745482ed1ff2f7760a98dc8d80f9259"
+  "revision": "8879d36dad27bb26ee09cb02f86ebbaaa8673dd56a0d8b40dc4fc00e67bf7d26"
 }

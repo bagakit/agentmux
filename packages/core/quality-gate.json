@@ -97,6 +97,7 @@
     }
   },
   "checks": {
+    "main-native-identity": "packages/connectors/test/connection-api-consumer.test.ts",
     "native-collaboration-reading": "packages/core/test/codex-native-collaboration.test.ts",
     "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
     "message-route-restoration": "packages/core/test/queue-restoration-publication.test.ts",
@@ -436,5 +437,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "f040c86d7ee94445f14602093a2ab186d938bb00f23be7390de74de5741faa26"
+  "revision": "d19a373a79453e78249058177f0d8c497d515adaa7ee1a7c9d254fa6f66d177e"
 }
