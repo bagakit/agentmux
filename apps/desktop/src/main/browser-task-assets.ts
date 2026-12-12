@@ -1193,7 +1193,7 @@ export class BrowserTaskAssets {
     const supplied = copy(input)
     let batch: BrowserTaskBatchRun | undefined
     try {
-      batch = await this.change(async () => {
+      const prepared = await this.change(async () => {
         const asset = this.requireAsset(input.assetId), version = asset.versions.find(version => version.version === input.version)
         if (asset.browserId !== browserId || !version) throw new Error('The batch asset version belongs to another Browser or is unavailable.')
         if (version.steps.some(step => step.kind === 'subflow')) throw new Error('This version calls subflows. Run it directly and give each subflow its explicit items; a batch cannot share that budget.')
@@ -1218,8 +1218,9 @@ export class BrowserTaskAssets {
           this.document.batches.push(next)
         }
         lease.batchId = next.id; next.status = 'running'; delete next.warning; next.updatedAt = this.now()
-        await this.persist(browserId); return next
+        await this.persist(browserId); return { batch: next, version }
       })
+      batch = prepared.batch
       const startingElapsedMillis = batch.executedMillis
       while (batch.nextItem < batch.items.length) {
         if (batch.status === 'stopped') break
@@ -1242,9 +1243,23 @@ export class BrowserTaskAssets {
             batch!.updatedAt = this.now(); await this.persist(browserId); return copy(batch!)
           })
         }
+        const parameters = { ...supplied.parameters, ...supplied.items[batch.nextItem]!.parameters }
+        // The trusted host can record a human checkpoint and return control before entering the runner.
+        // Ask for this segment's missing values first. Never infer a safe retry from a thrown host call.
+        const missing = browserTaskSegment(prepared.version.steps, previous?.nextStep ?? 0)
+          .flatMap(browserTaskStepParameterKeys).find(key => !parameters[key])
+        if (missing) {
+          const label = prepared.version.parameters.find(parameter => parameter.key === missing)?.label ?? missing
+          return await this.change(async () => {
+            if (batch!.status === 'stopped') return copy(batch!)
+            batch!.status = previous?.status === 'waiting-human' ? 'waiting-human' : 'ready'
+            batch!.warning = `Item ${batch!.nextItem + 1} needs a fresh value for ${label}. Supply it and continue this batch.`
+            batch!.updatedAt = this.now(); await this.persist(browserId); return copy(batch!)
+          })
+        }
         let result: BrowserTaskAssetRun
         try {
-          result = await host.runTask({ browserId, assetId: batch.assetId, version: batch.version, parameters: { ...supplied.parameters, ...supplied.items[batch.nextItem]!.parameters }, ...(item.runId ? { runId: item.runId } : {}) },
+          result = await host.runTask({ browserId, assetId: batch.assetId, version: batch.version, parameters, ...(item.runId ? { runId: item.runId } : {}) },
             { batchId: batch.id, operations: BROWSER_TASK_BATCH_MAX_OPERATIONS - batch.operationCount + (previous?.operationIds.length ?? 0),
               timeMillis: remainingMillis })
         } catch {
