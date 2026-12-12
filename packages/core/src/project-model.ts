@@ -7,6 +7,15 @@ import type { AgentMuxSpatialGraph, SpatialJson } from './spatial-graph.js'
 
 export type { ProjectTopicMaterials } from './project-topic-address.js'
 
+/** Inbox keeps the original default Project identity. A user-selected name always wins. */
+export const INBOX_CATEGORY_ID = '00000000-0000-4000-8000-000000000000'
+export const INBOX_TITLE = 'Inbox'
+export const LEGACY_INBOX_TITLE = '未分类'
+
+export function inboxProjectTitle(categoryId: string | undefined, title: string): string {
+  return categoryId === INBOX_CATEGORY_ID && title === LEGACY_INBOX_TITLE ? INBOX_TITLE : title
+}
+
 /** A read model over original spatial facts. No layout or Session scan is required. */
 export type ProjectGraph = Pick<AgentMuxSpatialGraph, 'spaces' | 'zones' | 'bindings' | 'resources'>
 
@@ -65,7 +74,8 @@ export function projectDescription(graph: ProjectGraph, space: AgentMuxSpaceFact
       data.spaceId === space.spaceId && data.hostId === space.hostId && data.directoryPath === space.directoryPath &&
       typeof data.title === 'string') {
     return { categoryId: data.categoryId, spaceId: space.spaceId, hostId: space.hostId,
-      directoryPath: space.directoryPath, title: data.title, revision: typeof data.revision === 'string' ? data.revision : null,
+      directoryPath: space.directoryPath, title: inboxProjectTitle(data.categoryId, data.title),
+      revision: typeof data.revision === 'string' ? data.revision : null,
       ...(typeof data.readError === 'string' ? { readError: data.readError } : {}) }
   }
 }
@@ -77,7 +87,7 @@ export function projectSpace(graph: ProjectGraph, space: AgentMuxSpaceFact | und
   const category = projectDescription(graph, space)?.categoryId
   if (!projectId && !category) return
   const { spaceId, hostId, name, directoryPath } = space
-  return { spaceId, hostId, name, directoryPath, ...(projectId ? { projectId } : {}), ...(category ? { categoryId: category } : {}) }
+  return { spaceId, hostId, name: inboxProjectTitle(category, name), directoryPath, ...(projectId ? { projectId } : {}), ...(category ? { categoryId: category } : {}) }
 }
 
 export function isProjectSpace(graph: ProjectGraph, space: AgentMuxSpaceFact | undefined): space is AgentMuxSpaceFact & { kind: 'folder' | 'container' } {
@@ -104,7 +114,7 @@ export function mergeProjectSpace(current: AgentMuxSpaceFact | undefined, incomi
 }
 
 export function categorySpaceFact(category: TopicCategory): AgentMuxSpaceFact {
-  return { spaceId: category.spaceId, kind: 'container', name: category.title, hostId: category.hostId,
+  return { spaceId: category.spaceId, kind: 'container', name: inboxProjectTitle(category.categoryId, category.title), hostId: category.hostId,
     directoryPath: category.directoryPath, projectId: null, ...(category.readError ? { issue: category.readError } : {}) }
 }
 
