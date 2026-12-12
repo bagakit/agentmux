@@ -1,5 +1,15 @@
+import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
+import type { TopicCategory } from '@agentmux/core/control'
 import type { ProjectOverview } from './project-topic-navigation'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
+
+export function defaultTopicProjectName(state: { topicCategories: readonly TopicCategory[] }): string {
+  const project = state.topicCategories.find(category =>
+    category.hostId === 'local' && category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID)
+  if (!project?.title || project.readError) return 'default project'
+  return state.topicCategories.some(other => other.spaceId !== project.spaceId && other.title === project.title)
+    ? `${project.title} (default)` : project.title
+}
 
 export function topicCreationIssue(
   category: ProjectOverview | undefined,
