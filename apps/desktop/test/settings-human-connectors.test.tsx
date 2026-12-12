@@ -378,3 +378,77 @@ it('opens the requested managed profile in a returning empty picker and checks o
   expect(verify.mock.calls).toEqual([[{ adapterId, accountId }]])
   expect(props.onVerified).toHaveBeenCalledWith(adapterId, accountId, false)
 })
+
+it.each(['feishu', 'slack'])('offers a manual %s check after an empty refusal and keeps the custom override read-only', async adapterId => {
+  const { call, verify } = setup()
+  call.mockRejectedValueOnce(new Error('')).mockResolvedValueOnce(inventory(adapterId, { custom: true, hasDefault: false }))
+  await dom.render(<AccountPicker active initialAdapter={adapterId} onReset={vi.fn()} onVerified={vi.fn()} />)
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Could not load saved accounts')
+  expect(dom.container.textContent).toContain('Check account')
+  await click('Connect with a token')
+  expect(secret()).not.toBeNull()
+  await click('Refresh accounts')
+  expect(dom.container.textContent).toContain('AGENTMUX_' + adapterId.toUpperCase() + '_USER_TOKEN_FILE')
+  expect(dom.container.textContent).not.toContain('Open default folder')
+  expect(secret()).toBeNull()
+  expect(verify).not.toHaveBeenCalled()
+})
+
+it('allows a fresh profile read without waiting for the old one and pins the checked CLI account', async () => {
+  const accountId = 'feishu:work:cli_demo:ou_person', adapterId = 'feishu-cli'
+  const { call, verify } = setup({ [adapterId]: { accountIds: [accountId], hasDefault: false } })
+  let late!: (value: ReturnType<typeof inventory>) => void
+  call.mockReturnValueOnce(new Promise(resolve => { late = resolve }))
+  const onVerified = vi.fn()
+  await dom.render(<AccountPicker active initialAdapter={adapterId} onReset={vi.fn()} onVerified={onVerified} />)
+  expect(dom.container.textContent).toContain('Lark CLI')
+  expect(dom.container.textContent).not.toContain('No user profiles found')
+  expect(dom.container.querySelector('select')).toBeNull()
+  await click('Refresh profiles')
+  expect(verify).not.toHaveBeenCalled()
+  await act(async () => late(inventory(adapterId, { accountIds: ['old-profile'] })))
+  expect(dom.container.querySelector<HTMLSelectElement>('select')?.value).toBe(accountId)
+  verify.mockResolvedValue({ adapterId, accountId })
+  await click('Check account')
+  expect([...dom.container.querySelectorAll('button')].filter(button => button.textContent === 'Change account')).toHaveLength(1)
+  await click('Check again')
+  expect(verify.mock.calls).toEqual([[{ adapterId, accountId }], [{ adapterId, accountId }]])
+  expect(call.mock.calls.filter(([method]) => method === 'context.accounts')).toHaveLength(2)
+})
+
+it('checks an exact managed account before the list arrives and ignores that list after a switch', async () => {
+  const { call, verify } = setup()
+  let finish!: (value: ReturnType<typeof inventory>) => void
+  call.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const onVerified = vi.fn()
+  await dom.render(<AccountPicker active initialAdapter={lark.adapterId} initialAccountId={lark.accountId}
+    onReset={vi.fn()} onVerified={onVerified} />)
+  expect(dom.container.textContent).toContain(lark.accountId)
+  expect(dom.container.textContent).toContain('Refresh accounts')
+  await click('Check account')
+  expect(verify.mock.calls).toEqual([[lark]])
+  expect(onVerified.mock.calls).toEqual([[lark.adapterId, lark.accountId, false]])
+  await click('Change account')
+  await dom.click('[data-connector-instance="slack:file"]')
+  await act(async () => finish(inventory(lark.adapterId, { custom: true, hasDefault: false })))
+  expect(dom.container.querySelector('[data-account-editor]')?.getAttribute('data-account-editor')).toBe(slack.adapterId)
+  expect(dom.container.textContent).not.toContain('AGENTMUX_FEISHU_USER_TOKEN_FILE')
+  await click('Check account')
+  expect(verify.mock.calls).toEqual([[lark], [{ adapterId: slack.adapterId }]])
+})
+
+it('keeps credential submission distinct from an abandoned account check', async () => {
+  setup()
+  let settle!: (value: typeof lark) => void
+  const save = vi.spyOn(api.userContext, 'configureAccount').mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
+  const onVerified = vi.fn()
+  await dom.render(<AccountPicker active initialAdapter={lark.adapterId} onReset={vi.fn()} onVerified={onVerified} />)
+  secret()!.value = 'test-only'
+  await click('Verify and connect')
+  expect(dom.container.textContent).not.toContain('Stop waiting')
+  expect(secret()?.value).toBe('')
+  expect(save).toHaveBeenCalledTimes(1)
+  await act(async () => settle(lark))
+  expect(onVerified.mock.calls).toEqual([[lark.adapterId, lark.accountId, false]])
+  expect(secret()).toBeNull()
+})

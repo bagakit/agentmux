@@ -133,7 +133,7 @@ it('browses only the verified account on request, follows an empty page and save
   await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
   expect(calls.map(([name]) => name)).toEqual(['context.sources', 'context.accounts', 'context.accounts', 'context.accounts',
-    'context.accounts', 'context.account', 'context.connectors'])
+    'context.account', 'context.connectors'])
   const account = { adapterId: source.adapterId, accountId: source.accountId }
   await click('Browse conversations')
   expect(calls.at(-1)).toEqual(['context.discover', account])
@@ -142,9 +142,9 @@ it('browses only the verified account on request, follows an empty page and save
   expect(dom.container.textContent).toContain('Design review')
   await dom.click('[role=listbox] [role=option]')
   await change(dom.container.querySelector('.context-policy select')!, 'background')
-  expect(calls).toHaveLength(9)
+  expect(calls).toHaveLength(8)
   await click('Save source')
-  expect(calls.slice(9)).toEqual([['context.source', { source, displayName: 'Design review', createOnly: true, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
+  expect(calls.slice(8)).toEqual([['context.source', { source, displayName: 'Design review', createOnly: true, enabled: true, continuous: true, retention: 'metadata' }], ['context.sources', {}]])
   expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Background')
 })
 
@@ -1390,4 +1390,81 @@ it('keeps the name and policy draft while inspecting history, then discards it o
   await click('Edit source')
   expect(name().value).not.toBe('Still editing')
   expect(calls.some(([method]) => method === 'context.source')).toBe(false)
+})
+
+it.each([
+  ['feishu', 'ou_self', false], ['slack', 'T01:U02', false], ['feishu', 'ou_self', true], ['slack', 'T01:U02', true],
+  ['feishu-cli', 'feishu:work:cli_demo:ou_person', false]
+] as const)('opens the chosen %s identity %s without a second directory read (file %s)', async (adapterId, accountId, file) => {
+  items = []
+  const apiCall = vi.mocked(api.userContext.call)
+  const original = apiCall.getMockImplementation()!
+  const repeated = pendingContext<'context.accounts'>()
+  let reads = 0
+  const account = { adapterId, accountId }
+  apiCall.mockImplementation(async (method, input) => {
+    if (method === 'context.accounts' && 'adapterId' in input && input.adapterId === adapterId)
+      return ++reads === 1 ? { adapterId, accountIds: [accountId], custom: false, hasDefault: file } : repeated.promise
+    if (method === 'context.account') return account
+    return original(method, input)
+  })
+  await dom.render(<SettingsPanel initialSection="context-sources" onClose={() => {}} />)
+  await click('Add source')
+  await dom.click('[data-connector-instance="' + adapterId + ':' + (file ? 'file' : accountId) + '"]')
+  const pane = dom.container.querySelector('.source-setup')!
+  const changeButtons = () => [...pane.querySelectorAll('button')].filter(button => button.textContent === 'Change account')
+  expect(reads).toBe(1)
+  expect(changeButtons()).toHaveLength(1)
+  expect(pane.textContent).toContain('Check account')
+  expect(apiCall.mock.calls.filter(([m]) => m === 'context.account')).toEqual([])
+  await click('Check account')
+  expect(pane.querySelector('.verified-account')?.textContent).toContain(accountId)
+  expect(changeButtons()).toHaveLength(1)
+  await click('Check again')
+  expect(reads).toBe(1)
+  expect(apiCall.mock.calls.filter(([m]) => m === 'context.account')).toEqual(
+    Array(2).fill(['context.account', file ? { adapterId } : account]))
+})
+
+it('restores only the verified file draft while listing is stalled and ignores an abandoned identity check', async () => {
+  items = []
+  await render()
+  await click('Add source')
+  await dom.click('[data-connector-instance="slack:file"]')
+  await click('Check account')
+  await click('Enter ID')
+  await change(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')!, 'CRESUME')
+  await checkpointSourceSetupDrafts()
+  await dom.render(null)
+  const invocation = vi.mocked(api.userContext.call)
+  const original = invocation.getMockImplementation()!
+  const listing = pendingContext<'context.accounts'>()
+  const abandoned = pendingContext<'context.account'>()
+  let attempts = 0
+  invocation.mockImplementation(async (method, input) => {
+    if (method === 'context.accounts') return listing.promise
+    if (method === 'context.account') {
+      attempts++
+      if (attempts === 1) return abandoned.promise
+      if (attempts === 2) throw new Error('Account not confirmed')
+    }
+    return original(method, input)
+  })
+  await render()
+  await click('Resume adding sources')
+  expect(dom.container.textContent).toContain('Check account')
+  expect(saveButton()).toBeNull()
+  await click('Check account')
+  await click('Stop waiting')
+  await click('Check account')
+  expect(dom.container.textContent).toContain('Account not confirmed')
+  await act(async () => abandoned.resolve(directoryAccount))
+  expect(saveButton()).toBeNull()
+  expect(dom.container.textContent).toContain('Account not confirmed')
+  await click('Check again')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')?.value).toBe('CRESUME')
+  await act(async () => listing.reject(new Error('Old directory error')))
+  expect(dom.container.textContent).not.toContain('Old directory error')
+  expect(saveButton()?.disabled).toBe(false)
+  expect(calls.some(([name]) => ['context.collect', 'context.source', 'context.subscribe'].includes(name))).toBe(false)
 })

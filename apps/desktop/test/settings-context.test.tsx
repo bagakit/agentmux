@@ -42,7 +42,7 @@ const calls: [string, unknown][] = []
 const inventories: string[] = []
 async function chooseAccount(adapterId = 'feishu') {
   await dom.click(`[data-connector-instance="${adapterId}:file"]`)
-  expect(inventories).toEqual(['feishu-cli', 'feishu', 'slack', adapterId])
+  expect(inventories).toEqual(['feishu-cli', 'feishu', 'slack'])
   await click('Check account')
 }
 let pendingCatalog: Promise<UserContextResultMap['context.connectors']> | undefined
