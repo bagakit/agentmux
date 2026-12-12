@@ -624,15 +624,12 @@ function BrowserPaneContent({
     })
   }
   const { restoring, restoreError, retryConnection, nativeLifecycleRef } = connection
-  const reloadPage = () => {
-    if (busy || released || restoring) return
-    if (restoreError !== null) retryConnection(); else void runCommand(() => api.browser.reload(tab.browserId))
-  }
-  const loadingPage = tab.loading && !released && !restoring && restoreError === null
-  const stopPage = () => void api.browser.stopLoading(tab.browserId, tab.navigationId).catch(reportError)
-  const mayStopPage = tab.control?.owner !== 'agent'
+  const connectionUnavailable = released || restoring || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable || restoreError !== null
+  const reconnect = restoreError !== null && !restoring ? retryConnection : undefined
+  const reloadPage = busy ? undefined : connectionUnavailable ? reconnect : () => void runCommand(() => api.browser.reload(tab.browserId))
+  const loadingPage = tab.loading && !connectionUnavailable
+  const stopPage = tab.control?.owner === 'agent' ? undefined : () => void api.browser.stopLoading(tab.browserId, tab.navigationId).catch(reportError)
   const pageNavigationAction = loadingPage ? stopPage : reloadPage
-  const pageNavigationDisabled = loadingPage ? !mayStopPage : busy || released || restoring
   const pageZoom = tab.zoomFactor !== undefined && Math.abs(tab.zoomFactor - DEFAULT_BROWSER_ZOOM_FACTOR) > 0.001
     ? `${Math.round(tab.zoomFactor * 100)}%` : null
   const resetPageZoom = () => void api.browser.zoom(tab.browserId, 'reset').catch(reportError)
@@ -643,11 +640,10 @@ function BrowserPaneContent({
   const runPageAction = (key: string, action: BrowserPageShortcutAction) => {
     if (action === 'find') openFind(key)
     else if (action === 'focus-address') addressInputs.current.get(key)?.current?.focus()
-    else if (action === 'reload') reloadPage()
+    else if (action === 'reload') reloadPage?.()
     else navigateHistory(action)
   }
-  const recoveryVisible = (visible || presentations.some(presentation => presentation.visible)) && Boolean(
-    tab.error || released || restoring || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable || restoreError !== null)
+  const recoveryVisible = (visible || presentations.some(presentation => presentation.visible)) && Boolean(tab.error || connectionUnavailable)
   const previewKey = JSON.stringify([tab.browserId, tab.profileId, tab.mode, tab.workspaceId, tab.navigationId])
   const [recoveryPreview, setRecoveryPreview] = useState<{ key: string; result: BrowserRecoveryPreviewReadResult } | null>(null)
   useEffect(() => {
@@ -1065,7 +1061,22 @@ function BrowserPaneContent({
   const viewportOptions = (presentationId: string) => <BrowserViewportOptions value={tab.viewport} disabled={busy}
     onSelect={viewport => void runCommand(() => api.browser.setViewport(tab.browserId, viewport))}
     onCustom={() => setCustomViewport(presentationId)} />
-  const openExternally = () => void runCommand(() => api.ui.openExternal(tab.url))
+  const [externalRequests, setExternalRequests] = useState<ReadonlySet<string>>(() => new Set())
+  const externalDisabled = tab.url === 'about:blank' || externalRequests.has(tab.url)
+  const openExternally = async () => {
+    if (externalDisabled) return
+    const { url } = tab
+    setExternalRequests(pending => new Set(pending).add(url))
+    try { await api.ui.openExternal(url) }
+    catch (error) { reportError(error) }
+    finally {
+      setExternalRequests(pending => {
+        const remaining = new Set(pending)
+        remaining.delete(url)
+        return remaining
+      })
+    }
+  }
   const defaultPresentationVisible = visible
   const renderPane: RenderBrowserOccurrence = (presentation, {
     capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost,
@@ -1090,7 +1101,6 @@ function BrowserPaneContent({
       entries={WORKBENCH_TAB_SPLIT_ACTIONS.map(action => ({ ...action, kind: 'split' as const,
         onSelect: () => onRegionSplit(action.direction) }))}
       Item={DropdownMenu.Item} Group={DropdownMenu.Group} Label={DropdownMenu.Label} /> : null
-    const connectionUnavailable = released || restoring || tab.nativeOwnerDeferred || tab.nativeOwnerUnavailable || restoreError !== null
     // Survey's visibility already accounts for the panel in its own window.
     const toolsCoverPage = !inSurvey && (stagePresentation?.target.controlsOpen ?? toolsOpen) && window.innerWidth <= 900
     const blocked = connectionUnavailable || capture.screenshotOpen || capture.selectionOpen || Boolean(tab.error) ||
@@ -1106,7 +1116,7 @@ function BrowserPaneContent({
             : restoreError ? 'Your tab and address are kept. Retry the connection or edit the address.'
               : 'Return to this tab to restore the original page. Your address is kept.'}
           error={restoreError ?? tab.error} busy={busy} restoring={restoring} retryLabel="Retry connection"
-          onRetry={restoreError ? retryConnection : undefined}
+          onRetry={reconnect}
           onEditAddress={() => addressInput.current?.focus()}
           onCopy={text => copyTextToClipboard(text, reportError)}
         /> : tab.certificateRequest ? <BrowserCertificateSurface key={tab.certificateRequest.requestId}
@@ -1172,7 +1182,7 @@ function BrowserPaneContent({
           className="browser-toolbar__external"
           aria-label="Open in external browser"
           title="Open in external browser"
-          disabled={tab.url === 'about:blank' || busy}
+          disabled={externalDisabled}
           onClick={openExternally}
         >
           <ThemeActionOpenExternalIcon size={14} />
@@ -1180,9 +1190,9 @@ function BrowserPaneContent({
         <button type="button" className="browser-toolbar__navigation" aria-label="Back" title={browserShortcutTitle('back')} disabled={!canNavigate.back} onClick={() => navigateHistory('back')}><ThemeNavigationBackIcon size={13} /></button>
         <button type="button" className="browser-toolbar__navigation" aria-label="Forward" title={browserShortcutTitle('forward')} disabled={!canNavigate.forward} onClick={() => navigateHistory('forward')}><ThemeNavigationForwardIcon size={13} /></button>
         <button type="button" className="browser-toolbar__reload" aria-label={loadingPage ? 'Stop loading' : connectionUnavailable ? 'Retry browser connection' : 'Reload'}
-          title={loadingPage ? mayStopPage ? 'Stop loading' : 'Take control to stop loading'
+          title={loadingPage ? stopPage ? 'Stop loading' : 'Take control to stop loading'
             : connectionUnavailable ? restoring ? 'Waiting for the original page connection' : 'Retry the original page connection' : 'Reload'}
-          disabled={pageNavigationDisabled}
+          disabled={!pageNavigationAction}
           onClick={pageNavigationAction}>
           {loadingPage ? <ThemeActionStopIcon size={13} /> : <ThemeActionRefreshIcon size={13} />}
         </button>
@@ -1315,7 +1325,7 @@ function BrowserPaneContent({
                 }}>
                 {regionSplitItems ? <>{regionSplitItems}<DropdownMenu.Separator className="browser-menu__separator" /></> : null}
                 <DropdownMenu.Label className="browser-menu__label">Page</DropdownMenu.Label>
-                <DropdownMenu.Item className="browser-menu__item" aria-label="Open in external browser" disabled={tab.url === 'about:blank' || busy} onSelect={openExternally}>
+                <DropdownMenu.Item className="browser-menu__item" aria-label="Open in external browser" disabled={externalDisabled} onSelect={openExternally}>
                   <ThemeActionOpenExternalIcon size={12} /><span>Open in external browser</span>
                 </DropdownMenu.Item>
                 <DropdownMenu.Item className="browser-menu__item" aria-label="New private page" disabled={busy} onSelect={() => void startPrivatePage(presentation?.target)}>
@@ -1327,7 +1337,7 @@ function BrowserPaneContent({
                 <DropdownMenu.Item className="browser-menu__item" aria-label="Forward" disabled={!canNavigate.forward} onSelect={() => navigateHistory('forward')}>
                   <ThemeNavigationForwardIcon size={12} /><span>Forward</span>
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className="browser-menu__item" disabled={pageNavigationDisabled} onSelect={pageNavigationAction}>
+                <DropdownMenu.Item className="browser-menu__item" disabled={!pageNavigationAction} onSelect={pageNavigationAction}>
                   {loadingPage ? <ThemeActionStopIcon size={12} /> : <ThemeActionRefreshIcon size={12} />}
                   <span>{loadingPage ? 'Stop loading' : connectionUnavailable ? 'Retry browser connection' : 'Reload page'}</span>
                 </DropdownMenu.Item>
