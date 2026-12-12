@@ -98,6 +98,28 @@ describe('Browser toolbar Profile chip', () => {
     expect(open).toHaveBeenCalledWith('browser-profiles')
   })
 
+  it.each(['p-third', 'p-client'])('lets a later choice of %s supersede an uncommitted switch on the same Browser', async target => {
+    const third = { ...client, id: 'p-third', label: 'Third' }
+    port.set({ revision: 2, sequence: 2, folders: [], views: [], profiles: [personal, client, third] })
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof port.switchProfile>>>()
+    port.switchProfile.mockReturnValueOnce(pending.promise)
+    await mount(); await openMenu()
+    await act(async () => items()[0]!.click())
+    expect(port.switchProfile).toHaveBeenCalledExactlyOnceWith('b1', personal.id)
+    expect(container.querySelector('.browser-profile-chip')?.getAttribute('aria-label')).toContain('Switching to Personal… Current Profile: Northwind client')
+    // Let Radix finish restoring focus from the first selection before reopening.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await openMenu()
+    expect(items()[0]!.getAttribute('aria-disabled')).toBe('true')
+    expect(items()[0]!.textContent).toContain('Switching')
+    await act(async () => items().find(item => item.dataset.profileId === target)!.click())
+    await act(async () => pending.reject(new Error('Superseded')))
+    expect(port.switchProfile).toHaveBeenNthCalledWith(2, 'b1', target)
+    expect(useAppStore.getState().tabs.t1!.regions.r1).toMatchObject({ profileId: target })
+    expect(container.querySelector('.browser-profile-chip')?.getAttribute('aria-label')).toBe('Profile: ' + (target === third.id ? third.label : client.label))
+    expect(container.textContent).not.toContain('Switch reply unconfirmed')
+  })
+
   it('an Agent-held Browser lists Profiles but cannot switch', async () => {
     await mount({ control: { owner: 'agent', activeOperationId: null, revision: 1, inputIsolation: 'isolated' } as never })
     await openMenu()
