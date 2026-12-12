@@ -1,6 +1,6 @@
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { BrowserInputHistoryAppearance, BrowserInputHistoryScope, BrowserInputHistorySnapshot } from '../shared/browser-input-history.js'
-import type { BrowserPageMemoryReadResult } from '../shared/browser-page-memory.js'
+import type { BrowserRecoveryPreviewStore } from './browser-recovery-preview.js'
 import type { BrowserRecoveryPreviewScope } from '../shared/browser-recovery-preview.js'
 import { resolveBrowserInput } from '../shared/browser-address.js'
 import { coldBrowserDescriptors } from './browser-cold-descriptor.js'
@@ -10,7 +10,7 @@ type Sources = {
   history: Pick<BrowserInputHistoryStore, 'list' | 'fillAppearance'>
   graph(): Promise<AgentMuxSpatialGraph | null>
   knownScopes(): ReadonlyMap<string, BrowserRecoveryPreviewScope | null>
-  readPage(scope: BrowserRecoveryPreviewScope): Promise<BrowserPageMemoryReadResult>
+  previews: Pick<BrowserRecoveryPreviewStore, 'readPage' | 'historyCandidates'>
 }
 
 /** Enrich an existing history read from original saved facts; never acquire a page. */
@@ -48,10 +48,10 @@ export async function listBrowserInputHistoryWithAppearance(scope: BrowserInputH
     if (patch.title && patch.faviconDataUrl) wanted.delete(patch.url)
   }
   // The preview owner serializes these reads per Profile. Leave room for live page writes.
-  for (const candidate of scopes.values()) {
+  for (const candidate of sources.previews.historyCandidates(scopes.values(), wanted)) {
     if (!wanted.size) break
     try {
-      const result = await sources.readPage(candidate)
+      const result = await sources.previews.readPage(candidate)
       if (result.warning) failed = true
       if (result.status === 'unavailable') failed = true
       if (result.status !== 'available') continue

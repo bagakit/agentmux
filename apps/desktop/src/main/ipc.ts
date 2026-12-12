@@ -2846,7 +2846,7 @@ export async function registerIpc(args: {
     if (detail === 'saved') return scope.profileId === null ? { scope, entries: [] } : browserInputHistory.list(scope)
     return listBrowserInputHistoryWithAppearance(scope, {
       history: browserInputHistory, graph: async () => (await spatialState.read())?.graph ?? null,
-      knownScopes: () => browsers.knownRecoveryPreviewScopes(), readPage: actual => browserRecoveryPreviews.readPage(actual)
+      knownScopes: () => browsers.knownRecoveryPreviewScopes(), previews: browserRecoveryPreviews
     })
   })
   handleWithEvent('browser:recordInputHistory', async (event, target: BrowserInputHistoryTarget, text: string) => {

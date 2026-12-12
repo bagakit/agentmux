@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { mkdir, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { crc32 } from 'node:zlib'
 import { durableWriteFile } from '@agentmux/core'
 import { z } from 'zod'
 import {
@@ -67,6 +68,7 @@ export class BrowserRecoveryPreviewStore {
   private readonly tails = new Map<string, Promise<void>>()
   private readonly privatePreviews = new Map<string, BrowserRecoveryPreview>()
   private readonly privatePages = new Map<string, BrowserPageMemory>()
+  private readonly pageHints = new Map<string, Map<string, { workspaceId: string | null; urls: Uint32Array }>>()
   private readonly warnings = new Map<string, Map<string, string>>()
 
   constructor(private readonly directory: string) {}
@@ -135,6 +137,26 @@ export class BrowserRecoveryPreviewStore {
     })
   }
 
+  // In-process negative filter only. A collision costs a read. Never return a title or icon from a hint.
+  private rememberPage(memory: BrowserPageMemory) {
+    const { scope } = memory
+    if (scope.mode !== 'normal') return
+    let hints = this.pageHints.get(scope.profileId)
+    if (!hints) this.pageHints.set(scope.profileId, hints = new Map())
+    const urls = Uint32Array.from([memory.url, ...(memory.history?.entries ?? []).map(entry => entry.url)], url => crc32(url))
+    hints.set(scope.browserId, { workspaceId: scope.workspaceId, urls })
+  }
+
+  *historyCandidates(pages: Iterable<BrowserRecoveryPreviewScope>, wanted: ReadonlySet<string>) {
+    const addresses = new Set(Array.from(wanted, url => crc32(url)))
+    for (const page of pages) {
+      if (page.mode !== 'normal') continue
+      const hint = this.pageHints.get(page.profileId)?.get(page.browserId)
+      if (!hint || hint.workspaceId !== page.workspaceId || this.tails.has(this.queueKey(page)) ||
+        hint.urls.some(url => addresses.has(url))) yield page
+    }
+  }
+
   /** Last-seen page facts share this owner's scope, ordering, private memory and removal. */
   async recordPage(scope: BrowserRecoveryPreviewScope, value: BrowserPageMemory, isCurrent: () => boolean,
     signal?: AbortSignal): Promise<BrowserRecoveryPreviewRecordResult> {
@@ -154,7 +176,9 @@ export class BrowserRecoveryPreviewStore {
         else {
           await mkdir(this.profileDirectory(actual.profileId), { recursive: true })
           if (signal?.aborted || !isCurrent()) return { status: 'skipped' }
+          this.pageHints.get(actual.profileId)?.delete(actual.browserId)
           await durableWriteFile(this.pagePath(actual), document, { ...(signal ? { signal } : {}), requireDirectorySync: true })
+          this.rememberPage(memory)
         }
         return { status: 'recorded' }
       } catch (error) {
@@ -174,11 +198,13 @@ export class BrowserRecoveryPreviewStore {
         let memory: BrowserPageMemory | undefined
         if (actual.mode === 'private') memory = this.privatePages.get(actual.browserId)
         else {
+          this.pageHints.get(actual.profileId)?.delete(actual.browserId)
           const text = await readBoundedFile(this.pagePath(actual), BROWSER_PAGE_MEMORY_MAX_RECORD_BYTES)
           memory = text === undefined ? undefined : pageDocumentSchema.parse(JSON.parse(text)).memory
         }
         if (!memory) return { status: 'missing' }
         if (!sameScope(memory.scope, actual)) throw new Error('Browser page memory belongs to another scope.')
+        this.rememberPage(memory)
         return { status: 'available', memory: browserPageMemorySchema.parse(memory) }
       } catch (error) { return { status: 'unavailable', warning: warning('read', error, subject) } }
     })
@@ -191,7 +217,10 @@ export class BrowserRecoveryPreviewStore {
     return this.enqueue(actual, async () => {
       try {
         if (actual.mode === 'private') { this.privatePreviews.delete(actual.browserId); this.privatePages.delete(actual.browserId) }
-        else await Promise.all([rm(this.path(actual), { force: true }), rm(this.pagePath(actual), { force: true })])
+        else {
+          this.pageHints.get(actual.profileId)?.delete(actual.browserId)
+          await Promise.all([rm(this.path(actual), { force: true }), rm(this.pagePath(actual), { force: true })])
+        }
         this.setWarning(actual)
         return { status: 'removed' }
       } catch (error) {
@@ -206,6 +235,7 @@ export class BrowserRecoveryPreviewStore {
     if (typeof profileId !== 'string' || !profileId) return { status: 'unavailable', warning: warning('removed', null) }
     return this.enqueueKey(`normal:${profileId}`, async () => {
       try {
+        this.pageHints.delete(profileId)
         await rm(this.profileDirectory(profileId), { recursive: true, force: true })
         this.warnings.delete(`normal:${profileId}`)
         return { status: 'removed' }
@@ -216,7 +246,7 @@ export class BrowserRecoveryPreviewStore {
   async flush(): Promise<void> { await Promise.all(this.tails.values()) }
 
   /** Called at App end after its capture producers have stopped. Normal files remain. */
-  async dispose(): Promise<void> { await this.flush(); this.privatePreviews.clear(); this.privatePages.clear(); this.warnings.clear() }
+  async dispose(): Promise<void> { await this.flush(); this.privatePreviews.clear(); this.privatePages.clear(); this.pageHints.clear(); this.warnings.clear() }
 
   private queueKey(scope: BrowserRecoveryPreviewScope): string {
     return scope.mode === 'normal' ? `normal:${scope.profileId}` : `private:${scope.browserId}`
