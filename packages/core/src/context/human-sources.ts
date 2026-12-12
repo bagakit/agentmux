@@ -42,7 +42,7 @@ export type HumanSourceResultMap = {
   'context.query': ContextQueryResult
   'context.around': ContextAroundResult
   'context.discover': { adapterId:string; accountId:string; conversations:{channelId:string; name?:string}[]; next:string|null; refine?:true }
-  'context.accounts': { adapterId: string; accountIds: string[]; custom: boolean; hasDefault: boolean }
+  'context.accounts': { adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
   'context.sources': { sources: HumanSource[]; next: ContextSource | null }
@@ -175,9 +175,10 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       if ('name' in item) id(item.name)
     }
   } else if (method === 'context.accounts') {
-    const p = rpcRecord(value, ['adapterId', 'accountIds', 'custom', 'hasDefault'], protocol)
+    const p = rpcRecord(value, ['adapterId', 'accountIds', 'custom', 'hasDefault', 'unconfirmed'], protocol)
     if (!('adapterId' in input) || id(p.adapterId) !== input.adapterId ||
       typeof p.custom !== 'boolean' || typeof p.hasDefault !== 'boolean' || !Array.isArray(p.accountIds) ||
+      p.unconfirmed !== undefined && (p.custom || !Number.isSafeInteger(p.unconfirmed) || Number(p.unconfirmed) < 1) ||
       p.custom && p.accountIds.length || new Set(p.accountIds).size !== p.accountIds.length) invalid()
     for (const accountId of p.accountIds) id(accountId)
   } else if (method === 'context.account') {

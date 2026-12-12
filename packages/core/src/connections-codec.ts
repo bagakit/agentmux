@@ -92,10 +92,10 @@ export function parseConnectionResult<M extends ConnectionMethod>(method: M, val
   if (isIngressMethod(method)) return parseIngressResult(method, value, input as never) as ConnectionResultMap[M]
   if (isRoomBindingMethod(method)) return parseRoomBindingResult(method, value, input as never) as ConnectionResultMap[M]
   if (method === 'connection.ls') {
-    const p = object(value, ['connections']); if (!Array.isArray(p.connections)) fail()
+    const p = object(value, ['connections', 'unconfirmed']); if (!Array.isArray(p.connections)) fail()
     const connections = (p.connections as unknown[]).map(parseConnectionRecord)
     if (new Set(connections.map(c => c.config.connectionId)).size !== connections.length) fail()
-    return { connections } as ConnectionResultMap[M]
+    return { connections, ...(p.unconfirmed === undefined ? {} : { unconfirmed: revision(p.unconfirmed) }) } as ConnectionResultMap[M]
   }
   if (method === 'connection.configure') {
     const p = operation(value), expected = input as ConnectionParamsMap['connection.configure']

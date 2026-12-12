@@ -58,11 +58,14 @@ export function parseMoteChatValues(v: unknown, code: Code = 'INVALID_CONTROL_RE
   return { enabled: p.enabled as boolean, ...(typeof p.groupsEnabled === 'boolean' ? { groupsEnabled: p.groupsEnabled } : {}), connection, conversationIdleMs: count(p.conversationIdleMs, code, 1), strangerMessageLimit: count(p.strangerMessageLimit, code) }
 }
 export function parseMoteChatConfiguration(v: unknown, code: Code = 'CONTROL_PROTOCOL_ERROR'): MoteChatConfiguration {
-  const p = fields(v, ['target', 'revision', 'values', 'creator', 'mainIdentity'], ['target', 'revision', 'values', 'creator'], code)
+  const p = fields(v, ['target', 'revision', 'values', 'creator', 'mainIdentity', 'groupRouteRevision'], ['target', 'revision', 'values', 'creator'], code)
   const values = parseMoteChatValues(p.values, code), creator = p.creator === null ? null : actor(p.creator, code)
   const mainIdentity = p.mainIdentity === undefined || p.mainIdentity === null ? p.mainIdentity : actor(p.mainIdentity, code)
   if ([creator, mainIdentity].some(person => person && JSON.stringify(person.application) !== JSON.stringify(values.connection?.application))) fail(code)
-  return { target: target(p.target, code), revision: count(p.revision, code, 1), values, creator, ...(mainIdentity === undefined ? {} : { mainIdentity }) }
+  const revision = count(p.revision, code, 1)
+  const groupRouteRevision = p.groupRouteRevision === undefined ? undefined : count(p.groupRouteRevision, code, 1)
+  if (groupRouteRevision !== undefined && groupRouteRevision > revision) fail(code)
+  return { target: target(p.target, code), revision, values, creator, ...(groupRouteRevision === undefined ? {} : { groupRouteRevision }), ...(mainIdentity === undefined ? {} : { mainIdentity }) }
 }
 export function parseMoteChatPerson(v: unknown, code: Code = 'CONTROL_PROTOCOL_ERROR'): MoteChatPerson {
   const p = fields(v, ['actor', 'creator', 'revision', 'total', 'used', 'remaining', 'name'], ['actor', 'creator', 'revision', 'total', 'used', 'remaining'], code)

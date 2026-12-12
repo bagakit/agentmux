@@ -74,7 +74,7 @@ export type ConnectionResultMap = import('./connection-receiver-contract.js').Co
   'connection.reply': import('./connection-reply.js').ConnectionReplyReceipt
   'connection.reply.inspect': import('./connection-reply.js').ConnectionReplyReceipt
   'connection.owner.inspect': ConnectionOwnerObservation
-  'connection.ls': { connections: ConnectionRecord[] }
+  'connection.ls': { connections: ConnectionRecord[]; unconfirmed?: number }
   'connection.inspect': ConnectionInspectResult
   'connection.configure': ConnectionOperation
   'connection.test': ConnectionRecord

@@ -58,14 +58,17 @@ export async function listAccounts(directory: string | undefined, adapterId: Hum
   if (directory === undefined) return { adapterId, accountIds, custom: false, hasDefault: false }
   if (!isAbsolute(directory)) unconfirmed()
   try {
+    let unconfirmedCount = 0
     const hasDefault = !!await stat(join(directory, fileName))
     const parent = root(directory, adapterId)
     if (await privateDirectory(parent)) {
       for (const name of await readdir(parent)) {
-        if (/^[\da-f]{64}$/u.test(name)) accountIds.push(await readId(join(parent, name), adapterId, name))
+        if (!/^[\da-f]{64}$/u.test(name)) continue
+        try { accountIds.push(await readId(join(parent, name), adapterId, name)) }
+        catch { unconfirmedCount++ }
       }
     }
-    return { adapterId, accountIds: accountIds.sort(), custom: false, hasDefault }
+    return { adapterId, accountIds: accountIds.sort(), custom: false, hasDefault, ...(unconfirmedCount ? { unconfirmed: unconfirmedCount } : {}) }
   } catch { return unconfirmed() }
 }
 

@@ -439,7 +439,7 @@ export class RoomBindingHost implements RoomBindingsPort, RoomBindingReadPort {
         const saved = this.saved(input.operationId)!.operation
         if (saved.state !== 'preparing') return saved
         const binding = this.readCurrent(input.bindingId), current = this.readGrant(input.grantId)
-        if (!binding || binding.revision !== input.expectedBindingRevision || binding.state !== 'active') refuse('ROOM_BINDING_REVISION_CONFLICT')
+        if (!binding || binding.revision !== input.expectedBindingRevision || binding.state !== 'active' && !(binding.state === 'paused' && input.state === 'revoked')) refuse('ROOM_BINDING_REVISION_CONFLICT')
         if (!equal(binding.application, input.actor.application)) refuse('ROOM_GRANT_ACTOR_MISMATCH')
         if ((current?.revision ?? null) !== input.expectedRevision) refuse('ROOM_GRANT_REVISION_CONFLICT')
         if (current && (current.bindingId !== binding.bindingId || !equal(current.actor, input.actor))) refuse('ROOM_GRANT_ACTOR_MISMATCH')

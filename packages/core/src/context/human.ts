@@ -25,7 +25,7 @@ export type UserContextChannel = {
    * Never maps grants, cursors, credentials or actions between connectors. */
   nativeAccount?(accountId: string): { namespace: string; accountId: string } | undefined
   /** Local account metadata only. No credentials or network requests. */
-  accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; custom: boolean; hasDefault: boolean }>
+  accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }>
   /** Verify the original user without accessing a conversation. Return the exact connector account ID. */
   account(signal?: AbortSignal, accountId?: string): Promise<string>
   /** Verify this account and recheck authority before reading one native page of at most 50

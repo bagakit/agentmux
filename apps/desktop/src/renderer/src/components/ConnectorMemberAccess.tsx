@@ -127,7 +127,7 @@ export function ConnectorMemberAccess(props: Props) {
   return <section className="agent-connector-section connector-member-access" aria-label="Member access" data-connection-section="members" data-member-access tabIndex={-1}>
     <div className="agent-connector-section-title">{props.heading !== false ? <h3><AccessIcon size={16} />Member access</h3> : <span className="agent-connector-note">Saved access for this group</span>}<button className="agent-connector-text-action" disabled={facts.pending} onClick={() => void facts.refresh()}>Refresh members</button></div>
     <p className="agent-connector-note">Choose a person to edit. Save applies only to that person’s access.</p>
-    {binding.state === 'paused' ? <p className="agent-connector-note" role="status">Sharing is paused. Saved access and your edits are kept. Resume sharing to save member changes.</p> : null}
+    {binding.state === 'paused' ? <p className="agent-connector-note" role="status">Sharing is paused. You can revoke access now. Resume sharing to grant access or use bot settings.</p> : null}
     {access === null ? <p className="agent-connector-note" role="status">The access source is not confirmed. Last confirmed local choices and your edits are kept; review current access before changing the source.</p> : null}
     {facts.people?.observation.state !== 'ready' || facts.issue ? <p className="agent-connector-note">Group membership could not be fully checked. Saved access and exact accounts remain available.</p> : null}
     {!rows.size ? <p className="agent-connector-note">No members are confirmed in this reading. Refresh or enter an exact account below.</p> : null}
@@ -153,7 +153,8 @@ export function ConnectorMemberAccess(props: Props) {
       const needsReview = !!draft && !baselineCurrent
       const resumeInheritance = pending?.state === 'not-dispatched' && pending.intent.method === 'connection.binding.member.inherit'
         && binding.state === 'active' ? pending.intent : null
-      const canSave = dirty && !pending && binding.state === 'active' && baselineCurrent
+      const canSave = dirty && !pending && baselineCurrent && (binding.state === 'active' ||
+        binding.state === 'paused' && !inheriting && !desired.length)
       const unresolved = dirty || needsReview || !!pending || reviewRequired || busy
       const expanded = editing.has(key) || unresolved
       const controlsId = `${editorId}-${index}`
@@ -184,7 +185,7 @@ export function ConnectorMemberAccess(props: Props) {
         {refused ? <p className="agent-connector-note">{reviewRequired ? 'An earlier change was refused. Review current access to correct your changes.' : 'The original refusal is kept. Your revised choices are not saved yet.'}</p> : null}
         <div className="connector-member-row__actions">
           {pending ? <button className="small-button" data-member-inspect disabled={busy} onClick={() => props.inspect(pending.intent)}>Check original result</button> : null}
-          {pending?.state === 'not-dispatched' && !resumeInheritance && binding.state === 'active' ? <button className="small-button" disabled={busy} onClick={() => props.resume(pending.intent)}>Continue original change</button> : null}
+          {pending?.state === 'not-dispatched' && !resumeInheritance && (binding.state === 'active' || binding.state === 'paused' && pending.intent.method === 'connection.grant' && pending.intent.input.state === 'revoked') ? <button className="small-button" disabled={busy} onClick={() => props.resume(pending.intent)}>Continue original change</button> : null}
           {!inheriting && canSave ? <button className="primary-button" data-member-save disabled={busy} onClick={() => props.save(row.actor, draft!.capabilities, draft!.baseline === 'unconfirmed' ? null : draft!.baseline, 'room')}>Save for this group</button> : null}
           {needsReview || refused && reviewRequired ? <button className="small-button" data-member-review disabled={busy} onClick={() => props.review(row.actor, key, refused?.intent)}>Review current access</button> : null}
           {dirty || needsReview ? <button className="agent-connector-text-action" disabled={busy} onClick={() => props.changeDrafts(previous => ({ ...previous, [key]: { bindingId: binding.bindingId, bindingRevision: binding.revision, actor: row.actor, baseline: grant === undefined ? 'unconfirmed' : grant, source: originalSource === 'room' ? 'room' : 'application', capabilities: originalSource === 'room' ? savedMemberCapabilities(grant) : confirmed } }))}>Discard changes</button> : null}

@@ -4,7 +4,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { Switch, TextInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { MOTE_CHAT_DEFAULT_VALUES, changesMoteMainIdentity, moteChatGroupsEnabled, moteMainAccount, type MoteChatConfiguration, type MoteChatConfigure, type MoteChatValues } from '@agentmux/core/mote-chat'
+import { MOTE_CHAT_DEFAULT_VALUES, changesMoteMainIdentity, opensMoteChatRoute, moteChatGroupsEnabled, moteMainAccount, type MoteChatConfiguration, type MoteChatConfigure, type MoteChatValues } from '@agentmux/core/mote-chat'
 import { moteChatHostingKey, type MoteChatIntentOperation } from '../lib/mote-chat-intent'
 import type { MoteChatIntent } from '../lib/mote-chat-intent'
 import type { ConnectionRecord, ConnectionServiceState } from '@agentmux/core/connections'
@@ -137,7 +137,7 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
       if (connections.status === 'fulfilled') setRecords(connections.value.connections); else if (ownerChanged) setRecords([])
       if (policy.status === 'fulfilled') setService(policy.value); else if (ownerChanged) setService(null)
     }
-    setIssue([...([chat, connections, policy].flatMap(result => result.status === 'rejected' ? [presentError(result.reason)] : [])), ...(chat.status === 'fulfilled' ? [policyDraft(owner)?.issue ?? ''] : [])].filter(Boolean).join(' ')); setReading(false); setReadingSource(null)
+    setIssue([connections.status === 'fulfilled' && connections.value.unconfirmed ? 'Some saved bots could not be read. Refresh to check them again.' : '', ...([chat, connections, policy].flatMap(result => result.status === 'rejected' ? [presentError(result.reason)] : [])), ...(chat.status === 'fulfilled' ? [policyDraft(owner)?.issue ?? ''] : [])].filter(Boolean).join(' ')); setReading(false); setReadingSource(null)
   }
   function reviewDraft(saved: PolicyDraft) {
     lifetime.current++; currentHosting.current = saved.hostingTarget; setHostingTarget(saved.hostingTarget); setConfiguration(null); setReady(false); setRecords([]); setService(null)
@@ -183,7 +183,7 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     const idle = Number(minutes) * 60000, limit = Number(strangers)
     if (!ready) { setIssue('Read this Mote’s current chat settings before saving. Your draft is kept.'); return }
     if (!minutes.trim() || !Number.isSafeInteger(idle) || idle <= 0 || !strangers.trim() || !Number.isSafeInteger(limit) || limit < 0) { setIssue('Enter a positive conversation interval and a whole message allowance of zero or more.'); return }
-    if ((draft.enabled || moteChatGroupsEnabled(draft)) && (!selected || !selected.config.enabled || connectionNeedsInitialSetup(selected))) { setIssue('Choose an enabled bot and finish any incomplete original setup before enabling external chat.'); return }
+    if (opensMoteChatRoute(configuration?.values, draft) && (!selected || !selected.config.enabled || connectionNeedsInitialSetup(selected))) { setIssue('Choose an enabled bot and finish any incomplete original setup before enabling external chat.'); return }
     if (draft.connection && !selected) { setIssue('The selected saved identity is unavailable. Choose another bot or clear the selection before saving.'); return }
     const operationId = mintObjectId(), revision = edited.current, epoch = ++lifetime.current, owner = hostingTarget
     setReading(false); setReadingSource(null)

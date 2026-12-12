@@ -439,7 +439,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
       intent.input.expectedBindingRevision === binding.revision && sameConnectionApplication(intent.input.actor.application, binding.application)
   }
   function grant(actor: ConnectionActor, capabilities: ConnectionGrant['capabilities'], baseline: ConnectionGrant | null, source: 'room' | 'application') {
-    if (!binding || binding.state !== 'active') return
+    if (!binding || binding.state !== 'active' && !(binding.state === 'paused' && source === 'room' && !capabilities.length)) return
     const previous = currentMemberIntents.find(intent => intent.input.actor.idType === actor.idType && intent.input.actor.userId === actor.userId && !['applied', 'refused'].includes(memberReceiptState(intent)))
     const key = memberKey(actor)
     if (previous) { void memberWork(key, async () => { await inspect(previous) }); return }

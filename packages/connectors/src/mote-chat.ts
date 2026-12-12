@@ -10,7 +10,7 @@ import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupLaneKey, moteChatGroupsEnabled, moteMainAccount, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
+import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupLaneKey, moteChatGroupsEnabled, opensMoteChatRoute, moteMainAccount, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
   type MoteChatReplyInput, type MoteChatReplyOperation, type MoteChatAllocate, type MoteChatAudienceInput, type MoteChatCallContext, type MoteChatConfiguration, type MoteChatConfigure, type MoteChatEvent, type MoteChatEventsInput,
   type MoteChatDiagnosisInput, type MoteChatDiagnosisReply, type MoteChatGeneration, type MoteChatHistoryInput, type MoteChatInspect, type MoteChatOperation, type MoteChatPort, type MoteChatReviewInput, type MoteChatTarget } from '@agentmux/core/mote-chat'
 import { parseConnectionActor, parseConnectionGrant, parseRoomBinding, type ConnectionActor, type ConnectionEffectiveGrant, type ConnectionIngressMessage,
@@ -115,8 +115,9 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if (input.values.connection) {
       const ref = input.values.connection, connection = (await this.options.connections.inspect({ connectionId: ref.connectionId })).connection
       if (!connection || !same(connection.config.application, ref.application) || connection.revision !== input.expectedConnectionRevision) fail('MOTE_CHAT_CONNECTION_CHANGED', 'The selected original application changed. Read it again before saving this chat configuration.')
-      const changed = !same(current?.values.connection, ref)
-      if ((input.values.enabled || moteChatGroupsEnabled(input.values)) && (!connection.config.enabled || changed && connection.initialSetup?.state === 'incomplete')) fail('MOTE_CHAT_CONNECTION_UNAVAILABLE', 'The selected application is disabled or its original setup has not completed. Continue that exact identity in connection settings; existing conversations are retained.')
+      const opening = opensMoteChatRoute(current?.values, input.values)
+      if (opening && (!connection.config.enabled || connection.initialSetup?.state === 'incomplete')) fail('MOTE_CHAT_CONNECTION_UNAVAILABLE', 'The selected application is disabled or its original setup has not completed. Continue that exact identity in connection settings; existing conversations are retained.')
+      if (opening) await this.options.assertReady?.(input.target)
       if (input.refreshCreator) {
         const observation = await this.options.connections.profile?.get({ connectionId: ref.connectionId, expectedConnectionRevision: connection.revision }, context)
         if (observation && (!same(observation.application, ref.application) || observation.connectionRevision !== connection.revision || observation.connectionId !== ref.connectionId)) fail('MOTE_CHAT_CONNECTION_CHANGED', 'The application profile belongs to another original connection or revision. No chat configuration was replaced.')
@@ -150,7 +151,9 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
         const owner = this.store.route(ref.application, 'either')
         if ((input.values.enabled || moteChatGroupsEnabled(input.values)) && owner && owner.target.spaceId !== input.target.spaceId) fail('MOTE_CHAT_APPLICATION_IN_USE', 'This application already routes chat to another Mote. Choose another identity or explicitly disable that original route first.')
       }
+      const keepGroup = actual && moteChatGroupsEnabled(actual.values) && moteChatGroupsEnabled(input.values) && same(actual.values.connection, ref)
       const configuration = parseMoteChatConfiguration({ target: input.target, revision: (actual?.revision ?? 0) + 1, values: input.values, creator,
+        ...(keepGroup ? { groupRouteRevision: actual.groupRouteRevision ?? actual.revision } : {}),
         ...(mainIdentity === undefined ? {} : { mainIdentity }) })
       const operation = parseMoteChatResult('space.mote.chat.configure', { operationId: input.operationId, action: 'configure', configuration }, input)
       this.store.saveConfiguration(configuration); this.store.saveOperation(intent, operation)
@@ -478,7 +481,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   groupAtIntake(input: Pick<ConnectionIngressMessage, 'application' | 'externalConversationId'>): NonNullable<ConnectionIngressMessage['group']>['mote'] {
     if (!this.options.ordinaryAudience || this.options.ordinaryAudience(input)) return undefined
     const config = this.store.route(input.application, 'group')
-    return config ? { spaceId: config.target.spaceId, configurationRevision: config.revision,
+    return config ? { spaceId: config.target.spaceId, configurationRevision: config.groupRouteRevision ?? config.revision,
       mode: this.store.groupPolicy(moteChatGroupLaneKey(config.target.spaceId, input))?.mode ?? 'mention' } : undefined
   }
   async groupPolicy(value: MoteGroupPolicyInput, context: MoteChatCallContext): Promise<MoteGroupPolicy> {
@@ -511,7 +514,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   }
   private groupConfiguration(incoming: ConnectionIngressMessage): MoteChatConfiguration {
     const frozen = incoming.group?.mote, original = this.store.route(incoming.application, 'group')
-    if (!frozen || !original || original.target.spaceId !== frozen.spaceId || original.revision !== frozen.configurationRevision || !this.options.ordinaryAudience || this.options.ordinaryAudience(incoming))
+    if (!frozen || !original || original.target.spaceId !== frozen.spaceId || (original.groupRouteRevision ?? original.revision) !== frozen.configurationRevision || !this.options.ordinaryAudience || this.options.ordinaryAudience(incoming))
       fail('MOTE_CHAT_ROUTE_CHANGED', 'The original Mote group route is no longer current. Its message remains available for inspection.')
     const ref = original.values.connection!, connection = this.options.connections.readConfiguration(ref.connectionId)
     if (!connection?.config.enabled || !same(connection.config.application, incoming.application)) fail('MOTE_CHAT_CONNECTION_UNAVAILABLE', 'The exact group connection is unavailable.')

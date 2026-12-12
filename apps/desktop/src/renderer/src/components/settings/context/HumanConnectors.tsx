@@ -44,6 +44,10 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
       continue
     }
     if (!result) continue
+    if (result.unconfirmed) {
+      const message = 'Some saved accounts could not be read. Refresh to check them again.'
+      issues.set(message, [...(issues.get(message) ?? []), adapter.name])
+    }
     const common = { icon: icon(adapter), keywords: adapter.id }
     for (const accountId of result.accountIds)
       rows.push({ ...common, id: adapter.id + ':' + accountId, title: adapter.mode === 'CLI' ? adapter.name : accountId,

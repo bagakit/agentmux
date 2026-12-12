@@ -333,8 +333,19 @@ export class ConnectionHost implements ConnectionPort {
       throw new AgentMuxError('Connection storage could not confirm the original operation. Inspect the same operation before retrying.', 'CONNECTION_STORAGE_UNCONFIRMED')
     }
   }
-  async list(): Promise<{ connections: ConnectionRecord[] }> {
-    return this.safe(() => ({ connections: this.database.prepare('SELECT connection_id FROM connection_configuration ORDER BY connection_id').all().map(row => this.read(row.connection_id as string)!) }))
+  async list(): Promise<{ connections: ConnectionRecord[]; unconfirmed?: number }> {
+    return this.safe(() => {
+      const connections: ConnectionRecord[] = []
+      let unconfirmed = 0
+      for (const row of this.database.prepare('SELECT connection_id FROM connection_configuration ORDER BY connection_id').all()) {
+        try {
+          const record = this.read(row.connection_id as string)
+          if (record) connections.push(record)
+          else unconfirmed++
+        } catch { unconfirmed++ }
+      }
+      return { connections, ...(unconfirmed ? { unconfirmed } : {}) }
+    })
   }
   async inspect(value: ConnectionInspectInput): Promise<ConnectionInspectResult> {
     const input = parseConnectionParams('connection.inspect', value)

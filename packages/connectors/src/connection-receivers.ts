@@ -63,10 +63,10 @@ export class ConnectionReceivers {
     this.dirty = true
     if (this.reading) return
     this.reading = true; this.dirty = false
-    void this.connections.list().then(({ connections }) => {
+    void this.connections.list().then(({ connections, unconfirmed }) => {
       if (this.closed) return
       const current = new Map(connections.map(record => [record.config.connectionId, record]))
-      for (const [id, lane] of this.lanes) if (current.get(id)?.revision !== lane.record.revision || !current.get(id)?.config.enabled) {
+      for (const [id, lane] of this.lanes) if (current.has(id) ? current.get(id)!.revision !== lane.record.revision || !current.get(id)!.config.enabled : !unconfirmed) {
         this.release(lane); this.lanes.delete(id)
       }
       for (const [id, lane] of this.lanes) {

@@ -34,6 +34,8 @@ export type MoteChatConfiguration = {
   target: MoteChatTarget
   revision: number
   values: MoteChatValues
+  /** First revision of this uninterrupted group route. Older snapshots use revision. */
+  groupRouteRevision?: number
   /** Native creator proof used by platform-specific creator policy. */
   creator: ConnectionActor | null
   /** Explicit private Main account. Null disables that path, including for the native creator. */
@@ -51,6 +53,13 @@ export type MoteChatConfigure = {
   refreshCreator?: true
   /** Set Main from an original private intake, or revoke the current account with null. */
   mainIdentity?: { ingressId: string } | null
+}
+/** Only opening a route or moving it to another bot needs a working launch environment. */
+export function opensMoteChatRoute(previous: MoteChatValues | undefined, next: MoteChatValues): boolean {
+  if (!next.enabled && !moteChatGroupsEnabled(next)) return false
+  return !previous || (next.enabled && !previous.enabled) || (moteChatGroupsEnabled(next) && !moteChatGroupsEnabled(previous)) ||
+    previous.connection?.connectionId !== next.connection?.connectionId ||
+    JSON.stringify(previous.connection?.application) !== JSON.stringify(next.connection?.application)
 }
 export const changesMoteMainIdentity = (input: MoteChatConfigure): boolean =>
   input.refreshCreator === true || input.mainIdentity !== undefined
