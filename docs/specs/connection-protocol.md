@@ -116,6 +116,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - `connection.inspect --operation-id` 返回原配置回执，同时返回连接的当前记录，因此旧回执不会掩盖之后的凭据轮换。
 - 连接记录中的 `authentication`、`transport`、`intake`、`delivery` 四项观察相互独立。保存配置不触发检查；`connection.test` 是显式检查，结果不能代表更新的配置修订；Host 重启后内存中的观察回到 `unknown`。`connection.test` 只解析凭据并做一次认证检查，返回的记录只更新 `authentication`，接收器的 `transport` 与 `intake` 观察保持原样；它不重建或重连接收器，接收器恢复只经 `connection.receiver.recover`。已停用的连接直接返回当前记录，不做检查。
 - 飞书接收器在 SDK 原地重连时保留 `receiver.ref`。新连接可以已有 `transport.state=ready`，而 `intake` 仍为 `unknown/not-started`。本次连接收件未能确认持久化时返回 `unknown/check-failed`，确认持久化后返回 `ready`。收件观察不改变原入站记录和 Core 输入回执。
+- `receiver.state=ended` 的依据是该接收器的结束回执。回执内的 `reason` 和已有的 `nextAttemptAt` 可独立于实时探测读取。已结束的接收器不能以旧的成功记录声称传输或收件仍就绪。
 - `capabilities` 表示已注册 adapter 实现了群发现、建群、加入链接或接收器恢复，不代表平台权限已经生效；缺失时为未知。`initialSetup` 只投影受管初始化流程的原结果，不代表当前平台就绪。
 - `connection.delete` 在准确修订上删除一个本地身份。远端应用和不可变回执保留，被删除的连接不会为了读取旧缓存而重建。
 
