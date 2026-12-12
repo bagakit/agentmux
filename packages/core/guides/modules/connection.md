@@ -592,14 +592,17 @@ source before execution. A new group restriction invalidates an unexecuted appli
 without stopping an already accepted Agent input or replaying an old refusal or unknown effect.
 
 Use connection binding pause, resume or detach with operationId, bindingId and expectedRevision.
-Pause keeps the relationship and member decisions. Resume retains the exact application, group,
+Pause keeps the relationship and member decisions. You can revoke access while paused.
+Resume before granting access or switching back to inherited access. Resume retains the exact application, group,
 Session and sharing rules, captures a fresh source cut and never backfills the paused interval.
 A relink carries member decisions when the application, group, execution Host/Runtime,
 Agent Session and input target remain unchanged, including explicitly saved changes to
 message triggers or publication scope. Original capabilities and revocations persist;
 old Binding/grant references remain tied to their original revisions. When only input triggers
 change on the same active ordinary full-sharing relationship, the owner returns
-publicationBoundary {revision} pointing directly to its original Binding row. This field is not
+publicationBoundary {revision} pointing directly to its original Binding row. The member grant
+keeps its original revision. For a later grant change, use the current binding revision as
+expectedBindingRevision and the saved grant revision as expectedRevision. The boundary is not
 caller input. Publication keeps its original source cut, pending operations and unknown effects;
 delivery inspection continues to use that original revision. Current member capabilities still
 govern input and actions. A changed audience, execution target/source or paused interval takes
