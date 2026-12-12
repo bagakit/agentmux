@@ -34,9 +34,9 @@
     },
     "backup-integrity-and-incremental-cost": {
       "config": "packages/core/test/storage-recovery-capture.config.mts",
-      "scenario": "Capture large native history while unrelated drafts change and a source watch fails.",
-      "invariant": "Keep original recovery coverage, charge completed work once and recheck missed writes on reconnect.",
-      "adversary": "Mix partial reads, repeated subscription failures and an independent member error with the same code.",
+      "scenario": "Capture Session and native history while foreground commits, unrelated drafts and source watch failures overlap.",
+      "invariant": "Preserve original receipts, accept new writes during capture, retry a racing commit and avoid online page copies on a qualified snapshot.",
+      "adversary": "Race the snapshot and its verification, change the journal mode and mix partial reads with repeated subscription failures.",
       "samples": {
         "complete": [
           "historyBytes",
@@ -68,6 +68,16 @@
           "pendingAfterFailure",
           "activeWatcherStarts",
           "capturesAfterRecovery"
+        ],
+        "sessionSnapshot": [
+          "databaseBytes",
+          "qualified",
+          "clones",
+          "onlineCopies",
+          "automaticCuts",
+          "writesDuringVerification",
+          "raceGaps",
+          "retryGaps"
         ]
       }
     },
@@ -443,5 +453,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "1f161b27c9626f664be41079cf257c4c3c99c2cd669df44aa2a50aa8114211b6"
+  "revision": "76e1244cb09871056a3719dc2484074f3b4f988328589530886d45e10df469c8"
 }
