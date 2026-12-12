@@ -226,6 +226,55 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     for (const tab of Object.values(before.tabs)) expect(state.tabs[tab.id]).toBe(tab)
     expect(api.sessions.stop).not.toHaveBeenCalled()
   })
+  function holdFirstTopicCreation() {
+    const launch = vi.spyOn(api.sessions, 'launchTerminal').mockResolvedValue({
+      ...ordinaryAgent, id: 'first-terminal', kind: 'terminal', providerId: null,
+      control: { kind: 'terminal', hostId: 'local', runId: 'first-run', run: { runId: 'first-run' } }
+    })
+    let release!: () => void
+    const writing = new Promise<void>(resolve => { release = resolve })
+    const call = vi.mocked(api.topics.call).getMockImplementation()!
+    let started = false
+    vi.mocked(api.topics.call).mockImplementation(async (method, params) => {
+      if (method === 'topic.create' && !started) {
+        started = true
+        await writing
+      }
+      return call(method, params)
+    })
+    const create = vi.spyOn(useAppStore.getState(), 'createScratchTopic')
+    async function finish() {
+      release()
+      await act(async () => { await Promise.allSettled(create.mock.results.map(result => result.value)) })
+    }
+    return { launch, create, finish }
+  }
+  it('keeps a Focus resource and an initial request independent while the project menu is creating', async () => {
+    const f = await fixture(), spaceId = f.category.spaceId
+    const { launch, finish } = holdFirstTopicCreation()
+    const create = useAppStore.getState().createScratchTopic
+    await mount(createElement(WorkspaceTopicsPanel, { workspace: f.workspace, categorySpaceId: spaceId, onRevealDirectory: vi.fn() }))
+    try {
+      await click(button('Create new Topic'))
+      expect(button('Create new Topic').disabled).toBe(true)
+      const topicId = 'view:resource'
+      await act(async () => {
+        const saved = await create(undefined, undefined, { spaceId }, { resourceOnly: { topicId, spaceId } })
+        expect(saved.id).toBe(topicId)
+        expect(Object.values(useAppStore.getState().tabs).some(tab => tab.topicId === topicId)).toBe(false)
+        const requested = await create(undefined, { prompt: 'Keep this draft' }, { spaceId })
+        const state = useAppStore.getState()
+        const tab = Object.values(state.tabs).find(tab => tab.topicId === requested.id)!
+        expect(state.agentComposerDrafts[tab.layout.activeRegionId]).toBe('Keep this draft')
+      })
+      expect(launch).not.toHaveBeenCalled()
+    } finally {
+      await finish()
+    }
+    const { topics } = await f.owner.call('topic.ls', { categoryId: f.category.categoryId })
+    expect(new Set(topics.map(topic => topic.topicId)).size).toBe(3)
+    expect(launch).toHaveBeenCalledOnce()
+  })
   it('creates a canonical Topic from the mounted Category action and attaches its first Terminal to the confirmed original Zone', async () => {
     const f = await fixture(), before = useAppStore.getState()
     const terminal = { ...ordinaryAgent, id: 'canonical-born-terminal', kind: 'terminal' as const, providerId: null,
