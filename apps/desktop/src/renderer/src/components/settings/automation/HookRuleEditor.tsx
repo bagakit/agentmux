@@ -92,7 +92,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
           Account <code>{source.accountId}</code> · Subscription <code>{subscriptionId}</code>
         </p>
       </div>
-      <label>Prompt<Textarea rows={3} aria-label="Hook prompt" maxLength={8192} placeholder="What should this Mote do when messages arrive?"
+      <label>Prompt<Textarea rows={3} aria-label="Hook prompt" maxLength={8192} placeholder={event === 'document' ? 'What should this Mote do when the document changes?' : 'What should this Mote do when messages arrive?'}
         value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} /></label>
       <label>Run in<NativeSelect aria-label="Hook Thread" value={draft.place}
         onChange={e => setDraft({ ...draft, place: e.target.value as Place, id: '', access: undefined })}>
@@ -110,8 +110,8 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
           <NativeSelect aria-label="Hook message access" value={draft.access ?? ''}
             onChange={e => setDraft({ ...draft, access: (e.target.value || undefined) as Draft['access'] })}>
             <option value="">Count only</option>
-            <option value="hits">{accessLabels.hits}</option>
-            <option value="around">{accessLabels.around}</option>
+            <option value="hits">{event === 'document' ? 'Matched edits' : accessLabels.hits}</option>
+            <option value="around">{event === 'document' ? 'Matches and nearby observations' : accessLabels.around}</option>
           </NativeSelect>
         </label>
         {draft.access && <p>{draft.access === 'around' ? 'Includes a limited number of nearby shared messages. ' : ''}This subscription’s reading limits apply.</p>}

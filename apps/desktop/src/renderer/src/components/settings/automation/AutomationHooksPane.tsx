@@ -80,6 +80,9 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
       page.hooks.length ? <ul>{page.hooks.map(hook => {
         const { subscriptionId, source, enabled, delegated, executable } = hook
         const chat = source.channelId + ' · ' + source.accountId
+        const known = hook.rules?.map(item => item.event) ?? []
+        const document = hook.eventTypes?.includes('document') || known.includes('document')
+        const events = new Set([...(executable ? hook.eventTypes ?? hookEvents : []), ...known])
         const observation = hook.delegatedObservation ?? ''
         const available = !home.archived && !!executable
         const route = JSON.stringify({ target: home.target, subscriptionId })
@@ -130,17 +133,17 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             <p>{observationOptions[observation][1]} Reading limits still apply. Changing this pauses Main’s rules outside the new scope.</p>
           </div>}
           <details><summary>What can Main see?</summary>
-            <p>This Mote’s private Main can see the subscription ID, account, chat and calendar setting. Managing hooks grants no message access to Main. Check Access &amp; Permissions for its separate reading limits.</p>
+            <p>This Mote’s private Main can see the subscription ID, account, {document ? 'document' : 'chat'} and calendar setting. Managing hooks grants no message access to Main. Check Access &amp; Permissions for its separate reading limits.</p>
           </details>
           {(available || !!hook.rules?.length) && <section aria-label="Event execution rules">
             <h4>Event execution rules</h4>
-            <p>Enabled rules run the Mote when matching chat events arrive. Pausing a rule stops that rule’s event execution. Calendar records and Main’s management permission stay independent.</p>
-            {hookEvents.map(event => {
+            <p>Enabled rules run the Mote when matching events arrive. Pausing a rule stops that rule’s event execution. Calendar records and Main’s management permission stay independent.</p>
+            {[...events].map(event => {
               const rule = hook.rules?.find(item => item.event === event)
               return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule}
                 target={home.target} active={active} hooks={page.hooks}
                 drafts={drafts} draftKey={JSON.stringify([key, subscriptionId, event])}
-                receiving={hook.context?.receiving} executable={!!executable} available={available} saving={save.saving}
+                receiving={hook.context?.receiving} executable={!!executable} available={available && (hook.eventTypes?.includes(event) ?? event !== 'document')} saving={save.saving}
                 moteName={home.name} source={source} subscriptionId={subscriptionId}
                 onSave={(enabled, input) => change(hook, { enabled, rule: input })} />
             })}

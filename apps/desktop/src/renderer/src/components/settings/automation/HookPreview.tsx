@@ -6,13 +6,12 @@ import { ruleDestination } from './HookRuleEditor'
 
 type Event = HookRule['event']
 type Scope = NonNullable<AutomationHook['context']>
-const examples = { group: 'Group message', mention: 'Group @me', direct: 'Direct message' } satisfies Record<Event, string>
-
-const choices = hookEvents.map(value => ({ value, label: examples[value] }))
+const examples = { group: 'Group message', mention: 'Group @me', direct: 'Direct message', document: 'Document edit' } satisfies Record<Event, string>
 
 function reading(scope: Scope, rule: HookRule, event: Event) {
   if (rule.destination?.kind === 'mote') return 'Event and count only. Main can check messages separately within its subscription.'
   if (!rule.access || rule.thread !== 'reuse') return 'Event and count only. This rule gives no access to messages.'
+  if (event === 'document') return 'Editor and modification time only. Document contents are never collected.'
   const match = scope.read === 'metadata' ? 'Message details only. This Mote cannot read text.'
     : scope.retention === 'metadata' ? 'Message details only. This source keeps no text for new messages.'
     : scope.read === 'full' ? 'Full text of the matched message.'
@@ -57,7 +56,15 @@ function Outcome({ hook, archived, event }: { hook: AutomationHook; archived: bo
 }
 
 export function HookPreview({ hook, archived }: { hook: AutomationHook; archived: boolean }) {
-  const [event, setEvent] = useState<Event>('group')
+  const events = hook.eventTypes ?? (hook.rules?.some(item => item.event === 'document') ? ['document'] as const : hookEvents)
+  const [selected, setEvent] = useState<Event>('group')
+  const choices = events.map(value => ({ value, label: examples[value] }))
+  const event = choices.find(item => item.value === selected)?.value ?? choices[0]!.value
+  if (choices.length === 1 && event === 'document') return <section className="context-detail hook-preview" aria-label="Preview a document edit">
+    <strong>When another person edits the document</strong>
+    <p>Checks see the last editor and time only. Several changes can appear as one edit.</p>
+    <Outcome hook={hook} archived={archived} event={event} />
+  </section>
   return <section className="context-detail hook-preview" aria-label="Preview the next message">
     <div>
       <strong>What if the next message is…</strong>

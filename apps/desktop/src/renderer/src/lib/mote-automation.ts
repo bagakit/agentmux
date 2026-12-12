@@ -10,7 +10,8 @@ export const hookEvents = ['group', 'mention', 'direct'] as const
 export const hookLabels = {
   group: 'Group messages',
   mention: 'Group @mentions of me',
-  direct: 'Direct messages'
+  direct: 'Direct messages',
+  document: 'Document edits'
 } satisfies Record<HookRule['event'], string>
 
 export const threadLabels = {
