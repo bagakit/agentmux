@@ -20,8 +20,10 @@ export function useProjectKnowledgeAccess(workspace: WorkspaceRecord, context: W
     workspacePath: original.path, zonePath: directoryPath }
   const key = JSON.stringify([spaceId, resource, rootPath])
   const active = request?.key === key
-  const toggle = <IconButton type="button" aria-label="Project knowledge" title="Project knowledge"
-    aria-pressed={active} onClick={() => setRequest(active ? null : { key, candidate: null })}><KnowledgeIcon size={13}/></IconButton>
+  const toggle = <IconButton type="button" className="project-knowledge-toggle" aria-label="Project knowledge" title="Project knowledge"
+    aria-pressed={active} onClick={() => setRequest(active ? null : { key, candidate: null })}>
+      <KnowledgeIcon size={13}/><span>Project knowledge</span>
+    </IconButton>
   const onAddKnowledge = (path: string, directory: boolean) => {
     if (!fileExplorerContains(rootPath, path, original.path)) {
       useAppStore.getState().reportError(new Error('Select a file inside the original working directory.'))

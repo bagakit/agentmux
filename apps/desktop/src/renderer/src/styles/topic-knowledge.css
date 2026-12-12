@@ -33,7 +33,7 @@ button.project-topic-overview {
 .topic-navigation-panel > .surface-mode-switch { flex-shrink: 0; }
 .workspace-tool-explorer--directory-first { --topic-files-header-height: 34px; }
 .workspace-tool-explorer--directory-first .workspace-tools-split { height: 100%; }
-.workspace-topic-files { display: flex; flex-direction: column; }
+.workspace-topic-files { display: flex; flex-direction: column; container: topic-files / inline-size; }
 .workspace-topic-files > .workspace-tool-context { height: var(--topic-files-header-height); flex: 0 0 var(--topic-files-header-height); }
 .workspace-topic-files__content { flex: 1; min-height: 0; overflow: auto; }
 .workspace-topic-files__content > .surface-inline-error { margin: var(--sp-3); }
@@ -41,6 +41,17 @@ button.project-topic-overview {
 .workspace-topic-files .workspace-tool-context__toggle--label strong { font-size: var(--fs-meta); font-weight: 550; }
 .workspace-topic-files .workspace-tool-context small { font-family: inherit; }
 .workspace-topic-files .workspace-tool-context__actions { margin-left: auto; }
+.project-knowledge-toggle span { display: none; }
+@container topic-files (width < 272px) {
+  .workspace-tools-split .workspace-tool-context { column-gap: 0; }
+}
+@container topic-files (min-width: 272px) {
+  .workspace-tools-collapsed .project-knowledge-toggle {
+    width: auto; gap: var(--sp-1); padding-inline: var(--sp-2);
+    color: var(--text-2); font-size: var(--fs-meta); white-space: nowrap;
+  }
+  .workspace-tools-collapsed .project-knowledge-toggle span { display: inline; }
+}
 .topic-navigation-panel .workspace-topic-index-header > span:first-child { flex: 1; min-width: 0; }
 .topic-navigation-panel .workspace-topic-index-header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: normal; font-size: var(--fs-meta); }
 .topic-navigation-panel .workspace-topic-index-header em { flex-shrink: 0; }
