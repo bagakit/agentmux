@@ -276,6 +276,10 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 
 多个 Renderer View 附着同一 Run 时，Main 复用已有 Attachment。普通后续附着以 `readRunReplay` 从请求的字节位置读取，协同刷新可复用同起点的刷新结果。两条路径都要核对返回的 Run。
 
+只补一段历史时，Desktop 和 Space 成员沿原租约调用 `readRunReplay(ref, afterByte, 'raw', throughByte)`。Hosted 在原 `runtime.replay-watch` 的 Run 目标上携带截止位置，权限不变。返回一页原始字节，不创建实况订阅。调用方按[实际读到的位置续读](../design/behavior/terminal-reading.md#手势交给谁读位从哪里恢复)。普通 CLI 回放和恢复画面仍需各自的完整数据。
+
+用 Core 返回的 `source` 区分两种成本。`output-page` 由 ctxmux 在源头限定范围。`raw-attachment` 表示原服务仍交付完整回放，Core 仅保留所需字节，不能计作底层节省。受限的 `space.member.watch` 路由未声明支持截止位置，沿已授权的原请求读一次，属于后者。区间请求失败时保留原读位，不另发整段回放。确认淘汰时，从仍可读的边界继续。
+
 ### 5.2 continuation 的恢复与揭示
 
 Attach continuation 是状态恢复，不是历史动画。`TerminalView.applyContinuation` 先验证公开步骤的顺序，再恢复 checkpoint、应用有序的 Resize 与 Output；合并写入与有界排空只改变消费方式，不改变字节顺序。恢复期间由揭示 owner 隐藏画布，避免把历史重绘帧播放成"终端自己在 resize"。
@@ -297,6 +301,8 @@ ctxmux 的 Replay 有界。Gap 表示请求 cursor 与 `firstAvailableByte` 之�
 **逐个 Run 判断能否[停放](../design/behavior/terminal-reading.md#切回终端与重放)。** Core 核对持有原 PTY 的服务、Run、进程和创建时的应答配置。只有程序需要的查询都已接管，且必要的宿主动作在视图释放后仍有获授权的处理者，Desktop 才能暂停解析。程序需求未知、归属不明或处理通道失效时，保留必要的消费。一次输出的查询标记为空，只能说明本段没有对应标记。
 
 ctxmux 给出原 Run 已接管的实时查询、答复与应用字节范围。Core 按输入来源核对回执，继续处理 Provider 握手、消息和恢复。Desktop 管理读位、选区与呈现，处理未移交的查询。多个视图与交互 CLI 同开时，每条查询仍只答一次。历史和合成恢复不触发写入，恰好与答复相同的用户输入照常发送。
+
+新建 Run 才选择应答配置。`native.terminal_replies` 从版本 1 支持两种字符串配置，从版本 5 支持带前景色和背景色的 `xterm_sixel_with_default_colors`。后一种还接管私有光标位置、SGR 状态与默认颜色查询。Main 不再代答颜色，视图不执行 OSC 52，自动剪贴板写入另需获准的实时宿主通道。宿主须能在原输出位置同步主题并承担所需动作才能选用该配置。现有 Run 按创建时的配置接回。
 
 呈现端先按原始字节坐标处理重叠、缺口和批次，再在写入解析器前应用原 Run 的全部应答标记。CSI 的查询结束位置和字符串指令的取消位置彼此独立。即使终止符跨包，也要在解析器可能答复前取消已接管的查询。只修改呈现副本，读位按实际写完的原始字节推进。
 
