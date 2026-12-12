@@ -325,11 +325,12 @@ export class AgentMuxStorageRecovery {
   }
   private manifestPath(id: string): string { if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact recovery generation is required.'); return join(this.directory, 'generations', id + '.json') }
   blobPath(hash: string): string { if (!/^[a-f0-9]{64}$/u.test(hash)) invalid('Invalid recovery digest.'); return join(this.directory, 'objects', hash) }
-  private async publishObject(path: string): Promise<RecoveryDigest> {
+  private async publishObject(path: string, cost: CaptureCost): Promise<RecoveryDigest> {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       const generation = dataGeneration(file)
       const hashed = await hashOpenFile(file)
+      cost.hashedBytes += hashed.bytes
       const blob = this.blobPath(hashed.sha256)
       // A collision must be verified independently, even on a clone-capable volume.
       try { await link(path, blob) }
@@ -349,12 +350,14 @@ export class AgentMuxStorageRecovery {
       return hashed
     } finally { await file.close() }
   }
-  private async verifyObject(member: Pick<RecoveryMember, 'sha256' | 'bytes'>, force = false): Promise<RecoveryObjectCheck> {
+  private async verifyObject(member: Pick<RecoveryMember, 'sha256' | 'bytes'>, force = false, cost?: CaptureCost): Promise<RecoveryObjectCheck> {
     const path = this.blobPath(member.sha256), before = await lstat(path, { bigint: true }), checked = this.objectChecks.get(member.sha256)
     if (!before.isFile() || (before.mode & 0o077n) !== 0n) invalid('A recovery object is not a protected regular file.')
     const observed = stamp(before), unchanged = checked?.stamp === observed && checked.bytes === member.bytes
     if (!force && unchanged) return checked
-    const actual = await hashRecoveryFile(path), after = await lstat(path, { bigint: true })
+    const actual = await hashRecoveryFile(path)
+    if (cost) cost.hashedBytes += actual.bytes
+    const after = await lstat(path, { bigint: true })
     if (observed !== stamp(after) || actual.sha256 !== member.sha256 || actual.bytes !== member.bytes) invalid('A retained recovery member is corrupt or incomplete.')
     if (unchanged) return checked
     const verified = { stamp: observed, bytes: actual.bytes }
@@ -400,7 +403,7 @@ export class AgentMuxStorageRecovery {
           } catch (error) { this.maintenanceIssue = issueCode(error) }
         }
         const started = performance.now()
-        let hashedBytes = 0
+        const cost = { elapsedMs: 0, hashedBytes: 0 }
         const sourceOutput = join(output, recoveryDigest(source.id))
         try {
           await requireRecoverySpace(output, 0n)
@@ -417,7 +420,7 @@ export class AgentMuxStorageRecovery {
               const prior = priorVersion(member, revision)
               if (!prior) return
               try {
-                await this.verifyObject(prior)
+                await this.verifyObject(prior, false, cost)
                 return { sha256: prior.sha256, bytes: prior.bytes, capturedAt: prior.capturedAt }
               } catch (error) { if (!absent(error)) throw error }
             }, automatic) : await source.capture(sourceOutput, automatic)
@@ -439,8 +442,7 @@ export class AgentMuxStorageRecovery {
               if (relative(sourceOutput, member.file).startsWith('..') || !isAbsolute(member.file)) invalid('A source export escaped its private snapshot.')
               let hashed = staged.get(member.file)
               if (!hashed) {
-                hashed = await this.publishObject(member.file)
-                hashedBytes += hashed.bytes
+                hashed = await this.publishObject(member.file, cost)
                 staged.set(member.file, hashed)
               }
               const { file: _file, ...retained } = member
@@ -453,11 +455,11 @@ export class AgentMuxStorageRecovery {
           }
           const sourceObjects = new Map<string, RecoveryObjectCheck>()
           for (const member of members) {
-            const checked = await this.verifyObject(member)
+            const checked = await this.verifyObject(member, false, cost)
             // Valid bytes alone cannot prove that this object version was durably published.
             if (checked.published || acknowledged.get(member.sha256) === checked || sourceObjects.get(member.sha256) === checked) continue
             await syncPath(this.blobPath(member.sha256))
-            if (await this.verifyObject(member) !== checked) invalid('A recovery object changed during publication.')
+            if (await this.verifyObject(member, false, cost) !== checked) invalid('A recovery object changed during publication.')
             sourceObjects.set(member.sha256, checked)
           }
           if (sourceObjects.size) {
@@ -467,7 +469,10 @@ export class AgentMuxStorageRecovery {
           manifest.sources.push(automatic && retainedSource && sameSource(retainedSource, revision, members)
             ? retainedSource : { id: source.id, revision, capturedAt: Date.now(), members })
         } catch (error) { manifest.gaps.push({ sourceId: source.id, code: issueCode(error) }) }
-        finally { costs.set(source.id, { elapsedMs: performance.now() - started, hashedBytes }) }
+        finally {
+          cost.elapsedMs = performance.now() - started
+          costs.set(source.id, cost)
+        }
       }
       // Do not advance time or prune history on a notification alone.
       // A cold inventory entry still needs its original durability receipt.
