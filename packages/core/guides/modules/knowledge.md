@@ -15,6 +15,7 @@ billing/shipments.md”. Keep the project original in place. Use a topic index w
 several cases need different rules.
 
 Read only the procedure named by the task. Reuse it in this context.
+- [knowledge-site](../actions/knowledge-site.md "amux:ref") — look up and maintain the personal Survey note for one verified hostname.
 - [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref") — maintain an authorized original or carry work into a Mote.
 - [knowledge-extract](../actions/knowledge-extract.md "amux:ref") — prepare a read-only proposal for review.
 - [knowledge-learn](../actions/knowledge-learn.md "amux:ref") — apply only the frozen, approved candidate.
