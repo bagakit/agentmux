@@ -4,7 +4,7 @@ import { join, dirname } from 'node:path'
 import { mkdir, lstat } from 'node:fs/promises'
 import { AgentMuxError, durableWriteFile } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
-import { planProjectTopicOwnership, projectCatalog, projectSpace, registerProjectDescription, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
+import { planProjectTopicOwnership, projectCatalog, projectDescription, projectSpace, registerProjectDescription, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
 import type { TopicCategory, TopicMigrationPreview, TopicMigrationReceipt, TopicUnavailable } from '@agentmux/core/control'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
@@ -137,6 +137,62 @@ function groupByKey<T>(items: readonly T[], key: (item: T) => string | null | un
     else groups.set(id, [item])
   }
   return groups
+}
+
+// A classified Home can predate explicit ownership even after its standalone Space has gone.
+// Select from existing registrations before asking the Host to scan any content.
+function implicitHomes(graph: AgentMuxSpatialGraph) {
+  const projects = new Map(graph.spaces.map(space => [space.spaceId, projectDescription(graph, space)]))
+  const bound = new Set(graph.bindings.filter(binding => projects.get(binding.spaceId)).map(binding => binding.zoneId))
+  const candidates = new Set<string>()
+  const homes = groupByKey(graph.zones, zone => {
+    if (zone.projectTopic) return zone.projectTopic.topicId
+    const origin = graph.resources['zone:' + zone.zoneId]
+    if (!origin || typeof origin !== 'object' || Array.isArray(origin) || typeof origin.topicId !== 'string') return
+    if (bound.has(zone.zoneId) && origin.contentKind === 'topic' && typeof origin.spaceId === 'string' &&
+        !projects.has(origin.spaceId) && !Object.hasOwn(origin, 'ownerSpaceId')) candidates.add(origin.topicId)
+    return origin.topicId
+  })
+  // A second Zone with the same ID must remain visible to the ambiguity check.
+  for (const id of homes.keys()) if (!candidates.has(id)) homes.delete(id)
+  return { homes, projects }
+}
+
+type OwnerUpgrade = { upgraded: string[]; pending: string[]; issues: { topicId: string; message: string }[]; backupPath?: string }
+
+function confirmImplicitOwners(workspace: WorkspaceRecord, { homes, projects }: ReturnType<typeof implicitHomes>,
+  topics: ScratchTopicSnapshot[], categories: TopicCategory[], membership: ReturnType<typeof membershipReader>) {
+  const confirmed: TopicMigrationPreview['topics'] = [], unavailable: (TopicUnavailable & { source: string })[] = []
+  if (!homes.size) return { confirmed, unavailable }
+  const contents = groupByKey(topics, topic => topic.id)
+  const descriptions = groupByKey(categories, category => category.spaceId)
+  for (const [topicId, originals] of homes) {
+    try {
+      const matches = contents.get(topicId), topic = matches?.[0], zone = originals[0]!
+      if (!topic || matches.length !== 1 || originals.length !== 1 || topic.readError || topic.kind !== 'topic' || topic.moteArchive)
+        error('The original ordinary Topic is unavailable or ambiguous. Its existing ownership is retained.', 'TOPIC_CONTENT_UNAVAILABLE')
+      const { ownerSpaceId, zoneId } = membership(topic)
+      if (zone.zoneId !== zoneId || zone.kind !== 'home' || zone.workspaceId !== workspace.id || zone.hostId !== workspace.hostId ||
+          !zone.directoryPath || zone.directoryPath !== scratchTopicPhysicalPath(workspace, topic) && !topic.confirmedDirectoryPaths?.includes(zone.directoryPath))
+        error('The Topic directory does not confirm this original Home. Inspect its original location.', 'TOPIC_IDENTITY_UNCONFIRMED')
+      if (!ownerSpaceId) error('The original Topic owner is unconfirmed. Check the Project bindings.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
+      const project = projects.get(ownerSpaceId), records = descriptions.get(ownerSpaceId), category = records?.[0]
+      if (!project || !category || records.length !== 1 || category.readError || category.hostId !== workspace.hostId ||
+          category.categoryId !== project.categoryId || category.directoryPath !== project.directoryPath)
+        error('The original Project description is unconfirmed. Restore its original directory.', 'TOPIC_CATEGORY_UNAVAILABLE')
+      confirmed.push({ topicId, zoneId, sourceSpaceId: topicContentSpaceId(workspace, topic), categorySpaceId: ownerSpaceId })
+    } catch (cause) {
+      if (!(cause instanceof AgentMuxError)) throw cause
+      unavailable.push({ code: cause.code, source: topicId, message: cause.message,
+        recovery: 'Inspect the original Topic and its Project bindings. All existing work remains in place.' })
+    }
+  }
+  return { confirmed, unavailable }
+}
+
+function retainOwner(graph: AgentMuxSpatialGraph, item: TopicMigrationPreview['topics'][number]) {
+  const key = 'zone:' + item.zoneId
+  graph.resources[key] = { ...graph.resources[key] as object, ownerSpaceId: item.categorySpaceId }
 }
 
 /** Host adapter over the existing Core spatial owner, shared by GUI and public CUI. */
@@ -287,6 +343,44 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     return { categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID, title: '未分类', hostId: workspace.hostId,
       spaceId: directoryIdentity(workspace.hostId, directoryPath), directoryPath, revision: null }
   }
+  private async backup(state: AgentMuxSpatialState) {
+    const backupPath = join(dirname(this.ports.state.path), 'backups', `topic-hierarchy-${state.revision}-${mintObjectId()}.json`)
+    await mkdir(dirname(backupPath), { recursive: true, mode: 0o700 })
+    const directory = await lstat(dirname(backupPath))
+    if (!directory.isDirectory() || directory.isSymbolicLink()) error('The backup directory is not a confirmed regular directory. Original graph is retained.', 'TOPIC_BACKUP_UNCONFIRMED')
+    await durableWriteFile(backupPath, JSON.stringify(state) + '\n', { requireDirectorySync: true })
+    return backupPath
+  }
+  async upgradeImplicitOwners(execute: boolean, expectedRevision?: number): Promise<OwnerUpgrade> {
+    const state = await this.ports.state.read()
+    if (expectedRevision !== undefined && (state?.revision ?? 0) !== expectedRevision)
+      error('Spatial state changed after preview. Inspect the original Topic owners again.', 'SPATIAL_STATE_CONFLICT')
+    const result: OwnerUpgrade = { upgraded: [], pending: [], issues: [] }
+    if (!state) return result
+    const implicit = implicitHomes(state.graph)
+    if (!implicit.homes.size) return result
+    const inspect = async () => {
+      const workspace = this.ports.workspace()
+      const [topics, categories] = await Promise.all([this.ports.topics(), this.ports.categories()])
+      const { confirmed, unavailable } = confirmImplicitOwners(workspace, implicit, topics, categories,
+        membershipReader(state.graph, workspace, categories))
+      for (const issue of unavailable) {
+        result.issues.push({ topicId: issue.source, message: issue.message })
+        implicit.homes.delete(issue.source)
+      }
+      return confirmed
+    }
+    const planned = await inspect()
+    if (!execute || !planned.length) return { ...result, pending: planned.map(item => item.topicId) }
+    const backupPath = await this.backup(state)
+    // A Topic can become a Mote on disk before its spatial registration changes.
+    const confirmed = await inspect()
+    if (!confirmed.length) return result
+    const graph = structuredClone(state.graph)
+    for (const item of confirmed) retainOwner(graph, item)
+    await this.ports.state.commit({ expectedRevision: state.revision, graph })
+    return { ...result, upgraded: confirmed.map(item => item.topicId), backupPath }
+  }
   async migratePreview(): Promise<TopicMigrationPreview> {
     const [state, topics, categories] = await Promise.all([this.ports.state.read(), this.ports.topics(), this.ports.categories()])
     const category = categories.find(category => category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID) ?? this.defaultDescriptor()
@@ -294,8 +388,9 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     const membership = membershipReader(graph, workspace, categories)
     const standalone = new Set(graph.spaces.filter(space => space.kind === 'topic').map(space => space.spaceId))
     const available = new Set(categories.filter(item => !item.readError).map(item => item.spaceId))
-    const unavailable: TopicUnavailable[] = []
-    const migrating = topics.filter(isKnowledgeTopic).flatMap(topic => {
+    const implicit = implicitHomes(graph)
+    const { confirmed, unavailable } = confirmImplicitOwners(workspace, implicit, topics, categories, membership)
+    const migrating = topics.filter(topic => !implicit.homes.has(topic.id) && isKnowledgeTopic(topic)).flatMap(topic => {
       if (topic.readError) { unavailable.push({ code: 'TOPIC_CONTENT_UNAVAILABLE', message: topic.readError, recovery: 'Restore this original content before converting it. Its identity and workface are retained.', source: topic.id }); return [] }
       const sourceSpaceId = topicContentSpaceId(workspace, topic)
       try {
@@ -314,6 +409,7 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     })
     if (category.readError && migrating.some(item => item.categorySpaceId === category.spaceId)) unavailable.push({ code: 'TOPIC_CATEGORY_UNAVAILABLE', message: category.readError,
       recovery: 'Restore the Category description; all original Topic contents remain in place.', source: category.categoryId })
+    migrating.push(...confirmed)
     return { spatialRevision: state?.revision ?? 0, topics: migrating, category,
       required: migrating.length > 0, unavailable }
   }
@@ -322,13 +418,23 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     if (preview.spatialRevision !== expectedRevision) error('Spatial state changed after preview. Read the new revision; the original graph is retained.', 'SPATIAL_STATE_CONFLICT')
     if (preview.unavailable.length) error('Some Topic content is unconfirmed. Restore the reported objects before applying this migration.', 'TOPIC_MIGRATION_UNCONFIRMED')
     if (!preview.required) return { spatialRevision: expectedRevision, backupPath: null, migratedTopicIds: [], diskDurability: 'confirmed' }
-    const fallback = preview.topics.some(item => item.categorySpaceId === preview.category.spaceId)
+    const fallback = !preview.category.revision && preview.topics.some(item => item.categorySpaceId === preview.category.spaceId)
       ? await this.ports.ensureDefaultCategory() : undefined
     const [state, topics, categories] = await Promise.all([this.ports.state.read(), this.ports.topics(), this.ports.categories()])
     if ((state?.revision ?? 0) !== expectedRevision) error('Spatial state changed. Any prepared content is retained for exact readback; preview again.', 'SPATIAL_STATE_CONFLICT')
     const graph = structuredClone(state?.graph ?? emptyGraph())
     const workspace = this.ports.workspace(), membership = membershipReader(graph, workspace, categories)
+    const implicit = implicitHomes(graph)
+    const { confirmed } = confirmImplicitOwners(workspace, implicit, topics, categories, membership)
+    const owners = new Map(confirmed.map(item => [item.zoneId, item]))
     for (const item of preview.topics) {
+      if (implicit.homes.has(item.topicId)) {
+        const owner = owners.get(item.zoneId)
+        if (owner?.topicId !== item.topicId || owner.categorySpaceId !== item.categorySpaceId)
+          error('The original Topic or Project changed. Preview its ownership again.', 'TOPIC_MIGRATION_UNCONFIRMED')
+        retainOwner(graph, owner)
+        continue
+      }
       const topic = topics.find(topic => topic.id === item.topicId)
       if (!topic || topic.readError || !isKnowledgeTopic(topic) || topicContentSpaceId(workspace, topic) !== item.sourceSpaceId)
         error('Topic discovery changed after preview. Original graph is retained; preview again.', 'TOPIC_MIGRATION_UNCONFIRMED')
@@ -342,13 +448,7 @@ export class TopicSpatialOwner implements TopicSpatialPort {
       registerKnowledgeTopic(graph, workspace, topic, destination, ownerSpaceId)
     }
     retireTopicSpaces(graph, preview.topics)
-    const backupPath = state ? join(dirname(this.ports.state.path), 'backups', `topic-hierarchy-${expectedRevision}-${mintObjectId()}.json`) : null
-    if (backupPath) {
-      await mkdir(dirname(backupPath), { recursive: true, mode: 0o700 })
-      const directory = await lstat(dirname(backupPath))
-      if (!directory.isDirectory() || directory.isSymbolicLink()) error('The backup directory is not a confirmed regular directory. Original graph is retained.', 'TOPIC_BACKUP_UNCONFIRMED')
-      await durableWriteFile(backupPath, JSON.stringify(state) + '\n', { requireDirectorySync: true })
-    }
+    const backupPath = state ? await this.backup(state) : null
     const next = await this.ports.state.commit({ expectedRevision, graph, allowEntityRemoval: true })
     return { spatialRevision: next.revision, backupPath, migratedTopicIds: preview.topics.map(topic => topic.topicId), diskDurability: 'confirmed' }
   }
