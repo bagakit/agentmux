@@ -209,6 +209,31 @@ it('keeps the known pinned Topic openable during discovery failure and restores 
   expect(overview.querySelector('small')?.textContent).toBe('1')
 })
 
+it('retries the entire directory while an older single Topic read is still pending', async () => {
+  await mount()
+  const list = vi.mocked(api.scratch.listTopics)
+  list.mockRejectedValueOnce(new Error('Directory unavailable'))
+  await act(() => useAppStore.getState().refreshScratchTopics(topicWorkspace.id, true))
+  let release!: () => void
+  vi.spyOn(api.scratch, 'readTopic').mockImplementationOnce(() =>
+    new Promise(resolve => { release = () => resolve(qualityTopics[1]!) }))
+  let single!: Promise<void>
+  await act(async () => { single = useAppStore.getState().refreshScratchTopics(topicWorkspace.id, true, qualityTopics[1]!.id) })
+  list.mockClear().mockResolvedValueOnce([pinned])
+  const retry = container!.querySelector<HTMLButtonElement>('[aria-label="Retry Topic discovery"]')!
+  try {
+    expect(retry.getAttribute('aria-busy')).toBe('true')
+    await act(async () => retry.click())
+    expect(list).toHaveBeenCalledExactlyOnceWith(topicWorkspace.id)
+    expectTopicCount(1)
+    expect(retry.isConnected).toBe(false)
+  } finally {
+    await act(async () => { release(); await single })
+  }
+  expectTopicCount(1)
+  expect(useAppStore.getState().scratchTopicSnapshots[topicWorkspace.id]?.topics).toEqual([pinned])
+})
+
 it('distinguishes missing, pending and foreign directories from a confirmed empty Project', async () => {
   await mount()
   const snapshot = useAppStore.getState().scratchTopicSnapshots[topicWorkspace.id]!
