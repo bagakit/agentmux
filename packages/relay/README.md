@@ -191,6 +191,8 @@ A gateway can also join an explicitly configured Relay Mesh. Peer links propagat
 
 `createRelayGateway({ publishers, mesh })` creates the same volatile router/network owner used by `attachRelayGateway` and `startRelayGateway`. It does not require a listener. `attach(existingHttpServer)` lends an HTTP upgrade surface and returns `detach()`; detaching stops new upgrades while already accepted healthy streams continue. `configure(next)` reconciles peers and admission without recreating unchanged channels. `inspectMesh()` is passive, `resolvePublisher(serverId)` returns the current network route advertisement, and `stop()` releases only the owner's network resources. The caller retains HTTP/TLS lifetime. Core/Host may attach a private loopback publisher surface to this same owner while all remote peer connections remain outbound.
 
+Use `gateway.attach(server, { owned: true })` only for a dedicated listener. The gateway answers malformed and unmatched upgrade requests there. A borrowed listener retains those requests for its other services. The caller still owns server shutdown. For a separate endpoint that has already decided to refuse an upgrade, `rejectUpgrade(socket, status)` from `@agentmux/relay/upgrade` owns the refusal write and closes that socket even if its peer disconnects.
+
 The runtime Mesh configuration has this shape:
 
 ```ts
