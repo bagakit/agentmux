@@ -2,7 +2,7 @@ import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal
 import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxRunRef } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
-import { TerminalLiveOutputQueue, composeTerminalLiveOutputWrite, type TerminalByteSnapshot } from '@agentmux/client-ui/terminal/live-output'
+import { TerminalLiveOutputQueue, composeTerminalLiveOutputWrite, terminalLiveOutputChunk, type TerminalByteSnapshot } from '@agentmux/client-ui/terminal/live-output'
 import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 
 export type MobileTerminalCanvas = {
@@ -226,7 +226,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
       return
     }
     if (!('run' in event) || !event.run || !sameRun(event.run, expected) || 'agentSessionId' in event && event.agentSessionId && event.agentSessionId !== agentSessionId) return
-    if (event.type === 'terminal-output') queue.admit({ ...event.evidence.outputByteRange, dataBytes: event.dataBytes })
+    if (event.type === 'terminal-output') queue.admit(terminalLiveOutputChunk(event))
     else if (event.type === 'terminal-resized') queue.admit({ size: { cols: event.cols, rows: event.rows }, throughByte: event.throughByte, resizeRevision: event.resizeRevision })
     else if (event.type === 'terminal-snapshot') queue.admitSnapshot(event)
     else return

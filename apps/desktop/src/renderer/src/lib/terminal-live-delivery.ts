@@ -44,7 +44,7 @@ export class TerminalLiveDelivery {
     }
     this.recordPeak()
     // Even an empty native mark list still needs live parsing for client-owned effects.
-    const canWait = continuous && 'dataBytes' in item && item.queryEndBytes?.length === 0 && !queue.batchReady
+    const canWait = continuous && 'dataBytes' in item && item.queryEndBytes?.length === 0 && !item.cancelBytes?.length && !queue.batchReady
     if (!canWait) this.flush()
     return canWait
   }

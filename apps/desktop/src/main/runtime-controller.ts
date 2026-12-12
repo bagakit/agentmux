@@ -3976,10 +3976,10 @@ export class RuntimeController {
     if (runKey !== undefined && (event.type === 'terminal-output' || event.type === 'terminal-snapshot')) {
       if (toolkit) { toolkit(event); return }
       const { runId } = event.run
-      if (event.type === 'terminal-output') {
+      if (event.type === 'terminal-output' && event.terminalReplies?.profile !== 'xterm_sixel_with_default_colors') {
         const { startByte, endByte } = event.evidence.outputByteRange
         this.observeTerminalColorOutput(hostId, runId, runKey, event.data, startByte, endByte)
-      } else {
+      } else if (event.type === 'terminal-snapshot' && event.run.terminalReplyProfile !== 'xterm_sixel_with_default_colors') {
         // Only new original tail bytes can contain unanswered queries.
         let decoder: TextDecoder | undefined
         for (const chunk of event.replay) {

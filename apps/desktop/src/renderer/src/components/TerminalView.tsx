@@ -39,7 +39,7 @@ import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { observeTerminalAssociation, terminalConnectionWarnings, useObservedAppStore } from '../lib/use-observed-app-store'
 import { useShallow } from 'zustand/react/shallow'
 import { shallow } from 'zustand/shallow'
-import { guardUnclassifiedTerminalReplies, installTerminalOscHandlers } from '../lib/terminal-capability-replies'
+import { installTerminalOscHandlers } from '../lib/terminal-capability-replies'
 import {
   isTerminalLinkClick,
   terminalLinkModifierOpensSystemBrowser
@@ -91,7 +91,7 @@ import {
   restoreTerminalViewport,
   type TerminalViewportMemory
 } from '../lib/terminal-viewport-memory'
-import { composeTerminalLiveOutputWrite } from '@agentmux/client-ui/terminal/live-output'
+import { composeTerminalLiveOutputWrite, terminalLiveOutputChunk } from '@agentmux/client-ui/terminal/live-output'
 import { TerminalLiveDelivery, type TerminalLiveChange } from '../lib/terminal-live-delivery'
 import { planTerminalRepair, terminalRepairCut } from '../lib/terminal-repair'
 import { terminalStartupPhase } from '../lib/terminal-startup'
@@ -1151,6 +1151,9 @@ function TerminalViewOwner({
     let replayingContinuation = true
     let historicalOutputDepth = 0
     let reportedUnclassifiedReplies = false
+    // The reply profile is immutable for this Run. Missing marks on a later
+    // event cannot grant the view permission to handle OSC 52 locally.
+    let nativeClipboardOnly = false
     let continuationKnown = false
     const acceptsCurrentInput = (): boolean =>
       !readOnlyRef.current && terminalAcceptsInput({
@@ -1588,7 +1591,7 @@ function TerminalViewOwner({
         reportedUnclassifiedReplies = true
         setUnclassifiedReplyThrough(through)
       }
-      return profile ? guardUnclassifiedTerminalReplies(terminal, profile) : undefined
+      return profile ? oscHandlers.guardUnclassifiedTerminalReplies(profile) : undefined
     }
     const writeHistoricalOutput = async (data: Uint8Array): Promise<void> => {
       historicalOutputDepth++
@@ -2178,6 +2181,7 @@ function TerminalViewOwner({
       if (core.type === 'terminal-snapshot') {
         // An in-flight parser can still reject after this snapshot arrives.
         const preserve = readyForLiveOutput && (liveDrain !== null || pendingLiveRepair !== null)
+        nativeClipboardOnly ||= core.run.terminalReplyProfile === 'xterm_sixel_with_default_colors'
         delivery.admitSnapshot(core, preserve)
         if (readyForLiveOutput) scheduleLiveOutputDrain()
         return
@@ -2191,14 +2195,9 @@ function TerminalViewOwner({
         item = { size: { cols: core.cols, rows: core.rows }, throughByte: core.throughByte, resizeRevision: core.resizeRevision }
         incidents?.mark('resize')
       } else {
-        const { dataBytes, terminalReplies } = core
-        const { startByte, endByte } = core.evidence.outputByteRange
-        item = { dataBytes, startByte, endByte }
-        if (terminalReplies) {
-          const { queryEndBytes } = terminalReplies
-          if (queryEndBytes === null) item.unclassifiedNativeReplies = terminalReplies.profile
-          else item.queryEndBytes = queryEndBytes
-        }
+        nativeClipboardOnly ||= core.terminalReplies?.profile === 'xterm_sixel_with_default_colors'
+        item = terminalLiveOutputChunk(core)
+        const { dataBytes, startByte, endByte } = item
         continuous = startByte === latestObservedOutputBytes
         latestObservedOutputBytes = Math.max(latestObservedOutputBytes, endByte)
         if (dataBytes.byteLength > 0) observeOutput()
@@ -2282,6 +2281,7 @@ function TerminalViewOwner({
     const oscHandlers = installTerminalOscHandlers(terminal, {
       isReplaying: () => !repairEffects && (replayingContinuation || pendingLiveRepair !== null || historicalOutputDepth > 0),
       respondFromRenderer: session.kind === 'terminal',
+      isNativeClipboardOnly: () => nativeClipboardOnly,
       sendInput: (data) => sendInput(data, 'terminal-protocol'),
       // PTY 里的 TUI（nvim / fzf / lazygit）用 OSC 52 往剪贴板写。走的是和 Cmd+C 同一个出口，
       // 所以失败同样响亮报错，不会静默丢。

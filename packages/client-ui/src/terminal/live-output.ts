@@ -1,4 +1,4 @@
-import type { AgentMuxRunAttachment, AgentMuxTerminalReplyProfile, AgentMuxTerminalResize } from '@agentmux/core'
+import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxTerminalReplyProfile, AgentMuxTerminalResize } from '@agentmux/core'
 
 export type TerminalLiveOutputChunk = {
   dataBytes: Uint8Array
@@ -7,25 +7,76 @@ export type TerminalLiveOutputChunk = {
   unclassifiedNativeReplies?: AgentMuxTerminalReplyProfile
   /** Ordered, exclusive positions in the original Run, shared across queue splits. */
   queryEndBytes?: readonly number[]
+  /** Ordered absolute BEL or ESC positions, also shared across splits. */
+  cancelBytes?: readonly number[]
+}
+
+type TerminalOutput = Extract<AgentMuxClientEvent, { type: 'terminal-output' }>
+
+/** Retain only original byte views and their Native ownership through admission and repair. */
+export function terminalLiveOutputChunk(event: Pick<TerminalOutput, 'dataBytes' | 'evidence' | 'terminalReplies'>): TerminalLiveOutputChunk {
+  const { dataBytes, terminalReplies } = event
+  const { startByte, endByte } = event.evidence.outputByteRange
+  const chunk: TerminalLiveOutputChunk = { dataBytes, startByte, endByte }
+  if (terminalReplies) {
+    const { queryEndBytes, cancelBytes } = terminalReplies
+    if (queryEndBytes === null) chunk.unclassifiedNativeReplies = terminalReplies.profile
+    else {
+      chunk.queryEndBytes = queryEndBytes
+      if (cancelBytes?.length) chunk.cancelBytes = cancelBytes
+    }
+  }
+  return chunk
+}
+
+const CAN = 0x18
+const ESC = 0x1b
+const noMarks: readonly number[] = []
+
+// A single large event may span many writes. Never rescan its consumed marks.
+function firstAtLeast(marks: readonly number[], byte: number): number {
+  if (!marks.length || marks[0]! >= byte) return 0
+  if (marks[marks.length - 1]! < byte) return marks.length
+  let lower = 0, upper = marks.length
+  while (lower < upper) {
+    const mid = (lower + upper) >>> 1
+    if (marks[mid]! < byte) lower = mid + 1
+    else upper = mid
+  }
+  return lower
 }
 
 /** Project only the selected suffix. Unmarked spans keep the original byte view. */
 export function terminalPresentationBytes(chunk: TerminalLiveOutputChunk, startByte: number, endByte: number): Uint8Array {
   const data = startByte === chunk.startByte && endByte === chunk.endByte ? chunk.dataBytes
     : chunk.dataBytes.subarray(startByte - chunk.startByte, endByte - chunk.startByte)
-  const ends = chunk.queryEndBytes
-  if (!ends?.length || ends[0]! > endByte || ends[ends.length - 1]! <= startByte) return data
-  // A single large output event can span many parser writes. Skip the already consumed marks.
-  let i = 0, upper = ends.length
-  while (i < upper) {
-    const mid = (i + upper) >>> 1
-    if (ends[mid]! <= startByte) i = mid + 1
-    else upper = mid
+  const { queryEndBytes: ends = noMarks, cancelBytes: cancels = noMarks } = chunk
+  if (!ends.length && !cancels.length) return data
+  let query = firstAtLeast(ends, startByte + 1)
+  let cancel = firstAtLeast(cancels, startByte)
+  if ((query === ends.length || ends[query]! > endByte) &&
+      (cancel === cancels.length || cancels[cancel]! >= endByte)) return data
+
+  // Only ESC expands the displayed copy. CSI final bytes and BEL become CAN.
+  const stop = firstAtLeast(cancels, endByte)
+  const presentation = new Uint8Array(data.length + stop - cancel)
+  let offset = 0, added = 0
+  for (; cancel <= stop; cancel++) {
+    const to = cancel === stop ? endByte : cancels[cancel]!
+    const limit = to - startByte
+    presentation.set(data.subarray(offset, limit), offset + added)
+    for (; query < ends.length && ends[query]! <= to; query++) {
+      presentation[ends[query]! - startByte - 1 + added] = CAN
+    }
+    if (to === endByte) break
+    presentation[limit + added] = CAN
+    if (data[limit] === ESC) {
+      added++
+      presentation[limit + added] = ESC
+    }
+    offset = limit + 1
   }
-  if (ends[i]! > endByte) return data
-  const presentation = Uint8Array.from(data)
-  for (; i < ends.length && ends[i]! <= endByte; i++) presentation[ends[i]! - startByte - 1] = 0x18
-  return presentation
+  return data.length + added === presentation.length ? presentation : presentation.subarray(0, data.length + added)
 }
 
 /** The presentation queue needs original byte ranges, never a second decoded copy. */

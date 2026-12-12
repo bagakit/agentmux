@@ -39,7 +39,8 @@ function firstNonCsiEscape(data: Uint8Array): number {
   return escape
 }
 
-type Ending = 'osc' | 'dcs' | 'pending' | 'discard'
+type DcsEnding = 'dcs' | 'unclassified-dcs'
+type Ending = 'osc' | DcsEnding | 'pending' | 'discard'
 type ScopeChange = { offset: number; ending: Ending }
 
 /** xterm calls OSC and DCS handlers at ESC, including a lone ESC or the start of CSI.
@@ -55,7 +56,8 @@ export class TerminalOscFraming {
   private csiFromHistory = false
   private ending: Ending = 'discard'
   private pending: (() => void) | undefined
-  private heldDcsEscape = false
+  unclassifiedNativeStrings = false
+  private heldDcsEscape: DcsEnding | undefined
   private retired = false
 
   breakContinuity(): void {
@@ -75,7 +77,9 @@ export class TerminalOscFraming {
   }
 
   get historicalCsi(): boolean { return this.csiFromHistory }
-  get completeDcs(): boolean { return this.ending === 'dcs' }
+  allowStatusReply(data: string): boolean {
+    return this.ending === 'dcs' || (this.ending === 'unclassified-dcs' && data !== 'm')
+  }
 
   effect(apply: () => void): void {
     if (this.ending === 'osc') apply()
@@ -88,8 +92,8 @@ export class TerminalOscFraming {
     // terminator ESC, never the write promise or the request body. Even a
     // rejected ESC must reach xterm: it can start the next control sequence.
     if (this.heldDcsEscape && data.length) {
-      this.heldDcsEscape = false
-      this.ending = live && !this.afterCut && typeof data !== 'string' && data[0] === BACKSLASH ? 'dcs' : 'discard'
+      this.ending = live && !this.afterCut && typeof data !== 'string' && data[0] === BACKSLASH ? this.heldDcsEscape : 'discard'
+      this.heldDcsEscape = undefined
       return new Promise<void>(resolve => terminal.write(Uint8Array.of(ESC), resolve))
         .then(() => this.write(terminal, data, live))
     }
@@ -187,9 +191,12 @@ export class TerminalOscFraming {
       const byte = data[i]!
       const c1 = previous === C1 && byte >= 0x80 && byte <= 0x9f
       if (this.frame && (byte === ESC || (byte === BEL && this.frame !== 'dcs') || (c1 && byte === 0x9c))) {
-        if (this.frame === 'dcs' && byte === ESC && i + 1 === data.length) this.heldDcsEscape = true
-        const next: Ending = this.frame === 'malformed' ? 'discard'
-          : byte !== ESC || data[i + 1] === BACKSLASH ? this.frame
+        // Native owns the ESC position even when the backslash arrives in another write.
+        const dcs: DcsEnding = this.unclassifiedNativeStrings ? 'unclassified-dcs' : 'dcs'
+        if (this.frame === 'dcs' && byte === ESC && i + 1 === data.length) this.heldDcsEscape = dcs
+        const complete = this.frame === 'dcs' ? dcs : this.frame
+        const next: Ending = complete === 'malformed' ? 'discard'
+          : byte !== ESC || data[i + 1] === BACKSLASH ? complete
           : i + 1 === data.length ? 'pending' : 'discard'
         if (!ending) this.ending = next
         else if (next !== ending) (changes ??= []).push({ offset: i, ending: next })
