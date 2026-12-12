@@ -46,6 +46,20 @@ export type MoteReplyPublication = { bindingId: string; ingressId: string; deliv
 export type PublicationBindingsPort = RoomBindingReadPort & { readMoteReply?(operationId: string): MoteReplyPublication | null }
 export type PublicationHostOptions = { connections: ConnectionHost; bindings: PublicationBindingsPort; conversation: PublicationConversationPort; permissions?: PublicationPermissionsPort; store?: PublicationStore; queryFeedback?: true; queryInput?: PublicationQueryInputPort; speaker?: PublicationSpeakerReader }
 
+// Reading retained receipts never creates a worker, resumes sharing or schedules delivery.
+export function inspectDelivery(store: PublicationStore, value: ConnectionDeliveryOperationInput) {
+  const input = parseConnectionDeliveryParams('connection.delivery.inspect', value), original = store.inspect(input.operationId)
+  return { delivery: original ? store.delivery(original, input.includePresentation === true) : null }
+}
+export function deliveryPage(store: PublicationStore, bindings: PublicationBindingsPort, value: ConnectionDeliveryListInput) {
+  const input = parseConnectionDeliveryParams('connection.delivery.ls', value), binding = bindings.readExact(input.bindingId, input.bindingRevision)
+  if (!binding || binding.connectionId !== input.connectionId) throw new AgentMuxError('The delivery audience does not match this exact Binding.', 'PUBLICATION_SOURCE_CONFLICT')
+  const limit = input.limit ?? 30
+  const deliveries = store.list(binding, limit, input.after, input.order).map(operation => store.delivery(operation))
+  return { binding, input, page: { deliveries, next: deliveries.length === limit ? deliveries.at(-1)!.operationId : null,
+    coverage: store.coverage(binding, limit, input.afterContent) } }
+}
+
 // Optional display observation only: expiry leaves the original author/body usable.
 const OPTIONAL_DISPLAY_WAIT_MS = 750
 
@@ -1124,17 +1138,14 @@ export class PublicationHost implements ConnectionDeliveryPort {
       ...(lane.sourceRead ? { sourceObservation: { ...lane.sourceRead.observation } } : {}) }
   }
   async inspect(value: ConnectionDeliveryOperationInput) {
-    const input = parseConnectionDeliveryParams('connection.delivery.inspect', value), original = this.store.inspect(input.operationId)
-    return { delivery: original ? this.store.delivery(original, input.includePresentation === true) : null }
+    return inspectDelivery(this.store, value)
   }
   async list(value: ConnectionDeliveryListInput) {
-    const input = parseConnectionDeliveryParams('connection.delivery.ls', value), binding = this.options.bindings.readExact(input.bindingId, input.bindingRevision)
-    if (!binding || binding.connectionId !== input.connectionId) throw new AgentMuxError('The delivery audience does not match this exact Binding.', 'PUBLICATION_SOURCE_CONFLICT')
-    const deliveries = this.store.list(binding, input.limit ?? 30, input.after, input.order).map(operation => this.store.delivery(operation))
+    const { input, binding, page } = deliveryPage(this.store, this.options.bindings, value)
     const lane = this.lanes.get(binding.bindingId), sourceRead = lane?.binding.revision === binding.revision ? lane.sourceRead : undefined
     const effectObservation = this.effectObservation(binding)
     return { ...(sourceRead ? { sourceObservation: { ...sourceRead.observation } } : {}),
-      ...(input.includeSourceReadEvidence ? { sourceReadEvidence: sourceRead ? structuredClone(sourceRead) : { observation: null, checkpoint: null } } : {}), ...(effectObservation ? { effectObservation } : {}), deliveries, next: deliveries.length === (input.limit ?? 30) ? deliveries.at(-1)!.operationId : null, observation: this.observation(binding.bindingId, binding.revision), coverage: this.store.coverage(binding, input.limit ?? 30, input.afterContent) }
+      ...(input.includeSourceReadEvidence ? { sourceReadEvidence: sourceRead ? structuredClone(sourceRead) : { observation: null, checkpoint: null } } : {}), ...(effectObservation ? { effectObservation } : {}), ...page, observation: this.observation(binding.bindingId, binding.revision) }
   }
   async retry(value: ConnectionDeliveryRetryInput, context: RoomBindingCallContext) {
     if (this.closed) throw new AgentMuxError('The original publication owner is closed. Inspect the retained operation through its current Host.', 'PUBLICATION_OWNER_UNAVAILABLE')

@@ -1,5 +1,5 @@
 import type { ConnectionActor, ConnectionGrant } from './connections-contract.js'
-import type { RoomBindingCallContext } from './room-binding-contract.js'
+import type { RoomBinding, RoomBindingCallContext } from './room-binding-contract.js'
 
 /** Same application on this original Host; never a per-room copy of a rule. */
 export type ConnectionApplicationGrant = {
@@ -47,3 +47,14 @@ export type ConnectionMemberAccess = {
 }
 
 export type ConnectionEffectiveGrants = { grants: ConnectionEffectiveGrant[]; issue: 'application-unconfirmed' | null }
+
+/** A pause freezes sharing. Only revocation or removal from a confirmed local grant is possible. */
+export function canChangeRoomAccess(binding: Pick<RoomBinding, 'state' | 'bindingId' | 'revision'>,
+  current: ConnectionGrant | null | undefined, desired: ConnectionGrant['capabilities'] | 'inherit' | 'revoke'): boolean {
+  if (binding.state === 'active') return true
+  if (binding.state !== 'paused' || desired === 'inherit') return false
+  if (desired === 'revoke') return true
+  if (!desired.length) return false
+  return !!current && current.state === 'active' && current.bindingId === binding.bindingId && current.bindingRevision === binding.revision &&
+    desired.length < current.capabilities.length && desired.every(capability => current.capabilities.includes(capability))
+}

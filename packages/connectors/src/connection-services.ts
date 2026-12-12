@@ -8,7 +8,7 @@ import { ConnectionHost, type ConnectionAdapter } from './connection-host.js'
 import { ConnectionApiHost } from './connection-api.js'
 import { RoomBindingHost, type RoomBindingHostOptions } from './room-binding.js'
 import { RoomProvisioningHost } from './room-provisioning.js'
-import { PublicationHost, type PublicationBindingsPort, type PublicationConversationPort } from './publication-host.js'
+import { deliveryPage, inspectDelivery, PublicationHost, type PublicationBindingsPort, type PublicationConversationPort } from './publication-host.js'
 import { PublicationStore } from './publication-store.js'
 import { sharedReplyPort } from './shared-reply.js'
 import { DurableIngressHost, type DurableIngressOptions } from './durable-ingress.js'
@@ -94,7 +94,7 @@ export async function createConnectionServices(options: { directory: string | un
     } } : {}) }) : undefined
     const moteChat = options.moteChat ? new MoteChatHost({ connections, sharedAudience: reference => { if (!bindings) throw new Error('Original publication owner unavailable'); return bindings.listCurrent(reference) }, ...(bindings ? { ordinaryAudience: reference => bindings.audience(reference) } : {}), ...(options.bindings?.executionRuntimeId ? { executionRuntimeId: options.bindings.executionRuntimeId } : {}), publication: () => live?.publication, ...(options.moteChat.replyAtOriginalOwner ? { replyAtOriginalOwner: options.moteChat.replyAtOriginalOwner } : {}), ...(options.moteChat.main ? { main: options.moteChat.main } : {}),
       session: async (hostId, sessionId, executionRuntimeId) => options.ingress?.core(hostId, executionRuntimeId)?.readAgentSession(sessionId, executionRuntimeId) ?? null, agents: options.moteChat.agents, assertTarget: options.moteChat.assertTarget,
-      ...(options.moteChat.assertReady ? { assertReady: options.moteChat.assertReady } : {}), ...(options.moteChat.member ? { member: options.moteChat.member } : {}), ingress: () => live?.ingress }) : undefined
+      ...(options.moteChat.assertReady ? { assertReady: options.moteChat.assertReady } : {}), ...(options.moteChat.member ? { member: options.moteChat.member } : {}), ingress: () => ingressOwner }) : undefined
     const routing: PublicationBindingsPort | undefined = bindings && moteChat ? composeMoteChatBindings(bindings, moteChat) : bindings
     if (bindings) connections.bindings = moteChat ? {
       bind: (input, context) => bindings.bind(input, context),
@@ -130,57 +130,78 @@ export async function createConnectionServices(options: { directory: string | un
     // Inspect and replay of an original receipt never need the current binding tables.
     return api ??= new ConnectionApiHost(directory.connections, {
       get main() { return policyFor(directory).moteChat },
-      list: input => policyFor(directory).connections.bindings!.list(input),
+      sources: [
+        input => policyFor(directory).bindings!.bindingIds(input),
+        input => policyFor(directory).moteChat?.store.bindingIds(input.agentSessionId) ?? []
+      ],
       current: id => {
         const { bindings, moteChat } = policyFor(directory)
         return moteChat?.readCurrent(id) ? moteChat.apiBinding(id) : bindings!.readCurrent(id)
       }
     })
   }
+  // Retain the record owners independently of the live workers. Only ensure() starts traffic.
+  let receipts: PublicationStore | undefined, ingressOwner: DurableIngressHost | undefined
+  function receiptsFor(directory: ConnectionDirectory) {
+    try {
+      return receipts ??= new PublicationStore(directory.database,
+        { readExact: (id, revision) => policyFor(directory).routing?.readExact(id, revision) ?? null },
+        (bindingId, text) => policyFor(directory).moteChat?.quietGroupResponse(bindingId, text),
+        connectionId => directory.connections.readConfiguration(connectionId)?.config.queryReactions)
+    } catch { throw new AgentMuxError('The original delivery records are unavailable.', 'CONNECTION_STORAGE_UNAVAILABLE') }
+  }
+  function ingressFor(directory: ConnectionDirectory) {
+    if (closed) throw new AgentMuxError('The original connection owner is closed.', 'CONNECTION_STORAGE_UNAVAILABLE')
+    if (ingressOwner) return ingressOwner
+    const { bindings, routing, moteChat, connections } = policyFor(directory)
+    if (!routing || !options.ingress) throw new AgentMuxError('The original ingress owner is unavailable.', 'CONTROL_UNAVAILABLE')
+    ingressOwner = new DurableIngressHost({ connections, bindings: routing, authenticators: connections.ingressAuthenticators(), core: options.ingress.core, ...(options.ingress.authoritySource ? { authoritySource: options.ingress.authoritySource } : {}),
+      ...(options.publication ? { contextPublications: { knownContextMessages: (...args) => publicationOwner().knownContextMessages(...args) }, queryReceived: (binding, record) => live?.publication?.receiveQuery(binding, record) } : {}),
+      ...(moteChat ? { moteGroupAtIntake: input => moteChat.groupAtIntake(input), ...(bindings ? { groupBindingAtIntake: input => bindings.findActiveAudience(input) } : {}),
+      inputRoute: record => moteChat.inputRoute(record.ingressId), inputTarget: (record, binding) => (record.conversationKind === 'direct' || record.group?.mote) && moteChat.hasAdmission(record.ingressId, binding.bindingId, record.actor)
+        ? { kind: 'session-conversation' as const } : undefined,
+      prepareInput: async (record, selection) => {
+        if (record.group?.mote && !record.group.target) {
+          try {
+            const guidance = record.group.mote.mode ? await moteChat.groupInputGuidance(record, selection === 'mention') : undefined
+            const groupBinding = await moteChat.prepareGroup(record)
+            live?.publication?.refresh()
+            return { state: 'ready' as const, groupBinding, ...(guidance ? { guidance } : {}) }
+          } catch (error) {
+            if (error instanceof AgentMuxError && ['INGRESS_ACTOR_NOT_AUTHORIZED', 'MOTE_CHAT_ROUTE_CHANGED', 'INGRESS_INPUT_OUTSIDE_SCOPE', 'MOTE_CHAT_GROUP_PARTICIPANTS_UNCONFIRMED'].includes(error.code)) return { state: 'refused' as const, code: error.code }
+            throw error
+          }
+        }
+        if (record.conversationKind === 'direct') {
+          try {
+            const binding = await moteChat.prepareIncoming({ ...record, conversationKind: 'direct' })
+            if (binding && !binding.inputOnly) {
+              live?.publication?.refresh()
+              live?.publication?.receiveQuery(binding, record, () => moteChat.hasAdmission(record.ingressId, binding.bindingId, record.actor))
+            }
+          }
+          catch (error) {
+            if (error instanceof AgentMuxError && error.code === 'MOTE_CHAT_QUOTA_EXHAUSTED') return { state: 'refused' as const, code: error.code }
+            throw new AgentMuxError('The original private-chat preparation is unavailable. Its intake and creation are retained.',
+              moteChatDiagnosisCode(error instanceof AgentMuxError ? error.code : undefined) ?? 'INGRESS_PREPARATION_UNAVAILABLE')
+          }
+        }
+        return { state: 'ready' as const }
+      } } : {}) })
+    return ingressOwner
+  }
+  const readIngress = async () => ingressFor(await directoryServices())
   const ensure = async (): Promise<LiveServices> => {
     const directory = await directoryServices()
     if (live) return live
     opening ??= (async () => {
-      const { database, connections } = directory
+      const { connections } = directory
       let publication: PublicationHost | undefined, ingress: DurableIngressHost | undefined, receivers: ConnectionReceivers | undefined
       try {
         const { bindings, rooms, moteChat, routing } = await policyServices()
-        const publicationStore: PublicationStore | undefined = options.publication ? new PublicationStore(database, { readExact: (id, revision) => routing?.readExact(id, revision) ?? null },
-          (bindingId, text) => moteChat?.quietGroupResponse(bindingId, text),
-          connectionId => connections.readConfiguration(connectionId)?.config.queryReactions) : undefined
-        ingress = routing && options.ingress ? new DurableIngressHost({ connections, bindings: routing, authenticators: connections.ingressAuthenticators(), core: options.ingress.core, ...(options.ingress.authoritySource ? { authoritySource: options.ingress.authoritySource } : {}),
-          ...(publicationStore ? { contextPublications: publicationStore, queryReceived: (binding, record) => publication?.receiveQuery(binding, record) } : {}),
-          ...(moteChat ? { moteGroupAtIntake: input => moteChat.groupAtIntake(input), ...(bindings ? { groupBindingAtIntake: input => bindings.findActiveAudience(input) } : {}),
-          inputRoute: record => moteChat.inputRoute(record.ingressId), inputTarget: (record, binding) => (record.conversationKind === 'direct' || record.group?.mote) && moteChat.hasAdmission(record.ingressId, binding.bindingId, record.actor)
-            ? { kind: 'session-conversation' as const } : undefined,
-          prepareInput: async (record, selection) => {
-            if (record.group?.mote && !record.group.target) {
-              try {
-                const guidance = record.group.mote.mode ? await moteChat.groupInputGuidance(record, selection === 'mention') : undefined
-                const groupBinding = await moteChat.prepareGroup(record)
-                publication?.refresh()
-                return { state: 'ready' as const, groupBinding, ...(guidance ? { guidance } : {}) }
-              } catch (error) {
-                if (error instanceof AgentMuxError && ['INGRESS_ACTOR_NOT_AUTHORIZED', 'MOTE_CHAT_ROUTE_CHANGED', 'INGRESS_INPUT_OUTSIDE_SCOPE', 'MOTE_CHAT_GROUP_PARTICIPANTS_UNCONFIRMED'].includes(error.code)) return { state: 'refused' as const, code: error.code }
-                throw error
-              }
-            }
-            if (record.conversationKind === 'direct') {
-              try {
-                const binding = await moteChat.prepareIncoming({ ...record, conversationKind: 'direct' })
-                if (binding && !binding.inputOnly) {
-                  publication?.refresh()
-                  publication?.receiveQuery(binding, record, () => moteChat.hasAdmission(record.ingressId, binding.bindingId, record.actor))
-                }
-              }
-              catch (error) {
-                if (error instanceof AgentMuxError && error.code === 'MOTE_CHAT_QUOTA_EXHAUSTED') return { state: 'refused' as const, code: error.code }
-                throw new AgentMuxError('The original private-chat preparation is unavailable. Its intake and creation are retained.',
-                  moteChatDiagnosisCode(error instanceof AgentMuxError ? error.code : undefined) ?? 'INGRESS_PREPARATION_UNAVAILABLE')
-              }
-            }
-            return { state: 'ready' as const }
-          } } : {}) }) : undefined
+        if (closed) throw new Error('Owner closed while opening.')
+        const publicationStore = options.publication ? receiptsFor(directory) : undefined
+        ingress = routing && options.ingress ? ingressFor(directory) : undefined
         publication = routing && options.publication ? new PublicationHost({ connections, ...(publicationStore ? { store: publicationStore } : {}), bindings: routing, conversation: options.publication, ...(ingress ? { permissions: ingress.permissions, queryFeedback: true, queryInput: {
           observe: (binding, wake) => ingress!.observeQueryInputs(binding, wake),
           changes: (binding, input) => ingress!.readQueryInputChanges(binding, input),
@@ -196,10 +217,9 @@ export async function createConnectionServices(options: { directory: string | un
         if (ingress) connections.ingress = ingress
         if (publication && routing && ingress) connections.sharedReply = sharedReplyPort(connections, routing, ingress, publication.store)
         receivers = ingress ? new ConnectionReceivers(connections, ingress) : undefined
-        if (closed) throw new Error('Owner closed while opening.')
         return live = { ...directory, ...(bindings ? { bindings } : {}), ...(rooms ? { rooms } : {}), ...(publication ? { publication } : {}), ...(ingress ? { ingress } : {}), ...(receivers ? { receivers } : {}), ...(moteChat ? { moteChat } : {}) }
       } catch (error) {
-        receivers?.close(); ingress?.close(); publication?.close()
+        receivers?.close(); publication?.close()
         throw new AgentMuxError('Connection storage is unavailable on this Host. Existing Agents remain available. Restore access to the Host connection storage and retry the original operation.', 'CONNECTION_STORAGE_UNAVAILABLE')
       }
     })().finally(() => { opening = undefined })
@@ -234,9 +254,8 @@ export async function createConnectionServices(options: { directory: string | un
       groupPolicy: async (input, context) => (await ensure()).moteChat!.groupPolicy(input, context),
       reply: async (input, context) => (await ensure()).moteChat!.reply(input, context),
       replies: async (input, context) => {
-        const owner = live?.moteChat
-        if (!owner) throw new AgentMuxError('The original Mote chat owner is unavailable. Reading replies does not restart it.', 'CONTROL_UNAVAILABLE')
-        return await owner.replies(input, context)
+        if (options.ingress) await readIngress()
+        return (await policyServices()).moteChat!.replies(input, context)
       },
       configure: async (input, context) => (await policyServices()).moteChat!.configure(input, context),
       inspect: async (input, context) => (await policyServices()).moteChat!.inspect(input, context),
@@ -245,10 +264,13 @@ export async function createConnectionServices(options: { directory: string | un
         if (!owner) throw new AgentMuxError('The original Mote chat owner is unavailable. Diagnosis does not restart it.', 'CONTROL_UNAVAILABLE')
         return await owner.diagnose(input, context)
       },
-      history: async (input, context) => (await ensure()).moteChat!.history(input, context),
+      history: async (input, context) => (await policyServices()).moteChat!.history(input, context),
       audience: async (input, context) => (await policyServices()).moteChat!.audience(input, context),
       allocate: async (input, context) => (await policyServices()).moteChat!.allocate(input, context),
-      events: async (input, context) => (await ensure()).moteChat!.events(input, context),
+      events: async (input, context) => {
+        if (options.ingress) await readIngress()
+        return (await policyServices()).moteChat!.events(input, context)
+      },
       review: async (input, context) => (await ensure()).moteChat!.review(input, context)
     } satisfies MoteChatPort } : {}),
     connections: {
@@ -319,15 +341,24 @@ export async function createConnectionServices(options: { directory: string | un
         grant: async (input, context) => { const owner = await policyServices(); const result = await owner.bindings!.grant(input, context); live?.publication?.refresh(); live?.receivers?.refresh(); return result }
       } satisfies import('@agentmux/core/connections').RoomBindingsPort } : {}),
       ...(options.publication && options.bindings ? { delivery: {
-        inspect: async input => (await ensure()).publication!.inspect(input),
-        list: async input => (await ensure()).publication!.list(input),
+        inspect: async input => {
+          const directory = await directoryServices()
+          return live?.publication ? live.publication.inspect(input) : inspectDelivery(receiptsFor(directory), input)
+        },
+        list: async input => {
+          const directory = await directoryServices()
+          if (live?.publication) return live.publication.list(input)
+          const { page } = deliveryPage(receiptsFor(directory), policyFor(directory).routing!, input)
+          return { ...page, observation: { state: 'unknown' as const, reason: 'not-started' as const },
+            ...(input.includeSourceReadEvidence ? { sourceReadEvidence: { observation: null, checkpoint: null } } : {}) }
+        },
         retry: async (input, context) => (await ensure()).publication!.retry(input, context),
         recoverSource: async (input, context) => (await ensure()).publication!.recoverSource(input, context)
       } satisfies import('@agentmux/core/connections').ConnectionDeliveryPort } : {}),
       ...(options.ingress && options.bindings ? { ingress: {
-        listAudience: async input => (await ensure()).ingress!.listAudience(input),
-        inspect: async (input, context) => (await ensure()).ingress!.inspect(input, context),
-        list: async input => (await ensure()).ingress!.list(input),
+        listAudience: async input => (await readIngress()).listAudience(input),
+        inspect: async (input, context) => (await readIngress()).inspect(input, context),
+        list: async input => (await readIngress()).list(input),
         authority: async input => (await ensure()).ingress!.authority(input),
         recordAuthority: async input => (await ensure()).ingress!.recordAuthority(input),
         rejoin: async (input, context) => (await ensure()).ingress!.rejoin(input, context)
@@ -356,13 +387,15 @@ export async function createConnectionServices(options: { directory: string | un
     close: () => closing ??= (async () => {
       closed = true; if (recovery) clearInterval(recovery); metadataListeners.clear()
       const failures: unknown[] = []
-      for (const cancel of [() => live?.receivers?.close(), () => live?.ingress?.close(), () => live?.publication?.close()]) {
+      for (const cancel of [() => live?.receivers?.close(), () => ingressOwner?.close(), () => live?.publication?.close()]) {
         try { cancel() } catch (error) { failures.push(error) }
       }
       if (backingUp) await backingUp.catch(() => {})
       if (opening) await opening.catch(() => {})
       if (openingDirectory) await openingDirectory.catch(() => {})
       const owner = directoryOwner
+      ingressOwner = undefined
+      receipts = undefined
       api = undefined
       policy = undefined
       live = undefined

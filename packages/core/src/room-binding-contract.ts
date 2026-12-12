@@ -99,7 +99,7 @@ export type RoomBindingMappingConflict = {
     differences: RoomBindingMappingDifference[]
   }>
 }
-export type RoomBindingInspection = { binding: RoomBinding | null; current: RoomBinding | null; operation: RoomBindingOperation | null; grants: ConnectionGrant[]; access?: ConnectionMemberAccess[]; mappingConflict?: RoomBindingMappingConflict;
+export type RoomBindingInspection = { binding: RoomBinding | null; current: RoomBinding | null; operation: RoomBindingOperation | null; grants: ConnectionGrant[]; access?: ConnectionMemberAccess[]; accessIssue?: 'application-unconfirmed'; mappingConflict?: RoomBindingMappingConflict;
   /** Its grantees’ replies reach the Agent, but nothing the Agent says is published through it. */
   inputOnly?: true }
 export type RoomBindingListInput = { connectionId?: string; executionHostId?: string; agentSessionId?: string }

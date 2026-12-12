@@ -1,13 +1,13 @@
 import { AgentMuxError } from '@agentmux/core'
 import { connectionApiRequestDigest, parseConnectionApiIdentity, parseConnectionApiOperation, parseConnectionApiParams,
-  type ConnectionApiCallContext, type ConnectionApiIdentity, type ConnectionApiImageInput, type ConnectionApiImageResult, type ConnectionApiJson, type ConnectionApiOperation, type ConnectionApiPort, type ConnectionApiRequestInput, type ConnectionApiSelector,
+  type ConnectionApiCallContext, type ConnectionApiIdentity, type ConnectionApiIdentities, type ConnectionApiImageInput, type ConnectionApiImageResult, type ConnectionApiJson, type ConnectionApiOperation, type ConnectionApiPort, type ConnectionApiRequestInput, type ConnectionApiSelector,
   type RoomBinding, type RoomBindingListInput, sameConnectionApplication } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
 import { ConnectionApiRedaction } from './connection-api-redaction.js'
 
 type IdentityBindings = {
   main?: Pick<import('./mote-chat.js').MoteChatHost, 'mainCandidates' | 'withMainBot'> | undefined
-  list(input: RoomBindingListInput): Promise<{ bindings: RoomBinding[] }>
+  sources: ((input: RoomBindingListInput & { agentSessionId: string }) => string[])[]
   /** Original group/Mote owner resolves current policy; displayed pause is never an authority detector. */
   current(bindingId: string): RoomBinding | null
 }
@@ -40,32 +40,47 @@ export class ConnectionApiHost implements ConnectionApiPort {
       adapterId: connection.config.adapterId, application: connection.config.application, label: connection.config.label,
       executionHostId: binding.executionHostId, agentSessionId: binding.agentSessionId, ...(binding.executionRuntimeId ? { executionRuntimeId: binding.executionRuntimeId } : {}), externalConversationId: binding.externalConversationId, api: adapter.description })
   }
-  async identities(value: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<{ identities: ConnectionApiIdentity[]; mainUnconfirmed?: true }> {
+  async identities(value: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<ConnectionApiIdentities> {
     const input = parseConnectionApiParams('connection.api.identities', value)
-    this.actor(context); await context.assertCurrent?.()
-    if (context.actor.kind === 'agent' && context.actor.id !== input.agentSessionId) fail('CONTROL_PERMISSION_DENIED', 'An Agent can discover only its own original bound identities.')
-    const { bindings } = await this.bindings.list({ ...input, ...(context.session ? { executionHostId: context.session.hostId } : {}) })
+    this.actor(context)
     await context.assertCurrent?.()
-    const identities = bindings.map(binding => this.identity(binding.bindingId, context)).filter((identity): identity is ConnectionApiIdentity => identity !== null)
-    const main = this.bindings.main
-    let mainUnconfirmed = false
-    if (main) {
-      const session = context.session ?? { hostId: 'local', agentSessionId: input.agentSessionId }
-      const selection = main.mainCandidates(session)
-      mainUnconfirmed = selection.incomplete
-      for (const spaceId of selection.spaceIds) {
-        try {
-          const identity = await main.withMainBot(spaceId, { ...context, session }, read => read())
-          if (identity) identities.push(parseConnectionApiIdentity(identity))
-        } catch (error) {
-          context.signal?.throwIfAborted()
-          if (error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED') throw error
-          mainUnconfirmed = true
+    context.signal?.throwIfAborted()
+    if (context.actor.kind === 'agent' && context.actor.id !== input.agentSessionId) fail('CONTROL_PERMISSION_DENIED', 'An Agent can discover only its own original bound identities.')
+    const query = { ...input, ...(context.session ? { executionHostId: context.session.hostId } : {}) }
+    const result: ConnectionApiIdentities = { identities: [] }
+    const unavailable = (error: unknown, source: 'bindingsUnconfirmed' | 'mainUnconfirmed') => {
+      context.signal?.throwIfAborted()
+      if (error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED') throw error
+      result[source] = true
+    }
+    const candidates = new Set<string>()
+    for (const source of this.bindings.sources) {
+      try { for (const id of source(query)) candidates.add(id) }
+      catch (error) { unavailable(error, 'bindingsUnconfirmed') }
+    }
+    for (const id of candidates) {
+      try {
+        const identity = this.identity(id, context)
+        if (identity && identity.agentSessionId === input.agentSessionId) result.identities.push(identity)
+      } catch (error) { unavailable(error, 'bindingsUnconfirmed') }
+    }
+    const session = context.session ?? { hostId: 'local', agentSessionId: input.agentSessionId }
+    try {
+      const main = this.bindings.main
+      if (main) {
+        const selection = main.mainCandidates(session)
+        if (selection.incomplete) result.mainUnconfirmed = true
+        for (const spaceId of selection.spaceIds) {
+          try {
+            const identity = await main.withMainBot(spaceId, { ...context, session }, read => read())
+            if (identity) result.identities.push(parseConnectionApiIdentity(identity))
+          } catch (error) { unavailable(error, 'mainUnconfirmed') }
         }
       }
-      await context.assertCurrent?.()
-    }
-    return { identities, ...(mainUnconfirmed ? { mainUnconfirmed: true as const } : {}) }
+    } catch (error) { unavailable(error, 'mainUnconfirmed') }
+    await context.assertCurrent?.()
+    context.signal?.throwIfAborted()
+    return result
   }
   private read(operationId: string): Stored | null {
     const row = this.storage(() => this.connections.database.prepare('SELECT actor_json,request_digest,result_json FROM connection_api_operation WHERE operation_id=?').get(operationId))

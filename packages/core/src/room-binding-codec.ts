@@ -150,17 +150,18 @@ export function parseRoomBindingResult<M extends RoomBindingMethod>(method: M, v
     return { bindings } as RoomBindingResultMap[M]
   }
   if (method === 'connection.binding.inspect') {
-    const p = object(value, ['binding', 'current', 'operation', 'grants', 'access', 'mappingConflict', 'inputOnly']), expected = input as RoomBindingParamsMap['connection.binding.inspect']
+    const p = object(value, ['binding', 'current', 'operation', 'grants', 'access', 'accessIssue', 'mappingConflict', 'inputOnly']), expected = input as RoomBindingParamsMap['connection.binding.inspect']
     const binding = p.binding === null ? null : parseRoomBinding(p.binding), current = p.current === null ? null : parseRoomBinding(p.current), operation = p.operation === null ? null : parseRoomBindingOperation(p.operation)
     if (!Array.isArray(p.grants)) fail(); const grants = (p.grants as unknown[]).map(parseConnectionGrant)
     if (expected.operationId ? operation && operation.operationId !== expected.operationId || binding && (operation?.state !== 'applied' || JSON.stringify(binding) !== JSON.stringify(operation.binding)) : operation !== null || binding && (binding.bindingId !== expected.bindingId || expected.revision !== undefined && binding.revision !== expected.revision)) fail()
     if (current && current.bindingId !== (binding?.bindingId ?? expected.bindingId) || grants.some(g => !binding || g.bindingId !== binding.bindingId || (g.bindingRevision > binding.revision || g.bindingRevision < (binding.publicationBoundary?.revision ?? binding.revision)))) fail()
     const access = p.access === undefined ? undefined : Array.isArray(p.access) ? p.access.map(parseMemberAccess) : fail()
     if (access && (expected.operationId !== undefined || expected.revision !== undefined || !binding || access.some(a => !dequal(a.actor.application, binding.application) || a.local.kind !== 'none' && a.local.grant.bindingId !== binding.bindingId) || new Set(access.map(a => JSON.stringify(a.actor))).size !== access.length)) fail()
+    if (p.accessIssue !== undefined && (p.accessIssue !== 'application-unconfirmed' || !access || access.some(a => a.effective?.source.kind === 'application'))) fail()
     const mappingConflict = p.mappingConflict === undefined ? undefined : parseMappingConflict(p.mappingConflict)
     if (mappingConflict && (!expected.operationId || operation?.state !== 'refused' || operation.code !== 'ROOM_BINDING_MAPPING_CONFLICT' || !['bind', 'relink'].includes(operation.action))) fail()
     if (p.inputOnly !== undefined && (p.inputOnly !== true || !current?.inputOnly || expected.operationId !== undefined || access || mappingConflict)) fail()
-    return { binding, current, operation, grants, ...(access ? { access } : {}), ...(mappingConflict ? { mappingConflict } : {}), ...(p.inputOnly ? { inputOnly: true as const } : {}) } as RoomBindingResultMap[M]
+    return { binding, current, operation, grants, ...(access ? { access } : {}), ...(p.accessIssue ? { accessIssue: p.accessIssue } : {}), ...(mappingConflict ? { mappingConflict } : {}), ...(p.inputOnly ? { inputOnly: true as const } : {}) } as RoomBindingResultMap[M]
   }
   const op = parseRoomBindingOperation(value), expected = input as RoomBindingParamsMap['connection.bind'] & RoomBindingParamsMap['connection.grant'] & RoomBindingParamsMap['connection.binding.relink']
   const action = method === 'connection.bind' ? 'bind' : method === 'connection.binding.member.inherit' ? 'inherit' : method === 'connection.grant' ? 'grant' : method === 'connection.binding.pause' ? 'pause' : method === 'connection.binding.resume' ? 'resume' : method === 'connection.binding.detach' ? 'detach' : 'relink'

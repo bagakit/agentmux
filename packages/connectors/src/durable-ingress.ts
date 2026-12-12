@@ -1,5 +1,5 @@
 import { connectionApplicationScope } from '@agentmux/core/connections'
-import { grantAuthorReference } from './effective-grant.js'
+import { grantAuthorReference, inheritanceId } from './effective-grant.js'
 import { parseExternalConversationReference, type AgentExternalAuthoritySource, type AgentExternalConversationAuthority, type AgentExternalConversationReference } from '@agentmux/core'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
@@ -156,6 +156,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
     this.authenticators = new Map(options.authenticators.map(port => [port.adapterId, port]))
     if (this.authenticators.size !== options.authenticators.length) fail('INGRESS_AUTHENTICATOR_CONFLICT')
     this.safe(() => this.database.exec(`
+      CREATE TABLE IF NOT EXISTS connection_ingress_inheritance (operation_id TEXT PRIMARY KEY, inherited_by TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS connection_ingress_message (sequence INTEGER PRIMARY KEY AUTOINCREMENT, ingress_id TEXT NOT NULL UNIQUE, domain TEXT NOT NULL, app_id TEXT NOT NULL, message_id TEXT NOT NULL, connection_id TEXT NOT NULL, event_json TEXT NOT NULL, record_json TEXT NOT NULL, UNIQUE(domain, app_id, message_id));
       CREATE TABLE IF NOT EXISTS connection_ingress_event (domain TEXT NOT NULL, app_id TEXT NOT NULL, event_id TEXT NOT NULL, ingress_id TEXT NOT NULL, event_json TEXT NOT NULL, raw_payload TEXT NOT NULL, PRIMARY KEY(domain, app_id, event_id));
       CREATE INDEX IF NOT EXISTS connection_ingress_query_input ON connection_ingress_message(json_extract(record_json,'$.input.hostId'),json_extract(record_json,'$.input.agentSessionId'),json_extract(record_json,'$.input.expectedRun.runId'),json_extract(record_json,'$.input.messageId'));
@@ -432,6 +433,10 @@ export class DurableIngressHost implements ConnectionIngressPort {
     if (binding.connectionId !== record.connectionId) this.assertService(binding.connectionId)
     const grant = this.options.bindings.effectiveGrant(binding.bindingId, current.revision, record.actor)
     if (!grant || grant.state !== 'active' || !grant.capabilities.includes('input') || !equal(grant.actor, record.actor)) fail('INGRESS_ACTOR_NOT_AUTHORIZED')
+    if (expected?.author.grantSource === 'application') {
+      const frozen = this.database.prepare('SELECT inherited_by FROM connection_ingress_inheritance WHERE operation_id=?').get(expected.operationId)
+      if (frozen?.inherited_by !== inheritanceId(this.database, binding.bindingId, record.actor)) fail('INGRESS_AUTHORITY_REVISED')
+    }
     const event = JSON.parse(String(this.database.prepare('SELECT event_json FROM connection_ingress_message WHERE ingress_id=?').get(record.ingressId)!.event_json)) as VerifiedIngressMessage
     const qualifiedReply = record.addressing?.state === 'confirmed' && record.addressing.selection === 'reply' && record.addressing.replyToMessageId === event.replyToMessageId
     if (needsReplyAddress(binding, event, record) && !qualifiedReply) {
@@ -786,6 +791,10 @@ export class DurableIngressHost implements ConnectionIngressPort {
       const channelProfile = this.options.connections.readChannelActor(current.connectionId, current.actor)
       const target = this.newInputTarget(current, original.binding)
       const frozen = { hostId: original.binding.executionHostId, agentSessionId: original.binding.agentSessionId, expectedRun: expectedRun!, operationId: mintObjectId(), messageId: mintObjectId(), createdAt: Date.now(), author: original.author, channelProfile, ...(channelQuote ? { channelQuote, ...(contextSource ? { contextSource } : {}), ...(contextObservation ? { contextObservation } : {}) } : {}), admissionIntent: { ...target, expectedRun } }
+      if (frozen.author.grantSource === 'application') {
+        const id = inheritanceId(this.database, frozen.author.bindingId, current.actor)
+        if (id) this.database.prepare('INSERT INTO connection_ingress_inheritance(operation_id,inherited_by) VALUES (?,?)').run(frozen.operationId, id)
+      }
       this.authorize(current, frozen)
       const next = this.finishIntake({ ...current, state: 'claimed', input: frozen })
       this.contextPositions?.claimed(next)
@@ -953,12 +962,12 @@ export class DurableIngressHost implements ConnectionIngressPort {
       if (!record || record.kind !== 'action' || record.state === 'refused') return
       try {
         this.assertService(record.connectionId)
-        const target = this.permissions.authorize(record)
-        client = this.options.core(target.binding.executionHostId, record.input?.author.authoritySource?.executionRuntimeId ?? target.binding.executionRuntimeId)
-        // No Core call has started; retain received until this exact consumer is available.
-        if (target.kind === 'question' ? !client?.replySessionQuestion : !client?.respondAgentInteraction) return
-        claimed = record.state === 'claimed' ? { record, input: this.permissions.originalInput(record), own: false } : this.permissions.claim(record)
-        if (record.state === 'received') this.write(claimed.record)
+        claimed = this.permissions.claim(record, target => {
+          client = this.options.core(target.binding.executionHostId, record.input?.author.authoritySource?.executionRuntimeId ?? target.binding.executionRuntimeId)
+          // Keep the original received record until its exact consumer can start.
+          return !!(target.kind === 'question' ? client?.replySessionQuestion : client?.respondAgentInteraction)
+        })
+        if (claimed && record.state === 'received') this.write(claimed.record)
       }
       catch (error) {
         // A service or storage observation gap cannot consume this already acknowledged original event.

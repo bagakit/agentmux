@@ -1,4 +1,4 @@
-import { effectiveGrantKey, effectiveGrantSource, grantAuthorReference } from './effective-grant.js'
+import { effectiveGrantKey, effectiveGrantSource, grantAuthorReference, inheritanceId, type ProjectedGrant } from './effective-grant.js'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { mintObjectId, AgentMuxError, agentPromptCondition, agentInteractionResponseUnavailableReason, agentQuestionReplyIntentDigest, agentInteractionIntentDigest, agentInteractionRequestDigest, agentInteractionRequestTarget, parseAgentExternalInteractionAuthor,
@@ -10,8 +10,8 @@ import type { PublicationPermissionsPort } from './publication-host.js'
 import type { PermissionPublicationPayload, QuestionPublicationPayload, PublicationOperation, PublicationStore } from './publication-store.js'
 
 type PermissionReference = { kind?: never; actionRef: string; projectionId: string; binding: RoomBinding; run: { runId: string }; request: AgentMuxPermissionRequest;
-  decision: { outcome: 'selected'; optionId: string }; grants: Array<ConnectionGrant | ConnectionEffectiveGrant> }
-type QuestionReference = { kind: 'question'; actionRef: string; projectionId: string; binding: RoomBinding; run: { runId: string }; grants: Array<ConnectionGrant | ConnectionEffectiveGrant>;
+  decision: { outcome: 'selected'; optionId: string }; grants: ProjectedGrant[] }
+type QuestionReference = { kind: 'question'; actionRef: string; projectionId: string; binding: RoomBinding; run: { runId: string }; grants: ProjectedGrant[];
   target: Pick<AgentMuxSessionQuestionReplyInput, 'source' | 'turnId' | 'recordId' | 'afterSubmissionId'>; questions: AgentSessionHistoryQuestion[] }
 type Reference = PermissionReference | QuestionReference
 export type ExternalActionInput = AgentMuxAgentInteractionInput | AgentMuxSessionQuestionReplyInput
@@ -83,10 +83,18 @@ export class ConversationActions implements PublicationPermissionsPort {
     if (!core?.onEvent) return failure('INGRESS_CORE_UNAVAILABLE')
     return core.onEvent(event => { if (event.type === 'agent-session' && event.session.agentSessionId === binding.agentSessionId) wake() })
   }
+  private inheritance(binding: RoomBinding, grant: ProjectedGrant) {
+    return effectiveGrantSource(grant).kind === 'application'
+      ? inheritanceId(this.options.connections.database, binding.bindingId, grant.actor) : undefined
+  }
   private grants(binding: RoomBinding, capability: 'permission' | 'answer' = 'permission', reading?: ConnectionEffectiveGrants): ConnectionEffectiveGrant[] {
     const current = this.options.bindings.readCurrent(binding.bindingId)
     return (reading ?? this.options.bindings.effectiveGrants(binding.bindingId, current?.revision ?? binding.revision)).grants
       .filter(grant => grant.state === 'active' && grant.capabilities.includes(capability))
+      .map(grant => {
+        const inheritedBy = this.inheritance(binding, grant)
+        return inheritedBy ? { ...grant, inheritedBy } : grant
+      })
       .sort((a, b) => a.source.kind.localeCompare(b.source.kind) || a.source.grantId.localeCompare(b.source.grantId))
   }
   private current(reference: Reference, actor?: ConnectionGrant['actor'], unavailable?: () => void): ConnectionEffectiveGrant[] {
@@ -94,6 +102,7 @@ export class ConversationActions implements PublicationPermissionsPort {
     if (!binding || !this.options.bindings.publicationAuthority(reference.binding.bindingId, reference.binding.revision).authorized || binding.state !== 'active' || !same(binding.application, reference.binding.application) || binding.externalConversationId !== reference.binding.externalConversationId) return []
     return reference.grants.filter(g => !actor || same(g.actor, actor)).flatMap(original => {
       try {
+        if (original.inheritedBy !== this.inheritance(binding, original)) return []
         const current = this.options.bindings.effectiveGrant(binding.bindingId, binding.revision, original.actor)
         return current?.state === 'active' && current.capabilities.includes(reference.kind === 'question' ? 'answer' : 'permission') && same(current.source, effectiveGrantSource(original)) ? [current] : []
       } catch (error) { if (actor) throw error; unavailable?.(); return [] }
@@ -187,7 +196,7 @@ export class ConversationActions implements PublicationPermissionsPort {
     if (operation.payload.disclosure === 'redacted' && !operation.payload.context && !operation.payload.options.length) return true
     return this.current(JSON.parse(String(row.reference_json))).length > 0
   }
-  authorize(record: ConnectionIngressAction): Reference {
+  authorize(record: ConnectionIngressAction): { ref: Reference; grant: ConnectionEffectiveGrant } {
     const original = this.options.connections.readConfiguration(record.connectionId)
     if (!original?.config.enabled || !same(original.config.application, record.application)) return failure('INGRESS_CONNECTION_UNAVAILABLE')
     this.options.connections.assertServiceEnabled(original.config.adapterId)
@@ -218,11 +227,11 @@ export class ConversationActions implements PublicationPermissionsPort {
           source && (!same(source, this.options.authoritySource?.(ref!.binding.executionHostId, ref!.binding.executionRuntimeId)) ||
             ref!.binding.executionRuntimeId !== undefined && source.executionRuntimeId !== ref!.binding.executionRuntimeId)) failure('INGRESS_TARGET_UNCONFIRMED')
     }
-    return ref!
+    return { ref: ref!, grant: grant! }
   }
   questionForm(input: ConnectionQuestionFormInput): ConnectionQuestionForm | null {
     try {
-      const ref = this.authorize({ ...input, kind: 'action', ingressId: 'question-form-read', eventId: 'question-form-read', state: 'received' })
+      const { ref } = this.authorize({ ...input, kind: 'action', ingressId: 'question-form-read', eventId: 'question-form-read', state: 'received' })
       if (ref.kind !== 'question') return null
       const core = this.options.core(ref.binding.executionHostId), session = core?.agentSession?.(ref.binding.agentSessionId)
       if (!session || session.run.runId !== ref.run.runId || session.nativeHandle?.kind !== 'provider' ||
@@ -234,8 +243,10 @@ export class ConversationActions implements PublicationPermissionsPort {
     } catch { return null }
   }
   /** Called inside the original ingress transaction, before the first possible Core call. */
-  claim(record: ConnectionIngressAction): { record: ConnectionIngressAction; input: ExternalActionInput; own: boolean } {
-    const ref = this.authorize(record), grant = this.current(ref, record.actor).find(value => same(value.actor, record.actor))!
+  claim(record: ConnectionIngressAction, available: (target: Reference) => boolean): { record: ConnectionIngressAction; input: ExternalActionInput; own: boolean } | undefined {
+    const { ref, grant } = this.authorize(record)
+    if (!available(ref)) return undefined
+    if (record.state === 'claimed') return { record, input: this.originalInput(record), own: false }
     const database = this.options.connections.database
     const existing = database.prepare("SELECT record_json FROM connection_ingress_event WHERE json_extract(record_json,'$.kind')='action' AND json_extract(record_json,'$.state')='claimed' AND json_extract(record_json,'$.input.author.actionRef')=? AND json_extract(record_json,'$.input.author.actor')=? AND json_extract(record_json,'$.input.author.grantRevision')=? AND json_extract(record_json,'$.input.author.grantId')=? AND coalesce(json_extract(record_json,'$.input.author.grantSource'),'room')=? ORDER BY intake_sequence LIMIT 1")
       .get(ref.actionRef, encode(record.actor), grant.source.revision, grant.source.grantId, grant.source.kind)

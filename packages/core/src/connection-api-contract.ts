@@ -55,8 +55,14 @@ export type ConnectionApiCallContext = {
   signal?: AbortSignal
   assertCurrent?(): void | Promise<void>
 }
+export type ConnectionApiIdentities = {
+  identities: ConnectionApiIdentity[]
+  /** A source may be incomplete. Only the identities actually returned are confirmed. */
+  bindingsUnconfirmed?: true
+  mainUnconfirmed?: true
+}
 export interface ConnectionApiPort {
-  identities(input: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<{ identities: ConnectionApiIdentity[]; mainUnconfirmed?: true }>
+  identities(input: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<ConnectionApiIdentities>
   request(input: ConnectionApiRequestInput, context: ConnectionApiCallContext): Promise<ConnectionApiOperation>
   inspect(input: { operationId: string }, context: ConnectionApiCallContext): Promise<{ operation: ConnectionApiOperation | null }>
   image(input: ConnectionApiImageInput, context: ConnectionApiCallContext): Promise<ConnectionApiImageResult>
@@ -68,7 +74,7 @@ export type ConnectionApiParamsMap = {
   'connection.api.image': ConnectionApiImageInput
 }
 export type ConnectionApiResultMap = {
-  'connection.api.identities': { identities: ConnectionApiIdentity[]; mainUnconfirmed?: true }
+  'connection.api.identities': ConnectionApiIdentities
   'connection.api.request': ConnectionApiOperation
   'connection.api.inspect': { operation: ConnectionApiOperation | null }
   'connection.api.image': ConnectionApiImageResult

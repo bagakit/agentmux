@@ -190,10 +190,11 @@ function parseConnectionApiImageResult(value: unknown, expected: ConnectionApiIm
 export function parseConnectionApiResult<M extends ConnectionApiRpcMethod>(method: M, value: unknown, input: ConnectionApiParamsMap[M]): ConnectionApiResultMap[M] {
   if (method === 'connection.api.image') return parseConnectionApiImageResult(value, input as ConnectionApiImageInput) as ConnectionApiResultMap[M]
   if (method === 'connection.api.identities') {
-    const p = object(value, ['identities', 'mainUnconfirmed']), identities = array(p.identities, 1024).map(parseConnectionApiIdentity)
+    const p = object(value, ['identities', 'mainUnconfirmed', 'bindingsUnconfirmed']), identities = array(p.identities, 1024).map(parseConnectionApiIdentity)
     if (identities.some(v => v.agentSessionId !== (input as { agentSessionId: string }).agentSessionId) || new Set(identities.map(v => v.bindingId)).size !== identities.length || bytes(JSON.stringify(identities)) > CONNECTION_API_LIMITS.responseBytes) fail()
     if (p.mainUnconfirmed !== undefined && p.mainUnconfirmed !== true) fail()
-    return { identities, ...(p.mainUnconfirmed ? { mainUnconfirmed: true } : {}) } as ConnectionApiResultMap[M]
+    if (p.bindingsUnconfirmed !== undefined && p.bindingsUnconfirmed !== true) fail()
+    return { identities, ...(p.bindingsUnconfirmed ? { bindingsUnconfirmed: true } : {}), ...(p.mainUnconfirmed ? { mainUnconfirmed: true } : {}) } as ConnectionApiResultMap[M]
   }
   const operation = method === 'connection.api.inspect' ? object(value, ['operation']).operation : value
   const parsed = operation === null && method === 'connection.api.inspect' ? null : parseConnectionApiOperation(operation)

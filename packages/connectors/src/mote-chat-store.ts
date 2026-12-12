@@ -215,6 +215,11 @@ export class MoteChatStore {
     return this.safe(() => this.database.prepare('SELECT sequence,snapshot_json FROM mote_chat_generation g WHERE space_id=? AND sequence<?' + source + (laneKey === undefined ? '' : ' AND lane_key=?') + (actor === undefined ? '' : " AND json_extract(snapshot_json,'$.generation.actor')=?") + ' ORDER BY sequence DESC LIMIT ?')
       .all(spaceId, before, ...(laneKey === undefined ? [] : [laneKey]), ...(actor === undefined ? [] : [json(actor)]), limit).map(row => generationRow(row as { sequence: unknown; snapshot_json: unknown })))
   }
+  bindingIds(agentSessionId: string): string[] {
+    // Nominate from the indexed Session only. apiBinding checks the current generation and owner.
+    return this.safe(() => this.database.prepare('SELECT binding_id FROM mote_chat_generation WHERE session_id=? AND binding_id IS NOT NULL ORDER BY sequence')
+      .all(agentSessionId).map(row => String(row.binding_id)))
+  }
   allBindings(input: RoomBindingListInput = {}): MoteChatGenerationRow[] {
     const entries = Object.entries(input).filter(([, value]) => value !== undefined), columns = { connectionId: "json_extract(snapshot_json,'$.connectionId')", executionHostId: "json_extract(snapshot_json,'$.generation.executionHostId')", agentSessionId: 'session_id' } as const
     return this.safe(() => this.database.prepare("SELECT sequence,snapshot_json FROM mote_chat_generation WHERE json_extract(snapshot_json,'$.generation.phase')='ready'" + entries.map(([key]) => ` AND ${columns[key as keyof typeof columns]}=?`).join('') + ' ORDER BY sequence')
