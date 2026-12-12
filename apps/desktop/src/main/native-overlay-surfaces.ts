@@ -32,6 +32,23 @@ interface SourceFrame {
   zoom: number
 }
 
+interface FrameRead {
+  current(): boolean
+  bounds: BrowserBounds
+  pixels?: Buffer
+}
+
+function projectionImage(frame: SourceFrame, bounds: BrowserBounds): NativeImage {
+  if (frame.image.isEmpty()) throw new Error('Empty original Renderer frame')
+  const size = frame.image.getSize()
+  // Region bounds are already zoomed window DIP. NativeImage is the SDK's
+  // source pixel plane, so its size ratio supplies DPR exactly once.
+  const x = Math.round(bounds.x * size.width / frame.width), y = Math.round(bounds.y * size.height / frame.height)
+  const right = Math.min(size.width, Math.round((bounds.x + bounds.width) * size.width / frame.width))
+  const bottom = Math.min(size.height, Math.round((bounds.y + bounds.height) * size.height / frame.height))
+  return frame.image.crop({ x, y, width: right - x, height: bottom - y })
+}
+
 async function boundedChromePaint(work: Promise<void>, budget = 1500): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -50,6 +67,7 @@ export class NativeOverlaySurfaces {
   private preparedGeneration = 0
   private frameSubscription: object | undefined
   private pendingFrame: SourceFrame | undefined
+  private reading?: FrameRead
   private frameRunning = false
   private readonly visibilityChanged = (): void => { this.synchronizeFrames() }
   private readonly inputGuards = new Map<WebContentsView, NativeBrowserInputBarrier>()
@@ -290,12 +308,12 @@ export class NativeOverlaySurfaces {
         this.window.contentView.children.includes(projection.view))
   }
 
-  private async paint(projection: Projection, deferCommit = false, sourceCurrent?: () => boolean, firstFrame?: Promise<NativeImage>): Promise<void> {
+  private async paint(projection: Projection, deferCommit = false, source?: FrameRead, firstFrame?: Promise<NativeImage>): Promise<void> {
     const revision = ++projection.revision
-    if (!sourceCurrent) delete projection.framePixels
+    if (!source) delete projection.framePixels
     projection.paintStage = 'Chrome document'
     await projection.ready
-    if (!this.current(projection) || revision !== projection.revision || sourceCurrent && !sourceCurrent()) return
+    if (!this.current(projection) || revision !== projection.revision || source && !source.current()) return
     if (!this.window.contentView.children.includes(projection.view)) {
       projection.paintStage = 'Chrome attachment'
       // Initialize the drawable without covering or intercepting the original workface.
@@ -338,8 +356,15 @@ export class NativeOverlaySurfaces {
     }
     // This is the original Chrome only: WebContents.capturePage excludes its native Browser siblings.
     projection.paintStage = 'Original Chrome frame'
-    const image = await (firstFrame ?? this.window.webContents.capturePage(projection.region.bounds))
-    if (!this.current(projection) || revision !== projection.revision || sourceCurrent && !sourceCurrent()) return
+    if (source) {
+      this.reading = source
+      // A preceding projection may already have let the source advance.
+      if (this.pendingFrame) this.checkReadback(this.pendingFrame)
+    }
+    let image: NativeImage
+    try { image = await (firstFrame ?? this.window.webContents.capturePage(projection.region.bounds)) }
+    finally { if (source && this.reading === source) delete this.reading }
+    if (!this.current(projection) || revision !== projection.revision || source && !source.current()) return
     if (image.isEmpty()) throw new Error('Empty native Chrome frame')
     const png = image.toPNG()
     if (png.length > 8 * 1024 * 1024) throw new Error('Native Chrome frame exceeds byte budget')
@@ -354,14 +379,14 @@ export class NativeOverlaySurfaces {
       image.src = ${JSON.stringify(`data:image/png;base64,${png.toString('base64')}`)};
       await image.decode();
       if (root.dataset.chromeRevision !== revision) return;
-      if (${Boolean(sourceCurrent)}) { root.chromeCandidate = image; return; }
+      if (${Boolean(source)}) { root.chromeCandidate = image; return; }
       document.querySelector('svg').style.display = 'none';
       document.querySelector('img').replaceWith(image);
     })()`)
-    if (sourceCurrent) {
+    if (source) {
       // A stopped/hidden/replaced source can finish decoding later. It cannot install
       // itself: the original Main owner must still authorize this exact frame.
-      if (!this.current(projection) || revision !== projection.revision || !sourceCurrent?.()) return
+      if (!this.current(projection) || revision !== projection.revision || !source.current()) return
       await projection.view.webContents.executeJavaScript(`(() => {
         const root = document.documentElement;
         if (root.dataset.chromeRevision !== ${JSON.stringify(String(revision))} || !root.chromeCandidate) return;
@@ -547,6 +572,7 @@ export class NativeOverlaySurfaces {
         if (this.frameSubscription !== subscription || !this.frameTargets().length) return
         const { width, height } = this.window.getContentBounds()
         this.pendingFrame = { image, subscription, width, height, zoom: this.window.webContents.getZoomFactor() }
+        this.checkReadback(this.pendingFrame)
         void this.drainFrames()
       })
     } catch {
@@ -555,8 +581,21 @@ export class NativeOverlaySurfaces {
     }
   }
 
+  // capturePage may sample a different frame from the one that triggered it.
+  // Once the region changes, even a return to the same pixels needs a fresh
+  // capture. Identical callbacks from the readback itself must stay deduplicated.
+  private checkReadback(frame: SourceFrame): void {
+    const read = this.reading
+    if (!read?.pixels) return
+    try {
+      if (read.pixels.equals(projectionImage(frame, read.bounds).toBitmap())) return
+    } catch { /* The normal drain owns any error on the latest queued frame. */ }
+    delete read.pixels
+  }
+
   private stopFrames(): void {
     if (!this.frameSubscription) return
+    delete this.reading
     this.frameSubscription = undefined
     this.pendingFrame = undefined
     if (this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
@@ -583,14 +622,7 @@ export class NativeOverlaySurfaces {
           if (!this.frameCurrent(frame)) break
           let revision = projection.revision
           try {
-            if (frame.image.isEmpty()) throw new Error('Empty original Renderer frame')
-            const size = frame.image.getSize(), bounds = projection.region.bounds
-            // Region bounds are already zoomed window DIP. NativeImage is the SDK's
-            // source pixel plane, so its size ratio supplies DPR exactly once.
-            const x = Math.round(bounds.x * size.width / frame.width), y = Math.round(bounds.y * size.height / frame.height)
-            const right = Math.min(size.width, Math.round((bounds.x + bounds.width) * size.width / frame.width))
-            const bottom = Math.min(size.height, Math.round((bounds.y + bounds.height) * size.height / frame.height))
-            const image = frame.image.crop({ x, y, width: right - x, height: bottom - y })
+            const image = projectionImage(frame, projection.region.bounds)
             const pixels = image.toBitmap()
             if (projection.framePixels?.equals(pixels)) continue
             // The SDK image only detects relevant pixel changes. capturePage keeps
@@ -598,11 +630,15 @@ export class NativeOverlaySurfaces {
             // skip capture, including callbacks caused by that readback itself.
             const attempts = projection.region.modal ? 1 : 2
             for (let attempt = 1; attempt <= attempts; attempt++) {
-              const painting = this.paint(projection, false, () => this.frameCurrent(frame))
+              const read: FrameRead = { current: () => this.frameCurrent(frame), bounds: projection.region.bounds, pixels }
+              const painting = this.paint(projection, false, read)
               revision = projection.revision
               try {
                 await boundedChromePaint(painting)
-                if (this.frameCurrent(frame) && this.current(projection) && revision === projection.revision) projection.framePixels = pixels
+                if (this.frameCurrent(frame) && this.current(projection) && revision === projection.revision) {
+                  if (read.pixels) projection.framePixels = read.pixels
+                  else delete projection.framePixels
+                }
                 break
               } catch (error) {
                 if (!this.frameCurrent(frame) || !this.current(projection) || revision !== projection.revision) break
@@ -614,7 +650,7 @@ export class NativeOverlaySurfaces {
           }
         }
       }
-    } finally { this.frameRunning = false }
+    } finally { delete this.reading; this.frameRunning = false }
   }
 
   private frameFailed(projection: Projection): void {
