@@ -6,7 +6,7 @@ import { FocusCardConnections, FocusCreationMarks, rememberFocusCardPlacement } 
 import { FocusContextCards, createFocusCardViewport } from '../src/renderer/src/components/FocusContextCards'
 import { FocusCreationBranch } from '../src/renderer/src/components/FocusCreationBranch'
 import { FocusPlacementCard } from '../src/renderer/src/components/FocusPlacementCard'
-import { focusAgentCreations, focusCreationTree, focusSelectedCreations, type FocusCreationEdge } from '../src/renderer/src/lib/focus-agent-creations'
+import { focusAgentCreations, focusCreationDirectory, focusCreationTree, focusSelectedCreations, type FocusCreationEdge } from '../src/renderer/src/lib/focus-agent-creations'
 import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { unobservedFocusContext } from '../src/renderer/src/lib/focus-source-model'
 import { FocusPlacementScope } from '../src/renderer/src/lib/use-focus-context-placements'
@@ -230,7 +230,7 @@ function sourceContext(runtimeId: string, agentSessionId: string, name: string) 
   })
 }
 
-const creationSources: Parameters<typeof focusAgentCreations>[0] = [{
+const creationSources: Parameters<typeof focusCreationDirectory>[0] = [{
   hostId: 'child-host', agentSessionId: 'child', state: 'active',
   history: { executorId: 'executor', workspacePath: '/project', creation: {
     createOperationId: 'create-child', initialPrompt: 'confirmed',
@@ -246,7 +246,7 @@ it.each([4, 40])('indexes only the creation endpoints when one recap changes amo
   const peers = Array.from({ length: count }, (_, i) => i % 4 < 2
     ? sourceContext('peer-' + i, i % 2 ? 'child' : 'creator', 'Other')
     : sourceContext(i % 2 ? 'child-runtime' : 'parent-runtime', 'peer-' + i, 'Other'))
-  const project = () => focusAgentCreations(creationSources, [parent, ...peers, child], [], routes)
+  const project = () => focusAgentCreations(focusCreationDirectory(creationSources, [], routes), [parent, ...peers, child])
   // happy-dom cannot parse nested JSON in the escaped CSS selector. Verify
   // the exact endpoints before using this board's physical placement IDs.
   const renderEdge = (relations: typeof edges) => {
@@ -276,7 +276,7 @@ it.each([4, 40])('indexes only the creation endpoints when one recap changes amo
   await ring(210)
   expect(host.querySelector('.focus-creation-edge')).toBe(edge)
   const renamed = { ...parent, name: 'Reconnected' }
-  const updated = focusAgentCreations(creationSources, [child, ...peers, renamed], [], routes)
+  const updated = focusAgentCreations(focusCreationDirectory(creationSources, [], routes), [child, ...peers, renamed])
   expect(updated.parents.get(to)?.creatorContext).toBe(renamed)
   await renderEdge(focusSelectedCreations(updated, to).edges)
   await vi.waitFor(() => expect(host.querySelector('.focus-creation-edge')?.getAttribute('aria-label')).toBe('Reconnected created Result'))
@@ -287,7 +287,7 @@ it('keeps missing and ambiguous creation endpoints unresolved until the exact or
   const child = sourceContext('child-runtime', 'child', 'Result')
   const wrong = sourceContext('other-runtime', 'creator', 'Other')
   const key = focusContextIdentityKey(child.hostId, child.id)
-  const resolve = (...contexts: typeof parent[]) => focusAgentCreations(creationSources, contexts, [], routes)
+  const resolve = (...contexts: typeof parent[]) => focusAgentCreations(focusCreationDirectory(creationSources, [], routes), contexts)
   expect(resolve(child, wrong).parents.get(key)?.creator).toBeNull()
   expect(resolve(child, parent, { ...parent, id: 'other-position' }).parents.get(key)?.creator).toBeNull()
   expect(resolve(parent, child, { ...child, id: 'other-child' }).parents.size).toBe(0)
@@ -312,7 +312,7 @@ it('links each first visible descendant across an unmounted Agent and stops at c
     history: { creation: { createOperationId: 'create-' + context.id, initialPrompt: 'confirmed' as const,
       createdBy: { owner: { kind: 'local' as const }, agentSessionId: 'child', run: { runId: 'middle-run' } } } }
   }))
-  const read = (...others: typeof root[]) => focusAgentCreations([...creationSources, ...descendants], [root, leaf, sibling, ...others], [], routes)
+  const read = (...others: typeof root[]) => focusAgentCreations(focusCreationDirectory([...creationSources, ...descendants], [], routes), [root, leaf, sibling, ...others])
   const released = read()
   const visible = new Set([from, ...[leaf, sibling].map(row => focusContextIdentityKey(row.hostId, row.id))])
   const query = vi.spyOn(released.index, 'project')
@@ -332,13 +332,13 @@ function forkedChild() {
   const middle = sourceContext('child-runtime', 'child', 'Middle')
   const leaf = sourceContext('child-runtime', 'result', 'Review')
   const parent = sourceContext('parent-runtime', 'creator', 'Original')
-  const creation = focusAgentCreations([...creationSources, {
+  const creation = focusAgentCreations(focusCreationDirectory([...creationSources, {
     hostId: 'child-host', agentSessionId: 'result', state: 'active', history: {
       creation: { createOperationId: 'fork-review', initialPrompt: 'not-requested' },
       forkedFrom: { agentSessionId: 'child', expectedRun: { runId: 'selected-run' },
         expectedNativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'thread' } }
     }
-  }], [parent, middle, leaf], [], routes)
+  }], [], routes), [parent, middle, leaf])
   const key = (item: typeof leaf) => focusContextIdentityKey(item.hostId, item.id)
   return { creation, parent, middle, leaf, key }
 }
@@ -389,7 +389,7 @@ it('leaves a pinned slot asleep across equivalent provenance and wakes it when i
     pinPlacement: { entries: [{ key: 'review', mode: 'both' as const, context: child }], renderPin, onOpen: vi.fn(), onUnpin: vi.fn() } }
   const render = (name: string) => act(async () => {
     const parent = sourceContext('parent-runtime', 'creator', name)
-    const creation = focusAgentCreations(creationSources, [parent, child], [], routes)
+    const creation = focusAgentCreations(focusCreationDirectory(creationSources, [], routes), [parent, child])
     root.render(<FocusContextCards {...cards} creation={creation} />)
   })
   const title = () => host.querySelector('[data-focus-creation-port="incoming"]')?.getAttribute('title')

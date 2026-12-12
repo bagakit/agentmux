@@ -10,7 +10,7 @@ import { installCollaborationCanvasGeometry } from './helpers/collaboration-canv
 import { installCollaborationLayoutLoopback, settleCollaborationCanvas } from './helpers/collaboration-layout-loopback'
 import { AgentCollaborationGraph, type CollaborationSelection, type GraphNode } from '../src/renderer/src/components/AgentCollaborationGraph'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
-import { focusAgentCreations } from '../src/renderer/src/lib/focus-agent-creations'
+import { focusAgentCreations, focusCreationDirectory } from '../src/renderer/src/lib/focus-agent-creations'
 import { collaborationAgents, collaborationCreationPaths, collaborationSubjectKey, type CollaborationAgent, type CollaborationArea, type CollaborationRelation } from '../src/renderer/src/lib/agent-collaboration'
 import { collaborationAgentNode } from '../src/renderer/src/lib/collaboration-presentation'
 import { CollaborationBoundsIndex, collaborationBoundsOverlap } from '../src/renderer/src/lib/collaboration-spatial-index'
@@ -2786,7 +2786,7 @@ it('separates projected paths from direct creation when folding and selecting th
   const spawn = (agentSessionId: string, parent: string) => ({ hostId: 'local', agentSessionId, state: 'active' as const,
     history: { creation: { initialPrompt: 'not-requested' as const, createOperationId: agentSessionId,
       createdBy: { agentSessionId: parent, owner: { kind: 'local' as const }, run: { runId: 'source-run' } } } } })
-  const creation = focusAgentCreations([spawn('middle', 'canvas-0'), spawn('canvas-2', 'middle'), spawn('canvas-3', 'middle')], scene.contexts)
+  const creation = focusAgentCreations(focusCreationDirectory([spawn('middle', 'canvas-0'), spawn('canvas-2', 'middle'), spawn('canvas-3', 'middle')]), scene.contexts)
   const paths = collaborationCreationPaths(creation, new Set(scene.agents.keys()), scene.agents)
   const original = spawn('canvas-1', 'canvas-0')
   scene.relations = [...paths, { id: 'direct', source, target: direct, kind: 'creation', evidence: [{
