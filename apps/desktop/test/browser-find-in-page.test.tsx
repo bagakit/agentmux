@@ -211,6 +211,23 @@ describe('BrowserPane find row', () => {
     } finally { await pane.cleanup() }
   })
 
+  it.each(['empty', 'cleared'])('returns focus to this Browser when the find row is %s', async state => {
+    vi.spyOn(api.browser, 'findInPage').mockResolvedValue(found('navigation-1', 1, 1))
+    const stop = vi.spyOn(api.browser, 'stopFindInPage').mockResolvedValue()
+    const pane = await mountPane()
+    try {
+      await pane.openWithKeyboard()
+      if (state === 'cleared') {
+        await pane.type('needle')
+        await pane.type('')
+        expect(stop).toHaveBeenCalledExactlyOnceWith(tab.browserId, { focusPage: false })
+        await act(async () => pane.button('Close find').click())
+      } else await pane.key({ key: 'Escape' })
+      expect(pane.input()).toBeNull()
+      expect(stop).toHaveBeenLastCalledWith(tab.browserId, { focusPage: true })
+    } finally { await pane.cleanup() }
+  })
+
   it('never lets a slower answer for an earlier query or document replace the current count', async () => {
     const first = deferred<BrowserFindInPageResult>(), second = deferred<BrowserFindInPageResult>()
     const find = vi.spyOn(api.browser, 'findInPage').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
@@ -227,11 +244,18 @@ describe('BrowserPane find row', () => {
       find.mockReturnValueOnce(late.promise)
       await pane.key({ key: 'Enter' })
       await pane.render({ ...tab, navigationId: 'navigation-2', loading: true })
-      await act(async () => late.resolve(found('navigation-1', 7, 7)))
-      expect(pane.count(), 'an answer about the earlier document is void').toBe('1/1')
-      find.mockResolvedValue(found('navigation-2', 3, 4))
+      expect(pane.count(), 'the count belongs to the earlier document').toBe('')
+      find.mockResolvedValue(found('navigation-2', 0, 0))
       await pane.render({ ...tab, navigationId: 'navigation-2' })
       await pane.settle()
+      expect(pane.count()).toBe('0 results')
+      await act(async () => late.resolve(found('navigation-1', 7, 7)))
+      expect(pane.count()).toBe('0 results')
+      const pending = deferred<BrowserFindInPageResult>()
+      find.mockReturnValueOnce(pending.promise)
+      await pane.type('new query')
+      expect(pane.count()).toBe('')
+      await act(async () => pending.resolve(found('navigation-2', 3, 4)))
       expect(pane.count()).toBe('3/4')
     } finally { await pane.cleanup() }
   })
