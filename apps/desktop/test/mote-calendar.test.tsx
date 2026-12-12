@@ -50,18 +50,23 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(now)
 })
 afterEach(async () => { await fixture?.dispose(); fixture = undefined })
+const idleThread = {
+  dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
+  reportingInput: async () => null,
+  hasUnpreparedOccurrence: () => false,
+  isDispatching: () => false,
+  retainRetiredDispatch: async () => false,
+  inspectOccurrence: () => undefined,
+  reconcileOccurrence: async () => undefined
+}
+
 async function owner(records: ContinuousProgressLoop[], readHistory?: FutureProgressInputOwner['readHistory']) {
   fixture = await createScheduleRpcFixture({ records, now: () => now, futureInputs: { authorizeFutureIntent: async () => {}, saveFutureIntent: async () => {}, ...(readHistory ? { readHistory } : {}) } })
   const rpc = fixture.rpc, manager = fixture.manager
   manager.setMoteScheduleScope(async () => ({ moteId: topic.id, directoryPaths: [target.workspacePath] }))
   manager.setMoteScheduleThreads({
     resource: async () => ({ path: target.workspacePath, executors: () => [] }),
-    dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
-    reportingInput: async () => null,
-    hasUnpreparedOccurrence: () => false,
-    isDispatching: () => false,
-    inspectOccurrence: () => undefined,
-    reconcileOccurrence: async () => undefined,
+    ...idleThread,
     readHistory: async query => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null, ...(query.bucketStarts ? { buckets: [] } : {}) })
   })
   vi.spyOn(api.schedule, 'catalog').mockImplementation(() => rpc.call('schedule.catalog', {}))

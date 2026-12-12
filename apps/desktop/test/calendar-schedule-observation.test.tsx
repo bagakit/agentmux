@@ -133,3 +133,29 @@ it('an old read failure cannot replace the newer confirmed action received by th
   expect(api.schedule.pause).toHaveBeenCalledTimes(1)
   expect(api.schedule.list).toHaveBeenCalledTimes(2)
 })
+
+it.each(['other arrangement', 'next page', 'later refresh'])('keeps list failures visible after a confirmed pause (%s)', async scenario => {
+  const records = scenario === 'other arrangement' ? [saved(), saved({ loopId: 'another', prompt: 'Independent arrangement' })] : [saved()]
+  let reject!: (error: Error) => void
+  const list = vi.mocked(api.schedule.list).mockResolvedValueOnce(result(records))
+  if (scenario === 'next page') list.mockResolvedValueOnce({ ...result(records), nextCursor: 'more' })
+  list.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+  await dom.render(<CalendarScheduleControl target={target} />)
+  if (scenario !== 'later refresh') await visibility(false)
+  const paused = saved({ status: 'paused', revision: 2 })
+  vi.spyOn(api.schedule, 'pause').mockImplementation(async params => ({ schedule: { ...paused,
+    lastMutation: { action: 'pause', operationId: params.operationId, expectedRevision: params.expectedRevision } },
+    executionScope: 'connected-host', diskDurability: 'confirmed' }))
+  await click('Pause arrangement')
+  if (scenario === 'later refresh') await advance(5000)
+  await act(async () => reject(Error('List interrupted')))
+  expect(dom.container.textContent).toContain('List interrupted')
+  expect(dom.container.querySelector('[data-schedule-id="original-arrangement"]')?.textContent).toContain('Resume arrangement')
+  if (scenario === 'other arrangement') expect(dom.container.textContent).toContain('Independent arrangement')
+  list.mockResolvedValueOnce(result([paused, ...records.slice(1)]))
+  await click('Retry arrangements')
+  expect(dom.container.textContent).not.toContain('List interrupted')
+  expect(dom.container.querySelector('[data-schedule-state]')?.getAttribute('data-schedule-state')).toBe(records.length > 1 ? 'active' : 'paused')
+  expect(api.schedule.pause).toHaveBeenCalledTimes(1)
+  expect(list).toHaveBeenCalledTimes(scenario === 'next page' ? 4 : 3)
+})
