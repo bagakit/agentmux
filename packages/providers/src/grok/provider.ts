@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { resolveGrokHome } from './home.js'
 import { GROK_LAUNCH_OPTIONS } from './launch-options.js'
 import type { ProviderHookEnvironment, ProviderHookServices, ProviderHookTarget } from '../hook-services.js'
 export { grokInterjection, readGrokAcpQuestion } from './acp-interaction.js'
@@ -141,10 +142,9 @@ function nativeHook({ hookToolFields, formatHookToolOutput, normalizeNativeSessi
  *
  * 单独使用 Hook 文件，按已有回执管理受管声明。仍在用或归属未确认的旧回调保留。
  */
-function planManagedHooks(services: GrokServices, { env, workspacePath }: ProviderHookTarget) {
-  const { executionEnvironmentValue, executionHomeDirectory, executionPath, runScopedHookCommand, hookCommandTimeout } = services
-  const configRoot = executionEnvironmentValue(env, 'GROK_HOME') || join(executionHomeDirectory(env), '.grok')
-  const grokHome = executionPath(configRoot, workspacePath)
+function planManagedHooks(services: GrokServices, target: ProviderHookTarget) {
+  const { runScopedHookCommand, hookCommandTimeout } = services
+  const grokHome = resolveGrokHome(services, target)
   const command = runScopedHookCommand('grok')
   const hooks = Object.fromEntries(GROK_HOOK_EVENTS.map((eventName) => [eventName, [{
     // 工具类事件才有 matcher 语义（它测的是工具名）；grok 明说 Stop/UserPromptSubmit 上的 matcher

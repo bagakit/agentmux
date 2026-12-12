@@ -1,9 +1,9 @@
 import { constants } from 'node:fs'
-import { lstat, open, readdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { lstat, open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { blake3 } from '@noble/hashes/blake3.js'
-import type { FileHandle } from 'node:fs/promises'
+import { resolveGrokHome } from './home.js'
+import type { ProviderHookEnvironment } from '../hook-services.js'
 import type { NativeHistoryItem, NativeHistoryPart, NativeHistoryReadBudget, NativeHistoryReaderContext,
   NativeHistoryTarget, NativeHistoryText, NativeJsonlHistoryReader as BaseReader, NativeJsonlHistoryServices } from '../jsonl-history-services.js'
 
@@ -131,7 +131,7 @@ export function encodeCwdDirname(cwd: string): string {
 
 export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { limit: number },
   ObservationContext extends GrokHistoryTarget, Observation, Item, Reader extends NativeJsonlHistoryReader<Text, Item>>(
-  services: Pick<NativeJsonlHistoryServices<Text, Context, Item>, 'AgentMuxError'> & {
+  services: Pick<NativeJsonlHistoryServices<Text, Context, Item>, 'AgentMuxError'> & ProviderHookEnvironment & {
     NativeJsonlHistoryReader: { open(context: NativeHistoryReaderContext<Context>, budget: NativeHistoryReadBudget): Promise<Reader> }
     readNativeHistoryBytes(file: FileHandle, start: number, size: number, signal: AbortSignal, budget: NativeHistoryReadBudget): Promise<Buffer>
     nativeValues: Pick<NativeJsonlHistoryServices<Text, Context, Item>, 'isNativeText' | 'nativeJsonStringify'> & {
@@ -155,19 +155,24 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
 
   /** Keep the complete available cohort of this exact summary-qualified native Session, including compressed originals. */
   async function grokRecoveryFiles(context: NativeHistoryReaderContext<Context>): Promise<{ files: { id: string; path: string; format: 'file' }[]; gaps: string[]; assertCurrent(): Promise<void> }> {
-    const path = await resolveGrokUpdatesPath(context), directory = dirname(path)
+    const path = await resolveGrokUpdatesPath(context, true), directory = dirname(path)
     await verifyGrokSummaryIdentity(directory, context, { bytesRead: 0, startedAt: Date.now() }, true)
-    const observe = async () => {
-      const observed = []
-      for (const name of (await readdir(directory)).sort()) { const file = await lstat(join(directory, name), { bigint: true }); observed.push([name, file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].map(String).join(':')) }
+    const files: { id: string; path: string; format: 'file' }[] = [], gaps: string[] = []
+    const observe = async (collect = false) => {
+      const observed = [], names = (await readdir(directory)).sort()
+      for (const name of names) {
+        const target = join(directory, name), file = await lstat(target, { bigint: true })
+        observed.push([name, file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].map(String).join(':'))
+        if (!collect) continue
+        if (file.isFile()) files.push({ id: name, path: target, format: 'file' })
+        else gaps.push('RECOVERY_NATIVE_NON_FILE_UNSUPPORTED')
+      }
+      // The summary qualifies the directory, but cannot stand in for the durable stream.
+      // Ask the capture owner for this exact member so it records the original read error.
+      if (collect && !names.includes(GROK_UPDATES_FILE)) files.push({ id: GROK_UPDATES_FILE, path, format: 'file' })
       return JSON.stringify(observed)
     }
-    const before = await observe(), files: { id: string; path: string; format: 'file' }[] = [], gaps: string[] = []
-    for (const name of (await readdir(directory)).sort()) {
-      const target = join(directory, name), attributes = await lstat(target)
-      if (attributes.isFile()) files.push({ id: name, path: target, format: 'file' })
-      else gaps.push('RECOVERY_NATIVE_NON_FILE_UNSUPPORTED')
-    }
+    const before = await observe(true)
     return { files, gaps, assertCurrent: async () => {
       await verifyGrokSummaryIdentity(directory, context, { bytesRead: 0, startedAt: Date.now() }, true)
       if (await observe() !== before) throw new AgentMuxError('The exact native recovery cohort changed during capture. Its original files and Run remain retained.', 'RECOVERY_NATIVE_COHORT_CHANGED')
@@ -202,7 +207,7 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
     const workspacePath = context.workspacePath
     const encodedGroup = encodeCwdDirname(workspacePath)
 
-    const grokHome = context.env.GROK_HOME ? resolve(context.env.GROK_HOME) : join(homedir(), '.grok')
+    const grokHome = resolveGrokHome(services, context)
     const candidate = join(grokHome, 'sessions', encodedGroup, sessionId, GROK_UPDATES_FILE)
 
     try {
@@ -236,7 +241,7 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
       if (!requireStable && (err as NodeJS.ErrnoException).code === 'ENOENT') {
         // Summary absence is ONLY valid when sessionDir is the exact native directory:
         // <grokHome>/sessions/<encoded_cwd>/<nativeSessionId>
-        const grokHome = context.env.GROK_HOME ? resolve(context.env.GROK_HOME) : join(homedir(), '.grok')
+        const grokHome = resolveGrokHome(services, context)
         const encodedGroup = encodeCwdDirname(context.workspacePath)
         const expectedNativeDir = resolve(join(grokHome, 'sessions', encodedGroup, context.source.nativeSessionId))
         if (resolve(sessionDir) !== expectedNativeDir) {

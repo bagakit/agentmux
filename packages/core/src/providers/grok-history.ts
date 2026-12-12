@@ -1,5 +1,6 @@
 import { grokNativeHistory } from '@agentmux/providers/grok/native-history'
 import { grokNativeStatus } from '@agentmux/providers/grok/session-status'
+import { executionEnvironmentValue, executionHomeDirectory, executionPath } from './execution-environment.js'
 import type { AgentProvider } from '../agent-provider.js'
 import { AgentMuxError } from '../errors.js'
 import * as nativeProcess from '../agent-native-process.js'
@@ -24,7 +25,8 @@ const history: {
 } =
   grokNativeHistory<nativeValues.NativeText, AgentProviderSessionHistoryContext, AgentProviderSessionHistoryObservationContext,
     AgentSessionHistoryObservationHandle, AgentSessionHistoryItem, NativeJsonlHistoryReader>({
-    AgentMuxError, NativeJsonlHistoryReader: nativeHistory.NativeJsonlHistoryReader,
+    AgentMuxError, executionEnvironmentValue, executionHomeDirectory, executionPath,
+    NativeJsonlHistoryReader: nativeHistory.NativeJsonlHistoryReader,
     readNativeHistoryBytes: (...args) => nativeHistory.readNativeHistoryBytes(...args), nativeValues,
     observeNativeJsonlHistory, pageMaxBytes: SESSION_HISTORY_MAX_PAGE_BYTES,
     changePageReserveBytes: nativeHistory.NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES
