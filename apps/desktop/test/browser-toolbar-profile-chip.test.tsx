@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { deferred } from './helpers/deferred'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -101,7 +102,7 @@ describe('Browser toolbar Profile chip', () => {
   it.each(['p-third', 'p-client'])('lets a later choice of %s supersede an uncommitted switch on the same Browser', async target => {
     const third = { ...client, id: 'p-third', label: 'Third' }
     port.set({ revision: 2, sequence: 2, folders: [], views: [], profiles: [personal, client, third] })
-    const pending = Promise.withResolvers<Awaited<ReturnType<typeof port.switchProfile>>>()
+    const pending = deferred<Awaited<ReturnType<typeof port.switchProfile>>>()
     port.switchProfile.mockReturnValueOnce(pending.promise)
     await mount(); await openMenu()
     await act(async () => items()[0]!.click())

@@ -1,3 +1,4 @@
+import { deferred } from './helpers/deferred'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
@@ -91,7 +92,7 @@ describe('Profile extensions share the original configuration and native Session
 
   it('keeps an in-flight application and an unconfirmed native dispatch intact when a review closes', async () => {
     const f = await fixture(), review = await f.prepare(await f.source())
-    const asked = Promise.withResolvers<void>(), decision = Promise.withResolvers<boolean>()
+    const asked = deferred<void>(), decision = deferred<boolean>()
     f.manager.extensions.setConfirmationHandler(async () => { asked.resolve(); return decision.promise })
     f.failLoad('after')
     const applying = f.manager.extensions.apply(f.profile.id, review.expectedRevision, review.reviewId)

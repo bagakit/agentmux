@@ -1,3 +1,4 @@
+import { deferred } from './helpers/deferred'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -231,7 +232,7 @@ describe('BrowserDemonstrationRecorder', () => {
     const s = setup()
     await s.start()
     const original = (await s.recorder.stop(browserId))!
-    const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<boolean>()
+    const asked = deferred<void>(), answer = deferred<boolean>()
     const pending = s.recorder.discard(original, async () => { asked.resolve(); return answer.promise })
     await asked.promise
     const current = await s.start()
