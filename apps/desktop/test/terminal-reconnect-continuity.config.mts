@@ -23,7 +23,7 @@ const variants = {
   'accept-newer-reading-cut': { file: regionReading, from: 'checkpoint.throughByte !== cursor.throughByte', to: 'checkpoint.throughByte > cursor.throughByte' },
   'accept-reading-after-gap': { file: terminal, from: 'if (composed.gap) {\n          readingCutKnown = false', to: 'if (composed.gap) {' },
   'ignore-source-reading-placement': { file: terminal, from: 'readingPlacement?.regionId ?? (sessionSource ? undefined : linkOrigin?.regionId)', to: 'sessionSource ? undefined : linkOrigin?.regionId' },
-  'ignore-reading-intent': { file: terminal, from: 'if (!regionId || !stopReadingIntent || newReadingIntent || revealedCaretNonceRef.current !== caretAtMount) return false', to: 'if (!regionId || !stopReadingIntent) return false' },
+  'ignore-reading-intent': { file: terminal, from: 'if (!regionId || !stopReadingIntent || newReadingIntent) return false', to: 'if (!regionId || !stopReadingIntent) return false' },
   'missing-kitty-parser': { file: terminal, from: "kittyKeyboard: 'state-only'", to: 'kittyKeyboard: false' },
   'kitty-query-replies': { file: terminal, from: "kittyKeyboard: 'state-only'", to: 'kittyKeyboard: true' }
 } as const

@@ -6,9 +6,11 @@ import source from './vitest.mote-context.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { owner: string; from: string; to: string; include: string; filter: string }> = {
-  'terminal-reveal-dropped': { owner: 'components/TerminalView.tsx', from: '      terminalRef.current?.scrollToBottom()\n    }\n    target.focus()',
+  'terminal-reveal-dropped': { owner: 'components/TerminalView.tsx', from: '      followLatestRef.current?.()\n    }\n    target.focus()',
     to: '    }\n    target.focus()', include: 'terminal-webgl-visibility.test.tsx', filter: 'an explicit Open terminal handoff' },
-  'terminal-reveal-forgets-memory': { owner: 'components/TerminalView.tsx', from: "      viewportMemoryRef.current = { kind: 'latest' }\n", to: '',
+  'terminal-reveal-forgets-memory': { owner: 'components/TerminalView.tsx',
+    from: "      viewportMemoryRef.current = { kind: 'latest' }\n      applyTerminalViewport(terminal, viewportMemoryRef.current)",
+    to: "      applyTerminalViewport(terminal, { kind: 'latest' })",
     include: 'terminal-webgl-visibility.test.tsx', filter: 'Activity view lands' },
   'terminal-reveal-repeats': { owner: 'components/TerminalView.tsx', from: ' && revealedCaretNonceRef.current !== request.nonce', to: '',
     include: 'terminal-webgl-visibility.test.tsx', filter: 'reveals once' },

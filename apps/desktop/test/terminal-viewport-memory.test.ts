@@ -1,15 +1,9 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   rememberTerminalViewport,
   restoreTerminalViewport
 } from '../src/renderer/src/lib/terminal-viewport-memory'
 import { TerminalLiveOutputQueue } from '@agentmux/client-ui/terminal/live-output'
-
-const terminalView = readFileSync(
-  new URL('../src/renderer/src/components/TerminalView.tsx', import.meta.url),
-  'utf8'
-)
 
 describe('terminal viewport continuity', () => {
   it('restores latest output when the user left at the bottom', () => {
@@ -31,13 +25,6 @@ describe('terminal viewport continuity', () => {
   it('defaults non-finite viewport readings to a usable latest/line target', () => {
     expect(rememberTerminalViewport(Number.NaN, Number.NaN)).toEqual({ kind: 'latest' })
     expect(restoreTerminalViewport({ kind: 'line', line: Number.NaN }, Number.NaN)).toEqual({ kind: 'line', line: 0 })
-  })
-
-  it('wires the memory to the TerminalView visibility boundary', () => {
-    expect(terminalView).toContain('rememberTerminalViewport(buffer.viewportY, buffer.baseY)')
-    expect(terminalView).toContain('restoreTerminalViewport(')
-    expect(terminalView).toContain('terminal.scrollToBottom()')
-    expect(terminalView).toContain('terminal.scrollToLine(target.line)')
   })
 })
 
