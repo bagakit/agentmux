@@ -15,6 +15,7 @@ import { browserProfiles, useBrowserProfiles } from '../../lib/browser-profiles'
 import { browserProfileTextDrafts, createBrowserProfileTextDrafts, profileTextValue, type ProfileTextField } from '../../lib/browser-profile-text-drafts'
 import { browserProfileEnvironmentDescription } from '../../lib/browser-profile-presentation'
 import { useAppStore } from '../../store'
+import { surveyPageOwner } from '../../lib/survey-page-references'
 import { awaitDesktopPresentation, desktopElementVisible, readDesktopOverlays } from '../../lib/desktop-presentation'
 import { tabGroupForTab, workbenchSurfaces } from '../../lib/workbench-tabs'
 import { PROFILE_HUES, ProfileMark, profileTone, assignProfileHues } from '../ProfileMark'
@@ -459,7 +460,13 @@ function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDra
       </section>
 
       <ProfileSites profile={profile} />
-      <div className="browser-profile-editor__anchor" data-profile-section="bookmarks"><BrowserProfileBookmarks profile={profile} active={active} /></div>
+      <div className="browser-profile-editor__anchor" data-profile-section="bookmarks">
+        <BrowserProfileBookmarks profile={profile} active={active} onOpened={browserId => {
+          const state = useAppStore.getState()
+          const page = state.surveyPageReferences.find(item => item.browserId === browserId)
+          if (page && surveyPageOwner(state.tabs, page)?.surface.profileId === profile.id) state.recordSurveyPageOpen(page)
+        }} />
+      </div>
       <div className="browser-profile-editor__anchor" data-profile-section="extensions"><BrowserProfileExtensions profile={profile} /></div>
       <div className="browser-profile-editor__group" data-profile-section="data">
         <BrowserProfileCookieFiles profile={profile} active={active} />
