@@ -4,7 +4,7 @@ import { rpcRecord } from './rpc-data.js'
 import { correctKnowledge } from './knowledge-correction.js'
 import { manageKnowledgeMemory, memoryIndexForLaunch, parseMemoryRequest, type MemoryRequest } from './knowledge-memory.js'
 
-export type MemoryReview = Omit<Extract<MemoryRequest, { action: 'inspect' }>, 'action'>
+export type MemoryReview = Pick<MemoryRequest, 'scopeRef' | 'spaceId' | 'index'>
 export function parseMemoryReview(input: unknown): MemoryReview {
   const request = parseMemoryRequest({ ...rpcRecord(input, ['scopeRef', 'index', 'spaceId']), action: 'inspect' })
   return { scopeRef: request.scopeRef, index: request.index, ...(request.spaceId ? { spaceId: request.spaceId } : {}) }
@@ -32,6 +32,7 @@ async function replay(guarded: boolean, kind: 'withdraw' | 'replace') {
     return { resource: resource(path), result: { status: 'written', revision: version(query.content) } }
   } } as unknown as Pick<AgentMuxRpcClient, 'call'>
   const ref = { scopeRef: 'cold', index: resource('MEMORY.md') }
+  const inspect = () => manageKnowledgeMemory(client, { ...ref, action: 'inspect' })
   const edit = (before: string, after: string) => ({ path: note, expectedResource: resource(note),
     expectedRevision: version(body(note)), before, after, keep: [adjacent] })
   const begin = (action: 'withdraw' | 'replace' | 'reinstate', sourceRef: string, previousTicket?: string) =>
@@ -41,7 +42,7 @@ async function replay(guarded: boolean, kind: 'withdraw' | 'replace') {
   // Reproduce an absent draft. The legacy per-edit flow has no call when nothing was submitted.
   const pending = guarded ? await begin(kind, 'change') : undefined
   if (pending?.ticket) await manageKnowledgeMemory(client, { ...ref, action: 'finish', ticket: pending.ticket, draft: null })
-  const observed = await manageKnowledgeMemory(client, { ...ref, action: 'inspect' })
+  const observed = await inspect()
   const detected = observed.status === 'omitted' && observed.ticket === pending?.ticket
   const launch = memoryIndexForLaunch(body('MEMORY.md'))
   const invalidated = !launch.includes(note) && launch.includes('cold') &&
@@ -49,12 +50,11 @@ async function replay(guarded: boolean, kind: 'withdraw' | 'replace') {
   const preserved = body(note) === old + '\n' + adjacent
   // A repair after reviewing the original decision, followed by a distinct later decision.
   const repair = edit(old, kind === 'withdraw' ? '' : fresh)
-  if (guarded && pending?.ticket) await manageKnowledgeMemory(client, { ...ref, action: 'finish', ticket: pending.ticket, draft: repair })
-  else await correctKnowledge(client, { mode: 'apply', scopeRef: 'cold', sourceRef: 'change', entry: repair })
+  if (!guarded) await correctKnowledge(client, { mode: 'apply', scopeRef: 'cold', sourceRef: 'change', entry: repair })
+  else if (pending?.ticket) await manageKnowledgeMemory(client, { ...ref, action: 'finish', ticket: pending.ticket, draft: repair })
   const removed = '<!-- amux-withdrawn:' + pending?.ticket + ' -->'
-  const checked = await manageKnowledgeMemory(client, { ...ref, action: 'inspect' })
   const repaired = body(note) === (guarded && kind === 'withdraw' ? removed : repair.after) + '\n' + adjacent &&
-    (!guarded || checked.status === (kind === 'withdraw' ? 'withdrawn' : 'current'))
+    (!guarded || (await inspect()).status === (kind === 'withdraw' ? 'withdrawn' : 'current'))
   const later = edit(kind === 'withdraw' ? adjacent : fresh, kind === 'withdraw' ? next + '\n' + adjacent : next)
   let replayRejected = false
   if (guarded) {
@@ -69,8 +69,8 @@ async function replay(guarded: boolean, kind: 'withdraw' | 'replace') {
     }
     if (changed.ticket) await manageKnowledgeMemory(client, { ...ref, action: 'finish', ticket: changed.ticket, draft: later })
   } else await correctKnowledge(client, { mode: 'apply', scopeRef: 'cold', sourceRef: 'approved-later', entry: later })
-  const latest = await manageKnowledgeMemory(client, { ...ref, action: 'inspect' })
-  const subsequent = body(note).trim() === next + '\n' + adjacent && (!guarded || latest.recall === 'current')
+  const subsequent = body(note).trim() === next + '\n' + adjacent &&
+    (!guarded || (await inspect()).recall === 'current')
   return { detected, invalidated, preserved, repaired, subsequent, replayRejected: guarded ? replayRejected : null }
 }
 

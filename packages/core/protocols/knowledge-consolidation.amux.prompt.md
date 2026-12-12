@@ -18,8 +18,9 @@ examples:
 
 ~~~text
 Use MEMORY.md as a map. If the index was omitted or stale, read it at the original home. Check the original and later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
+For [inspect], pass the first MEMORY.md read’s resource to inspect. Use includeContent:true if authorized to read the note. Require current.
 
-Would the next ordinary case change? Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. For authorized lasting changes use amux knowledge memory --help. Begin before drafting, finish and inspect before claiming a save. Only current permits managed reuse.
+Would the next ordinary case change? Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
 
 ## lookup
@@ -27,7 +28,7 @@ Would the next ordinary case change? Capture confirmed decisions, preferences, c
 ~~~text
 Check permission to read, disclose and save separately. Even after a handover, read the current linked original before applying it. Match the project, person, time and exceptions. A name, copied summary or expired exception cannot change the default.
 
-For managed notes run amux knowledge memory --input - with action inspect. Require current and match entryRevision. For unregistered notes check the decision directly. If navigation fails, search only the relevant topic. A superseded draft cannot fill the gap.
+For managed notes run amux knowledge memory --input - with action inspect. Require current and match entryRevision. Reuse the first MEMORY.md resource. With full read access, includeContent:true returns the checked note. For unregistered notes check the decision directly. If navigation fails, search only the relevant topic. A superseded draft cannot fill the gap.
 
 Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only for a missing fact that changes the answer.
 ~~~
@@ -58,7 +59,7 @@ With no new value or no permission, leave the files unchanged. Update the releva
 For a lasting change in a writable Mote, use amux knowledge memory --help. Read the index and original. Keep the same scope key across Agents.
 - For a new decision, begin before drafting with its source and the exact old navigation line (previousTicket for a managed scope). This suspends reuse and immediately blocks a withdrawn rule. Reinstate only on fresh approval.
 - For a missing draft, reuse the ticket after checking the source and latest originals.
-- Finish with the exact edit, or null if missing. Inspect before reporting success.
+- Finish with the exact edit, or null if missing. Use the finish receipts for the saved versions. Inspect on uncertainty or before reuse.
 
 For a scoped Markdown edit outside that flow use amux knowledge correct --help. Use check to diagnose stale text. Match the original Files identity, decision and nearest exception. Keep business IDs separate from revisions. Apply only a unique authorized edit. Exclude obsolete text and temporary overrides. If the entry is current, repair only stale navigation. Recheck the original case, its neighbor and any later override. Report any remaining mismatch.
 
@@ -68,5 +69,5 @@ For manual edits, follow this order. Save and read back the original note before
 ## verify
 
 ~~~text
-Read the exact resource and revision before writing. After each save, read back the exact resource and saved version. On conflict keep the draft and compare the latest original. For partial or unknown outcomes, check both originals and their receipts. Matching bytes alone cannot prove who wrote them. Do not retry blindly. Separate confirmed changes, unresolved writes, later use and measured improvement.
+Read the exact resource and revision before writing. Verify each saved version on the exact resource. Memory and correct already read back their writes. On conflict keep the draft and compare the latest original. For partial or unknown outcomes, check both originals and their receipts. Matching bytes alone cannot prove who wrote them. Do not retry blindly. Separate confirmed changes, unresolved writes, later use and measured improvement.
 ~~~

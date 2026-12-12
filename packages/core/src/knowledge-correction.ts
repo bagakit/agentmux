@@ -32,8 +32,10 @@ const bytes = (text: string) => new TextEncoder().encode(text)
 const digest = (text: string) => fileUploadRevision(bytes(text))
 function invalid(message: string): never { throw new AgentMuxError(message, 'INVALID_CONTROL_REQUEST') }
 function fragment(value: unknown, empty = false): string {
-  if (typeof value !== 'string' || (!empty && !value.trim()) || value.includes('\0') || bytes(value).length > limit ||
-      new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes(value)) !== value) invalid('Use exact UTF-8 Markdown fragments up to 1 MiB.')
+  const message = 'Use exact UTF-8 Markdown fragments up to 1 MiB.'
+  if (typeof value !== 'string' || (!empty && !value.trim()) || value.includes('\0')) invalid(message)
+  const encoded = bytes(value)
+  if (encoded.length > limit || new TextDecoder('utf-8', { ignoreBOM: true }).decode(encoded) !== value) invalid(message)
   return value
 }
 function guards(input: unknown): string[] {
@@ -124,8 +126,9 @@ async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit
     const content = edit.before === null ? edit.after : prior.content.replace(edit.before, () => edit.after)
     const missing = (edit.keep ?? []).flatMap((key, i) => unique(prior.content, key) ? [] : [i])
     if (missing.length) return { ...out, status: 'guard-failed', failedKeep: missing }
-    if (!content.trim() || bytes(content).length > limit || !satisfies(content, edit, out)) return { ...out, status: 'guard-failed' }
-    if (request.mode === 'check') return { ...out, status: 'different', proposedRevision: digest(content) }
+    const encoded = bytes(content)
+    if (!content.trim() || encoded.length > limit || !satisfies(content, edit, out)) return { ...out, status: 'guard-failed' }
+    if (request.mode === 'check') return { ...out, status: 'different', proposedRevision: fileUploadRevision(encoded) }
     return await publishKnowledgeFile(client, edit, content, request.spaceId)
   } catch (error) {
     return { ...out, status: 'unavailable', code: error instanceof AgentMuxError ? error.code : 'OBSERVATION_FAILED' }
@@ -137,8 +140,9 @@ export async function publishKnowledgeFile(client: FilesClient, edit: Pick<Knowl
   content: string, spaceId?: string): Promise<KnowledgeObservation> {
   const out: KnowledgeObservation = { resource: edit.expectedResource, expectedRevision: edit.expectedRevision,
     observedRevision: edit.expectedRevision, write: 'none', status: 'skipped' }
-  if (bytes(content).length > limit) return { ...out, status: 'guard-failed', code: 'CONTENT_TOO_LARGE' }
-  out.proposedRevision = digest(content)
+  const encoded = bytes(content)
+  if (encoded.length > limit) return { ...out, status: 'guard-failed', code: 'CONTENT_TOO_LARGE' }
+  out.proposedRevision = fileUploadRevision(encoded)
   try {
     const fields = { ...target(edit, spaceId), content }
     out.write = 'unknown'

@@ -10,14 +10,14 @@ type Client = Pick<AgentMuxRpcClient, 'call'>
 type Kind = 'replace' | 'withdraw' | 'reinstate'
 type Address = { index: FileReadResource; scopeRef: string; spaceId?: string }
 export type MemoryRequest = Address & (
-  | { action: 'inspect' }
+  | { action: 'inspect'; includeContent?: boolean }
   | { action: 'begin'; kind: Kind; sourceRef: string; path: string; indexRevision: string; previousLine: string | null; previousTicket?: string }
   | { action: 'finish'; ticket: string; draft: KnowledgeEdit | null }
 )
 export type MemoryResult = {
   scopeRef: string; ticket?: string; kind?: Kind; path?: string; indexRevision?: string
   status: 'pending' | 'omitted' | 'current' | 'withdrawn' | 'stale' | 'untracked' | 'conflict' | 'partial' | 'unknown'
-  recall: 'hold' | 'withdrawn' | 'current'; entryRevision?: string; code?: string
+  recall: 'hold' | 'withdrawn' | 'current'; entryRevision?: string; content?: string; code?: string
   entry?: KnowledgeObservation; index?: KnowledgeObservation
 }
 
@@ -82,12 +82,15 @@ export function memoryIndexForLaunch(text: string): string {
 export function parseMemoryRequest(value: unknown): MemoryRequest {
   const action = rpcRecord(value).action
   const fields = action === 'begin' ? ['kind', 'path', 'sourceRef', 'indexRevision', 'previousLine', 'previousTicket']
-    : action === 'finish' ? ['ticket', 'draft'] : []
+    : action === 'finish' ? ['ticket', 'draft'] : action === 'inspect' ? ['includeContent'] : []
   const p = rpcRecord(value, ['action', 'scopeRef', 'spaceId', 'index', ...fields])
   const index = { ...parseFileReadResource(p.index) }
   if (index.path.split('/').at(-1) !== 'MEMORY.md') fail('Use MEMORY.md in the original Zone.')
   const base = { index, scopeRef: scope(p.scopeRef), ...(p.spaceId === undefined ? {} : { spaceId: rpcString(p.spaceId, 'Space') }) }
-  if (action === 'inspect') return { ...base, action }
+  if (action === 'inspect') {
+    if (p.includeContent !== undefined && typeof p.includeContent !== 'boolean') fail('includeContent must be boolean.')
+    return { ...base, action, ...(p.includeContent ? { includeContent: true } : {}) }
+  }
   if (action === 'begin') {
     const path = pathOf(p.path)
     const previousLine = p.previousLine === null ? null : rpcString(p.previousLine, 'Exact old index line')
@@ -167,7 +170,8 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
       // A concurrent withdrawal can arrive while the original is being read.
       if ((await observeKnowledgeFile(client, address(q), q.spaceId)).revision !== index.revision)
         return { ...result, status: 'stale', code: 'INDEX_CHANGED' }
-      return { ...result, status: 'current', recall: 'current', entryRevision: doc.revision }
+      return { ...result, status: 'current', recall: 'current', entryRevision: doc.revision,
+        ...(q.includeContent ? { content: doc.content } : {}) }
     }
     if (previous.ticket !== q.ticket || previous.revision !== null) return conflict('STALE_TICKET')
     if (!q.draft) {
