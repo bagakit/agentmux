@@ -201,7 +201,9 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
         <SegmentedControl aria-label="Source type" value={document ? 'document' : 'chat'}
           options={[{ value: 'chat', label: 'Chats', disabled: document && (!!chats.size || !!id) },
             { value: 'document', label: 'Documents', disabled: !document && (!!chats.size || !!id) }]}
-          onValueChange={type => retain({ document: type === 'document', manual: undefined })} />
+          onValueChange={type => {
+            if ((type === 'document') !== document) retain({ document: type === 'document', manual: undefined })
+          }} />
         {(chats.size > 0 || id) && <small>Save or clear the current selection to switch source types.</small>}
       </div>}
       {document ? <div className="context-detail">
