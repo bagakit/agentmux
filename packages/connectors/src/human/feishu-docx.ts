@@ -1,0 +1,61 @@
+import { AgentMuxError, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
+import { accountIdFor, listAccounts } from './account-store.js'
+import { request, userIdentity } from './feishu.js'
+
+const adapterId = 'feishu-docx'
+const path = '/drive/v1/metas/batch_query?user_id_type=open_id'
+function invalid(): never {
+  throw new AgentMuxError('Check the document token, original account and Drive metadata permission. The last observation is retained.', 'FEISHU_DOCUMENT_UNCONFIRMED')
+}
+
+// The platform exposes only the last modification at second precision. A
+// watermark acknowledges that observation, never a complete revision history.
+function mark(source: ContextSource, from: number) {
+  if (source.adapterId !== adapterId || !/^[a-zA-Z0-9_-]{1,256}$/u.test(source.channelId) ||
+      !Number.isSafeInteger(from) || from < 0) invalid()
+  return JSON.stringify([source.accountId, source.channelId, from])
+}
+
+function resume(source: ContextSource, cursor: string | null) {
+  if (cursor === null) return 0
+  let data: unknown
+  try { data = JSON.parse(cursor) } catch { invalid() }
+  if (!Array.isArray(data) || mark(source, data[2]) !== cursor) invalid()
+  return data[2] as number
+}
+
+export function createFeishuDocumentChannel(directory?: string): UserContextChannel {
+  return {
+    adapterId, capabilities: ['account', 'document', 'automation'], automationEvents: ['document'],
+    async accounts() { return { ...await listAccounts(directory, 'feishu'), adapterId } },
+    async account(signal, expected) { return (await userIdentity(directory, signal, expected)).accountId },
+    openWindow(source, cursor, range) {
+      if (range) invalid()
+      return mark(source, resume(source, cursor))
+    },
+    openLiveWindow: mark,
+    async collect(source, cursor, assertCurrent, signal, options) {
+      const from = resume(source, cursor)
+      const prior = mark(source, from)
+      const { token, accountId } = await userIdentity(directory, signal, source.accountId)
+      await assertCurrent()
+      signal?.throwIfAborted()
+      const body = JSON.stringify({ request_docs: [{ doc_token: source.channelId, doc_type: 'docx' }] })
+      const { metas, failed_list: failed } = await request(path, token, signal, { kind: 'metadata', body })
+      if (failed !== undefined && (!Array.isArray(failed) || failed.length) || !Array.isArray(metas) || metas.length !== 1) invalid()
+      const meta = metas[0]
+      if (meta?.doc_type !== 'docx' || meta.doc_token !== source.channelId ||
+          !accountIdFor('feishu', meta.latest_modify_user) ||
+          typeof meta.latest_modify_time !== 'string' || !/^[1-9]\d{0,10}$/u.test(meta.latest_modify_time)) invalid()
+      const at = Number(meta.latest_modify_time) * 1000
+      if (at > Date.now()) invalid()
+      if (at < from) return { events: [], cursor: prior, more: false }
+      const senderId: string = meta.latest_modify_user
+      const event: ContextSignal = {
+        id: 'change-' + meta.latest_modify_time, at, senderId, text: '', kind: 'document',
+        ...(options?.automation && senderId !== accountId && { automationEvent: 'document' })
+      }
+      return { events: [event], cursor: mark(source, at + 1), more: false }
+    }
+  }
+}

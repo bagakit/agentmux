@@ -65,7 +65,12 @@ export function readMatches(db:DatabaseSync, input:MatchRequest, sub:ContextSubs
     const hit = describe(sequence,event,read,mention)
     if (!event || hit.state==='unavailable') return {receiptId,source,hit}
     const result:AutomationHookResultMap['automation.hit'] = {receiptId,source,hit}
-    if (read==='full' && !event.retained) result.event = event
+    // A document observation consists only of its native metadata. Never
+    // project another field, even when the subscription allows full text.
+    if (event.kind === 'document') {
+      const {id, at, senderId} = event
+      result.event = {id, at, senderId, kind:'document', text:''}
+    } else if (read==='full' && !event.retained) result.event = event
     if (before || after) {
       const page = around(db,{ref:{source,sequence},before,after},{read})
       result.neighbors = page.items.filter(item=>item.ref.sequence!==sequence).map(item => {

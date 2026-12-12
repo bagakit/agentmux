@@ -1,4 +1,4 @@
-import { parseAutomationHookParams, type AutomationHookMethod, type AutomationHookParamsMap, type AutomationHookPort, type AutomationHookReceipt,
+import { parseAutomationHookParams, type AutomationHook, type AutomationHookEvent, type AutomationHookMethod, type AutomationHookParamsMap, type AutomationHookPort, type AutomationHookReceipt,
   type AutomationHookResultMap, type ContextSubscription, type UserContextCaller } from '@agentmux/core'
 import type { createMoteContext } from './context/mote/index.js'
 import { denied, type ContextStore } from './context/store.js'
@@ -11,7 +11,13 @@ export type HookOccurrence = Pick<AutomationHookReceipt, 'scheduleId' | 'submiss
 export class AutomationHooks implements AutomationHookPort {
   constructor(private readonly context: Pick<ContextStore, 'exists' | 'list' | 'hooks' | 'get'>,
     private readonly role: Pick<ReturnType<typeof createMoteContext>, 'authorize' | 'withHookRole'>,
-    private readonly supported: (adapter:string) => boolean = () => false, private readonly runner?:HookRunner) {}
+    private readonly supported: (adapter:string) => boolean = () => false, private readonly runner?:HookRunner,
+    private readonly eventTypes?: (adapter:string) => readonly AutomationHookEvent[] | undefined) {}
+
+  private describe(hook: AutomationHook): AutomationHook {
+    const events = hook.executable && this.eventTypes?.(hook.source.adapterId)
+    return events ? { ...hook, eventTypes: [...events] } : hook
+  }
 
   async call<M extends AutomationHookMethod>(method: M, raw: AutomationHookParamsMap[M], caller: UserContextCaller): Promise<AutomationHookResultMap[M]> {
     const params = structuredClone(parseAutomationHookParams(method, raw))
@@ -71,13 +77,17 @@ export class AutomationHooks implements AutomationHookPort {
         if (!this.context.exists) denied()
         const { subscription } = this.context.get(params.subscriptionId)
         const executable = !subscription.scope?.range && this.supported(subscription.source.adapterId)
+        if (params.enabled && params.rule && executable) {
+          const events = this.eventTypes?.(subscription.source.adapterId)
+          if (events ? !events.includes(params.rule.event) : params.rule.event === 'document') denied()
+        }
         const result = this.context.hooks.set(params, mote, executable, !!caller.agent,subscription)
         if (subscription.receiving && params.rule && params.enabled) this.runner?.wake()
-        return result as AutomationHookResultMap[M]
+        return this.describe(result) as AutomationHookResultMap[M]
       }
       const page = this.context.exists ? this.context.list(params.target, mote, params.after,params.subscriptionId,!!caller.agent) : { subscriptions: [], next: null }
       const hooks = page.subscriptions.length ? this.context.hooks.list(page.subscriptions,this.supported,!!caller.agent) : []
-      return { hooks, next: page.next } as AutomationHookResultMap[M]
+      return { hooks: hooks.map(hook => this.describe(hook)), next: page.next } as AutomationHookResultMap[M]
     })
   }
 
