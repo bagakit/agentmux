@@ -88,6 +88,10 @@ export function SourceAccount({ source }: { source: Account }) {
   return adapter && <AccountEditor selection={{ adapter }} original={source} active />
 }
 
+function accountSelection(adapter: HumanAdapter, accountId: string, fromFile: boolean): Selection {
+  return fromFile ? { adapter, file: true, expectedFileAccount: accountId } : { adapter, accountId }
+}
+
 export function AccountPicker({ initialAdapter, initialAccountId, initialFile, ...props }: AccountEvents & {
   active: boolean; initialAdapter?: string | undefined; initialAccountId?: string | undefined; initialFile?: true | undefined
 }) {
@@ -95,8 +99,7 @@ export function AccountPicker({ initialAdapter, initialAccountId, initialFile, .
     const adapter = humanAdapter(initialAdapter ?? '')
     // A verified draft seeds this editor only on mount. Only a navigation target can request a switch.
     const accountId = initialAccountId ?? props.initialAccount
-    if (adapter && initialFile && accountId) return { adapter, file: true, expectedFileAccount: accountId }
-    if (adapter) return { adapter, ...(accountId && { accountId }) }
+    if (adapter) return accountId ? accountSelection(adapter, accountId, !!initialFile) : { adapter }
   }
   const [selected, select] = useState(initialSelection)
   const target = initialAdapter && JSON.stringify([initialAdapter,initialAccountId,initialFile])
@@ -115,7 +118,12 @@ export function AccountPicker({ initialAdapter, initialAccountId, initialFile, .
   return selected ? <div className="context-account-picker">
     {!props.initialAccount && <div><Button onClick={changeAccount}>Change account</Button></div>}
     {requested && <p role="status">Your {selected.adapter.name} draft is still open. Choose Change account to switch to {requested.name}{initialAccountId && <> <code>{initialAccountId}</code></>}.</p>}
-    <AccountEditor selection={selected} changeAccount={changeAccount} {...props} />
+    <AccountEditor selection={selected} changeAccount={changeAccount} {...props}
+      onVerified={(adapterId, accountId, fromFile) => {
+        // A retry clears the grant draft, but the same file selection must still verify the original account.
+        if (fromFile || selected.file) select(accountSelection(selected.adapter, accountId, fromFile))
+        props.onVerified(adapterId, accountId, fromFile)
+      }} />
   </div> : <HumanDirectory active={props.active} open={value => { acknowledge(target); select(value) }} />
 }
 
