@@ -34,7 +34,11 @@ const changes: Record<string, Edits | Edits[]> = {
   'pending-replaces-session-cut': { file: 'storage-recovery-coverage.ts', edits: [['&& gap.code === pendingCapture', '&& source.id === providerSource && gap.code === pendingCapture']] },
   'alternate-pending-cuts': { file: 'storage-backup-scheduler.ts', edits: [['return Math.min(last.due, first.due - first.cooldown + maximumRetryDelay)', 'return own.due']] },
   'ignore-native-digest-work': { file: 'storage-recovery.ts', edits: [['hashedBytes += hashed.bytes', 'hashedBytes += 0']] },
+  'ignore-rechecked-bytes': { file: 'storage-recovery.ts', edits: [['if (cost) cost.hashedBytes += actual.bytes', '']] },
+  'drop-racing-cohort': { file: 'storage-backup-scheduler.ts', edits: [[", 'RECOVERY_NATIVE_COHORT_CHANGED'", '']] },
   'ignore-session-digest-work': { file: 'storage-backup-scheduler.ts', edits: [['digestPacedSources.includes(id)', 'id === providerSource']] },
+  'ignore-message-digest-work': { file: 'storage-backup-scheduler.ts', edits: [['digestPacedSources.includes(id)', "id !== 'core.message-intents' && digestPacedSources.includes(id)"]] },
+  'join-unrelated-journal': { file: 'storage-backup-scheduler.ts', edits: [['(id !== sessionSource && id !== providerSource)', '!digestPacedSources.includes(id)']] },
   'skip-session-pending': { file: 'storage-recovery.ts', edits: [['if (selected.has(sourceId) || !this.scheduler?.pendingSource(sourceId))', 'if (sourceId === sessionSource || selected.has(sourceId) || !this.scheduler?.pendingSource(sourceId))']] },
   'prune-published-receipt': { file: 'storage-recovery.ts', edits: [['if (publishedId) ordinary.add(publishedId)', '']] },
   'ignore-partial-digest-work': { file: 'storage-backup-scheduler.ts', edits: [['resourceGaps.get(id), cost)', 'resourceGaps.get(id), elapsedMs)']] },
@@ -128,6 +132,9 @@ const changes: Record<string, Edits | Edits[]> = {
   'format-rebind': { file: 'agent-session-store.ts', edits: [[" || member.kind !== (member.id === 'database' ? 'session-database' : 'file')", '']] },
   'native-subject-rebind': { file: '../../providers/src/claude/native-catalog.ts', edits: [['original.source.nativeHandle.sessionId !== context.source.nativeSessionId', 'false']] },
   'forget-cohort-frontier': { file: '../../providers/src/grok/native-history.ts', edits: [['if (await observe() !== before)', 'if (false)']] },
+  'forget-missing-native-stream': { file: '../../providers/src/grok/native-history.ts', edits: [['if (collect && !names.includes(GROK_UPDATES_FILE))', 'if (false)']] },
+  'rescan-native-members': { file: '../../providers/src/grok/native-history.ts', edits: [['const before = await observe(true)', 'await observe(); const before = await observe(true)']] },
+  'use-ambient-grok-profile': { file: '../../providers/src/grok/home.ts', edits: [["executionEnvironmentValue(env, 'GROK_HOME')", "executionEnvironmentValue(undefined, 'GROK_HOME')"]] },
   'scan-application-data': { file: 'storage-recovery-sources.ts', edits: [['path !== directory && !selected', 'false']] }
 }
 if (mutation && !changes[mutation]) throw Error('Unknown backup causal mutation')

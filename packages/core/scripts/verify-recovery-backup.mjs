@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 23 : 75, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 23 : 80, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -87,11 +87,13 @@ try {
     ['miss-reattached-source', 'bounds subscription gaps'],
     ['reopen-live-watches', 'keeps asynchronous journal watch'], ['repeat-async-watch-failure', 'keeps asynchronous journal watch'],
     ['miss-partial-watch-recovery', 'rechecks a recovered journal root'],
-    ['ignore-native-digest-work', 'coalesces repeated native'], ['pending-replaces-native-binding', 'coalesces repeated native'],
+    ['ignore-native-digest-work', 'charges every completed digest'], ['pending-replaces-native-binding', 'coalesces repeated native'],
     ['ignore-session-digest-work', 'coalesces large Session'], ['skip-session-pending', 'coalesces large Session'],
+    ['ignore-message-digest-work', 'coalesces message journal'], ['join-unrelated-journal', 'paces a dirty message journal'],
     ['prune-published-receipt', 'keeps the published receipt'],
     ['pending-replaces-session-cut', 'racing Session receipt'], ['alternate-pending-cuts', 'joins staggered dirty cuts'],
     ['ignore-partial-digest-work', 'limits native digest deferral'],
+    ['ignore-rechecked-bytes', 'charges every completed digest'], ['drop-racing-cohort', 'retries a changed native cohort'],
     ['publish-idle-cut', 'keeps the previous cut on a notification'], ['repeat-slow-source', 'paces expensive successful sources'],
     ['read-manifests-twice', 'charges retention object checks'], ['sqlite-default-steps', 'bounds synchronous volume checks'],
     ['probe-repeated-references', 'charges retention object checks'], ['ignore-concurrent-disk-use', 'yields SQLite staging'],
@@ -100,6 +102,8 @@ try {
     ['weak-manifest-ack', 'strict manifest directory'], ['accept-corrupt-object', 'never becomes a verified member'],
     ['format-rebind', 'cannot select file-format'], ['native-subject-rebind', 'native backup qualification'],
     ['forget-cohort-frontier', 'Grok retains the whole'], ['scan-application-data', 'scan only the composing owner'],
+    ['forget-missing-native-stream', 'Grok resolves the original'], ['rescan-native-members', 'Grok retains the whole'],
+    ['use-ambient-grok-profile', 'Grok resolves the original'],
     ['skip-staging-reclamation', 'reclaims a killed capture'], ['staging-without-lock', 'reclaims a killed capture'],
     ['backup-consumes-reserve', 'before backup yields to low headroom'], ['retain-source-staging-until-publication', 'before starting the next'],
     ['forget-capacity-gapped-source', 'resumes a capacity-gapped original source'],

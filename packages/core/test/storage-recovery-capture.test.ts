@@ -836,6 +836,12 @@ it('keeps the published receipt through a clock rollback without permanently pin
   } finally { vi.useRealTimers() }
 })
 
+// Some filesystems require a second digest after publication. Allow the
+// observed large reads at one MiB/s, plus one second for small siblings.
+function digestWindowMs(bytes: number) {
+  return (Math.ceil(bytes / (1024 * 1024)) + 1) * 1000
+}
+
 it('coalesces large Session cuts while drafts, manual captures and the original receipt stay available', async ({ task }) => {
   const path = await root(), draft = join(path, 'draft')
   await writeFile(draft, 'before')
@@ -879,7 +885,7 @@ it('coalesces large Session cuts while drafts, manual captures and the original 
     expect(manifest.sources.find(s => s.id === 'draft')!.members[0]!.sha256).toBe(recoveryDigest('after'))
     expect(await read(first.generationId)).toMatchObject({ run: original.run, updatedAt: 1 })
     recovery.changed(sessions.id)
-    const next = await automatic(35_000)
+    const next = await automatic(digestWindowMs(initialBytes) - 30_000)
     expect(next.gaps).toEqual([])
     expect(await read(next.generationId)).toMatchObject({ run: original.run, updatedAt: 2 })
     expect(recovery.status().pending).toBe(false)
@@ -891,6 +897,90 @@ it('coalesces large Session cuts while drafts, manual captures and the original 
     expect(await read(manual.generationId)).toMatchObject({ run: original.run, updatedAt: 3 })
     Object.assign(task.meta, { benchmark: { sessionCoalescing: { initialBytes, interimBytes, captures: captures.mock.calls.length } } })
   } finally { vi.useRealTimers() }
+})
+
+it('coalesces message journal digests while preserving saved inputs, pending coverage and explicit captures', async ({ task }) => {
+  const path = await root(), draft = join(path, 'draft')
+  const queue = new DurableAgentMuxMessageQueue(join(path, 'messages.ndjson')), expectedRun = { runId: 'original-run' }
+  const save = (submissionId: string) => queue.savePromptInput({
+    key: { kind: 'prompt', agentSessionId: 'recipient', expectedRun, submissionId },
+    admissionIntent: { kind: 'manual-actor', expectedRun }, execution: 'immediate',
+    environment: { providerId: 'codex', executorId: 'codex' }, source: { kind: 'prompt', authorHuman: true, prompt: submissionId }
+  })
+  await writeFile(draft, 'before')
+  await save('first')
+  const db = new DatabaseSync(queue.path)
+  try { db.exec('CREATE TABLE history (body BLOB); INSERT INTO history VALUES(zeroblob(31 * 1024 * 1024))') }
+  finally { db.close() }
+  const journal = queue.storageRecoverySource(), captures = vi.spyOn(journal, 'capture')
+  const recovery = owner(path, [journal, fileSource('draft', draft)], 1)
+  const inputs = async (generationId: string) => {
+    const { manifest } = await recovery.readManifest(generationId)
+    const members = manifest.sources.find(source => source.id === journal.id)!.members
+    const open = (id: string) => new DatabaseSync(recovery.blobPath(members.find(member => member.id === id)!.sha256), { readOnly: true })
+    const saved = open('journal'), mutex = open('mutex')
+    try {
+      expect(saved.prepare('SELECT incarnation FROM metadata').get()).toEqual(mutex.prepare('SELECT incarnation FROM journal_format').get())
+      return saved.prepare("SELECT json_extract(json,'$.intent.key.submissionId') AS id FROM records WHERE json_extract(json,'$.kind')='input-intent' ORDER BY sequence").all().map(row => row.id)
+    } finally { saved.close(); mutex.close() }
+  }
+  let hashed = 0
+  control.hashed = bytes => { hashed += bytes }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  const automatic = (ms: number) => {
+    vi.advanceTimersByTime(ms)
+    expect(recovery.status().state).toBe('capturing')
+    return recovery.capture({ changedOnly: true })
+  }
+  try {
+    recovery.changed()
+    const first = await automatic(30_000), initialBytes = hashed
+    expect(first.gaps).toEqual([])
+    expect(initialBytes).toBeGreaterThanOrEqual(31 * 1024 * 1024)
+    const current = await save('second')
+    await writeFile(draft, 'after')
+    recovery.changed()
+    const interim = await automatic(30_000), interimBytes = hashed - initialBytes
+    expect(captures).toHaveBeenCalledTimes(1)
+    expect(interimBytes).toBe(0)
+    expect(interim.gaps).toEqual([{ sourceId: journal.id, code: 'RECOVERY_CAPTURE_PENDING' }])
+    expect(recovery.status()).toMatchObject({ pending: true, issue: null })
+    expect(await queue.inspectInput({ key: current!.intent.key })).toEqual(current)
+    expect(await inputs(first.generationId)).toEqual(['first'])
+    expect(await inputs(interim.generationId)).toEqual(['first'])
+    recovery.changed(journal.id)
+    const next = await automatic(Math.max(30_000, digestWindowMs(initialBytes) - 30_000))
+    expect(next.gaps).toEqual([])
+    expect(await inputs(next.generationId)).toEqual(['first', 'second'])
+    expect((await recovery.list()).map(item => item.generationId)).toEqual([next.generationId])
+    expect(recovery.status().pending).toBe(false)
+    await save('third')
+    recovery.changed(journal.id)
+    expect(await inputs((await recovery.capture()).generationId)).toEqual(['first', 'second', 'third'])
+    Object.assign(task.meta, { benchmark: { messageCoalescing: { initialBytes, interimBytes, captures: captures.mock.calls.length } } })
+  } finally { vi.useRealTimers() }
+})
+
+it('paces a dirty message journal independently of the Session and native binding deadline', () => {
+  const journal = 'core.message-intents', session = 'core.sessions', history = 'provider.native'
+  const ids = [journal, session, history]
+  const cuts: string[][] = []
+  const scheduler = new BackupScheduler(new Map(ids.map(id => [id, fileSource(id, id)])), () => {
+    const selected = scheduler.begin(true, true)!
+    cuts.push([...selected])
+    scheduler.published(selected, [], new Map())
+    scheduler.finish()
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    scheduler.published(undefined, [], new Map(ids.map((id, index) =>
+      [id, { elapsedMs: 1, hashedBytes: [190, 270, 300][index]! * 1024 * 1024 }])))
+    scheduler.changed()
+    vi.advanceTimersByTime(190_000)
+    expect(cuts.splice(0)).toEqual([[journal]])
+    vi.advanceTimersByTime(110_000)
+    expect(cuts).toEqual([[session, history]])
+  } finally { scheduler.dispose(); vi.useRealTimers() }
 })
 
 it('joins staggered dirty cuts without repeating large reads or pulling retries forward', () => {
@@ -1075,7 +1165,7 @@ it.for([false, true])('coalesces repeated native reads and preserves the origina
     try { writeSync(fd, Buffer.from('changed'), 0, 7, size / 2) } finally { closeSync(fd) }
     await appendFile(history, 'b')
     recovery.changed(native.id)
-    const capturing = automatic(6_000)
+    const capturing = automatic(digestWindowMs(initialBytes) - 59_000)
     expect(recovery.status().issue).toBe(issue)
     const latest = await capturing
     const refreshWorkerBytes = hashed - initialBytes - interimWorkerBytes
@@ -1089,14 +1179,16 @@ it.for([false, true])('coalesces repeated native reads and preserves the origina
     expect(await member(latest.generationId)).toMatchObject(expected)
     await appendFile(history, 'c')
     recovery.changed(native.id)
+    const beforeManual = hashed
     const manual = await recovery.capture()
+    const manualBytes = hashed - beforeManual
     expect(recovery.status().pending).toBe(false)
     expect(await member(manual.generationId)).toMatchObject(await hashRecoveryFile(history))
 
     // Reusing the large file must not extend the delay for a small sibling.
     const sibling = join(dirname(history), 'note')
     hashed = 0
-    for (const [delay, text] of [[65_000, 'small'], [30_000, 'next']] as const) {
+    for (const [delay, text] of [[digestWindowMs(manualBytes), 'small'], [30_000, 'next']] as const) {
       await writeFile(sibling, text)
       recovery.changed(native.id)
       const cut = await automatic(delay)
@@ -1138,6 +1230,56 @@ it('charges retention object checks to distinct objects even across many identic
   await writeFile(blob, 'tampered')
   await expect(recovery.retentionPreview({ ordinaryGenerations: 1 })).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
   expect((await recovery.list()).length).toBe(9)
+})
+
+it('retries a changed native cohort without a second notification or a new draft capture', async () => {
+  const path = await root(), file = join(path, 'native'), draft = join(path, 'draft')
+  await writeFile(file, 'original')
+  await writeFile(draft, 'saved')
+  const history = fileSource('provider.native', file), editor = fileSource('draft', draft)
+  const recovery = owner(path, [history, editor])
+  const code = 'RECOVERY_NATIVE_COHORT_CHANGED'
+  history.capture.mockRejectedValueOnce(Object.assign(Error('capture raced a write'), { code }))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    recovery.changed()
+    const first = await recovery.capture()
+    expect(first.gaps).toEqual([{ sourceId: history.id, code }])
+    expect(recovery.status().pending).toBe(true)
+    vi.advanceTimersByTime(30_000)
+    expect(recovery.status().state).toBe('capturing')
+    const next = await recovery.capture({ changedOnly: true })
+    expect(next.gaps).toEqual([])
+    expect(next.memberCount).toBe(2)
+    expect(history.capture).toHaveBeenCalledTimes(2)
+    expect(editor.capture).toHaveBeenCalledTimes(1)
+    expect(recovery.status().pending).toBe(false)
+  } finally { vi.useRealTimers() }
+})
+
+it('charges every completed digest once even when publication fails or a cold owner finds the same bytes', async () => {
+  const path = await root(), file = join(path, 'native'), size = 8 * 1024 * 1024
+  const source = fileSource('provider.native', file)
+  await writeFile(file, Buffer.alloc(size, 7))
+  const published = vi.spyOn(BackupScheduler.prototype, 'published')
+  let hashed = 0
+  control.hashed = bytes => { hashed += bytes }
+  try {
+    for (const step of ['link-failure', 'first-publication', 'cold-duplicate']) {
+      const fail = step === 'link-failure'
+      const recovery = owner(path, [source])
+      control.backupIo = operation => {
+        if (fail && operation === 'link') throw Object.assign(Error('link refused'), { code: 'ENOSPC' })
+      }
+      recovery.changed()
+      hashed = 0
+      const result = await recovery.capture()
+      expect(result.gaps).toEqual(fail ? [{ sourceId: source.id, code: 'ENOSPC' }] : [])
+      expect(hashed).toBeGreaterThanOrEqual(size)
+      expect(published.mock.calls.at(-1)![2].get(source.id)?.hashedBytes).toBe(hashed)
+      await recovery.dispose()
+    }
+  } finally { published.mockRestore() }
 })
 
 it('hashes a large cut outside the Host and rechecks the published bytes if the link changes', async () => {
@@ -1465,14 +1607,50 @@ it('Grok retains the whole summary-qualified cohort and detects late members or 
   const context = { source: { providerId: 'grok', nativeSessionId: 'native-original' }, workspacePath: path, env: {}, signal, command: '', args: [], limit: 1, transcriptPath: join(directory, 'updates.jsonl') }
   await writeFile(context.transcriptPath, '{}\n'); await writeFile(join(directory, 'summary.json'), JSON.stringify({ info: { id: 'native-original', cwd: path } }))
   await writeFile(join(directory, 'chat_history.jsonl.gz'), 'synthetic-compressed-original')
+  const scan = vi.spyOn(await import('node:fs/promises'), 'readdir')
   const cohort = await grokRecoveryFiles(context)
   expect(cohort.files.map(file => file.id)).toEqual(['chat_history.jsonl.gz', 'summary.json', 'updates.jsonl'])
   if (!cohort.assertCurrent) throw Error('Missing cohort verification')
-  await cohort.assertCurrent(); await writeFile(join(directory, 'late-original'), 'late')
+  try {
+    await cohort.assertCurrent()
+    expect(scan.mock.calls.filter(([path]) => path === directory)).toHaveLength(2)
+  } finally { scan.mockRestore() }
+  await writeFile(join(directory, 'late-original'), 'late')
   await expect(cohort.assertCurrent()).rejects.toMatchObject({ code: 'RECOVERY_NATIVE_COHORT_CHANGED' })
   await unlink(join(directory, 'late-original'))
   await writeFile(join(directory, 'summary.json'), JSON.stringify({ info: { id: 'foreign-native', cwd: path } }))
   await expect(grokRecoveryFiles(context)).rejects.toThrow()
+})
+
+it('Grok resolves the original ID-only stream in the launch environment and preserves its peers before first write', async () => {
+  const path = await root(), home = join(path, 'private'), other = join(path, 'ambient')
+  const source = { providerId: 'grok', nativeSessionId: 'native-original' }
+  const context = { source, workspacePath: path, signal: new AbortController().signal, command: '', args: [], limit: 1 }
+  const directory = (root: string) => join(root, 'sessions', encodeURIComponent(path), source.nativeSessionId)
+  const own = join(home, '.grok'), relative = join(path, 'relative'), inherited = join(other, '.grok')
+  for (const profile of [own, relative, inherited]) {
+    await mkdir(directory(profile), { recursive: true })
+    await writeFile(join(directory(profile), 'summary.json'), JSON.stringify({ info: { id: source.nativeSessionId, cwd: path } }))
+  }
+  await writeFile(join(directory(inherited), 'updates.jsonl'), 'other profile')
+  vi.stubEnv('HOME', other)
+  vi.stubEnv('GROK_HOME', inherited)
+  const reads: string[] = []
+  control.backupIo = (operation, target) => { if (operation === 'open') reads.push(target) }
+  try {
+    const qualify = new AgentProviderRegistry().get('grok').recoveryFiles!
+    for (const [override, profile] of [[undefined, own], ['relative', relative]] as const) {
+      const env = { HOME: home, GROK_HOME: override }
+      const cohort = await qualify({ ...context, env })
+      const stream = join(directory(profile), 'updates.jsonl')
+      expect(cohort.files.map(file => file.path)).toEqual([join(directory(profile), 'summary.json'), stream])
+      await cohort.assertCurrent!()
+      await writeFile(stream, 'first write')
+      await expect(cohort.assertCurrent!()).rejects.toMatchObject({ code: 'RECOVERY_NATIVE_COHORT_CHANGED' })
+      await (await qualify({ ...context, env })).assertCurrent!()
+    }
+    expect(reads.some(path => path.startsWith(other))).toBe(false)
+  } finally { vi.unstubAllEnvs() }
 })
 
 it('semantic sources scan only the composing owner roots, preserving unrelated application data', async () => {
