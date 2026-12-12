@@ -2162,7 +2162,9 @@ export class AgentMuxRpcService {
         if (caller) {
           const fresh = await this.authenticated(context, true)
           if (fresh?.hostId !== caller.hostId || fresh.agentSessionId !== caller.agentSessionId || fresh.session.run.runId !== caller.session.run.runId ||
-              'receiptId' in input && (!submissionId || !isDeepStrictEqual(fresh.session.promptCompletionAdmission?.inputKey,key)))
+              // An incoming Main may have no input yet. Only a dedicated executor must own
+              // this submission, as checked by the Automation owner against the receipt.
+              'receiptId' in input && !isDeepStrictEqual(fresh.session.promptCompletionAdmission?.inputKey,key))
             throw new AgentMuxError('Recheck the original Automation caller.', 'CONTROL_PERMISSION_DENIED')
         }
       }

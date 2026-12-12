@@ -71,23 +71,19 @@ export class HookRunner {
     await this.privateAgent(target,agent,()=>caller.assertCurrent())
   }
 
-  // An input can reach the Agent before the journal hears back from Core.
-  // Inspect the one original submission. Never wait for a calendar visit or resubmit it.
-  async confirmSubmission(receipt:Execution,signal?:AbortSignal) {
-    if (receipt.status!=='unknown') return
-    const ref=await this.destination?.threads.reconcileOccurrence(receipt.schedule,receipt.at)
-    signal?.throwIfAborted()
-    this.stop.signal.throwIfAborted()
-    if (!ref?.accepted || (ref.threadId ?? null)!==receipt.threadId || ref.agentSessionId!==receipt.agentSessionId) denied()
-    if (!receipt.threadId) this.store.hooks.rules?.finish(receipt.id,'accepted')
-  }
-
-  async verifyExecution(receipt:Execution,agent:NonNullable<UserContextCaller['agent']>,signal?:AbortSignal) {
-    const {schedule,at,threadId}=receipt
-    if (!threadId) denied()
-    await this.confirmSubmission(receipt,signal)
-    if (!this.ownsInput(schedule,at,threadId,agent)) denied()
-    if (receipt.status==='unknown') this.store.hooks.rules?.finish(receipt.id,'accepted')
+  async verifyExecution(receipt:Execution,agent:NonNullable<UserContextCaller['agent']>|'main',signal?:AbortSignal) {
+    const {id,schedule,at,threadId,status}=receipt
+    // An input can reach the Agent before the journal hears back from Core.
+    // Inspect the one original submission. Never wait for a calendar visit or resubmit it.
+    if (status==='unknown') {
+      const ref=await this.destination?.threads.reconcileOccurrence(schedule,at)
+      signal?.throwIfAborted()
+      this.stop.signal.throwIfAborted()
+      if (!ref?.accepted || (ref.threadId ?? null)!==threadId || ref.agentSessionId!==receipt.agentSessionId) denied()
+    }
+    if (agent!=='main' && (!threadId || !this.ownsInput(schedule,at,threadId,agent))) denied()
+    if (status==='unknown') this.store.hooks.rules?.finish(id,'accepted')
+    if (agent==='main') return
     // A calendar visit must not be necessary to close a completed execution's access.
     const facts=await this.destination?.threads.executionFacts?.(schedule,at)
     signal?.throwIfAborted()

@@ -23,14 +23,14 @@ export class AutomationHooks implements AutomationHookPort {
       // The receipt selects the route. The current role and subscription authorize the read.
       const execution = agent && this.context.hooks.rules?.execution(params.receiptId)
       if (execution?.destination?.kind==='mote') {
-        if (execution.status==='unknown') {
+        const confirm = async (mote:string)=>{
           if (!this.runner) denied()
-          const mote=await this.role.authorize(params.target,caller)
           const receipt=this.context.hooks.execution(params,mote,'main')
-          await this.runner.confirmSubmission(receipt,caller.signal)
+          await this.runner.verifyExecution(receipt,'main',caller.signal)
         }
         return this.role.withHookRole(params.target,caller,mote=>
-          this.context.hooks.matches(params,mote,'main',id=>this.context.get(id).subscription) as AutomationHookResultMap[M])
+          this.context.hooks.matches(params,mote,'main',id=>this.context.get(id).subscription) as AutomationHookResultMap[M],
+          execution.status==='unknown' ? confirm : undefined)
       }
       // Dedicated Threads need their own live input, even at the same Home.
       if (agent) {

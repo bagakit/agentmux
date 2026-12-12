@@ -55,8 +55,14 @@ export function createMoteContext(options: MoteContextOptions) {
 
   // Delegation belongs to the subscription. A Main request belongs to one role
   // generation. Serialize only its final checks and synchronous store access with Main changes.
-  async function withHookRole<T>(target: MotePreferencesTarget, caller: UserContextCaller, apply: (mote: string) => T) {
+  async function withHookRole<T>(target: MotePreferencesTarget, caller: UserContextCaller, apply: (mote: string) => T,
+    prepare?: (mote: string) => Promise<void>) {
     const { confirm, mote } = await qualify(target, caller)
+    // Reconcile outside the role lock, then confirm the same role generation at the read.
+    if (prepare) {
+      await confirm()
+      await prepare(mote)
+    }
     const commit = async () => {
       await confirm()
       await caller.assertCurrent()
