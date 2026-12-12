@@ -97,6 +97,33 @@ async function mount(active = true) {
 }
 const mutations = (method: CapsuleMethod) => calls.filter(call => call.method === method)
 
+it('coalesces remote page reads across opening the panel and repeated equal Browser snapshots', async () => {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const scoped = vi.spyOn(api.capsulePages, 'call').mockImplementation(((_id: string, method: CapsuleMethod, params: CapsuleParamsMap[CapsuleMethod]) =>
+    track(pending.then(() => transport(method, params)))) as typeof api.capsulePages.call)
+  const render = async (runtimeId = 'original-runtime') => act(async () => root.render(
+    <CapsuleInteractionChrome capsuleId={capsuleId} browserId="original-browser" active toolbarHost={toolbarHost}
+      remote={{ hostId: 'original-host', runtimeId }} />))
+  try {
+    await render()
+    await act(async () => toolbarHost.querySelector<HTMLButtonElement>('[aria-label="Page questions"]')!.click())
+    expect.soft(scoped).toHaveBeenCalledTimes(2)
+  } finally { release(); await settle() }
+  await change('Keep this draft')
+  for (let count = 0; count < 20; count++) await render()
+  await settle()
+  expect(scoped).toHaveBeenCalledTimes(2)
+  expect(editor().value).toBe('Keep this draft')
+  await click('Refresh')
+  expect(scoped).toHaveBeenCalledTimes(4)
+  expect(editor().value).toBe('Keep this draft')
+  await render('replacement-runtime')
+  await settle()
+  expect(scoped).toHaveBeenCalledTimes(6)
+  expect(api.capsules.call).not.toHaveBeenCalled()
+})
+
 it('scopes remote page observations and drafts to the original Browser while leaving Human confirmation on that node', async () => {
   const dispose = await useAppStore.getState().initialize()
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
