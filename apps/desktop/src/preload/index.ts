@@ -1047,7 +1047,7 @@ const api: AgentMuxPreloadApi = {
       ipcRenderer.on(BROWSER_TRAFFIC_CHANGED_CHANNEL, notify)
       return () => ipcRenderer.off(BROWSER_TRAFFIC_CHANGED_CHANNEL, notify)
     },
-    inspectTraffic: () => ipcRenderer.invoke('browser:inspectTraffic'),
+    inspectTraffic: page => ipcRenderer.invoke('browser:inspectTraffic', page),
     startTraffic: browserIds => ipcRenderer.invoke('browser:startTraffic', browserIds),
     stopTraffic: id => ipcRenderer.invoke('browser:stopTraffic', id),
     exportTraffic: id => ipcRenderer.invoke('browser:exportTraffic', id),

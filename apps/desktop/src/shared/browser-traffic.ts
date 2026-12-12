@@ -11,7 +11,13 @@ export type BrowserTrafficRow = {
   mimeType: string
   redirectURL: string
 }
+export type BrowserTrafficPage = { query: string; page: number; selectedRow: string | null }
 export type BrowserTrafficReceipt = {
+  /** Page zero is the newest slice, while rows within a slice keep request order. */
+  query: string
+  page: number
+  pageSize: number
+  matches: number
   captureId: string
   status: 'starting' | 'recording' | 'stopping' | 'finished'
   startedAt: number

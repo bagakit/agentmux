@@ -1,6 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { openBrowserHarCapture } from '@agentmux/browser/operations'
-import type { BrowserTrafficReceipt, BrowserTrafficTarget } from '../shared/browser-traffic.js'
+import type { BrowserTrafficPage, BrowserTrafficReceipt, BrowserTrafficTarget } from '../shared/browser-traffic.js'
 
 type Recorder = Awaited<ReturnType<typeof openBrowserHarCapture>>
 type NativeLog = Awaited<ReturnType<Recorder['finish']>>['log']
@@ -65,7 +65,12 @@ export class BrowserTraffic {
     return this.project(capture)
   }
 
-  inspect(): BrowserTrafficReceipt | null { return this.capture ? this.project(this.capture) : null }
+  inspect(request?: BrowserTrafficPage): BrowserTrafficReceipt | null {
+    if (request !== undefined && (!request || typeof request.query !== 'string' ||
+      !Number.isSafeInteger(request.page) || request.page < 0 ||
+      request.selectedRow !== null && typeof request.selectedRow !== 'string')) throw new Error('Invalid request filter or page.')
+    return this.capture ? this.project(this.capture, request) : null
+  }
 
   async stop(captureId: string): Promise<BrowserTrafficReceipt> {
     const capture = this.require(captureId)
@@ -102,12 +107,16 @@ export class BrowserTraffic {
     return this.capture
   }
 
-  private project(capture: Capture): BrowserTrafficReceipt {
-    const preview = 80
+  private project(capture: Capture, request?: BrowserTrafficPage): BrowserTrafficReceipt {
+    const pageSize = 80
+    const query = request?.query ?? '', filter = query.toLowerCase()
+    // Keep idle polling on the short native preview. Only an explicit filter,
+    // older page or pinned row needs the bounded original recording.
+    const latestOnly = !filter && !request?.page && !request?.selectedRow
     let retained = 0, dropped = 0, unmatched = 0, pending = 0
     const sources: BrowserTrafficReceipt['sources'] = []
-    const rows = capture.sources.flatMap(source => {
-      const log = source.stopped ?? source.native?.snapshot(preview).log
+    const candidates = capture.sources.flatMap(source => {
+      const log = source.stopped ?? source.native?.snapshot(latestOnly ? pageSize : undefined).log
       const detail = source.error ?? log?._capture.gap ?? (capture.endedAt !== null && !log ? 'Recording ended before the original native source was confirmed.' : undefined)
       sources.push({ ...source.target, status: detail ? 'unavailable' : capture.endedAt !== null ? 'finished' : source.native ? 'recording' : 'starting',
         ...(detail ? { detail } : {}) })
@@ -116,15 +125,22 @@ export class BrowserTraffic {
       dropped += log._capture.dropped
       unmatched += log._capture.unmatched
       pending += log._capture.pending
-      const entries = log.entries.slice(-preview)
+      const entries = latestOnly ? log.entries.slice(-pageSize) : log.entries
       return entries.map((entry, index) => ({
         key: JSON.stringify([capture.id, source.target.id, log._capture.retained - entries.length + index]),
         browserId: source.target.id, startedAt: entry.startedDateTime, method: entry.request.method,
         url: entry.request.url, status: entry.response.status, duration: entry.time, state: entry._state,
         mimeType: entry.response.content.mimeType, redirectURL: entry.response.redirectURL
       }))
-    }).sort((left, right) => left.startedAt.localeCompare(right.startedAt)).slice(-preview)
-    return { captureId: capture.id, status: capture.endedAt !== null ? 'finished' : capture.closing ? 'stopping' : capture.ready ? 'recording' : 'starting',
+    }).filter(row => !filter || `${row.method} ${row.status} ${row.url}`.toLowerCase().includes(filter))
+      .sort((left, right) => left.startedAt.localeCompare(right.startedAt))
+    const matches = latestOnly ? retained : candidates.length
+    const selected = request?.selectedRow ? candidates.findIndex(row => row.key === request.selectedRow) : -1
+    const page = selected >= 0 ? Math.floor((matches - selected - 1) / pageSize)
+      : Math.min(request?.page ?? 0, Math.max(0, Math.ceil(matches / pageSize) - 1))
+    const end = candidates.length - page * pageSize
+    const rows = candidates.slice(Math.max(0, end - pageSize), end)
+    return { captureId: capture.id, query, page, pageSize, matches, status: capture.endedAt !== null ? 'finished' : capture.closing ? 'stopping' : capture.ready ? 'recording' : 'starting',
       startedAt: capture.startedAt, endedAt: capture.endedAt, rows, retained, dropped, unmatched, pending, sources }
   }
 }

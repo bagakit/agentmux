@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, type IpcMainInvokeEvent } from 'electron'
 import { writeNewCliFile } from '@agentmux/core/cli-atomic-file'
+import type { BrowserTrafficPage } from '../shared/browser-traffic.js'
 import { BrowserTraffic } from './browser-traffic.js'
 import type { BrowserViewManager } from './browser-view-manager.js'
 
@@ -11,7 +12,7 @@ export function registerBrowserTrafficIpc(ports: {
   const owner = new BrowserTraffic({ targets: () => ports.browsers.trafficTargets(),
     attach: (id, signal) => ports.browsers.openTrafficCapture(id, signal), changed: ports.changed })
   ports.handle('browser:trafficTargets', () => owner.targets())
-  ports.handle('browser:inspectTraffic', () => owner.inspect())
+  ports.handle('browser:inspectTraffic', (_event, page?: BrowserTrafficPage) => owner.inspect(page))
   ports.handle('browser:startTraffic', (_event, ids: unknown) => owner.start(ids))
   ports.handle('browser:stopTraffic', async (_event, id: string) => await owner.stop(id))
   ports.handle('browser:exportTraffic', async (event, id: string) => {

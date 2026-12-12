@@ -2556,7 +2556,7 @@ export type AgentMuxDesktopApi = {
     clearInputHistory(target: BrowserInputHistoryTarget, scope: BrowserInputHistoryScope): Promise<BrowserInputHistorySnapshot>
     trafficTargets(): Promise<import('./browser-traffic').BrowserTrafficTarget[]>
     onTrafficChanged(listener: () => void): () => void
-    inspectTraffic(): Promise<import('./browser-traffic').BrowserTrafficReceipt | null>
+    inspectTraffic(page?: import('./browser-traffic').BrowserTrafficPage): Promise<import('./browser-traffic').BrowserTrafficReceipt | null>
     startTraffic(browserIds: string[]): Promise<import('./browser-traffic').BrowserTrafficReceipt>
     stopTraffic(captureId: string): Promise<import('./browser-traffic').BrowserTrafficReceipt>
     exportTraffic(captureId: string): Promise<{ path: string; bytes: number } | null>

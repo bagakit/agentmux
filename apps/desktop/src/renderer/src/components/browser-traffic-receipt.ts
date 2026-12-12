@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { BrowserTrafficReceipt } from '../../../shared/browser-traffic'
+import type { BrowserTrafficPage, BrowserTrafficReceipt } from '../../../shared/browser-traffic'
 import { api } from '../lib/api'
 
-export function useTrafficReceipt(visible: boolean) {
+export function useTrafficReceipt(visible: boolean, { query, page, selectedRow }: BrowserTrafficPage) {
   const [receipt, setReceipt] = useState<BrowserTrafficReceipt | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -18,7 +18,7 @@ export function useTrafficReceipt(visible: boolean) {
       const expected = version.current
       const isCurrent = () => live && latestRead === read && version.current === expected
       try {
-        const value = await api.browser.inspectTraffic()
+        const value = await api.browser.inspectTraffic({ query, page, selectedRow })
         if (isCurrent()) setReceipt(value)
       } catch (failure) {
         if (isCurrent()) setError(String(failure))
@@ -30,7 +30,7 @@ export function useTrafficReceipt(visible: boolean) {
     void refresh()
     const timer = recording ? setInterval(() => { if (!pending) void refresh() }, 750) : undefined
     return () => { live = false; unsubscribe(); clearInterval(timer) }
-  }, [busy, recording, visible])
+  }, [busy, recording, visible, query, page, selectedRow])
 
   async function act(action: () => Promise<BrowserTrafficReceipt | null>) {
     version.current++
