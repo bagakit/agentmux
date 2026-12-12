@@ -392,8 +392,9 @@ export class AutomationRules {
 
   verify(batch:Batch) {
     this.rule(batch)
-    const count = this.db.prepare('SELECT count(*) AS n FROM hook_hits h JOIN signals s USING(seq) WHERE h.batch=?').get(batch.id)
-    if (Number(count?.n) !== batch.size) denied()
+    const hits = this.db.prepare('SELECT count(*) AS n,min(h.seq) AS first FROM hook_hits h JOIN signals s USING(seq) WHERE h.batch=?').get(batch.id)
+    if (Number(hits?.n) !== batch.size) denied()
+    return batch.size===1 ? Number(hits!.first) : undefined
   }
 
   claim(batch:Batch) {

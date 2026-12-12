@@ -329,11 +329,15 @@ export class HookRunner {
         await this.recheck(rules,batch,sub,checkRule)
         checkingVersions = false
         if (batch.status==='pending' || !threads.inspectOccurrence(scheduleId,occurrenceAt)) rules.prune(batch)
-        rules.verify(batch)
+        const sequence = rules.verify(batch)
         const note = renderAmuxProtocol('schedule-input','mote-event',{event:rule.event,count:String(batch.size),
           receipt:String(id),rule:scheduleId,revision:String(batch.revision)})
-        const guide = rule.access ? '\n'+renderAmuxProtocol('schedule-input','mote-event-access',{
-          request:JSON.stringify({target:sub.target,receiptId:id}),access:rule.access}) : ''
+        const receipt = {target:sub.target,receiptId:id}
+        const guide = rule.destination?.kind==='mote'
+          ? '\n'+renderAmuxProtocol('schedule-input','mote-event-main',{
+              action:sequence===undefined?'hits':'hit',request:JSON.stringify({...receipt,sequence})})
+          : rule.access ? '\n'+renderAmuxProtocol('schedule-input','mote-event-access',{
+              request:JSON.stringify(receipt),access:rule.access}) : ''
         const result = await dispatch(work,rule.prompt+'\n\n'+note+guide,{scheduleId,occurrenceAt,operationId},check,false,path,
           undefined,undefined,undefined,async agentSessionId => {
             await this.privateAgent(sub.target,{hostId:'local',agentSessionId},check)
