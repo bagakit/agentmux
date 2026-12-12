@@ -137,6 +137,6 @@ export class SlackAdapter implements ConnectionAdapter, IngressAuthenticator {
         : { state: connected ? 'ready' as const : 'starting' as const },
       observation: (): ConnectionObservation => ({ authentication,
         transport: ended.signal.aborted ? { state: 'unavailable', reason: 'check-failed' } : connected ? ready : pending,
-        intake: received ? ready : pending, delivery: pending }) }
+        intake: ended.signal.aborted ? { state: 'unknown', reason: 'check-failed' } : received ? ready : pending, delivery: pending }) }
   }
 }
