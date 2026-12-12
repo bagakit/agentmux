@@ -6,6 +6,8 @@ import { nativeOverlayScrimScript, type NativeScrimExclusion } from './native-ov
 import { boundsOverlap, NATIVE_OVERLAY_WHEEL_CHANNEL, type NativeOverlayWheel, NATIVE_OVERLAY_LIMIT, NATIVE_OVERLAY_PIXEL_LIMIT, type NativeBrowserInput, type NativeOverlayReceipt, type NativeOverlayRegion } from '../shared/native-overlay.js'
 import type { BrowserViewManager, NativeBrowserOwner, NativeBrowserPageInput, NativeBrowserInputBarrier } from './browser-view-manager.js'
 
+const WHEEL_PRELOAD = join(import.meta.dirname, '../preload/native-overlay-wheel.cjs')
+const WHEEL_WARNING = 'Wheel scrolling could not load for this panel. Click or use the keyboard, or reopen the panel to retry.'
 const CHROME_DOCUMENT = 'data:text/html,' + encodeURIComponent('<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}img,svg{display:block;width:100%;height:100%;pointer-events:none}svg{display:none}</style><img alt="" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg"><defs><mask id="chrome-clear" maskUnits="userSpaceOnUse"></mask></defs><path mask="url(#chrome-clear)"/></svg>')
 const contains = (outer: BrowserBounds, inner: BrowserBounds): boolean => inner.x >= outer.x && inner.y >= outer.y &&
   inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height
@@ -20,6 +22,7 @@ interface Projection {
   framePixels?: Buffer
   paintStage: string
   interactive: boolean
+  wheelUnavailable?: boolean
   throttlingSynchronized: boolean
   pressedButtons: Set<'leftbuttondown' | 'middlebuttondown' | 'rightbuttondown'>
 }
@@ -205,7 +208,7 @@ export class NativeOverlaySurfaces {
           if (!projection) {
             // Loading a projection must not claim the original input's focus.
             const view = new WebContentsView({ webPreferences: {
-              preload: join(import.meta.dirname, '../preload/native-overlay-wheel.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, focusOnNavigation: false } })
+              preload: WHEEL_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, focusOnNavigation: false } })
             view.setBackgroundColor('#00000000')
             view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
             view.webContents.on('will-navigate', event => event.preventDefault())
@@ -215,6 +218,13 @@ export class NativeOverlaySurfaces {
             projection = { view, region, ready: boundedChromePaint(view.webContents.loadURL(CHROME_DOCUMENT), 5000), revision: 0, paintStage: 'Chrome document', interactive: false, throttlingSynchronized: false, pressedButtons: new Set() }
             this.projections.set(region.id, projection)
             const owner = projection
+            view.webContents.on('preload-error', (_event, path) => {
+              if (path !== WHEEL_PRELOAD || !this.current(owner) || owner.wheelUnavailable) return
+              // This preload only carries wheel input. Keep the projection and
+              // the original mouse/keyboard routes, including inside a modal.
+              owner.wheelUnavailable = true
+              this.onWarning(WHEEL_WARNING)
+            })
             // Electron's input-event omits wheel coordinates and deltas. Only this
             // private document can relay the original trusted DOM wheel instead.
             view.webContents.on('input-event', (_event, input) => {
@@ -272,6 +282,7 @@ export class NativeOverlaySurfaces {
       this.preparedGeneration = generation
       this.synchronizeFrames()
     }
+    if ([...this.projections.values()].some(projection => projection.wheelUnavailable)) warnings.push(WHEEL_WARNING)
     return { projected: this.projections.size, capturedPixels, ...(warnings.length ? { warning: warnings[0] } : {}), ...(failures.length ? { failures } : {}) }
   }
 
