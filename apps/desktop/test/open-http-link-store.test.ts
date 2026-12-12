@@ -32,6 +32,7 @@ function browserSnapshot(id: string, url: string): BrowserSnapshot {
   return {
     id,
     navigationId: `${id}:navigation`,
+    mode: 'normal',
     profileId: 'profile:default',
     url,
     title: 'Example',
@@ -182,7 +183,7 @@ describe('HTTP link routing ownership', () => {
     pending.resolve(browserSnapshot(regionId, 'https://example.com/docs'))
     await opening
 
-    expect(create).toHaveBeenCalledWith(regionId, 'https://example.com/docs', origin.workspaceId)
+    expect(create).toHaveBeenCalledWith(regionId, 'https://example.com/docs', origin.workspaceId, undefined, undefined)
     expect(useAppStore.getState().tabs[pendingTab.id]?.regions[regionId]).toMatchObject({
       kind: 'browser',
       browserId: regionId,
@@ -207,7 +208,7 @@ describe('HTTP link routing ownership', () => {
 
       const tab = useAppStore.getState().tabs[origin.tabId!]!
       const browser = workbenchSurfaces(tab).find((surface) => surface.kind === 'browser')!
-      expect(create).toHaveBeenCalledWith(browser.regionId, 'https://example.com/path', origin.workspaceId)
+      expect(create).toHaveBeenCalledWith(browser.regionId, 'https://example.com/path', origin.workspaceId, undefined, undefined)
       expect(tab.layout.activeRegionId).toBe(browser.regionId)
       expect(tab.layout.root).toMatchObject({ type: 'split', direction: axis })
       if (tab.layout.root.type !== 'split') throw new Error('Expected split layout')
@@ -227,7 +228,7 @@ describe('HTTP link routing ownership', () => {
       tabId: 'terminal-tab',
       regionId: 'missing-region'
     }, 'stale Region']
-  ] as const)('rejects a directional destination with a %s origin', async (partialOrigin, _reason) => {
+  ] as const)('rejects a directional destination with a %s origin', async (partialOrigin, reason) => {
     setupOrigin()
     const create = vi.spyOn(api.browser, 'create')
 
@@ -235,10 +236,64 @@ describe('HTTP link routing ownership', () => {
       partialOrigin,
       'https://example.com/',
       'right'
-    )).rejects.toThrow(/Directional link destinations require|Link origin Region is no longer available/)
+    )).rejects.toThrow(reason === 'missing identity' ? 'Directional link destinations require' : 'The original link Region is unconfirmed')
 
     expect(create).not.toHaveBeenCalled()
     expect(workbenchSurfaces(useAppStore.getState().tabs['terminal-tab']!)).toHaveLength(1)
+  })
+
+  it('never attaches or closes a different Browser returned for the link', async () => {
+    const origin = setupOrigin()
+    const original = useAppStore.getState().tabs[origin.tabId!]!
+    vi.spyOn(api.browser, 'create').mockResolvedValue(browserSnapshot('foreign', 'https://other.example/'))
+    const close = vi.spyOn(api.browser, 'close').mockResolvedValue()
+
+    await expect(useAppStore.getState().openHttpLink(origin, 'https://example.com/', 'right')).rejects.toThrow('another Browser')
+    expect(close).not.toHaveBeenCalled()
+    expect(useAppStore.getState().tabs[origin.tabId!]).toEqual(original)
+  })
+
+  it('keeps an attached Browser when a second acquisition returns for the same Launcher', async () => {
+    const origin = setupOrigin()
+    const pending = deferred<BrowserSnapshot>()
+    vi.spyOn(api.browser, 'create').mockReturnValueOnce(pending.promise)
+      .mockImplementationOnce(async (id, url) => browserSnapshot(id, url))
+    const close = vi.spyOn(api.browser, 'close').mockResolvedValue()
+    const opening = useAppStore.getState().openHttpLink(origin, 'https://example.com/', 'right')
+    const tabId = origin.tabId!
+    const { regionId } = workbenchSurfaces(useAppStore.getState().tabs[tabId]!).find(surface => surface.kind === 'launcher')!
+    await useAppStore.getState().createBrowser('pane', { tabId, regionId }, 'https://example.com/')
+    pending.resolve(browserSnapshot(regionId, 'https://example.com/'))
+    await expect(opening).rejects.toThrow('already attached')
+    expect(close).not.toHaveBeenCalled()
+    expect(useAppStore.getState().tabs[tabId]!.regions[regionId]).toMatchObject({ kind: 'browser', browserId: regionId })
+  })
+
+  it.each(['updated', 'closed'] as const)('still observes %s for a pending acquisition when another fails', async outcome => {
+    const origin = setupOrigin()
+    const first = deferred<BrowserSnapshot>(), second = deferred<BrowserSnapshot>()
+    vi.spyOn(api.browser, 'create').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const close = vi.spyOn(api.browser, 'close').mockResolvedValue()
+    const app = useAppStore.getState()
+    const opening = app.openHttpLink(origin, 'https://example.com/', 'right')
+    const tabId = origin.tabId!
+    const { regionId } = workbenchSurfaces(useAppStore.getState().tabs[tabId]!).find(surface => surface.kind === 'launcher')!
+    const competing = app.createBrowser('pane', { tabId, regionId }, 'https://example.com/')
+    second.reject(new Error('Failed acquisition'))
+    await expect(competing).rejects.toThrow('Failed acquisition')
+    const reply = browserSnapshot(regionId, 'https://example.com/')
+    app.applyBrowserEvent(outcome === 'updated'
+      ? { type: 'updated', browser: { ...reply, title: 'Published' } }
+      : { type: 'closed', id: regionId })
+    first.resolve(reply)
+    if (outcome === 'updated') {
+      await opening
+      expect(useAppStore.getState().tabs[tabId]!.regions[regionId]).toMatchObject({ kind: 'browser', title: 'Published' })
+    } else {
+      await expect(opening).rejects.toThrow('closed')
+      expect(useAppStore.getState().tabs[tabId]!.regions[regionId]).toBeUndefined()
+    }
+    expect(close).not.toHaveBeenCalled()
   })
 
   it('closes a late Browser instead of replacing a competing owner in the same Region', async () => {
@@ -258,10 +313,10 @@ describe('HTTP link routing ownership', () => {
       }
     }))
 
-    pending.resolve(browserSnapshot('late-browser', 'https://example.com/'))
+    pending.resolve(browserSnapshot(pendingSurface.regionId, 'https://example.com/'))
     await opening
 
-    expect(close).toHaveBeenCalledWith('late-browser')
+    expect(close).toHaveBeenCalledExactlyOnceWith(pendingSurface.regionId)
     expect(useAppStore.getState().tabs[plannedTab.id]?.regions[pendingSurface.regionId]).toBe(competitor)
   })
 
@@ -306,7 +361,7 @@ describe('HTTP link routing ownership', () => {
       }
     }))
 
-    pending.resolve(browserSnapshot('orphan-browser', 'https://example.com/'))
+    pending.resolve(browserSnapshot(pendingSurface.regionId, 'https://example.com/'))
     await expect(opening).rejects.toThrow(
       'Browser launch owner disappeared before it could attach. Cleanup also failed: browser close failed'
     )

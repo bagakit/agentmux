@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { rm } from 'node:fs/promises'
 import { api } from '../src/renderer/src/lib/api'
 import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
@@ -7,7 +7,9 @@ import { useAppStore } from '../src/renderer/src/store'
 import { startWorkfaceFixture, regionIdA, tabId } from './helpers/workface-control-fixture'
 const initial = useAppStore.getState()
 let fixture: Awaited<ReturnType<typeof startWorkfaceFixture>>
-let create: ReturnType<typeof vi.spyOn>, switchProfile: ReturnType<typeof vi.spyOn>, close: ReturnType<typeof vi.spyOn>
+let create: MockInstance<typeof api.browser.create>
+let switchProfile: MockInstance<typeof api.browser.switchProfile>
+let close: MockInstance<typeof api.browser.close>
 const defaultId = '11111111-1111-4111-8111-111111111111', a = '22222222-2222-4222-8222-222222222222', b = '33333333-3333-4333-8333-333333333333'
 const snapshot = (id: string, profileId = defaultId, mode: 'normal' | 'private' = 'normal', url = 'https://generic.invalid/') => ({
   id, url, title: 'Original page', mode, profileId: mode === 'private' ? null : profileId, navigationId: id + '-navigation',
@@ -19,7 +21,7 @@ beforeEach(async () => {
   useAppStore.setState({ surveyPageReferences: [], surveyCollectedZones: {}, surveyPageReadRecovery: null, surveyProfileView: { kind: 'default' } })
   create = vi.spyOn(api.browser, 'create').mockImplementation(async (id, url, _workspace, profileId, mode) => snapshot(id, profileId, mode, url))
   close = vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
-  switchProfile = vi.spyOn(api.browser, 'switchProfile').mockImplementation(async (id, target) => ({ ...snapshot(id, target), navigationId: id + '-new-profile' }))
+  switchProfile = vi.spyOn(api.browser, 'switchProfile').mockImplementation(async (id, target) => publishBinding(id, target))
 })
 afterEach(async () => {
   await fixture?.stop(); if (fixture) await rm(fixture.directory, { recursive: true, force: true })
@@ -68,6 +70,12 @@ it.each(['page', 'research'] as const)('a replacement Browser in the same prepar
   expect(useAppStore.getState().tabs[tab.id]!.regions[result.reference.regionId]).toMatchObject({ browserId: 'different-replacement-browser' })
 })
 
+function publishBinding(id: string, profileId: string) {
+  const browser = { ...snapshot(id, profileId), navigationId: id + '-new-profile' }
+  useAppStore.getState().applyBrowserEvent({ type: 'updated', browser })
+  return { id, profileId, mode: browser.mode, navigationId: browser.navigationId }
+}
+
 async function originalBoundPage() {
   const before = useAppStore.getState(), tab = before.tabs[tabId]!
   useAppStore.setState({ tabs: { ...before.tabs, [tabId]: { ...tab, regions: { ...tab.regions, [regionIdA]: {
@@ -75,6 +83,43 @@ async function originalBoundPage() {
   } } } } })
   return { regionId: regionIdA, browserId: 'original-bound-browser' }
 }
+it('a same-navigation binding acknowledgement cannot replace a newer question', async () => {
+  const reference = await originalBoundPage()
+  const appLinkPrompt = { requestId: 'current', scheme: 'example-app', url: 'example-app://new' }
+  switchProfile.mockImplementationOnce(async (id: string, target: string) => {
+    const previous = snapshot(id, target)
+    useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: { ...previous, appLinkPrompt } })
+    return previous
+  })
+  const bound = await useAppStore.getState().switchBrowserProfileForSurvey(reference, b)
+  expect(bound.admission.outcome).toBe('registered')
+  expect(useAppStore.getState().tabs[tabId]!.regions[regionIdA]).toMatchObject({ profileId: b, appLinkPrompt })
+})
+
+it.each(['newer event', 'matching event', 'new owner', 'closed'] as const)('keeps the original Survey page state when creation races with Main (%s)', async order => {
+  const appLinkPrompt = { requestId: 'creation', scheme: 'example-app', url: 'example-app://open' }
+  create.mockImplementationOnce(async (id: string, url: string) => {
+    const issued = { ...snapshot(id, a, 'normal', url), presentationOwnerId: 'native', presentationRevision: 1, loading: true }
+    const published = order === 'newer event'
+      ? { ...issued, presentationRevision: 2, appLinkPrompt }
+      : order === 'new owner' ? { ...issued, presentationOwnerId: 'replacement', presentationRevision: 0, appLinkPrompt }
+      : { ...issued, loading: false }
+    useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: published })
+    if (order === 'closed') useAppStore.getState().applyBrowserEvent({ type: 'closed', id })
+    return issued
+  })
+  if (order === 'closed') {
+    await expect(prepare(a)).rejects.toThrow(/closed/i)
+    expect(useAppStore.getState().surveyPageReferences).toEqual([])
+  } else {
+    const result = await prepare(a)
+    const page = useAppStore.getState().tabs[result.reference.tabId]!.regions[result.reference.regionId]
+    expect(page).toMatchObject({ loading: true, appLinkPrompt: order === 'matching event' ? null : appLinkPrompt })
+  }
+  expect(create).toHaveBeenCalledOnce()
+  expect(close).not.toHaveBeenCalled()
+})
+
 it('a confirmed person binding with failed membership save retries only metadata and never switches Native twice', async () => {
   const reference = await originalBoundPage()
   fixture.flush.mockRejectedValue(Error('Injected preference ACK failure'))
@@ -109,7 +154,7 @@ it('a late binding save ACK cannot absorb a subsequent removal generation or res
 it('remove/add/remove during Main binding is a newer membership intent even when its final values equal the initial set', async () => {
   const reference = await originalBoundPage()
   let finish!: () => void
-  switchProfile.mockImplementationOnce(async (id: string, target: string) => { await new Promise<void>(resolve => { finish = resolve }); return snapshot(id, target) })
+  switchProfile.mockImplementationOnce(async (id: string, target: string) => { await new Promise<void>(resolve => { finish = resolve }); return publishBinding(id, target) })
   const pending = useAppStore.getState().switchBrowserProfileForSurvey(reference, b)
   await useAppStore.getState().setSurveyPageCollected(reference, true)
   await useAppStore.getState().setSurveyPageCollected(reference, false)
@@ -117,6 +162,18 @@ it('remove/add/remove during Main binding is a newer membership intent even when
   expect(bound.admission.issues[0]?.code).toBe('SURVEY_PAGE_MEMBERSHIP_SUPERSEDED')
   expect(useAppStore.getState().surveyPageReferences).toEqual([])
   expect(switchProfile).toHaveBeenCalledTimes(1)
+})
+
+it('never claims the requested Profile from a live event when the original reply confirms another binding', async () => {
+  create.mockImplementationOnce(async (id, url) => {
+    useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: snapshot(id, a, 'normal', url) })
+    return snapshot(id, b, 'normal', url)
+  })
+  await expect(prepare(a)).rejects.toThrow('frozen environment')
+  expect(useAppStore.getState().surveyPageReferences).toEqual([])
+  expect(close).not.toHaveBeenCalled()
+  expect(Object.values(useAppStore.getState().tabs).flatMap(tab => Object.values(tab.regions)).filter(surface => surface.kind === 'browser'))
+    .toEqual([expect.objectContaining({ profileId: a })])
 })
 
 it('an explicit research child also requires the frozen Main Profile while preserving a mismatched healthy page and original Zone', async () => {
@@ -165,7 +222,7 @@ it('the actual view owner clears only an incompatible Survey selection and expos
 it('a missing ACK before the later Main update retains the original membership generation across remove/add/remove and metadata repair', async () => {
   const reference = await originalBoundPage(), original = useAppStore.getState().surveyPageReferences
   let fail!: (error: Error) => void
-  switchProfile.mockImplementationOnce(async () => await new Promise((_resolve, reject) => { fail = reject }))
+  switchProfile.mockImplementationOnce(async () => await new Promise<never>((_resolve, reject) => { fail = reject }))
   const pending = useAppStore.getState().switchBrowserProfileForSurvey(reference, b)
   await useAppStore.getState().setSurveyPageCollected(reference, true)
   await useAppStore.getState().setSurveyPageCollected(reference, false)

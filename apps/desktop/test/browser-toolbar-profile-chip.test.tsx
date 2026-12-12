@@ -11,7 +11,7 @@ const port = vi.hoisted(() => {
     listeners, set(next: BrowserProfileList) { list = next },
     readProfiles: vi.fn(async () => list),
     onProfilesChanged: vi.fn((listener: (list: BrowserProfileList) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }),
-    switchProfile: vi.fn(async () => ({}))
+    switchProfile: vi.fn<typeof import('../src/renderer/src/lib/api').api.browser.switchProfile>()
   }
 })
 vi.mock('../src/renderer/src/lib/api', async importOriginal => {
@@ -57,7 +57,11 @@ beforeEach(() => {
   browserProfiles.reset(); port.listeners.clear(); port.switchProfile.mockReset(); open.mockClear()
   const native = (profileId: string) => ({ id: 'b1', profileId, mode: 'normal' as const, url: 'https://generic.invalid/', title: 'Original page',
     navigationId: profileId + '-document', canGoBack: false, canGoForward: false, loading: false, viewport: 'responsive' as const, error: null, driving: false, appLinkPrompt: null })
-  port.switchProfile.mockImplementation(async (_id: string, profileId: string) => native(profileId))
+  port.switchProfile.mockImplementation(async (id, profileId) => {
+    const browser = { ...native(profileId), id }
+    useAppStore.getState().applyBrowserEvent({ type: 'updated', browser })
+    return { id, profileId, mode: browser.mode, navigationId: browser.navigationId }
+  })
   useAppStore.setState(originalState, true)
   useAppStore.setState({ tabs: { t1: createWorkbenchTab('t1', { ...native('p-client'), regionId: 'r1', browserId: 'b1', kind: 'browser', workspaceId: 'resource' }) },
     surveyPageReferences: [], surveyPageReadRecovery: null })

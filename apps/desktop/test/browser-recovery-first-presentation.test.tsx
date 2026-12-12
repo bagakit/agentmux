@@ -82,6 +82,21 @@ it('releases an unseen Browser without mounting recovery chrome or creating a pr
   expect(initialRecoveryDOM, 'Only unseen recovery chrome waits; its Browser resource consumers must still execute').toBe(0)
 })
 
+it('does not park a replacement owner when the old release arrives on the same navigation', async () => {
+  page = { ...page, presentationOwnerId: 'original', error: null }
+  let finish!: () => void
+  vi.mocked(api.browser.release).mockImplementationOnce((browserId, navigationId) => new Promise(resolve => {
+    finish = () => resolve({ browserId, navigationId, status: 'released', reasons: [] })
+  }))
+  await render(false)
+  expect(api.browser.release).toHaveBeenCalledOnce()
+  page = { ...page, presentationOwnerId: 'replacement' }
+  await render(true, false)
+  await act(async () => finish())
+  expect(api.browser.restore).not.toHaveBeenCalled()
+  expect(container.querySelector('.browser-recovery')).toBeNull()
+})
+
 it('shows in the first visible layout commit and preserves recovery state, address DOM and pending restore across warm hiding', async () => {
   await render(false)
   const input = address(), stage = container.querySelector('.browser-stage')
@@ -193,7 +208,7 @@ it('restores the retained Stage and address draft after the original native owne
   const ack = vi.spyOn(api.browser, 'ackPresentationCapture').mockResolvedValue(undefined)
   vi.mocked(api.browser.restore).mockResolvedValue({ ...page, navigationId: 'new-document', presentationOwnerId: 'owner-B' })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 60, 640, 320))
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function () { previewFrame(this); return Promise.resolve() })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) { previewFrame(this); return Promise.resolve() })
   const old = previewMedia('original-track'), fresh = previewMedia('restored-track')
   const capture = vi.fn().mockResolvedValueOnce(old.stream).mockResolvedValueOnce(fresh.stream)
   const previousMedia = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
