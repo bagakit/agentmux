@@ -2,14 +2,38 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { parseTopicResult, projectTemplateEntries, type ProjectTemplateParams, type ProjectTemplateResult, type TopicKnowledgeResource } from '@agentmux/core/control'
+import type { ProjectTopicMaterials } from '@agentmux/core/spatial-graph'
+import { usePathDisplay } from '../hooks/usePathDisplay'
 import { api } from '../lib/api'
 import '../styles/project-knowledge-template.css'
 
 type Target = { spaceId: string; resource: TopicKnowledgeResource }
+type Materials = ProjectTopicMaterials & {
+  topicId: string
+  title: string
+  onOpen(path: string): void
+  include: ReactNode
+}
 type Props = Target & {
   onPreview?(): void
   onCreated(): void
-  materials?: { topicId: string; title: string; path: string; onOpen(path: string): void; include: ReactNode }
+  materials?: Materials
+}
+
+function MaterialsFrame({ resource, materials, children, busy }: {
+  resource: TopicKnowledgeResource; materials: Materials; children: ReactNode; busy?: boolean
+}) {
+  const display = usePathDisplay()
+  const root = materials.path === '.'
+  const path = root ? resource.zonePath : resource.zonePath.replace(/\/$/, '') + '/' + materials.path
+  return <div className="project-knowledge-template project-knowledge-template--materials"
+    role="group" aria-label="Topic materials" aria-busy={busy}>
+    <div className="project-knowledge-template__heading">
+      <strong title={materials.title}>{materials.title}</strong><span>Topic materials</span>
+    </div>
+    <code title={path}>{root ? display(path, resource.hostId) : materials.path + '/'}</code>
+    {children}
+  </div>
 }
 
 // Retain only a lookup handle while this window changes panels. Files owns operation history.
@@ -17,6 +41,12 @@ const unconfirmed = new Map<string, string>()
 
 export function ProjectKnowledgeTemplate(props: Props) {
   const { spaceId, resource, materials } = props
+  if (materials && !materials.template) return <MaterialsFrame resource={resource} materials={materials}>
+    <div className="project-knowledge-template-actions">
+      <button type="button" onClick={() => materials.onOpen(materials.overview)}>Open {materials.overview}</button>
+      {materials.include}
+    </div>
+  </MaterialsFrame>
   const key = JSON.stringify([spaceId, resource.hostId, resource.workspaceId, resource.workspacePath, resource.zoneId, resource.zonePath, materials?.topicId])
   return <Template key={key} targetKey={key} {...props} />
 }
@@ -73,7 +103,7 @@ function Template({ spaceId, resource, onPreview, onCreated, targetKey, material
   const existing = materials && result?.action === 'preview' && result.items.every(item =>
     item.status === 'exists' || item.status === 'absent') && present?.some(item => item.path === materials.path)
   const ready = materials && (existing || created)
-  const readme = ready && present?.find(item => item.kind === 'file')
+  const readme = ready && present?.find(item => item.path === materials.overview)
   const prefix = materials && materials.path + '/'
   const plan = preview && prefix && result.items.filter(item => item.path.startsWith(prefix))
     .map(item => item.path.slice(prefix.length) + (item.kind === 'directory' ? '/' : '')).join(' · ')
@@ -82,16 +112,7 @@ function Template({ spaceId, resource, onPreview, onCreated, targetKey, material
       <span>{preview ? 'New' : item.status}</span>
       {item.message && item.message !== result.issue && <div>{item.message}</div>}
     </li>)}</ul>
-  const currentPath = materials && resource.zonePath.replace(/\/$/, '') + '/' + materials.path
-  const hint = 'Agents keep their current working directory.'
-  return <div className={materials ? 'project-knowledge-template project-knowledge-template--materials' : 'project-knowledge-template'} aria-busy={!!pending}
-    role={materials ? 'group' : undefined} aria-label={materials ? 'Topic materials' : undefined}>
-    {materials && <>
-      <div className="project-knowledge-template__heading">
-        <strong title={materials.title}>{materials.title}</strong><span>Topic materials</span>
-      </div>
-      <code title={currentPath}>{materials.path}/</code>
-    </>}
+  const content = <>
     {!pending && !result && !error && !operation ?
       <button type="button" onClick={() => void request({ ...target, action: 'preview' })}>
         {materials ? 'Preview Topic folder' : 'Preview knowledge template'}
@@ -123,6 +144,8 @@ function Template({ spaceId, resource, onPreview, onCreated, targetKey, material
           ? 'Close and preview the folder to use the current files.' : 'Check the files before continuing.'}</div>}
         {materials && details && <details><summary>File details</summary>{details}</details>}
       </>}
-    {materials && !operation && !existing && !error && !result?.issue && <span>{hint}</span>}
-  </div>
+    {materials && !operation && !existing && !error && !result?.issue && <span>Agents keep their current working directory.</span>}
+  </>
+  return materials ? <MaterialsFrame resource={resource} materials={materials} busy={!!pending}>{content}</MaterialsFrame>
+    : <div className="project-knowledge-template" aria-busy={!!pending}>{content}</div>
 }

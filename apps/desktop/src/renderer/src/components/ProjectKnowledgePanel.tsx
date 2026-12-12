@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { projectTopicMaterialsPath } from '@agentmux/core/spatial-graph'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { zoneFileResource } from '@agentmux/host/file-resource-model'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -220,13 +219,16 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
       else useAppStore.getState().reportError(cause)
     }
   }
-  const add = candidate ?? { resource, path:'.', kind:'directory' as const }
-  const included = useSourceIncluded(listing, add, spaceId)
-  const materials = canEditKnowledge && selected?.source === 'directory' && selected.ownerSpaceId === spaceId &&
-    !selected.archived && selected.workspaceId === resource.workspaceId && selected.hostId === resource.hostId &&
-    selected.directoryPath === resource.zonePath ? selected : null
-  const folder = materials ? { resource, path: projectTopicMaterialsPath(materials.topicId), kind: 'directory' as const } : undefined
+  // Reuse of an existing folder follows the original resource binding. Only the owner can create new materials.
+  const location = selected?.materials
+  const materials = canEditKnowledge && location && selected.spaceIds.includes(spaceId) &&
+    selected.workspaceId === resource.workspaceId && selected.hostId === resource.hostId &&
+    selected.directoryPath === resource.zonePath && (!location.template || selected.ownerSpaceId === spaceId && !selected.archived)
+    ? location : null
+  const folder = materials ? { resource, path: materials.path, kind: 'directory' as const } : undefined
   const folderIncluded = useSourceIncluded(listing, folder, spaceId)
+  const add = candidate ?? (location?.path === '.' ? undefined : { resource, path: '.', kind: 'directory' as const })
+  const included = useSourceIncluded(listing, add, spaceId)
   return <section className="topic-knowledge-panel project-knowledge" aria-label="Project knowledge">
     <header className="topic-knowledge-panel__header">
       <span className="topic-knowledge-scope"><Book size={14}/><strong>Project knowledge</strong></span>
@@ -259,10 +261,10 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
     </form>
     <div className="project-knowledge__body">
       {issue ? <div role="status" className="surface-inline-error">{issue}</div> : null}
-      {materials && folder ? <ProjectKnowledgeTemplate spaceId={spaceId} resource={resource} onCreated={refresh} onPreview={() => setNotice(undefined)}
-        materials={{ topicId: materials.topicId, title: materials.title ?? 'Original Topic', path: folder.path,
+      {selected && materials && folder ? <ProjectKnowledgeTemplate spaceId={spaceId} resource={resource} onCreated={refresh} onPreview={() => setNotice(undefined)}
+        materials={{ ...materials, topicId: selected.topicId, title: selected.title ?? 'Original Topic',
           onOpen: path => void open(resource, path, undefined, spaceId),
-          include: <button type="button" disabled={!listing || saving || folderIncluded} onClick={() => void change(folder, 'add')}>
+          include: candidate?.kind === 'directory' && candidate.path === folder.path ? null : <button type="button" disabled={!listing || saving || folderIncluded} onClick={() => void change(folder, 'add')}>
             {folderIncluded ? 'Folder included' : 'Add folder to knowledge'}
           </button> }} /> : null}
       {notice ? <p role="status">{notice}</p> : null}
@@ -271,15 +273,15 @@ export function ProjectKnowledgePanel({ workspace, spaceId, resource, candidate,
         local={target => sameDirectory(resource, target)}
         onOpen={link => void open(link.target, link.path, link.heading, link.targetSpaceId ?? spaceId)}
         onBack={()=>setSelection(undefined)} />
-      <div className="project-knowledge__line">
+      {add && <div className="project-knowledge__line">
         <button className="topic-knowledge-row" type="button" disabled={!listing || saving || !canEditKnowledge || included}
           onClick={()=>void change(add,'add')} title={resourceLabel(add.resource,add.path)}>
           <strong>{included ? 'Already included' : candidate ? 'Add to knowledge' : 'Add working directory'}</strong>
           <small><span>{resourceLabel(add.resource,add.path)}</span></small>
         </button>
         {candidate ? <IconButton type="button" title="Cancel source" aria-label="Cancel source" onClick={onClear}><Close size={13}/></IconButton> : null}
-      </div>
-      {canEditKnowledge ? <ProjectKnowledgeTemplate spaceId={spaceId} resource={resource} onCreated={refresh} onPreview={() => setNotice(undefined)}/> : null}
+      </div>}
+      {canEditKnowledge && (!selected || location?.template) ? <ProjectKnowledgeTemplate spaceId={spaceId} resource={resource} onCreated={refresh} onPreview={() => setNotice(undefined)}/> : null}
       {listing?.sources.length ? <details open={!request.query}>
         <summary>Sources · {listing.sources.length}</summary>
         {listing.sources.map((s,i)=><div className="project-knowledge__line" key={i}>
