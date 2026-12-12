@@ -117,7 +117,9 @@ it('executes generated Pi and OpenCode senders with per-event common IDs and one
         { status: attempts.length === 1 ? 429 : 204, headers: { 'retry-after': '0' } })
     }) as typeof fetch
     vi.stubEnv('AGENTMUX_HOOK_URL', 'http://127.0.0.1/private'); vi.stubEnv('AGENTMUX_HOOK_TOKEN', 'original-private-token')
-    if (provider === 'opencode') { vi.stubEnv('AGENTMUX_ENV', '1'); vi.stubEnv('AGENTMUX_PROVIDER_ID', 'opencode'); vi.stubEnv('AGENTMUX_OPENCODE_HOOK_HOST', 'owned') }
+    vi.stubEnv('AGENTMUX_ENV', '1')
+    vi.stubEnv('AGENTMUX_PROVIDER_ID', provider)
+    if (provider === 'opencode') vi.stubEnv('AGENTMUX_OPENCODE_HOOK_HOST', 'owned')
     try {
       let event: () => unknown
       if (provider === 'pi') {
