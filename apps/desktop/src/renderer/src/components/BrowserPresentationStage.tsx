@@ -315,11 +315,12 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     selectionIntent.current = inputSelected ? media.readInputIntentRevision() : null
   }
   const registrationRetry = useRef<((explicit?: boolean) => void) | null>(null)
-  const geometry = useCallback((): BrowserPresentationGeometry => {
+  // A missing measurement leaves the last applied rectangle intact. Only an actual exit hides it.
+  const geometry = useCallback((): BrowserPresentationGeometry | null => {
     const stage = element.current, facts = latest.current
     if (!stage?.isConnected || !placed.current || !facts.presentation.visible || facts.blocked) return { visible: false }
     const rect = stage.getBoundingClientRect()
-    if (!hasPositiveBrowserStageGeometry(rect)) return { visible: false }
+    if (!hasPositiveBrowserStageGeometry(rect)) return null
     const bounds = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
     const region = regionAncestorOf(stage), parent = region?.getBoundingClientRect()
     return { visible: true, ...(facts.presentation.clipToScrollport && !browserStageInputVisible(stage) ? { inputVisible: false } : {}), bounds: rendererCssBoundsToWindowDip(parent ? nativeBoundsClearOfFocusRing(bounds,
@@ -327,7 +328,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   }, [])
   const synchronizer = useRef<LatestBrowserBoundsSynchronizer | null>(null)
   const visibleCurrent = useCallback((registered: BrowserPresentationLease) =>
-    lease.current === registered && geometry().visible, [geometry])
+    lease.current === registered && geometry()?.visible === true, [geometry])
   const inputCurrent = useCallback((registered: BrowserPresentationLease) =>
     latest.current.inputSelected && visibleCurrent(registered), [visibleCurrent])
   const stopGeometry = useRef<() => void>(() => {})
@@ -335,6 +336,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     stopGeometry.current()
     const update = () => {
       const next = geometry()
+      if (!next) return
       if (!lease.current && next.visible) registrationRetry.current?.()
       synchronizer.current?.observe(next.visible ? next.bounds : null, next.visible ? next.inputVisible : undefined)
     }
@@ -359,7 +361,9 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       void mount().catch(failure)
     }
     const mount = async () => {
-      if (presentationOwnerId === null || cancelled || registering || lease.current || !geometry().visible) return
+      if (presentationOwnerId === null || cancelled || registering || lease.current) return
+      const initialGeometry = geometry()
+      if (!initialGeometry?.visible) return
       registering = true
       failedRegistration = null
       setRegistrationPending(true)
@@ -368,7 +372,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       try {
         registered = await api.browser.registerPresentation({ ...(windowDocument ? { window: windowDocument } : {}), browserId,
           ...(presentationOwnerId !== undefined ? { presentationOwnerId } : {}),
-          occurrence: knowledgeSurface ? { ...presentation.occurrence, surface: knowledgeSurface } : presentation.occurrence, geometry: geometry() })
+          occurrence: knowledgeSurface ? { ...presentation.occurrence, surface: knowledgeSurface } : presentation.occurrence, geometry: initialGeometry })
       } catch (error) {
         failedRegistration = { navigationId, stageHostId }
         if (cancelled) removed.current?.()
@@ -386,7 +390,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       setNotice(null) // A real lease confirms this registration.
       const writeGeometry = async (bounds: BrowserBounds | null, inputVisible?: boolean) => {
         const currentGeometry = geometry()
-        const visibleInput = inputVisible ?? (currentGeometry.visible && currentGeometry.inputVisible !== false)
+        const visibleInput = inputVisible ?? (currentGeometry === null || currentGeometry.visible && currentGeometry.inputVisible !== false)
         await api.browser.updatePresentation(registered.leaseId, bounds ? { visible: true, bounds, ...(visibleInput === false ? { inputVisible: false } : {}) } : { visible: false })
       }
       synchronizer.current = new LatestBrowserBoundsSynchronizer(writeGeometry, failure, () => {
@@ -396,7 +400,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
         }).catch(failure)
       })
       observe() // Native geometry stays current while preview capture is pending.
-      await media.registered(registered, latest.current.inputSelected, geometry().visible, () => !cancelled && inputCurrent(registered), selectionIntent.current,
+      await media.registered(registered, latest.current.inputSelected, visibleCurrent(registered), () => !cancelled && inputCurrent(registered), selectionIntent.current,
         () => !cancelled && visibleCurrent(registered))
     }
     registrationRetry.current = retry
@@ -438,20 +442,20 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     const current = lease.current
     if (!inputSelected || !current) return
     const next = geometry()
-    if (!next.visible) return
+    if (!next?.visible) return
     // Selection confirms the latest geometry ACK before reusing this exact input intent.
     const writer = synchronizer.current, intent = selectionIntent.current
     if (!writer) return
-    void writer.confirm(next.bounds, next.inputVisible).then(() => media.registered(current, latest.current.inputSelected, geometry().visible,
+    void writer.confirm(next.bounds, next.inputVisible).then(() => media.registered(current, latest.current.inputSelected, visibleCurrent(current),
       () => lease.current === current && inputCurrent(current), intent, () => lease.current === current && visibleCurrent(current))).catch(error => {
       if (lease.current === current && latest.current.inputSelected) setNotice({ source: 'presentation', message: String(error) })
     })
   }, [inputSelected, control?.owner, media.ownerClearedRevision, media.registered, geometry, inputCurrent, visibleCurrent])
   useLayoutEffect(() => {
     const current = lease.current
-    if (media.capturePhase !== 'idle' || !current || !geometry().visible) return
+    if (media.capturePhase !== 'idle' || !current || !visibleCurrent(current)) return
     void media.ensureCapture(current, () => visibleCurrent(current))
-  }, [media.capturePhase, media.ensureCapture, geometry, visibleCurrent])
+  }, [media.capturePhase, media.ensureCapture, visibleCurrent])
   const [playbackRevision, setPlaybackRevision] = useState(0)
   const [playback, setPlayback] = useState<{ stream: MediaStream | null; phase: 'idle' | 'starting' | 'first-frame' | 'ready' | 'failed'; message?: string; retentionFailed?: true }>({ stream: null, phase: 'idle' })
   const nativeCovered = media.nativeCoverage !== null && media.nativeCoverage.captureId === media.captureId &&
@@ -584,7 +588,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     try {
       const next = geometry()
       const writer = synchronizer.current
-      if (!writer) return
+      if (!next || !writer) return
       await writer.confirm(next.visible ? next.bounds : null, next.visible ? next.inputVisible : undefined)
       if (lease.current !== current) return
       await media.registered(current, latest.current.inputSelected, next.visible, () => inputCurrent(current), null, () => visibleCurrent(current))
