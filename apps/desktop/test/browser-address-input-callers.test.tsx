@@ -79,6 +79,24 @@ it.each(['toolbar', 'survey blank'] as const)('the actual BrowserPane %s uses co
   expect(api.browser.recordInputHistory).toHaveBeenCalledExactlyOnceWith({ kind: 'browser', browserId: 'page', profileId: 'confirmed-profile' }, 'human search ? original#fragment')
 })
 
+it('counts a manual Survey visit only after successful address navigation on the original page', async () => {
+  const opened = vi.spyOn(useAppStore.getState(), 'recordSurveyPageOpen')
+  const link = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined)
+  const pending = deferred<void>()
+  vi.mocked(api.browser.navigate).mockRejectedValueOnce(new Error('Navigation rejected')).mockReturnValueOnce(pending.promise)
+  const current = { ...tab, regionId: 'original-region' }
+  await act(async () => root.render(<BrowserPane tab={current} visible />))
+  await fill('amux:object'); await submit()
+  expect(link).toHaveBeenCalledOnce()
+  await fill('refused query'); await submit()
+  expect(container.textContent).toContain('Navigation rejected')
+  await fill('accepted query'); await submit()
+  expect(api.browser.navigate).toHaveBeenCalledTimes(2)
+  expect(opened).not.toHaveBeenCalled()
+  await act(async () => pending.resolve())
+  expect(opened).toHaveBeenCalledExactlyOnceWith({ browserId: current.browserId, regionId: current.regionId })
+})
+
 it('a late real BrowserPane navigation update preserves a newer human draft and selection', async () => {
   await act(async () => root.render(<BrowserPane tab={tab} visible />))
   await fill('submitted'); await submit(); await fill('editing the next address')
