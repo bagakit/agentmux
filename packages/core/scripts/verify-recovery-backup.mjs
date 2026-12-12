@@ -32,12 +32,12 @@ function run(args, overrides = {}) {
   assert.equal(result.error, undefined, 'The selected gate must actually finish')
   return result
 }
-async function tests(label, mutation, pattern) {
+async function tests(label, mutation, pattern, config = testConfig) {
   const output = join(evidence, label + '.private.json'), loads = join(evidence, label + '.loads.private.ndjson'), dependencies = join(evidence, label + '.dependencies.private.ndjson'), cold = join(evidence, label + '.cold.private.ndjson')
   for (const path of [loads, dependencies, cold]) await writeFile(path, '', { mode: 0o600 })
-  const selected = mutation && mode === '--capture'
+  const selected = mutation && mode === '--capture' && config === testConfig
     ? [pattern === 'idle journal databases' ? 'storage-recovery-idle.test.ts' : 'storage-recovery-capture.test.ts'] : []
-  const result = run(['node_modules/vitest/vitest.mjs', 'run', ...selected, '--configLoader', 'runner', '--config', 'packages/core/test/' + testConfig,
+  const result = run(['node_modules/vitest/vitest.mjs', 'run', ...selected, '--configLoader', 'runner', '--config', 'packages/core/test/' + config,
     '--reporter=json', '--outputFile', output, ...(pattern ? ['-t', pattern] : [])], { AGENTMUX_BACKUP_MUTATION: mutation ?? '', AGENTMUX_BACKUP_SOURCE_LOADS: loads, AGENTMUX_TEST_RECEIPT_SOURCE_LOADS: cold, AGENTMUX_BACKUP_DEPENDENCY_LOADS: dependencies, NODE_OPTIONS: [env.NODE_OPTIONS ?? '', '--import=' + pathToFileURL(join(root, 'packages/core/scripts/helpers/recovery-dependency-proof.mjs')).href].join(' ').trim() })
   await writeFile(join(evidence, label + '.log'), result.stdout + result.stderr, { mode: 0o600 })
   const report = JSON.parse(await readFile(output, 'utf8')), failures = report.testResults.flatMap(suite => suite.assertionResults ?? []).filter(test => test.status === 'failed')
@@ -126,16 +126,19 @@ try {
       ['abandon-interrupted-session-lock', 'admits a second Store write after']
     )
   }
-  for (const [mutation, pattern] of variants) await tests('mutation-' + mutation, mutation, pattern)
+  if (mode === '--capture') variants.push(['retain-covered-peer', 'narrows a published supplement', 'storage-recovery-coverage.config.mts'])
+  for (const [mutation, pattern, config] of variants) await tests('mutation-' + mutation, mutation, pattern, config)
   await tests('restored')
   const paths = ['native-file-clone.ts', 'storage-recovery.ts', 'storage-snapshot.ts', 'storage-backup-scheduler.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
     'headless-runtime.ts', 'client.ts', 'agent-provider.ts', 'native-creation-admission.ts',
-    'providers/grok-history.ts']
+    'providers/execution-environment.ts', 'providers/grok-history.ts']
   for (const path of paths) receipt.sourceHashes['packages/core/src/' + path] = sha(await readFile(join(root, 'packages/core/src', path)))
-  for (const path of ['packages/providers/src/claude/native-catalog.ts', 'packages/providers/src/codex/native-catalog.ts', 'packages/providers/src/grok/native-history.ts']) {
+  for (const path of ['packages/providers/src/claude/native-catalog.ts', 'packages/providers/src/codex/native-catalog.ts',
+    'packages/providers/src/grok/native-history.ts', 'packages/providers/src/grok/home.ts']) {
     receipt.sourceHashes[path] = sha(await readFile(join(root, path)))
   }
   const verificationPaths = ['packages/core/scripts/helpers/recovery-dependency-proof.mjs','packages/core/scripts/verify-recovery-backup.mjs', 'packages/core/test/storage-recovery-capture.config.mts', 'packages/core/test/storage-restore.config.mts', 'packages/core/test/storage-recovery-capture.test.ts', 'packages/core/test/storage-recovery-idle.test.ts', 'packages/core/test/storage-restore.test.ts', 'packages/core/test/helpers/prompt-receipt-source-loader.mjs', 'packages/core/test/helpers/storage-recovery-source-cli.ts', 'packages/core/test/helpers/storage-recovery-staging-writer.mjs', 'packages/core/test/helpers/prompt-receipt-reader.mjs', 'packages/core/test/helpers/prompt-receipt-process.ts', 'packages/core/test/helpers/storage-spatial-reader.mjs', process.execPath]
+  if (mode === '--capture') verificationPaths.push('packages/core/test/storage-recovery-coverage.config.mts', 'packages/core/test/storage-recovery-coverage.test.ts')
   for (const path of verificationPaths) receipt.verificationHashes[path] = sha(await readFile(isAbsolutePath(path) ? path : join(root, path)))
   receipt.verdict = 'pass'
 } catch (error) { receipt.verdict = 'fail'; receipt.failure = error.stack ?? String(error); process.exitCode = 1 }
