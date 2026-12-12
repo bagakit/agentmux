@@ -90,6 +90,7 @@ describe('binding id set', () => {
       'browser.back',
       'browser.forward',
       'browser.reload',
+      'browser.reopen',
       'browser.find'
     ].sort())
   })

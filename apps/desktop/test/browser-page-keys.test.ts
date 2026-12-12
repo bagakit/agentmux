@@ -65,6 +65,10 @@ describe('one exact chord match for the page and its chrome', () => {
     ({ key, meta: false, control: false, shift: false, alt: false, ...modifiers })
 
   it('takes bare Cmd+L, R and F on macOS and Ctrl elsewhere, and nothing wider', () => {
+    expect(browserPageShortcut(input('t', { meta: true, shift: true }), true)).toBe('reopen')
+    expect(browserPageShortcut(input('T', { control: true, shift: true }), false)).toBe('reopen')
+    expect(browserPageShortcut(input('t', { meta: true }), true)).toBeNull()
+    expect(browserPageShortcut(input('t', { control: true }), false)).toBeNull()
     for (const [key, action] of CHORDS) {
       expect(browserPageShortcut(input(key, { meta: true }), true)).toBe(action)
       expect(browserPageShortcut(input(key.toUpperCase(), { meta: true }), true), 'Caps Lock is the same chord').toBe(action)

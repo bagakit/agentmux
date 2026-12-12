@@ -9,6 +9,7 @@ import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { GlobalSurveySurface } from '../src/renderer/src/components/GlobalSurveySurface'
 import { api } from '../src/renderer/src/lib/api'
 import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
+import { isMacPlatform } from '../src/renderer/src/lib/host-platform'
 import { surveyPageHints } from '../src/renderer/src/lib/survey-page-labels'
 import { localDayStart, surveyPageKey, surveyPagesByTime, updateSurveyPageTimes } from '../src/renderer/src/lib/survey-page-organization'
 import { SURVEY_PIN_SCOPE, surveyPinKey } from '../src/renderer/src/lib/survey-pins'
@@ -83,6 +84,30 @@ function setupPages(sameProfile = false) {
 }
 
 const groups = () => [...dom.container.querySelectorAll('.survey-automatic-page-group')]
+
+it('reopens the latest matching closed page from the Survey home and never replays another environment', async () => {
+  const { create, catalog } = setupPages()
+  const older = { survey: true, workspaceId: 'workspace', profileId: 'default-profile', url: 'https://old.example.test/' }
+  const foreign = { ...older, profileId: 'other-profile' }
+  const recent = { ...older, url: 'https://new.example.test/docs?q=keep#part' }
+  create.mockResolvedValue({ admission: { issues: [] } })
+  useAppStore.setState({ closedBrowserPages: [foreign, recent, older], surveyPageReferences: [] })
+  await dom.render(<GlobalSurveySurface catalog={catalog} selection={null} projection={null} />)
+  await vi.waitFor(() => expect(browserProfiles.get().profiles?.[0]?.id).toBe('default-profile'))
+  const key = async (shiftKey: boolean) => {
+    const event = new KeyboardEvent('keydown', { key: 'T', shiftKey, metaKey: isMacPlatform(), ctrlKey: !isMacPlatform(), bubbles: true, cancelable: true })
+    await act(async () => { document.body.dispatchEvent(event) })
+    return event.defaultPrevented
+  }
+  expect(await key(false)).toBe(false)
+  expect(await key(true)).toBe(true)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ entry: 'page', profileId: recent.profileId, workspaceId: recent.workspaceId, url: recent.url }))
+  expect(useAppStore.getState().closedBrowserPages).toEqual([foreign, older])
+  expect(await key(true)).toBe(true)
+  expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ url: older.url }))
+  expect(await key(true)).toBe(false)
+  expect(create).toHaveBeenCalledTimes(2)
+})
 const title = (group: Element) => group.querySelector('h3')!.textContent
 const savedNames = (group: Element) => [...group.querySelectorAll('.survey-item > strong')].map(node => node.textContent)
 
