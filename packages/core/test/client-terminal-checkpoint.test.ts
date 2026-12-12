@@ -98,6 +98,58 @@ it('raw replay remains original bytes and terminal replay uses independent short
   expect(terminal.terminal.type).toBe('basic-vt')
   expect(h.detach).toHaveBeenCalledTimes(2)
 })
+it('keeps the original raw reader on owners without output.page and returns only the requested bytes', async () => {
+  const h = await fixture(true)
+  const page = await h.client.readRunReplay(h.stored.run, 100, 'raw', 102)
+  expect(page).toEqual({ source: 'raw-attachment', run: h.stored.run, afterByte: 100, throughByte: 102, gap: null,
+    replay: [{ type: 'data', runId: h.stored.run.runId, startByte: 100, endByte: 102, dataBytes: bytes('ne') }] })
+  expect(h.raw).toHaveBeenCalledExactlyOnceWith(h.stored.run.runId, 100)
+  expect(h.detach).toHaveBeenCalledOnce()
+  expect(h.terminal).not.toHaveBeenCalled()
+})
+
+it('keeps the surviving bytes already returned with a raw Attachment gap on an older owner', async () => {
+  const h = await fixture()
+  const raw = h.raw.getMockImplementation()!
+  h.raw.mockImplementationOnce(async (...args) => {
+    const result = await raw(...args)
+    result.snapshot.replay.first_available_byte = 100
+    return result
+  })
+  const page = await h.client.readRunReplay(h.stored.run, 95, 'raw', 102)
+  expect(page).toMatchObject({ source: 'raw-attachment', gap: { requestedAfterByte: 95, firstAvailableByte: 100 },
+    replay: [{ startByte: 100, endByte: 102, dataBytes: bytes('ne') }] })
+  expect(h.raw).toHaveBeenCalledExactlyOnceWith(h.stored.run.runId, 95)
+  expect(h.detach).toHaveBeenCalledOnce()
+})
+
+it('only reports confirmed output eviction and leaves an unknown range available for retry', async () => {
+  const h = await fixture()
+  const run = h.stored.run
+  const page = { id: run.runId, after_byte: 2, through_byte: 8, first_available_byte: 0,
+    latest_output_bytes: 9, truncated: true, chunk: null, terminal: null }
+  const readOutputRange = vi.fn().mockResolvedValueOnce(page)
+    .mockResolvedValueOnce({ ...page, first_available_byte: 4 })
+    .mockResolvedValueOnce({ ...page, first_available_byte: 9 })
+    .mockResolvedValueOnce({ ...page, id: 'another-run', truncated: false })
+    .mockResolvedValueOnce({ ...page, truncated: false, chunk: { start_byte: 2, end_byte: 9, data: bytes('abcdefg') } })
+    .mockResolvedValueOnce({ ...page, truncated: false, chunk: { start_byte: 2, end_byte: 5, data: bytes('abc') } })
+  const { kernel } = h.client as unknown as { kernel: CtxmuxRunAdapter }
+  Object.assign(kernel, { client: { readOutputRange }, runtime: { capabilities: { 'output.page': 2 } } })
+  const read = () => h.client.readRunReplay(run, 2, 'raw', 8)
+  await expect(h.client.readRunReplay(run, 8, 'raw', 2)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect(readOutputRange).not.toHaveBeenCalled()
+  await expect(read()).rejects.toMatchObject({ code: 'CTXMUX_UNAVAILABLE' })
+  for (const firstAvailableByte of [4, 9]) {
+    await expect(read()).resolves.toMatchObject({ run, replay: [], gap: { requestedAfterByte: 2, firstAvailableByte } })
+  }
+  for (let i = 0; i < 2; i++) await expect(read()).rejects.toMatchObject({ code: 'CTXMUX_EVENT_INVALID' })
+  await expect(read()).resolves.toMatchObject({ source: 'output-page', run, gap: null, replay: [{ startByte: 2, endByte: 5, dataBytes: bytes('abc') }] })
+  expect(readOutputRange.mock.calls).toEqual(Array.from({ length: 6 }, () => [run.runId, 2, 8]))
+  expect(h.raw).not.toHaveBeenCalled()
+  expect(h.detach).not.toHaveBeenCalled()
+})
+
 function orderedSnapshot(): Parameters<typeof terminalContinuationSteps>[0] {
   return { run: { runId: 'ordered', latestOutputBytes: 104 }, resizeRevision: 5,
     terminal: { type: 'basic-vt', checkpoint: { restoreSize: { cols: 12, rows: 4 }, historyPolicy: { status: 'observed' as const, scrollbackRows: 10_000 }, restoreScrollbackRows: null, resizeAfterRestoreBytes: 0, runId: 'ordered', throughByte: 100,

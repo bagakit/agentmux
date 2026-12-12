@@ -35,6 +35,33 @@ it('the actual two-Core member SDK reads the exact full foreign Session and send
   expect(write).toHaveBeenCalledOnce(); expect(await f.d.core.readAgentSession(sid)).toMatchObject({ run: remote.run })
   for (const c of [f.b, f.d]) { expect(c.inventory).not.toHaveBeenCalled(); expect(c.runs).not.toHaveBeenCalled(); expect(c.all).not.toHaveBeenCalled() }
 })
+it('keeps a bounded foreign member read on replay-watch when the original Host returns a raw Attachment', async () => {
+  const f = await createSpaceSessionsFixture(cleanup), sid = 'foreign-range-reader'
+  const remote = await f.d.put(sid), admission = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'foreign-range')
+  const target = { reference: f.reference, regionId: admission.address.regionId, runtimeId: f.d.owner.runtimeId,
+    agentSessionId: sid, expectedRun: remote.run }
+  const client = await connectSpaceMember(f.b.rpc, target); cleanup.push(() => client.dispose())
+  const { run } = await f.d.core.runtimeSubject({ kind: 'agent-session', agentSessionId: sid }) as { run: import('../src/types.js').AgentMuxRun }
+  const data = '留other', dataBytes = new TextEncoder().encode(data), endByte = 1 + dataBytes.byteLength
+  const original = vi.spyOn(f.d.core, 'readRunReplay').mockResolvedValue({
+    run: { ...run, latestOutputBytes: endByte }, terminal: { type: 'not-requested' }, resizeRevision: 0,
+    gap: { requestedAfterByte: 0, firstAvailableByte: 1 },
+    replay: [{ type: 'data', ...remote.run, startByte: 1, endByte, data, dataBytes }]
+  })
+  const watch = vi.spyOn(f.d.hosted, 'subscribe')
+  const invoke = vi.spyOn(f.d.hosted, 'call')
+  const page = await client.readRunReplay(remote.run, 0, 'raw', 4)
+  expect(page).toMatchObject({ source: 'raw-attachment', run: remote.run, gap: { firstAvailableByte: 1 },
+    replay: [{ startByte: 1, endByte: 4, dataBytes: new TextEncoder().encode('留') }] })
+  await expect(client.readRunReplay({ runId: 'foreign-run' }, 0, 'raw', 4)).rejects.toMatchObject({ code: 'SPACE_MEMBER_TARGET_MISMATCH' })
+  expect(original).toHaveBeenCalledExactlyOnceWith(remote.run, 0, 'raw')
+  expect(watch.mock.calls[0]?.[1]).toMatchObject({ afterByte: 0, view: 'raw' })
+  expect((watch.mock.calls[0]?.[1] as { target: unknown }).target).toEqual({ kind: 'run', ...remote.run })
+  expect(watch.mock.calls.map(([method]) => method)).toEqual(['runtime.replay-watch'])
+  expect(invoke.mock.calls.flatMap(([method, params]) => method === 'runtime.invoke'
+    ? [(params as { invocation: { method: string } }).invocation.method] : [])).toEqual(['readAgentSession'])
+})
+
 it('the finite member parser rejects another Session, Run, inventory and native approval without changing an existing Agent', () => {
   const target = { reference: { runtimeId: 'B', spaceId: 'project' }, regionId: 'region', runtimeId: 'D', agentSessionId: 'sid', expectedRun: { runId: 'run' } }
   const input = (method: string, first: unknown) => ({ target, call: { method: 'runtime.invoke', params: { consumerId: 'reader', fence: { runtimeId: 'D', ownerInstanceId: 'D-instance' }, invocation: { method, args: [first] } } } })

@@ -257,6 +257,72 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     expect(f.inputs).toEqual([])
     expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   }, 15_000)
+  it.each(['unix', 'http'] as const)('reads only the fixed original byte interval through %s Hosted RPC', async transport => {
+    const f = await hostedFixture(), runId = 'run-recipient-agent'
+    const h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted,
+      http: { host: '127.0.0.1', port: 0, token: 'original-byte-range' } })
+    const rpc = await connectAgentMuxRpc({ endpoint: transport === 'unix'
+      ? { transport, path: h.path } : { transport, url: h.url(), token: 'original-byte-range' } })
+    cleanups.push(() => rpc.dispose())
+    const reader = await connectHostedAgentMux({ rpc, connectOnDemand: true })
+    cleanups.push(() => reader.dispose())
+    const source = new TextEncoder().encode('先中🙂')
+    let head = source.length
+    f.inner.kernel.replay = vi.fn(async (id: string, after: number) => {
+      const dataBytes = new Uint8Array(head - after)
+      dataBytes.set(source.subarray(after))
+      return { run: { ...f.run(id), latestOutputBytes: head }, gap: null, terminal: { type: 'not-requested' }, resizeRevision: 0,
+        replay: [{ type: 'data', runId: id, startByte: after, endByte: head, dataBytes, data: new TextDecoder().decode(dataBytes) }] }
+    })
+    const readOutputRange = vi.fn(async (id: string, after: number, through: number) => {
+      // Simulate a short durable prefix and more live output before the in-memory page.
+      const end = after === 3 ? 4 : through
+      const data = source.slice(after, end)
+      const latest = head
+      head += 1024 * 1024
+      return { id, after_byte: after, through_byte: through, latest_output_bytes: latest,
+        first_available_byte: 0, truncated: false, terminal: null, chunk: { start_byte: after, end_byte: end, data } }
+    })
+    Object.assign(f.inner.kernel, { client: { readOutputRange }, runtime: { capabilities: { 'output.page': 1 } } })
+    const call = f.hosted.call.bind(f.hosted), subscribe = f.hosted.subscribe.bind(f.hosted)
+    const calls = vi.spyOn(f.hosted, 'call').mockImplementation(async (method, params, context) => {
+      if (method !== 'runtime.owner.identity') throw new AgentMuxError('Only replay-watch is granted.', 'CONTROL_PERMISSION_DENIED')
+      return await call(method, params, context)
+    })
+    let wireBytes = 0
+    const watches = vi.spyOn(f.hosted, 'subscribe').mockImplementation(async (method, params, emit, context) => {
+      if (method !== 'runtime.replay-watch') throw new AgentMuxError('Only replay-watch is granted.', 'CONTROL_PERMISSION_DENIED')
+      return await subscribe(method, params, event => {
+        if (event.type === 'snapshot') wireBytes += Buffer.byteLength(JSON.stringify(event))
+        return emit(event)
+      }, context)
+    })
+    const sizes: number[] = []
+    for (const suffix of [0, 8 * 1024 * 1024]) {
+      head = source.length + suffix
+      const first = await reader.readRunReplay({ runId }, 3, 'raw', 6)
+      const second = await reader.readRunReplay({ runId }, first.replay[0]!.endByte, 'raw', 6)
+      expect([first.gap, second.gap]).toEqual([null, null])
+      expect(Buffer.concat([...first.replay, ...second.replay].map(item => item.dataBytes))).toEqual(Buffer.from('中'))
+      expect(watches.mock.calls.map(([method]) => method)).toEqual(['runtime.replay-watch', 'runtime.replay-watch'])
+      sizes.push(wireBytes)
+      expect(f.inner.kernel.replay).not.toHaveBeenCalled()
+      watches.mockClear()
+      wireBytes = 0
+    }
+    expect(sizes[0]).toBeGreaterThan(0)
+    expect(sizes[0]).toBeLessThan(1024)
+    expect(sizes[1]).toBe(sizes[0])
+    expect(readOutputRange.mock.calls).toEqual([[runId, 3, 6], [runId, 4, 6], [runId, 3, 6], [runId, 4, 6]])
+    readOutputRange.mockRejectedValueOnce(new Error('range unavailable'))
+    await expect(reader.readRunReplay({ runId }, 3, 'raw', 6)).rejects.toThrow('range unavailable')
+    watches.mockRejectedValueOnce(new AgentMuxError('Replay permission denied.', 'CONTROL_PERMISSION_DENIED'))
+    await expect(reader.readRunReplay({ runId }, 3, 'raw', 6)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    expect(watches).toHaveBeenCalledTimes(2)
+    expect(calls.mock.calls.map(([method]) => method)).toEqual(['runtime.owner.identity'])
+    expect(f.inner.kernel.replay).not.toHaveBeenCalled()
+    expect(f.inner.kernel.attach).not.toHaveBeenCalled()
+  })
   it.each(['unix', 'http'] as const)('preserves a large ordered Run replay over the real %s Hosted consumer', async transport => {
     const f = await hostedFixture(), runId = 'run-recipient-agent'
     const bytes = new TextEncoder().encode('Original ordered output.\n'.repeat(32_768))

@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
+import { CtxmuxClient } from '@ctxmux/sdk'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentProviderRegistry, defineAgentProvider } from '../src/agent-provider.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
@@ -30,6 +31,13 @@ it('the public RPC and real CLI read the original private p25 Run policy and raw
     const run=original.run
     await vi.waitFor(async()=>expect((await client.readRunReplay(run,0,'raw')).replay.map(c=>c.data).join('')).toContain('ORIGINAL-PUBLIC-HISTORY'))
     const before=(await client.listRuns()).find(r=>r.runId===run.runId)!
+    const read = vi.spyOn(CtxmuxClient.prototype, 'readOutputRange')
+    try {
+      const page = await client.readRunReplay(run, 9, 'raw', 15)
+      expect(read).toHaveBeenCalledExactlyOnceWith(run.runId, 9, 15)
+      expect(page.gap).toBeNull()
+      expect(Buffer.concat(page.replay.map(chunk => chunk.dataBytes))).toEqual(Buffer.from('PUBLIC'))
+    } finally { read.mockRestore() }
     const terminal=await client.readRunReplay(run,0,'terminal')
     expect(terminal.terminal).toMatchObject({type:'basic-vt',checkpoint:{runId:run.runId,historyPolicy:{status:'observed'}}})
     await server.start();rpc=await connectAgentMuxRpc({endpoint:{transport:'unix',path:socket}})
