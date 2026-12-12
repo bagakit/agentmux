@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { sameConnectionApplication, channelMetadataSubjectKey, parseConnectionParams, type ChannelMetadataEntry, type ConnectionActor, type ConnectionApplicationAccess, type ConnectionApplicationAccessOperation, type ConnectionApplicationGrant, type ConnectionGrant, type ConnectionRecord } from '@agentmux/core/connections'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { TextInput } from '@agentmux/client-ui/input'
-import { ConnectorEntityIdentity, ConnectorIdentityField, ConnectorProfileUpdates } from '../ConnectorEntityIdentity'
+import { ConnectorProfileUpdates } from '../ConnectorEntityIdentity'
 import { useConnectorEntityProfiles } from '../../lib/use-connector-room-name'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ConnectionHostingTarget } from '../../../../shared/contracts'
@@ -12,6 +12,7 @@ import { manualConnectionScope, type ManualConnectionIntent } from '../../lib/ma
 import { sameMemberCapabilities, savedMemberCapabilities } from '../../lib/connector-member-draft'
 import { retainManualApplicationAccess, useAppStore } from '../../store'
 import { useConnectorCreatorInvitation } from '../ConnectorCreatorInvitation'
+import { ConnectorMemberRow, capabilitySummary } from '../ConnectorMemberRow'
 import { ConnectorMemberChoices } from '../ConnectorMemberChoices'
 
 type Props = {
@@ -161,8 +162,8 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
     }
   }
   return <section className="agent-connector-section connector-member-access" aria-label="All groups member access" data-application-member-access>
-    <div className="agent-connector-section-title"><h3>All groups · Member access</h3><button type="button" className="agent-connector-text-action" onClick={() => void read()}>Refresh access</button></div>
-    <p className="agent-connector-note">Rules for this bot’s current and future groups. A group’s own member settings take precedence. Saved people are profile observations, not a group member list.</p>
+    <div className="agent-connector-section-title"><span className="agent-connector-note">Defaults for this bot’s current and future groups.</span><button type="button" className="agent-connector-text-action" onClick={() => void read()}>Refresh access</button></div>
+    <p className="agent-connector-note">Group-specific access takes priority. Saved people may come from different groups.</p>
     {!hostingTarget ? <p role="status">The original bot hosting owner is not confirmed. No access change can be sent from this view.</p> : null}
     {readIssue ? <p role="status" className="agent-connector-note">Member access could not be confirmed. Saved observations and your edits are kept. {readIssue}</p> : !value ? <p role="status" className="agent-connector-note">Reading this bot’s member rules…</p> : null}
     <ConnectorProfileUpdates reads={visibleProfiles} />
@@ -179,13 +180,19 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
       const needsReview = !!draft && !baselineCurrent
       const activity = flights.get(key), creator = creatorReading.creator?.idType === row.actor.idType && creatorReading.creator.userId === row.actor.userId
       const change = (capability: ConnectionGrant['capabilities'][number], enabled: boolean) => edit(row.actor, grant, enabled ? [...desired, capability] : desired.filter(value => value !== capability))
-      return <div className="connector-member-row" key={key} data-application-member-row={JSON.stringify([row.actor.idType, row.actor.userId])} data-member-state={pending ? 'pending' : dirty || needsReview ? 'dirty' : value ? 'saved' : 'unconfirmed'}>
-        <ConnectorEntityIdentity identityKey={key} kind="person" profileRead={visibleProfiles.get(channelMetadataSubjectKey({ kind: 'actor', actor: row.actor }))} name={row.named ? row.name : undefined} label={row.name} missingName="Account" avatarUrl={row.avatar}
-          secondary={creator ? 'Bot creator' : undefined} status={<span role="status">{activity ? activity === 'saving' ? 'Saving changes' : 'Checking original result' : pending ? pending.phase === 'not-dispatched' ? 'Original change not sent' : 'Original result unconfirmed' : dirty ? needsReview ? 'Unsaved · review current access' : 'Unsaved · all groups' : grant === undefined ? 'Access unconfirmed' : needsReview ? 'Saved access changed' : grant?.state === 'active' ? 'Saved · all groups' : 'No access'}</span>} />
+      const status = activity ? activity === 'saving' ? 'Saving changes' : 'Checking original result'
+        : pending ? pending.phase === 'not-dispatched' ? 'Original change not sent' : 'Original result unconfirmed'
+        : dirty ? needsReview ? 'Unsaved · review current access' : 'Unsaved · all groups'
+        : needsReview ? 'Saved access changed' : undefined
+      const summary = grant === undefined ? 'Access unconfirmed'
+        : (readIssue || !value ? 'Last confirmed · ' : dirty || needsReview || pending ? 'Saved · ' : '') + capabilitySummary(savedMemberCapabilities(grant))
+      return <ConnectorMemberRow key={JSON.stringify([scope, key])} identityKey={key} scope="application" actor={row.actor}
+        profileRead={visibleProfiles.get(channelMetadataSubjectKey({ kind: 'actor', actor: row.actor }))}
+        name={row.named ? row.name : undefined} label={row.name} avatarUrl={row.avatar} creator={creator}
+        state={pending ? 'pending' : dirty || needsReview ? 'dirty' : value ? 'saved' : 'unconfirmed'}
+        summary={summary} status={status} needsAttention={dirty || needsReview || !!pending || reviewRequired || !!activity}>
         <ConnectorMemberChoices name={row.name} value={desired} change={change} scope="application" />
-        <details className="agent-connector-disclosure"><summary>Account details</summary><ConnectorIdentityField identityKey={key} label={row.actor.idType} value={row.actor.userId} /><ConnectorIdentityField identityKey={key} label="App ID" value={row.actor.application.appId} /></details>
-        {dirty || needsReview ? <p className="agent-connector-note">Last confirmed access: {grant === undefined ? 'not checked' : grant?.state === 'active' ? grant.capabilities.join(', ') : 'No access'}</p> : null}
-        {pending ? <p className="agent-connector-note">Original requested access: {pending.input.capabilities.join(', ') || 'No access'}. These controls remain your editable draft.</p> : null}
+        {pending ? <p className="agent-connector-note">Original requested access: {capabilitySummary(pending.input.capabilities)}. These controls remain your editable draft.</p> : null}
         <div className="connector-member-row__actions">
           {pending ? <button className="small-button" disabled={!!activity} data-application-member-inspect onClick={() => void work(pending)}>Check original result</button> : null}
           {pending?.phase === 'not-dispatched' && !results[pending.input.operationId] ? <button className="small-button" disabled={!!activity} onClick={() => void work(pending, true)}>Continue original change</button> : null}
@@ -195,7 +202,7 @@ function ApplicationMemberAccessEditor({ record, hostingTarget, intent, active }
           {refused.map(request => <button key={request.input.operationId} className="agent-connector-text-action" disabled={!!activity} onClick={() => void work(request)}>View refused result</button>)}
         </div>
         {own.length ? <details className="agent-connector-disclosure"><summary>Original change receipts</summary>{own.map(request => <p key={request.input.operationId} className="agent-connector-note"><code>{request.input.operationId}</code> · {results[request.input.operationId]?.state ?? 'unconfirmed'}</p>)}</details> : null}
-      </div>
+      </ConnectorMemberRow>
     })}</div>
     {next ? <button className="small-button" onClick={() => void people(next)}>More saved people</button> : null}
     {profileIssue ? <p className="agent-connector-note">Saved people could not be fully read. Exact accounts and access rules remain available.</p> : null}
