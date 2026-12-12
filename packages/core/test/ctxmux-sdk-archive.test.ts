@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
+import { unpackTar } from 'modern-tar'
 import { afterEach, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { ctxmuxSdkArchive } from '../scripts/lib/ctxmux-sdk-archive.js'
@@ -58,17 +59,15 @@ it('rejects a descriptor that selects the same bytes outside its own artifact', 
   expect(() => ctxmuxSdkArchive(nested)).toThrow('must belong')
 })
 
-it('matches the installed private SDK files to the archive used by the Core build', () => {
-  // A reused installation can contain different bytes under the same SDK version and tarball name.
-  const root = scratchDirectory()
-  execFileSync('tar', ['-xzf', ctxmuxSdkArchive(original), '-C', root])
-  const unpacked = join(root, 'package')
+it('matches the installed private SDK files to the archive used by the Core build', async () => {
+  // Compare the payload in memory so verification never has to write a second SDK tree.
+  const entries = await unpackTar(gunzipSync(readFileSync(ctxmuxSdkArchive(original))))
   const installed = join(import.meta.dirname, '../node_modules', source.sdk.name)
-  for (const file of readdirSync(unpacked, { recursive: true, withFileTypes: true })) {
-    if (!file.isFile()) continue
-    const expected = join(file.parentPath, file.name)
-    const path = relative(unpacked, expected)
-    expect(readFileSync(join(installed, path)).equals(readFileSync(expected)), path).toBe(true)
+  expect(entries).toHaveLength(source.sdk.entry_count)
+  for (const { header, data } of entries) {
+    if (!data || !header.name.startsWith('package/')) throw new Error('Unexpected SDK entry ' + header.name)
+    const path = header.name.slice('package/'.length)
+    expect(readFileSync(join(installed, path)).equals(data), path).toBe(true)
   }
 })
 
