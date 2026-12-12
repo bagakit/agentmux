@@ -33,6 +33,10 @@ it('shows each original project once under its device and preserves member bindi
   expect(entries.map(node=>node.dataset.projectEntrySpace).sort()).toEqual([topicCategory.spaceId,other.spaceId,directoryId].sort())
   const folderOverview = entries.find(node => node.dataset.projectEntrySpace === directoryId)!
   expect(folderOverview.getAttribute('aria-label')).toBe('Product research overview · 0 Topics')
+  expect(folderOverview.textContent).toBe('')
+  expect(folderOverview.querySelector('svg')).not.toBeNull()
+  expect(folderOverview.disabled).toBe(false)
+  expect(folderOverview.tabIndex).toBe(0)
   expect(dom.container.querySelectorAll('[data-folder-host="local"] [data-workspace-id="code"]')).toHaveLength(1)
   const row = entries.find(node=>node.dataset.projectEntrySpace===topicCategory.spaceId)!
   expect(row.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe('local')
@@ -161,6 +165,12 @@ it('keeps the project Topic count unknown while directory discovery is pending',
   const row = dom.container.querySelector('[data-project-entry-space]')!
   expect(row.querySelector('small')?.textContent).toBe('—')
   expect(row.getAttribute('aria-label')).toContain('Topic count unavailable')
+  const overview = dom.container.querySelector<HTMLButtonElement>('[aria-label="All Topics overview"]')!
+  expect(overview.querySelector('small')?.textContent).toBe('Checking…')
+  expect(overview.disabled).toBe(false)
   await act(async () => resolveTopics?.([]))
-  await vi.waitFor(() => expect(row.querySelector('small')?.textContent).toBe('0'))
+  await vi.waitFor(() => expect(row.getAttribute('aria-label')).toContain('0 Topics'))
+  expect(row.querySelector('small')).toBeNull()
+  expect(overview.querySelector('small')).toBeNull()
+  expect(overview.disabled).toBe(false)
 })

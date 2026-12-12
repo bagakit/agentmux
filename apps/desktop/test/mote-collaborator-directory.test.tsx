@@ -117,7 +117,12 @@ it('search filters the same Mote list and zero archived remains a discoverable i
   topics.forEach(t => { if (t.soul) t.moteArchive = { state: 'active', version: 'fixture' } })
   await dom.render(tree('Analyst'))
   expect(dom.container.querySelectorAll(selector + ' [data-space-nav]')).toHaveLength(1)
-  expect(dom.container.querySelector('[aria-label="Show archived Motes in Space"]')?.textContent).toBe('0')
+  const archive = dom.container.querySelector<HTMLButtonElement>('[aria-label="Show archived Motes in Space"]')!
+  expect(archive.textContent).toBe('')
+  expect(archive.title).toBe('Show archived Motes')
+  expect(archive.querySelector('svg')).not.toBeNull()
+  await act(async () => archive.click())
+  expect(archive.getAttribute('aria-pressed')).toBe('true')
 })
 it('actual Settings panel retains dirty choice on real save failure and saves only its authored config field', async () => {
   const f = await configOwnerFixture({ workspaces: [scratchWorkspace] })

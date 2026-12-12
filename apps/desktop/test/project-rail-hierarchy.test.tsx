@@ -50,7 +50,9 @@ function expectTopicCount(count: number | null) {
   const label = count === null ? 'Topic count unavailable' : `${count} ${count === 1 ? 'Topic' : 'Topics'}`
   const button = topicProject()
   expect(button?.getAttribute('aria-label')).toBe(`${topicCategory.title} overview · ${label}`)
-  expect(button?.querySelector('.project-rail-row__path')?.textContent).toBe(String(count ?? '—'))
+  const value = button!.querySelector('small')
+  if (count === 0) expect(value).toBeNull()
+  else expect(value?.textContent).toBe(String(count ?? '—'))
 }
 
 const pinned = qualityTopics[0]!
@@ -179,16 +181,32 @@ it('keeps the known pinned Topic openable during discovery failure and restores 
   vi.mocked(api.scratch.listTopics).mockRejectedValueOnce(new Error('Directory unavailable'))
   await act(() => useAppStore.getState().refreshScratchTopics(topicWorkspace.id, true))
   expectTopicCount(null)
+  const overview = navigationRow('space:topics')
+  expect(overview.querySelector('small')?.textContent).toBe('Incomplete')
+  expect(overview.disabled).toBe(false)
+  await search('No retained topic matches this phrase')
+  expect(overview.querySelector('small')?.textContent).toBe('Incomplete')
+  expect(container!.textContent).not.toContain('No matching Motes')
   await search(pinned.title)
   expectTopicCount(null)
+  expect(container!.querySelector('.space-topic-row strong')?.textContent).toBe(pinned.title)
   await act(async () => projectPin()!.click())
   expect(read).toHaveBeenCalledWith(topicWorkspace.id, pinned.id)
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({
     spaceId: topicCategory.spaceId, zoneId, workspaceId: topicWorkspace.id, topicId: pinned.id
   })
   expectTopicCount(null)
-  await refresh([pinned])
+  const retry = container!.querySelector<HTMLButtonElement>('[aria-label="Retry Topic discovery"]')!
+  expect(retry.title).toContain('Directory unavailable')
+  vi.mocked(api.scratch.listTopics).mockResolvedValueOnce([pinned])
+  await act(async () => retry.click())
   expectTopicCount(1)
+  expect(container!.querySelector('[aria-label="Retry Topic discovery"]')).toBeNull()
+  expect(overview.querySelector('small')?.textContent).toBe('1 match')
+  await search('No retained topic matches this phrase')
+  expect(overview.querySelector('small')?.textContent).toBe('0 matches')
+  await search('')
+  expect(overview.querySelector('small')?.textContent).toBe('1')
 })
 
 it('distinguishes missing, pending and foreign directories from a confirmed empty Project', async () => {
