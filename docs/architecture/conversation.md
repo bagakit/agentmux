@@ -456,6 +456,7 @@ Hosted Client 已通过所选连接绑定 semantic Host，读取中的 `hostId: 
 
 - `@` 从 Agent 名册和 Mote 目录提及对象。已关联的 Mote 保留原 Runtime 和链接，尚无地址的本地 Mote 仅在选中后向原服务取得地址。提及不改变消息接收者。
 - `&` 和 References 使用[同一资料查询](../../apps/desktop/src/renderer/src/lib/use-composer-materials.tsx)。打开时按目录列文件，有关键词时复用项目文件名清单。[目录观察](../../apps/desktop/src/renderer/src/lib/use-composer-directory.ts)按来源区分待查、成功和失败。只有成功回执允许引用该目录，返回行数只描述内容。部分清单保留已确认项。清单不完整或来源失败只在该来源提示。
+- [资料、技能和命令入口](../../apps/desktop/src/renderer/src/components/ComposerPicker.tsx)使用编辑器已解析的触发符。打开预览与显示提示共用菜单开关，提示只消费本地说明和配置，不订阅来源，也不注册全局按键。
 - [类型与页大小](../../apps/desktop/src/renderer/src/lib/composer-material-filter.ts)由 Desktop 共享。对原清单先匹配和去重，再取每组 30 项，用下一项判断能否翻页。切换类型和页码只更新当前浮层，关闭后释放。客户端编辑器以查询标识核对当前页，更新时复用同一对象的候选行，旧查询不能提交。网格导航按实际行列移动。
 - [网页预览](../../apps/desktop/src/renderer/src/components/ComposerBrowserPreview.tsx)仅为可见的内嵌页面读取已有恢复图，核对 Browser、工作区、模式、配置、地址和导航身份。离屏或身份变化后丢弃迟到的结果。不发起页面截图，不把图片写入草稿。选择和读取仍走原对象定位协议，无需新增 JSON-RPC 或 CLI 操作。
 - [选中与写入](../../packages/client-ui/src/lib/use-composer-choice.ts)由原编辑器统一处理。快捷输入核对原替换范围，工具按钮沿原选区写入。两者共用一次可撤销的替换。异步选择限定在原来源、草稿和光标，变更后丢弃旧结果。Session 和 Launcher 根据这次选择的状态控制原稿提交，不缓存发送意图，也不阻塞独立的消息队列。
