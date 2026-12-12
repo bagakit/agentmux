@@ -25,8 +25,10 @@ export type FeishuAdapterOptions = { http?: HttpInstance; assertions?: FeishuAss
 export type FeishuClientScope = Pick<ConnectionConfig, 'connectionId' | 'application'>
 type NativeApiHttpOptions<D> = HttpRequestOptions<D> & { signal?: AbortSignal; maxRedirects?: number; maxContentLength?: number; validateStatus?: (status: number) => boolean;
   transformResponse?: (data: unknown, headers: Record<string, unknown>, status?: number) => FeishuApiHttpResponse }
-type ReceiverState = { config: ConnectionConfig; signal: AbortSignal; closed: boolean; botOpenId: string; ws: WSClient | null; observed: boolean }
-type Witness = { receiver: ReceiverState; raw: string }
+type ReceiverState = { config: ConnectionConfig; signal: AbortSignal; closed: boolean; botOpenId: string; ws: WSClient | null }
+type Intake = { stage: ConnectionObservation['intake'] }
+const newIntake = (): Intake => ({ stage: { state: 'unknown', reason: 'not-started' } })
+type Witness = { receiver: ReceiverState; raw: string; intake: Intake }
 type RequestScope = { signal?: AbortSignal; endRead?(reason: Error): void }
 const owners = new Map<string, ReceiverState>()
 const applicationKey = (config: Pick<ConnectionConfig, 'application'>) => JSON.stringify([config.application.domain, config.application.appId])
@@ -259,7 +261,7 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
     if (!config.enabled || signal.aborted) feishuFailure('FEISHU_CONNECTION_REVISED')
     const key = applicationKey(config)
     if (owners.has(key)) feishuFailure('FEISHU_RECEIVER_ALREADY_OWNED')
-    const receiver: ReceiverState = { config, signal, closed: false, botOpenId: '', ws: null, observed: false }
+    const receiver: ReceiverState = { config, signal, closed: false, botOpenId: '', ws: null }
     const ended = new AbortController()
     let endpointResult: { reason?: ConnectionReceiverEnd['reason'] } | undefined
     let nativeRetryInterval: number | undefined
@@ -296,6 +298,19 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
       receiver.botOpenId = await this.withReadClient(config, credential, client => this.bot(client), signal)
       if (!this.current(receiver)) feishuFailure('FEISHU_CONNECTION_REVISED')
       const dispatcher = new EventDispatcher({ logger: safeLogger, loggerLevel: LoggerLevel.error, cache: new DefaultCache() })
+      // The SDK keeps one consumer across sockets. Late receipts belong to the
+      // connection that presented the event, even after a new socket is ready.
+      let intake = newIntake()
+      const accept = async (witness: Witness) => {
+        try {
+          const result = await receive({ raw: witness.raw, transportProof: witness }, () => undefined)
+          witness.intake.stage = { state: 'ready' }
+          return result
+        } catch (error) {
+          witness.intake.stage = { state: 'unknown', reason: 'check-failed' }
+          throw error
+        }
+      }
       dispatcher.unregister('app_ticket')
       dispatcher.register({ [FEISHU_MESSAGE_EVENT]: async () => {
         const witness = this.callback.getStore()
@@ -303,8 +318,7 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
         const payload = readFeishuMessage(witness.raw, config.application)
         // Sender and chat scope are original platform protocol facts, never inferred from message text.
         if (payload.event.sender.sender_type !== 'user' || !['group', 'p2p'].includes(payload.event.message.chat_type)) return
-        await receive({ raw: witness.raw, transportProof: witness }, () => undefined)
-        receiver.observed = true
+        await accept(witness)
       }, 'im.chat.updated_v1': async () => {
         const witness = this.callback.getStore()
         if (!witness || !this.witnesses.has(witness) || witness.receiver !== receiver) feishuFailure('FEISHU_TRANSPORT_PROOF_REQUIRED')
@@ -314,8 +328,7 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
       }, 'card.action.trigger': async () => {
         const witness = this.callback.getStore()
         if (!witness || !this.witnesses.has(witness) || witness.receiver !== receiver) feishuFailure('FEISHU_TRANSPORT_PROOF_REQUIRED')
-        const received = await receive({ raw: witness.raw, transportProof: witness }, () => undefined)
-        receiver.observed = true
+        const received = await accept(witness)
         if (received.ingress.kind === 'action' && received.ingress.state === 'refused' && isFeishuQuestionSubmit(witness.raw)) {
           const content = questionAnswerRefusals[received.ingress.code ?? '']
           if (content) return { toast: { type: 'warning', content } }
@@ -325,7 +338,7 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
       const invoke = dispatcher.invoke.bind(dispatcher)
       dispatcher.invoke = async (data, params) => {
         if (params?.needCheck !== false || !this.current(receiver) || receiver.ws?.getConnectionStatus().state !== 'connected') feishuFailure('FEISHU_TRANSPORT_PROOF_REQUIRED')
-        const witness: Witness = { receiver, raw: JSON.stringify(data) }
+        const witness: Witness = { receiver, raw: JSON.stringify(data), intake }
         this.witnesses.add(witness)
         try { return await this.callback.run(witness, () => invoke(data, params)) }
         catch { return feishuFailure('FEISHU_RECEIVE_FAILED') }
@@ -335,7 +348,7 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
       receiver.ws = new WSClient({ appId: config.application.appId, ...auth.params, domain: `https://${config.application.domain}`,
         httpInstance: this.http(auth.endpoint, signal, endpoint), logger: safeLogger, loggerLevel: LoggerLevel.error,
         wsConfig: { pingTimeout: RECEIVER_PONG_SECONDS }, handshakeTimeoutMs: RECEIVER_HANDSHAKE_MS,
-        onError: terminal })
+        onReconnecting: () => { intake = newIntake() }, onError: terminal })
       await receiver.ws.start({ eventDispatcher: dispatcher })
       if (!ended.signal.aborted && !this.current(receiver)) feishuFailure('FEISHU_CONNECTION_REVISED')
       if (!ended.signal.aborted && receiver.ws.getConnectionStatus().state === 'idle') feishuFailure('FEISHU_SDK_START_UNCONFIRMED')
@@ -355,7 +368,7 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
           const active = this.current(receiver), state = receiver.ws?.getConnectionStatus().state, connected = state === 'connected'
           return { authentication: active ? { state: 'ready' } : { state: 'unknown', reason: 'not-tested' },
             transport: receiver.closed ? signal.aborted ? { state: 'disabled' } : { state: 'unavailable', reason: 'check-failed' } : active && connected ? { state: 'ready' } : state === 'failed' ? { state: 'unavailable', reason: 'check-failed' } : { state: 'unknown', reason: 'not-started' },
-            intake: active && connected && receiver.observed ? { state: 'ready' } : { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } }
+            intake: active && connected ? { ...intake.stage } : { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } }
         }
       }
     } catch { close(); return feishuFailure('FEISHU_RECEIVER_UNAVAILABLE') }
