@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
+import { act, useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import { SidebarToggleChrome, useWindowSidebarLayout, WindowSidebarLayoutContext } from '../src/renderer/src/components/TopRowChrome'
 import { TopicFilesTool } from '../src/renderer/src/components/TopicFilesTool'
 import { settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
 import { api } from '../src/renderer/src/lib/api'
@@ -31,6 +33,45 @@ it('both Space settings routes open the exact existing Topic directory', async (
   }
   expect(writes).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalledTimes(2)
+})
+
+function SettingsWindow({ section, narrow }: { section: 'space' | 'topic'; narrow: boolean }) {
+  const workbench = useAppStore(state => state.mainSurface === 'workbench')
+  const selected = useAppStore(state => state.activeWorkspaceId === scratch.id)
+  const sidebars = useWindowSidebarLayout(narrow && workbench, narrow)
+  const [settings, setSettings] = useState(false)
+  return <WindowSidebarLayoutContext.Provider value={sidebars}>
+    <SidebarToggleChrome />
+    <button data-open-settings onClick={() => setSettings(true)}>Settings</button>
+    {settings && <SettingsPanel initialSection={section} onClose={() => setSettings(false)} />}
+    {selected && <TopicFilesTool workspace={scratch} isScratch visible={sidebars.toolsOpen} actions={null} />}
+  </WindowSidebarLayoutContext.Provider>
+}
+
+it.each([
+  { section: 'space', surface: 'workbench' },
+  { section: 'topic', surface: 'board' }
+] as const)('opens $section settings from $surface and reveals Topics without changing wide sidebars', async ({ section, surface }) => {
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [project, scratch] }, activeWorkspaceId: project.id,
+    mainSurface: 'workbench', projectRailOpen: false, toolsOpen: false, loading: false })
+  await dom.render(<SettingsWindow section={section} narrow />)
+  await dom.click('[aria-label="Show projects sidebar"]')
+  expect(dom.container.querySelector('[aria-label="Hide projects sidebar"]')).not.toBeNull()
+  await act(async () => useAppStore.setState({ mainSurface: surface }))
+  await dom.click('button[data-open-settings]')
+  await dom.click(`[data-settings-pane="${section}"] [data-open-topic-directory]`)
+  expect(dom.container.querySelector('[data-open-topic-directory]')).toBeNull()
+  expect(dom.container.querySelector('[data-topics-visible]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Show projects sidebar"]')).not.toBeNull()
+  await dom.render(<SettingsWindow section={section} narrow={false} />)
+  expect(dom.container.querySelector('[aria-label="Show Space tools"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Show projects sidebar"]')).not.toBeNull()
+  expect(dom.container.querySelector('[data-topics-visible]')).toBeNull()
+  await dom.click('button[data-open-settings]')
+  await dom.click(`[data-settings-pane="${section}"] [data-open-topic-directory]`)
+  expect(dom.container.querySelector('[aria-label="Hide Space tools"]')).not.toBeNull()
+  expect(dom.container.querySelector('[data-topics-visible]')).not.toBeNull()
 })
 
 it('offers Open Space with the original workspace and draft when the Topic directory is unconfirmed', async () => {
