@@ -127,6 +127,53 @@ describe('actual Space cross-device group interaction', () => {
     expect(useAppStore.getState().activeWorkspaceId).toBe('new-remote')
     expect(document.querySelector('[data-folder-host="farm"] [data-workspace-id="new-remote"]')).toBeTruthy()
   })
+  it('navigates Project groups by keyboard without opening hidden members or changing the saved fold while searching', async () => {
+    await mount()
+    await act(async () => { await useAppStore.getState().saveProjectGroup(group) })
+    const select = vi.spyOn(useAppStore.getState(), 'selectWorkspace')
+    const header = container.querySelector<HTMLButtonElement>('[data-space-nav="space:project-groups"]')!
+    const heading = container.querySelector<HTMLButtonElement>('.project-group__heading .project-rail-row')!
+    const members = () => [...container.querySelectorAll<HTMLButtonElement>('[data-project-group-member]')]
+    async function press(key: string, target: HTMLElement) {
+      await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
+      expect(document.activeElement).toBe(target)
+    }
+    const search = async (value: string) => {
+      const input = container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    header.focus()
+    await press('ArrowRight', heading)
+    await press('ArrowRight', members()[0]!)
+    await press('ArrowLeft', heading)
+    await click(heading)
+    expect(members()).toHaveLength(0)
+    expect(heading.getAttribute('aria-expanded')).toBe('false')
+    await press('ArrowLeft', header)
+    await search('Farm')
+    expect(members().map(item => item.dataset.projectGroupMember)).toEqual([ids[1]])
+    expect(heading.querySelector('small')?.textContent).toBe('1')
+    header.focus()
+    await press('ArrowRight', heading)
+    await press('ArrowRight', members()[0]!)
+    await press('ArrowLeft', heading)
+    await press('ArrowLeft', header)
+    await click(heading)
+    expect(select).not.toHaveBeenCalled()
+    expect(useAppStore.getState().activeWorkspaceId).toBe('local-project')
+    await click(members()[0]!)
+    expect(useAppStore.getState().activeWorkspaceId).toBe('remote-project')
+    await search('')
+    expect(members()).toHaveLength(0)
+    await click(heading)
+    expect(members()).toHaveLength(2)
+    expect(select).toHaveBeenCalledExactlyOnceWith('remote-project')
+    await search('No such member')
+    expect(container.querySelector('.project-groups')).toBeNull()
+  })
   it('keeps the existing remote worktree selected when its group is renamed or its member is selected again', async () => {
     await mount()
     await act(async () => {

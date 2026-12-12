@@ -808,12 +808,23 @@ it('uses the bound device tree for Mesh children without merging another device 
   expect(rows('station')).toHaveLength(2)
 })
 
-it.each(['member', 'heading', 'row'])('selects the same verified workspace via %s when an old binding still has Tabs', async source => {
+it.each(['member', 'reopened group', 'row'])('selects the same verified workspace via %s when an old binding still has Tabs', async source => {
   const reads = observeTwins(false, () => ({ hostId, runtimeId, workspaces: [listed] }))
   showGroup({ ...previous, drafts: {} })
   await dom.render(<WorkspaceSidebar />)
-  if (source === 'member') await act(async () => member().click())
-  else await dom.click(source === 'row' ? openedRow : '.project-group__heading .project-rail-row')
+  if (source === 'row') await dom.click(openedRow)
+  else {
+    if (source === 'reopened group') {
+      const heading = '.project-group__heading .project-rail-row'
+      const before = useAppStore.getState().workbenchSpaceSelection
+      await dom.click(heading)
+      expect(dom.container.querySelector('[data-project-group-member]')).toBeNull()
+      await dom.click(heading)
+      expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
+      expect(reads.mock.calls.map(([method]) => method)).toEqual(['pathStyle'])
+    }
+    await act(async () => member().click())
+  }
   await vi.waitFor(() => expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId))
   expect(reads.mock.calls.map(([method]) => method)).toEqual(['pathStyle', 'snapshot', 'resources'])
 })
