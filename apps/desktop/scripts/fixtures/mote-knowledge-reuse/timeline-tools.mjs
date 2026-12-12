@@ -7,9 +7,8 @@ import { fileURLToPath } from 'node:url'
 register(new URL('../agent-promotion/source-loader.mjs', import.meta.url))
 const { FileResourceOwner } = await import('../../../../host/src/file-resource.ts')
 const { OrdinaryWorkspaceFiles } = await import('../../../../host/src/ordinary-files.ts')
-const { memoryIndexForLaunch, manageKnowledgeMemory } = await import('../../../../../packages/core/src/knowledge-memory.ts')
-const { correctKnowledge } = await import('../../../../../packages/core/src/knowledge-correction.ts')
-const { reviewKnowledgeMemory } = await import('../../../../../packages/core/src/knowledge-memory-bench.ts')
+const { memoryIndexForLaunch } = await import('../../../../../packages/core/src/knowledge-memory.ts')
+const { isKnowledgeCliMethod, runKnowledgeCli } = await import('../../../../../packages/core/src/agentmux-cli-knowledge.ts')
 const { parseAgentMuxCliInvocation } = await import('../../../../../packages/core/src/agentmux-cli-commands.ts')
 
 export function fixtureOwner(path) {
@@ -42,12 +41,12 @@ async function delegate(cwd, dir, access, args) {
     return receipt
   } }
   const { command: { method }, params } = await parseAgentMuxCliInvocation(args)
-  const result = method === 'file.read' ? await client.call(method, params) : method === 'knowledge.memory'
-    ? await manageKnowledgeMemory(client, params) : method === 'knowledge.dream' ? await reviewKnowledgeMemory(client, params)
-      : method === 'knowledge.correct' && params.mode === 'check' ? await correctKnowledge(client, params) : null
-  if (!result) throw Error('Outside exercise authority')
-  const ok = method === 'file.read' || ['current','withdrawn','candidate','unchanged'].includes(result.status) ||
-    (result.status === 'pending' && params.action === 'begin')
-  console.log(JSON.stringify({ ok, operation: method, result }))
-  if (!ok) process.exitCode = 1
+  if (method === 'file.read') {
+    console.log(JSON.stringify({ ok: true, operation: method, result: await client.call(method, params) }))
+    return
+  }
+  if (!isKnowledgeCliMethod(method) || (method === 'knowledge.correct' && params.mode !== 'check')) throw Error('Outside exercise authority')
+  const reply = await runKnowledgeCli(client, method, params)
+  console.log(JSON.stringify(reply))
+  if (!reply.ok) process.exitCode = 1
 }

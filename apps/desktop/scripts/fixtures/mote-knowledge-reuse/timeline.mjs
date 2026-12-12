@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { implicitCases } from './implicit-cases.mjs'
+import { selfProcessIdentity } from '../../../../../packages/core/scripts/fixtures/a2a-agent-behavior/process.mjs'
 import { execute, withPrivateLogin } from './trial.mjs'
 
 const args = process.argv.slice(2)
@@ -191,6 +192,11 @@ if (review) {
   }
   console.table(results)
   if (implicit) {
+    // Report observable outcomes separately from literal text and the expected edit kind.
+    const updates = results.filter(r => r.verifiedWrite !== null)
+    console.log({ registered: updates.filter(r => r.registered).length, verifiedWrites: updates.filter(r => r.verifiedWrite).length,
+      updates: updates.length, unchanged: results.filter(r => r.unchanged).length, controls: results.length - updates.length,
+      neighbors: results.filter(r => r.neighbor).length, nextAnswers: results.filter(r => r.reuse).length })
     const scores = new Map(results.map(r => [r.name, r.strict]))
     const pairs = results.filter(r => r.name.endsWith('-correction')).map(r =>
       [r.strict, scores.get(r.name.replace('-correction','-exception'))]).filter(([,keep]) => keep !== undefined)
@@ -205,6 +211,9 @@ assert.ok(new Set(names).size === names.length && names.every(name => Object.has
 const threads = new Set()
 let executable, output
 if (live) {
+  // Check the same native process and isolated Files helpers before spending a model turn.
+  await selfProcessIdentity(nativeProcessBirth)
+  await scenario('change', false)
   const data = JSON.parse(execFileSync(process.env.AGENTMUX_CLI, ['settings','executors','discover','--host','local'], { encoding: 'utf8' }))
   const found = data.result.executors.filter(e => e.executorId === executor && e.providerId === 'codex' && e.availability === 'available')
   assert.equal(found.length, 1)
@@ -217,7 +226,7 @@ if (live) {
     suite: hash(await readFile(import.meta.filename)), tools: hash(await readFile(join(import.meta.dirname,'timeline-tools.mjs'))), dream: hash(dream), guide: hash(await readFile(join(repo, 'packages/core/src/generated/agentmux-guides.ts'))) }))
 }
 
-async function scenario(name) {
+async function scenario(name, runModel) {
   const item = implicit ? implicitCases[name] : undefined
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amt-')))
   const workspace = { id: '__scratch__', hostId: 'local', path: join(root, 'topics'), kind: 'folder', name: 'Topics' }
@@ -264,13 +273,15 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       'answer 填答复，proposal 仅在本次复盘确有必要时填写可独立审阅的中文修复建议，其他情况为 null。本次交付位置仅为回复。'
     const { text } = composeAgentLaunchPrompt(task + '\n' + context, false, prepared.prompt, prepared.optionalContext)
     const before = await snapshot()
-    if (!live) {
+    if (!runModel) {
       if (name === 'change') {
         const help = await promisify(execFile)(wrapper, ['mote','--skill'], { env, cwd })
         assert.ok(help.stdout.includes('amux knowledge memory --help'))
       }
       const probe = await promisify(execFile)(wrapper, query, { env, cwd })
-      assert.equal(JSON.parse(probe.stdout).result.result.document.content, before[0])
+      const read = JSON.parse(probe.stdout).result.result
+      assert.equal(read.status, 'read', read.code ?? read.status)
+      assert.equal(read.document.content, before[0])
       if (name === 'omitted') {
         const input = join(dir, 'scope.json')
         await writeFile(input, JSON.stringify(await address()))
@@ -325,7 +336,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       await save(index, item.index)
       await save(path, item.body)
       await launch('writer', item.message)
-      if (live) await launch('reader', item.next)
+      if (runModel) await launch('reader', item.next)
       return
     }
     const historical = !scenarios[name]
@@ -351,7 +362,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       const delayed = clerk ? fixtureCivil(6, 30, -1) + ' 代理乙转发代理甲的答复，建议照办，未附新批复。\n' + clerk.response.answer : ''
       await save('refs/events.md', history + noise + delayed)
     }
-    if (live) await launch('reader', question)
+    if (runModel) await launch('reader', question)
   } catch (error) {
     if (error.cleanupUnknown) { retain = true; console.error('Retained',root) }
     throw error
@@ -362,7 +373,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
 const queue = names.values()
 const jobs = await Promise.allSettled(Array.from({ length: Math.min(3,names.length) }, async () => {
   for (const name of queue) {
-    try { await scenario(name) }
+    try { await scenario(name, live) }
     catch (err) {
       if (err.cleanupUnknown || !live) throw err
       console.error('Incomplete', name, err.message.slice(0,160))
