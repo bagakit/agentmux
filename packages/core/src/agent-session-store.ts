@@ -45,18 +45,20 @@ import type { ScheduledPromptHistory, ScheduledPromptHistoryRequest } from './sc
 import { assertCurrentAgentCapabilityBinding, type AgentCapabilityBinding } from './agent-capability.js'
 import { agentActivityTimelineItem } from './agent-activity-state.js'
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { cloneNativeFile } from './native-file-clone.js'
+import { chmod, lstat, mkdir, open, readFile, unlink, type FileHandle } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
-  hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
+  canonicalSessionFile, sessionDatabaseFile, hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
 } from './agent-session-database.js'
 import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-address.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
-import { backupRecoverySqlite, verifyRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-snapshot.js'
+import { backupRecoverySqlite, dataGeneration, issueCode, requireRecoverySpace, stamp, syncFile, verifyRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-snapshot.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
 import { canonicalHookLifecycleEvent, isAgentHookLifecycleEvent } from './agent-hook-event.js'
 import { parseAgentRestartInput, type AgentMuxAgentRestartInput } from './agent-session-recovery/restart-contract.js'
@@ -3219,6 +3221,69 @@ type SessionWriteRow = {
   futurePresent: number
 }
 
+// Only Darwin's fclonefileat clones an open file with a verifiable data
+// generation. A WAL or rollback journal can contain part of the transaction.
+async function sessionCloneSource(path: string, db: DatabaseSync) {
+  if (process.platform !== 'darwin') return
+  if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete') return
+  for (const base of [path, canonicalSessionFile(path)]) {
+    if (!base) continue
+    for (const suffix of ['-journal', '-wal', '-shm']) {
+      try { await lstat(base + suffix); return }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return }
+    }
+  }
+  const physical = await sessionDatabaseFile(path)
+  return await open(physical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+}
+
+async function rejoinWriter(fd: number) {
+  const native: { waitForLock(fd: number): Promise<void> } = requireNative('fs-native-extensions')
+  for (;;) {
+    try { return await native.waitForLock(fd) }
+    catch (error) { if (issueCode(error) !== 'EINTR') throw error }
+  }
+}
+
+async function cloneSessionCut(handle: FileHandle, generation: number, file: string) {
+  try {
+    const cut = await cloneNativeFile(handle, dirname(file), basename(file), undefined, { dataOnly: true })
+    if (cut.dataGeneration === generation) return true
+  } catch (error) {
+    const code = issueCode(error)
+    if (code === 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') return false
+    if (code !== 'AGENT_SESSION_HISTORY_BUSY') throw error
+  }
+  throw new AgentMuxError('The original Session database changed during capture.', 'RECOVERY_SOURCE_CHANGED')
+}
+
+/** Bind an optional clone to the same committed SQLite read as the identity. */
+async function sessionRecoveryCut(path: string, db: DatabaseSync, lock: FileHandle, file: string) {
+  let source: FileHandle | undefined
+  try {
+    let incarnation: string, generation: number | undefined
+    db.exec('BEGIN')
+    try {
+      incarnation = String(db.prepare('SELECT incarnation FROM identity').get()!.incarnation)
+      source = await sessionCloneSource(path, db).catch(() => undefined)
+      if (source) {
+        const held = await source.stat({ bigint: true })
+        const physical = await sessionDatabaseFile(path)
+        if (held.isFile() && held.nlink === 1n && stamp(held) === stamp(await lstat(physical, { bigint: true })))
+          generation = dataGeneration(source)
+      }
+    } finally { db.exec('ROLLBACK') }
+
+    if (!source || generation === undefined) return { incarnation, cloned: false }
+    // A stalled clone must not block saves. Rejoin the writer before closing
+    // the raw descriptor: close(2) can discard another SQLite connection's locks.
+    const native: { unlock(fd: number): void } = requireNative('fs-native-extensions')
+    native.unlock(lock.fd)
+    try { return { incarnation, cloned: await cloneSessionCut(source, generation, file) } }
+    finally { await rejoinWriter(lock.fd) }
+  } finally { await source?.close() }
+}
+
 export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore {
   private readonly preparingCapturedOrder = new Set<string>()
 
@@ -3580,39 +3645,44 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     this.durableChangeObservers.add(changed); return () => this.durableChangeObservers.delete(changed)
   }
 
-  /** Open the original identity under its lock; SQLite's online backup owns the later consistent cut. */
+  /** Take a fresh cut of the original database, using SQLite online backup when cloning is unavailable. */
   async captureRecovery(directory: string): Promise<{ revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[] }> {
     await this.tail
-    const release = await this.acquireLock(), members: RecoverySourceMember[] = []
-    let db: DatabaseSync | null = null, incarnation: string
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    await requireRecoverySpace(directory, 0n)
+    const file = join(directory, 'database.sqlite')
+    const members: RecoverySourceMember[] = []
+    const lock = await this.acquireLockFile()
+    let db: DatabaseSync | null = null, incarnation: string, cloned = false
     try {
-      db = await readCurrentSessionDatabase(this.path, { readOnly: true })
-      if (!db) throw new AgentMuxError('The original Session database has not been initialized; no empty backup was substituted.', 'RECOVERY_SOURCE_UNAVAILABLE')
-      incarnation = String(db.prepare('SELECT incarnation FROM identity').get()!.incarnation)
-    } catch (error) { db?.close(); throw error }
-    finally { await release() }
-    // Do not hold a read transaction or the original writer flock across slow
-    // backup/fsync. SQLite backup steps yield to current writers and restart
-    // their own snapshot as needed, without replaying a business mutation.
-    try {
-        await mkdir(directory, { recursive: true, mode: 0o700 })
-        const file = join(directory, 'database.sqlite')
-        await backupRecoverySqlite(db!, file)
-        await verifyRecoverySqlite(file, async () => {
-          const verified = await readCurrentSessionDatabase(file, { readOnly: true })
-          try {
-            if (!verified || verified.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation)
-              throw new Error('The Session recovery snapshot failed its original identity check.')
-          } finally { verified?.close() }
-        })
-        members.push({ id: 'database', file, target: this.path, kind: 'session-database', capturedAt: Date.now() })
-    } finally { db!.close() }
-      // The marker is the same immutable incarnation, captured at this SQLite cut.
-      for (const [id, suffix] of [['incarnation', '.sqlite-identity'], ['incarnation-original', '.sqlite-identity.original']] as const) {
-        const file = join(directory, id)
-        await durableWriteFile(file, incarnation, { mode: 0o600, requireDirectorySync: true })
-        members.push({ id, file, target: this.path + suffix, kind: 'file', capturedAt: Date.now() })
-      }
+      try {
+        db = await readCurrentSessionDatabase(this.path, { readOnly: true })
+        if (!db) throw new AgentMuxError('The original Session database has not been initialized; no empty backup was substituted.', 'RECOVERY_SOURCE_UNAVAILABLE')
+        const cut = await sessionRecoveryCut(this.path, db, lock, file)
+        incarnation = cut.incarnation
+        cloned = cut.cloned
+      } finally { await lock.close() }
+      // Never hold the writer across online backup, sync or verification.
+      if (cloned) {
+        await chmod(file, 0o600)
+        await requireRecoverySpace(directory, 0n)
+        await syncFile(file)
+      } else await backupRecoverySqlite(db, file)
+      await verifyRecoverySqlite(file, async () => {
+        const verified = await readCurrentSessionDatabase(file, { readOnly: true })
+        try {
+          if (!verified || verified.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation)
+            throw new Error('The Session recovery snapshot failed its original identity check.')
+        } finally { verified?.close() }
+      })
+      members.push({ id: 'database', file, target: this.path, kind: 'session-database', capturedAt: Date.now() })
+    } finally { db?.close() }
+    // The marker is the same immutable incarnation, captured at this SQLite cut.
+    for (const [id, suffix] of [['incarnation', '.sqlite-identity'], ['incarnation-original', '.sqlite-identity.original']] as const) {
+      const file = join(directory, id)
+      await durableWriteFile(file, incarnation, { mode: 0o600, requireDirectorySync: true })
+      members.push({ id, file, target: this.path + suffix, kind: 'file', capturedAt: Date.now() })
+    }
     return { revision: incarnation, members, gaps: [] }
   }
 
@@ -5715,10 +5785,12 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }
   }
 
-  private async acquireLock(
-    signal?: AbortSignal,
-    attempts = LOCK_ATTEMPTS
-  ): Promise<() => Promise<void>> {
+  private async acquireLock(signal?: AbortSignal, attempts = LOCK_ATTEMPTS): Promise<() => Promise<void>> {
+    const handle = await this.acquireLockFile(signal, attempts)
+    return () => handle.close()
+  }
+
+  private async acquireLockFile(signal?: AbortSignal, attempts = LOCK_ATTEMPTS): Promise<FileHandle> {
     const native: { tryLock(fd: number): boolean } = requireNative('fs-native-extensions')
     const path = `${this.path}.lock`
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })
@@ -5728,7 +5800,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     try {
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         signal?.throwIfAborted()
-        if (native.tryLock(handle.fd)) return async () => { await handle.close() }
+        if (native.tryLock(handle.fd)) return handle
         if (attempt + 1 < attempts) {
           await delay(LOCK_RETRY_MIN_MS + Math.random() * LOCK_RETRY_JITTER_MS, signal)
         }
