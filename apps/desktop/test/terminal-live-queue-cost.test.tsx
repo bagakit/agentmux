@@ -705,6 +705,56 @@ it('renders split original UTF-8 from byte-only Desktop events', async () => {
 
 const noNativeQueries = { profile: 'native_dsr_da', queryEndBytes: [] } as const
 
+it('batches periodic hidden output from the first queued byte and dispatches the idle head immediately', async () => {
+  const terminal = await ready(replay(''))
+  await render(session, false)
+  const before = fixture.writes.length
+  vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
+  const origin = performance.now()
+  let cursor = 0
+  const advanceTo = async (ms: number, data?: string) => {
+    await vi.advanceTimersByTimeAsync(ms - (performance.now() - origin))
+    if (data) {
+      receive(output(cursor, data, noNativeQueries))
+      cursor += data.length
+    }
+    for (let i = 0; i < 2; i++) {
+      await yieldTerminalWork(undefined, 'hidden-live')
+      await vi.advanceTimersByTimeAsync(1)
+    }
+  }
+  try {
+    await act(async () => {
+      await advanceTo(0, 'A')
+      expect(contents(terminal).trim()).toBe('A')
+      await advanceTo(60, 'B')
+      await advanceTo(80)
+      await advanceTo(120, 'C')
+      await advanceTo(140)
+      expect.soft(contents(terminal).trim()).toBe('ABC')
+      await advanceTo(160)
+      await advanceTo(180, 'D')
+      await advanceTo(240, 'E')
+      await advanceTo(260)
+      expect.soft(contents(terminal).trim()).toBe('ABCDE')
+      await advanceTo(320)
+      await advanceTo(350, 'F')
+      expect.soft(contents(terminal).trim()).toBe('ABCDEF')
+      // Drain even an incorrectly deferred tail before comparing work counts.
+      await advanceTo(440)
+      expect(contents(terminal).trim()).toBe('ABCDEF')
+    })
+    expect(fixture.writes.slice(before).map(bytes => new TextDecoder().decode(bytes))).toEqual(['A', 'BC', 'DE', 'F'])
+    const cost = rendererPerformance.snapshot().terminals[0]!
+    expect(cost.liveDelivery).toMatchObject({ events: 6, bytes: 6, evictedBytes: 0 })
+    expect(cost.liveDelivery.queueWait.maxMs).toBe(80)
+    expect(cost.writes.live.completed).toBe(4)
+    expect(cost.queuedItems).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it.each([
   'deadline', 'adoption into a visible window', 'urgent query', 'overdue packet', 'rejected wait'
 ] as const)('drains a hidden document on %s and preserves the next batch', async reason => {
@@ -747,10 +797,10 @@ it.each([
       receive(output(2, 'C', classified))
       await settle()
       expect(fixture.writes.length - before).toBe(1)
-      expect(wait).toHaveBeenCalledExactlyOnceWith(70)
+      expect(wait).toHaveBeenCalledExactlyOnceWith(80)
 
       const urgent = reason === 'urgent query', overdue = reason === 'overdue packet'
-      if (overdue || reason === 'deadline') now += 20
+      if (overdue || reason === 'deadline') now += 30
       if (urgent) receive(output(3, 'D\x1b[5n', { ...classified, queryEndBytes: [8] }))
       else if (overdue) receive(output(3, 'D', classified))
       else if (reason === 'rejected wait') first.reject(new Error('Batch clock unavailable'))
@@ -768,13 +818,13 @@ it.each([
       const middle = urgent ? 'BCD\x1b[5\x18' : overdue ? 'BCD' : 'BC'
       receive(output(1 + middle.length, 'E', classified))
       await settle()
-      expect(wait.mock.calls).toEqual(pending ? [[70]] : [[70], [70]])
+      expect(wait.mock.calls).toEqual(pending ? [[80]] : [[80], [80]])
       now += 10
       if (pending) first.resolve()
       await settle()
       expect(fixture.writes.length - before).toBe(2)
-      now += 60
-      if (pending) await vi.advanceTimersByTimeAsync(70)
+      now += 70
+      if (pending) await vi.advanceTimersByTimeAsync(80)
       else tail.resolve()
       await settle()
       expect(contents(terminal).trim()).toBe(pending ? 'ABCDE' : 'ABCE')
@@ -788,7 +838,7 @@ it.each([
   }
 })
 
-it.each(['ordinary', 'unclassified'] as const)(
+it.each(['ordinary', 'unclassified', 'client query'] as const)(
   'keeps the hidden batch decision for %s bytes admitted during a parser write', async kind => {
     const terminal = await ready(replay(''))
     await render(session, false)
@@ -800,12 +850,14 @@ it.each(['ordinary', 'unclassified'] as const)(
       await act(async () => {
         receive(output(0, 'A', noNativeQueries))
         await held.started
-        receive(output(1, 'B', kind === 'ordinary' ? noNativeQueries : undefined))
-        receive(output(2, 'C', noNativeQueries))
+        clock.mockReturnValue(start + 60)
+        const first = kind === 'client query' ? '\x1b[?6' : 'B'
+        receive(output(1, first, kind === 'unclassified' ? undefined : noNativeQueries))
+        receive(output(1 + first.length, kind === 'client query' ? 'nBC' : 'C', noNativeQueries))
       })
       vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
       const origin = Date.now()
-      clock.mockImplementation(() => start + (Date.now() - origin))
+      clock.mockImplementation(() => start + 60 + (Date.now() - origin))
       const advanceTo = (elapsed: number) => vi.advanceTimersByTimeAsync(origin + elapsed - Date.now())
       const turn = async () => {
         await yieldTerminalWork(undefined, 'hidden-live')
@@ -816,19 +868,21 @@ it.each(['ordinary', 'unclassified'] as const)(
         held.release()
         await turn()
         await turn()
-        expect(contents(terminal).trim()).toBe(kind === 'ordinary' ? 'A' : 'ABC')
-        if (kind === 'ordinary') {
+        expect(contents(terminal).trim()).toBe(kind === 'unclassified' ? 'ABC' : 'A')
+        if (kind !== 'unclassified') {
           // The original deadline survives both a late callback and a later packet.
           await advanceTo(60)
-          receive(output(3, 'D', noNativeQueries))
+          receive(output(kind === 'client query' ? 8 : 3, 'D', noNativeQueries))
           await advanceTo(80)
           await turn()
         }
       })
-      const tail = kind === 'ordinary' ? 'BCD' : 'BC'
+      const tail = kind === 'unclassified' ? 'BC' : 'BCD'
       expect(contents(terminal).trim()).toBe('A' + tail)
-      expect(fixture.writes.slice(before).map(bytes => new TextDecoder().decode(bytes))).toEqual(['A', tail])
-      expect(write).not.toHaveBeenCalled()
+      const query = kind === 'client query' ? '\x1b[?6n' : ''
+      expect(fixture.writes.slice(before).map(bytes => new TextDecoder().decode(bytes))).toEqual(['A', query + tail])
+      expect(write.mock.calls.map(([target, data, source]) => [target, data, source])).toEqual(query
+        ? [[session.control, '\x1b[?1;2R', 'terminal-protocol']] : [])
     } finally {
       clock.mockRestore()
       vi.useRealTimers()

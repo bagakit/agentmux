@@ -17,6 +17,7 @@ it.each(['shared', 'preempted'])('keeps one trusted Main wake for hidden readers
     for (const reader of readers) {
       reader.admit({ startByte: 0, endByte: 1, dataBytes: Uint8Array.of(65), queryEndBytes: [] }, true)
       reader.take()
+      reader.admit({ startByte: 1, endByte: 2, dataBytes: Uint8Array.of(66), queryEndBytes: [] }, true)
     }
     await vi.advanceTimersByTimeAsync(63)
     bridge.invoke.mockClear()
@@ -26,7 +27,7 @@ it.each(['shared', 'preempted'])('keeps one trusted Main wake for hidden readers
       expect(wait).toBeDefined()
       // An urgent query ends this reader's wait before the next reader joins.
       if (index === 0 && mode === 'preempted') {
-        reader.admit({ startByte: 1, endByte: 5, dataBytes: Uint8Array.of(27, 91, 53, 110), queryEndBytes: [5] }, true)
+        reader.admit({ startByte: 2, endByte: 6, dataBytes: Uint8Array.of(27, 91, 53, 110), queryEndBytes: [6] }, true)
       }
       return wait!.then(() => wake(index))
     })
