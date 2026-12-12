@@ -97,6 +97,22 @@ describe('Goal plan graph', () => {
     expect(main.querySelector<HTMLTextAreaElement>('[aria-label="Goal description"]')?.value).toBe(record.description)
   })
 
+  it('folds earlier attempts of one Ticket and reveals the exact original selected outside the chart', async () => {
+    const first = reported('api')
+    const attempts = [first, ...[2, 3].map(n => attempt('api', { operationId: 'retry-' + n,
+      sourceMessageId: 'source-' + n, preparedAt: n * 10, linkedAt: n * 10 + 1 }))]
+    seed(goal({ plan: plan(nodes), delegations: attempts }))
+    await dom.render(<GlobalBoardSurface />)
+    const group = graph()!.querySelector<HTMLDetailsElement>('.goal-execution-time__history')!
+    expect(group.open).toBe(false)
+    expect(group.querySelector('summary')?.textContent).toContain('2 earlier attempts')
+    expect([...group.querySelectorAll<HTMLElement>('[data-goal-time-row]')].map(el => el.dataset.goalTimeRow)).toEqual(['d-api', 'retry-2'])
+    expect(graph()!.querySelector('[data-goal-time-row="retry-3"]')!.closest('details')).not.toBe(group)
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-goal-coordination-attempt="d-api"]')!.click())
+    expect(group.open).toBe(true)
+    expect(group.querySelector('[data-goal-time-row="d-api"][data-selected]')).not.toBeNull()
+  })
+
   it('opens the same original attempt from coordination and the time chart', async () => {
     const first = reported('api')
     const current = { ...first, operationId: 'd-api-current', sourceMessageId: 'source-current', preparedAt: 5, linkedAt: 6,
@@ -415,6 +431,11 @@ describe('Goal plan graph', () => {
     expect(apiTag.textContent).toBe('Review passed')
     expect(apiTag.dataset.goalTimeKind).toBe('pass')
     expect(apiTag.dataset.goalTimeSide).toBe('left')
+    const summary = timeline.querySelector('.goal-execution-time__axis .timeline-band')!
+    expect(summary.querySelector('[data-band="observed"]')).toBeNull()
+    expect(summary.querySelector('[data-band="pass"]')?.getAttribute('d')).toContain('M100 ')
+    expect(summary.querySelector('[data-band="changes"]')).not.toBeNull()
+    expect(apiRow.querySelector('[data-goal-time-event="Review passed"]')?.getAttribute('data-timeline-at')).toBe('400000')
     const docsRow = timeline.querySelector<HTMLElement>('[data-goal-time-row="d-docs"]')!
     expect(docsRow.querySelector('.goal-execution-time__span')?.getAttribute('data-goal-time-outcome')).toBe('changes')
     expect(docsRow.querySelector('[data-goal-time-event="Changes requested"]')?.getAttribute('data-goal-time-kind')).toBe('changes')

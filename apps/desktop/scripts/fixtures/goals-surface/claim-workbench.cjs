@@ -43,7 +43,30 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await evaluate(`${query(timeline)}.scrollIntoView({block:'center'})`)
       await paint()
       await capture(`${width}-${theme}-timeline-inline`, width)
+      const history = '.goal-execution-time__history'
+      const summary = history + ' > summary'
       const before = await evaluate('goalsSpace.facts()')
+      assert.equal(await evaluate(`${query(history)}.open`), false)
+      assert.equal(await evaluate(`(() => {
+        const column = ${query('.goal-execution-time__axis-label')}.getBoundingClientRect()
+        const label = ${query(summary)}.querySelector('.goal-execution-time__task').getBoundingClientRect()
+        const top = ${query('.goal-execution-time__axis .timeline-band')}.getBoundingClientRect()
+        const band = ${query(summary)}.querySelector('.timeline-band').getBoundingClientRect()
+        return Math.abs(column.left - label.left) < 1 && Math.abs(column.right - label.right) < 1 &&
+          band.width > 0 && Math.abs(top.left - band.left) < 1 && Math.abs(top.right - band.right) < 1
+      })()`), true, 'Folded attempts share the same task column and time coordinates')
+      await hitControl(summary)
+      await waitFor(`${query(history)}.open`)
+      await paint()
+      const cursor = await evaluate(`(() => {
+        const rect = ${query('.goal-execution-time__ticks')}.getBoundingClientRect()
+        return { x: rect.x + rect.width * .42, y: rect.y + 8 }
+      })()`)
+      await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...cursor })
+      await waitFor(`Boolean(${query('.goal-execution-time__ticks .timeline-guide:not([hidden])')}?.dataset.clock)`)
+      await capture(`${width}-${theme}-timeline-history`, width)
+      await hitControl(summary)
+      await waitFor(`!${query(history)}.open`)
       const widthAtFit = await evaluate(`${query(viewport)}.scrollWidth`)
       await hitControl(zoom)
       await waitFor(`${query(viewport)}.scrollWidth > ${widthAtFit}`)
