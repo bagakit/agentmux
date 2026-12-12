@@ -47,6 +47,8 @@ it('opens the original Markdown of a relocated managed home through the shared p
   await dom.render(<TopicFilesTool workspace={workspace} isScratch visible actions={null} />)
   const directory = dom.container.querySelector('.topic-navigation-panel')
   expect(directory).toBeTruthy()
+  const entry = dom.container.querySelector('.workspace-topic-files button[aria-label="Project knowledge"]')
+  expect(entry?.textContent).toBe('Project knowledge')
   await dom.click('button[aria-label="Project knowledge"]')
   expect(call).toHaveBeenCalledWith('topic.knowledge.project', { spaceId, query: '' })
   expect(call).toHaveBeenCalledWith('topic.project.links', { spaceId, topicZoneId: home.zoneId })
