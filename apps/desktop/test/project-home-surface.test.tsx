@@ -186,6 +186,7 @@ it('gives an empty Project one creation action without repeating the Topic entry
   expect(dom.container.textContent).toContain('Start your first Topic')
   expect(dom.container.querySelector('[aria-label="Create first Topic"]')).not.toBeNull()
   expect(dom.container.querySelector('[aria-label="Start a Topic"]')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Create first Topic"]')?.getAttribute('title')).toBe('Create a Topic for Product research in a separate AgentMux folder')
   await dom.click('[aria-label="Create first Topic"]')
   expect(create).toHaveBeenCalledWith(undefined, undefined, { spaceId: category.spaceId })
 })

@@ -92,6 +92,7 @@ it('freezes unconfirmed intent and does not steal focus after a late save', asyn
   const create = vi.spyOn(useAppStore.getState(), 'createProjectTopic').mockRejectedValue(new Error('Save unconfirmed'))
   const report = vi.spyOn(useAppStore.getState(), 'reportError').mockImplementation(() => {})
   await dom.render(<WorkspaceZonesPanel workspace={workspace} onManageWorktrees={vi.fn()} />)
+  expect(dom.container.querySelector('[aria-label="New project Topic"]')?.getAttribute('aria-description')).toContain('Shares files and edits')
   await dom.click('[aria-label="New project Topic"]')
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Topic title"]')!
   await act(async () => {

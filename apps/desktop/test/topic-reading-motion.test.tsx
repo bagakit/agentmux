@@ -72,7 +72,7 @@ it('keeps the original create callback and real create waiting feedback after di
   await dom.render(<WorkspaceTopicsPanel workspace={workspace} onRevealDirectory={vi.fn()} />)
   const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Create new Topic"]')!
   expect(button.disabled).toBe(false)
-  expect(button.title).toBe('Create a Topic in default project')
+  expect(button.title).toBe('Create a Topic for default project in a separate AgentMux folder')
   expect(dom.container.querySelector('.workspace-topic-index-header')?.textContent).toBe('All Topics')
   expect(dom.container.querySelector('[data-icon-animation="spin"]')).toBeNull()
   await act(async () => button.click())
