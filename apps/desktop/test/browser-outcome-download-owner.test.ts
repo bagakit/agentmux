@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -92,6 +93,22 @@ describe('download outcome consumes the actual download and Workspace owners', (
     expect(replaced.status).toBe('unavailable')
     expect(f.triggers()).toBe(1)
     expect(f.contents.isDestroyed()).toBe(false)
+  })
+
+  it('verifies healthy receipts separately and keeps a damaged original unavailable until repaired', async () => {
+    const f = await fixture(), receipt = await f.transfer()
+    const path = join(f.directory, receipt.id + '.json'), original = await readFile(path)
+    const unrelated = join(f.directory, randomUUID() + '.json')
+    await writeFile(unrelated, 'invalid')
+    const restarted = new BrowserDownloads(f.directory, f.files, f.resolveWorkspace)
+    const verify = () => evaluateBrowserOutcomeCriteria(f.registration, f.host(restarted))
+    expect((await verify()).status).toBe('passed')
+    await writeFile(path, JSON.stringify({ schema: 'agentmux.browser-download.v1', receipt: { ...receipt, path: 'wrong.bin' } }))
+    expect((await verify()).conditions).toMatchObject([{ status: 'unavailable', reason: expect.stringContaining('verify again') }])
+    await writeFile(path, original)
+    expect((await verify()).status).toBe('passed')
+    expect(await readFile(unrelated, 'utf8')).toBe('invalid')
+    expect(f.triggers()).toBe(1)
   })
 
   it('keeps an actual cancelled transfer not-met without claiming a file or an unknown success', async () => {

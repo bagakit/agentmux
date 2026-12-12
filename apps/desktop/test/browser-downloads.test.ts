@@ -186,10 +186,12 @@ describe('Browser event-first download owner', () => {
     expect(f.session.listenerCount('will-download')).toBe(0)
   })
 
-  it('bounds receipt retention during concurrent Browser transfers and refuses expired references while preserving files', async () => {
+  it.each([false, true])('bounds receipt retention during concurrent Browser transfers and preserves files (unreadable receipt: %s)', async damaged => {
     const f = await fixture(), { receipt } = await complete(f)
     // Populate durable metadata at its retention boundary; only the initial file was transferred.
-    await Promise.all(Array.from({ length: 127 }, async (_, index) => {
+    const unreadable = join(f.directory, randomUUID() + '.json')
+    if (damaged) await writeFile(unreadable, 'broken')
+    await Promise.all(Array.from({ length: damaged ? 126 : 127 }, async (_, index) => {
       const id = randomUUID()
       const retained = { ...receipt, id, createdAt: receipt.createdAt + index + 1, reference: { ...receipt.reference!, id } }
       await writeFile(join(f.directory, `${id}.json`), JSON.stringify({ schema: 'agentmux.browser-download.v1', receipt: retained }))
@@ -206,6 +208,7 @@ describe('Browser event-first download owner', () => {
     const results = await Promise.all([transfer(f.context, 'first.bin'), transfer(secondContext, 'second.bin')])
     expect(results.map(result => result.status)).toEqual(['completed', 'completed'])
     expect((await readdir(f.directory)).filter(name => name.endsWith('.json'))).toHaveLength(128)
+    if (damaged) expect(await readFile(unreadable, 'utf8')).toBe('broken')
     await expect(readBrowserDownload(f.downloads, receipt.reference!, f.context)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(join(f.workspace.path, 'report.bin'))).toEqual(payload)
     expect(f.session.listenerCount('will-download')).toBe(0)
@@ -241,6 +244,67 @@ describe('Browser event-first download owner', () => {
     expect(receipt.reference).toBeUndefined()
     expect(f.contents.isDestroyed()).toBe(false)
     expect(f.session.listenerCount('will-download')).toBe(0)
+  })
+
+  it('keeps unrelated transfers readable and writable while a damaged startup receipt awaits repair', async () => {
+    const f = await fixture(), { receipt } = await complete(f)
+    const id = randomUUID(), path = join(f.directory, id + '.json'), part = join(f.directory, id + '.part')
+    await writeFile(path, '{')
+    await writeFile(part, payload)
+    const restarted = new BrowserDownloads(f.directory, f.files, f.resolveWorkspace)
+    const listIds = vi.spyOn(restarted as unknown as { ids(): Promise<string[]> }, 'ids')
+    expect(Buffer.from((await restarted.read(receipt.reference!, f.context)).data, 'base64')).toEqual(payload)
+    expect(listIds).not.toHaveBeenCalled()
+    listIds.mockRestore()
+    expect((await restarted.list(f.context)).map(record => record.id)).toEqual([receipt.id])
+    const more = await complete({ ...f, downloads: restarted }, { path: 'second.bin' })
+    expect(more.receipt.status).toBe('completed')
+    expect(await readFile(path, 'utf8')).toBe('{')
+    expect(await readFile(part)).toEqual(payload)
+    const { reference, ...source } = receipt
+    await writeFile(path, JSON.stringify({ schema: 'agentmux.browser-download.v1', receipt: {
+      ...source, id, workspaceId: 'workspace-b', status: 'in-progress'
+    } }))
+    const repaired = await restarted.list({ workspaceId: 'workspace-b', browserId: f.context.browserId })
+    expect(repaired).toMatchObject([{ id, status: 'failed', warning: expect.stringContaining('unconfirmed') }])
+    expect((await restarted.list(f.context)).map(record => record.id)).not.toContain(id)
+    expect(await readdir(f.directory)).not.toContain(id + '.part')
+    await expect(restarted.read({ ...reference!, id }, f.context)).rejects.toThrow('does not match')
+  })
+
+  it('rechecks only the damaged startup item while a newer download is still waiting', async () => {
+    const f = await fixture(), id = randomUUID(), abort = new AbortController()
+    await mkdir(f.directory)
+    const damaged = join(f.directory, id + '.json')
+    await writeFile(damaged, 'unreadable')
+    const triggered = vi.fn()
+    const pending = f.downloads.wait(f.context, triggered, { path: 'in-flight.bin', signal: abort.signal })
+    try {
+      await vi.waitFor(() => expect(triggered).toHaveBeenCalledOnce())
+      const live = (await f.downloads.list(f.context))[0]!
+      expect(live.status).toBe('waiting')
+      await writeFile(damaged, JSON.stringify({ schema: 'agentmux.browser-download.v1', receipt: {
+        ...live, id, operationId: 'prior-operation', path: 'prior.bin'
+      } }))
+      const repaired = await f.downloads.list(f.context)
+      expect(repaired.find(row => row.id === id)).toMatchObject({ status: 'failed', warning: expect.stringContaining('unconfirmed') })
+      expect(repaired.find(row => row.id === live.id)).toEqual(live)
+      expect(triggered).toHaveBeenCalledOnce()
+    } finally {
+      abort.abort()
+      await pending
+    }
+    expect((await pending).status).toBe('cancelled')
+  })
+
+  it('retries directory initialization on the next operation without repeating the refused trigger', async () => {
+    const f = await fixture(), trigger = vi.fn()
+    await writeFile(f.directory, 'private metadata unavailable')
+    await expect(f.downloads.wait(f.context, trigger, { path: 'first.bin' })).rejects.toThrow()
+    expect(trigger).not.toHaveBeenCalled()
+    await rm(f.directory)
+    expect((await complete(f)).receipt.status).toBe('completed')
+    expect(trigger).not.toHaveBeenCalled()
   })
 
   it('refuses a damaged completed receipt without removing the actual Workspace file', async () => {
