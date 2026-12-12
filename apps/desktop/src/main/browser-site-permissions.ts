@@ -51,8 +51,12 @@ export class BrowserSitePermissions {
 
   unavailable(browserId: string, owner: object, reason: string): void { this.issues.set(owner, reason); this.notify(browserId) }
   unavailableState(owner: object): BrowserSitePermissionState {
-    const warning = this.issues.get(owner) ?? this.warning
-    return { requests: [], decisions: [], ...(warning ? { warning } : {}) }
+    return { requests: [], decisions: [], ...this.warnings(owner) }
+  }
+
+  private warnings(owner: object) {
+    const warning = [this.warning, this.issues.get(owner)].filter(Boolean).join(' ')
+    return { ...(warning ? { warning } : {}), ...(this.warning ? { canRetryRead: true } : {}) }
   }
 
   private notify(browserId: string): void {
@@ -69,7 +73,7 @@ export class BrowserSitePermissions {
         this.readable = true
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') { this.policies = []; this.readable = true }
-        else this.warning = 'Saved site permissions could not be read. Existing bytes are kept. Allow once remains available; retry reading before remembering a decision.'
+        else this.warning = 'Saved site permissions could not be read. Existing bytes are kept. You can still decide for this page. Retry reading before remembering a decision.'
       } finally {
         this.loadSettled = true
         for (const id of this.loadingReaders) this.notify(id)
@@ -170,8 +174,7 @@ export class BrowserSitePermissions {
     }
     const local = this.choices.get(context.browserId)
     if (local && sameDocument(local.context, context)) for (const [id, item] of local.decisions) decisions.set(id, { ...item })
-    const warning = [this.warning, this.issues.get(context.owner)].filter(Boolean).join(' ')
-    return { requests, decisions: [...decisions.values()], ...(warning ? { warning } : {}) }
+    return { requests, decisions: [...decisions.values()], ...this.warnings(context.owner) }
   }
 
   /** Called only by the trusted App surface, never by Browser script or public Control. */

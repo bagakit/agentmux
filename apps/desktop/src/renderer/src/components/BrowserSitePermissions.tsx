@@ -21,10 +21,11 @@ function PermissionRequest({ request, onAnswer }: { request: BrowserSitePermissi
   return <section className="browser-permission-request" aria-label="Website permission request">
     <p><strong>{request.origin}</strong> wants to use your {request.permissions.map(value => names[value]).join(' and ')}.</p>
     {request.origin !== request.embeddingOrigin ? <p>Embedded in <strong>{request.embeddingOrigin}</strong>.</p> : null}
+    {!remember ? <p>Your choice applies to repeated requests until you reload or leave this page.</p> : null}
     <div className="browser-permission-actions">
-      {request.profileId ? <label><input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} /> Remember for this Profile</label> : <span>For this page only</span>}
-      <Button type="button" disabled={busy} onClick={event => { if (event.isTrusted) void answer(false) }}>{remember ? 'Block' : 'Block once'}</Button>
-      <Button type="button" disabled={busy} onClick={event => { if (event.isTrusted) void answer(true) }}>{remember ? 'Allow' : 'Allow once'}</Button>
+      {request.profileId ? <label><input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} /> Remember for this Profile</label> : null}
+      <Button type="button" disabled={busy} onClick={event => { if (event.isTrusted) void answer(false) }}>{remember ? 'Block' : 'Block for this page'}</Button>
+      <Button type="button" disabled={busy} onClick={event => { if (event.isTrusted) void answer(true) }}>{remember ? 'Allow' : 'Allow for this page'}</Button>
     </div>
     {error ? <p role="alert">{error}</p> : null}
   </section>
@@ -40,7 +41,7 @@ export function BrowserSitePermissions({ state, onAnswer, onForget, onRetry }: P
   if (!state || (!state.requests.length && !state.decisions.length && !state.warning && !forgot && !error)) return null
   return <aside className="browser-site-permissions" aria-label="Site permissions">
     {state.requests.map(request => <PermissionRequest key={request.requestId} request={request} onAnswer={onAnswer} />)}
-    {state.warning ? <p role="status">{state.warning} <Button type="button" disabled={busy} onClick={() => void run(onRetry)}>Retry reading</Button></p> : null}
+    {state.warning ? <p role="status">{state.warning} {state.canRetryRead ? <Button type="button" disabled={busy} onClick={() => void run(onRetry)}>Retry reading</Button> : null}</p> : null}
     {state.decisions.length ? <details><summary>Site permissions · {state.decisions.length}</summary>
       {state.decisions.map(decision => <p key={JSON.stringify([decision.origin, decision.embeddingOrigin, decision.permission])}>
         <span>{decision.origin} · {names[decision.permission]} · {decision.allow ? 'Allowed' : 'Blocked'} · {decision.scope === 'profile' ? 'This Profile' : 'This page'}</span>

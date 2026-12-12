@@ -166,7 +166,8 @@ export function parseBrowserTarget(raw: unknown): AgentMuxBrowserTarget {
 
 function parseBrowserSitePermissionState(value: unknown): import('./browser-site-permissions.js').BrowserSitePermissionState {
   const state = record(value)
-  if (!Array.isArray(state.requests) || !Array.isArray(state.decisions)) throw new AgentMuxError('Browser site permissions are invalid.', 'CONTROL_PROTOCOL_ERROR')
+  if (!Array.isArray(state.requests) || !Array.isArray(state.decisions) ||
+      (state.canRetryRead !== undefined && typeof state.canRetryRead !== 'boolean')) throw new AgentMuxError('Browser site permissions are invalid.', 'CONTROL_PROTOCOL_ERROR')
   const permission = (value: unknown): import('./browser-site-permissions.js').BrowserSitePermission => {
     if (!['camera', 'microphone', 'geolocation', 'notifications'].includes(String(value))) throw new AgentMuxError('Browser site permission is invalid.', 'CONTROL_PROTOCOL_ERROR')
     return value as import('./browser-site-permissions.js').BrowserSitePermission
@@ -186,7 +187,8 @@ function parseBrowserSitePermissionState(value: unknown): import('./browser-site
     if (typeof row.allow !== 'boolean' || !['document', 'profile'].includes(String(row.scope))) throw new AgentMuxError('Browser site permission decision is invalid.', 'CONTROL_PROTOCOL_ERROR')
     return { origin: origin(row.origin), embeddingOrigin: origin(row.embeddingOrigin), permission: permission(row.permission), allow: row.allow,
       scope: row.scope as 'document' | 'profile' }
-  }), ...(state.warning === undefined ? {} : { warning: text(state.warning, 2000) }) }
+  }), ...(state.warning === undefined ? {} : { warning: text(state.warning, 2000) }),
+    ...(state.canRetryRead === undefined ? {} : { canRetryRead: state.canRetryRead }) }
 }
 
 const reasons = new Set(['visible', 'presentation', 'operation', 'loading', 'profile-switch', 'selection', 'media', 'download', 'upload', 'debugger', 'document-used', 'document-unconfirmed', 'source-changed', 'close-unconfirmed', 'beforeunload', 'owner-unavailable'])

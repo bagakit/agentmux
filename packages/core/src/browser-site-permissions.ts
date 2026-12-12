@@ -20,6 +20,8 @@ export type BrowserSitePermissionState = {
   requests: BrowserSitePermissionRequest[]
   decisions: BrowserSitePermissionDecision[]
   warning?: string
+  /** Only saved policy storage can be checked again. A reread never answers a request. */
+  canRetryRead?: boolean
 }
 export type BrowserSitePermissionAnswer = {
   requestId: string
