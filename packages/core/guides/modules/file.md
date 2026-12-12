@@ -12,6 +12,10 @@ Identify the original Host, Zone/workspace and literal path independently from t
 display Tab/Region. file read/ls access resources; file open/view access presentation. Opening
 does not save or overwrite a file. Inspect the original view and preserve unsaved user drafts.
 
+<!-- amux:generated command:file.read -->
+
+Use the Zone-relative `--path` and the original Workspace root for `--workspace-path`.
+
 `file ls` calls the original `file.list` owner. Default mode returns bounded recursive file names
 relative to the requested directory, with Git ignores and explicit complete/partial status.
 Use `--directory` (JSON-RPC/SDK `mode:"directory"`) for the original one-level directory reader:
