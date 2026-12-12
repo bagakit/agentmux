@@ -1,3 +1,4 @@
+import { preview } from './signals.js'
 import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSource, type ContextRange, type ContextSource, type HumanSource, type UserContextParamsMap } from '@agentmux/core'
@@ -54,16 +55,36 @@ function describe(row: SourceRow): HumanSource {
   }
 }
 
-const selectPersonal = `SELECT p.*, EXISTS(SELECT 1 FROM personal_checks c WHERE c.source=p.source) AS continuous
-  FROM personal_sources p`
+// Order inside the compound query so SQLite can merge the two source/sequence
+// indexes and stop at the first row, without sorting or scanning either archive.
+const latestVersion = `, (SELECT json_array(seq,data) FROM (
+    SELECT seq,data FROM signals WHERE source=p.source
+    UNION ALL SELECT seq,data FROM personal_signals WHERE source=p.source
+    ORDER BY seq DESC LIMIT 1
+  )) AS latest`
+function selectPersonal(previews = false) {
+  return `SELECT p.*, EXISTS(SELECT 1 FROM personal_checks c WHERE c.source=p.source) AS continuous
+    ${previews ? latestVersion : ''} FROM personal_sources p`
+}
+
+type SourceEntry = SourceRow & { latest?: string | null }
+
+function entry({ latest, ...row }: SourceEntry) {
+  // Exclude the optional message from the policy and collection revision.
+  const saved = describe(row)
+  if (!latest) return saved
+  const [sequence, data] = JSON.parse(latest) as [number, string]
+  const { resources: _, mentions: __, ...item } = preview(JSON.parse(data), 'full')
+  return { ...saved, latest: { ...item, sequence } }
+}
 
 export class PersonalSources {
   constructor(private readonly db: DatabaseSync, private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T) {}
 
-  list(after?: ContextSource) {
-    const rows = this.db.prepare(selectPersonal+' WHERE p.source>? ORDER BY p.source LIMIT 51')
-      .all(after ? sourceKey(after) : '') as SourceRow[]
-    const sources = rows.slice(0,50).map(describe)
+  list(after?: ContextSource, previews = false) {
+    const rows = this.db.prepare(selectPersonal(previews)+' WHERE p.source>? ORDER BY p.source LIMIT 51')
+      .all(after ? sourceKey(after) : '') as SourceEntry[]
+    const sources = rows.slice(0,50).map(entry)
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
@@ -118,7 +139,7 @@ export class PersonalSources {
   }
 
   private row(source: ContextSource, expected?: Pick<UserContextParamsMap['context.source'], 'expectedPolicy' | 'expectedRevision'>) {
-    const row = this.db.prepare(selectPersonal+' WHERE p.source=?').get(sourceKey(source)) as SourceRow | undefined
+    const row = this.db.prepare(selectPersonal()+' WHERE p.source=?').get(sourceKey(source)) as SourceRow | undefined
     const policy = expected?.expectedPolicy
     if ((policy && (!row || !!row.enabled !== policy.enabled || row.retention !== policy.retention)) ||
         (expected?.expectedRevision && (!row || revision(row) !== expected.expectedRevision)))
@@ -127,9 +148,9 @@ export class PersonalSources {
     return row
   }
 
-  find(source: ContextSource) {
-    const row = this.db.prepare(selectPersonal+' WHERE p.source=?').get(sourceKey(source)) as SourceRow | undefined
-    return row && describe(row)
+  find(source: ContextSource, previews = false) {
+    const row = this.db.prepare(selectPersonal(previews)+' WHERE p.source=?').get(sourceKey(source)) as SourceEntry | undefined
+    return row && entry(row)
   }
 
   info(source: ContextSource, expected?: { expectedRevision: string }) { return describe(this.row(source, expected)) }

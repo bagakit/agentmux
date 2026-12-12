@@ -1,7 +1,7 @@
 import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
 import { denied, type ContextPageRunner } from './context/store.js'
-import { AgentMuxError, sameAutomationHookContext, type UserContextCaller } from '@agentmux/core'
+import { AgentMuxError, sameAutomationHookContext, type UserContextCaller, type UserContextResultMap } from '@agentmux/core'
 import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap,
@@ -9,6 +9,32 @@ import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookRecei
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey } from './mote-main-observation.js'
 import type { HookOccurrence } from './automation-hooks.js'
+
+type PersonalEvent = UserContextResultMap['context.history']['events'][number]
+
+/** Read local evidence only. A calendar heartbeat has no hit, and an old
+ * version's receipt cannot be attributed to a later edit or withdrawal. */
+export function describeRecordedHooks(db: DatabaseSync, source: string, events: PersonalEvent[]) {
+  if (!events.length || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_hits'").get()) return
+  const rows = db.prepare(`SELECT v.key AS position, (
+    SELECT json_group_array(json_object('receiptId',batch,'subscriptionId',subscription,'at',at,'event',event,'status',status))
+    FROM (
+      SELECT h.batch,h.subscription,r.at,b.event,b.status
+      FROM hook_hits h INDEXED BY hook_versions
+      JOIN context_ready r ON r.id=h.batch AND r.subscription=h.subscription
+      JOIN hook_batches b ON b.id=h.batch
+      JOIN subscriptions s ON s.id=h.subscription AND s.source=?
+      WHERE h.seq=v.value ORDER BY h.batch DESC LIMIT 6
+    )
+  ) AS receipts FROM json_each(?) v`).all(source, JSON.stringify(events.map(event => event.sequence)))
+  for (const row of rows) {
+    const hooks = JSON.parse(String(row.receipts)) as NonNullable<PersonalEvent['hooks']>
+    if (!hooks.length) continue
+    const event = events[Number(row.position)]!
+    event.hooks = hooks.slice(0, 5)
+    if (hooks.length > 5) event.moreHooks = true
+  }
+}
 
 type History = AutomationHookParamsMap['automation.history']
 export const scopeKey = (target: MotePreferencesTarget, mote: string) => JSON.stringify([moteTargetKey(target), mote])

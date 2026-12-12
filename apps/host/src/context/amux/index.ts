@@ -129,12 +129,12 @@ export class ContextMux implements UserContextPort {
         return { adapterId: channel.adapterId, accountId }
       }
       case 'context.sources': {
-        const { source, after } = input as UserContextParamsMap['context.sources']
+        const { source, after, previews } = input as UserContextParamsMap['context.sources']
         if (!source) {
-          const page = this.store.sources.list(after)
+          const page = this.store.sources.list(after, previews)
           return { sources: page.sources.map(row => this.describeSource(row)), next: page.next }
         }
-        const saved = this.store.sources.find(source)
+        const saved = this.store.sources.find(source, previews)
         return { sources: saved ? [this.describeSource(saved)] : [], next: null }
       }
       case 'context.source':

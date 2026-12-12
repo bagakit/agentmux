@@ -35,6 +35,7 @@ function permits(rule:AutomationHookRule, scope:DelegatedHookObservation | null 
 
 // Only executable rules create watches. A separate live cursor prevents browsing,
 // review, heartbeat sync or personal range imports from consuming a trigger.
+export const hitVersionIndex = 'CREATE INDEX IF NOT EXISTS hook_versions ON hook_hits(seq,batch)'
 export const ruleSchema = `
   CREATE TABLE IF NOT EXISTS hook_delegates (subscription TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS hook_observation (
@@ -52,7 +53,8 @@ export const ruleSchema = `
   CREATE UNIQUE INDEX IF NOT EXISTS hook_open ON hook_batches(rule) WHERE status='pending';
   CREATE TABLE IF NOT EXISTS hook_hits (subscription TEXT NOT NULL, seq INTEGER NOT NULL, batch INTEGER NOT NULL,
     PRIMARY KEY(subscription,seq));
-  CREATE INDEX IF NOT EXISTS hook_members ON hook_hits(batch,seq);`
+  CREATE INDEX IF NOT EXISTS hook_members ON hook_hits(batch,seq);
+  ${hitVersionIndex};`
 
 export class AutomationRules {
   constructor(private readonly db: DatabaseSync,

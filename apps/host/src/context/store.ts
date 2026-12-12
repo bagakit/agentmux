@@ -7,7 +7,8 @@ import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type Cont
   type ContextSubscription, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
-import { AutomationJournal } from '../automation-hook-journal.js'
+import { hitVersionIndex } from '../automation-rules.js'
+import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
 import { sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
 import { appendSignals, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
 
@@ -167,6 +168,7 @@ export class ContextStore {
         db.exec('ALTER TABLE personal_sources ADD COLUMN display_name TEXT')
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_ready'").get())
         db.exec('CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id)')
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_hits'").get()) db.exec(hitVersionIndex)
       let incarnation = db.prepare('SELECT incarnation FROM context_identity LIMIT 1').get()?.incarnation
       if (typeof incarnation !== 'string') {
         incarnation = randomUUID().replaceAll('-', '')
@@ -413,9 +415,12 @@ export class ContextStore {
     this.sources.info(input.ref.source)
     return around(this.db,input)
   }
-  history({ source, range, after = 0, limit = 10 }: UserContextParamsMap['context.history']) {
+  history({ source, range, after, limit = 10, recent }: UserContextParamsMap['context.history']) {
     this.sources.info(source)
-    return { source, ...historyPage(this.db,sourceKey(source),after,limit,range ? {read:'full',range} : undefined,true) }
+    const key = sourceKey(source)
+    const page = historyPage(this.db, key, recent ? after : after ?? 0, limit, range ? { read:'full', range } : undefined, true, recent)
+    if (recent) describeRecordedHooks(this.db, key, page.events)
+    return { source, ...page }
   }
   item({ source, sequence }: UserContextParamsMap['context.item']) {
     this.sources.info(source)
