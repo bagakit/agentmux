@@ -36,44 +36,48 @@ async function inspectProtocol(executable: string, env: Parameters<LaunchProbe>[
 
 // Share only the immutable protocol declaration. No account, workspace, Run,
 // listener or live input permission can be inferred from this cache.
-const probes = new Map<string, Promise<CodexLaunchCapabilities>>()
-async function identity(path: string, release: string | undefined) {
+const declarations = new Map<string, CodexLaunchCapabilities>()
+const active = new Map<string, Promise<Observation>>()
+
+async function identify(command: string, env: Parameters<LaunchProbe>[1], cwd: string) {
+  const path = await resolveHostExecutable(command, { workspacePath: cwd, env: { PATH: 'PATH' in env ? env.PATH : process.env.PATH } })
   const file = await stat(path, { bigint: true })
-  return JSON.stringify([path, release, String(file.dev), String(file.ino), String(file.size), String(file.ctimeNs)])
+  const key = JSON.stringify([path, String(file.dev), String(file.ino), String(file.size), String(file.ctimeNs)])
+  return { path, key }
 }
 
-async function protocol(command: string, env: Parameters<LaunchProbe>[1], cwd: string, release: string | undefined) {
-  const locate = () => resolveHostExecutable(command, { workspacePath: cwd, env: { PATH: env.PATH ?? process.env.PATH } })
-  const executable = await locate()
-  const key = await identity(executable, release)
-  const existing = probes.get(key)
-  if (existing) return await existing
-  const pending = inspectProtocol(executable, env, cwd).then(async capabilities => {
-    if (await identity(await locate(), release) !== key) throw new Error('The original executable changed during protocol discovery.')
-    return capabilities
-  })
-  if (probes.size >= 16) probes.delete(probes.keys().next().value!)
-  probes.set(key, pending)
-  let result: CodexLaunchCapabilities | undefined
-  try { result = await pending; return result }
-  finally {
-    if (!result?.resume && !result?.create && probes.get(key) === pending) probes.delete(key)
-  }
-}
-
-export async function observeCodexLaunch(command: string, env: Parameters<LaunchProbe>[1], cwd: string): Promise<Observation> {
-  // Release text is diagnostic metadata. An unfamiliar label cannot revoke a
-  // working protocol, and only a recognized historical contract can opt out.
-  const version = await runProcess(command, ['--version'], { env, cwd, timeoutMs: 2000, maxOutputBytes: 4096 }).catch(() => undefined)
+async function discover(command: string, env: Parameters<LaunchProbe>[1], cwd: string,
+  executable: Awaited<ReturnType<typeof identify>>): Promise<Observation> {
+  // Recheck the label on each new observation, including for launchers whose
+  // underlying CLI can change without replacing the launcher itself.
+  const version = await runProcess(executable.path, ['--version'], { env, cwd, timeoutMs: 2000, maxOutputBytes: 4096 }).catch(() => undefined)
   const label = version?.exitCode === 0 ? version.stdout.trim() : ''
   const parsed = /^codex-cli (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/u.exec(label)?.[1]
   const release = parsed && parsed.length <= 128 ? parsed : undefined
+  const key = JSON.stringify([executable.key, release])
+  const known = historicalContract(release) ?? declarations.get(key)
+  const capabilities = known ?? await inspectProtocol(executable.path, env, cwd)
+  if ((await identify(command, env, cwd)).key !== executable.key) throw new Error('The original executable changed during protocol discovery.')
+  if (!release) return {
+    release: { state: 'unconfirmed', reason: version?.exitCode === 0 ? 'unrecognized-output' : 'probe-failed' }, capabilities
+  }
+  const supported = capabilities.create || capabilities.resume
+  if (!known && supported) {
+    if (declarations.size >= 16) declarations.delete(declarations.keys().next().value!)
+    declarations.set(key, capabilities)
+  }
+  return { release: { state: supported ? 'supported' : 'unsupported', release }, capabilities }
+}
+
+export async function observeCodexLaunch(command: string, env: Parameters<LaunchProbe>[1], cwd: string): Promise<Observation> {
   try {
-    const capabilities = historicalContract(release) ?? await protocol(command, env, cwd, release)
-    if (!release) return {
-      release: { state: 'unconfirmed', reason: version?.exitCode === 0 ? 'unrecognized-output' : 'probe-failed' }, capabilities
-    }
-    return { release: { state: capabilities.create || capabilities.resume ? 'supported' : 'unsupported', release }, capabilities }
+    const executable = await identify(command, env, cwd)
+    const pending = active.get(executable.key)
+    if (pending) return await pending
+    const observation = discover(command, env, cwd, executable)
+    active.set(executable.key, observation)
+    try { return await observation }
+    finally { active.delete(executable.key) }
   } catch { return { release: { state: 'unconfirmed', reason: 'probe-failed' } } }
 }
 
