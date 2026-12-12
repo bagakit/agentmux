@@ -75,6 +75,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 渠道可用 `ContextSignal.edited` 表示时间精度不足以区分的原生编辑。该标记只用于采集和版本核对，不进入公开历史。Host 使用本机 Core 的 `isObservingAgentInput(ref)` 判断同代输入是否仍在投递，观察者只存在于该进程，RPC 和 CLI 继续读取持久回执。
 
+目标为 `{kind:"mote"}` 的规则向私有 Main 提供原批次的 `target, receiptId`。只有一条命中时，输入还带确切的 `sequence`，可直接调用 `automation.hit`。多条命中用 `automation.hits` 翻页，不能从条数或普通历史推算命中。当前私有 Main 可在有效订阅内核对本 Mote 主对话的这些回执，换任后仍沿用原批次。规则修订、暂停或撤权后，旧回执不再提供这项读取。只有完整读取授权才能取得正文，主对话不能用该回执读取邻条。
+
 本机用户可对 `reuse` 规则指定 `access`。省略时只给数量，`hits` 允许读原批次，`around` 另允许前后文。两者均须核对[当前输入和授权](../architecture/context/mote.md#事件命中与执行授权)。
 
 本机用户也可以用 `rule.destination` 替代 `rule.thread`。两者必须且只能给出一个。主对话用 `{"kind":"mote"}`，已有内部 Thread 用 `{"kind":"thread","threadId":"…"}`，当前 Mote 的私有成员用 `{"kind":"agent","agentId":"…"}`。沿用原订阅的 Home。只支持原 owner 已确认归属且允许加入的持久 Thread。显式目标只有数量和触发信息，不接受 `access`。历史中 `execution.destination` 保留本批次的原选择，`agentSessionId` 指向实际承接者。只有 Thread 投递携带 `threadId`。缺少接收者时不创建替代对象。
