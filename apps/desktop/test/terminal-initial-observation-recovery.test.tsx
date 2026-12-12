@@ -199,6 +199,10 @@ function releaseTransfer(): void {
 function text(terminal: BrowserTerminal): string {
   return Array.from({ length: terminal.buffer.active.length }, (_, index) => terminal.buffer.active.getLine(index)?.translateToString(true)).join('\n')
 }
+function visibleRows(terminal: BrowserTerminal) {
+  const buffer = terminal.buffer.active
+  return Array.from({ length: terminal.rows }, (_, index) => buffer.getLine(buffer.viewportY + index)?.translateToString(true))
+}
 async function originalRunRemains(session: SessionSnapshot, placement = origin) {
   const original = await (owner.client as Awaited<ReturnType<typeof scope.client>>).readRunReplay(session.control.run)
   expect(original.run).toMatchObject({ runId: session.control.run.runId, pid: run.pid, state: 'running', acceptedInputBytes: 0 })
@@ -577,8 +581,7 @@ it.each([1, 1024])('refreshes the exact original after a settled live parser wri
   expect(raw).toContain(queued + query)
   expect(refreshed.gap).toBeFalsy()
   expect(refreshed.terminal).toMatchObject({ type: 'basic-vt', checkpoint: { throughByte: cursor, runId: run.runId } })
-  const visible = () => Array.from({ length: terminal.rows }, (_, index) =>
-    terminal.buffer.active.getLine(terminal.buffer.active.viewportY + index)?.translateToString(true))
+  const visible = () => visibleRows(terminal)
   expect(visible().slice(0, 3)).toEqual([ready, partial + broken, queued])
   expect(fixture.reports.filter(report => report.stage === 'refresh-completed')).toHaveLength(1)
   expect(text(terminal).split(partial)).toHaveLength(2)
@@ -904,6 +907,7 @@ async function visibleNeighbor(rows: number) {
 
 it.each([
   { mode: 'resized', rows: 1 }, { mode: 'resized', rows: 1024 }, { mode: 'alternate', rows: 1 },
+  { mode: 'open before mount', rows: 1 }, { mode: 'open without seed', rows: 1 },
   { mode: 'wrapped', rows: 1 }, { mode: 'evicted after width', rows: 1 }, { mode: 'evicted after height', rows: 1 },
   { mode: 'evicted', rows: 1 }, { mode: 'expired', rows: 1 }, { mode: 'memory only', rows: 1 }, { mode: 'no seed', rows: 1 }
 ])('cold rebuild of the original PTY ($mode, $rows neighbor rows)', async ({ mode, rows }) => {
@@ -916,10 +920,12 @@ it.each([
   await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'reader ready'))
   await prepareColdReading()
   const neighbor = await visibleNeighbor(rows)
-  const alternate = mode === 'alternate', noSeed = mode === 'no seed'
+  const alternate = mode === 'alternate', noSeed = mode === 'no seed' || mode === 'open without seed'
+  const openBeforeMount = mode === 'open before mount'
+  const openTerminal = () => useAppStore.getState().openSessionTerminal(session.id, origin.regionId)
   const expired = mode === 'expired' || mode === 'memory only' || noSeed
   const evicted = mode.startsWith('evicted')
-  const resize = mode === 'resized' || mode === 'wrapped' || mode.startsWith('evicted after')
+  const resize = mode === 'resized' || openBeforeMount || mode === 'wrapped' || mode.startsWith('evicted after')
   const cols = mode === 'evicted after height' ? 80 : 72
   const prefix = mode === 'wrapped' ? 'x'.repeat(70) : ''
   const limit = original.options.scrollback!
@@ -932,7 +938,28 @@ it.each([
   const before = reading(original)
   expect(before).toEqual(alternate ? { type: 'alternate', top: 0, line: 'ALT', selection: '' }
     : { type: 'normal', top: 300, line: prefix + 'ORIGINAL', selection: 'ORIGINAL' })
-  const previous = (await client.readRunReplay(ref)).run.latestOutputBytes
+  let previous = (await client.readRunReplay(ref)).run.latestOutputBytes
+  if (mode === 'resized') {
+    const subscriptions = carrier.opened
+    const marker = 'WHILE-HIDDEN'
+    await renderTerminal(session, origin, false, false)
+    expect(original.options.renderRowsEnabled).toBe(false)
+    await writeFile(output, '\n' + marker)
+    const hidden = await until(() => client.readRunReplay(ref, previous),
+      value => value.replay.map(chunk => chunk.data).join('').includes(marker), 'original PTY advances while hidden')
+    expect(hidden.run).toMatchObject({ runId: run.runId, pid: run.pid, state: 'running', acceptedInputBytes: 0 })
+    previous = hidden.run.latestOutputBytes
+    await renderTerminal(session, origin)
+    await act(async () => {
+      await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()))
+      await until(() => text(original), value => value.includes(marker), 'original xterm receives hidden output')
+    })
+    expect(original.options.renderRowsEnabled).toBe(true)
+    expect(fixture.terminals[0]).toBe(original)
+    expect(carrier.opened).toBe(subscriptions)
+    expect(reading(original)).toEqual(before)
+    expect(text(original).split(marker)).toHaveLength(2)
+  }
   const disposed = vi.spyOn(original, 'dispose'), detached = vi.spyOn(owner.runtime, 'detachSession')
   await act(async () => root.unmount())
   expect(disposed).toHaveBeenCalledOnce()
@@ -972,6 +999,7 @@ it.each([
   })
   const writes = vi.spyOn(Object.getPrototypeOf(original) as BrowserTerminal, 'write')
   root = createRoot(container)
+  if (openBeforeMount) await act(async () => openTerminal())
   const started = performance.now()
   await renderTerminal(session, origin)
   await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'rebuilt reader ready'))
@@ -1024,7 +1052,8 @@ it.each([
       expect(checkpoint.readPosition).toBeUndefined()
       expect(saved).toMatchObject({ line: 300, throughByte: previous })
       expect(container.textContent).toContain('Original terminal reading position unavailable')
-      await act(() => {
+      if (mode === 'open without seed') await act(async () => openTerminal())
+      else await act(() => {
         replacement.element!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 }))
         replacement.scrollToLine(replacement.buffer.normal.baseY)
       })
@@ -1058,21 +1087,32 @@ it.each([
       resource({ event: 'cold-again', mode, chosen, current: reading(replacement), runId: run.runId, pid: run.pid })
     }
   } else {
-    expect(restored).toEqual(before)
+    if (openBeforeMount) expect(restored.top).toBe(replacement.buffer.active.baseY)
+    else expect(restored).toEqual(before)
     expect(container.textContent).not.toContain('Original terminal reading position unavailable')
   }
   await writeFile(output, alternate ? '\x1b[?1049l\nAFTER-ALT' : '\nLIVE')
   await act(async () => await until(() => text(replacement), v => v.includes(alternate ? 'AFTER-ALT' : 'LIVE'), 'live after release'))
   expect(replacement.buffer.active.type).toBe('normal')
   expect(replacement.buffer.normal.getLine(300)?.translateToString(true)).toBe(prefix + 'ORIGINAL')
-  if (resize && !evicted) expect(reading(replacement)).toEqual(before)
+  if (resize && !evicted && !openBeforeMount) expect(reading(replacement)).toEqual(before)
   expect(scope.nativeProcessId).toBe(nativePid)
   await originalRunRemains(session)
+  if (mode === 'resized') await act(async () => openTerminal())
+  const followsOutput = mode === 'resized' || openBeforeMount || noSeed
+  if (followsOutput) {
+    expect(replacement.buffer.active.viewportY).toBe(replacement.buffer.active.baseY)
+    await writeFile(output, '\n'.repeat(replacement.rows) + 'FOLLOWING')
+    await act(async () => await until(() => text(replacement), v => v.includes('FOLLOWING'), 'output before input'))
+    expect(visibleRows(replacement)).toContain('FOLLOWING')
+  }
   await act(async () => { replacement.input('k', true); neighbor.view.input('n', true) })
   await bytes(Buffer.from('k'))
   await act(async () => await until(() => text(neighbor.view), v => v.includes('echo:6e'), 'neighbor input echo'))
   expect(await readFile(neighbor.log)).toEqual(Buffer.from('n'))
-  await act(async () => await until(() => text(replacement), v => v.includes('echo:6b'), 'rebuilt input echo'))
+  const echoSurface = () => followsOutput ? visibleRows(replacement).join('\n') : text(replacement)
+  await act(async () => await until(echoSurface, v => v.includes('echo:6b'), 'rebuilt input echo'))
+  expect(echoSurface().split('echo:6b')).toHaveLength(2)
   const after = (await client.readRunReplay(ref)).run
   expect(after).toMatchObject({ pid: run.pid, runId: run.runId, state: 'running', acceptedInputBytes: 1 })
   resource({ event: 'cold-reader', mode, rows, pid: run.pid, runId: run.runId, nativePid, previous,
