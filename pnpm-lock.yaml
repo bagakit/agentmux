@@ -17,7 +17,7 @@ catalogs:
       version: 6.1.0-beta.303
 
 overrides:
-  '@ctxmux/sdk@0.1.1': file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz
+  '@ctxmux/sdk@0.1.1': file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-abbdc1503387ef82cc5becfe3362d9e5a585eebbc9f9594e6f83de501fc73b39.tgz
 
 patchedDependencies:
   '@discordjs/ws@2.0.4': fc0840116fafcd62251a20ecaa5fff5116a9eb5e428fdef8bb4d7174811f58ff
@@ -851,8 +851,8 @@ importers:
         specifier: 1.10.1
         version: 1.10.1
       '@ctxmux/sdk':
-        specifier: file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz
-        version: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz
+        specifier: file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-abbdc1503387ef82cc5becfe3362d9e5a585eebbc9f9594e6f83de501fc73b39.tgz
+        version: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-abbdc1503387ef82cc5becfe3362d9e5a585eebbc9f9594e6f83de501fc73b39.tgz
       '@types/luxon':
         specifier: 3.7.6
         version: 3.7.6
@@ -1302,8 +1302,8 @@ packages:
   '@chevrotain/utils@13.2.0':
     resolution: {integrity: sha512-SzKYY68rseOrb9KILVzPsl6SjkQtdWw01SRGB5aCVI5kFcHltQsOYV3JB0Ffst72DgkvHCyDQ0NLwxtmCCf97Q==}
 
-  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz':
-    resolution: {integrity: sha512-6inLyDqX0MMlefe1ui5eRsFgORU9/WkIlcGDDTMiAQhYv4sjXdck+DRJrLo927f2pcqSwML+Wt1sMQRk3whk0g==, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz}
+  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-abbdc1503387ef82cc5becfe3362d9e5a585eebbc9f9594e6f83de501fc73b39.tgz':
+    resolution: {integrity: sha512-6inLyDqX0MMlefe1ui5eRsFgORU9/WkIlcGDDTMiAQhYv4sjXdck+DRJrLo927f2pcqSwML+Wt1sMQRk3whk0g==, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-abbdc1503387ef82cc5becfe3362d9e5a585eebbc9f9594e6f83de501fc73b39.tgz}
     version: 0.1.1
     engines: {node: '>=24'}
 
@@ -5899,7 +5899,7 @@ snapshots:
 
   '@chevrotain/utils@13.2.0': {}
 
-  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz': {}
+  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-abbdc1503387ef82cc5becfe3362d9e5a585eebbc9f9594e6f83de501fc73b39.tgz': {}
 
   '@dimforge/rapier3d-compat@0.12.0': {}
 

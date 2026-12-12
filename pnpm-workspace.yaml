@@ -16,7 +16,7 @@ allowBuilds:
   protobufjs: false
 
 overrides:
-  '@ctxmux/sdk@0.1.1': file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz
+  '@ctxmux/sdk@0.1.1': file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-abbdc1503387ef82cc5becfe3362d9e5a585eebbc9f9594e6f83de501fc73b39.tgz
 
 # @ctxmux/sdk is a locally vendored `file:` tarball (see overrides above), not a
 # registry package. pnpm 11.5's default `minimumReleaseAge` supply-chain gate

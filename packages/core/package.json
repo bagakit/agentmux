@@ -689,7 +689,7 @@
   "devDependencies": {
     "@xterm/headless": "catalog:terminal",
     "@bufbuild/protobuf": "1.10.1",
-    "@ctxmux/sdk": "file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz",
+    "@ctxmux/sdk": "file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-abbdc1503387ef82cc5becfe3362d9e5a585eebbc9f9594e6f83de501fc73b39.tgz",
     "@types/node": "^24.0.0",
     "@types/mdast": "^4.0.4",
     "esbuild": "^0.25.0",

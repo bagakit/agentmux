@@ -12,7 +12,7 @@
   "version": "0.1.1",
   "protocol": 32,
   "manifests": {
-    "darwin-arm64": "e34205914050db93255c1fa558738bca224b4ea7aa2a68e67ce49a75f388cafb",
-    "linux-x64": "aa17e44a4d1d57e0861ccb9594ac89285fa16094f28fd7abeba4e803482b59e9"
+    "darwin-arm64": "c31739bceabc12422de30bb71c1c05ad9dec073c6f679209cb1d97982d096e9b",
+    "linux-x64": "5c70fc6aaf3dc2566fa05825e88a280e4d0c8ab2cbc4bbb785ecd96bff14782b"
   }
 }
