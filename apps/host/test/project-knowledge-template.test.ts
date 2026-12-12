@@ -195,6 +195,81 @@ it('keeps same-title Topic materials separate in the selected worktree and prese
   expect(await f.spatial.read()).toEqual(before)
 }, 30000)
 
+it('requires the original Topic owner even when another project shares its Zone', async () => {
+  const f = await fixture()
+  const owner = await f.topic('23456789ABCD')
+  const { graph, revision } = (await f.spatial.read())!
+  const spaceId = 'space-B', { zoneId } = owner.resource
+  graph.spaces.push({ ...graph.spaces[0]!, spaceId, projectId: spaceId, directoryPath: join(f.root, 'shared') })
+  graph.bindings.push({ spaceId, zoneId })
+  await f.spatial.commit({ expectedRevision: revision, graph })
+  const shared = { ...owner, spaceId }
+  expect((await f.preview(shared)).preview).toBeUndefined()
+  const request = await f.prepare(owner)
+  graph.resources['zone:' + zoneId] = { spaceId, workspaceId: f.workspace.id, directoryPath: f.zonePath }
+  await f.spatial.commit({ expectedRevision: revision + 1, graph })
+  expect((await f.preview(owner)).preview).toBeUndefined()
+  expect((await f.preview(shared)).preview).toBeTruthy()
+  expect((await f.call(request)).issue).toBeTruthy()
+  expect(await readdir(f.zonePath)).toEqual([])
+}, 30000)
+
+it('pins the original Topic parent and refuses an in-project link back to it', async () => {
+  const f = await fixture()
+  const topic = await f.topic('23456789ABCD')
+  const parent = join(f.zonePath, '.amux/topics'), retained = join(f.zonePath, 'retained')
+  await mkdir(parent, { recursive: true })
+  const request = await f.prepare(topic)
+  await rename(parent, retained)
+  await mkdir(parent)
+  expect((await f.call(request)).issue).toBeTruthy()
+  expect(await readdir(parent)).toEqual([])
+  await rename(parent, join(f.root, 'replacement'))
+  await symlink(retained, parent)
+  expect((await f.preview(topic)).preview).toBeUndefined()
+  expect(await readdir(retained)).toEqual([])
+}, 30000)
+
+it('keeps a competing Topic directory untouched during native publication', async () => {
+  const f = await fixture({ beforePathRename: async () => {
+    await mkdir(directory)
+    await writeFile(join(directory, 'README.md'), 'Concurrent notes')
+  } })
+  const topic = await f.topic('23456789ABCD')
+  const directory = join(f.zonePath, '.amux/topics', topic.topicId)
+  await mkdir(join(f.zonePath, '.amux/topics'), { recursive: true })
+  const applied = await f.call(await f.prepare(topic))
+  expect(applied.issue).toBeTruthy()
+  expect(applied.items[2]?.status).not.toBe('created')
+  expect(await readdir(directory)).toEqual(['README.md'])
+  expect(await readFile(join(directory, 'README.md'), 'utf8')).toBe('Concurrent notes')
+}, 30000)
+
+it.each(['lost reply', 'replacement'])('stops after a Topic directory %s and inspects without filling gaps', async fault => {
+  const f = await fixture()
+  const topic = await f.topic('23456789ABCD')
+  const request = await f.prepare(topic)
+  const publish = f.files.mkdir.bind(f.files)
+  f.files.mkdir = async (...args) => {
+    const receipt = await publish(...args)
+    if (args[0].path === '.amux/topics/' + topic.topicId) {
+      if (fault === 'lost reply') throw new Error('reply lost')
+      const directory = join(f.zonePath, args[0].path)
+      await rename(directory, join(f.root, 'retained'))
+      await mkdir(directory)
+    }
+    return receipt
+  }
+  const applied = await f.call(request)
+  expect(applied.issue).toBeTruthy()
+  expect(applied.items[2]?.status).toBe(fault === 'lost reply' ? 'unknown' : 'created')
+  const check = await f.call({ ...topic, action: 'inspect', operationId: request.operationId })
+  expect(check.items.map(item => item.status)).toEqual(['exists', 'exists', 'exists', 'absent', 'absent', 'absent'])
+  expect(check.items[2]?.message?.includes('Original directory creation observed')).toBe(fault === 'lost reply')
+  expect((await f.call(request)).issue).toBeTruthy()
+  expect(await readdir(join(f.zonePath, '.amux/topics', topic.topicId))).toEqual([])
+}, 30000)
+
 it('routes the compiled template CLI to the original Host and verifies the target through a read-only check', async () => {
   const f = await fixture()
   const configurationPath = join(f.root, 'host.json')
