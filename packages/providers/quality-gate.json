@@ -18,7 +18,8 @@
     "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts",
     "original-message-candidates": "packages/core/test/conversation-input-entity.test.ts",
     "native-turn-model": "packages/core/test/native-completion-authority.test.ts",
-    "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts"
+    "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts",
+    "launch-context": "packages/core/test/codex-launch-contract.test.ts"
   },
   "coverage": {
     "performance": [
@@ -30,7 +31,8 @@
       "native-read-policy",
       "acp-directory-cost",
       "original-message-candidates",
-      "managed-input-protocol"
+      "managed-input-protocol",
+      "launch-context"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -42,5 +44,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "5e76cab232b9800d82ea59d4b0a1e46464e933deed88e834b9ea1702aefd7519"
+  "revision": "8ea7c431b642e744c3fe947f25bac690dd131bee462e593ff20484e134caa69f"
 }

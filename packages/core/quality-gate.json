@@ -245,7 +245,9 @@
     "terminal-read-position": "packages/core/test/client-terminal-read-position.integration.test.ts",
     "run-tool-metrics": "packages/core/test/run-tool-metrics.test.ts",
     "project-knowledge-scope": "packages/core/test/topic-cui.test.ts",
-    "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts"
+    "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts",
+    "launch-context": "packages/core/test/codex-launch-contract.test.ts",
+    "live-session-diagnostics": "packages/core/test/public-rpc-session-refresh.test.ts"
   },
   "coverage": {
     "performance": [
@@ -324,7 +326,9 @@
       "original-takeover-endpoints",
       "raw-input-recovery-cost",
       "hosted-replay-backpressure",
-      "managed-input-protocol"
+      "managed-input-protocol",
+      "launch-context",
+      "live-session-diagnostics"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -367,7 +371,9 @@
       "terminal-read-position",
       "hosted-replay-backpressure",
       "project-knowledge-scope",
-      "managed-input-protocol"
+      "managed-input-protocol",
+      "launch-context",
+      "live-session-diagnostics"
     ],
     "disk": [
       "terminal-readiness",
@@ -437,5 +443,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "1a681fd86065b509c05bd996720f08c1c7fed62c5b9a6a8d5eb409dd649cad9a"
+  "revision": "a8794f655b4be4b13f674b15be3058eab918a8ee3b70531c96f9f9373f5b61ec"
 }
