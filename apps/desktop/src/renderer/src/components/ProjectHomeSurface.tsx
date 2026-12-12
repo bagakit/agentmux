@@ -42,15 +42,21 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
     const count = catalog.topicCount(project.spaceId)
     return count || !complete && project.topicZoneIds.length ? [{ project, count }] : []
   })
+  let summary = 'Choose a project to explore its work and knowledge.'
+  if (!projects.length) {
+    if (!complete) summary = 'Projects with Topics appear here.'
+    else if (catalog.members().size) summary = 'Project membership is unconfirmed. You can still open these Topics from the list.'
+    else summary = 'No Topics yet. Start one in a project to group related discussions and files.'
+  }
   return <section className="project-home-surface" aria-label="Projects with Topics">
     <header className="project-home__hero">
       <div className="project-home__hero-copy">
         <span className="project-home__eyebrow">Topic overview</span>
         <h1>Projects</h1>
-        <div className="project-home__hero-meta">Choose a project to explore its work and knowledge.</div>
+        <div className="project-home__hero-meta">{summary}</div>
       </div>
     </header>
-    {!complete ? <p className="project-home__notice" role="status">
+    {!complete ? <p className="project-home__notice" role="status" data-directory-feedback>
       {discoveryError ? <>Topic list incomplete. {discoveryError}{' '}
         <Button type="button" onClick={() => void refresh(scratchWorkspace.id, true)}>Retry Topics</Button></>
         : status === 'loading' ? 'Loading Topics…' : 'Topics not confirmed'}
@@ -76,10 +82,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
           </button>
         </section>
       })}
-    </div> : complete ? <p className="project-home__notice">
-      {catalog.members().size ? 'Project membership is unconfirmed. You can still open these Topics from the list.'
-        : 'No Topics yet. Start one in a project to group related discussions and files.'}
-    </p> : null}
+    </div> : null}
   </section>
 }
 
@@ -253,7 +256,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       </div>
     </header>
     {category.readError ? <p className="project-home__notice" role="status">Project description is temporarily unavailable. Existing Topics and drafts remain available.</p> : null}
-    {topicDiscoveryError && !waitingForTopics ? <p className="project-home__notice" role="status">Topics could not be refreshed: {topicDiscoveryError}. Existing Topics and drafts remain available. <Button type="button" aria-label="Retry Topics" onClick={() => void retryTopicDiscovery()}>Retry Topics</Button></p> : null}
+    {topicDiscoveryError && !waitingForTopics ? <p className="project-home__notice" role="status" data-directory-feedback>Topics could not be refreshed: {topicDiscoveryError}. Existing Topics and drafts remain available. <Button type="button" aria-label="Retry Topics" onClick={() => void retryTopicDiscovery()}>Retry Topics</Button></p> : null}
     {topicReadErrors.length && !topicDiscoveryError ? <p className="project-home__notice" role="status">
       {topicReadErrors.length === 1 ? `A Topic directory could not be confirmed: ${topicReadErrors[0]}.` : `${topicReadErrors.length} Topic directories could not be confirmed.`}
       {' '}Existing Topics and drafts remain available. <Button type="button" aria-label="Retry Topics" onClick={() => void retryTopicDiscovery()}>Retry Topics</Button>
@@ -261,7 +264,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     {!topicsKnown && !waitingForTopics && !topicDiscoveryError && !category.readError ? <p className="project-home__notice" role="status">Topics are still being checked. Existing work remains available.</p> : null}
     {creationIssue && !topicDiscoveryError && !category.readError && topicsKnown ? <p className="project-home__notice" role="status">{creationIssue}</p> : null}
 
-    <section className={`project-home__lead project-home__lead--${leadState}`} aria-label="Next step" data-home-state={leadState}
+    <section className={`project-home__lead project-home__lead--${leadState}`} aria-label="Next step" data-home-state={leadState} data-directory-feedback={waitingForTopics || undefined}
       aria-busy={currentResumeState === 'resuming' || undefined}>
       <div className="project-home__lead-copy">
         <span className="project-home__lead-kicker">

@@ -199,7 +199,8 @@
   background: var(--project-home-accent-soft);
 }
 /* The adjacent panel owns the active tab, including manual Knowledge switches. */
-.workbench-shell:has(> .surface-tool-dock [data-topics-visible]) .project-home__browse { display: none; }
+.workbench-shell:has(> .surface-tool-dock [data-topics-visible])
+  :is(.project-home__browse, [data-directory-feedback]) { display: none; }
 .project-home__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .project-home__actions button, .project-home__text-action { display: inline-flex; align-items: center; gap: 7px; }
 .project-home__text-action {
