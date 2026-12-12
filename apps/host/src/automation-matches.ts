@@ -1,28 +1,35 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { AutomationHit, AutomationHookParamsMap, AutomationHookResultMap, AutomationHookRule,
+import type { AutomationHit, AutomationHookParamsMap, AutomationHookResultMap,
   ContextReadScope, ContextSignal, ContextSubscription, UserContextCaller } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { preview } from './context/human/signals.js'
 import { around } from './context/human/query.js'
 import { sourceKey } from './context/human/sources.js'
+import { decodeRule } from './automation-rules.js'
 import { denied } from './context/store.js'
 
 export type MatchRequest = AutomationHookParamsMap['automation.hits'|'automation.hit']
 type Receipt = { id:number; due:number; subscription:string; schedule:string; submission:string; at:number; status:string; revision:number
   agentSessionId:string|null; threadId:string|null; body:string|null }
 
-export function matchReceipt(db:DatabaseSync, input: MatchRequest, scope:string, agent?:UserContextCaller['agent'],
+export function matchReceipt(db:DatabaseSync, input: MatchRequest, scope:string, agent?:UserContextCaller['agent']|'main',
   purpose: 'read' | 'verify' = 'read') {
   const row = db.prepare(`SELECT r.id,r.subscription,r.schedule,r.submission,r.at,b.status,b.due,b.revision,b.agentSessionId,b.threadId,q.body
     FROM context_ready r JOIN hook_batches b ON b.id=r.id AND b.rule=r.schedule
     LEFT JOIN hook_rules q ON q.id=b.rule AND q.subscription=r.subscription AND q.event=b.event
     WHERE r.id=? AND r.scope=?`).get(input.receiptId,scope) as Receipt|undefined
   if (!row || row.submission!==moteScheduleInputOperationId(row.schedule,row.at)) denied()
-  if (agent) {
-    // Only verification can consult an unconfirmed submission. Reading still requires acceptance.
-    const submitted = purpose === 'verify' && row.status === 'unknown' && row.due === 0
-    const rule: (AutomationHookRule & {enabled:boolean})|null = row.body && JSON.parse(row.body)
-    if (!rule?.enabled || rule.thread!=='reuse' || !rule.access || row.revision!==rule.revision ||
+  if (!agent) return row
+  const rule = row.body ? decodeRule(row.body) : null
+  if (!rule?.enabled || rule.revision!==row.revision) denied()
+  // Only verification can consult an unconfirmed submission. Reading still requires acceptance.
+  const submitted = purpose === 'verify' && row.status === 'unknown' && row.due === 0
+  if (agent==='main') {
+    if (rule.destination?.kind!=='mote' ||
+        row.status!=='accepted' && row.status!=='completed' && !submitted ||
+        'sequence' in input && (input.before || input.after)) denied()
+  } else {
+    if (rule.thread!=='reuse' || !rule.access ||
         agent.hostId!=='local' || !agent.runId || row.agentSessionId!==agent.agentSessionId ||
         row.submission!==agent.submissionId || (row.status!=='accepted' && !submitted) || !row.threadId ||
         'sequence' in input && (input.before || input.after) && rule.access!=='around') denied()

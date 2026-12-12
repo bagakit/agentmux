@@ -19,7 +19,20 @@ export class AutomationHooks implements AutomationHookPort {
     if ('receiptId' in params) {
       if (!this.context.exists) denied()
       const {agent,...local} = caller
-      // An execution is not the Main. Qualify the Home, then the caller's own membership and input.
+      // A watch addressed to this Mote follows the private Main across handoffs.
+      // The receipt selects the route. The current role and subscription authorize the read.
+      const execution = agent && this.context.hooks.rules?.execution(params.receiptId)
+      if (execution?.destination?.kind==='mote') {
+        if (execution.status==='unknown') {
+          if (!this.runner) denied()
+          const mote=await this.role.authorize(params.target,caller)
+          const receipt=this.context.hooks.execution(params,mote,'main')
+          await this.runner.confirmSubmission(receipt,caller.signal)
+        }
+        return this.role.withHookRole(params.target,caller,mote=>
+          this.context.hooks.matches(params,mote,'main',id=>this.context.get(id).subscription) as AutomationHookResultMap[M])
+      }
+      // Dedicated Threads need their own live input, even at the same Home.
       if (agent) {
         if (!this.runner) denied()
         await this.runner.verifyAudience(params.target,agent,caller)

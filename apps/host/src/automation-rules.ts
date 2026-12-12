@@ -16,7 +16,7 @@ function encodeRule({ enabled, ...fields }: Rule) {
   return JSON.stringify(fields.destination || fields.thread === 'per-occurrence'
     ? { ...fields, conversationEnabled:enabled } : { ...fields, enabled })
 }
-function decodeRule(body: string): Rule {
+export function decodeRule(body: string): Rule {
   const { conversationEnabled, ...rule } = JSON.parse(body)
   return conversationEnabled === undefined ? rule : { ...rule, enabled:conversationEnabled }
 }

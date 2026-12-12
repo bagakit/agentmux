@@ -41,16 +41,16 @@ export class AutomationJournal {
     if (this.installed()) db.exec(latestIndex)
   }
 
-  execution(input:MatchRequest, mote:string, agent:NonNullable<UserContextCaller['agent']>) {
+  execution(input:MatchRequest, mote:string, agent:NonNullable<UserContextCaller['agent']>|'main') {
     if (!this.rules) denied()
     return matchReceipt(this.db,input,scopeKey(input.target,mote),agent,'verify')
   }
 
-  matches(input:MatchRequest, mote:string, agent:UserContextCaller['agent'],
+  matches(input:MatchRequest, mote:string, agent:UserContextCaller['agent']|'main',
     subscription:(id:string)=>ContextSubscription, verify?:(id:string,at:number,thread:string)=>boolean) {
     if (!this.rules) denied()
     const row = matchReceipt(this.db,input,scopeKey(input.target,mote),agent)
-    if (agent && (!row.threadId || !verify?.(row.schedule,row.at,row.threadId))) denied()
+    if (agent && agent!=='main' && (!row.threadId || !verify?.(row.schedule,row.at,row.threadId))) denied()
     const sub=subscription(row.subscription)
     if (agent && !sub.receiving) denied()
     this.position(input.target,mote,row.subscription)

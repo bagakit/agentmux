@@ -18,7 +18,7 @@ export type HookDestination = {
   threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'> & Partial<Pick<Threads,'ownsInput'|'executionFacts'|'validateDestination'|'resumeWaiting'|'withPreparation'|'waitingForInput'>>
   resource(work:MoteAutomationWork):Promise<{path:string}>
 }
-type Execution = Pick<ReturnType<ContextStore['hooks']['execution']>, 'id'|'schedule'|'at'|'threadId'|'status'>
+type Execution = Pick<ReturnType<ContextStore['hooks']['execution']>, 'id'|'schedule'|'at'|'threadId'|'status'|'agentSessionId'>
 type Check = ReturnType<AutomationRules['due']>[number]
 type Batch = ReturnType<AutomationRules['ready']>[number]
 const destinationFor = (mote: MotePreferencesTarget, rule: AutomationHookRule): MoteAutomationWork =>
@@ -71,19 +71,23 @@ export class HookRunner {
     await this.privateAgent(target,agent,()=>caller.assertCurrent())
   }
 
+  // An input can reach the Agent before the journal hears back from Core.
+  // Inspect the one original submission. Never wait for a calendar visit or resubmit it.
+  async confirmSubmission(receipt:Execution,signal?:AbortSignal) {
+    if (receipt.status!=='unknown') return
+    const ref=await this.destination?.threads.reconcileOccurrence(receipt.schedule,receipt.at)
+    signal?.throwIfAborted()
+    this.stop.signal.throwIfAborted()
+    if (!ref?.accepted || (ref.threadId ?? null)!==receipt.threadId || ref.agentSessionId!==receipt.agentSessionId) denied()
+    if (!receipt.threadId) this.store.hooks.rules?.finish(receipt.id,'accepted')
+  }
+
   async verifyExecution(receipt:Execution,agent:NonNullable<UserContextCaller['agent']>,signal?:AbortSignal) {
-    const {id,schedule,at,threadId,status}=receipt
+    const {schedule,at,threadId}=receipt
     if (!threadId) denied()
-    // Core can deliver asynchronously after taking custody. Inspect only the submitted
-    // operation, without waiting for a calendar reader or scheduling another input.
-    if (status === 'unknown') {
-      const ref = await this.destination?.threads.reconcileOccurrence(schedule,at)
-      signal?.throwIfAborted()
-      this.stop.signal.throwIfAborted()
-      if (!ref?.accepted || ref.threadId !== threadId || ref.agentSessionId !== agent.agentSessionId) denied()
-    }
+    await this.confirmSubmission(receipt,signal)
     if (!this.ownsInput(schedule,at,threadId,agent)) denied()
-    if (status === 'unknown') this.store.hooks.rules?.finish(id,'accepted')
+    if (receipt.status==='unknown') this.store.hooks.rules?.finish(receipt.id,'accepted')
     // A calendar visit must not be necessary to close a completed execution's access.
     const facts=await this.destination?.threads.executionFacts?.(schedule,at)
     signal?.throwIfAborted()
