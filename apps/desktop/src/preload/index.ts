@@ -26,6 +26,7 @@ import { unwrapSessionReopenResult } from '../shared/session-reopen-result'
 import { unwrapSessionAgentLaunchResult, unconfirmedSessionAgentLaunch } from '../shared/session-agent-launch-result'
 import { unwrapSessionLaunchResult } from '../shared/session-launch-result'
 import { sessionObservationResult } from '../shared/session-observation-result'
+import { TERMINAL_BATCH_CHANNEL } from '../shared/terminal-batch'
 import type { AgentExecutorId, AgentMuxControlRequest, AgentMuxRunInputData, AgentMuxAgentWriteInput, AgentSessionHistoryPageOptions } from '@agentmux/core'
 import {
   AGENT_ATTENTION_ACTIVATE_CHANNEL,
@@ -118,6 +119,7 @@ const api: AgentMuxPreloadApi = {
   },
   conversation: createPreloadConversationRead(ipcRenderer),
   executeRendererCache,
+  waitForTerminalBatch: delayMs => ipcRenderer.invoke(TERMINAL_BATCH_CHANNEL, delayMs),
   performance: {
     inspectCache: input => ipcRenderer.invoke('metrics:inspectCache', input),
     reclaimCache: input => ipcRenderer.invoke('metrics:reclaimCache', input),

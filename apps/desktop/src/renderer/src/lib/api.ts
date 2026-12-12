@@ -435,6 +435,7 @@ const mockApi: AgentMuxDesktopApi = {
     releaseConversationView: async () => { throw new Error('Open Desktop to release the original reading view.') }
   },
   executeRendererCache: () => { throw new Error('Open Desktop to access the original Renderer platform cache.') },
+  waitForTerminalBatch: async () => {},
   performance: {
     inspectCache: async () => { throw new Error('Open Desktop to inspect the original Renderer platform cache.') },
     reclaimCache: async () => { throw new Error('Open Desktop to reclaim the original Renderer platform cache.') },

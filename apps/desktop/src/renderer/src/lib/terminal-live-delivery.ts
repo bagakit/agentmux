@@ -4,12 +4,33 @@ import {
   type TerminalByteSnapshot, type TerminalLiveOutputChunk
 } from '@agentmux/client-ui/terminal/live-output'
 import type { AgentMuxTerminalResize } from '@agentmux/core'
+import type { AgentMuxDesktopApi } from '../../../shared/contracts'
+import { TERMINAL_BATCH_INTERVAL_MS } from '../../../shared/terminal-batch'
 import { add, timing } from './renderer-work-timing'
 
 export type TerminalLiveChange = TerminalLiveOutputChunk | AgentMuxTerminalResize
 
-// Bound the added wait, including for queries that still belong to xterm.
-const HIDDEN_BATCH_INTERVAL_MS = 80
+type BatchTimer = AgentMuxDesktopApi['waitForTerminalBatch']
+type Wake = { deadline: number; waiters: Set<() => void> }
+const hiddenWakes = new WeakMap<Document, Wake>()
+
+/** One in-flight Main timer per hidden document. Otherwise keep the ordinary task turn. */
+function hiddenWake(document: Document, now: number, deadline: number, wait: BatchTimer) {
+  const wake = hiddenWakes.get(document)
+  if (wake) {
+    // Never revive an abandoned wait or extend a reader's deadline.
+    if (wake.waiters.size && now < wake.deadline && wake.deadline <= deadline) return wake.waiters
+    return
+  }
+  const waiters = new Set<() => void>()
+  const release = () => {
+    hiddenWakes.delete(document)
+    for (const finish of waiters) finish()
+  }
+  try { wait(deadline - now).then(release, release) } catch { return }
+  hiddenWakes.set(document, { deadline, waiters })
+  return waiters
+}
 
 /** One attached reader. Only the original queue retains bytes; a batch is not a parser receipt. */
 export class TerminalLiveDelivery {
@@ -45,24 +66,30 @@ export class TerminalLiveDelivery {
     this.recordPeak()
     // Even an empty native mark list still needs live parsing for client-owned effects.
     const canWait = continuous && 'dataBytes' in item && item.queryEndBytes?.length === 0 && !item.cancelBytes?.length && !queue.batchReady
-    if (!canWait) this.flush()
+    if (!canWait || (this.release && performance.now() >= this.nextBatchAt)) this.flush()
   }
 
-  // Only the drain owner waits. New bytes never reset its deadline. A background
-  // document may throttle timers, so keep using the ordinary task queue there.
-  waitForBatch(document: Document): Promise<void> | undefined {
-    const delay = this.nextBatchAt - performance.now()
-    if (delay <= 0 || document.visibilityState !== 'visible') return
+  // Only the drain owner waits. New bytes never reset its deadline.
+  waitForBatch(document: Document, wait: BatchTimer): Promise<void> | undefined {
+    const now = performance.now(), delay = this.nextBatchAt - now
+    if (delay <= 0) return
+    const hidden = document.visibilityState === 'hidden'
+    const waiters = hidden ? hiddenWake(document, now, this.nextBatchAt, wait) : undefined
+    if (hidden && !waiters) return
     return new Promise<void>(resolve => {
+      let timer: ReturnType<typeof setTimeout> | undefined
       const finish = () => {
-        clearTimeout(timer)
+        if (this.release !== finish) return
+        if (timer !== undefined) clearTimeout(timer)
+        waiters?.delete(finish)
         document.removeEventListener('visibilitychange', finish)
         this.release = undefined
         resolve()
       }
-      const timer = setTimeout(finish, delay)
-      document.addEventListener('visibilitychange', finish)
       this.release = finish
+      document.addEventListener('visibilitychange', finish)
+      if (waiters) waiters.add(finish)
+      else timer = setTimeout(finish, delay)
     })
   }
 
@@ -80,7 +107,7 @@ export class TerminalLiveDelivery {
       this.queuedAt = undefined
     }
     const taken = this.queue.take()
-    this.nextBatchAt = taken.batch.length && !this.queue.length ? now + HIDDEN_BATCH_INTERVAL_MS : 0
+    this.nextBatchAt = taken.batch.length && !this.queue.length ? now + TERMINAL_BATCH_INTERVAL_MS : 0
     return taken
   }
 

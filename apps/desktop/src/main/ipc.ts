@@ -142,6 +142,7 @@ import { sessionLaunchResult } from '../shared/session-launch-result.js'
 import { registerLauncherSkillsIpc } from './launcher-skills.js'
 import { sessionInputWriteResult, sessionInputOperationResult } from '../shared/session-input-result.js'
 import { sessionObservationResult } from '../shared/session-observation-result.js'
+import { TERMINAL_BATCH_CHANNEL, TERMINAL_BATCH_INTERVAL_MS } from '../shared/terminal-batch.js'
 import { sessionStopReply } from '../shared/session-stop-result.js'
 import { sessionAgentLaunchResult } from '../shared/session-agent-launch-result.js'
 import { BROWSER_TRAFFIC_CHANGED_CHANNEL, NATIVE_BROWSER_VISIBILITY_CHANNEL, NATIVE_BROWSER_INPUT_CHANNEL, NATIVE_OVERLAY_WARNING_CHANNEL } from '../shared/contracts.js'
@@ -1108,6 +1109,13 @@ export async function registerIpc(args: {
   registerLoadedIdentityIpc({ handleWithEvent, ...(args.loadedAppVersion === undefined ? {} : { appVersion: args.loadedAppVersion }), package: args.loadedPackage ?? null,
     renderer: () => contents.isLoadingMainFrame() ? null : args.loadedRenderer?.() ?? null })
   registerBrowserInputContextIpc({ handle: handleWithEvent, ...browserInputContextPorts })
+  // Chromium throttles hidden document timers, including those in the sandboxed preload.
+  handle(TERMINAL_BATCH_CHANNEL, (delayMs: number) => {
+    if (!Number.isFinite(delayMs) || delayMs <= 0) return
+    return new Promise<void>(resolve => {
+      setTimeout(resolve, Math.min(TERMINAL_BATCH_INTERVAL_MS, delayMs)).unref()
+    })
+  })
 
   const acceptWorkbenchWindow = (event: Electron.IpcMainEvent, response: import('../shared/workbench-windows.js').WorkbenchWindowResponse) => args.workbenchWindows.accept(event, response)
   ipcMain.on(WORKBENCH_WINDOW_RESPONSE, acceptWorkbenchWindow)
