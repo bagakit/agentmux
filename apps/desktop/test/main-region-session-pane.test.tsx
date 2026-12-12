@@ -9,7 +9,9 @@ import { addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { useAppStore } from '../src/renderer/src/store'
 import { startWorkfaceFileFixture } from './helpers/workface-file-fixture'
-import { regionIdA, regionIdB, targetSid, tabId } from './helpers/workface-control-fixture'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
+import { waitForConversation } from './helpers/wait-for-conversation'
+import { agent as workfaceAgent, regionIdA, regionIdB, targetSid, tabId } from './helpers/workface-control-fixture'
 import { mainRegionReference } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { createSessionProjectFileContextSelector } from '../src/renderer/src/lib/session-project-file-context'
 import { sessionFileRegionAvailable } from '../src/renderer/src/lib/session-link-opening'
@@ -73,6 +75,29 @@ for (const surface of ['mote', 'space'] as const) {
   })
 }
 
+async function sidecarReply(session: typeof defaultAgent, text: string) {
+  const source = { providerId: session.providerId, nativeSessionId: 'sidecar-native' }
+  const reading = await conversationPagePortFixture(session.control, source, async agentSessionId => {
+    expect(agentSessionId).toBe(session.id)
+    return { agentSessionId, source, nextCursor: null,
+      items: [{ id: 'original-sidecar-reply', kind: 'assistant-message', messagePhase: 'final', contentParts: [{ kind: 'text', text }] }] }
+  })
+  return async () => {
+    try { await Promise.all(vi.mocked(api.conversation.releaseConversationView).mock.results.map(call => call.value)) }
+    finally { await reading.close() }
+  }
+}
+
+async function sidecarElement<T extends HTMLElement = HTMLElement>(host: ParentNode, selector: string) {
+  let match!: T
+  await waitForConversation(() => {
+    const matches = host.querySelectorAll<T>(selector)
+    expect(matches).toHaveLength(1)
+    match = matches[0]!
+    expect(match.closest('[hidden], [inert]')).toBeNull()
+  })
+  return match
+}
 
 for (const [mainSurface, destination, kind] of [['workbench', 'right', 'file'], ['agents', 'right', 'file'], ['agents', 'tab', 'file'], ['agents', 'system', 'file'], ['agents', 'right', 'http']] as const) {
   it(`actual sidecar Markdown over ${mainSurface} keeps its existing explicit ${kind} ${destination} scope`, async () => {
@@ -84,9 +109,8 @@ for (const [mainSurface, destination, kind] of [['workbench', 'right', 'file'], 
     const path = 'src/sidecar.md', state = useAppStore.getState()
     useAppStore.setState({ config: { ...state.config!, focus: { ...state.config?.focus, recentActivityHours: state.config?.focus?.recentActivityHours ?? 48, linkDestination: 'region' } }, mainSurface,
       agentFocus: { execution: { sessionId: targetSid, reference: main, history: [{ sessionId: targetSid, focusedAt: 1 }] }, pmo: { sessionId: null } },
-      viewModes: { [targetSid]: 'activity' }, timelines: { [targetSid]: { agentSessionId: targetSid, revision: 1,
-        items: [{ id: 'original-sidecar-reply', agentSessionId: targetSid, kind: 'assistant_message', title: 'Original reply',
-          content: kind === 'file' ? '[source](./src/sidecar.md)' : '[source](https://example.test/sidecar)', source: 'native-hook', status: 'complete', createdAt: 100, updatedAt: 100 }] } } })
+      viewModes: { [targetSid]: 'activity' } })
+    const closeReply = await sidecarReply(workfaceAgent(targetSid), kind === 'file' ? '[source](./src/sidecar.md)' : '[source](https://example.test/sidecar)')
     expect(useAppStore.getState().selectMainRegion(main)).toBe(true)
     requestPmoTeamsTopicFloatingOpen({ targetTabId: tabId, reference })
     const before = useAppStore.getState(), context = createSessionProjectFileContextSelector(targetSid, origin, () => null)(before)
@@ -101,10 +125,9 @@ for (const [mainSurface, destination, kind] of [['workbench', 'right', 'file'], 
           requestPmoTeamsTopicFloatingOpen({ targetTabId: tabId, reference: { ...reference, regionId } })
         } } },
         createElement(SessionPane, { sessionId: targetSid, surfaceKind: 'agent', visible: true, interactiveResize: false, linkOrigin: origin }))); await flush() })
-      const disclosure = container.querySelector<HTMLDetailsElement>('details.activity-feed__observations')
-      if (disclosure) await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')); await flush() })
-      const source = container.querySelector<HTMLElement>(kind === 'file' ? 'a.md-link--file' : 'button.md-link'); expect(source).not.toBeNull()
-      await act(async () => { source!.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true })); await flush() })
+      const selector = kind === 'file' ? 'a.md-link--file' : 'button.md-link[title="https://example.test/sidecar"]'
+      const source = await sidecarElement(container, '.conversation-native-thread ' + selector)
+      await act(async () => { source.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true })); await flush() })
       expect(mainRegionReference(useAppStore.getState().workbenchSpaceSelection)).toEqual(main)
       expect(useAppStore.getState().agentFocus.execution).toEqual({ ...before.agentFocus.execution, reference })
       expect(useAppStore.getState().agentFocus.execution.history).toBe(before.agentFocus.execution.history)
@@ -128,7 +151,7 @@ for (const [mainSurface, destination, kind] of [['workbench', 'right', 'file'], 
         else { expect(after.mainSurface).toBe('workbench'); expect(mainRegionReference(after.workbenchSpaceSelection)?.regionId).toBe(file!.regionId) }
       }
     } finally {
-      await act(async () => root.unmount()); container.remove(); restorePopover(); await privateWorkface.stop()
+      await act(async () => root.unmount()); container.remove(); restorePopover(); await closeReply(); await privateWorkface.stop()
       document.getElementById('agentmux-window-overlay-host')?.remove()
       requestPmoTeamsTopicFloatingClose(); useAppStore.setState(initial, true); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals()
     }
@@ -147,9 +170,10 @@ it.each(['immediate', 'immediate-source', 'later-region', 'later-tab'] as const)
   const tab = addWorkbenchRegion(sourceTab, 'default-region', 'down', { kind: 'file', workspaceId: original.workspaceId, regionId: 'app-main-file', path: 'main.md' })
   useAppStore.setState({ tabs: { ...state.tabs, [tab.id]: tab }, mainSurface: 'agents', projectRailOpen: false, toolsOpen: false,
     config: { ...state.config!, focus: { recentActivityHours: 48, linkDestination: 'region' } },
-    viewModes: { [defaultAgent.id]: 'activity', [executionAgent.id]: 'activity' }, timelines: { [defaultAgent.id]: { agentSessionId: defaultAgent.id, revision: 1, items: [{ id: 'sidecar-http-speech', agentSessionId: defaultAgent.id, kind: 'assistant_message', title: 'Original reply', content: '[source](https://example.test/app-sidecar)', source: 'native-hook', status: 'complete', createdAt: 100, updatedAt: 100 }] } },
+    viewModes: { [defaultAgent.id]: 'activity', [executionAgent.id]: 'activity' },
     sessions: state.sessions.map(session => session.id === defaultAgent.id && session.kind === 'agent' ? { ...session, pendingInteraction: { kind: 'question', id: 'app-question', agentSessionId: session.id,
       evidence: { source: 'native-hook', observedAt: 3, run: session.control.run, hookReceiptId: 'app-question' }, questions: [{ id: 'next', title: 'Next?', prompt: 'Choose next', options: [{ id: 'go', label: 'Continue' }] }] } } : session) })
+  const closeReply = await sidecarReply(defaultAgent, '[source](https://example.test/app-sidecar)')
   const main = { displayWorkspaceId: original.workspaceId, groupId: 'mote-group', tabId: tab.id, regionId: 'app-main-file' }
   expect(useAppStore.getState().selectMainRegion(main)).toBe(true)
   const container = document.createElement('div'); document.body.append(container); const root = createClientUiRoot(container)
@@ -159,31 +183,29 @@ it.each(['immediate', 'immediate-source', 'later-region', 'later-tab'] as const)
   try {
     await act(async () => { root.render(createElement(App)); await flush() })
     const before = useAppStore.getState()
-    const attention = container.querySelector<HTMLButtonElement>('[data-mote-attention]'); expect(attention).not.toBeNull()
-    await act(async () => { attention!.click(); await flush() })
-    const panel = document.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]'); expect(panel).not.toBeNull()
-    const disclosure = panel!.querySelector<HTMLDetailsElement>('details.activity-feed__observations')
-    expect(disclosure).not.toBeNull()
-    await act(async () => { disclosure!.open = true; disclosure!.dispatchEvent(new Event('toggle')); await flush() })
-    if (completion === 'immediate-source') await act(async () => { const sibling = panel!.querySelector<HTMLElement>('[data-workbench-region-id=other-sidecar-agent]'); expect(sibling).not.toBeNull(); sibling!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 })); await flush() })
-    const link = panel!.querySelector<HTMLButtonElement>('button.md-link'); expect(link).not.toBeNull()
+    const attention = await sidecarElement(document, '[data-pmo-teams-topic-launcher] [data-mote-attention]')
+    await act(async () => { attention.click(); await flush() })
+    const panel = await sidecarElement(document, '[data-pmo-teams-topic-floating]')
+    const link = await sidecarElement(panel, '.conversation-native-thread button.md-link[title="https://example.test/app-sidecar"]')
+    if (completion === 'immediate-source') await act(async () => { const sibling = panel.querySelector<HTMLElement>('[data-workbench-region-id=other-sidecar-agent]'); expect(sibling).not.toBeNull(); sibling!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 })); await flush() })
+    expect(link.isConnected).toBe(true)
     let release!: (value: Awaited<ReturnType<typeof api.browser.create>>) => void
     if (completion.startsWith('later-')) vi.spyOn(api.browser, 'create').mockImplementation(() => new Promise(resolve => { release = resolve }))
-    await act(async () => { link!.click(); await flush() })
+    await act(async () => { link.click(); await flush() })
     expect(Object.values(useAppStore.getState().tabs[tab.id]!.regions).some(region => region.kind === 'browser' || region.kind === 'launcher')).toBe(false)
-    const right = document.querySelector<HTMLButtonElement>('button[data-destination="right"]')
-    expect(right).not.toBeNull(); expect(right!.disabled).toBe(false)
-    await act(async () => { right!.click(); await flush() })
+    const right = await sidecarElement<HTMLButtonElement>(document, 'button[data-destination="right"]')
+    expect(right.disabled).toBe(false)
+    await act(async () => { right.click(); await flush() })
     const pending = Object.values(useAppStore.getState().tabs[tab.id]!.regions).find(region => region.kind === (completion.startsWith('immediate') ? 'browser' : 'launcher'))
-    expect(pending, panel!.textContent ?? 'empty sidecar').toBeDefined()
+    expect(pending, panel.textContent ?? 'empty sidecar').toBeDefined()
     if (completion === 'later-region') await act(async () => {
       expect(readPmoTeamsTopicFloatingState()?.reference?.regionId).toBe('default-region')
-      const region = panel!.querySelector<HTMLElement>('[data-workbench-region-id=other-sidecar-agent]'); expect(region).not.toBeNull()
+      const region = panel.querySelector<HTMLElement>('[data-workbench-region-id=other-sidecar-agent]'); expect(region).not.toBeNull()
       region!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 })); await flush()
       expect(readPmoTeamsTopicFloatingState()?.reference).toEqual({ ...main, regionId: 'other-sidecar-agent' })
     })
-    if (completion === 'later-tab') await act(async () => { panel!.querySelector<HTMLButtonElement>('button[data-workbench-tab-id="neighbor-tab"]')!.click(); await flush() })
-    if (completion.startsWith('later-')) await act(async () => { release({ id: pending!.regionId, navigationId: 'private-sidecar-navigation', profileId: 'private-profile', url: 'https://example.test/app-sidecar', title: 'Sidecar page', loading: false, canGoBack: false, canGoForward: false, viewport: 'responsive', error: null, driving: false, appLinkPrompt: null }); await flush() })
+    if (completion === 'later-tab') await act(async () => { panel.querySelector<HTMLButtonElement>('button[data-workbench-tab-id="neighbor-tab"]')!.click(); await flush() })
+    if (completion.startsWith('later-')) await act(async () => { release({ id: pending!.regionId, mode: 'normal', navigationId: 'private-sidecar-navigation', profileId: 'private-profile', url: 'https://example.test/app-sidecar', title: 'Sidecar page', loading: false, canGoBack: false, canGoForward: false, viewport: 'responsive', error: null, driving: false, appLinkPrompt: null }); await flush() })
     expect(useAppStore.getState().tabs[tab.id]!.regions[pending!.regionId]!.kind).toBe('browser')
     expect(mainRegionReference(useAppStore.getState().workbenchSpaceSelection), JSON.stringify({completion,main,after:useAppStore.getState().workbenchSpaceSelection})).toEqual(main)
     expect(useAppStore.getState().mainSurface).toBe('agents')
@@ -194,18 +216,18 @@ it.each(['immediate', 'immediate-source', 'later-region', 'later-tab'] as const)
     expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
     if (completion.startsWith('immediate')) {
       expect(readPmoTeamsTopicFloatingState()?.reference?.regionId).toBe(pending!.regionId)
-      expect(panel!.querySelector(`[data-workbench-region-id="${pending!.regionId}"].workbench-region--active`)).not.toBeNull()
+      expect(panel.querySelector(`[data-workbench-region-id="${pending!.regionId}"].workbench-region--active`)).not.toBeNull()
     } else if (completion === 'later-region') {
       expect(readPmoTeamsTopicFloatingState()?.reference).toEqual({ ...main, regionId: 'other-sidecar-agent' })
-      expect(panel!.querySelector('[data-workbench-region-id="other-sidecar-agent"].workbench-region--active')).not.toBeNull()
+      expect(panel.querySelector('[data-workbench-region-id="other-sidecar-agent"].workbench-region--active')).not.toBeNull()
     } else {
-      expect(panel!.dataset.moteTargetTab).toBe('neighbor-tab')
+      expect(panel.dataset.moteTargetTab).toBe('neighbor-tab')
       expect(readPmoTeamsTopicFloatingState()?.reference).toEqual({ ...main, tabId: 'neighbor-tab', regionId: 'neighbor-region' })
     }
     expect(mainWrites).toEqual([])
-    appendFileSync(process.env.AGENTMUX_RETURN_FACTS!, JSON.stringify({ name: 'actual-app-sidecar-completion', completion, main, mainAfter: mainRegionReference(useAppStore.getState().workbenchSpaceSelection), mainWrites, mainSurface: useAppStore.getState().mainSurface, browserRegion: pending!.regionId, localActiveRegion: useAppStore.getState().tabs[tab.id]!.layout.activeRegionId, floating: readPmoTeamsTopicFloatingState(), actualBrowserActive: Boolean(panel!.querySelector(`[data-workbench-region-id="${pending!.regionId}"].workbench-region--active`)), executionPreserved: useAppStore.getState().agentFocus.execution === before.agentFocus.execution, executionAfter: useAppStore.getState().agentFocus.execution, semanticEventsDelta: useAppStore.getState().agentFocus.execution.history.length - before.agentFocus.execution.history.length, draftsPreserved: JSON.stringify(useAppStore.getState().agentComposerDrafts) === JSON.stringify(before.agentComposerDrafts), terminalPaintIsolated: true })+'\n')
+    appendFileSync(process.env.AGENTMUX_RETURN_FACTS!, JSON.stringify({ name: 'actual-app-sidecar-completion', completion, main, mainAfter: mainRegionReference(useAppStore.getState().workbenchSpaceSelection), mainWrites, mainSurface: useAppStore.getState().mainSurface, browserRegion: pending!.regionId, localActiveRegion: useAppStore.getState().tabs[tab.id]!.layout.activeRegionId, floating: readPmoTeamsTopicFloatingState(), actualBrowserActive: Boolean(panel.querySelector(`[data-workbench-region-id="${pending!.regionId}"].workbench-region--active`)), executionPreserved: useAppStore.getState().agentFocus.execution === before.agentFocus.execution, executionAfter: useAppStore.getState().agentFocus.execution, semanticEventsDelta: useAppStore.getState().agentFocus.execution.history.length - before.agentFocus.execution.history.length, draftsPreserved: JSON.stringify(useAppStore.getState().agentComposerDrafts) === JSON.stringify(before.agentComposerDrafts), terminalPaintIsolated: true })+'\n')
   } finally {
-    off(); requestPmoTeamsTopicFloatingClose(); await act(async () => root.unmount()); container.remove(); restorePopover();
+    off(); await act(async () => { requestPmoTeamsTopicFloatingClose(); root.unmount() }); await closeReply(); container.remove(); restorePopover();
     useAppStore.setState(initial, true); useLauncherState.setState(initialLauncher, true); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals()
   }
 })
