@@ -195,7 +195,7 @@ type LiveAttachment = {
   view: AgentMuxRunAttachmentView
   /** Last raw byte published by this process, not a Renderer parse acknowledgement. */
   publishedThroughByte: number
-  /** Up to three already-published bytes seed a fresh UTF-8 decoder at a continuation cut. */
+  /** Only raw continuation seeds a fresh UTF-8 decoder from previously published bytes. */
   decodeSeed: Uint8Array
   unavailable?: AgentMuxError
 }
@@ -1545,7 +1545,9 @@ export class CtxmuxRunAdapter {
       // No second queue: the SDK attachment owns all bytes until its pump starts.
       const token = Symbol(runId)
       let nextSeed = seed
-      for (const chunk of attachment.snapshot.replay.chunks) nextSeed = decodeSeed(nextSeed, chunk.data)
+      if (view === 'raw') {
+        for (const chunk of attachment.snapshot.replay.chunks) nextSeed = decodeSeed(nextSeed, chunk.data)
+      }
       const representation = typeof view === 'string' ? view : 'terminal'
       const next = { attachment, token, view: representation, publishedThroughByte: snapshot.run.latestOutputBytes, decodeSeed: nextSeed }
       if (!replace) {
@@ -2009,7 +2011,7 @@ export class CtxmuxRunAdapter {
           const current = this.attachments.get(runId)
           if (current?.token === token) {
             current.publishedThroughByte = event.chunk.end_byte
-            current.decodeSeed = decodeSeed(current.decodeSeed, event.chunk.data)
+            if (current.view === 'raw') current.decodeSeed = decodeSeed(current.decodeSeed, event.chunk.data)
           }
         }
         this.emitRunEvent(runId, decoder, event, profile)
