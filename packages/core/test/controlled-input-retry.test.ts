@@ -1,10 +1,10 @@
-import { writeFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
 import { channelInputMessageId } from '../src/agent-message-input.js'
-import { consumeConversationWindowPage, projectConversationWindow } from '../src/conversation.js'
+import { consumeConversationWindowPage, conversationSubmissionAdoption, projectConversationWindow } from '../src/conversation.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { originalInputCanRejoin, projectInputReceipt } from '../src/input-receipt-projection.js'
 import { AgentMuxClient } from '../src/client.js'
@@ -27,7 +27,7 @@ const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 /** Real file Store, original journal, hosted external authority and public RPC; only Runtime I/O is controlled. */
-async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single', neighbors = 0) {
+async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single', neighbors = 0, channel?: 'direct') {
   const h = await rpcOwnerFixture(['recipient', ...Array.from({ length: neighbors }, (_, i) => 'other-' + i)]); cleanup.push(h.close)
   const usesNative = plan === 'native' || plan === 'queue'
   const nativeHandle = { kind: 'provider' as const, providerId: 'codex', sessionId: 'original-native', transcriptPath: join(h.root, 'original.jsonl') }
@@ -60,6 +60,7 @@ async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single'
   }
   await install()
   const author: AgentExternalMessageAuthor = { kind: 'external', connectionId: 'connection',
+    ...(channel ? { authoritySource: { hostingRuntimeId: 'original-runtime', executionRuntimeId: 'original-runtime' } } : {}),
     actor: { application: { domain: 'example.test', appId: 'application' }, idType: 'user-id', userId: 'original-author' },
     externalConversationId: 'original-room', externalMessageId: 'platform-message', bindingId: 'binding', bindingRevision: 1, grantId: 'grant', grantRevision: 1 }
   const assertCurrent = vi.fn(async (identity, intent) => {
@@ -85,9 +86,13 @@ async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single'
   const key = { kind: 'message' as const, agentSessionId: 'recipient', expectedRun: old.run, messageId: 'original-message' }
   const read = async () => (await rpc.call('agent.input.inspect', { key })).input!
   const submit = async () => {
-    await peer.submitAgentMessage({ agentSessionId: 'recipient', execution: 'immediate', admissionIntent: plan === 'queue' ? { kind: 'session-conversation', expectedRun: old.run } : plan === 'native'
+    await peer.submitAgentMessage({ agentSessionId: 'recipient', execution: 'immediate',
+      ...(channel ? { sourceChannel: 'agent-message' as const, conversationKind: channel,
+        moteReply: { ingressId: 'original-ingress', route: 'original-owner' as const } } : {}), admissionIntent: plan === 'queue' ? { kind: 'session-conversation', expectedRun: old.run } : plan === 'native'
       ? { kind: 'native-conversation', expectedRun: old.run, source: { providerId: 'codex', nativeSessionId: nativeHandle.sessionId } }
       : { kind: 'manual-actor', expectedRun: old.run }, envelope: {
+      ...(channel ? { channelProfile: { actor: author.actor, state: 'observed' as const, checkedAt: 1, freshness: 'current' as const,
+        profile: { name: 'Original sender', avatarUrl: 'https://example.invalid/channel-avatar', observedAt: 1 } } } : {}),
       schema: 'agentmux.a2a.v1', operationId: 'original-operation', messageId: key.messageId, sender: author, recipient: { kind: 'agent-session', agentSessionId: 'recipient' },
       senderSessionId: null, senderRunId: null, recipientSessionId: 'recipient', recipientRunId: old.run.runId, createdAt: 1, body: 'Original external input\n原文',
       threadId: 'thread', correlationId: 'correlation', replyTo: null, workspaceId: null
@@ -191,6 +196,58 @@ it.each([['indexed', 0], ['journal', 0], ['journal', 32], ['conflicting-source',
   for (const [id, run, op] of reads.mock.calls) expect([id, run, op]).toEqual([h.key.agentSessionId, h.key.expectedRun, h.key.messageId])
   expect(h.nativeWrites).toHaveBeenCalledTimes(terminal ? 0 : 1)
   expect(h.writes).toHaveBeenCalledTimes(terminal ? 1 : 0)
+})
+
+it.each(['live', 'reopened'] as const)('projects the external channel body and exact actor through an admitted native echo (%s)', async mode => {
+  const h = await fixture('queue', 0, 'direct')
+  h.setMode('accept')
+  const receipt = await h.submit()
+  expect(receipt.status).toBe('admitted')
+  const admission = receipt.admission!.admission!
+  if (admission.transport !== 'native') throw new Error('Expected original native admission')
+  const wire = admission.intent!.prompt, sender = admission.intent!.message!.authorExternal!
+  const { grantId: _grant, grantRevision: _revision, ...author } = sender
+  expect(author.authoritySource).toBeDefined()
+  expect(wire).toContain('https://example.invalid/channel-avatar')
+  const native = (id: string, text: string, clientId: string) => ({ type: 'event_msg', payload: {
+    type: 'item_completed', thread_id: 'original-native', turn_id: id,
+    item: { type: 'UserMessage', id, client_id: clientId, content: [{ type: 'text', text }] }
+  } })
+  const path = join(h.root, 'original.jsonl')
+  const ref = { agentSessionId: h.key.agentSessionId, hostId: 'local', inputProjection: 'committed' as const, processDetails: 'outline' as const }
+  const open = async () => {
+    const part = consumeConversationWindowPage(await settledConversationOpening(input => h.rpc.call('agent.conversation.inspect', input), ref))
+    if (part.kind !== 'complete') throw new Error('Expected the complete connector window')
+    return part.snapshot
+  }
+  await writeFile(path, JSON.stringify({ type: 'session_meta', payload: { id: 'original-native', cwd: h.root, history_mode: 'paginated' } }) + '\n')
+  const before = mode === 'live' ? await open() : undefined
+  if (before) {
+    const { inputs } = projectConversationWindow(before)
+    expect(inputs).toMatchObject([{ author, inputRef: h.key, content: 'Original external input\n原文',
+      source: { kind: 'captured' }, inputSubmission: { status: 'admitted' } }])
+  }
+  await appendFile(path, [
+    native('original', wire, admission.native.plan.clientCorrelation!),
+    native('altered', wire.replace('Original sender', 'Another sender'), 'unrelated')
+  ].map(row => JSON.stringify(row) + '\n').join(''))
+  if (!before) await h.reopen()
+  const part = before ? consumeConversationWindowPage(await h.rpc.call('agent.conversation.changes', {
+    ...ref, view: before.window.view!, checkpoint: before.window.checkpoint
+  }), undefined, before) : { kind: 'complete', snapshot: await open() } as const
+  if (part.kind !== 'complete') throw new Error('Expected a complete native echo')
+  const { records, inputs } = projectConversationWindow(part.snapshot)
+  const record = records.find(row => row.records?.some(part => part.original.kind === 'captured' && part.original.item.inputRef))
+  const captured = record?.records?.find(part => part.original.kind === 'captured')!
+  expect(record?.records).toHaveLength(2)
+  expect(conversationSubmissionAdoption(record!, captured)).toBe('confirmed')
+  expect(record?.author).toEqual(author)
+  expect(record).toMatchObject({ author, event: { author }, content: 'Original external input\n原文',
+    input: { author, inputRef: h.key, source: { kind: 'captured' }, inputSubmission: { status: 'admitted' } } })
+  expect(inputs).toHaveLength(2)
+  expect(inputs.find(item => item.inputRef)).toMatchObject({ author, content: record!.content })
+  expect(inputs.find(item => !item.inputRef)?.author).toEqual({ kind: 'unknown' })
+  expect(h.nativeWrites).toHaveBeenCalledOnce()
 })
 
 it.each(['original', 'missing', 'different', 'duplicate'] as const)(
