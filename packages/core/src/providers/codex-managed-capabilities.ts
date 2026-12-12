@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codexLaunchCapabilities, type CodexLaunchCapabilities } from '@agentmux/providers/codex/input-protocol'
@@ -12,19 +12,37 @@ type Observation = { release: AgentManagedLaunchRelease; capabilities?: CodexLau
 const unsupported = { create: false, resume: false } as const
 
 async function inspectProtocol(executable: string, env: Parameters<LaunchProbe>[1], cwd: string) {
-  const options = { env, cwd, timeoutMs: 5000, maxOutputBytes: 128 * 1024 }
+  const options = { env, cwd, maxOutputBytes: 128 * 1024 }
   const address = 'ws://127.0.0.1:0'
   // Exercise the option parser without connecting a frontend or starting a server.
-  const frontend = await runProcess(executable, ['--remote', address, '--remote-auth-token-env', 'AGENTMUX_PROBE', '--cd', cwd, '--help'], options)
+  const frontend = await runProcess(executable, ['--remote', address, '--remote-auth-token-env', 'AGENTMUX_PROBE', '--cd', cwd, '--help'], { ...options, timeoutMs: 5000 })
   if (frontend.exitCode !== 0) return unsupported
   const directory = await mkdtemp(join(tmpdir(), 'amux-protocol-'))
+  // Exporting the bundle writes many files. Check only slow exports and
+  // only for forward progress. A partial bundle never qualifies a launch.
+  const controller = new AbortController()
+  const idleMs = 5000
+  let count = 0
+  async function checkProgress() {
+    const entries = await readdir(directory, { recursive: true, withFileTypes: true }).catch(() => [])
+    if (controller.signal.aborted) return
+    const next = entries.filter(entry => entry.isFile() && entry.name.endsWith('.json')).length
+    if (next <= count) return controller.abort()
+    count = next
+    timer = setTimeout(checkProgress, idleMs)
+  }
+  let timer = setTimeout(checkProgress, idleMs)
   try {
     const generated = await runProcess(executable, ['app-server', '--listen', address, '--ws-auth', 'capability-token',
-      '--ws-token-sha256', '0'.repeat(64), 'generate-json-schema', '--experimental', '--out', directory], options)
+      '--ws-token-sha256', '0'.repeat(64), 'generate-json-schema', '--experimental', '--out', directory], { ...options, signal: controller.signal })
     if (generated.exitCode !== 0) return unsupported
     const file = join(directory, 'codex_app_server_protocol.v2.schemas.json')
     return codexLaunchCapabilities(JSON.parse(await readFile(file, 'utf8')))
-  } finally { await rm(directory, { recursive: true, force: true }) }
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
+    await rm(directory, { recursive: true, force: true })
+  }
 }
 
 // Share only the immutable protocol declaration. No account, workspace, Run,
