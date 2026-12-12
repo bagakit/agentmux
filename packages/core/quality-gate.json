@@ -113,8 +113,8 @@
     "backup-session-witness": {
       "config": "packages/core/test/storage-recovery-coverage.config.mts",
       "scenario": "Retain missing native history while newer captures cover unrelated sessions.",
-      "invariant": "Only the required complete file groups survive in a new supplement. Retrying publication reproduces its original hash.",
-      "adversary": "Grow the covered population, split a required file group across newer captures and pin a superseded file during restore.",
+      "invariant": "Replace a complete file group only at the same targets after verifying current and previous bindings. Retrying publication reproduces the original selection.",
+      "adversary": "Grow the covered population, split a required group across captures, switch a transcript target and back, change a binding, race a Session capture and pin an original during restore.",
       "samples": {
         "covered-16": [
           "coveredSessions",
@@ -484,5 +484,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "4da87ddc5968aa05c0ae116a1d06ee2250eb833f257da39d3f70ad3cdef22249"
+  "revision": "fdb05ff6f0dfa9e94a6a228a3954b0ad6a2d9755c285512f72920f93d1b6aaca"
 }
