@@ -2137,7 +2137,7 @@ export type AppState = GitReadingActions & {
   /**
    * 把一个页面存成 `.webloc` 书签，落在 workspace 根下。文件名由标题派生并做撞名退避
    * （`Name.webloc`、`Name 2.webloc`…），返回落地的相对路径。取消（about:blank）或全部候选都撞名
-   * 时抛，由调用方（BrowserPane 的 run）报到错误面。
+   * 时抛，由调用方展示错误。
    */
   saveBrowserBookmark(workspaceId: string, url: string, title: string): Promise<string>
   applyBrowserControl(receipt: BrowserControlReceipt): void
