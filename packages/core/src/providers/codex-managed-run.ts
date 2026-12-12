@@ -56,8 +56,6 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
   server.stderr?.pipe(preparationDiagnostics).pipe(process.stderr, { end: false })
   server.stderr?.once('close', () => preparationDiagnostics.end())
   if (!server.stderr) preparationDiagnostics.end()
-  let serverError: Error | undefined
-  server.once('error', error => { serverError = error })
   let frontend: AgentTerminalFrontendObservation = { frontendId: mintObjectId(), state: 'starting', backendState: 'running', source: 'managed-process', observedAt: Date.now() }
   let control: Awaited<ReturnType<typeof openCodexFrontendControl>> | undefined
   const configuration = createCodexConfigurationSource({ actorId, lifecycleOperationId,
@@ -148,8 +146,9 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
     const detached = (expectedId: string): boolean => exact(expectedId) && frontend.state === 'detached'
     const locateEndpoint = async (): Promise<string> => {
       if (backendListener) return backendListener.endpoint
-      const deadline = Date.now() + 10_000
-      while (live() && !serverError && Date.now() < deadline) {
+      // Observation has its own deadline. Only the original backend's lifetime
+      // bounds discovery. No session or input request has been issued here.
+      for (let pause = 60; live(); pause = Math.min(pause * 2, PREFLIGHT_RETRY_INITIAL_MS)) {
         const listeners = await nativeProcessTcpListeners(process.pid, lifetime.signal).catch(() => [])
         // Prefer the child launched for app-server. The CLI may also use a launcher
         // shim, in which case only one original group listener is admissible at bootstrap.
@@ -162,9 +161,9 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
           backendListener = retainListener(candidate)
           return candidate.endpoint
         }
-        await new Promise(resolve => setTimeout(resolve, 60))
+        await delay(pause, undefined, { signal: lifetime.signal })
       }
-      throw new ManagedNativeLaunchError('The original managed native actor did not publish its exact listener.')
+      throw new ManagedNativeLaunchError('The original backend ended.')
     }
     const continueInitialFrontend = (): Promise<void> => {
       if (!live() || initialFrontendDispatched || !nativeSessionId || !nativeRuntimeSessionId) return Promise.resolve()
