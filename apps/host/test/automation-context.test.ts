@@ -40,7 +40,7 @@ async function batch(access?:AutomationHookRule['access'], read:'metadata'|'summ
   return {f,facts,worker,events,ownsInput,start,request,hit,readHit,hooks,dispatch,config,threads,receipt}
 }
 
-it.each(['full','summary','metadata'] as const)('lets only the current private Main read its own %s matches across handoff',async read=>{
+async function mainBatch(read:'full'|'summary'|'metadata'){
   vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']})
   const f=fixture(true)
   // The original private Main delivered this batch before the current Main took over.
@@ -73,7 +73,32 @@ it.each(['full','summary','metadata'] as const)('lets only the current private M
   expect(request).toEqual({target,receiptId:receipt.id})
   f.changeMain('private')
   f.reopen()
-  const hooks=f.host.automationHooks
+  return {f,hooks:f.host.automationHooks,request,threads,main,prior,watch}
+}
+
+it('checks only the original unconfirmed input and fences a new Main term even for the same Session',async()=>{
+  const {f,hooks,request,threads,main}=await mainBatch('full')
+  const db=new DatabaseSync(f.path)
+  try {db.prepare("UPDATE hook_batches SET status='unknown',due=0 WHERE id=?").run(request.receiptId)} finally {db.close()}
+  f.host.runner.start({threads,resource:async()=>({path:'/homes'})})
+  const read=()=>hooks.call('automation.hits',request,main)
+  for(const reply of [undefined,{accepted:true,agentSessionId:'other'},{accepted:false,agentSessionId:'previous'}]){
+    threads.reconcileOccurrence.mockResolvedValueOnce(reply)
+    await expect(read()).rejects.toMatchObject(deny)
+  }
+  threads.reconcileOccurrence.mockImplementationOnce(async()=>{
+    f.changeMain('other')
+    f.changeMain('private')
+    return {accepted:true,agentSessionId:'previous'}
+  })
+  await expect(read()).rejects.toMatchObject({code:'MOTE_MAIN_CHANGED'})
+  expect((await read()).items.map(i=>i.sequence)).toEqual([13,34])
+  expect(threads.dispatch).toHaveBeenCalledTimes(1)
+  expect(threads.reconcileOccurrence).toHaveBeenCalledTimes(4)
+})
+
+it.each(['full','summary','metadata'] as const)('lets only the current private Main read its own %s matches across handoff',async read=>{
+  const {f,hooks,request,main,prior,watch}=await mainBatch(read)
   const first=await hooks.call('automation.hits',{...request,limit:1},main)
   expect(first).toMatchObject({items:[{sequence:13}],next:13})
   const last=await hooks.call('automation.hits',{...request,after:first.next!},main)
@@ -123,6 +148,7 @@ it('binds only A and C to a paged receipt, keeps B unread, and rechecks access o
   await expect(readHit()).rejects.toMatchObject(deny)
   f.assertOwnAgent.mockRejectedValueOnce(Error('audience changed'))
   await expect(readHit()).rejects.toThrow('audience changed')
+  await expect(hooks().call('automation.hit',hit,{...person,agent:{hostId:'local',agentSessionId:'worker',runId:'run1'}})).rejects.toMatchObject(deny)
   for (const changed of [{agentSessionId:'new'},{hostId:'remote'},{submissionId:'earlier'}]) {
     await expect(hooks().call('automation.hit',hit,{...worker,agent:{...worker.agent!,...changed}})).rejects.toMatchObject(deny)
   }

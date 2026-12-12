@@ -19,6 +19,7 @@ afterEach(() => { vi.restoreAllMocks(); for (const close of cleanup.splice(0)) c
 
 export function fixture(automation=false, accountId=source.accountId, quotaBytes?: number) {
   const root = mkdtempSync(join(tmpdir(), 'host-automation-')), path = join(root,'context.sqlite')
+  let roleRevision=managedSource.revision
   let batch: string[] = [], mote = identity.moteId, current = main
   const collect = vi.fn<UserContextChannel['collect']>(async (_source, cursor, check) => {
     await check()
@@ -33,10 +34,12 @@ export function fixture(automation=false, accountId=source.accountId, quotaBytes
     channels: [{ adapterId: source.adapterId, account: async () => accountId, collect, send, ...(automation ? {capabilities:['automation' as const]} : {}) }],
     main: {
       async readCurrentMoteMain(home) {
-        return { target: home, identity: { ...identity, moteId: mote }, status: 'ready', current, roleRevision: managedSource.revision,
+        return { target: home, identity: { ...identity, moteId: mote }, status: 'ready', current, roleRevision,
           documentRevision: null, resource: null, issue: null }
       },
-      async assertCurrent() {}
+      async assertCurrent(snapshot) {
+        if(snapshot.roleRevision!==roleRevision)throw Object.assign(Error('Main changed'),{code:'MOTE_MAIN_CHANGED'})
+      }
     }
   })
   let host = open()
@@ -45,7 +48,7 @@ export function fixture(automation=false, accountId=source.accountId, quotaBytes
     get host() { return host }, path, collect, send, assertOwnAgent,
     batch(...ids: string[]) { batch = ids },
     changeMote(id: string) { mote = id },
-    changeMain(sessionId: string) { current = { ...main, sessionId } },
+    changeMain(sessionId: string) { current = { ...main, sessionId }; roleRevision+='.' },
     reopen() { host.close(); host = open() },
     grant(subscriptionId = ref.subscriptionId, channelId = source.channelId, home = target) {
       return host.owner.call('context.subscribe', { subscriptionId, target: home, source: { ...source, accountId, channelId }, userId:'local' }, person)

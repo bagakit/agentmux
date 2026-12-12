@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises'
+import { serializeMoteQuickMode } from '../../src/mote-model.js'
 import { join } from 'node:path'
 import { expect, onTestFinished, vi } from 'vitest'
 import { AgentMuxSpatialStateStore, type ContextSignal, type UserContextChannel } from '@agentmux/core'
@@ -69,6 +71,14 @@ export async function automationMainFixture() {
   onTestFinished(()=>user.dispose())
   const agent = await connectAgentMuxRpc({endpoint,credentials:{agentSessionId:'primary',capability:f.capability}})
   onTestFinished(()=>agent.dispose())
+  const switchMain = async(sessionId:'member'|'primary')=>{
+    await writeFile(f.motePath,serializeMoteQuickMode('',{conversation:{
+      ...original.current!,sessionId,tabId:'tab-'+sessionId,regionId:'region-'+sessionId
+    }}))
+    expect((await main.readCurrentMoteMain(target)).current?.sessionId).toBe(sessionId)
+  }
+  const successor = await connectAgentMuxRpc({endpoint,credentials:{agentSessionId:'member',capability:f.capability}})
+  onTestFinished(()=>successor.dispose())
   const submit = async (prompt:string,operationId:string)=>{
     await user.call('space.mote.dialogue.input.submit',{target,expectedRoleRevision:original.roleRevision!,input:{
       agentSessionId:'primary',operationId,prompt,expectedRun:{runId:prior.run.runId},execution:'immediate',
@@ -117,5 +127,5 @@ export async function automationMainFixture() {
     return {latest,entry}
   }
   context.runner.start({threads,resource})
-  return {path,submit,target,ref,source,delegate,user,agent,cli,arrive,delivered,collect,send,unexpected,writes:f.writes}
+  return {path,submit,switchMain,successor,target,ref,source,delegate,user,agent,cli,arrive,delivered,collect,send,unexpected,writes:f.writes}
 }
