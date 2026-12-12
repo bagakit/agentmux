@@ -31,16 +31,15 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   const { serverConfig, frontendArgs } = (prepared ?? creation)!
   const { release: managedLaunchRelease, capabilities } = await observeCodexLaunch(plan.command, plan.env, context.workspacePath)
   if (!capabilities || (prepared ? !capabilities.resume : !capabilities.create)) return { plan, managedLaunchRelease }
-  const requiresMaterializedHistory = capabilities.create === 'materialized-history'
   // The first admitted prompt materializes the rollout that the TUI joins.
-  if (creation && requiresMaterializedHistory && !carriesPrompt) return { plan, managedLaunchRelease }
+  if (creation && !carriesPrompt) return { plan, managedLaunchRelease }
   const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
     initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   const managed: CodexManagedRunPlan = { command: plan.command, serverConfig, frontendArgs,
     ...(prepared ? { resume: prepared.resume } : { create: creation!.configuration,
       // The CLI's remote frontend and AgentMux's original history reader both
       // consume the same materialized rollout.
-      ...(requiresMaterializedHistory ? { historyMode: 'legacy' as const } : {}) }) }
+      historyMode: 'legacy' as const }) }
   return { nativeActor, managedLaunchRelease, promptDelivery: 'post-launch', plan: { ...plan, command: process.execPath,
     args: [fileURLToPath(new URL('./codex-managed-run.js', import.meta.url)), JSON.stringify(managed)],
     env: { ...plan.env, ELECTRON_RUN_AS_NODE: '1', [CODEX_NATIVE_TOKEN_ENV]: nativeActor.token, [CODEX_ACTOR_ID_ENV]: nativeActor.actorId, [CODEX_ACTOR_LIFECYCLE_ENV]: lifecycleOperationId } } }

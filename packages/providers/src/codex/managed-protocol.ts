@@ -1,6 +1,6 @@
 /** The launch contract is narrower than the whole app-server API. Optional
  * operations (images, queue, settings) still have their own live checks. */
-export type CodexLaunchCapabilities = { create: 'materialized-history' | 'direct' | false; resume: boolean }
+export type CodexLaunchCapabilities = { create: boolean; resume: boolean }
 
 type Schema = {
   properties?: Record<string, Schema>
@@ -62,5 +62,5 @@ export function codexLaunchCapabilities(document: unknown): CodexLaunchCapabilit
     defs.ThreadHistoryMode?.enum?.includes('legacy') &&
     defs.ThreadStartParams?.properties?.historyMode?.anyOf?.some(s => refers(s, 'ThreadHistoryMode')) &&
     thread.historyMode?.allOf?.some(s => refers(s, 'ThreadHistoryMode'))
-  return { create: create ? 'materialized-history' : false, resume }
+  return { create: Boolean(create), resume }
 }

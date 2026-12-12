@@ -11,13 +11,6 @@ type LaunchProbe = NonNullable<AgentProvider['readManagedLaunchRelease']>
 type Observation = { release: AgentManagedLaunchRelease; capabilities?: CodexLaunchCapabilities }
 const unsupported = { create: false, resume: false } as const
 
-// These two older contracts predate selectable history. Their different empty
-// thread behaviour cannot be inferred from a thread/start declaration.
-function historicalContract(release: string | undefined): CodexLaunchCapabilities | undefined {
-  if (release === '0.163.0') return { create: 'direct', resume: true }
-  if (release === '0.165.0') return { create: false, resume: true }
-}
-
 async function inspectProtocol(executable: string, env: Parameters<LaunchProbe>[1], cwd: string) {
   const options = { env, cwd, timeoutMs: 5000, maxOutputBytes: 128 * 1024 }
   const address = 'ws://127.0.0.1:0'
@@ -55,7 +48,7 @@ async function discover(command: string, env: Parameters<LaunchProbe>[1], cwd: s
   const parsed = /^codex-cli (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/u.exec(label)?.[1]
   const release = parsed && parsed.length <= 128 ? parsed : undefined
   const key = JSON.stringify([executable.key, release])
-  const known = historicalContract(release) ?? declarations.get(key)
+  const known = declarations.get(key)
   const capabilities = known ?? await inspectProtocol(executable.path, env, cwd)
   if ((await identify(command, env, cwd)).key !== executable.key) throw new Error('The original executable changed during protocol discovery.')
   if (!release) return {
