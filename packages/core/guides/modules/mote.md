@@ -91,7 +91,7 @@ Keep the condition that changes the decision. A quotation alone establishes no p
 
 For authorized changes read [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") once unless the task names another knowledge playbook.
 Follow that stage and its narrower authority. For lasting changes use amux knowledge memory --help.
-Read the original, save with that revision/CAS and read back before reporting success.
+Use the original revision. Check the saved version in the receipt or read back manual edits.
 On conflict or uncertainty retain the draft and check the original receipt before retrying.
 
 Use outcomes and counterexamples from a saved method to narrow, correct or withdraw that same method.
