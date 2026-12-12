@@ -346,9 +346,9 @@ async function openMore(container: HTMLElement): Promise<HTMLElement> {
 
 it('overflow reaches navigation, bookmark, DevTools, viewport and demonstration through their product handlers', async () => {
   fixture.state.config!.browser.toolbar.more = false
-  const back = vi.spyOn(api.browser, 'back').mockResolvedValue(tab)
+  const back = vi.spyOn(api.browser, 'back').mockResolvedValue(undefined)
   const devtools = vi.spyOn(api.browser, 'openDevTools').mockResolvedValue(undefined)
-  const viewport = vi.spyOn(api.browser, 'setViewport').mockResolvedValue(tab)
+  const viewport = vi.spyOn(api.browser, 'setViewport').mockResolvedValue(undefined)
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
@@ -384,7 +384,7 @@ it('overflow reaches navigation, bookmark, DevTools, viewport and demonstration 
 })
 
 it('keeps site zoom reset available in More when the inline zoom indicator is condensed', async () => {
-  const resetZoom = vi.spyOn(api.browser, 'zoom').mockResolvedValue(tab)
+  const resetZoom = vi.spyOn(api.browser, 'zoom').mockResolvedValue(undefined)
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)

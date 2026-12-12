@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppConfig, BrowserSnapshot } from '../src/shared/contracts'
+import type { AppConfig } from '../src/shared/contracts'
 import { BrowserPane } from '../src/renderer/src/components/BrowserPane'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -40,7 +40,7 @@ describe('Browser page zoom indicator', () => {
   })
 
   it('shows the applied percentage and resets exactly this Browser even while an Agent controls it', async () => {
-    const zoom = vi.spyOn(api.browser, 'zoom').mockResolvedValue({ ...page, zoomFactor: 0.9 } as BrowserSnapshot)
+    const zoom = vi.spyOn(api.browser, 'zoom').mockResolvedValue(undefined)
     const navigate = vi.spyOn(api.browser, 'navigate')
     const view = await mount(1.1, true)
     try {

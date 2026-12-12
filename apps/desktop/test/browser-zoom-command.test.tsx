@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MenuItemConstructorOptions, WebContents } from 'electron'
-import type { AppConfig, BrowserSnapshot } from '../src/shared/contracts.js'
+import type { AppConfig } from '../src/shared/contracts.js'
 
 vi.hoisted(() => {
   vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
@@ -160,7 +160,7 @@ describe('the renderer zooms what holds focus', () => {
   afterEach(() => vi.restoreAllMocks())
 
   it('zooms the Browser whose toolbar or find row holds focus, and the interface from anywhere else', async () => {
-    const zoomBrowser = vi.spyOn(api.browser, 'zoom').mockResolvedValue({} as BrowserSnapshot)
+    const zoomBrowser = vi.spyOn(api.browser, 'zoom').mockResolvedValue(undefined)
     const zoomInterface = vi.spyOn(api.ui, 'zoomInterface').mockResolvedValue()
     const panes = await mountPanes()
     try {

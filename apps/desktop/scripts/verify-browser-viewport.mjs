@@ -103,7 +103,7 @@ async function native(label, mutation) {
     build.onLoad({ filter: /\/renderer\/src\/store\.ts$/ }, () => ({ contents: store, loader: 'ts', resolveDir: fixture }))
     if (mutation === 'omit-menu-call') build.onLoad({ filter: /BrowserPane\.tsx$/ }, ({ path }) => {
       assert.equal(path, panePath)
-      return { contents: replaceUnique(originalPane, 'onSelect={viewport => void run(() => api.browser.setViewport(tab.browserId, viewport))}', 'onSelect={() => {}}'), loader: 'tsx', resolveDir: dirname(path) }
+      return { contents: replaceUnique(originalPane, 'onSelect={viewport => void runCommand(() => api.browser.setViewport(tab.browserId, viewport))}', 'onSelect={() => {}}'), loader: 'tsx', resolveDir: dirname(path) }
     })
     if (mutation && !['omit-menu-call', 'omit-native-focus-guard'].includes(mutation)) build.onLoad({ filter: /browser-view-manager\.ts$/ }, ({ path }) => {
       assert.equal(path, managerPath); return { contents: mutatedManager(mutation), loader: 'ts', resolveDir: dirname(path) }

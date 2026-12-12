@@ -251,7 +251,7 @@ describe('Browser bar contract', () => {
   })
 
   it.each(['back', 'forward', 'reload', 'openDevTools'] as const)('More executes %s on the original Browser', async method => {
-    const action = vi.spyOn(api.browser, method).mockResolvedValue({ ...tab })
+    const action = vi.spyOn(api.browser, method).mockResolvedValue(undefined)
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
@@ -272,8 +272,8 @@ describe('Browser bar contract', () => {
     } finally { await act(async () => root.unmount()); container.remove(); action.mockRestore() }
   })
 
-  it('More viewport selection updates the original Browser and closes its menu', async () => {
-    const action = vi.spyOn(api.browser, 'setViewport').mockResolvedValue({ ...tab, viewport: 'mobile' })
+  it('More viewport selection issues one command without writing a page snapshot', async () => {
+    const action = vi.spyOn(api.browser, 'setViewport').mockResolvedValue(undefined)
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
@@ -292,14 +292,14 @@ describe('Browser bar contract', () => {
         item!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
       })
       expect(action).toHaveBeenCalledExactlyOnceWith(tab.browserId, 'mobile')
-      expect(fixture.state.applyBrowserEvent).toHaveBeenCalledWith({ type: 'updated', browser: { ...tab, viewport: 'mobile' } })
+      expect(fixture.state.applyBrowserEvent).not.toHaveBeenCalled()
       expect(document.querySelector('.browser-menu')).toBeNull()
     } finally { await act(async () => root.unmount()); container.remove(); action.mockRestore() }
   })
 
   it('接管以 Browser 为目标，停止以原 operationId 为目标', async () => {
     fixture.state.executeControl.mockClear()
-    const takeControl = vi.spyOn(api.browser, 'takeControl').mockResolvedValue(tab)
+    const takeControl = vi.spyOn(api.browser, 'takeControl').mockResolvedValue(undefined)
     const activeTab = {
       ...tab,
       driving: true,
