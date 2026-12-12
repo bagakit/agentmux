@@ -520,3 +520,99 @@ it('[history-retry] a later outside focus wins over the pending recovery result'
   expect(field().value).toBe('kept recovery draft')
   expect(submitted).not.toHaveBeenCalled()
 })
+
+it.each([6, 7])('keeps the selected address and the direct action as %i recent titles start matching', async count => {
+  const pending = deferred<BrowserInputHistorySnapshot>()
+  const url = 'https://original.example.test/article'
+  const original = { text: url, submittedAt: 1, appearance: { url, title: 'Field Guide' } }
+  const recent = Array.from({ length: count }, (_, i) => ({ text: `https://page${i}.example.test/`, submittedAt: count + 1 - i }))
+  vi.mocked(api.browser.listInputHistory).mockResolvedValueOnce({ ...snapshot, entries: [...recent, original] }).mockReturnValueOnce(pending.promise)
+  await mount(); await activate(); await fill('field guide'); await key('ArrowDown')
+  const selected = () => popup()?.querySelector('[aria-selected="true"] button')?.getAttribute('title')
+  expect(selected()).toBe(url)
+  const enriched = recent.map(entry => ({ ...entry, appearance: { url: entry.text, title: 'Field Guide' } }))
+  await act(async () => pending.resolve({ ...snapshot, entries: [...enriched, original] }))
+  expect(popup()!.querySelectorAll('[role="option"]')).toHaveLength(8)
+  expect(popup()!.querySelector('[aria-label="Search field guide"]')).not.toBeNull()
+  expect(selected()).toBe(url)
+  await key('Enter')
+  expect(submitted).toHaveBeenCalledExactlyOnceWith(url)
+  expect(api.browser.recordInputHistory).toHaveBeenCalledExactlyOnceWith(target, url)
+})
+
+it.each(['before', 'after'])('does not recall removed items when focus leaves %s the clear receipt', async timing => {
+  const cleared = deferred<BrowserInputHistorySnapshot>()
+  vi.mocked(api.browser.clearInputHistory).mockReturnValueOnce(cleared.promise)
+  await mount(); await activate()
+  expect(historyTexts()).toHaveLength(2)
+  await click('.browser-address-history header button')
+  if (timing === 'before') await act(async () => field().blur())
+  vi.mocked(api.browser.listInputHistory).mockResolvedValue({ ...snapshot, entries: [] })
+  await act(async () => cleared.resolve({ ...snapshot, entries: [] }))
+  if (timing === 'after') await act(async () => field().blur())
+  expect(popup()).toBeNull()
+  await act(async () => field().focus())
+  await key('ArrowDown')
+  expect(historyTexts()).toEqual([])
+  expect(submitted).not.toHaveBeenCalled()
+})
+
+it('withdraws a deleted inline completion when the delayed list no longer contains its input', async () => {
+  const pending = deferred<BrowserInputHistorySnapshot>()
+  vi.mocked(api.browser.listInputHistory).mockResolvedValueOnce(snapshot).mockReturnValueOnce(pending.promise)
+  await mount(); await activate(); await nativeEdit('https://ex')
+  expect(field().value).toBe(snapshot.entries[0]!.text)
+  await act(async () => pending.resolve({ ...snapshot, entries: [] }))
+  expect(field().value).toBe('https://ex')
+  expect(popup()!.querySelector('[aria-selected="true"]')).toBeNull()
+  expect(submitted).not.toHaveBeenCalled()
+})
+
+it('applies a late delete only to the original scope after the writer changes Profile', async () => {
+  const otherProfile = { kind: 'browser' as const, browserId: 'writer', profileId: 'new-profile' }
+  const writer = { ...otherProfile, profileId: snapshot.scope.profileId }
+  const render = (scope: BrowserInputHistoryTarget) => act(async () => root.render(<><Input /><Input scope={scope} /></>))
+  const second = () => container.querySelectorAll('input')[1]!
+  const focus = (input: HTMLInputElement) => act(async () => { input.focus(); input.click() })
+  const recall = (input: HTMLInputElement) => act(async () => {
+    input.focus()
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  })
+  const pending = deferred<BrowserInputHistorySnapshot>()
+  vi.mocked(api.browser.removeInputHistory).mockReturnValueOnce(pending.promise)
+  await render(writer); await activate()
+  await focus(second())
+  await click('.browser-address-history__delete')
+  expect(api.browser.removeInputHistory).toHaveBeenCalledExactlyOnceWith(writer, snapshot.scope, snapshot.entries[0]!.text)
+  const other = { scope: { ...snapshot.scope, profileId: otherProfile.profileId }, entries: [{ text: 'separate input', submittedAt: 1 }] }
+  vi.mocked(api.browser.listInputHistory).mockResolvedValue(other)
+  await render(otherProfile); await focus(second())
+  const reads = vi.mocked(api.browser.listInputHistory).mock.calls.length
+  await act(async () => pending.resolve({ ...snapshot, entries: [snapshot.entries[1]!] }))
+  expect(historyTexts()).toEqual(['separate input'])
+  await recall(field())
+  expect(historyTexts()).toEqual([snapshot.entries[1]!.text])
+  expect(api.browser.listInputHistory).toHaveBeenCalledTimes(reads)
+  expect(submitted).not.toHaveBeenCalled()
+})
+
+it('moves keyboard selection without classifying the same loaded addresses again', async () => {
+  const entries = Array.from({ length: 50 }, (_, index) => ({ text: `https://match${index}.example.test`, submittedAt: index }))
+  vi.mocked(api.browser.listInputHistory).mockResolvedValue({ ...snapshot, entries })
+  await mount(); await activate(); await fill('match')
+  const parse = vi.spyOn(URL, 'parse')
+  await key('ArrowDown'); await key('ArrowDown'); await key('ArrowDown')
+  expect(popup()!.querySelector('[aria-selected="true"] button')?.getAttribute('title')).toBe(entries[1]!.text)
+  expect(parse.mock.calls.filter(([value]) => String(value).startsWith('https://match'))).toHaveLength(0)
+})
+
+it('retains the direct search choice when the first history list arrives', async () => {
+  const pending = deferred<BrowserInputHistorySnapshot>()
+  vi.mocked(api.browser.listInputHistory).mockReturnValueOnce(pending.promise)
+  await mount(); await fill('original'); await key('ArrowDown')
+  await act(async () => pending.resolve(snapshot))
+  const chosen = popup()?.querySelector('[aria-selected="true"] button')
+  expect(chosen?.getAttribute('aria-label')).toBe('Search original')
+  await key('Enter')
+  expect(submitted).toHaveBeenCalledExactlyOnceWith('original')
+})

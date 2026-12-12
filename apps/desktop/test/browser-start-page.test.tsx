@@ -1,6 +1,8 @@
 import { fixtureTime as _hygiene_fixtureTime } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { createPortal } from 'react-dom'
+import { BrowserAddressInput } from '../src/renderer/src/components/BrowserAddressInput'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { BrowserStartPage } from '../src/renderer/src/components/BrowserStartPage'
@@ -321,4 +323,39 @@ it('drops late previews after history is cleared and does not read hidden or pri
   await render(page())
   expect(host.querySelectorAll('.browser-start-history__card')).toHaveLength(3)
   expect(read).toHaveBeenCalledTimes(1)
+})
+
+it('refreshes only visible galleries in the confirmed Workspace and Profile across window documents', async () => {
+  const other = document.implementation.createHTMLDocument()
+  const peer = { ...target, browserId: 'peer' }
+  const workspace = { ...target, browserId: 'other-workspace' }
+  const profile = { ...target, browserId: 'other-profile', profileId: 'other-profile' }
+  const history = vi.mocked(api.browser.listInputHistory)
+  history.mockImplementation(async source => {
+    if (source === workspace) return { ...snapshot, scope: { ...snapshot.scope, workspaceId: 'other-workspace' } }
+    if (source === profile) return { ...snapshot, scope: { ...snapshot.scope, profileId: profile.profileId } }
+    return snapshot
+  })
+  const gallery = (source: typeof target) => <BrowserStartPage config={DEFAULT_BROWSER_START_PAGE} historyTarget={source} onChooseHistory={choose}><input /></BrowserStartPage>
+  await render(<>
+    <BrowserAddressInput historyTarget={target} value="" onValueChange={vi.fn()} onSubmit={vi.fn()} onHistoryNotice={vi.fn()} onDeferredHistoryFailure={vi.fn()} />
+    {createPortal(gallery(peer), other.body)}
+    {gallery(workspace)}{gallery(profile)}
+  </>)
+  const peerCards = () => [...other.querySelectorAll('.browser-start-history__card strong')].map(node => node.textContent)
+  expect(peerCards()).toEqual(entries.map(row => row.text))
+  await click('[role="combobox"]')
+  history.mockClear()
+  const remaining = { ...snapshot, entries: entries.slice(1) }
+  vi.spyOn(api.browser, 'removeInputHistory').mockResolvedValueOnce(remaining)
+  history.mockResolvedValue(remaining)
+  await act(async () => document.querySelector<HTMLButtonElement>('.browser-address-history__delete')!.click())
+  expect(peerCards()).toEqual(remaining.entries.map(row => row.text))
+  const empty = { ...snapshot, entries: [] }
+  vi.spyOn(api.browser, 'clearInputHistory').mockResolvedValueOnce(empty)
+  history.mockResolvedValue(empty)
+  await act(async () => document.querySelector<HTMLButtonElement>('.browser-address-history header button')!.click())
+  expect(peerCards()).toHaveLength(0)
+  expect(host.querySelectorAll('.browser-start-history__card')).toHaveLength(6)
+  expect(history.mock.calls.map(([source]) => source)).toEqual([peer, peer])
 })
