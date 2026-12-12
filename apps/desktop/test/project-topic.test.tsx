@@ -16,7 +16,7 @@ const dom = composerDOM()
 const workspace = { id: 'repo', hostId: 'local', path: fixturePath('topic/repo'), name: 'Search', kind: 'folder' as const }
 const spaceId = directoryIdentity(workspace.hostId, workspace.path), sourceZoneId = workspaceZoneId(spaceId, workspace.id)
 const title = 'Ranking'
-const ids = ['23456789ABCD', '23456789ABCE']
+const ids = ['23456789ABCD', '23456789ABCE'] as const
 it.each([true, false])('projects two same-directory Topics without merging their selections (Git %s)', async git => {
   vi.spyOn(api.git, 'worktrees').mockResolvedValue({ kind: git ? 'ready' : 'not-a-git-repository',
     hostId: workspace.hostId, workspacePath: workspace.path, repoPath: workspace.path, checkedAt: 1,
@@ -48,7 +48,7 @@ it.each([true, false])('projects two same-directory Topics without merging their
   const view = dom.container.querySelector('[aria-pressed="true"][data-zone-id]')!
   expect(view.querySelector('.workspace-zone-entry__kind')?.textContent).toBe('Topic')
   expect(view.querySelector('.workspace-zone-entry__path')?.textContent).toBe(workspace.name)
-  expect(dom.container.querySelector('[aria-pressed="true"][data-zone-id]')?.getAttribute('data-zone-id')).toBe(projectTopicZoneId(ids[1]!))
+  expect(dom.container.querySelector('[aria-pressed="true"][data-zone-id]')?.getAttribute('data-zone-id')).toBe(projectTopicZoneId(ids[1]))
   const after = desktopSpatialGraph(useAppStore.getState(), [])
   expect(after.zones.map(zone => zone.projectTopic?.topicId)).toEqual([undefined, ...ids])
   expect(rows[1]!.textContent).toContain('(2)')
@@ -56,7 +56,7 @@ it.each([true, false])('projects two same-directory Topics without merging their
   await dom.render(<SurfaceToolDock workspace={workspace} />)
   await dom.click('[aria-label="New Agent"]')
   expect(Object.values(useAppStore.getState().tabs).map(tab => tab.space))
-    .toEqual([{ spaceId, zoneId: projectTopicZoneId(ids[1]!) }])
+    .toEqual([{ spaceId, zoneId: projectTopicZoneId(ids[1]) }])
   expect(start).not.toHaveBeenCalled()
 })
 
@@ -69,11 +69,11 @@ it('refuses to create a nested Project Topic from an existing Topic Zone', async
   const config = { ...composerConfig, workspaces: [workspace] }
   useAppStore.setState({ config, activeWorkspaceId: workspace.id, layouts: { repo: createWorkspaceLayout('initial') },
     tabs: {}, spaceZoneBindings: {}, workbenchSpaceSelection: {
-      spaceId, zoneId: projectTopicZoneId(ids[0]!), workspaceId: workspace.id,
+      spaceId, zoneId: projectTopicZoneId(ids[0]), workspaceId: workspace.id,
       displayWorkspaceId: workspace.id, groupId: 'initial', tabId: null, regionId: null, topicId: ids[0]
     }, scratchTopicSnapshots: {}, topicCategories: [], projectGroups: [] })
   const graph = addProjectTopic(desktopSpatialGraph(useAppStore.getState(), []), {
-    spaceId, sourceZoneId, title, topicId: ids[0]!, expectedRevision: 1
+    spaceId, sourceZoneId, title, topicId: ids[0], expectedRevision: 1
   })
   useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, config) })
   const create = vi.spyOn(useAppStore.getState(), 'createProjectTopic')
