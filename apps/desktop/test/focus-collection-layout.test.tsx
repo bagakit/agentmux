@@ -27,6 +27,7 @@ import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-con
 import { deriveFocusProjectLanes, focusProjectKey, type FocusProjectLane } from '../src/renderer/src/lib/focus-project-lanes'
 import { deriveFocusCollectionLanes, filterFocusScanLanes, focusScanOrderKey, focusScanPreferenceKey, type FocusScanLane } from '../src/renderer/src/lib/focus-collection-lanes'
 import { focusGroupTaskReference } from '../src/renderer/src/lib/focus-group-reference'
+import { focusVisitTimes } from '../src/renderer/src/lib/focus-attention'
 import { useFocusProjectOrder } from '../src/renderer/src/lib/use-focus-project-order'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { formatSessionAddress } from '../src/renderer/src/lib/agent-address'
@@ -445,6 +446,46 @@ function OriginalFocusRoute({ lanes, visible }: { lanes: readonly FocusScanLane[
   return <ol ref={rows}>{ordered.map(lane => <li key={lane.id} data-original-route-key={focusScanOrderKey(lane)}>{lane.name}</li>)}</ol>
 }
 const renderedRouteKeys = () => [...new Set([...host.querySelectorAll<HTMLElement>('[data-original-route-key]')].map(element => element.dataset.originalRouteKey))]
+
+it('keeps an exact Source visit when that identity folds into the ordinary project card', () => {
+  const source = { runtimeId: 'original', agentSessionId: 'same' }
+  const entry = { sessionId: 'presentation', focusedAt: 12, identity: { source, name: 'Topic', kind: 'agent' as const,
+    providerId: null, hostId: 'source', workspacePath: '' } }
+  const aliases = new Map([
+    ['ordinary', { identity: source }],
+    ['another', { identity: { ...source, runtimeId: 'other' } }],
+    ['unknown', { identity: { ...source, runtimeId: null } }]
+  ])
+  const visits = focusVisitTimes([entry], 13, aliases)
+  expect(visits.get('ordinary')).toBe(12)
+  expect(visits.has('another')).toBe(false)
+  expect(visits.has('unknown')).toBe(false)
+})
+
+it('lets an exact visit lift its group without inventing task activity or mixing Hosts', async () => {
+  const { firstProject, at } = await independentContainerScene()
+  const visit = (sessionId: string, hostId: string, focusedAt: number) => ({ sessionId, focusedAt,
+    identity: { name: sessionId, hostId, providerId: 'codex', kind: 'agent' as const, workspacePath: firstProject.path } })
+  await act(async () => useAppStore.setState(state => ({ agentFocus: { ...state.agentFocus, execution: {
+    sessionId: null, history: [visit('second-project', 'other', at + 9000), visit('cold-topic', 'local', at + 8000),
+      visit('checkout', 'local', at + 7000), visit('hot-topic', 'local', at + 1000)]
+  } } })))
+  const prior = ['Research', firstProject.id, 'second-project', 'Engineering']
+  expect(containerOrder()).toEqual(prior)
+  const original = card('cold-topic')
+  await focusScanAction(host, 'Recent interaction')
+  expect(containerOrder()).toEqual(['Engineering', firstProject.id, 'Research', 'second-project'])
+  const stamp = (id: string) => laneFor(id).querySelector('time')
+  expect(stamp('cold-topic')?.getAttribute('aria-label')).toContain('Last interaction')
+  expect(stamp('cold-topic')?.dateTime).toBe(new Date(at + 8000).toISOString())
+  expect(stamp('hot-topic')?.getAttribute('aria-label')).toContain('Last activity')
+  expect(stamp('hot-topic')?.dateTime).toBe(new Date(at + 4000).toISOString())
+  await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('[aria-label="Focus actions"]')))
+  await focusScanAction(host, 'Recent activity')
+  expect(containerOrder()).toEqual(prior)
+  expect(stamp('cold-topic')?.dateTime).toBe(new Date(at).toISOString())
+  expect(card('cold-topic')).toBe(original)
+})
 
 it('actual Global activity order keeps cold sibling Collections behind active Projects and moves a newly active Collection immediately', async () => {
   const { firstProject, before } = await independentContainerScene()
