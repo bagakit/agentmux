@@ -34,9 +34,9 @@
     },
     "backup-integrity-and-incremental-cost": {
       "config": "packages/core/test/storage-recovery-capture.config.mts",
-      "scenario": "Capture Session and native history while foreground commits, unrelated drafts and source watch failures overlap.",
-      "invariant": "Preserve original receipts, accept concurrent writes, retry racing commits, coalesce large Session reads independently of drafts and avoid online page copies on a qualified snapshot.",
-      "adversary": "Race the snapshot and its verification, change the journal mode and mix partial reads with repeated subscription failures.",
+      "scenario": "Capture Session, message and native history while foreground writes, unrelated drafts and source watch failures overlap.",
+      "invariant": "Preserve committed receipts, retry racing cohorts, charge actual digest reads and pace large cuts without delaying drafts or explicit captures. Only Session and native bindings share a deadline.",
+      "adversary": "Race snapshots and verification, fail publication after hashing, switch the journal mode, lose a stream and combine partial reads with repeated subscription failures.",
       "samples": {
         "sessionCoalescing": [
           "initialBytes",
@@ -83,6 +83,11 @@
           "writesDuringVerification",
           "raceGaps",
           "retryGaps"
+        ],
+        "messageCoalescing": [
+          "initialBytes",
+          "interimBytes",
+          "captures"
         ]
       }
     },
@@ -114,7 +119,7 @@
       "config": "packages/core/test/storage-recovery-coverage.config.mts",
       "scenario": "Retain missing native history while newer captures cover unrelated sessions.",
       "invariant": "Replace a complete file group only at the same targets after verifying current and previous bindings. Retrying publication reproduces the original selection.",
-      "adversary": "Grow the covered population, split a required group across captures, switch a transcript target and back, change a binding, race a Session capture and pin an original during restore.",
+      "adversary": "Grow the covered population, split a group across cuts, change a binding or target, race a Session capture and pin a partially superseded supplement during restore.",
       "samples": {
         "covered-16": [
           "coveredSessions",
@@ -372,7 +377,8 @@
     "native-capture-isolation": "packages/core/test/storage-recovery-coverage.test.ts",
     "project-template-contract": "packages/core/test/project-template.test.ts",
     "captured-storage-cost": "packages/core/test/captured-storage-cost.test.ts",
-    "captured-frame-integrity": "packages/core/test/captured-body.test.ts"
+    "captured-frame-integrity": "packages/core/test/captured-body.test.ts",
+    "message-journal-recovery": "packages/core/scripts/verify-message-journal-recovery.mjs"
   },
   "coverage": {
     "performance": [
@@ -458,7 +464,8 @@
       "managed-input-protocol",
       "launch-context",
       "live-session-diagnostics",
-      "captured-storage-cost"
+      "captured-storage-cost",
+      "message-journal-recovery"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -553,7 +560,8 @@
       "project-catalog",
       "project-link-commit",
       "captured-storage-cost",
-      "captured-frame-integrity"
+      "captured-frame-integrity",
+      "message-journal-recovery"
     ],
     "memory": [
       "local-guide-isolation",
@@ -579,5 +587,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "65cd5a9ed15a2eae0b0d2a824ea30194a746dd90ae4e01f074782533a6f65bab"
+  "revision": "6ab10b2a8f9ac6a78b2c95043369eeedbc4ef65312f57090c6453d8dc9bcc0d8"
 }
