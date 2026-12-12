@@ -141,7 +141,10 @@ it('selection, branch pins and unavailable group references keep original identi
   expect(groupings).not.toHaveBeenCalled(); expect(recent).not.toHaveBeenCalled()
   const select = vi.fn(async (_id: string) => {})
   await act(async () => useAppStore.setState({ selectWorkspace: select }))
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-space-pin-owner][title="feature"]')!.click())
+  const pin = container.querySelector<HTMLButtonElement>('[data-space-pin-owner][aria-label="feature"]')!
+  expect(pin.dataset.spacePinOwner).toBe(directoryIdentity('local', _hygiene_fixturePath("repos/project-0")))
+  expect(pin.getAttribute('aria-description')).toContain(_hygiene_fixturePath("worktrees/feature"))
+  await act(async () => pin.click())
   expect(select).toHaveBeenCalledWith('branch-0')
   const originalGroup = useAppStore.getState().projectGroups
   await act(async () => useAppStore.setState({ config: { ...config, workspaces: workspaces.filter(workspace => workspace.hostId !== 'farm') } }))
