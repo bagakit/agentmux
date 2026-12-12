@@ -1,3 +1,4 @@
+import { dequal } from 'dequal'
 import { parseMoteChatResult } from '@agentmux/core/mote-chat'
 import { api } from './api'
 import type { MoteChatIntent, MoteChatIntentOperation } from './mote-chat-intent'
@@ -28,7 +29,7 @@ export async function submitMoteChatIntent(input: MoteChatIntent): Promise<MoteC
     return operation
   } catch (error) {
     const retained = useAppStore.getState().moteChatIntents[intent.input.operationId]
-    const sameOriginal = retained?.method === intent.method && JSON.stringify(retained.input) === JSON.stringify(intent.input) && JSON.stringify(retained.hostingTarget) === JSON.stringify(intent.hostingTarget)
+    const sameOriginal = retained?.method === intent.method && dequal(retained.input, intent.input) && dequal(retained.hostingTarget, intent.hostingTarget)
     if (sameOriginal && (!dispatched && retained.phase === 'not-dispatched' || typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' && refusedBeforeWrite.has(error.code))) await clearMoteChatIntent(intent.input.operationId)
     throw error
   }

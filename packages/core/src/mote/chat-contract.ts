@@ -1,5 +1,5 @@
 import type { MoteConnectionRef, MotePreferencesTarget } from './preferences.js'
-import { connectionApplicationScope, type ConnectionActor, type ConnectionApplication } from '../connections-contract.js'
+import { connectionApplicationScope, sameConnectionApplication, type ConnectionActor, type ConnectionApplication } from '../connections-contract.js'
 import type { ConnectionEnrollmentCallContext } from '../connection-enrollment-contract.js'
 import type { ConnectionDelivery } from '../connection-delivery-contract.js'
 import type { MoteChatDiagnosis, MoteChatDiagnosisInput } from './chat-diagnosis.js'
@@ -36,6 +36,8 @@ export type MoteChatConfiguration = {
   values: MoteChatValues
   /** First revision of this uninterrupted group route. Older snapshots use revision. */
   groupRouteRevision?: number
+  /** Revision at which a trusted save confirmed the bot for the current Main role. */
+  mainBotRevision?: number
   /** Native creator proof used by platform-specific creator policy. */
   creator: ConnectionActor | null
   /** Explicit private Main account. Null disables that path, including for the native creator. */
@@ -49,6 +51,8 @@ export type MoteChatConfigure = {
   expectedRevision: number | null
   expectedConnectionRevision: number | null
   values: MoteChatValues
+  /** One trusted bot selection, independent of guest settings or a private sender. */
+  confirmMainBot?: true
   /** Explicit online qualification of the native application creator in this original intent. */
   refreshCreator?: true
   /** Set Main from an original private intake, or revoke the current account with null. */
@@ -59,7 +63,7 @@ export function opensMoteChatRoute(previous: MoteChatValues | undefined, next: M
   if (!next.enabled && !moteChatGroupsEnabled(next)) return false
   return !previous || (next.enabled && !previous.enabled) || (moteChatGroupsEnabled(next) && !moteChatGroupsEnabled(previous)) ||
     previous.connection?.connectionId !== next.connection?.connectionId ||
-    JSON.stringify(previous.connection?.application) !== JSON.stringify(next.connection?.application)
+    !previous.connection || !next.connection || !sameConnectionApplication(previous.connection.application, next.connection.application)
 }
 export const changesMoteMainIdentity = (input: MoteChatConfigure): boolean =>
   input.refreshCreator === true || input.mainIdentity !== undefined

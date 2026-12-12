@@ -72,8 +72,8 @@ function json(value: unknown, maximumBytes: number): ConnectionApiJson {
   return result
 }
 export function parseConnectionApiSelector(value: unknown): ConnectionApiSelector {
-  const p = object(value, ['bindingId', 'bindingRevision', 'connectionId', 'connectionRevision'])
-  return { bindingId: id(p.bindingId), bindingRevision: revision(p.bindingRevision), connectionId: id(p.connectionId), connectionRevision: revision(p.connectionRevision) }
+  const p = object(value, ['bindingId', 'bindingRevision', 'connectionId', 'connectionRevision', 'moteSpaceId'])
+  return { ...(p.moteSpaceId === undefined ? {} : { moteSpaceId: text(p.moteSpaceId, 16384) }), bindingId: id(p.bindingId), bindingRevision: revision(p.bindingRevision), connectionId: id(p.connectionId), connectionRevision: revision(p.connectionRevision) }
 }
 function formats<T extends string>(value: unknown, allowed: readonly T[]): T[] {
   const entries = array(value, allowed.length)
@@ -88,12 +88,16 @@ function description(value: unknown): ConnectionApiDescription {
     ...(p.messageImageRead === true ? { messageImageRead: true as const } : {}) }
 }
 export function parseConnectionApiIdentity(value: unknown): ConnectionApiIdentity {
-  const p = object(value, ['bindingId', 'bindingRevision', 'connectionId', 'connectionRevision', 'adapterId', 'application', 'label', 'executionHostId', 'agentSessionId', 'executionRuntimeId', 'externalConversationId', 'api'])
+  const p = object(value, ['bindingId', 'bindingRevision', 'connectionId', 'connectionRevision', 'moteSpaceId', 'adapterId', 'application', 'label', 'executionHostId', 'agentSessionId', 'executionRuntimeId', 'externalConversationId', 'api'])
   const application = parseConnectionApplication(p.application)
-  return { ...parseConnectionApiSelector({ bindingId: p.bindingId, bindingRevision: p.bindingRevision, connectionId: p.connectionId, connectionRevision: p.connectionRevision }),
+  if ((p.moteSpaceId === undefined) === (p.externalConversationId === undefined)) fail()
+  const base = { ...parseConnectionApiSelector({ bindingId: p.bindingId, bindingRevision: p.bindingRevision, connectionId: p.connectionId, connectionRevision: p.connectionRevision }),
     adapterId: id(p.adapterId), application, label: text(p.label, 4096),
     executionHostId: id(p.executionHostId), agentSessionId: id(p.agentSessionId), ...(p.executionRuntimeId === undefined ? {} : { executionRuntimeId: id(p.executionRuntimeId) }),
-    externalConversationId: text(p.externalConversationId, 4096), api: description(p.api) }
+    api: description(p.api) }
+  const { moteSpaceId: _, ...identity } = base
+  return p.moteSpaceId === undefined ? { ...identity, externalConversationId: text(p.externalConversationId, 4096) }
+    : { ...identity, moteSpaceId: text(p.moteSpaceId, 16384) }
 }
 export function parseConnectionApiRequest(value: unknown): ConnectionApiRequest {
   const p = object(value, ['method', 'path', 'query', 'body', 'files'])
@@ -151,7 +155,9 @@ export function parseConnectionApiParams<M extends ConnectionApiRpcMethod>(metho
     const p = object(value, ['identity', 'messageId', 'resourceId', 'threadId', 'maxBytes'])
     const maxBytes = p.maxBytes ?? FILE_UPLOAD_MAX_BYTES
     if (p.maxBytes === null || !Number.isSafeInteger(maxBytes) || Number(maxBytes) < 1 || Number(maxBytes) > FILE_UPLOAD_MAX_BYTES) fail()
-    return { identity: parseConnectionApiSelector(p.identity), messageId: id(p.messageId), resourceId: id(p.resourceId),
+    const identity = parseConnectionApiSelector(p.identity)
+    if (identity.moteSpaceId !== undefined) fail()
+    return { identity, messageId: id(p.messageId), resourceId: id(p.resourceId),
       ...(p.threadId === undefined ? {} : { threadId: id(p.threadId) }), maxBytes: Number(maxBytes) } as ConnectionApiParamsMap[M]
   }
   const p = object(value, ['operationId', 'identity', 'request'])
@@ -184,16 +190,17 @@ function parseConnectionApiImageResult(value: unknown, expected: ConnectionApiIm
 export function parseConnectionApiResult<M extends ConnectionApiRpcMethod>(method: M, value: unknown, input: ConnectionApiParamsMap[M]): ConnectionApiResultMap[M] {
   if (method === 'connection.api.image') return parseConnectionApiImageResult(value, input as ConnectionApiImageInput) as ConnectionApiResultMap[M]
   if (method === 'connection.api.identities') {
-    const p = object(value, ['identities']), identities = array(p.identities, 1024).map(parseConnectionApiIdentity)
+    const p = object(value, ['identities', 'mainUnconfirmed']), identities = array(p.identities, 1024).map(parseConnectionApiIdentity)
     if (identities.some(v => v.agentSessionId !== (input as { agentSessionId: string }).agentSessionId) || new Set(identities.map(v => v.bindingId)).size !== identities.length || bytes(JSON.stringify(identities)) > CONNECTION_API_LIMITS.responseBytes) fail()
-    return { identities } as ConnectionApiResultMap[M]
+    if (p.mainUnconfirmed !== undefined && p.mainUnconfirmed !== true) fail()
+    return { identities, ...(p.mainUnconfirmed ? { mainUnconfirmed: true } : {}) } as ConnectionApiResultMap[M]
   }
   const operation = method === 'connection.api.inspect' ? object(value, ['operation']).operation : value
   const parsed = operation === null && method === 'connection.api.inspect' ? null : parseConnectionApiOperation(operation)
   if (parsed && parsed.operationId !== (input as { operationId: string }).operationId) fail()
   if (method === 'connection.api.request') {
     const expected = input as ConnectionApiParamsMap['connection.api.request']
-    if (!parsed || Object.entries(expected.identity).some(([key, value]) => parsed.identity[key as keyof ConnectionApiSelector] !== value) ||
+    if (!parsed || parsed.identity.moteSpaceId !== expected.identity.moteSpaceId || Object.entries(expected.identity).some(([key, value]) => parsed.identity[key as keyof ConnectionApiSelector] !== value) ||
         parsed.request.method !== expected.request.method || parsed.request.digest !== connectionApiRequestDigest(expected)) fail()
   }
   return (method === 'connection.api.inspect' ? { operation: parsed } : parsed) as ConnectionApiResultMap[M]

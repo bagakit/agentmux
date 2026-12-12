@@ -19,13 +19,12 @@ export type ConnectionApiDescription = {
   responseFormats: Array<'json' | 'empty'>
   messageImageRead?: true
 }
-export type ConnectionApiSelector = { bindingId: string; bindingRevision: number; connectionId: string; connectionRevision: number }
+export type ConnectionApiSelector = { moteSpaceId?: string; bindingId: string; bindingRevision: number; connectionId: string; connectionRevision: number }
 export type ConnectionApiIdentity = ConnectionApiSelector & {
   adapterId: string; application: ConnectionApplication; label: string
   executionHostId: string; agentSessionId: string; executionRuntimeId?: string
-  externalConversationId: string
   api: ConnectionApiDescription
-}
+} & ({ moteSpaceId: string; externalConversationId?: never } | { moteSpaceId?: never; externalConversationId: string })
 export type ConnectionApiResponseBody =
   | { format: 'json'; value: ConnectionApiJson }
   | { format: 'empty' }
@@ -57,7 +56,7 @@ export type ConnectionApiCallContext = {
   assertCurrent?(): void | Promise<void>
 }
 export interface ConnectionApiPort {
-  identities(input: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<{ identities: ConnectionApiIdentity[] }>
+  identities(input: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<{ identities: ConnectionApiIdentity[]; mainUnconfirmed?: true }>
   request(input: ConnectionApiRequestInput, context: ConnectionApiCallContext): Promise<ConnectionApiOperation>
   inspect(input: { operationId: string }, context: ConnectionApiCallContext): Promise<{ operation: ConnectionApiOperation | null }>
   image(input: ConnectionApiImageInput, context: ConnectionApiCallContext): Promise<ConnectionApiImageResult>
@@ -69,7 +68,7 @@ export type ConnectionApiParamsMap = {
   'connection.api.image': ConnectionApiImageInput
 }
 export type ConnectionApiResultMap = {
-  'connection.api.identities': { identities: ConnectionApiIdentity[] }
+  'connection.api.identities': { identities: ConnectionApiIdentity[]; mainUnconfirmed?: true }
   'connection.api.request': ConnectionApiOperation
   'connection.api.inspect': { operation: ConnectionApiOperation | null }
   'connection.api.image': ConnectionApiImageResult

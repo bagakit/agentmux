@@ -2570,6 +2570,8 @@ export class AgentMuxRpcService {
         const page = result as import('./connections-contract.js').ConnectionResultMap['connection.ls']
         const owned = await Promise.all(page.connections.map(async connection => await owner.ownsEnrollmentConnection?.(connection.config.connectionId, caller.agentSessionId, caller.hostId) ? connection : null))
         page.connections = owned.filter((connection): connection is NonNullable<typeof connection> => connection !== null)
+        // Unreadable directory rows have no confirmed enrollment owner.
+        delete page.unconfirmed
       }
       return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
     }

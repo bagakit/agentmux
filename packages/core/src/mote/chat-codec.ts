@@ -58,14 +58,16 @@ export function parseMoteChatValues(v: unknown, code: Code = 'INVALID_CONTROL_RE
   return { enabled: p.enabled as boolean, ...(typeof p.groupsEnabled === 'boolean' ? { groupsEnabled: p.groupsEnabled } : {}), connection, conversationIdleMs: count(p.conversationIdleMs, code, 1), strangerMessageLimit: count(p.strangerMessageLimit, code) }
 }
 export function parseMoteChatConfiguration(v: unknown, code: Code = 'CONTROL_PROTOCOL_ERROR'): MoteChatConfiguration {
-  const p = fields(v, ['target', 'revision', 'values', 'creator', 'mainIdentity', 'groupRouteRevision'], ['target', 'revision', 'values', 'creator'], code)
+  const p = fields(v, ['target', 'revision', 'values', 'creator', 'mainIdentity', 'groupRouteRevision', 'mainBotRevision'], ['target', 'revision', 'values', 'creator'], code)
   const values = parseMoteChatValues(p.values, code), creator = p.creator === null ? null : actor(p.creator, code)
   const mainIdentity = p.mainIdentity === undefined || p.mainIdentity === null ? p.mainIdentity : actor(p.mainIdentity, code)
   if ([creator, mainIdentity].some(person => person && JSON.stringify(person.application) !== JSON.stringify(values.connection?.application))) fail(code)
   const revision = count(p.revision, code, 1)
   const groupRouteRevision = p.groupRouteRevision === undefined ? undefined : count(p.groupRouteRevision, code, 1)
+  const mainBotRevision = p.mainBotRevision === undefined ? undefined : count(p.mainBotRevision, code, 1)
+  if (mainBotRevision !== undefined && (!values.connection || mainBotRevision > revision)) fail(code)
   if (groupRouteRevision !== undefined && groupRouteRevision > revision) fail(code)
-  return { target: target(p.target, code), revision, values, creator, ...(groupRouteRevision === undefined ? {} : { groupRouteRevision }), ...(mainIdentity === undefined ? {} : { mainIdentity }) }
+  return { target: target(p.target, code), revision, values, creator, ...(mainBotRevision === undefined ? {} : { mainBotRevision }), ...(groupRouteRevision === undefined ? {} : { groupRouteRevision }), ...(mainIdentity === undefined ? {} : { mainIdentity }) }
 }
 export function parseMoteChatPerson(v: unknown, code: Code = 'CONTROL_PROTOCOL_ERROR'): MoteChatPerson {
   const p = fields(v, ['actor', 'creator', 'revision', 'total', 'used', 'remaining', 'name'], ['actor', 'creator', 'revision', 'total', 'used', 'remaining'], code)
@@ -179,16 +181,19 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
       ...(p.includeSource === true ? { includeSource: true as const } : {}) } as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.configure') {
-    const p = fields(value, ['operationId', 'target', 'expectedRevision', 'expectedConnectionRevision', 'values', 'refreshCreator', 'mainIdentity'], ['operationId', 'target', 'expectedRevision', 'expectedConnectionRevision', 'values'], code)
+    const p = fields(value, ['operationId', 'target', 'expectedRevision', 'expectedConnectionRevision', 'values', 'refreshCreator', 'mainIdentity', 'confirmMainBot'], ['operationId', 'target', 'expectedRevision', 'expectedConnectionRevision', 'values'], code)
     const values = parseMoteChatValues(p.values, code), connectionRevision = revision(p.expectedConnectionRevision, code)
     if (!!values.connection !== (connectionRevision !== null)) fail(code)
     if (Object.hasOwn(p, 'refreshCreator') && p.refreshCreator !== true) fail(code)
+    if (Object.hasOwn(p, 'confirmMainBot') && (p.confirmMainBot !== true || !values.connection ||
+      !(values.enabled || values.groupsEnabled) || p.mainIdentity !== undefined)) fail(code)
     const hasMainIdentity = Object.hasOwn(p, 'mainIdentity')
     if (hasMainIdentity && (!values.connection || p.refreshCreator === true)) fail(code)
     const mainIdentity = hasMainIdentity && p.mainIdentity !== null
       ? { ingressId: text(fields(p.mainIdentity, ['ingressId'], ['ingressId'], code).ingressId, code) }
       : null
     return { operationId: text(p.operationId, code), target: target(p.target, code), expectedRevision: revision(p.expectedRevision, code), expectedConnectionRevision: connectionRevision, values,
+      ...(p.confirmMainBot === true ? { confirmMainBot: true as const } : {}),
       ...(p.refreshCreator === true ? { refreshCreator: true as const } : {}),
       ...(hasMainIdentity ? { mainIdentity } : {}) } as MoteChatParamsMap[M]
   }
@@ -257,6 +262,7 @@ export function parseMoteChatResult<M extends MoteChatMethod>(method: M, value: 
     if (o.action !== (method === 'space.mote.chat.configure' ? 'configure' : 'allocate') || i && (o.operationId !== i.operationId || !sameMotePreferencesTarget(o.configuration.target, i.target))) fail(code)
     if (i && 'values' in i && JSON.stringify(o.configuration.values) !== JSON.stringify(i.values)) fail(code)
     if (i && 'refreshCreator' in i && i.refreshCreator === true && o.configuration.creator === null) fail(code)
+    if (i && 'confirmMainBot' in i && i.confirmMainBot && !o.configuration.mainBotRevision) fail(code)
     if (i && 'mainIdentity' in i && (o.configuration.mainIdentity === undefined || (i.mainIdentity === null) !== (o.configuration.mainIdentity === null))) fail(code)
     if (i && 'total' in i && (o.action !== 'allocate' || JSON.stringify(o.person.actor) !== JSON.stringify(i.actor) || o.person.total !== i.total)) fail(code)
     return o as MoteChatResultMap[M]

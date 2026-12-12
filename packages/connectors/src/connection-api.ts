@@ -6,6 +6,7 @@ import type { ConnectionHost } from './connection-host.js'
 import { ConnectionApiRedaction } from './connection-api-redaction.js'
 
 type IdentityBindings = {
+  main?: Pick<import('./mote-chat.js').MoteChatHost, 'mainCandidates' | 'withMainBot'> | undefined
   list(input: RoomBindingListInput): Promise<{ bindings: RoomBinding[] }>
   /** Original group/Mote owner resolves current policy; displayed pause is never an authority detector. */
   current(bindingId: string): RoomBinding | null
@@ -39,13 +40,32 @@ export class ConnectionApiHost implements ConnectionApiPort {
       adapterId: connection.config.adapterId, application: connection.config.application, label: connection.config.label,
       executionHostId: binding.executionHostId, agentSessionId: binding.agentSessionId, ...(binding.executionRuntimeId ? { executionRuntimeId: binding.executionRuntimeId } : {}), externalConversationId: binding.externalConversationId, api: adapter.description })
   }
-  async identities(value: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<{ identities: ConnectionApiIdentity[] }> {
+  async identities(value: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<{ identities: ConnectionApiIdentity[]; mainUnconfirmed?: true }> {
     const input = parseConnectionApiParams('connection.api.identities', value)
     this.actor(context); await context.assertCurrent?.()
     if (context.actor.kind === 'agent' && context.actor.id !== input.agentSessionId) fail('CONTROL_PERMISSION_DENIED', 'An Agent can discover only its own original bound identities.')
     const { bindings } = await this.bindings.list({ ...input, ...(context.session ? { executionHostId: context.session.hostId } : {}) })
     await context.assertCurrent?.()
-    return { identities: bindings.map(binding => this.identity(binding.bindingId, context)).filter((identity): identity is ConnectionApiIdentity => identity !== null) }
+    const identities = bindings.map(binding => this.identity(binding.bindingId, context)).filter((identity): identity is ConnectionApiIdentity => identity !== null)
+    const main = this.bindings.main
+    let mainUnconfirmed = false
+    if (main) {
+      const session = context.session ?? { hostId: 'local', agentSessionId: input.agentSessionId }
+      const selection = main.mainCandidates(session)
+      mainUnconfirmed = selection.incomplete
+      for (const spaceId of selection.spaceIds) {
+        try {
+          const identity = await main.withMainBot(spaceId, { ...context, session }, read => read())
+          if (identity) identities.push(parseConnectionApiIdentity(identity))
+        } catch (error) {
+          context.signal?.throwIfAborted()
+          if (error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED') throw error
+          mainUnconfirmed = true
+        }
+      }
+      await context.assertCurrent?.()
+    }
+    return { identities, ...(mainUnconfirmed ? { mainUnconfirmed: true as const } : {}) }
   }
   private read(operationId: string): Stored | null {
     const row = this.storage(() => this.connections.database.prepare('SELECT actor_json,request_digest,result_json FROM connection_api_operation WHERE operation_id=?').get(operationId))
@@ -62,10 +82,16 @@ export class ConnectionApiHost implements ConnectionApiPort {
     const saved = this.read(input.operationId)
     return { operation: saved ? this.original(saved, actor) : null }
   }
-  private exact(expected: ConnectionApiSelector, context: ConnectionApiCallContext): ConnectionApiIdentity {
-    const identity = this.identity(expected.bindingId, context)
+  private withIdentity<T>(expected: ConnectionApiSelector, context: ConnectionApiCallContext, work: (read: () => ConnectionApiIdentity) => T): Promise<T> {
+    if (expected.moteSpaceId === undefined) return Promise.resolve(work(() => this.exact(expected, context)))
+    const main = this.bindings.main
+    if (!main) return fail('CONNECTION_API_IDENTITY_UNAVAILABLE', 'The original Main identity owner is unavailable.')
+    return main.withMainBot(expected.moteSpaceId, context, read => work(() => this.exact(expected, context, read)))
+  }
+  private exact(expected: ConnectionApiSelector, context: ConnectionApiCallContext, main?: () => ConnectionApiIdentity | null): ConnectionApiIdentity {
+    const identity = main ? main() : this.identity(expected.bindingId, context)
     if (!identity) return fail('CONNECTION_API_IDENTITY_UNAVAILABLE', 'This exact bound identity does not currently authorize a new native API operation.')
-    if (identity.bindingRevision !== expected.bindingRevision || identity.connectionId !== expected.connectionId || identity.connectionRevision !== expected.connectionRevision) fail('CONNECTION_API_IDENTITY_CHANGED', 'This bound identity changed. Discover the original current identity before starting a new operation.')
+    if (identity.bindingId !== expected.bindingId || identity.moteSpaceId !== expected.moteSpaceId || identity.bindingRevision !== expected.bindingRevision || identity.connectionId !== expected.connectionId || identity.connectionRevision !== expected.connectionRevision) fail('CONNECTION_API_IDENTITY_CHANGED', 'This bound identity changed. Discover the original current identity before starting a new operation.')
     return identity
   }
   async image(value: ConnectionApiImageInput, context: ConnectionApiCallContext): Promise<ConnectionApiImageResult> {
@@ -74,7 +100,7 @@ export class ConnectionApiHost implements ConnectionApiPort {
     await context.assertCurrent?.()
     const identity = this.exact(input.identity, context)
     const adapter = this.connections.apiAdapter(identity.adapterId)!
-    if (!adapter.readMessageImage) return fail('CONNECTION_API_IMAGE_UNAVAILABLE', 'This bound adapter does not support reading original message images.')
+    if (!identity.externalConversationId || !adapter.readMessageImage) return fail('CONNECTION_API_IMAGE_UNAVAILABLE', 'This bound adapter does not support reading original message images.')
     const config = this.connections.readConfiguration(identity.connectionId)!.config
     const credential = await this.connections.resolveCredential(identity.connectionId).catch(() => null)
     const assertCurrent = async () => {
@@ -95,7 +121,7 @@ export class ConnectionApiHost implements ConnectionApiPort {
     await context.assertCurrent?.()
     const saved = this.read(input.operationId)
     if (saved) return this.original(saved, actor, digest)
-    const identity = this.exact(input.identity, context), adapter = this.connections.apiAdapter(identity.adapterId)!
+    const identity = await this.withIdentity(input.identity, context, read => read()), adapter = this.connections.apiAdapter(identity.adapterId)!
     adapter.validate(input.request)
     const originalConfig = this.connections.readConfiguration(identity.connectionId)!.config
     let credential: string | null
@@ -105,13 +131,13 @@ export class ConnectionApiHost implements ConnectionApiPort {
     await adapter.authenticate?.(originalConfig, credential)
     await context.assertCurrent?.()
     const redaction = new ConnectionApiRedaction(); redaction.protect(credential)
-    const admission = this.storage(() => {
+    const admission = await this.withIdentity(input.identity, context, read => this.storage(() => {
       this.connections.database.exec('BEGIN IMMEDIATE')
       try {
         const existing = this.read(input.operationId)
         if (existing) { const duplicate = this.original(existing, actor, digest); this.connections.database.exec('COMMIT'); return { duplicate } }
         // The final exact owner read and durable claim share one linearization point, including other DB writers.
-        const current = this.exact(input.identity, context), config = this.connections.readConfiguration(current.connectionId)!.config
+        const current = read(), config = this.connections.readConfiguration(current.connectionId)!.config
         // Only safe target metadata and the full intent digest are durable. Private bodies/resources stay with the caller.
         const metadata = redaction.sanitize({ identity: current, request: { method: input.request.method, path: input.request.path, digest } } as unknown as ConnectionApiJson).value as unknown as Pick<ConnectionApiOperation, 'identity' | 'request'>
         const original = parseConnectionApiOperation({ operationId: input.operationId, ...metadata, state: 'unknown' })
@@ -120,7 +146,7 @@ export class ConnectionApiHost implements ConnectionApiPort {
         this.connections.database.exec('COMMIT')
         return { original, config }
       } catch (error) { this.connections.database.exec('ROLLBACK'); throw error }
-    })
+    }))
     if ('duplicate' in admission) return admission.duplicate!
     const { original, config } = admission
     let outcome: ConnectionApiOperation

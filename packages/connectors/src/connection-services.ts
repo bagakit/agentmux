@@ -114,25 +114,28 @@ export async function createConnectionServices(options: { directory: string | un
         return await bindings.inspect(input)
       }
     } : bindings
-    if (connections.bindings && bindings) {
-      let api: ConnectionApiHost | undefined
-      const apiOwner = () => api ??= new ConnectionApiHost(connections, {
-        list: input => connections.bindings!.list(input),
-        current: id => moteChat?.readCurrent(id) ? moteChat.apiBinding(id) : bindings.readCurrent(id)
-      })
-      connections.api = { identities: (input, context) => apiOwner().identities(input, context),
-        request: (input, context) => apiOwner().request(input, context), inspect: (input, context) => apiOwner().inspect(input, context),
-        image: (input, context) => apiOwner().image(input, context) }
-    }
     const rooms = options.bindings ? new RoomProvisioningHost({ connections, spatial: options.bindings.spatial, ...(options.bindings.session ? { session: options.bindings.session } : {}) }) : undefined
     if (rooms) connections.rooms = { ...connections.rooms, create: (input, context) => rooms.create(input, context), inspect: input => rooms.inspect(input) }
     return { bindings, rooms, moteChat, routing, connections }
   }
   let policy: ReturnType<typeof openPolicy> | undefined
-  const policyServices = async () => {
-    const directory = await directoryServices()
+  function policyFor(directory: ConnectionDirectory) {
     try { return policy ??= openPolicy(directory) }
     catch { throw new AgentMuxError('The original connection policy is unavailable.', 'CONNECTION_STORAGE_UNAVAILABLE') }
+  }
+  const policyServices = async () => policyFor(await directoryServices())
+  let api: ConnectionApiHost | undefined
+  const apiServices = async () => {
+    const directory = await directoryServices()
+    // Inspect and replay of an original receipt never need the current binding tables.
+    return api ??= new ConnectionApiHost(directory.connections, {
+      get main() { return policyFor(directory).moteChat },
+      list: input => policyFor(directory).connections.bindings!.list(input),
+      current: id => {
+        const { bindings, moteChat } = policyFor(directory)
+        return moteChat?.readCurrent(id) ? moteChat.apiBinding(id) : bindings!.readCurrent(id)
+      }
+    })
   }
   const ensure = async (): Promise<LiveServices> => {
     const directory = await directoryServices()
@@ -252,10 +255,10 @@ export async function createConnectionServices(options: { directory: string | un
       ...(options.publication && options.bindings && options.ingress ? { sharedReply: { call: async (method, input, context) => (await ensure()).connections.sharedReply!.call(method, input, context) } } : {}),
       linkPreview: async (input, context) => (await ensure()).connections.linkPreview(input, context),
       ...(options.bindings ? { api: {
-        identities: async (input, context) => (await policyServices()).connections.api!.identities(input, context),
-        request: async (input, context) => (await policyServices()).connections.api!.request(input, context),
-        inspect: async (input, context) => (await policyServices()).connections.api!.inspect(input, context),
-        image: async (input, context) => (await policyServices()).connections.api!.image(input, context)
+        identities: async (input, context) => (await apiServices()).identities(input, context),
+        request: async (input, context) => (await apiServices()).request(input, context),
+        inspect: async (input, context) => (await apiServices()).inspect(input, context),
+        image: async (input, context) => (await apiServices()).image(input, context)
       } satisfies import('@agentmux/core/connections').ConnectionApiPort } : {}),
       applicationAccess: {
         get: async input => (await directoryServices()).connections.applicationAccess.get(input),
@@ -360,6 +363,7 @@ export async function createConnectionServices(options: { directory: string | un
       if (opening) await opening.catch(() => {})
       if (openingDirectory) await openingDirectory.catch(() => {})
       const owner = directoryOwner
+      api = undefined
       policy = undefined
       live = undefined
       directoryOwner = undefined

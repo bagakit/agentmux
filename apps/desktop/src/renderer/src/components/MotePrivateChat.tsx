@@ -178,7 +178,7 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
       if (mounted.current && hostingKey(currentHosting.current) === hostingKey(owner)) setIdentityFeedback({ kind: 'issue', message: 'The original Main identity check was not confirmed. Saved identity, policy and your guest draft are kept. ' + presentError(error) })
     } finally { if (identityWriting.current === operationId) { identityWriting.current = null; if (mounted.current) setIdentityBusy(false) } }
   }
-  async function save() {
+  async function save(confirmExisting = false) {
     if (writing.current || !target) return
     const idle = Number(minutes) * 60000, limit = Number(strangers)
     if (!ready) { setIssue('Read this Mote’s current chat settings before saving. Your draft is kept.'); return }
@@ -193,6 +193,8 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
       await checkpointLauncherState()
       const operation = await submitMoteChatIntent({ method: 'space.mote.chat.configure', phase: 'not-dispatched', ...(hostingTarget ? { hostingTarget } : {}), input: {
         operationId, target, expectedRevision: configuration?.revision ?? null, expectedConnectionRevision: selected?.revision ?? null,
+        ...((draft.enabled || moteChatGroupsEnabled(draft)) && selected &&
+          (confirmExisting || !savedEnabled || refChoice(draft.connection) !== refChoice(configuration?.values.connection ?? null)) ? { confirmMainBot: true as const } : {}),
         values: { ...draft, conversationIdleMs: idle, strangerMessageLimit: limit } } })
       if (submittedDraft) useLauncherState.getState().setMoteChatDraft(moteChatDraftKey(submittedDraft), undefined, submittedDraft.version)
       if (lifetime.current !== epoch) return
@@ -256,7 +258,13 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     {reading ? <p role="status" className="mote-private-chat__activity"><LoadingIcon size={13} animation="spin" />{ready ? 'Refreshing chat settings…' : 'Reading chat settings…'}</p> : null}
     {persistenceIssue ? <p role="status" className="mote-details__issue">{persistenceIssue}</p> : null}
     {issue || policyFeedback?.issue ? <p role="status" className="mote-details__issue">{issue || policyFeedback?.issue}</p> : notice ? <p role="status" className="mote-private-chat__notice">{notice}</p> : null}
-    <div className="mote-chat-actions">{dirty ? <button type="button" className="primary-button" disabled={saving || pending} onClick={() => void save()}>{saving ? 'Saving…' : 'Save chat settings'}</button> : null}<button type="button" className="small-button" disabled={reading || saving} onClick={() => void read()}>Refresh</button>{settings && draft.connection ? <button type="button" className="small-button" onClick={() => openSettings()}>Manage bot identity</button> : null}</div>
+    {draft.connection && (draft.enabled || moteChatGroupsEnabled(draft)) ? <p className="mote-details__hint">
+      {savedEnabled && !configuration.mainBotRevision && refChoice(draft.connection) === refChoice(configuration.values.connection)
+        ? 'This bot is set up for chat only. Use it in Main to let the current and future Main conversations call its platform APIs.'
+        : 'Main can use this bot’s platform permissions. Access follows the Main role when you switch conversations.'}
+    </p> : null}
+    <div className="mote-chat-actions">{!dirty && savedEnabled && !configuration.mainBotRevision && savedConnection?.config.enabled ?
+      <button type="button" className="primary-button" disabled={saving || pending} onClick={() => void save(true)}>Use this bot in Main</button> : null}{dirty ? <button type="button" className="primary-button" disabled={saving || pending} onClick={() => void save()}>{saving ? 'Saving…' : 'Save chat settings'}</button> : null}<button type="button" className="small-button" disabled={reading || saving} onClick={() => void read()}>Refresh</button>{settings && draft.connection ? <button type="button" className="small-button" onClick={() => openSettings()}>Manage bot identity</button> : null}</div>
     {settings && !draft.connection ? <SelectionField label="Manage connector" value="" options={[{ value: '', label: 'Manage a connector…' }, ...settings.channelEntries.map(entry => ({ value: entry.section, label: entry.title, icon: <entry.icon size={14} /> }))]} onValueChange={value => { const entry = settings.channelEntries.find(entry => entry.section === value); if (entry) settings.openMoteConnection({ ...settingsOrigin, section: entry.section }) }} /> : null}
     {configuration && hostingTarget ? <details className="mote-private-chat__people" onToggle={event => setPeopleOpen(event.currentTarget.open)}><summary>People &amp; conversations</summary><MoteChatPeople key={hostingKey(hostingTarget)} configuration={configuration} hostingTarget={hostingTarget} active={active && peopleOpen} refreshRevision={audienceRevision} onSaved={() => { if (hostingKey(hostingTarget) === hostingKey(currentHosting.current)) setNotice('Message allowance saved. Messages already used are kept.') }} /></details> : null}
     {target && hostingTarget ? <details className="mote-private-chat__people" data-mote-group-preferences onToggle={event => setGroupsOpen(event.currentTarget.open)}><summary>群请求与回复方式</summary>

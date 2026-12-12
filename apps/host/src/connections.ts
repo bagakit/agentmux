@@ -41,7 +41,7 @@ function groupSpeakerMote(graph: AgentMuxSpatialGraph, reference: { hostId: stri
 }
 
 export type HostConnectionOptions = Pick<Parameters<typeof createConnectionServices>[0], 'directory' | 'adapters' | 'moteChat'> & {
-  moteMain?: () => import('@agentmux/core/mote-dialogue').MoteMainReader | undefined
+  moteMain?: () => (import('@agentmux/core/mote-dialogue').MoteMainReader & { roles?: ReturnType<typeof import('./mote-main-observation.js').createMoteMainObservation> }) | undefined
   spatial?: AgentMuxSpatialStateStore
   /** Original profile/workspace configuration; read on demand, never a copied Host snapshot. */
   moteConfigurationPath?: string
@@ -95,6 +95,11 @@ export function createHostConnectionOwner(options: HostConnectionOptions) {
   }) : undefined)
   const creatorMain = options.moteMain ? {
     reader: options.moteMain,
+    candidates(agent: { hostId: string; agentSessionId: string }) {
+      const selection = options.moteMain?.()?.roles?.forAgent(agent)
+      return { spaceIds: Array.from(selection?.targets?.values() ?? [], main => main.target.spaceId),
+        incomplete: !selection || !!selection.issue }
+    },
     async prepare(target: MoteChatTarget, assertCurrent: () => void) {
       if (!runtime || closed) throw new AgentMuxError('The original Mote Host is unavailable.', 'MOTE_CHAT_HOST_UNAVAILABLE')
       await runtime.server.prepareMoteMainForCreator(target, assertCurrent)

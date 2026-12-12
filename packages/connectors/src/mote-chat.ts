@@ -43,6 +43,7 @@ export type MoteChatHostOptions = {
   /** The original Host qualifies the role and prepares the Main through the same owner. */
   main?: {
     reader(): MoteMainReader | undefined
+    candidates?(agent: { hostId: string; agentSessionId: string }): { spaceIds: string[]; incomplete: boolean }
     prepare(target: MoteChatTarget, assertCurrent: () => void): Promise<void>
   }
   /** Current sharing facts in this original Connector owner; never a global export inventory. */
@@ -95,6 +96,48 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if (c && !sameMotePreferencesTarget(c.target, target)) fail('MOTE_CHAT_TARGET_CHANGED', 'The original Mote home changed. Read the exact Mote again; its existing conversations and files are retained.')
     return c
   }
+  mainCandidates(agent: { hostId: string; agentSessionId: string }) {
+    return this.options.main?.candidates?.(agent) ?? { spaceIds: [], incomplete: !!this.options.main }
+  }
+  /** The observation index only nominates candidates. Re-read the original role under its
+   * writer lock. The synchronous read joins the caller's final SQLite claim transaction. */
+  async withMainBot<T>(spaceId: string, context: import('@agentmux/core/connections').ConnectionApiCallContext,
+    work: (read: () => import('@agentmux/core/connections').ConnectionApiIdentity | null) => T): Promise<T> {
+    const configuration = this.store.configuration(spaceId)
+    if (!configuration?.mainBotRevision) return work(() => null)
+    const reader = this.options.main?.reader()
+    if (!reader?.withRole) fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main role is unavailable. Refresh its identity before making a new call.')
+    const { target } = configuration
+    return reader.withRole(target, async () => {
+      const source = await reader.readCurrentMoteMain(target, context.signal)
+      if (source.status !== 'ready' || !source.identity || !sameMotePreferencesTarget(source.target, target) ||
+        source.identity.hostId !== target.expectedResource.hostId)
+        fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main role is unconfirmed. Refresh its identity.')
+      const current = source.current
+      if (!current || !source.roleRevision || context.session &&
+        (current.sessionId !== context.session.agentSessionId || current.hostId !== context.session.hostId)) return work(() => null)
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted()
+      return work(() => {
+        const policy = this.exact(target), ref = policy?.values.connection
+        if (!policy?.mainBotRevision || !ref || !(policy.values.enabled || moteChatGroupsEnabled(policy.values))) return null
+        const connection = this.options.connections.readConfiguration(ref.connectionId)
+        if (!connection?.config.enabled || !same(connection.config.application, ref.application)) return null
+        const adapter = this.options.connections.apiAdapter(connection.config.adapterId)
+        if (!adapter) return null
+        const runtime = this.options.executionRuntimeId?.(current.hostId)
+        if (this.options.executionRuntimeId && !runtime) fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main runtime is unconfirmed.')
+        this.assertMainInputAudience(current.hostId, current.sessionId, runtime)
+        const key = [source.identity, spaceId, source.roleRevision, current.hostId, current.sessionId, runtime]
+        const bindingId = 'main-api:' + createHash('sha256').update(encode(key)).digest('hex')
+        const { messageImageRead: _, ...api } = adapter.description
+        return { bindingId, bindingRevision: policy.mainBotRevision, moteSpaceId: spaceId, connectionId: ref.connectionId,
+          connectionRevision: connection.revision, adapterId: connection.config.adapterId, label: connection.config.label,
+          application: ref.application, agentSessionId: current.sessionId, executionHostId: current.hostId,
+          ...(runtime ? { executionRuntimeId: runtime } : {}), api }
+      })
+    })
+  }
   private originalOperation(id: string, intent: string): MoteChatOperation | null {
     const o = this.store.operation(id)
     if (o && o.intent !== intent) fail('MOTE_CHAT_OPERATION_CONFLICT', 'This operation already belongs to another original Mote chat intent or actor. Inspect it without replacing its identity.')
@@ -116,7 +159,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       const ref = input.values.connection, connection = (await this.options.connections.inspect({ connectionId: ref.connectionId })).connection
       if (!connection || !same(connection.config.application, ref.application) || connection.revision !== input.expectedConnectionRevision) fail('MOTE_CHAT_CONNECTION_CHANGED', 'The selected original application changed. Read it again before saving this chat configuration.')
       const opening = opensMoteChatRoute(current?.values, input.values)
-      if (opening && (!connection.config.enabled || connection.initialSetup?.state === 'incomplete')) fail('MOTE_CHAT_CONNECTION_UNAVAILABLE', 'The selected application is disabled or its original setup has not completed. Continue that exact identity in connection settings; existing conversations are retained.')
+      if ((opening || input.confirmMainBot) && (!connection.config.enabled || connection.initialSetup?.state === 'incomplete')) fail('MOTE_CHAT_CONNECTION_UNAVAILABLE', 'The selected application is disabled or its original setup has not completed. Continue that exact identity in connection settings; existing conversations are retained.')
       if (opening) await this.options.assertReady?.(input.target)
       if (input.refreshCreator) {
         const observation = await this.options.connections.profile?.get({ connectionId: ref.connectionId, expectedConnectionRevision: connection.revision }, context)
@@ -151,8 +194,12 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
         const owner = this.store.route(ref.application, 'either')
         if ((input.values.enabled || moteChatGroupsEnabled(input.values)) && owner && owner.target.spaceId !== input.target.spaceId) fail('MOTE_CHAT_APPLICATION_IN_USE', 'This application already routes chat to another Mote. Choose another identity or explicitly disable that original route first.')
       }
-      const keepGroup = actual && moteChatGroupsEnabled(actual.values) && moteChatGroupsEnabled(input.values) && same(actual.values.connection, ref)
+      const mainBotRevision = (input.values.enabled || moteChatGroupsEnabled(input.values)) &&
+        (actual && same(actual.values.connection, ref) && actual.mainBotRevision ||
+          input.confirmMainBot && (actual?.revision ?? 0) + 1)
+      const keepGroup = actual && moteChatGroupsEnabled(actual.values) && moteChatGroupsEnabled(input.values) && same(actual.values.connection, ref) && same(actual.creator, creator)
       const configuration = parseMoteChatConfiguration({ target: input.target, revision: (actual?.revision ?? 0) + 1, values: input.values, creator,
+        ...(mainBotRevision ? { mainBotRevision } : {}),
         ...(keepGroup ? { groupRouteRevision: actual.groupRouteRevision ?? actual.revision } : {}),
         ...(mainIdentity === undefined ? {} : { mainIdentity }) })
       const operation = parseMoteChatResult('space.mote.chat.configure', { operationId: input.operationId, action: 'configure', configuration }, input)
@@ -862,7 +909,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       const config = this.store.configuration(row.generation.target.spaceId)!, authority = this.groupAuthority(config, actor)
       if (!authority) return null
       return { actor, state: 'active', capabilities: ['input'], source: authority.kind === 'creator'
-        ? { kind: 'room', grantId: `mote-chat-grant:${row.generation.generationId}`, revision: config.revision }
+        ? { kind: 'room', grantId: `mote-chat-grant:${row.generation.generationId}`, revision: config.groupRouteRevision ?? config.revision }
         : { kind: 'application', grantId: authority.grant.grantId, revision: authority.grant.revision } }
     }
     const grant = this.grants(bindingId, revision).find(g => same(g.actor, actor))
