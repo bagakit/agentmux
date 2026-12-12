@@ -450,6 +450,25 @@ Hosted Client 已通过所选连接绑定 semantic Host，读取中的 `hostId: 
 
 具体行为由[范围与唯一归属](../design/behavior/conversation-mode.md#范围与唯一归属)指向的专题持有。Desktop Composer 的提交资格由纯函数 [`composerSubmitMode`](../../apps/desktop/src/renderer/src/lib/composer-submit-mode.ts) 只从 Session 快照与宿主传入的禁用／只读标记判定，不读取对话阅读窗或历史读取的状态；读取失败与输入资格的关系按[按操作判断强弱依赖](../design/behavior/shared-rules.md#按操作判断强弱依赖)判定。
 
+### Message Tool 的提及与资料读取
+
+[快捷输入与资料选择](../design/behavior/conversation-input.md#message-tools-的事实来源与快捷语法)在 Session 和 Launcher 共用一份草稿。共享编辑器只处理触发范围、选择、异步返回与撤销。[候选入口](../../apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx)按原会话、执行设备和项目限定来源。普通输入不订阅名册或查询资料。切换来源后，旧结果不能写进新草稿。
+
+- `@` 从 Agent 名册和 Mote 目录提及对象。已关联的 Mote 保留原 Runtime 和链接，尚无地址的本地 Mote 仅在选中后向原服务取得地址。提及不改变消息接收者。
+- `&` 和 References 使用[同一资料查询](../../apps/desktop/src/renderer/src/lib/use-composer-materials.tsx)。打开时按目录列文件，有关键词时复用项目文件名清单。进入目录可继续查找，也可引用该目录。每组最多呈现前 30 个匹配项，可细化查询。清单不完整或来源失败只在该来源提示。
+- 设置沿原 Settings、JSON-RPC 和 CLI 的标量设置入口保存。`messageToolCompletion.reference` 控制提及，`messageToolCompletion.material` 控制资料。旧配置未声明资料键时，若已关闭提及或另一个前缀占用 `&`，保留原选择并关闭资料快捷输入。按钮始终独立可用。
+
+[资料来源适配](../../apps/desktop/src/renderer/src/lib/composer-material-sources.tsx)把对象地址或 Browser 标识和 JSON 读取提示存入[语义草稿](../../packages/client-ui/src/lib/composer-semantic-reference.ts)。提交才展开为普通正文。`method` 和 `params` 指向已有公开查询，`expected` 用于与原来源的返回结果比对，不能当作调用参数或执行授权。文件继续走原文件引用和路径处理。没有新增通用读取接口。
+
+| 资料 | 按原来源核对 |
+| --- | --- |
+| Browser | 在原 Desktop 的 `browser.targets` 中核对 Browser ID 和导航 ID，再按当前可用的 Browser 能力观察该文档。页面已跳转时不能把新页面当作原文。正文不包含页面 URL、标题或授权信息。 |
+| Capsule | 核对原地址、版本和可用实例。`capsule.asset.read` 从入口开始按返回的资源标记续读。实例不可用时仅给出 `capsule.inspect` 查阅入口。 |
+| Recall | 选中时才读取相应笔记，核实原库、笔记、文件与已保存修订。接收方按 `notebook.inspect` 核对同一库和笔记的当前修订。 |
+| 知识库 | 分别按项目 Space 与 Topic 身份查询 `topic.knowledge.project` 和 `topic.knowledge.ls`，在原 Host 继续核对具体条目。 |
+
+对象或修订无法核实时，说明缺失的事实，保留原引用。目录、地址和版本都不证明正文已读。页面和知识库可以变化，投递、读取与采纳各自沿原服务的实际结果判断。
+
 ### Message Tool 的追问与投递回执
 
 [输入行为](../design/behavior/conversation-input.md#推荐追问)与[输入呈现](../design/presentation/conversation-input.md#推荐追问)分别约定用户操作与显示位置。Desktop 复用原有历史、观察和输入回执接口。CLI 可用 `amux agent history --source native --kind follow-ups` 核对原始建议。
