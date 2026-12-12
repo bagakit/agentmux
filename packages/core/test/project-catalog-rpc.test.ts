@@ -50,6 +50,26 @@ it('reads both Project origins from the same revision through RPC and the compil
   expect(result.topics).toHaveLength(2)
   expect(result.topics).toContainEqual(expect.objectContaining({ zoneId, topicId, source: 'managed', ownerSpaceId: 'notes', title: null }))
   expect(result.topics).toContainEqual(expect.objectContaining({ zoneId: directory.zoneId, source: 'directory', ownerSpaceId: 'repo', title: 'Index' }))
+  const request = { materials: true }
+  const detailed = await client.call('project.ls', request)
+  const path = '.amux/topics/' + directory.topicId
+  const historical = { path: '.', overview: 'topic.md', template: false }
+  const directoryMaterials = { path, overview: path + '/README.md', template: true }
+  expect(detailed.topics.find(topic => topic.zoneId === zoneId)?.materials).toEqual(historical)
+  expect(detailed.topics.find(topic => topic.zoneId === directory.zoneId)?.materials).toEqual(directoryMaterials)
+  expect(result).toStrictEqual({ ...detailed, topics: detailed.topics.map(({ materials: _materials, ...topic }) => topic) })
+  expect(parseRpcNativeResult('project.ls', result, {})).toStrictEqual(result)
+  await expect(client.call('project.ls', { materials: false })).resolves.toStrictEqual(result)
+  await expect(client.call('project.ls', { materials: 'yes' as never })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect(() => parseRpcNativeResult('project.ls', detailed, {})).toThrow()
+  const unknown = { ...result, topics: result.topics.map(topic => ({ ...topic, materials: null })) }
+  expect(parseRpcNativeResult('project.ls', unknown, request)).toStrictEqual(unknown)
+  for (const change of [{ topicId: ' ' }, { directoryPath: null }, { materials: directoryMaterials },
+    { materials: { ...historical, path: '..' } }, { materials: { ...historical, overview: 'README.md' } },
+    { materials: { ...historical, template: true } }, { materials: { ...historical, owner: 'repo' } }]) {
+    const changed = { ...detailed, topics: detailed.topics.map(t => t.zoneId === zoneId ? { ...t, ...change } : t) }
+    expect(() => parseRpcNativeResult('project.ls', changed, request)).toThrowError(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  }
   for (const change of [{ ownerSpaceId: 'repo' }, { hostId: 'another' }, { source: 'directory' }, { spaceIds: ['notes'] }]) {
     const malformed = { ...result, topics: result.topics.map(t => t.zoneId === zoneId ? { ...t, ...change } : t) }
     expect(() => parseRpcNativeResult('project.ls', malformed, {})).toThrow()
@@ -81,9 +101,9 @@ it('reads both Project origins from the same revision through RPC and the compil
   const display = await client.call('project.ls', { spaceId: 'notes' })
   expect(display).toEqual({ revision: adopted.revision, projects: [full.projects[0]], topics: [full.topics[0]] })
   expect(display.topics[0]).toMatchObject({ topicId, zoneId, ownerSpaceId: 'repo', spaceIds: ['notes', 'repo'] })
-  const scoped = await runCompiledObjectCli(['project', 'ls', '--space', 'notes'], objectCliEnvironment(root))
+  const scoped = await runCompiledObjectCli(['project', 'ls', '--space', 'notes', '--materials'], objectCliEnvironment(root))
   expect(scoped.code, scoped.stderr).toBe(0)
-  expect(JSON.parse(scoped.stdout).result).toEqual(display)
+  expect(JSON.parse(scoped.stdout).result).toEqual({ ...display, topics: [{ ...display.topics[0], materials: historical }] })
   expect(await store.read()).toEqual(adopted)
 })
 

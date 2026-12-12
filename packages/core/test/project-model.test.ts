@@ -78,6 +78,40 @@ it('projects both kinds of Topic once with original resource identities and veri
   expect(saved).toEqual(before)
 })
 
+it('addresses historical and shared working materials by original Zone, never by title or displayed project', () => {
+  const { graph, create, homeId, home, folderId } = mixedGraph()
+  graph.resources['zone:' + homeId] = { ...home, topicId: 'view:quality-0' }
+  const saved = addProjectTopic(graph, create)
+  const zone = saved.zones.find(value => value.projectTopic)!
+  const historical = { path: '.', overview: 'topic.md', template: false }
+  const path = '.amux/topics/' + create.topicId
+  const folder = { path, overview: path + '/README.md', template: true }
+  expect(projectCatalog(saved).topics.map(item => item.materials)).toEqual([historical, folder])
+  expect(projectZoneTopic(saved, saved.zones[0]!)).toMatchObject({ topicId: 'view:quality-0', materials: historical })
+  const renamed = planProjectTopicMutation(saved, { spaceId: create.spaceId, topicId: create.topicId,
+    expectedRevision: create.expectedRevision, title: 'Moved' }).graph
+  const moved = planProjectTopicOwnership(renamed, { source: 'directory', ownerSpaceId: create.spaceId,
+    targetSpaceId: folderId, topicId: create.topicId, zoneId: zone.zoneId }).graph
+  expect(projectZoneTopic(moved, zone)).toMatchObject({ title: 'Moved', ownerSpaceId: folderId, materials: folder })
+})
+
+it('keeps neighboring Topic addresses when one original directory or identity is unknown', () => {
+  const { graph, create } = mixedGraph()
+  const saved = addProjectTopic(graph, create)
+  const home = saved.zones[0]!, zone = saved.zones.find(value => value.projectTopic)!
+  const directory = projectZoneTopic(saved, zone)!.materials
+  for (const missing of [{ kind: 'unknown' as const }, { directoryPath: null }, { hostId: null }]) {
+    const changed = { ...saved, zones: [{ ...home, ...missing }, zone] }
+    expect(projectCatalog(changed).topics.map(item => item.materials)).toEqual([null, directory])
+  }
+  const invalid = { ...zone, projectTopic: { title: 'Legacy', topicId: '../other' } }
+  const changed = { ...saved, zones: [home, invalid] }
+  expect(projectZoneTopic(changed, invalid)?.materials).toBeNull()
+  expect(projectCatalog(changed).topics.map(item => item.materials)).toEqual([
+    { path: '.', overview: 'topic.md', template: false }, null
+  ])
+})
+
 it('combines only the same Project and checks an explicit Home owner before any legacy inference', () => {
   const { graph, spaceId, folderId, homeId, home, category, sourceZoneId } = mixedGraph()
   const container = graph.spaces[0]!
