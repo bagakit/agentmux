@@ -6,14 +6,12 @@ import type { SystemPageOutcome } from '../../../shared/system-web-url'
 import type { SurveyBrowserPreparation } from './survey-browser-creation'
 import { browserProfiles } from './browser-profiles'
 import { surveyPageReuseCandidates } from './survey-page-navigation'
-import { isSurveyPage } from './survey-page-references'
-import { samePage } from './survey-list'
 
 export type SurveyPageOpening = { url: string }
 
 export type SystemPageState = Pick<AppState,
   'config' | 'tabs' | 'layouts' | 'surveyPageReferences' | 'createSurveyBrowser' | 'surveyProfileView' |
-  'setSurveyProfileView' | 'surveyZoneSelection' | 'setSurveyZoneSelection' | 'setMainSurface' |
+  'setSurveyProfileView' | 'surveyZoneSelection' | 'setSurveyZoneSelection' | 'recordSurveyPageOpen' | 'setMainSurface' |
   'surveyPageOpening' | 'setSurveyPageOpening'>
 export type SystemPageHost = { get(): SystemPageState; navigation(): string; subscribe(listener: () => void): () => void }
 // Presentation priority only; requests, resource creation and saving keep their original owners.
@@ -84,8 +82,7 @@ export async function openSystemPageInSurvey(host: SystemPageHost, request: { ur
       const { page, reference } = reusable
       present(() => {
         showDefaultPage(reusable.profileId)
-        const selected = get().surveyZoneSelection
-        if (!isSurveyPage(selected) || !samePage(selected, page)) get().setSurveyZoneSelection({ kind: 'page', ...page })
+        get().recordSurveyPageOpen(page, 'select')
         clearOpening()
       })
       if (focus && !await focus) return { state: 'unconfirmed', browserId: page.browserId, reference, message: 'The existing page is available. Bringing its Survey window forward was unconfirmed.' }

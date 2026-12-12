@@ -158,7 +158,7 @@ import type { AgentMuxDisplayLabel, AgentMuxNameTarget, AgentMuxDisplayLabelResu
 import { displayLabel, nameTargetKey } from '@agentmux/core/spatial-graph'
 import { createSurveyBrowser } from './lib/survey-browser-creation'
 import { reorderSurveyResearchTabs, type SurveyResearchTabOrder } from './lib/survey-research-tab-order'
-import { surveyPageTimes, type SurveyPageTimes } from './lib/survey-page-organization'
+import { surveyPageKey, surveyPageTimes, type SurveyPageTimes } from './lib/survey-page-organization'
 import { resolveSurveyBrowsing } from '../../shared/survey-browsing'
 import { planSurveyTabComposition, reconcileResearchCompositionSelection, type SurveyCompositionRequest, type SurveyCompositionReport } from './lib/survey-tab-composition'
 import { retainSurveyComposition, surveyCompositionTargetConfirmed, restoreSurveyCompositionRecoveries, changeSurveyCompositionRecovery, isSurveyCompositionRecovery, type SurveyCompositionRecovery, type SurveyCompositionReview } from './lib/survey-composition-recovery'
@@ -193,7 +193,7 @@ import { goalProjectContext, goalProjectContextText } from '@agentmux/host/goal-
 import { executeSpatialControl, spatialCatalog, createSpatialZone, planSpatialZone, zoneContext, type SpatialControlOptions } from './lib/space-agent-control'
 import { workbenchSessionCatalog } from './lib/workbench-navigation-catalog'
 import { executeWorkfaceAgentView } from './lib/workface-agent-view'
-import { changeSurveyCollection, executeSurveyList, moveSurveyListItem, restoreSurveyOrganization, surveyCollectedZoneIds } from './lib/survey-list'
+import { changeSurveyCollection, executeSurveyList, moveSurveyListItem, restoreSurveyOrganization, samePage, surveyCollectedZoneIds } from './lib/survey-list'
 import { executeWorkspaceAgentOrder, restoreWorkspaceAgentOrder, workspaceAgentOrderMembers } from './lib/workspace-agent-order'
 import { executeWorkfaceRegionSwap } from './lib/workface-region-swap'
 import { executeWorkfaceFileOpen, resolveFileOpenTarget } from './lib/workface-file-open'
@@ -247,7 +247,7 @@ import { notificationDeliveryNotice } from './lib/notification-delivery-notice'
 import { persist } from 'zustand/middleware'
 import { learningReviewKey, restoredLearningReviewDrafts, type AgentLearningReviewDraft } from './lib/agent-learning-review-draft'
 import { isSurveyPage, surveyPageOwner, restoredSurveyPages, readSurveyPagePreferences, restoredSurveySelection, persistedSurveySelection, surveySelectionPresentation, type SurveySelection, type PersistedSurveySelection } from './lib/survey-page-references'
-import { restoreSurveyPinPreferences, persistedSurveyPins, surveyPinnedReferences, type SurveyPinReadRecovery } from './lib/survey-pins'
+import { restoreSurveyPinPreferences, persistedSurveyPins, surveyPinnedReferences, SURVEY_PIN_SCOPE, surveyPinKey, type SurveyPinReadRecovery } from './lib/survey-pins'
 import { restoredSurveyCollection, restoredSurveyZoneSelection, persistedSurveyZoneSelection, surveyCollectionAfterClose, surveySelectionAfterClose, surveySelectionAfterPromote, surveySelectReference, type SurveyZoneSelection, type PersistedSurveyZoneSelection } from './lib/survey-workface'
 import { shallow } from 'zustand/shallow'
 import { configValuesEqual } from '../../shared/config-edit'
@@ -1633,6 +1633,7 @@ export type AppState = GitReadingActions & {
   retrySurveyPagesRead(): Promise<void>
   surveyPageReferences: import('@agentmux/core/control').AgentMuxSurveyPageReference[]
   surveyPageAddedAt: SurveyPageTimes
+  recordSurveyPageOpen(reference: AppState['surveyPageReferences'][number], reveal?: 'select'): void
   setSurveyPageCollected(reference: import('@agentmux/core/control').AgentMuxSurveyPageReference, collected: boolean, onApplied?: (pages: AppState['surveyPageReferences']) => void): Promise<import('@agentmux/core/control').AgentMuxSurveyListReport>
   registerSurveyBrowserPage(reference: import('@agentmux/core/control').AgentMuxSurveyPageReference, profileId: string, onApplied?: (pages: AppState['surveyPageReferences']) => void): Promise<import('@agentmux/core/control').AgentMuxSurveyPageAdmission>
   surveyCollectedZones: Record<string, true>
@@ -8468,6 +8469,22 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (sameSpatialValue(get().surveyZoneSelection, surveyZoneSelection)) return
     // Local Survey selection never navigates Work; explicit focus owns that handoff.
     set({ surveyZoneSelection })
+    void saveSurveyPreferences()
+  },
+  recordSurveyPageOpen(reference, reveal) {
+    // An explicit open may reuse an already selected page. A selection alone never records a visit.
+    const state = get(), pages = state.surveyPageReferences
+    const index = pages.findIndex(page => samePage(page, reference))
+    if (index < 0) return
+    const page = pages[index]!, selection = state.surveyZoneSelection
+    const { pageGrouping } = resolveSurveyBrowsing(state.config?.browser.surveyBrowsing)
+    const promote = index > 0 && (pageGrouping === 'day' || pageGrouping === 'time') &&
+      !state.pinnedItems[SURVEY_PIN_SCOPE]?.includes(surveyPinKey({ kind: 'page', ...page }))
+    set({
+      surveyPageAddedAt: { ...state.surveyPageAddedAt, [surveyPageKey(page)]: Date.now() },
+      surveyPageReferences: promote ? [page, ...pages.slice(0, index), ...pages.slice(index + 1)] : pages,
+      surveyZoneSelection: reveal && !(isSurveyPage(selection) && samePage(selection, page)) ? { kind: 'page', ...page } : selection
+    })
     void saveSurveyPreferences()
   },
   async setSurveyPageCollected(reference, collected, onApplied) {

@@ -471,7 +471,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       const existing = profileId && surveyPageReuseCandidates(before, input).find(candidate => candidate.profileId === profileId)
       if (existing) {
         intent.current += 1
-        if (!isSurveyPage(before.surveyZoneSelection) || !samePage(before.surveyZoneSelection, existing.page)) setSelection({ kind: 'page', ...existing.page })
+        before.recordSurveyPageOpen(existing.page, 'select')
         setError(null)
         return
       }
@@ -917,7 +917,9 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
               if (result.issues.length) setError(`[${requestId}] ${result.issues.map(issue => issue.message + ' ' + issue.recovery).join(' ')}`)
             }).catch(cause => setError(`[${requestId}] ${presentError(cause)}`))
         } }} composition={{ start: startComposition, canDrop: canCompose, drop: dropComposition }} model={list} titles={itemTitles} selectedZoneId={selectedZoneId}
-          selectionKey={!pageOpening && observeWork && selectionListed ? selectionKey : null} sidebarCollapsed={sidebarCollapsed}
+          selectionKey={!pageOpening && observeWork && selectionListed
+            ? pageSelection ? JSON.stringify([selectionKey, pageAddedAt[surveyPageKey(pageSelection)]]) : selectionKey
+            : null} sidebarCollapsed={sidebarCollapsed}
           visible={visible && !controlsCoverPage} renderItem={(zoneId, dragHandle, compositionEnabled) => {
           const zone = displayedItems.get(zoneId)
           if (!zone) return <div className="survey-item-row" data-survey-zone-id={zoneId} data-selected={selection?.zoneId === zoneId}>

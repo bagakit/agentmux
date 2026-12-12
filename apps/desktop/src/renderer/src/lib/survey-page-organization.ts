@@ -70,7 +70,7 @@ export function localDayStart(value: number): number {
   return date.setHours(0, 0, 0, 0)
 }
 
-/** Calendar buckets are a view over first admission, never a second order or a visit log. */
+/** One saved time per reference, initially admission and then its latest explicit open. */
 export function surveyPagesByDay(pages: readonly Page[], times: SurveyPageTimes, today: number): TimeSections {
   const days = new Map<number, SurveyPageGroup>()
   const current: Page[] = [], undated: Page[] = []
