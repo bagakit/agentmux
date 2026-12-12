@@ -357,6 +357,30 @@ describe('resource executor original native stream', () => {
     for (const pid of [oldPid, freshPid]) expect(() => process.kill(pid, 0)).toThrow()
   })
 
+  it('closes the owned native stdin only on explicit disposal when the signal alone has no effect', async () => {
+    const h = await fixture(), pid = Number((await h.initialize()).payload!.result!.pid)
+    const child = vi.mocked(spawn).mock.results.at(-1)!.value as ChildProcessWithoutNullStreams
+    expect(child.pid).toBe(pid)
+    const independent = await fixture(), otherPid = Number((await independent.initialize()).payload!.result!.pid)
+    h.executor.closeObservation()
+    expect(child.stdin.writableEnded).toBe(false)
+    let notifySignal!: () => void
+    const signalled = new Promise<void>(resolve => { notifySignal = resolve })
+    vi.spyOn(child, 'kill').mockImplementation(() => { notifySignal(); return true })
+    const exited = once(child, 'exit')
+    const closing = h.executor.dispose()
+    try {
+      await Promise.race([signalled, exited])
+      expect(child.stdin.writableEnded).toBe(true)
+    } finally {
+      if (!child.stdin.writableEnded) child.stdin.end()
+      await closing
+    }
+    expect(child.exitCode).toBe(0)
+    independent.send(1, 'echo')
+    expect((await independent.reply(1)).payload!.result!.pid).toBe(otherPid)
+  })
+
   it('retains the live original child and pending work after process errors without an exit', async () => {
     const h = await fixture(), pid = Number((await h.initialize()).payload!.result!.pid)
     const child = vi.mocked(spawn).mock.results.at(-1)!.value as ChildProcessWithoutNullStreams

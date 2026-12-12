@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,7 +24,7 @@ async function context(role: 'frontend' | 'executor' = 'frontend'): Promise<Agen
 function io() {
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() })
   const frames: any[] = []
-  const output = new Writable({ write(bytes, _encoding, done) { expect(input.setRawMode).toHaveBeenCalledWith(true); frames.push(JSON.parse(String(bytes))); done() } })
+  const output = new Writable({ write(bytes, _encoding, done) { expect(input.setRawMode).toHaveBeenCalledWith(true); frames.push(JSON.parse(String(bytes))); this.emit('frame'); done() } })
   cleanup.push(async () => { input.destroy(); output.destroy() })
   return { input, output, frames }
 }
@@ -127,6 +128,50 @@ it('reports each Provider qualification independently of helper launch and keeps
     expect(plan.notices?.every(notice => notice.providerId === 'codex' && notice.code && notice.message && notice.action)).toBe(true)
     expect(JSON.parse(plan.args.at(-1)!)).not.toHaveProperty('notices')
   }
+})
+
+it('keeps an unconfirmed initialization off the native connection and accepts the exact session on the original child', async () => {
+  const streams = io(), config = await context('executor')
+  config.executable = join(config.workspacePath, 'native-fixture')
+  await writeFile(config.executable, `#!${process.execPath}
+const seen = []
+const replies = { absent: null, missing: {}, empty: { sessionId: '' }, invalid: { sessionId: 1 },
+  mismatch: { sessionId: 'other' }, confirmed: { sessionId: 'original' } }
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method } = JSON.parse(line)
+  seen.push(id)
+  if (id === 'rejected') console.log(JSON.stringify({ id, error: { code: -32602, message: 'native rejection' } }))
+  else console.log(JSON.stringify({ id, result: method === 'initialize' ? replies[id] : seen }))
+})
+`, { mode: 0o700 })
+  const runner = await runCodexExecutionHelper(config, streams)
+  cleanup.push(() => runner.close())
+  const generation = 'original-generation'
+  const call = async (id: string, method: string, params?: object) => {
+    const from = streams.frames.length
+    streams.input.write(JSON.stringify({ type: 'request', generation, payload: { id, method, params } }) + '\n')
+    for (;;) {
+      const reply = streams.frames.slice(from).find(frame => frame.type === 'response' && frame.generation === generation && frame.payload.id === id)
+      if (reply) return reply.payload
+      await once(streams.output, 'frame')
+    }
+  }
+  const initialize = (id: string, resumeSessionId: string | null = null) =>
+    call(id, 'initialize', { clientName: 'codex-environment', resumeSessionId })
+  expect(await initialize('rejected')).toEqual({ id: 'rejected', error: { code: -32602, message: 'native rejection' } })
+  for (const id of ['absent', 'absent', 'missing', 'empty', 'invalid', 'mismatch']) {
+    expect(await initialize(id, id === 'mismatch' ? 'original' : null)).toMatchObject({ id, error: { code: -32603 } })
+  }
+  expect(await call('blocked', 'environment/status')).toMatchObject({ error: { code: -32002 } })
+  expect(streams.frames.filter(frame => frame.type === 'native-connection-ready')).toEqual([])
+  expect(streams.frames).toContainEqual({ type: 'diagnostic', scope: 'operation', generation, code: 'NATIVE_INITIALIZATION_UNCONFIRMED',
+    operation: { bindingId: config.bindingId, streamGeneration: generation, nativeRequestId: 'absent' } })
+  expect(await initialize('confirmed', 'original')).toEqual({ id: 'confirmed', result: { sessionId: 'original' } })
+  expect(await initialize('absent')).toMatchObject({ error: { code: -32603 } })
+  expect(await call('healthy', 'environment/status')).toEqual({
+    id: 'healthy', result: ['rejected', 'absent', 'missing', 'empty', 'invalid', 'mismatch', 'confirmed', 'healthy']
+  })
+  expect(streams.frames.filter(frame => frame.type === 'native-connection-ready')).toEqual([{ type: 'native-connection-ready', generation }])
 })
 
 it.each(['original-agent-on-B', undefined])('passes exact original claim %s and unconfigured control state into the actual native child, clearing stale resource credentials', async agentSessionId => {
