@@ -199,6 +199,11 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
     detailReturnFocus.current = selectedRow.current ?? searchInput.current
     setSelected(null); setSelectedDocument(null)
   }
+  const emptyHint = incomplete ? 'Narrow your search or open an original file. Existing files remain available.'
+    : search ? 'No saved knowledge or text documents match this search.'
+    : topic ? 'Keep useful references and conclusions from your discussions here.'
+    : categorySpaceId ? 'Find saved knowledge and files in this project.'
+    : 'Search across all Topics to find saved knowledge and original text documents.'
   const scopeLabel = topic
     ? [title, current.map(projectLabel).join(' · ') || 'Project not confirmed'].join(' · ')
     : categorySpaceId
@@ -211,7 +216,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
       {topic ? <button type="button" className="icon-button" aria-label="New knowledge" onClick={() => openEditor({ topicId: topic.id, topicLabel: topic.title, expectedResource: activeResource })}><ThemeActionCreateKnowledgeIcon size={14} /></button> : null}</header>
     <form className="topic-knowledge-search" role="search" onSubmit={event => { event.preventDefault(); setSubmission({ query: query.trim() }) }}>
       <ThemeActionSearchIcon size={14} aria-hidden="true" />
-      <TextInput ref={searchInput} type="text" aria-label={searchLabel} value={query} placeholder={categorySpaceId && !topic ? 'Search this project’s knowledge and files…' : 'Search knowledge and files…'} onChange={event => { setQuery(event.target.value); if (!event.target.value) clearSearch() }} onKeyDown={event => { if (event.key === 'Escape' && query && !isImeCompositionKeyDown(event)) { event.preventDefault(); event.stopPropagation(); clearSearch() } }} />
+      <TextInput ref={searchInput} type="text" aria-label={searchLabel} value={query} placeholder={categorySpaceId && !topic ? `${searchLabel}…` : 'Search knowledge and files…'} onChange={event => { setQuery(event.target.value); if (!event.target.value) clearSearch() }} onKeyDown={event => { if (event.key === 'Escape' && query && !isImeCompositionKeyDown(event)) { event.preventDefault(); event.stopPropagation(); clearSearch() } }} />
       {query ? <IconButton type="button" aria-label="Clear search" title="Clear search" onClick={clearSearch}><ThemeActionClearIcon size={12} /></IconButton> : null}
       <IconButton type="submit" className="topic-knowledge-search__submit" aria-label="Search" title="Search · Enter"><ThemeNavigationReturnIcon size={14} /></IconButton>
     </form>
@@ -248,7 +253,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], categorySpa
           <small><ThemeFileTextIcon size={11} aria-hidden="true" /><span title={[sourceTitle, document.target.path].filter(Boolean).join(' · ')}>{sourceTitle ? `${sourceTitle} · ` : ''}{document.target.path}</span></small>
         </button>
       })}</div>
-      {!loading && !hasResults ? <div className="topic-knowledge-empty"><ThemeActionSearchIcon size={20} aria-hidden="true" /><strong>{incomplete ? 'Some sources could not be searched' : search ? 'No matches' : topic ? 'A place for useful knowledge' : 'Find something worth keeping'}</strong><p className="topic-knowledge-hint">{incomplete ? 'Narrow your search or open an original file. Existing files remain available.' : search ? 'No saved knowledge or text documents match this search.' : topic ? 'Keep useful references and conclusions from your discussions here.' : 'Search across all Topics to find saved knowledge and original text documents.'}</p></div> : null}
+      {!loading && !hasResults ? <div className="topic-knowledge-empty"><ThemeActionSearchIcon size={20} aria-hidden="true" /><strong>{incomplete ? 'Some sources could not be searched' : search ? 'No matches' : topic ? 'A place for useful knowledge' : 'Find something worth keeping'}</strong><p className="topic-knowledge-hint">{emptyHint}</p></div> : null}
     </div>
     {selected ? <article className="topic-knowledge-entry" aria-label="Knowledge detail" onKeyDown={event => { if (event.key === 'Escape' && !isImeCompositionKeyDown(event)) { event.preventDefault(); event.stopPropagation(); closeDetail() } }}>
       <header><span><strong title={selected.title}>{selected.title}</strong><small>{selected.certainty}{selected.scope ? ` · ${selected.scope}` : ''}</small></span><IconButton type="button" aria-label="Edit knowledge" title="Edit knowledge" onClick={() => openEditor({ topicId: selected.topicId, topicLabel: selected.originalTitle ?? selected.topicId,
