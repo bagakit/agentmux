@@ -126,7 +126,7 @@ const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
 const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 type ScheduleThreads = Pick<ReturnType<typeof createMoteScheduleThreads>,
   'resource' | 'hasUnpreparedOccurrence' | 'dispatch' | 'reportingInput' | 'readHistory' |
-  'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching'>
+  'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching' | 'retainRetiredDispatch'>
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
 type PreparedAutomationTransfer = { receipt: AutomationTransfer; candidates: ContinuousProgressLoop[] }
@@ -1191,7 +1191,9 @@ export class ContinuousProgressLoopManager {
       const schedule = selected && isAgentSchedule(selected) ? selected : null
       if (schedule && (schedule.moteWork || occurrenceEdit)) await this.authorizeCaller(schedule, context)
       let input: ContinuousProgressInputReading | undefined
-      if (schedule?.lastInputRef) {
+      // Migration keeps the direct reference for its original operation only.
+      // Thread operations have independent input keys in schedule.history.
+      if (schedule?.lastInputRef && (!schedule.threadMigration || p.operationId === agentPromptInputId(schedule.lastInputRef.inputKey))) {
         try { input = await awaitUntilCancelled(async () => await this.futureInputs?.inspectInput?.({ ...schedule, ...schedule.originalAutomationTarget }), context?.signal ?? new AbortController().signal) }
         catch { /* This one observation is unknown; the original schedule remains. */ }
         input ??= projectContinuousProgressInput(schedule.lastInputRef, null)
@@ -2176,13 +2178,29 @@ export class ContinuousProgressLoopManager {
     const work = loop.moteWork ?? workspaceScheduleThread(loop)
     if (loop.pendingCompletion && (work?.kind === 'internal' || work?.kind === 'workspace')) {
       const latest = latestScheduleOccurrence(loop, checkAt)
-      if (latest > loop.nextCheckAt && this.moteThreads?.hasUnpreparedOccurrence(work, loopId, loop.nextCheckAt, loop.lastMotePublication)) {
+      if (latest > loop.nextCheckAt && this.moteThreads &&
+          loop.pendingCompletion.operationId === `scheduled/${loopId}/${loop.nextCheckAt}`) {
+        const unprepared = this.moteThreads.hasUnpreparedOccurrence(work, loopId, loop.nextCheckAt, loop.lastMotePublication)
         const source = loop.subscription ? await this.subscriptionSource(loop) : { action: 'continue' }
         if (!preparingCurrent()) return
-        if (source.action === 'continue') {
-          const { pendingCompletion: _preparation, ...unprepared } = loop
-          this.scheduler.replace(loopId, { ...unprepared, nextCheckAt: latest, lastOutcome: 'skipped',
-            lastDecision: 'Missed unprepared occurrences; only the latest due occurrence is eligible.' })
+        let advance = false
+        try {
+          advance = source.action === 'continue' && (unprepared || await this.moteThreads.retainRetiredDispatch(
+            work, loopId, loop.nextCheckAt, loop.workspacePath, preparingCurrent))
+        } catch (error) {
+          if (!preparingCurrent()) return
+          this.deferCheck(loopId, checkAt)
+          this.patch(loopId, { lastOutcome: 'unknown',
+            lastDecision: `Could not verify the original Thread dispatch. Its occurrence is retained. ${error instanceof Error ? error.message : String(error)}` })
+          return await this.persist(loopId)
+        }
+        if (!preparingCurrent()) return
+        if (advance) {
+          const { pendingCompletion: _preparation, ...prior } = loop
+          deliveryState.inputStarted = false
+          this.scheduler.replace(loopId, { ...prior, nextCheckAt: latest, lastOutcome: unprepared ? 'skipped' : 'unknown',
+            lastDecision: unprepared ? 'Missed unprepared occurrences; only the latest due occurrence is eligible.'
+              : 'The retired Run’s delivery remains unconfirmed in history. Checking the latest independent occurrence.' })
         }
       }
     } else refreshLatest()

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { closeSync, openSync, statSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -20,6 +21,8 @@ type Claim = ({ threadId: string; conversationId?: never; persistent?: true } |
   /** Only this preparation can change its Session. Consumed before handing the input to Core. */
   preparedAgentId?: string
   submission?: { owner: string; pid: number; phase: 'authorizing' | 'submitted' }
+  /** Frozen dispatch on a retired Run. Its effect is still unknown. */
+  retainedRunId?: string
   recap: { text: string; truncated: boolean }; accepted?: { runId: string; delivery: 'native-admitted' | 'terminal-confirmed' } }
 type SubmissionStart = { state: 'started'; claim: Claim } | { state: 'lost' }
 type Client = Pick<AgentMuxClient, 'ensureAgentContinuity' | 'inspectAgentCreation' | 'inspectAgentInput' |
@@ -217,7 +220,9 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         if (resumed.kind === 'resumed' || resumed.kind === 'reattachable') return resumed.session
         const ended = resumed.kind === 'unavailable' && ['run-ended', 'run-missing'].includes(resumed.evidence.kind) &&
           ['native-conversation-absent', 'provider-resume-unsupported'].includes(resumed.reason)
-        if (!ended && resumed.kind !== 'retired') return unconfirmed('The original Thread recovery is unconfirmed. Its inputs and Session are retained.')
+        if (!ended && resumed.kind !== 'retired') {
+          return unconfirmed(`The original Thread recovery is unconfirmed (${resumed.reason}). Its inputs and Session are retained.`)
+        }
       } else if (source.kind !== 'retired-agent') return unconfirmed('The original Thread creation is still unconfirmed.')
     }
     if (!original || original.sessionId) {
@@ -249,10 +254,13 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
   const key = (claim: Claim, operationId: string) => ({
     kind: 'prompt' as const, agentSessionId: claim.sessionId, expectedRun: claim.run, submissionId: operationId
   })
-  function deliveryOf(receipt: Awaited<ReturnType<Client['inspectAgentInput']>>, claim: Claim, operationId: string) {
-    if (receipt?.persistence !== 'confirmed' || receipt.key.kind !== 'prompt' ||
-        receipt.key.agentSessionId !== claim.sessionId || receipt.key.expectedRun.runId !== claim.run.runId ||
-        receipt.key.submissionId !== operationId) return undefined
+  type Receipt = Awaited<ReturnType<Client['inspectAgentInput']>>
+  function originalReceipt(receipt: Receipt, claim: Claim, operationId: string) {
+    return receipt?.persistence === 'confirmed' && isDeepStrictEqual(receipt.key, key(claim, operationId)) &&
+      isDeepStrictEqual(receipt.control.ref.key, receipt.key)
+  }
+  function deliveryOf(receipt: Receipt, claim: Claim, operationId: string) {
+    if (!receipt || !originalReceipt(receipt, claim, operationId)) return undefined
     if (receipt.status === 'not-applied' || receipt.status === 'stopped')
       return { state: 'refused' } as const
     const delivery = receipt.status === 'terminal-confirmed' ? 'terminal-confirmed'
@@ -260,14 +268,18 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     if (delivery) return { state: 'accepted', accepted: { delivery, runId: agentInputDeliveryKey(receipt.control).expectedRun.runId } } as const
   }
 
-  async function inputFacts(claim:Claim, operationId:string) {
-    const receipt=await client().inspectAgentInput({key:key(claim,operationId)})
-    const original=receipt?.admission
-    const outcome=deliveryOf(receipt,claim,operationId)
-    if (!receipt || !original?.admission || outcome?.state!=='accepted' || outcome.accepted.runId!==claim.accepted?.runId) return
-    const delivered=agentInputDeliveryKey(receipt.control)
-    if (delivered.kind==='prompt' && original.run.runId===claim.accepted.runId && original.agentSessionId===claim.sessionId)
-      return projectContinuousProgressInputFacts(original,original.admission,delivered)
+  async function inputFacts(claim: Claim, operationId: string): Promise<ReturnType<typeof projectContinuousProgressInputFacts> | undefined> {
+    const receipt = await client().inspectAgentInput({ key: key(claim, operationId) })
+    if (!receipt || !originalReceipt(receipt, claim, operationId)) return
+    const delivered = agentInputDeliveryKey(receipt.control)
+    const runId = claim.accepted?.runId ?? claim.retainedRunId
+    if (delivered.kind !== 'prompt' || delivered.expectedRun.runId !== runId) return
+    const outcome = deliveryOf(receipt, claim, operationId)
+    if (!claim.accepted && outcome?.state === 'refused')
+      return { delivery: 'not-applied', nativeResult: { state: 'unknown' } } as const
+    const original = receipt.admission
+    if (outcome?.state === 'accepted' && original?.admission && original.run.runId === runId && original.agentSessionId === claim.sessionId)
+      return { ...projectContinuousProgressInputFacts(original, original.admission, delivered), delivery: outcome.accepted.delivery }
   }
 
   // Only identity crosses a generation. Recap and input history stay scoped to the original rule.
@@ -398,6 +410,32 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         return occurrenceOf(released)
       }
       return occurrenceOf(outcome?.state === 'accepted' ? confirm(scheduleId, occurrenceAt, claim, outcome.accepted) : claim)
+    },
+    // A later occurrence has its own authority. Only a frozen dispatch that can
+    // no longer write to its exact delivery Run may leave the scheduler cursor.
+    async retainRetiredDispatch(work: InternalScheduleThread, scheduleId: string, at: number, expectedPath: string, current: () => boolean) {
+      const address = conversationKey(work, scheduleId, at)
+      const claim = claimAt(scheduleId, at)
+      if (!claim || claim.accepted || claim.threadId !== address || claim.submission?.phase !== 'submitted') return false
+      const operationId = moteScheduleInputOperationId(scheduleId, at)
+      const core = client()
+      const receipt = await core.inspectAgentInput({ key: key(claim, operationId) })
+      if (!receipt || !originalReceipt(receipt, claim, operationId) || receipt.status !== 'unknown' || receipt.admissionFailure ||
+          receipt.continuation || (!receipt.admission && receipt.control.handoff) ||
+          receipt.control.state !== 'dispatch-authorized' || !receipt.control.gateId || receipt.observation !== 'closed' ||
+          !isDeepStrictEqual(receipt.control.ref, receipt.ref) || core.isObservingAgentInput?.(receipt.ref) !== false) return false
+      const delivery = agentInputDeliveryKey(receipt.control)
+      if (delivery.kind !== 'prompt' || delivery.agentSessionId !== claim.sessionId || delivery.submissionId !== operationId) return false
+      const runId = delivery.expectedRun.runId
+      const session = await core.inspectAgentCreation(claim.sessionId)
+      if (session.kind !== 'agent' || session.agentSessionId !== claim.sessionId || session.workspacePath !== expectedPath ||
+          session.inputEpoch !== claim.inputEpoch || session.run.runId === runId ||
+          !session.retiredRuns.some(run => run.runId === runId) || !current()) return false
+      // Save the history pointer before moving the cursor. A lost save or a
+      // concurrent settlement leaves the original occurrence in charge.
+      if (claim.retainedRunId) return claim.retainedRunId === runId
+      replacePending(scheduleId, at, claim, { ...claim, retainedRunId: runId })
+      return true
     },
     hasUnpreparedOccurrence(work: InternalScheduleThread, scheduleId: string, at: number, previous?: MoteWorkPublication) {
       try {
@@ -581,7 +619,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
             return unconfirmed(`The original Thread Session recovery is ${'reason' in recovered ? recovered.reason : recovered.kind}; the original input is retained.`)
         }
       }
-      if (receipt?.persistence === 'confirmed' && receipt.continuation) {
+      if (receipt?.continuation && originalReceipt(receipt, claim, operationId) && isDeepStrictEqual(receipt.control.ref, receipt.ref)) {
         await assertInputAllowed()
         receipt = await client().rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, inputContext)
       } else if (!receipt) {
@@ -636,9 +674,14 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       const outcome = deliveryOf(receipt, claim, operationId)
       if (outcome?.state === 'refused') throw new AutomaticInputNotDispatchedError('Core confirmed this Thread occurrence was not delivered.')
       if (!outcome) {
-        const reason = receipt?.control.waiting?.reason
+        const exact = receipt && originalReceipt(receipt, claim, operationId) ? receipt : undefined
+        const waiting = exact?.control.waiting
+        const initialization = waiting && 'initialization' in waiting ? waiting.initialization : undefined
+        const reason = !exact ? 'The exact durable Core receipt is unavailable.'
+          : waiting ? `Core: ${waiting.reason}${initialization ? ' (' + initialization.reason + ')' : ''}. Wake: ${waiting.wake}.`
+          : `Core: ${exact.control.state}, ${exact.status}, ${exact.observation}.`
         return unconfirmed('The original Thread input has not been confirmed. Its exact occurrence and Run are retained for reconciliation.' +
-          (reason ? ' ' + reason : ''))
+          ' ' + reason)
       }
       confirm(scheduleId, occurrenceAt, claim, outcome.accepted)
       return { ...reference, runId: outcome.accepted.runId }
@@ -658,7 +701,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         throw new AgentMuxError('The cursor does not belong to the original Thread history window.', 'INVALID_CONTROL_REQUEST')
       const limit = scheduleHistoryPageSize(query)
       const rows = read(db => db.prepare(
-        'SELECT occurrence,body FROM inputs WHERE schedule=? AND accepted=1 AND occurrence>=? AND occurrence<? ORDER BY occurrence DESC LIMIT ?'
+        `SELECT occurrence,body FROM inputs WHERE schedule=? AND occurrence>=? AND occurrence<?
+          AND (accepted=1 OR json_extract(body,'$.retainedRunId') IS NOT NULL) ORDER BY occurrence DESC LIMIT ?`
       ).all(scheduleId, from, cursor, limit + 1)) ?? []
       const result: ScheduleHistoryReading = { coverage: latest && !claimAt(scheduleId, latest.occurrenceAt)?.accepted ? 'unconfirmed' : 'recorded-inputs', entries: [],
         nextCursor: rows.length > limit ? cursorPrefix + rows[limit - 1]!.occurrence : null }
@@ -668,12 +712,15 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         const claim = decode<Claim>(row)!
         const occurrenceAt = Number(row.occurrence)
         const operationId = moteScheduleInputOperationId(scheduleId, occurrenceAt)
-        const { delivery, runId } = claim.accepted!
+        const runId = claim.accepted?.runId ?? claim.retainedRunId!
+        let delivery: ScheduleHistoryEntry['delivery'] = claim.accepted?.delivery ?? 'unconfirmed'
         let nativeResult: ScheduleHistoryEntry['nativeResult'] = { state: 'unknown' }
         try {
-          const facts=await inputFacts(claim,operationId)
-          if (facts) nativeResult=facts.nativeResult
-          else result.coverage='unconfirmed'
+          const facts = await inputFacts(claim, operationId)
+          if (facts) {
+            nativeResult = facts.nativeResult
+            if (!claim.accepted) delivery = facts.delivery
+          } else result.coverage = 'unconfirmed'
         } catch {
           result.coverage = 'unconfirmed'
         }
