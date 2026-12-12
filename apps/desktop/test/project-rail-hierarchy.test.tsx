@@ -202,9 +202,11 @@ it('keeps the known pinned Topic openable during discovery failure and restores 
   await act(async () => retry.click())
   expectTopicCount(1)
   expect(container!.querySelector('[aria-label="Retry Topic discovery"]')).toBeNull()
-  expect(overview.querySelector('small')?.textContent).toBe('1 match')
+  expect(overview.querySelector('small')?.textContent).toBe('1 shown')
   await search('No retained topic matches this phrase')
-  expect(overview.querySelector('small')?.textContent).toBe('0 matches')
+  expect(overview.querySelector('small')).toBeNull()
+  expect(overview.getAttribute('aria-description')).toBeNull()
+  expect(overview.disabled).toBe(false)
   await search('')
   expect(overview.querySelector('small')?.textContent).toBe('1')
 })
@@ -271,6 +273,38 @@ it('reuses Project membership across search and directory status changes until a
   await refresh([pinned])
   expectTopicCount(1)
   expect(reads).toBeGreaterThan(0)
+})
+
+it('keeps filtered disclosure parents reachable without suggesting a collapse action', async () => {
+  await mount()
+  const saved = useAppStore.getState().collapsedProjectGroups
+  for (const [query, parent, child] of [
+    ['Mote', 'space:motes', 'topic:launcher:leader'],
+    ['Work', 'space:project-groups', 'project-group:work-group']
+  ] as const) {
+    await search(query)
+    const heading = navigationRow(parent)
+    const row = navigationRow(child)
+    expect(heading.getAttribute('aria-disabled')).toBe('true')
+    expect(heading.getAttribute('aria-expanded')).toBe('true')
+    expect(heading.getAttribute('aria-description')).toContain('Clear search to collapse')
+    expect(heading.title).toBe('Clear search to collapse')
+    expect(navigationRow('space:topics').getAttribute('aria-disabled')).toBeNull()
+    await act(async () => heading.click())
+    expect(useAppStore.getState().collapsedProjectGroups).toEqual(saved)
+    row.focus()
+    await key(row, 'ArrowLeft')
+    expect(document.activeElement).toBe(heading)
+    await key(heading, 'ArrowRight')
+    expect(document.activeElement).toBe(row)
+    await search('')
+    expect(heading.getAttribute('aria-disabled')).toBeNull()
+    expect(heading.title).toBe('')
+    await act(async () => heading.click())
+    expect(row.isConnected).toBe(false)
+    await act(async () => heading.click())
+    expect(navigationRow(child)).toBeDefined()
+  }
 })
 
 it('weakens continuous path groups without removing their project identity or collapse control', async () => {
