@@ -1,3 +1,4 @@
+import { HumanContextLauncher } from './human-context/HumanContextLauncher'
 import { HostBadge } from './HostBadge'
 import { hostIdentityProjection } from '../lib/region-execution-host'
 import { type CSSProperties, createContext, useContext, useEffect, useRef, useState } from 'react'
@@ -304,6 +305,7 @@ export function SurfaceSwitch({ settingsOpen = false, onCloseSettings }: {
         <div className="surface-navigation__surfaces" role="group" aria-label="Work surfaces">
           {SURFACE_NAVIGATION_PLUGINS.filter((plugin) => plugin.kind === 'surface' && plugin.navigationContext === 'work').map(renderPlugin)}
         </div>
+        <HumanContextLauncher />
         <div className="surface-navigation__utilities" role="group" aria-label="Survey and Recall">
           {SURFACE_NAVIGATION_PLUGINS.filter((plugin) => plugin.kind === 'surface' && plugin.navigationContext === 'survey').map(renderPlugin)}
         </div>

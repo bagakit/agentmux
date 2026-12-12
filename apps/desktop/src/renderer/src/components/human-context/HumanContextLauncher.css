@@ -1,0 +1,19 @@
+.human-context-dialog.dialog-surface {
+  position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
+  width: min(1140px, calc(100vw - 48px)); height: min(850px, calc(100dvh - 56px)); max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column; padding: 0; overflow: hidden; color: var(--text);
+}
+.human-context-heading { flex: none; display: flex; gap: 10px; align-items: center; min-height: 52px; padding: 0 15px 0 18px; border-bottom: 1px solid var(--line-soft); }
+.human-context-heading > svg { color: var(--green); }
+.human-context-heading h2 { margin: 0; line-height: 1.4; font-weight: 600; font-size: 15px; }
+.human-context-heading p { margin: 0 auto 0 0; color: var(--text-3); font-size: var(--fs-meta); }
+.human-context-dialog > p { margin: auto; }
+@media (max-width: 720px) {
+  .human-context-dialog.dialog-surface { width: calc(100vw - 18px); height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); }
+  .human-context-heading { gap: 7px; padding: 0 10px; }
+}
+@media (max-width: 484px) {
+  .human-context-heading p { width: 0; height: 0; overflow: hidden; }
+  .human-context-heading > svg { display: none; }
+  .human-context-heading h2 { font-size: 13px; }
+}

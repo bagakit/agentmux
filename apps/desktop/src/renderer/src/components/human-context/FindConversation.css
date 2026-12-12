@@ -14,6 +14,7 @@
 .inbox-find h2 { margin: 0; font-size: 1.25rem; color: var(--text); }
 .inbox-find .context-settings > button, .inbox-find__save > button { justify-self: start; }
 .inbox-find__save {
+  overflow-wrap: anywhere;
   display: grid;
   justify-items: start;
   gap: var(--sp-3);

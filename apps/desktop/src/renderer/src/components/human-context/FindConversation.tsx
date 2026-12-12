@@ -11,13 +11,13 @@ import { ConversationPicker, conversationId, useConversationPicker, type Convers
 import './FindConversation.css'
 
 type FindProps = {
-  busy: boolean
+  collecting(source: HumanSource['source']): boolean
   onBack(): void
   onOpen(item: HumanSource, collect: boolean): void
 }
 
 /** The personal directory stores a target, never a grant. Only the reader starts collection. */
-export function FindConversation({ busy, onBack, onOpen }: FindProps) {
+export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
   const [account, verify] = useState<UserContextResultMap['context.account']>()
   const [choice, choose] = useState<ConversationChoice>()
   const [retention, retain] = useState<HumanSource['retention']>('full')
@@ -26,6 +26,7 @@ export function FindConversation({ busy, onBack, onOpen }: FindProps) {
   const action = useSettingsSave()
   const channelId = conversationId(choice)
   const ready = account && validChannelId(account.adapterId, channelId)
+  const busy = !!ready && collecting({ ...account, channelId })
   const mounted = useRef(false)
   useLayoutEffect(() => {
     mounted.current = true
@@ -62,7 +63,7 @@ export function FindConversation({ busy, onBack, onOpen }: FindProps) {
           {error && <div role="alert">{error} <Button onClick={reload}>Retry capabilities</Button></div>}
           <ConversationPicker picker={picker} choice={choice} onSelect={select}>
             {ready && <div className="inbox-find__save">
-              <p>Collect one page on this Host. New sources are on demand. No access is granted to a Mote.</p>
+              <p>Account <bdi>{account.accountId}</bdi> · Collect one page on this Host. New sources are on demand. No access is granted to a Mote.</p>
               <SegmentedControl aria-label="Keep from new messages" value={retention}
                 options={[{ value: 'full', label: 'Full messages' }, { value: 'metadata', label: 'Metadata only' }]}
                 onValueChange={value => { retain(value); action.resolve() }} />
@@ -71,7 +72,7 @@ export function FindConversation({ busy, onBack, onOpen }: FindProps) {
               <p>Existing sources keep their settings. If paused, set to a different retention level or backfilling, only saved messages open.</p>
               {action.state === 'error' && <p role="alert">{action.error || 'Could not confirm the saved source. Try again.'}</p>}
               <Button variant="primary" onClick={save} disabled={busy || action.saving}>
-                {action.saving ? 'Saving…' : 'Save and collect'}
+                {busy ? 'Collecting…' : action.saving ? 'Saving…' : 'Save and collect'}
               </Button>
             </div>}
           </ConversationPicker>
