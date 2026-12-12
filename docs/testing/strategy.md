@@ -491,6 +491,7 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 | --- | --- | --- |
 | 后台 Tab 和窗口变化是否打断其他工作面 | `pnpm test:renderer-input-retention` | 固定一次改动，放大保留面板，分别检查[选择器求值](../../apps/desktop/test/retained-consumer-notifications.test.tsx)和[实际提交](../../apps/desktop/test/renderer-fanout-cost.test.tsx)。独立网页还要核对展示注册、可见区域和租约归还。 |
 | 快速切换后谁归还迟到的对话页 | `pnpm test:conversation-reading-cost` | [原始读取与路由](../../packages/core/test/vitest.conversation-route-owner.config.mts)共用签发方。取消新读取时验证原窗口归还，借用已有窗口时验证原读者继续阅读。 |
+| 窗口退到后台后终端能否合批和及时应答 | [隐藏窗口调度验证](../../apps/desktop/scripts/verify-terminal-work-yield.mjs)与[实时队列测试](../../apps/desktop/test/terminal-live-queue-cost.test.tsx) | 在开启限速的真实隐藏窗口复现普通计时器延迟，核对同窗共享唤醒和最后一包。再用原终端分别验证到期、查询抢占、唤醒失败和迟到回执。记录入队事件、实际写入与绘制，分别判断。 |
 | 真实输入、切换和阅读是否被后台负载拖慢 | [装机前台测试](../../apps/desktop/scripts/verify-terminal-product-response.mjs)的 `--foreground` 模式 | 核对实际焦点、后台进展、正文与可见回显。内存另按上文的代表工作面双场长测取证。 |
 
 按[前台交互优先](../design/behavior/shared-rules.md#前台交互优先)选择受影响的操作。在同一候选、设备和原工作面上配对测量后台空闲与繁忙两组。固定前台动作，只增加其他任务的输出、历史读取或持久写入。记录实际重叠区间、后台完成量、失败与总请求数。未形成竞争、暂停后台任务或丢弃输出的样本不能证明隔离有效。
