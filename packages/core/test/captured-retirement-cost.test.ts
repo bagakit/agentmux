@@ -6,8 +6,8 @@ import{DatabaseSync,type SQLInputValue}from'node:sqlite'
 import{execFileSync}from'node:child_process'
 import{AgentMuxFileAgentSessionStore}from'../src/agent-session-store.js'
 import{commitCapturedMutation}from'../src/captured-history.js'
-import{rebuildCapturedOrder}from'../src/captured-history-order.js'
-import{capturedStorageSession}from'./helpers/captured-history-fixture.js'
+import{capturedOrderCut,rebuildCapturedOrder}from'../src/captured-history-order.js'
+import{capturedStorageSession,mixedToolOutput}from'./helpers/captured-history-fixture.js'
 const closes:Array<()=>Promise<void>|void>=[]
 afterEach(async()=>{vi.restoreAllMocks();for(const close of closes.splice(0).reverse())await close()})
 
@@ -22,19 +22,35 @@ it.each([false, true])('reuses overflow pages on a committed large replacement (
  const write = (output: string, updatedAt: number) => store.applyTimelineMutation({
   type: 'upsert', agentSessionId: session.agentSessionId, item: { ...item, toolOutput: output, updatedAt }
  })
- const pageCount = () => {
+ const allocation = () => {
   const db = new DatabaseSync(store.path, { readOnly: true })
-  try { return Number(db.prepare('PRAGMA page_count').get()!.page_count) }
+  try {
+   const row = db.prepare(`SELECT page_count, page_size, freelist_count,
+     (SELECT max(octet_length(item_json)) FROM captured_record_versions) AS bytes
+     FROM pragma_page_count, pragma_page_size, pragma_freelist_count`).get()!
+   return { pages: Number(row.page_count), used: Number(row.page_count) - Number(row.freelist_count),
+    bodyPages: Number(row.bytes) / Number(row.page_size) }
+  }
   finally { db.close() }
  }
- const first = await write('original result\n' + 'a'.repeat(64 * 1024), 1)
- if (prepared) {
-  const db = new DatabaseSync(store.path)
-  try { rebuildCapturedOrder(db, session.agentSessionId) }
-  finally { db.close() }
- }
- const pagesBefore = pageCount()
- const cap = pagesBefore + 2
+ const empty = allocation()
+ const original = mixedToolOutput('original', 1536)
+ await store.readCapturedHistory(session.agentSessionId, { limit: 1 })
+ const db = new DatabaseSync(store.path)
+ closes.push(() => db.close())
+ // Model a pre-index stream as well as a normal FileStore with a published cut.
+ const first = prepared ? await write(original, 1) : commitCapturedMutation(db, {
+  type: 'upsert', agentSessionId: session.agentSessionId, item: { ...item, toolOutput: original }
+ })
+ expect((await store.readCapturedHistory(session.agentSessionId, { limit: 1 })).records).toEqual([{
+  item: { ...item, toolOutput: original }, firstSequence: 1, sequence: 1, revision: first.position.revision
+ }])
+ if (prepared) rebuildCapturedOrder(db, session.agentSessionId)
+ expect(Boolean(capturedOrderCut(db, session.agentSessionId, first.stream))).toBe(prepared)
+ const before = allocation()
+ expect(before.used - empty.used).toBeGreaterThan(2)
+ expect(before.bodyPages).toBeGreaterThan(before.pages - before.used + 3)
+ const cap = before.pages + 2
  let transactionsUnderCap = 0
  const exec = DatabaseSync.prototype.exec
  vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
@@ -44,12 +60,14 @@ it.each([false, true])('reuses overflow pages on a committed large replacement (
   }
   return exec.call(this, sql)
  })
- const replacement = 'changed result 中🙂\n' + 'b'.repeat(64 * 1024)
+ const replacement = 'changed result 中🙂\n' + mixedToolOutput('replacement', 1536)
  const latest = await write(replacement, 2)
  expect(transactionsUnderCap).toBeGreaterThan(0)
  // An index or table leaf can split. A second set of overflow pages cannot fit
  // in this allowance if the original body is retired after the INSERT.
- expect(pageCount() - pagesBefore, 'captured-overflow-pages-reused').toBeLessThanOrEqual(2)
+ const after = allocation()
+ expect(after.bodyPages).toBeGreaterThan(before.pages - before.used + 3)
+ expect(after.pages - before.pages, 'captured-overflow-pages-reused').toBeLessThanOrEqual(2)
  expect(latest.position).toMatchObject({ id: item.id, firstSequence: 1, sequence: 2 })
  const reopened = new AgentMuxFileAgentSessionStore(store.path)
  const exact = (commit: typeof first) => reopened.readCapturedHistory(session.agentSessionId, {
@@ -68,8 +86,13 @@ it('actual retirement and unavailable exact-version seeks remain indexed as reta
  const store=new AgentMuxFileAgentSessionStore(join(root,'sessions.sqlite')),session=capturedStorageSession(root)
  await store.compareAndSwap(null,session)
  const item={id:'growing-head',agentSessionId:session.agentSessionId,kind:'tool_call' as const,source:'native-hook' as const,status:'streaming' as const,title:'Original process',content:'a'.repeat(4096),createdAt:1,updatedAt:1}
- const first=await store.applyTimelineMutation({type:'upsert',agentSessionId:session.agentSessionId,item})
+ // Seed the same unprepared stream as the batched writer below. A FileStore
+ // first append would publish ordering witnesses that raw commits cannot advance.
+ await store.readCapturedHistory(session.agentSessionId, { limit: 1 })
  const db=new DatabaseSync(store.path);closes.push(()=>db.close())
+ db.exec('BEGIN')
+ const first=commitCapturedMutation(db,{type:'upsert',agentSessionId:session.agentSessionId,item})
+ db.exec('COMMIT')
  const observed:Array<{kind:string;sql:string;parameters:SQLInputValue[]}>=[],prepare=DatabaseSync.prototype.prepare
  vi.spyOn(DatabaseSync.prototype,'prepare').mockImplementation(function(this:DatabaseSync,sql:string){
   const statement=prepare.call(this,sql),kind=sql.startsWith("UPDATE captured_record_versions SET item_json='null'")?'retirement':sql.includes('INDEXED BY captured_exact_version')?'exact':undefined
@@ -81,7 +104,18 @@ it('actual retirement and unavailable exact-version seeks remain indexed as reta
  })
  const costs:unknown[]=[];let revision=0
  for(const grow of[1,128,896]){
-  db.exec('BEGIN');for(let index=0;index<grow;index++)commitCapturedMutation(db,{type:'upsert',agentSessionId:session.agentSessionId,item:{...item,content:String(++revision).padEnd(4096,'x')}});db.exec('COMMIT')
+  // Only bulk history is seeded in one transaction. Measure the actual
+  // FileStore replacement and its own SQL at every checkpoint.
+  const next = () => ({type:'upsert' as const,agentSessionId:session.agentSessionId,item:{...item,content:String(++revision).padEnd(4096,'x')}})
+  db.exec('BEGIN')
+  for(let index=1;index<grow;index++)commitCapturedMutation(db,next())
+  db.exec('COMMIT')
+  observed.length = 0
+  const change = next()
+  const latest = await store.applyTimelineMutation(change)
+  expect(latest.position).toMatchObject({ firstSequence: 1, sequence: revision + 1 })
+  const head = await store.readCapturedHistory(session.agentSessionId, { limit: 1 })
+  expect(head.records).toEqual([{ item: change.item, firstSequence: 1, sequence: revision + 1, revision: latest.position.revision }])
   const page=await store.readCapturedHistory(session.agentSessionId,{epoch:first.stream.epoch,recordId:item.id,recordRevision:first.position.revision})
   expect(page.records).toMatchObject([{item:null,recordId:item.id,sequence:1}])
   const queries=['retirement','exact'].map(kind=>[...observed].reverse().find(query=>query.kind===kind)!)
@@ -99,13 +133,14 @@ for query in x['queries']:
  costs.append({'kind':query['kind'],'steps':n[0],'rows':len(rows),'plan':c.execute('EXPLAIN QUERY PLAN '+query['sql'],query['parameters']).fetchall()})
  print('',end='')
 print(json.dumps(costs));c.close()`],{input:JSON.stringify({path:store.path,queries}),encoding:'utf8'}))
-  const bodies=prepare.call(db,"SELECT COUNT(*) AS versions,SUM(typeof(item_json)='text' AND item_json!='null') AS bodies,SUM(CASE WHEN item_json='null' THEN 0 ELSE octet_length(item_json) END) AS logicalBodyBytes FROM captured_record_versions WHERE session_id=? AND epoch=?").get(session.agentSessionId,first.stream.epoch)!
+  const bodies=prepare.call(db,"SELECT COUNT(*) AS versions,SUM(item_json!='null') AS bodies,SUM(item_json='null') AS retired,SUM(CASE WHEN item_json='null' THEN 0 ELSE octet_length(item_json) END) AS storedBodyBytes FROM captured_record_versions WHERE session_id=? AND epoch=?").get(session.agentSessionId,first.stream.epoch)!
   expect(bodies.versions).toBe(revision+1);expect(bodies.bodies).toBe(1)
+  expect(bodies.retired).toBe(revision)
   expect(sample.find((row:{kind:string})=>row.kind==='retirement').plan.some((row:unknown[])=>String(row[3]).includes('(session_id=? AND epoch=? AND sequence=?)'))).toBe(true)
   expect(sample.find((row:{kind:string})=>row.kind==='exact').plan.some((row:unknown[])=>String(row[3]).includes('captured_exact_version'))).toBe(true)
   costs.push({revision,queries,sample,bodies})
  }
  const exactSteps=costs.map(row=>(row as{sample:Array<{kind:string;steps:number}>}).sample.find(row=>row.kind==='exact')!.steps)
  expect(exactSteps.at(-1)!).toBeLessThanOrEqual(exactSteps[0]!*1.2)
- if(process.env.CAPTURED_G_COST_FACTS)await writeFile(process.env.CAPTURED_G_COST_FACTS,JSON.stringify({costs,boundary:'Actual current FileStore writer/read SQL; Python readonly VM steps and actual query plans, logical original DB body bytes. Not whole-App timings or physical reclaim.'},null,2)+'\n')
+ if(process.env.CAPTURED_G_COST_FACTS)await writeFile(process.env.CAPTURED_G_COST_FACTS,JSON.stringify({costs,boundary:'Actual current FileStore writer/read SQL; Python readonly VM steps and actual query plans, stored body bytes excluding retired versions. Not whole-App timings or physical reclaim.'},null,2)+'\n')
 })

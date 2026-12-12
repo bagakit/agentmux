@@ -8,6 +8,12 @@ import { fixtureEpoch as _historyFixtureEpoch } from '../../../../test/fixture-v
 export const capturedStorageSessionId = 'captured-storage-original'
 export const capturedStorageRunId = 'captured-storage-original-run'
 
+/** Stable fields and distinct values keep even compressed results on overflow pages. */
+export function mixedToolOutput(seed: string, lines = 1024): string {
+  return Array.from({ length: lines }, (_, index) =>
+    'result ' + index + ' ' + createHash('sha256').update(seed + '/' + index).digest('hex') + '\n').join('')
+}
+
 export function capturedStorageSession(root: string, id = capturedStorageSessionId): AgentMuxStoredAgentSession {
   return { kind: 'agent', agentSessionId: id, hostId: 'local', providerId: 'codex', executorId: 'codex',
     workspacePath: root, run: { runId: id === capturedStorageSessionId ? capturedStorageRunId : `run:${id}` }, retiredRuns: [],

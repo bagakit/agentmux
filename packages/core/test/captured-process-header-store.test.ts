@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { commitCapturedMutation, readCapturedProcessHistory, readCapturedHistoryOpening } from '../src/captured-history.js'
-import { capturedStorageRecords, capturedStorageSession } from './helpers/captured-history-fixture.js'
+import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
 import type { AgentTimelineItem } from '../src/types.js'
 
 const cleanup: Array<() => Promise<void> | void> = []
@@ -25,6 +25,7 @@ async function fixture() {
   const db = new DatabaseSync(path)
   cleanup.push(() => db.close())
   const [message, step, state] = capturedStorageRecords(1, 64 * 1024, id) as [AgentTimelineItem, AgentTimelineItem, AgentTimelineItem]
+  step.toolOutput = mixedToolOutput(step.id, 1536)
   const write = (item: AgentTimelineItem) => store.applyTimelineMutation({ type: 'upsert', agentSessionId: id, item })
   return { id, path, store, db, write, message, step, state, session }
 }
@@ -75,8 +76,10 @@ it('opens and seeks eligible process versions without reading their overflow pag
   expect(initial.pageMisses).toBeLessThan(20)
   const read = { throughSequence: selected.stream.sequence, epoch: first.stream.epoch, limit: 2 }
   const originals = await f.store.readCapturedHistory(f.id, read)
-  expect(originals.records).toHaveLength(2)
-  expect(originals.records.every(r => r.item?.toolOutput === f.step.toolOutput)).toBe(true)
+  expect(originals.records).toEqual([
+    { item: { ...f.step, id: 'second-step' }, firstSequence: 2, sequence: 2, revision: selected.position.revision },
+    { item: f.step, firstSequence: 1, sequence: 1, revision: first.position.revision }
+  ])
   const full = cost(f.path, trace.splice(0))
   expect(full.pageMisses).toBeGreaterThan(initial.pageMisses + 20)
 
