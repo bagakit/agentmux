@@ -38,7 +38,7 @@ export class TerminalLiveDelivery {
     queueWait: timing(), compose: timing()
   }
   private queuedAt: number | undefined
-  private nextBatchAt = 0
+  private activeUntil = 0
   private release: (() => void) | undefined
 
   private recordPeak() {
@@ -55,25 +55,31 @@ export class TerminalLiveDelivery {
 
   admit(item: TerminalLiveChange, continuous: boolean) {
     const { queue, cost } = this
-    cost.evictedBytes += queue.admit(item)
     if ('dataBytes' in item) {
       this.queuedAt ??= performance.now()
       cost.events++
       cost.bytes += item.dataBytes.byteLength
     }
+    cost.evictedBytes += queue.admit(item)
     this.recordPeak()
     // Even an empty native mark list still needs live parsing for client-owned effects.
     const canWait = continuous && 'dataBytes' in item && item.queryEndBytes?.length === 0 && !item.cancelBytes?.length && !queue.batchReady
-    if (!canWait || (this.release && performance.now() >= this.nextBatchAt)) this.flush()
+    if (!canWait || (this.release && performance.now() >= this.batchDeadline)) this.flush()
   }
 
-  // Only the drain owner waits. New bytes never reset its deadline.
+  // The previous dispatch determines idleness. Only the oldest pending byte
+  // sets the deadline, even if the previous write has yet to acknowledge.
+  private get batchDeadline() {
+    return this.queuedAt !== undefined && this.queuedAt < this.activeUntil
+      ? this.queuedAt + TERMINAL_BATCH_INTERVAL_MS : 0
+  }
+
   waitForBatch(wait: BatchTimer): Promise<void> | undefined {
-    const now = performance.now(), delay = this.nextBatchAt - now
+    const now = performance.now(), deadline = this.batchDeadline, delay = deadline - now
     if (delay <= 0) return
     // A retained terminal can move to a different DOM. Its timers still run in this realm.
     const hidden = document.visibilityState === 'hidden'
-    const waiters = hidden ? joinHiddenWake(now, this.nextBatchAt, wait) : undefined
+    const waiters = hidden ? joinHiddenWake(now, deadline, wait) : undefined
     if (hidden && !waiters) return
     return new Promise<void>(resolve => {
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -95,7 +101,7 @@ export class TerminalLiveDelivery {
   flush() {
     // An urgent item can arrive while the previous parser callback is still pending.
     // Later ordinary bytes must not rearm this batch.
-    this.nextBatchAt = 0
+    this.activeUntil = 0
     this.release?.()
   }
 
@@ -106,7 +112,7 @@ export class TerminalLiveDelivery {
       this.queuedAt = undefined
     }
     const taken = this.queue.take()
-    this.nextBatchAt = taken.batch.length && !this.queue.length ? now + TERMINAL_BATCH_INTERVAL_MS : 0
+    this.activeUntil = taken.batch.length && !this.queue.length ? now + TERMINAL_BATCH_INTERVAL_MS : 0
     return taken
   }
 
