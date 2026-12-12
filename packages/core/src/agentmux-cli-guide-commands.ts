@@ -3,6 +3,7 @@ import type { GuideId } from './generated/agentmux-guides.js'
 /** The compiler and the executable CLI use the same local read routes.
  * Keep this data independent of guide bodies and the running service. */
 export const AGENTMUX_CLI_PLAYBOOKS = [
+  { method: 'knowledge.playbook.site', guide: 'actions/knowledge-site', summary: 'Consult and maintain verified site notes for one hostname.' },
   { method: 'knowledge.playbook.consolidate', guide: 'actions/knowledge-consolidate', summary: 'Maintain original knowledge after a useful change or takeover.' },
   { method: 'knowledge.playbook.extract', guide: 'actions/knowledge-extract', summary: 'Prepare a read-only experience proposal.' },
   { method: 'knowledge.playbook.learn', guide: 'actions/knowledge-learn', summary: 'Apply only an approved candidate.' },
