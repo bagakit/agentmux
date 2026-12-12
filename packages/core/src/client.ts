@@ -9731,59 +9731,65 @@ export class AgentMuxClient {
     if (running) { running.again = true; return running.pending }
     const state = { again: false, pending: Promise.resolve() }
     state.pending = Promise.resolve().then(async () => {
-      do {
-        state.again = false
-        const relevant = [...(this.inputWaitingByRecipient.get(recipient) ?? [])].flatMap(id => {
-          const value = this.inputWaitingContexts.get(id)
-          return value && (value.requested || value.storageRetry) ? [value] : []
-        })
-          .sort((a, b) => a.sequence - b.sequence)
-        const ordered: InputWaitingContext[] = [], ordinary: InputWaitingContext[] = []
-        for (const context of relevant) {
-          if (context.continueGate || context.storageRetry || context.backgroundOrder === 'protected') {
-            ordered.push(...ordinary.splice(0), context)
-          } else if (context.backgroundOrder === 'priority') ordered.push(context)
-          else ordinary.push(context)
-        }
-        ordered.push(...ordinary)
-        for (const context of ordered) {
-          if (context.controller.signal.aborted) continue
-          if (context.storageRetry) break
-          context.requested = false
-          context.active = true
-          try {
-            await this.advanceInputWaiting(context)
-            context.storageRetries = 0
-          } catch (error) {
-            if (context.controller.signal.aborted) continue
-            const retries = context.storageRetries ?? 0, delay = inputStorageRetryDelay(error, retries)
-            if (!retries || delay === undefined) this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
-              message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error),
-              evidence: { source: 'agentmux', observedAt: Date.now(), run: context.ref.key.expectedRun } })
-            if (delay !== undefined) {
-              context.storageRetries = retries + 1
-              context.storageRetry = setTimeout(() => {
-                context.storageRetry = undefined
-                context.requested = true
-                void this.scheduleInputWaiting(recipient)
-              }, delay).unref()
-              break
-            }
-            context.controller.abort()
-            // Keep the durable ref. An explicit rejoin can rebuild its
-            // observation without holding a stalled live grant.
-            const receipt = await this.inspectAgentInput({ key: context.ref.key }).catch(() => null)
-            if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
-          } finally {
-            context.active = false
+      try {
+        do {
+          state.again = false
+          const relevant = [...(this.inputWaitingByRecipient.get(recipient) ?? [])].flatMap(id => {
+            const value = this.inputWaitingContexts.get(id)
+            return value && (value.requested || value.storageRetry) ? [value] : []
+          })
+            .sort((a, b) => a.sequence - b.sequence)
+          const ordered: InputWaitingContext[] = [], ordinary: InputWaitingContext[] = []
+          for (const context of relevant) {
+            if (context.continueGate || context.storageRetry || context.backgroundOrder === 'protected') {
+              ordered.push(...ordinary.splice(0), context)
+            } else if (context.backgroundOrder === 'priority') ordered.push(context)
+            else ordinary.push(context)
           }
-          if (state.again) break
-        }
-      } while (state.again && !this.inputWaitingDisposed)
+          ordered.push(...ordinary)
+          for (const context of ordered) {
+            if (context.controller.signal.aborted) continue
+            if (context.storageRetry) break
+            context.requested = false
+            context.active = true
+            try {
+              await this.advanceInputWaiting(context)
+              context.storageRetries = 0
+            } catch (error) {
+              if (context.controller.signal.aborted) continue
+              const retries = context.storageRetries ?? 0, delay = inputStorageRetryDelay(error, retries)
+              if (!retries || delay === undefined) this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
+                message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error),
+                evidence: { source: 'agentmux', observedAt: Date.now(), run: context.ref.key.expectedRun } })
+              if (delay !== undefined) {
+                context.storageRetries = retries + 1
+                context.storageRetry = setTimeout(() => {
+                  context.storageRetry = undefined
+                  context.requested = true
+                  void this.scheduleInputWaiting(recipient)
+                }, delay).unref()
+                break
+              }
+              context.controller.abort()
+              // Keep the durable ref. An explicit rejoin can rebuild its
+              // observation without holding a stalled live grant.
+              const receipt = await this.inspectAgentInput({ key: context.ref.key }).catch(() => null)
+              if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
+            } finally {
+              context.active = false
+            }
+            if (state.again) break
+          }
+        } while (state.again && !this.inputWaitingDisposed)
+      } finally {
+        // Release in the same microtask as the last check of `again`. A later
+        // registration must start a new drain, even before this promise settles.
+        this.inputWaitingRecipients.delete(recipient)
+      }
     }).catch(error => {
       this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
         message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now() } })
-    }).finally(() => { if (this.inputWaitingRecipients.get(recipient) === state) this.inputWaitingRecipients.delete(recipient) })
+    })
     this.inputWaitingRecipients.set(recipient, state)
     return state.pending
   }
