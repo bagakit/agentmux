@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { JSONRPCErrorException } from 'json-rpc-2.0'
 import type { connectCodexNativeActor } from './native-rpc.js'
 
+export { codexLaunchCapabilities, type CodexLaunchCapabilities } from './managed-protocol.js'
+
 export type CodexManagedThreadConfiguration = { sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; approvalPolicy?: 'on-request' | 'never'; model?: string; cwd?: string }
 export type CodexManagedResume = CodexManagedThreadConfiguration & { threadId: string }
 export type CodexManagedRunPlan = { command: string; serverConfig: string[]; frontendArgs: string[] } &

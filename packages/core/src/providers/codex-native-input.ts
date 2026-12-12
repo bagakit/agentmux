@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { nativeInputSourceId } from '../native-input-correlation.js'
 import { fileURLToPath } from 'node:url'
 import { AgentMuxError } from '../errors.js'
-import { runProcess } from '../process-runner.js'
+import { observeCodexLaunch } from './codex-managed-capabilities.js'
 import type { AgentProvider } from '../agent-provider.js'
 import { CODEX_NATIVE_INPUT_PROTOCOL as PROTOCOL_ID, createCodexManagedLaunchSyntax, isCodexDirectInputThread,
   sendCodexNativeInput, type CodexManagedRunPlan } from '@agentmux/providers/codex/input-protocol'
@@ -13,29 +13,13 @@ import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
 import { prepareCodexDurableQueueInput } from './codex-native-queue.js'
 import { isCodexManagedHookConfig } from './codex-hook-services.js'
 
+export { readCodexManagedLaunchRelease } from './codex-managed-capabilities.js'
+
 const unavailableMessage = 'The exact native actor input service is unconfirmed. The original Agent and ordinary terminal input remain available.'
 const unavailable = () => new AgentMuxError(unavailableMessage, 'AGENT_NATIVE_INPUT_UNAVAILABLE')
 const listenerUnavailable = () => nativeInputObservationUnavailable(unavailableMessage, 'AGENT_NATIVE_INPUT_UNAVAILABLE', 'listener')
 
 const { nativeServerConfig, nativeResumePlan } = createCodexManagedLaunchSyntax(isCodexManagedHookConfig)
-
-const managedReleases = new Map<string, 'direct' | 'resume-only' | 'materialized-history'>([
-  ['0.163.0', 'direct'],
-  ['0.165.0', 'resume-only'],
-  ['0.171.0', 'materialized-history'],
-  ['0.172.0', 'materialized-history'],
-  ['0.174.0', 'materialized-history'],
-  ['0.177.1', 'materialized-history'],
-  ['0.177.4', 'materialized-history'],
-  ['0.179.0', 'materialized-history']
-])
-export const readCodexManagedLaunchRelease: NonNullable<AgentProvider['readManagedLaunchRelease']> = async (command, env, workspacePath) => {
-  const version = await runProcess(command, ['--version'], { env, cwd: workspacePath, timeoutMs: 2_000, maxOutputBytes: 4096 }).catch(() => null)
-  if (!version || version.exitCode !== 0 || version.stderr) return { state: 'unconfirmed', reason: 'probe-failed' }
-  const release = /^codex-cli (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/u.exec(version.stdout.trim())?.[1]
-  if (!release || release.length > 128) return { state: 'unconfirmed', reason: 'unrecognized-output' }
-  return { state: managedReleases.has(release) ? 'supported' : 'unsupported', release }
-}
 
 export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManagedLaunch']> = async (plan, lifecycleOperationId, context) => {
   if (process.platform !== 'darwin' || context.kind === 'fork') return { plan }
@@ -45,12 +29,11 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   const creation = context.kind === 'create' ? nativeServerConfig(carriesPrompt ? plan.args.slice(0, -2) : plan.args) : undefined
   if (!prepared && !creation) return { plan }
   const { serverConfig, frontendArgs } = (prepared ?? creation)!
-  const managedLaunchRelease = await readCodexManagedLaunchRelease(plan.command, plan.env, context.workspacePath)
-  if (managedLaunchRelease.state !== 'supported') return { plan, managedLaunchRelease }
-  const launchMode = managedReleases.get(managedLaunchRelease.release)
-  const requiresMaterializedHistory = launchMode === 'materialized-history'
-  // The first admitted prompt materializes the rollout that these TUI releases join.
-  if (context.kind === 'create' && (launchMode === 'resume-only' || requiresMaterializedHistory && !carriesPrompt)) return { plan, managedLaunchRelease }
+  const { release: managedLaunchRelease, capabilities } = await observeCodexLaunch(plan.command, plan.env, context.workspacePath)
+  if (!capabilities || (prepared ? !capabilities.resume : !capabilities.create)) return { plan, managedLaunchRelease }
+  const requiresMaterializedHistory = capabilities.create === 'materialized-history'
+  // The first admitted prompt materializes the rollout that the TUI joins.
+  if (creation && requiresMaterializedHistory && !carriesPrompt) return { plan, managedLaunchRelease }
   const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
     initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   const managed: CodexManagedRunPlan = { command: plan.command, serverConfig, frontendArgs,
