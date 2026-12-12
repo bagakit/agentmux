@@ -193,6 +193,55 @@ describe('BrowserDemonstrationRecorder', () => {
     expect((await s.recorder.get('browser-2'))?.status).toBe('recording')
   })
 
+  it('recovers from a full retained library after restart by inspecting and confirming exactly one older draft', async () => {
+    const s = setup()
+    for (let n = 0; n < 32; n++) {
+      await s.start(); s.native(); await s.event(); await s.recorder.stop(browserId)
+    }
+    const restarted = new BrowserDemonstrationRecorder(s.store)
+    const startAnother = () => restarted.start({ browserId: 'new-browser', navigationId, url: 'https://other.example/' })
+    await expect(startAnother()).rejects.toThrow('Recording history')
+    const history = await restarted.history()
+    expect(history.drafts).toHaveLength(32)
+    const first = history.drafts.at(-1)!
+    expect(first).toMatchObject({ browserId, id: 'record-1', status: 'stopped', stepCount: 1 })
+    expect(first).not.toHaveProperty('steps')
+    expect((await restarted.inspect(first)).steps[0]?.target).toEqual(target)
+    const saves = s.store.saves
+    expect(await restarted.discard(first, async () => false)).toBe(false)
+    await expect(restarted.discard({ ...first, revision: first.revision + 1 }, async () => true)).rejects.toThrow()
+    await expect(restarted.discard({ ...first, browserId: 'new-browser' }, async () => true)).rejects.toThrow()
+    expect(s.store.saves).toBe(saves)
+    s.store.failSave = true
+    await expect(restarted.discard(first, async () => true)).rejects.toThrow('unconfirmed')
+    expect(await restarted.inspect(first)).toMatchObject({ id: first.id })
+    s.store.failSave = false
+    await restarted.discard(first, async original => original.id === first.id && original.revision === first.revision)
+    expect((await startAnother()).status).toBe('recording')
+    const live = (await restarted.history()).drafts[0]!
+    await expect(restarted.discard(live, async () => true)).rejects.toThrow('Stop')
+    const restored = await new BrowserDemonstrationRecorder(s.store).list()
+    expect(restored).toHaveLength(32)
+    expect(restored.some(draft => draft.id === first.id)).toBe(false)
+    expect(restored[0]?.id).toBe(history.drafts.at(-2)!.id)
+    expect(restored.at(-1)).toMatchObject({ browserId: 'new-browser', status: 'interrupted' })
+  })
+
+  it('rechecks a delayed discard without holding up new recordings or overwriting their saves', async () => {
+    const s = setup()
+    await s.start()
+    const original = (await s.recorder.stop(browserId))!
+    const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<boolean>()
+    const pending = s.recorder.discard(original, async () => { asked.resolve(); return answer.promise })
+    await asked.promise
+    const current = await s.start()
+    s.native(); await s.event()
+    expect(await s.recorder.discard(original, async () => true)).toBe(true)
+    answer.resolve(true)
+    await expect(pending).rejects.toThrow()
+    expect(s.store.document!.drafts).toMatchObject([{ id: current.id, status: 'recording', steps: [{ sequence: 1 }] }])
+  })
+
   it('persists and recovers semantic drafts from disk, strips unexpected secret fields, and preserves corrupt files', async () => {
     const path = await mkdtemp(join(tmpdir(), 'agentmux-recorder-test-')); paths.push(path)
     const file = join(path, 'drafts.json')
