@@ -25,7 +25,7 @@ function revision(event: ContextSignal) {
 
 /** One current version per native item. A change retires the old position in the same transaction. */
 export function appendSignals(db: DatabaseSync, key: string, access: Collection, events: ContextSignal[]) {
-  if (!events.length) return
+  if (!events.length) return 0
   const personal = 'generation' in access
   // Every writer uses this exact source's ceiling in the write transaction. Grants only
   // narrow reading. Disabling personal checks does not lift a configured retention limit.
@@ -38,7 +38,8 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
   const remove = [db.prepare('DELETE FROM signals WHERE seq=?'), db.prepare('DELETE FROM personal_signals WHERE seq=?')]
   const head = db.prepare(`SELECT MAX(IFNULL((SELECT MAX(seq) FROM signals),0),
     IFNULL((SELECT MAX(seq) FROM personal_signals),0)) AS seq`).get()!
-  let next = Number(head.seq)
+  const initial = Number(head.seq)
+  let next = initial
   for (const item of events) {
     let event = limited && !item.deleted ? metadata(item) : item
     const prior = current.get(key,event.id,key,event.id)
@@ -65,6 +66,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
     }
     insert.run(++next,key,event.id,JSON.stringify(event))
   }
+  return next - initial
 }
 
 const allSignals = '(SELECT source,seq,native,data FROM signals UNION ALL SELECT source,seq,native,data FROM personal_signals)'

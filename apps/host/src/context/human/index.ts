@@ -1,5 +1,5 @@
 import { AgentMuxError, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
-  type UserContextCaller, type UserContextParamsMap } from '@agentmux/core'
+  type UserContextCaller, type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
 import type { ContextStore } from '../store.js'
 import { sourceConflict, sourceKey, type Collection } from './sources.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
@@ -11,7 +11,7 @@ export type HumanContextOptions = {
 
 /** Concurrent readers share a page only when both the source and the collection authority match. */
 export class HumanContext {
-  private readonly collecting = new Map<string, Promise<void>>()
+  private readonly collecting = new Map<string, Promise<UserContextResultMap['context.collect'] | undefined>>()
 
   constructor(private readonly options: HumanContextOptions, private readonly store: ContextStore) {}
 
@@ -20,15 +20,16 @@ export class HumanContext {
     return sharedOnly && shareWithAgents !== true ? null : { displayName, about }
   }
 
-  async personal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller) {
+  async personal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller): Promise<UserContextResultMap['context.collect']> {
     const access = this.store.sources.access(input.source)
     const current = async () => {
       await caller.assertCurrent()
       this.store.sources.access(input.source,access.generation)
     }
-    await this.collect(access, !!input.restartWindow, current, caller.signal, input)
+    const receipt = await this.collect(access, !!input.restartWindow, current, caller.signal, input)
     await current()
-    return this.store.sources.info(input.source)
+    // A joined check or unconfirmed page supplies source status only.
+    return receipt ?? this.store.sources.info(input.source)
   }
 
   async collect(access: Collection, restart: boolean, current: () => Promise<void>, signal?: AbortSignal,
@@ -60,7 +61,7 @@ export class HumanContext {
     const window = range ?? state.range
     const next = this.fetchPage(channel,access,start,prior,window,current,signal)
     this.collecting.set(key,next)
-    try { await next } finally { this.collecting.delete(key) }
+    try { return await next } finally { this.collecting.delete(key) }
   }
 
   private sharedCheckpoint(id: ContextSubscription['subscriptionId']) {
@@ -90,7 +91,7 @@ export class HumanContext {
       return
     }
     await current()
-    this.store.append(access,prior,page)
+    return this.store.append(access,prior,page)
   }
 }
 

@@ -379,7 +379,7 @@ export class ContextStore {
   }
   append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
     const key = sourceKey(access.source)
-    this.transaction(db => {
+    return this.transaction(db => {
       if ('generation' in access) {
         this.sources.access(access.source, access.generation)
         if (this.sources.checkpoint(access.source).cursor !== prior) conflict()
@@ -387,9 +387,10 @@ export class ContextStore {
         if (!this.receiving(access.subscriptionId,access.deliveryRevision)) denied()
         if (!db.prepare('SELECT 1 FROM channels WHERE source=? AND cursor IS ?').get(key,prior)) conflict()
       }
+      let written = 0
       const admission = this.runContextPage(db,page.events,
         pageEvents => {
-          if (pageEvents.length) appendSignals(db,key,access,pageEvents)
+          written = appendSignals(db,key,access,pageEvents)
           if ('generation' in access) this.sources.commit(access.source,prior,page)
           else if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
             .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
@@ -399,6 +400,9 @@ export class ContextStore {
         if ('generation' in access) this.sources.issue(access.source,prior,admission.issue ?? contextQuotaIssue)
         else if (!db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
           .run(admission.issue ?? contextQuotaIssue,key,prior).changes) conflict()
+      } else if ('generation' in access) {
+        // Bind the counts to this commit, not to a subsequent check of the same source.
+        return { ...this.sources.info(access.source), page: { received: page.events.length, written } }
       }
     })
   }
