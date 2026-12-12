@@ -20,9 +20,9 @@ export function SpaceDisclosure({ icon, expanded, label, disabled = false, onTog
 }
 
 /** Categories share controls; member indentation expresses category ownership, not a directory. */
-export function SpaceSectionHeader({ label, count, icon, expanded, filtering, onToggle, onOpen, openLabel, opening = false,
+export function SpaceSectionHeader({ label, count, countLabel, icon, expanded, filtering, onToggle, onOpen, openLabel, opening = false,
   labelSuffix, labelHint, createLabel, onCreate, createIcon, activity, actions, selected = false, navigationId, parentNavigationId, collapsible = true, iconTargetKey }: {
-  label: string; count: number; icon: ReactNode; expanded: boolean; filtering: boolean;
+  label: string; count: number; countLabel?: string | null; icon: ReactNode; expanded: boolean; filtering: boolean;
   onToggle(): void; onOpen?: () => void; openLabel?: string; opening?: boolean; createLabel?: string; onCreate?: (invoker: HTMLButtonElement) => Promise<unknown>; createIcon?: ReactNode;
   labelSuffix?: ReactNode; labelHint?: { name: string; detail: string };
   activity?: ReactNode; actions?: ReactNode; selected?: boolean; navigationId?: string; parentNavigationId?: string; collapsible?: boolean; iconTargetKey?: string
@@ -31,7 +31,9 @@ export function SpaceSectionHeader({ label, count, icon, expanded, filtering, on
   const slug = label === 'All Topics' ? 'topics' : label.toLocaleLowerCase().replace(/\s+/g, '-')
   const hint = useWorkbenchNameTooltip(labelHint?.name ?? '', labelHint?.detail ?? '', !labelHint, { pointerPassThrough: true })
   const reportError = useAppStore((state) => state.reportError)
+  // A search label or an incomplete directory cannot decide whether children are reachable.
   const canCollapse = collapsible && count > 0
+  const shownCount = countLabel === undefined ? count : countLabel
   async function create(invoker: HTMLButtonElement): Promise<void> {
     setBusy(true)
     try { await onCreate?.(invoker) } catch (error) { reportError(error) } finally { setBusy(false) }
@@ -42,10 +44,11 @@ export function SpaceSectionHeader({ label, count, icon, expanded, filtering, on
     <button type="button" className={`space-section-label space-${slug}-row`}
       {...hint.props}
       aria-label={openLabel ?? (onOpen ? `${label} overview` : label)} aria-busy={opening || undefined} aria-current={selected ? 'page' : undefined}
+      aria-description={countLabel ?? undefined}
       data-space-nav={navigationId ?? `space:${slug}`} data-space-expanded={canCollapse && !filtering ? expanded : undefined}
       data-space-parent={parentNavigationId} data-space-icon-target={iconTargetKey}
       disabled={opening || (!canCollapse && !onOpen)} onClick={onOpen ?? (() => { if (!filtering) onToggle() })}>
-      <strong>{label}</strong>{labelSuffix}<small>{count}</small>
+      <strong>{label}</strong>{labelSuffix}{shownCount !== null ? <small>{shownCount}</small> : null}
     </button>
     {activity}
     {actions}

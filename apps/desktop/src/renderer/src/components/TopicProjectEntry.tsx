@@ -101,13 +101,14 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
   const actions = { target, ...(local && category.categoryId !== undefined ? { onChangeIcon, onRename: () => onRename(category) } : {}),
     onCopyLink: () => void copyTextToClipboard(formatSpaceAddress({ spaceId: category.spaceId }), useAppStore.getState().reportError) }
   const overviewLabel = `${category.title} overview · ${count === null ? 'Topic count unavailable' : `${count} ${count === 1 ? 'Topic' : 'Topics'}`}`
+  const visibleCount = count === 0 ? null : count ?? '—'
   const content = (
     <div className="topic-project-entry__content">
       {folder ? folder.render(
         <button type="button" className="project-topic-overview" data-project-entry-space={category.spaceId}
-          title={overviewLabel} aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
+          title={count === 0 ? `${category.title} overview` : overviewLabel} aria-label={overviewLabel} aria-current={active ? 'page' : undefined}
           onClick={() => openTopicProject(workspace, category)}>
-          <ThemeObjectTopicIcon size={13} aria-hidden="true" />{count ?? '—'}
+          <ThemeObjectTopicIcon size={13} aria-hidden="true" />{visibleCount}
         </button>, category.categoryId === undefined ? undefined : target
       ) : <TopicCategoryContextMenu {...actions}>
         <div className="project-rail-row-shell space-category-heading" style={{ '--rail-depth': 1 } as CSSProperties }>
@@ -119,7 +120,7 @@ export function TopicProjectEntry({ entry, workspace, parentId, active, icons, o
             onClick={() => openTopicProject(workspace, category)}>
             <SpaceObjectIcon kind="category" name={category.title} manualIcon={icons[target.key] ?? null} imageTarget={target.imageTarget} />
             <span className="project-rail-row__identity"><strong>{category.title}</strong>
-              <small className="project-rail-row__path">{count === null ? '—' : count}</small>
+              {visibleCount !== null ? <small className="project-rail-row__path">{visibleCount}</small> : null}
             </span>
           </ProjectPathButton>
         </div>

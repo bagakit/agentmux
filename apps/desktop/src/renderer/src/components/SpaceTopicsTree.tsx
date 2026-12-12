@@ -28,6 +28,7 @@ import { useSpaceContentPresentation } from '../lib/space-content-presentation'
 import { WindowSidebarLayoutContext } from './TopRowChrome'
 import '../styles/mote-directory.css'
 
+const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeActionArchiveIcon = semanticIconComponent('action.archive')
 const ThemeStatusSelectedIcon = semanticIconComponent('status.selected')
 const ThemeActionMoreIcon = semanticIconComponent('action.more')
@@ -44,7 +45,8 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const displayPath = usePathDisplay()
   const contentPresentation = useSpaceContentPresentation()
   const sidebars = useContext(WindowSidebarLayoutContext)
-  const { topics } = useScratchTopics(workspace.id, visible)
+  const { topics, discoveryError, reading } = useScratchTopics(workspace.id, visible)
+  const directoryStatus = discoveryError ? 'Incomplete' : topics === null ? (reading ? 'Checking…' : 'Unconfirmed') : null
   const layout = useAppStore((state) => state.layouts[workspace.id])
   const tabs = useAppStore((state) => state.tabs)
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId)
@@ -86,7 +88,8 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const tree = useRef<HTMLDivElement>(null)
   const [renameTarget, setRenameTarget] = useState<ScratchTopicSnapshot | null>(null)
   const renameId = useRef<string | null>(null)
-  const archivedMotes = motes.filter(topic => topic.moteArchive?.state === 'archived')
+  const archivedCount = motes.filter(topic => topic.moteArchive?.state === 'archived').length
+  const archiveLabel = `${showArchived ? 'Hide' : 'Show'} archived Motes`
 
   async function openOverview(): Promise<void> {
     try { await openTopicDirectory(workspace) } catch (cause) { reportError(cause) }
@@ -135,13 +138,15 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
     const sectionSessions = objects.flatMap((topic) => byTopic.get(topic.id) ?? [])
     return <nav className="space-section space-motes-section" aria-label={heading}>
       <div className="space-category-heading"><SpaceSectionHeader label={heading} count={objects.length} icon={<MoteIcon size={14} />}
+        countLabel={directoryStatus || !ids.length ? null : String(ids.length)}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
         navigationId={key} createLabel="Create Mote" onCreate={() => createTopic('mote')}
         actions={<button type="button" className="icon-button mote-directory-archive" aria-label="Show archived Motes in Space"
-          aria-pressed={showArchived} title={`${showArchived ? 'Hide' : 'Show'} archived Motes · ${archivedMotes.length}`}
-          onClick={() => setShowArchived(value => !value)}><ThemeActionArchiveIcon size={13} /><span>{archivedMotes.length}</span></button>}
+          aria-pressed={showArchived} title={directoryStatus || !archivedCount ? archiveLabel : `${archiveLabel} · ${archivedCount}`}
+          onClick={() => setShowArchived(value => !value)}><ThemeActionArchiveIcon size={13} />
+          {!directoryStatus && archivedCount > 0 ? <span>{archivedCount}</span> : null}</button>}
         activity={!expanded && sectionSessions.some((session) => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={sectionSessions} /> : undefined} /></div>
-      {filtering && ids.length === 0 ? <p className="space-tree-empty" role="status">No matching {label}</p> : null}
+      {filtering && !directoryStatus && ids.length === 0 ? <p className="space-tree-empty" role="status">No matching {label}</p> : null}
       <div className="mote-directory" data-mote-directory-view={directoryView} style={{ '--mote-directory-avatar-size': `${avatarSize}px` } as CSSProperties}>
       {expanded ? ids.map((id) => {
         const topic = byId.get(id)!
@@ -238,8 +243,16 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   function topicSection() {
     const label = 'All Topics', key = 'space:topics', heading = label
     const expanded = filtering || collapsedGroups[key] !== true
+    const count = entries.length + catalog.directories.length
+    const countLabel = directoryStatus ?? (filtering
+      ? `${results.length} ${results.length === 1 ? 'match' : 'matches'}`
+      : count > 0 ? String(count) : null)
     return <nav className="space-section space-topics-section" aria-label={heading}>
-      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={filtering ? results.length : entries.length + catalog.directories.length} icon={<ThemeObjectTopicIcon size={14} />}
+      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={count} countLabel={countLabel} icon={<ThemeObjectTopicIcon size={14} />}
+        actions={discoveryError ? <IconButton type="button" aria-label="Retry Topic discovery" title={`Retry Topic discovery\n${discoveryError}`}
+          onClick={() => void useAppStore.getState().refreshScratchTopics(workspace.id, !reading)}>
+          <ThemeActionRefreshIcon size={13} animation={reading ? 'spin' : 'none'} />
+        </IconButton> : null}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
         onOpen={() => void openOverview()} navigationId={key} collapsible={false} /></div>
       {results.map(result => <div key={result.id} className="project-rail-entry" data-space-entry>
