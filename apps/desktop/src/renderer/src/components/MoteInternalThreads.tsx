@@ -6,7 +6,7 @@ import { sameTakeoverOrganization, type AgentTakeoverOrganization } from '@agent
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { useAppStore } from '../store'
 import { agentContextForSession, retainedFocusContext } from '../lib/focus-context'
-import { focusAgentCreations, focusCreationTree, type FocusAgentCreations, type FocusCreationTree } from '../lib/focus-agent-creations'
+import { focusAgentCreations, focusCreationDirectory, focusCreationTree, type FocusAgentCreations, type FocusCreationTree } from '../lib/focus-agent-creations'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import type { MoteMember, moteMemberSnapshot } from '../lib/mote-team'
 import { originalSessionNameMetadata } from '../lib/session-name-metadata'
@@ -122,8 +122,9 @@ export function MoteInternalThreads({ members, scopeMembers, main, page, session
       return runtime ? [[hostId, runtime] as const] : []
     }))
     if (target) runtimeByHost.set(sourceHostId, target.reference.runtimeId)
-    const tree = focusAgentCreations(rows.flatMap(({ observed }) => observed ? [{ ...observed.control, state: 'active', history: observed }] : []),
-      rows.map(row => row.treeContext), [], runtimeByHost, sourceGraph)
+    const creationDirectory = focusCreationDirectory(rows.flatMap(({ observed }) => observed ? [{ ...observed.control, state: 'active', history: observed }] : []),
+      [], runtimeByHost, sourceGraph)
+    const tree = focusAgentCreations(creationDirectory, rows.map(row => row.treeContext))
     const memberRoutes = new Set(owners.map(owner => focusContextIdentityKey(owner.hostId, owner.sessionId)))
     const memberRuntimes = new Set(owners.flatMap(owner => {
       const runtime = runtimeByHost.get(owner.hostId)

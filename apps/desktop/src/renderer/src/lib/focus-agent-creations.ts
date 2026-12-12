@@ -73,16 +73,22 @@ export function focusSelectedCreations(creation: FocusAgentCreations, selected: 
 }
 
 /** A projection of the same durable metadata used by the collaboration map. */
-export function focusAgentCreations(sources: readonly AgentCreationSource[], contexts: readonly FocusContext[],
-  hosts: readonly HostConfig[] = [], originalRuntimes?: ReadonlyMap<string, string>, sourceGraph?: AgentMuxSpatialGraph | null): FocusAgentCreations {
+export function focusCreationDirectory(sources: readonly AgentCreationSource[],
+  hosts: readonly HostConfig[] = [], originalRuntimes?: ReadonlyMap<string, string>, sourceGraph?: AgentMuxSpatialGraph | null) {
   const runtimeByHost = new Map(hosts.flatMap(host => host.kind === 'ssh' && host.runtimeId ? [[host.id, host.runtimeId] as const] : []))
   const runtimeFor = (host: string) => originalRuntimes?.get(host) ?? runtimeByHost.get(host)
   const index = agentCreationIndex(sources, { runtimeFor, sourceGraph: sourceGraph ?? null })
-  const direct = new Map<string, FocusContext | null>(), aliases = new Map<string, FocusContext | null>()
   const endpoints = new Set<string>()
   for (const edge of index.direct.values()) { endpoints.add(edge.child); endpoints.add(edge.parent) }
 
   const originalKey = (subject: { hostId: string; agentSessionId: string }) => agentRelationKey(subject, runtimeFor(subject.hostId))
+  return { index, endpoints, originalKey }
+}
+
+/** Bind current cards only after resolving the durable graph, including ambiguous aliases. */
+export function focusAgentCreations({ index, endpoints, originalKey }: ReturnType<typeof focusCreationDirectory>,
+  contexts: readonly FocusContext[]): FocusAgentCreations {
+  const direct = new Map<string, FocusContext | null>(), aliases = new Map<string, FocusContext | null>()
   function identity(context: FocusContext) {
     if (context.access) {
       const original = context.access.identity

@@ -22,7 +22,7 @@ import { shallow } from 'zustand/shallow'
 import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusContext } from '../lib/focus-context'
 import { createFocusSourceMemberSelector, type FocusSourceMember } from '../lib/focus-source-model'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
-import { focusAgentCreations, focusSelectedCreations } from '../lib/focus-agent-creations'
+import { focusAgentCreations, focusCreationDirectory, focusSelectedCreations } from '../lib/focus-agent-creations'
 import { collaborationSubjectKey } from '../lib/agent-collaboration'
 import { AgentCollaborationMap } from './AgentCollaborationMapEntry'
 import { rememberFocusCardPlacement } from './FocusCardConnections'
@@ -297,8 +297,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const cardPresentation = useMemo(() => ({ active: taskScanVisible, retainedRegionId: null }), [taskScanVisible])
   const catalogue = useFocusHistorySources(addressingVisible, undefined, Boolean(trimmedQuery || mapMode || agentReveal))
   const originalGraph = useAppStore(currentCoreSpatialGraph)
-  const creation = useMemo(() => focusAgentCreations(catalogue.sources, executionRows, config?.hosts, sourceFacts.runtimeByHost, originalGraph),
-    [catalogue.sources, executionRows, config?.hosts, sourceFacts.runtimeByHost, originalGraph])
+  const creationDirectory = useMemo(() => focusCreationDirectory(catalogue.sources, config?.hosts, sourceFacts.runtimeByHost, originalGraph),
+    [catalogue.sources, config?.hosts, sourceFacts.runtimeByHost, originalGraph])
+  const creation = useMemo(() => focusAgentCreations(creationDirectory, executionRows), [creationDirectory, executionRows])
   const focusPmoSession = useAppStore(state => state.focusPmoSession)
   const storedFocusExecutionSession = useAppStore((state) => state.focusExecutionSession)
   const executionTargets = useRef({ contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows })
