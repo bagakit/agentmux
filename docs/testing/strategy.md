@@ -119,11 +119,11 @@ AgentMux 验证 Core、客户端和 ctxmux 的公共行为。不要读取 ctxmux
 | Native package | `pnpm test:native` | 通过 `pnpm pack` 生成包，在仓库外离线安装，验证真实 ctxmux PTY、Control 握手、Codex 夹具、崩溃恢复与公共 Runtime 边界。真实 SSH 与 Linux 资格单独验证。 |
 | Security | `pnpm test:security` | ACP 默认拒绝、Hook 认证/Secret scope/在途背压、Store 格式与身份、Control endpoint、Hook installer、Workspace 与 Browser 权限边界。 |
 | Seeded fuzz | `pnpm test:fuzz` | 固定 seed/case 数的 Hook/Store/terminal byte 与 Workspace path 边界；失败可由测试名中的 seed 重放。 |
-| Reliability | `pnpm test:reliability` | 16 个真实 Run、并发 Attachment、attach/detach churn、stop/input race、slow/fast Consumer、5 MiB 输出、live daemon `SIGKILL`、恢复与 Core 资源斜率。 |
+| Reliability | `pnpm test:reliability` | 16 个真实 Run、并发 Attachment、attach/detach churn、stop/input race、slow/fast Consumer、5 MiB 输出和显式的 4 MiB 单 Run 保留窗口、live daemon `SIGKILL`、恢复与 Core 资源斜率。 |
 | Desktop resources | `pnpm test:resources` | 隔离 runtime 中验证七轮 reusable Terminal、Monaco 和 Browser WebContents 的资源释放，记录工作集诊断，并验收恢复后代表工作面的主 Renderer 预算。 |
 | macOS 打包与启动烟测 | `pnpm --filter @agentmux/desktop package:mac` | [打包脚本](../../apps/desktop/scripts/package-macos.mjs)核对构建、DMG、挂载与身份。隔离的 LaunchServices 检查到 ready 后退出，ad-hoc 开发签名跳过该检查。核对实际回执，将 bundle、报告与制品哈希绑定到同一 commit/tree/version/platform/arch。按[打包指南](../guides/macos-packaging.md#必要核对与触发式补查)复用任务验收。 |
 | Desktop 文件交互 | [文件编辑探针](../../apps/desktop/scripts/probe-file-editing.mjs) | 对开发构建按[隔离与清理](#隔离与清理)准备环境，核对实际 Renderer 操作与文件结果。入口继承调用环境，直接运行不能证明隔离。打包烟测不执行这些交互。 |
-| Nightly | `pnpm test:nightly` | Native Package、Security、fuzz、reliability 和 Desktop resources 各执行一次；不重复 packed smoke 冒充 chaos。 |
+| Nightly | `pnpm test:nightly` | Native Package、Security、fuzz、reliability 和 Desktop resources 各执行一次。单项失败后继续其余独立检查，最终汇总失败。取消时停止。 |
 
 根 Vitest 配置在测试实际加载工作区包的 `dist` 文件时核验构建身份。包构建记录输入与输出内容的摘要，检查失败会指出需要重建的包。只加载源码的用例可以独立运行。[加载时检查](../../vitest.dist-freshness.ts) · [构建标识](../../scripts/package-build-identity.mjs)
 
@@ -387,7 +387,7 @@ ctxmux 只支持本机同一用户的非提权 daemon。每次发信号前重验
 
 斜率约为 179 KiB、2 threads、3 FD/Run，以及 27 KiB、1 FD/Attachment。精确数值随机器采样波动，Gate 比较冻结预算并把每轮原始 JSON 写入日志，不把这组代表值当固定等式。
 
-停止 16 个 Run 后 child、Attachment 和 transient thread 全部归零；daemon 相对基线保留 32 FD，即 2 FD/历史 Run。这不是未追踪泄漏：固定 CtxMux commit 的 `reliability-budgets.json` 明确声明，在没有 global Run GC 时，exited Run metadata、retained PTY descriptors 与部分 RSS 是有界历史成本。AgentMux Gate 分别验收 live owner 释放与这项显式保留成本，不能把“历史仍可查询”误写成 Run 已被删除。
+停止 16 个 Run 后 child、Attachment 和 transient thread 全部归零；daemon 相对基线保留 32 FD，即 2 FD/历史 Run。这不是未追踪泄漏：`reliability-budgets.json` 定义资源限额，版本取自 Core 制品合同。上述样本中，在没有 global Run GC 时，exited Run metadata、retained PTY descriptors 与部分 RSS 是有界历史成本。AgentMux Gate 分别验收 live owner 释放与这项显式保留成本，不能把“历史仍可查询”误写成 Run 已被删除。
 
 ### Desktop 资源探针与轻载循环
 
