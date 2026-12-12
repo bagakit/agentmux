@@ -388,7 +388,10 @@ function requireMockBrowser(id: string): BrowserSnapshot {
   return browser
 }
 
-
+function publishMockBrowser(browser: BrowserSnapshot): void {
+  mockBrowsers.set(browser.id, browser)
+  browserListeners.forEach(listener => listener({ type: 'updated', browser: structuredClone(browser) }))
+}
 
 let mockSpatialState:import('@agentmux/core/spatial-graph').AgentMuxSpatialState|null=null
 const mockSpatialListeners=new Set<(state:import('@agentmux/core/spatial-graph').AgentMuxSpatialState)=>void>()
@@ -1549,39 +1552,26 @@ const mockApi: AgentMuxDesktopApi = {
         driving: false,
         appLinkPrompt: null
       }
-      mockBrowsers.set(id, browser)
-      browserListeners.forEach((listener) => listener({ type: 'updated', browser: structuredClone(browser) }))
+      publishMockBrowser(browser)
       return structuredClone(browser)
     },
     navigate: async (id, rawUrl) => {
-      const current = mockBrowsers.get(id)
-      if (!current) throw new Error(`Unknown browser: ${id}`)
+      const current = requireMockBrowser(id)
       const url = resolveBrowserAddress(rawUrl)
-      const browser = { ...current, url, title: url === 'about:blank' ? 'New Tab' : new URL(url).hostname, error: null }
-      browser.navigationId = mintObjectId()
-      mockBrowsers.set(id, browser)
-      browserListeners.forEach((listener) => listener({ type: 'updated', browser: structuredClone(browser) }))
-      return structuredClone(browser)
+      publishMockBrowser({ ...current, url, title: url === 'about:blank' ? 'New Tab' : new URL(url).hostname,
+        error: null, navigationId: mintObjectId() })
     },
-    back: async (id) => structuredClone(requireMockBrowser(id)),
-    forward: async (id) => structuredClone(requireMockBrowser(id)),
-    reload: async (id) => {
-      const browser = { ...requireMockBrowser(id), navigationId: mintObjectId() }
-      mockBrowsers.set(id, browser)
-      return structuredClone(browser)
-    },
+    back: async (id) => { requireMockBrowser(id) },
+    forward: async (id) => { requireMockBrowser(id) },
+    reload: async (id) => publishMockBrowser({ ...requireMockBrowser(id), navigationId: mintObjectId() }),
     stopLoading: async (id, navigationId) => {
       const browser = requireMockBrowser(id)
       if (browser.navigationId !== navigationId) throw new Error('The page started another navigation.')
-      browser.loading = false
-      return structuredClone(browser)
+      if (browser.loading) publishMockBrowser({ ...browser, loading: false })
     },
     zoom: async (id, step) => {
       const current = requireMockBrowser(id)
-      const browser = { ...current, zoomFactor: steppedBrowserZoom(current.zoomFactor ?? DEFAULT_BROWSER_ZOOM_FACTOR, step) }
-      mockBrowsers.set(id, browser)
-      browserListeners.forEach((listener) => listener({ type: 'updated', browser: structuredClone(browser) }))
-      return structuredClone(browser)
+      publishMockBrowser({ ...current, zoomFactor: steppedBrowserZoom(current.zoomFactor ?? DEFAULT_BROWSER_ZOOM_FACTOR, step) })
     },
     findInPage: async (id) => ({ status: 'found', navigationId: requireMockBrowser(id).navigationId, activeMatchOrdinal: 0, matches: 0 }),
     stopFindInPage: async (id) => { requireMockBrowser(id) },
@@ -1594,9 +1584,8 @@ const mockApi: AgentMuxDesktopApi = {
         profileId,
         navigationId: mintObjectId()
       }
-      mockBrowsers.set(id, browser)
-      browserListeners.forEach((listener) => listener({ type: 'updated', browser: structuredClone(browser) }))
-      return structuredClone(browser)
+      publishMockBrowser(browser)
+      return { id, profileId, mode: browser.mode, navigationId: browser.navigationId }
     },
     confirmProfileCreation: async () => { throw new Error('Original creation confirmation requires the connected Desktop owner.') },
     createProfileIdentity: async input => {
@@ -1741,10 +1730,7 @@ const mockApi: AgentMuxDesktopApi = {
     setViewport: async (id, viewport: BrowserViewport) => {
       const current = requireMockBrowser(id)
       if (!isBrowserViewport(viewport)) throw new Error('Unknown browser viewport or invalid dimensions')
-      const browser = { ...current, viewport: cloneBrowserViewport(viewport) }
-      mockBrowsers.set(id, browser)
-      browserListeners.forEach((listener) => listener({ type: 'updated', browser: structuredClone(browser) }))
-      return structuredClone(browser)
+      publishMockBrowser({ ...current, viewport: cloneBrowserViewport(viewport) })
     },
     captureScreenshot: async (id) => ({
       browserId: id,
@@ -1794,8 +1780,11 @@ const mockApi: AgentMuxDesktopApi = {
     // 幂等成功答 null（RED-LINES 第 2 类：我们查不到 ≠ Browser 坏了）。
     stopOperationById: async () => null,
     replayPlan: async () => null,
-    takeControl: async (id) => structuredClone(requireMockBrowser(id)),
-    returnControl: async (id) => structuredClone(requireMockBrowser(id)),
+    takeControl: async (id) => { requireMockBrowser(id) },
+    returnControl: async (id) => {
+      const { navigationId, control } = requireMockBrowser(id)
+      return { id, navigationId, ...(control ? { control: structuredClone(control) } : {}) }
+    },
     runReplay: async () => { throw new Error('Browser replay requires the desktop app.') },
     selectElement: async () => null,
     // Web 预览里没有主进程，也就没有真的 shell.openExternal 可走。抛而不是默默返回：
@@ -1835,8 +1824,7 @@ const mockApi: AgentMuxDesktopApi = {
           driving: false,
           appLinkPrompt: null
         }
-        mockBrowsers.set(id, browser)
-        browserListeners.forEach((listener) => listener({ type: 'updated', browser: structuredClone(browser) }))
+        publishMockBrowser(browser)
         return structuredClone(browser)
       }
       const browser = {
@@ -1846,8 +1834,7 @@ const mockApi: AgentMuxDesktopApi = {
         url: current.url,
         viewport: cloneBrowserViewport(input.viewport)
       }
-      mockBrowsers.set(id, browser)
-      browserListeners.forEach((listener) => listener({ type: 'updated', browser: structuredClone(browser) }))
+      publishMockBrowser(browser)
       return structuredClone(browser)
     },
     close: async (id) => {
