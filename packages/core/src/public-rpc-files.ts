@@ -8,7 +8,7 @@ import { parseNoteProvenanceSnapshot, noteProvenanceResourceKey, type NoteProven
 import { isNoteMarkdownPath, readNoteMarkdownHeader } from './note-format.js'
 import type { AgentMuxRpcFilePathsOwner, FileStatParams, FileStatResult, FileMkdirParams, FileMkdirResult, FileMutationInspectParams, FileMutationInspectResult, FileMoveParams, FileMoveResult, FileDeleteParams, FileDeleteResult, FileDeleteSnapshotsParams, FileDeleteSnapshotsResult } from './public-rpc-file-path.js'
 export * from './public-rpc-file-path.js'
-import { parseFileReadIdentity, type FileReadIdentity } from './public-rpc-file-path.js'
+import { parseFileReadIdentity, type FileReadIdentity, type FilePathScopeWitness } from './public-rpc-file-path.js'
 import type { FileMutationWatchParams, FileMutationWatchOpening, FileMutationWatchOwner } from './public-rpc-file-mutations.js'
 export * from './public-rpc-file-mutations.js'
 import type { FileShareParams, FileShareResult, FileShareInspectParams, FileShareInspectResult, FileShareUndoParams, FileShareUndoResult, AgentMuxRpcFileShareOwner } from './public-rpc-file-share.js'
@@ -56,6 +56,8 @@ export type FileRestoreResult = FileWriteResult
 export type FileUndoResult = FileWriteResult
 /** Host-internal authority, never accepted from a File request body. */
 export type FileWriteContext = { actor?: import('./notebook-catalog.js').NotebookActor | undefined; callerHostId?: string;
+  /** Local creation precondition from the Files owner. Never supplied by a wire request. */
+  expectedCreateScope?: FilePathScopeWitness
   beforeWrite?: () => Promise<void> }
 export type NoteWriteAttribution = { status: 'recorded' } | { status: 'unconfirmed'; reason: string }
 export type NoteWriteConflict = { reason: 'overlap' | 'identity' | 'invalid-structure'; baseContent: string; currentContent: string; proposedContent: string }
