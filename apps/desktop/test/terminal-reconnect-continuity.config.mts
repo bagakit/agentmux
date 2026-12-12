@@ -21,7 +21,7 @@ const variants = {
   'skip-old-reading-cut': { file: terminal, from: 'restoreAtCut?.()) {', to: 'false && restoreAtCut?.()) {' },
   'ignore-region-move': { file: terminal, from: '?? findWorkbenchRegion(tabs, readingRegionId)?.surface', to: '' },
   'accept-newer-reading-cut': { file: regionReading, from: 'checkpoint.throughByte !== cursor.throughByte', to: 'checkpoint.throughByte > cursor.throughByte' },
-  'accept-reading-after-gap': { file: terminal, from: 'if (composed.gap) {\n          readingCutKnown = false', to: 'if (composed.gap) {' },
+  'accept-reading-after-gap': { file: terminal, from: 'continuationKnown = readingCutKnown = false\n      if (!gapIncidentActive)', to: 'continuationKnown = false\n      if (!gapIncidentActive)' },
   'ignore-source-reading-placement': { file: terminal, from: 'readingPlacement?.regionId ?? (sessionSource ? undefined : linkOrigin?.regionId)', to: 'sessionSource ? undefined : linkOrigin?.regionId' },
   'ignore-reading-intent': { file: terminal, from: 'if (!regionId || !stopReadingIntent || newReadingIntent) return false', to: 'if (!regionId || !stopReadingIntent) return false' },
   'missing-kitty-parser': { file: terminal, from: "kittyKeyboard: 'state-only'", to: 'kittyKeyboard: false' },
