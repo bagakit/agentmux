@@ -10,7 +10,7 @@ import { clientIncidentDispatcher, createClientIncidentRecorder } from '../lib/c
 import { createTerminalInteractionObservation } from '../lib/terminal-interaction-observation'
 import { observeTerminalAttachment } from '../lib/terminal-attachment-observation'
 import type { TerminalSessionSource } from '../lib/terminal-session-source'
-import { tabSwitchIdentity, tabSwitchObservation, type TabSwitchReader } from '../lib/tab-switch-observation'
+import { tabSwitchIdentity, tabSwitchIdentityChanged, tabSwitchObservation, type TabSwitchReader } from '../lib/tab-switch-observation'
 import { useWorkbenchBrowserPresentation, type WorkbenchPresentation } from '../lib/workbench-presentation'
 import { subscribeTerminalInput } from '@agentmux/client-ui/terminal/input'
 import { activateTerminalImages } from '@agentmux/client-ui/terminal/images'
@@ -317,9 +317,16 @@ function TerminalViewOwner({
   const switchTarget = useMemo(() => !sessionSource && reference && linkOrigin?.regionId ? { ...reference,
     regionId: linkOrigin?.regionId, presentationId: presentation.projection?.presentationId ?? presentation.surface ?? 'space' } : null,
   [sessionSource, reference?.displayWorkspaceId, reference?.groupId, reference?.tabId, linkOrigin?.regionId, presentation.projection?.presentationId, presentation.surface])
+  const switchControlId = session.control.kind === 'agent' ? session.control.agentSessionId : session.control.runId
   useLayoutEffect(() => {
-    if (switchTarget) return tabSwitchObservation.registerTerminal(switchTarget, () => switchReaderRef.current?.() ?? null)
-  }, [switchTarget, session.id, session.control.run.runId])
+    if (!switchTarget) return
+    // The display can change owners without replacing xterm. Retire its pending frame independently.
+    const owner = tabSwitchIdentity(session)
+    return tabSwitchObservation.registerTerminal(switchTarget, () => {
+      const facts = switchReaderRef.current?.()
+      return facts && !tabSwitchIdentityChanged(owner, facts) ? facts : null
+    })
+  }, [switchTarget, session.id, session.hostId, session.control.hostId, session.control.kind, switchControlId, session.control.run.runId])
   const inputGeometryRef = useRef<TerminalInputGeometry | null>(null)
   const refreshObservationRef = useRef<(() => Promise<void>) | null>(null)
   const initialObservationVisibilityRef = useRef<((visible: boolean) => void) | null>(null)

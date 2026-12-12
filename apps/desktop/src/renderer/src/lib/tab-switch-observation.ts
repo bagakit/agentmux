@@ -10,6 +10,11 @@ export function tabSwitchIdentity({ id, hostId, control }: Pick<TerminalSessionS
 }
 type Identity = ReturnType<typeof tabSwitchIdentity>
 export type TabSwitchReader = () => (RendererTabSwitchTerminal & Identity) | null
+export function tabSwitchIdentityChanged(original: Identity, facts: Identity): boolean {
+  return original.hostId !== facts.hostId || original.controlHostId !== facts.controlHostId ||
+    original.kind !== facts.kind || original.controlId !== facts.controlId ||
+    original.sessionId !== facts.sessionId || original.runId !== facts.runId
+}
 
 /** A local frame and an open input gate are observations, never paint or input acknowledgements. */
 export function createTabSwitchObservation(now = () => performance.now(), wall = Date.now,
@@ -42,11 +47,10 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
     const original = active.original
     const current = readOne(terminals, active.key)
     if (!current) return
-    const { hostId, controlHostId, kind, controlId, ...facts } = current
-    if (original.hostId !== hostId || original.controlHostId !== controlHostId || original.kind !== kind || original.controlId !== controlId ||
-        original.sessionId !== facts.sessionId || original.runId !== facts.runId) {
+    if (tabSwitchIdentityChanged(original, current)) {
       finish('superseded'); return
     }
+    const { hostId, controlHostId, kind, controlId, ...facts } = current
     return facts
   }
   function observe(): void {
