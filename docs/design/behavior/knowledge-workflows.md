@@ -133,6 +133,14 @@ Survey 自动分组只投影 Profile 下未置顶的网页引用。默认按本�
 
 视觉、密度和玻璃唯一见[《Survey 的 Zone 工作面与液体玻璃》](../presentation/knowledge-workflows.md#survey-的-zone-工作面与液体玻璃)。公共展示能力与 Survey 调用分别按实际候选验收，未完成的能力保持为缺口；Survey 不另建公共绑定引擎、Runtime 生命周期、收藏数据库或内容索引引擎；明确收集只持原 UI 展示引用。
 
+### 个人 Survey Topic 与域名笔记
+
+用户可以一次启用跨任务的域名笔记，默认目标是个人 Survey Topic，也可选择已有普通 Topic。设置归本人或其设备，Agent 不得自行开启或换目标。未启用时不读取站点知识。查阅不创建 Topic，第一次明确保存时才按稳定身份创建个人 Topic。改名不改变身份，同名对象不自动成为目标。切换、关闭不迁移或删除原知识。个人偏好只决定归档目标，访问、写入与分享仍由原 Topic 权限决定，不承诺额外的私密隔离。
+
+Browser 和 Knowledge 均指向跨站点指引 `amux knowledge playbook site`。Agent 确认实际网页后，以 `amux knowledge site read --hostname HOST` 查完整主机名对应的普通知识。不同子域分别维护，单个站点按页面或功能分节。先核对当前页面，有复用价值的新增做法、更正或适用条件再以 `amux knowledge site write --input -` 携原目标和完整 Markdown 更新，记录成功判据、常见误判、恢复方法与证据范围。没有新增知识不写。冲突先读原文，结果未知先核对原条目，不能改投其他目标或自动重放。
+
+只保存去敏后的操作经验，不收集浏览历史、个人内容、私密页面、账号、凭据、表单、临时链接或过去的授权。知识读写与浏览、Survey 收录、任务提交各自独立。笔记不成为启动指令，也不授权网页动作。稳定、反复验证的流程可按人的明确意图单独评审为站点 Skill，发布与安装另行授权。
+
 ## Agent 工作经验的转正
 
 Agent 的“转正”从一个准确原 Agent Session 的工作中提炼可复用经验与固定模式，经用户审阅确认后交给指定 Mote 或 Topic 学习。它不改变原 Session 的身份、权限或角色，不替代原身份恢复或 Take over；原 Session、Run、工作面、历史与未发送草稿继续保留。
