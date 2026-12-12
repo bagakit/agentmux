@@ -77,7 +77,8 @@ location from a display Zone or borrow another Mote's knowledge.
   settings when present. Preserve user edits and the existing organization.
 - Keep MEMORY.md a short current index and `topic.md` a concise shared context with
   links. Keep sources in refs/, reusable results in outcome/ and brief collaborator
-  handoffs in .agents/. Link Project or Task evidence instead of copying code or logs.
+  handoffs in .agents/. Link to existing evidence once. Keep changed decisions and
+  open work visible. Leave completed steps in their original log.
 - For project work, start at its own `AGENTS.md` or README. Do not scan the entire tree or unrelated Sessions.
 
 [Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
@@ -89,7 +90,7 @@ source, date and evidence links. Within write permission, record a confirmed pre
 When a user describes recurring friction, check what they want to do next time.
 Keep the condition that changes the decision. A quotation alone establishes no preference.
 
-For authorized changes read [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") once unless the task names another knowledge playbook.
+For authorized changes go directly to [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") unless the task names another knowledge playbook. Reuse the procedure if already loaded.
 Follow that stage and its narrower authority. For lasting changes use amux knowledge memory --help.
 Use the original revision. Check the saved version in the receipt or read back manual edits.
 On conflict or uncertainty retain the draft and check the original receipt before retrying.
