@@ -36,6 +36,16 @@ with the exact source returned as next. To check one saved source directly,
 pass `{"source":SOURCE}` without `after`. The result has zero or one source
 and no next page. Match the adapter, account and channel together.
 
+To preview the latest local change for each saved source, include
+`"previews":true` in sources. To read current versions in descending local
+sequence, pass `{"source":SOURCE,"recent":true}` to history. Pass the returned
+`next` as `after` with the same order, range and source. Backfills and edits
+may put older messages first. For each version, `hooks` shows up to five
+recorded matches by descending receipt ID. `moreHooks:true` means more
+matches exist. Their `at` is the batch creation time. A batch may include later
+messages. No record means there is no evidence for that version here.
+These local reads do not recheck the platform or run an automation.
+
 After checking the account, use source with input like this.
 
 ~~~json
