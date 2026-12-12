@@ -186,6 +186,7 @@ React 的 `updateTextarea` 在目标值与 DOM 值不同时回写受控值。组
 要先核对实际输入控件。
 
 - [ComposerTextarea](../../packages/client-ui/src/input/ComposerTextarea.tsx) 用 [`composerRenderValue`](../../packages/client-ui/src/lib/composer-composition.ts) 镜像 `event.currentTarget.value`。镜像不排队或重放外部写入，`compositionEnd` 提交最终 DOM 值可能覆盖组字中的外部更新。调用方须协调这些写入。
+- 历史浏览由宿主以 `historyNavigation` 标明。共享编辑器保留真实选区用于显式插入和取消过期选择，只有编辑中的光标参与自动匹配与 Tab 展开。恢复原稿时等待编辑器报告对应选区，避免用旧预览发布查询。↑↓ 是否交给历史取决于面板是否打开，包含无候选行的反馈态。
 - Agent Composer 使用 [ComposerCompletionEditor](../../packages/client-ui/src/components/ComposerCompletionEditor.tsx)。组字、选区与撤销由该编辑器持有，宿主只持有草稿。核对 textarea 的接线不能证明这个编辑器的行为。
 
 **判别**：打一段中文、删掉、再打，出现没输入过的旧字符。
