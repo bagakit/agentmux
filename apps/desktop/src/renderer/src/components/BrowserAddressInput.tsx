@@ -7,7 +7,8 @@ import { api } from '../lib/api'
 import { composerCompositionHandlers, composerRenderValue, type ComposerCompositionState } from '@agentmux/client-ui/composer-composition'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { WindowOverlayPortal } from './WindowOverlayHost'
-import { browserAddressSuggestions } from '../lib/browser-address-suggestions'
+import { browserAddressSuggestions, retainSelectedAddress, type BrowserAddressSuggestion } from '../lib/browser-address-suggestions'
+import { observeInputHistory, publishInputHistory } from '../lib/browser-input-history-changes'
 
 const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 const SearchIcon = semanticIconComponent('action.search')
@@ -55,16 +56,30 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   const [open, setOpen] = useState(false)
   const [filtering, setFiltering] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [selectedText, setSelectedText] = useState<string | null>(null)
+  const [choice, setChoice] = useState<Pick<BrowserAddressSuggestion, 'source' | 'text'> | null>(null)
+  const selectedText = choice?.text ?? null
   const [notice, setNotice] = useState<string | null>(null)
   const [completion, setCompletion] = useState<{ key: string; prefix: string; text: string } | null>(null)
   const preview = open && completion?.key === currentTarget && completion.prefix === value ? completion : null
   const id = useId()
   useEffect(() => onHistoryNotice(notice), [notice, onHistoryNotice])
   // A current URL is context, not a query. Filter only once the person edits it.
-  const entries = useMemo(() => browserAddressSuggestions(history, value, filtering), [history, value, filtering])
+  const suggestions = useMemo(() => browserAddressSuggestions(history, value, filtering), [history, value, filtering])
+  const entries = retainSelectedAddress(suggestions, history, selectedText)
   const selected = entries.findIndex(entry => entry.text === selectedText)
   const live = (key: string, token: number) => targetKey.current === key && request.current === token
+  function acceptHistory(snapshot: BrowserInputHistorySnapshot) {
+    setLoadedHistory({ key: currentTarget, snapshot })
+    setChoice(row => row?.source === 'history' && !snapshot.entries.some(entry => entry.text === row.text) ? null : row)
+    setCompletion(item => item && snapshot.entries.some(row => row.text === item.text) ? item : null)
+  }
+  // Blur cancels popup reads, never a confirmed change to the saved inputs.
+  useLayoutEffect(() => observeInputHistory(history?.scope, snapshot => {
+    ++request.current
+    setLoading(false)
+    acceptHistory(snapshot)
+  }), [currentTarget, history?.scope])
+
   function restoreDraftSelection(node: HTMLInputElement): void {
     const saved = draftSelection.current
     if (saved?.key === currentTarget && saved.value === node.value) node.setSelectionRange(saved.start, saved.end, saved.direction ?? undefined)
@@ -89,13 +104,13 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
       if (!history) {
         const saved = await api.browser.listInputHistory(target, 'saved')
         if (!live(key, token)) return
-        setLoadedHistory({ key, snapshot: saved })
+        acceptHistory(saved)
         setLoading(false)
         if (!saved.entries.length) return
       }
       const result = await api.browser.listInputHistory(target)
       if (!live(key, token)) return
-      setLoadedHistory({ key, snapshot: result }); setNotice(result.warning ?? null)
+      acceptHistory(result); setNotice(result.warning ?? null)
     } catch (error) {
       if (live(key, token)) setNotice(`Input history could not be read: ${presentError(error)}. Your input and browsing remain available; retry history here.`)
     } finally { if (live(key, token)) setLoading(false) }
@@ -114,10 +129,14 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
     if (target) {
       // Capture this human submission before navigation/creation; never read a later draft.
       void Promise.resolve().then(() => api.browser.recordInputHistory(target, text)).then(result => {
-        if (targetKey.current === key && result.outcome === 'recorded') onHistoryChange?.()
-        if (!live(key, token)) return
-        setLoadedHistory({ key, snapshot: result })
-        setNotice(result.outcome === 'url-userinfo' ? 'An address containing login information was not saved to input history.' : null)
+        if (live(key, token)) {
+          acceptHistory(result)
+          setNotice(result.outcome === 'url-userinfo' ? 'An address containing login information was not saved to input history.' : null)
+        }
+        if (result.outcome === 'recorded') {
+          publishInputHistory(result)
+          if (targetKey.current === key) onHistoryChange?.()
+        }
       }).catch(error => {
         const message = `Input history could not be saved: ${presentError(error)}. Browsing continues; retry history here.`
         if (live(key, token)) setNotice(message)
@@ -131,11 +150,11 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   } }))
 
   useEffect(() => {
-    ++request.current; setLoadedHistory(null); setOpen(false); setFiltering(false); setSelectedText(null); setLoading(false); setNotice(null); setCompletion(null)
+    ++request.current; setLoadedHistory(null); setOpen(false); setFiltering(false); setChoice(null); setLoading(false); setNotice(null); setCompletion(null)
     return () => { ++request.current }
   }, [currentTarget])
 
-  function dismiss(): void { ++request.current; setOpen(false); setLoading(false); setSelectedText(null); setCompletion(null) }
+  function dismiss(): void { ++request.current; setOpen(false); setLoading(false); setChoice(null); setCompletion(null) }
 
   function showSuggestions(): void {
     if (composing.current) return
@@ -173,11 +192,12 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
   async function remove(text?: string): Promise<void> {
     const target = historyTarget, snapshot = history, key = currentTarget, token = ++request.current
     if (!target || !snapshot) return
-    setCompletion(null); setSelectedText(null)
+    setCompletion(null); setChoice(null)
     try {
       const result = text === undefined ? await api.browser.clearInputHistory(target, snapshot.scope) : await api.browser.removeInputHistory(target, snapshot.scope, text)
+      if (live(key, token)) setNotice(null)
+      publishInputHistory(result)
       if (targetKey.current === key) onHistoryChange?.()
-      if (live(key, token)) { setLoadedHistory({ key, snapshot: result }); setNotice(null) }
     } catch (error) {
       if (live(key, token)) setNotice(`Input history could not be deleted: ${presentError(error)}. Your input and saved history are kept; retry here.`)
     }
@@ -189,14 +209,14 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
       onChange={event => {
         setEditing(true)
         const next = event.currentTarget.value, native = event.nativeEvent as InputEvent
-        setCompletion(null); setSelectedText(null); setFiltering(true); ime.change(next)
+        setCompletion(null); setChoice(null); setFiltering(true); ime.change(next)
         const candidates = native.inputType === 'insertText' && !composing.current && !native.isComposing && next.length > value.length && next.startsWith(value) &&
           event.currentTarget.selectionStart === next.length && event.currentTarget.selectionEnd === next.length
           ? browserAddressSuggestions(history, next, true) : []
         const index = candidates.findIndex(row => row.source === 'history' && row.text.length > next.length && row.text.toLocaleLowerCase().startsWith(next.toLocaleLowerCase()))
         if (index >= 0) {
           const text = candidates[index]!.text
-          setCompletion({ key: currentTarget, prefix: next, text }); setSelectedText(text)
+          setCompletion({ key: currentTarget, prefix: next, text }); setChoice({ text, source: 'history' })
         }
         if (!open) showSuggestions()
       }}
@@ -232,7 +252,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
         if (preview && (event.currentTarget.selectionStart !== preview.prefix.length || event.currentTarget.selectionEnd !== preview.text.length)) {
           withdrawnSelection.current = { key: currentTarget, value, start: Math.min(event.currentTarget.selectionStart ?? 0, value.length), end: Math.min(event.currentTarget.selectionEnd ?? 0, value.length) }
           setCompletion(null)
-          setSelectedText(null)
+          setChoice(null)
         }
       }}
       onContextMenu={event => { event.stopPropagation(); dismiss(); onContextMenu?.(event) }}
@@ -252,7 +272,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
           event.preventDefault(); void remove(entries[selected]!.text); return
         }
         if (preview && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === 'ArrowRight' || event.key === 'End')) {
-          event.preventDefault(); onValueChange(preview.text); setCompletion(null); setSelectedText(null)
+          event.preventDefault(); onValueChange(preview.text); setCompletion(null); setChoice(null)
           input.current?.setSelectionRange(preview.text.length, preview.text.length); return
         }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -261,7 +281,7 @@ export function BrowserAddressInput({ value, pageAddress, onValueChange, onSubmi
           if (!entries.length) { showSuggestions(); return }
           const step = event.key === 'ArrowDown' ? 1 : -1
           const index = selected < 0 ? step === 1 ? 0 : entries.length - 1 : (selected + step + entries.length) % entries.length
-          setOpen(true); setSelectedText(entries[index]!.text); return
+          setOpen(true); setChoice(entries[index]!); return
         }
         if (event.key === 'Enter') {
           event.preventDefault()

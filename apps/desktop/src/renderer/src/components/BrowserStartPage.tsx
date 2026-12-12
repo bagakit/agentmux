@@ -6,6 +6,7 @@ import { resolveBrowserStartPage, type BrowserStartPageConfig } from '../../../s
 import { resolveBrowserInput } from '../../../shared/browser-address'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../lib/api'
+import { observeInputHistory } from '../lib/browser-input-history-changes'
 import { useAppStore } from '../store'
 import { SettingsNavigation } from './SettingsNavigation'
 import { StartPageAtmosphere } from './StartPageAtmosphere'
@@ -64,6 +65,11 @@ function StartPageHistory({ historyTarget, revision, limit, onChoose }: { histor
   const [attempt, setAttempt] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const gridId = useId()
+  useEffect(() => observeInputHistory(loaded?.scope, snapshot => {
+    // Remove deleted cards immediately, even if refreshing previews later fails.
+    setLoaded(current => current && { ...current, entries: snapshot.entries })
+    setAttempt(value => value + 1)
+  }), [loaded?.scope])
   useEffect(() => {
     let active = true
     if (historyTarget) void api.browser.listInputHistory(historyTarget).then(snapshot => {
