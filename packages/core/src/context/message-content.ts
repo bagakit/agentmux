@@ -1,11 +1,25 @@
 import { rpcRecord } from '../rpc-data.js'
 import { id, invalid, protocol, type ContextSignal } from './human.js'
 
+/** true is the original rich read. Only a styled read can carry display hints. */
+export type ContextHistoryFormat = true | 'styled'
+
+const marks = ['bold', 'italic', 'underline', 'strike', 'code'] as const
+const roles = ['title', 'subtitle', 'action', 'note', 'quote', 'divider', 'mention'] as const
+const tones = ['info', 'success', 'warning', 'danger'] as const
+
+/** Connectors choose authored emphasis and roles. No executable controls or CSS. */
+export type ContextMessageStyle = {
+  role?: typeof roles[number]
+  tone?: typeof tones[number]
+  marks?: (typeof marks[number])[]
+}
+
 /** A read-only rendering of one stored version. Binary references never carry a URL. */
 export type ContextMessagePart =
-  | { kind: 'text'; text: string; format?: 'markdown' | 'code' }
+  | { kind: 'text'; text: string; format?: 'markdown' | 'code'; style?: ContextMessageStyle }
   | { kind: 'table'; header: string[]; rows: string[][] }
-  | { kind: 'link'; text: string; href: string }
+  | { kind: 'link'; text: string; href: string; style?: ContextMessageStyle }
   | { kind: 'image' | 'file' | 'audio' | 'video'; resourceId: string; name?: string }
 
 export const CONTEXT_RESOURCE_LIMIT = 8 * 1024 * 1024
@@ -21,7 +35,8 @@ export function contextTableText({ header, rows }: Table) {
 export function legacyContextParts(parts: ContextMessagePart[]): ContextMessagePart[] {
   return parts.map(part => {
     if (part.kind === 'table') return { kind: 'text', text: contextTableText(part) }
-    if (part.kind === 'text' && part.format) return { kind: 'text', text: part.text }
+    if (part.kind === 'text' && (part.format || part.style)) return { kind: 'text', text: part.text }
+    if (part.kind === 'link' && part.style) return { kind: 'link', text: part.text, href: part.href }
     return part
   })
 }
@@ -37,14 +52,30 @@ function checkTable(value: unknown) {
   if (!text.trim() || text.length > 65536) invalid()
 }
 
-export function checkParts(parts: unknown, event: ContextSignal) {
+function checkStyle(value: unknown) {
+  const style = rpcRecord(value, ['role', 'tone', 'marks'], protocol)
+  if (!Object.keys(style).length) invalid()
+  if ('role' in style && !roles.some(role => role === style.role)) invalid()
+  if ('tone' in style && !tones.some(tone => tone === style.tone)) invalid()
+  if ('marks' in style) {
+    const list = style.marks
+    if (!Array.isArray(list) || !list.length || list.length > marks.length || new Set(list).size !== list.length ||
+        list.some(mark => !marks.includes(mark))) invalid()
+  }
+}
+
+export function checkParts(parts: unknown, event: ContextSignal, format?: ContextHistoryFormat) {
   if (event.deleted || event.retained || event.kind === 'document' || !Array.isArray(parts) ||
       !parts.length || parts.length > 1024 || JSON.stringify(parts).length > 262144) invalid()
   for (const value of parts) {
     const { kind } = rpcRecord(value, undefined, protocol)
     if (kind === 'table') checkTable(value)
     else if (kind === 'text' || kind === 'link') {
-      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href'] : ['kind','text','format'], protocol)
+      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href','style'] : ['kind','text','format','style'], protocol)
+      if ('style' in part) {
+        if (format !== 'styled') invalid()
+        checkStyle(part.style)
+      }
       if ('format' in part && part.format !== 'markdown' && part.format !== 'code') invalid()
       if (typeof part.text !== 'string' || !part.text || part.text.length > 65536) invalid()
       if (kind === 'link') {
