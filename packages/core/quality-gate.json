@@ -35,8 +35,8 @@
     "backup-integrity-and-incremental-cost": {
       "config": "packages/core/test/storage-recovery-capture.config.mts",
       "scenario": "Capture Session, message and native history while foreground writes, unrelated drafts and source watch failures overlap.",
-      "invariant": "Preserve committed receipts, retry racing cohorts, charge actual digest reads and pace large cuts without delaying drafts or explicit captures. Only Session and native bindings share a deadline.",
-      "adversary": "Race snapshots and verification, fail publication after hashing, switch the journal mode, lose a stream and combine partial reads with repeated subscription failures.",
+      "invariant": "Preserve committed receipts, retry racing cohorts, charge actual digest reads and pace large cuts without delaying drafts or explicit captures. Only Session and native bindings share a deadline. On qualified clones, measure database writes, replay writes and private bytes on published objects.",
+      "adversary": "Race snapshots and verification, rewrite cloned pages, fail publication after hashing, switch journals, lose a stream and distinguish an exhausted watch quota from a snapshot too large for the volume.",
       "samples": {
         "sessionCoalescing": [
           "initialBytes",
@@ -637,5 +637,5 @@
       "message-field-cost"
     ]
   },
-  "revision": "cb8ae2646fb0df7755cf89dda0a4ae968698a903467731a660285db86b83ac6a"
+  "revision": "96c0c07582788b2289ee7fbae71514803b69347eb837e4a55d4e35fadad10cc0"
 }
