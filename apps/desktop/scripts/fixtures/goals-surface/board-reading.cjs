@@ -123,7 +123,82 @@ const pressEnter = async session => {
     ...(type === 'char' ? { text: String.fromCharCode(13) } : {}) })
 }
 
-module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession }) => {
+// Inspect the actual board. The changing surface must not own input or move the text.
+async function reviewReminder({ id, evaluate, size, click, pointer, capture, waitFor, paint, result, debuggerSession }) {
+  const row = q(goalRow(id))
+  const card = row + '.parentElement'
+  const button = card + '.querySelector(".goal-next-action button")'
+  const compact = q('[aria-label="Compact goals"]')
+  const motion = value => debuggerSession.sendCommand('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value }]
+  })
+  const layer = 'getComputedStyle(' + card + ', "::before")'
+  const drift = card + '.getAnimations({subtree:true}).find(a => a.animationName === ' + layer + '.animationName)'
+  const bounds = () => evaluate('[' + row + ', ' + button + '].map(el => el.getBoundingClientRect().toJSON())')
+  const take = async (label, width) => {
+    await paint()
+    assert.equal(await evaluate('document.documentElement.scrollWidth > innerWidth'), false)
+    await capture(width + '-' + label, width)
+  }
+  result.reminders = []
+  for (const [width, height, theme] of [[1600, 980, 'dark'], [620, 880, 'light']]) {
+    await size(width, height)
+    await evaluate('goalsVisual.appearance(' + JSON.stringify(theme) + ')')
+    await motion('no-preference')
+    await click(q('[data-goal-flow-all]'))
+    await waitFor(row + '?.dataset.goalRowStage === "you"')
+    await evaluate(row + '.scrollIntoView({block:"nearest", inline:"center"})')
+    await pointer(q('[data-goal-flow-all]'))
+    const state = value => waitFor(drift + '?.playState === ' + JSON.stringify(value))
+    await state('running')
+    assert.equal(await evaluate('getComputedStyle(' + card + ').boxShadow.includes("inset")'), false, 'A reminder has no side stripe')
+    assert.equal(await evaluate(layer + '.pointerEvents'), 'none')
+    assert.ok(await evaluate(layer + '.backgroundImage.includes("gradient")'))
+    assert.equal(await evaluate(`Array.from(document.querySelectorAll('.goals-board .goals-row-with-action'))
+      .some(el => el.firstElementChild.dataset.goalRowStage !== 'you' && getComputedStyle(el, '::before').animationName !== 'none')`), false)
+    await pointer(row)
+    await state('paused')
+    const held = await evaluate(drift + '.currentTime')
+    await take(theme + '-hover', width)
+    assert.equal(await evaluate(drift + '.currentTime'), held)
+    await pointer(q('[data-goal-flow-all]'))
+    await waitFor(drift + '.currentTime > ' + held)
+    for (const type of ['keyDown', 'keyUp']) await debuggerSession.sendCommand('Input.dispatchKeyEvent', {
+      type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+    await evaluate(row + '.focus({preventScroll:true})')
+    assert.equal(await evaluate(row + '.matches(":focus-visible")'), true)
+    await state('paused')
+    await take(theme + '-focus', width)
+    await evaluate(row + '.blur()')
+    await state('running')
+    const fixed = await bounds()
+    const samples = []
+    for (const phase of [0, .5, 1]) {
+      await evaluate(`(() => {const a = ${drift}; a.pause(); a.currentTime = a.effect.getTiming().duration * ${phase}})()`)
+      await paint()
+      samples.push(await evaluate('new DOMMatrix(' + layer + '.transform).m41'))
+      assert.deepEqual(await bounds(), fixed)
+      await take(theme + '-drift-' + phase * 100, width)
+    }
+    assert.ok(samples[0] < samples[1] && samples[1] < samples[2])
+    result.reminders.push({ width, theme, samples })
+    await motion('reduce')
+    await waitFor(layer + '.animationName === "none"')
+    assert.ok(await evaluate(layer + '.backgroundImage.includes("gradient")'))
+    await take(theme + '-reduced', width)
+    await click(compact)
+    await waitFor(compact + '.getAttribute("aria-pressed") === "true"')
+    await evaluate(row + '.scrollIntoView({block:"nearest", inline:"center"})')
+    await take(theme + '-compact', width)
+    await click(button)
+    await waitFor(q('.goals-detail') + '?.dataset.goalDetailId === ' + JSON.stringify(id))
+    await click(q('[aria-label="Back to goals"]'))
+    await waitFor('Boolean(' + row + ')')
+    await click(compact)
+  }
+}
+
+module.exports = async ({ evaluate, size, click, pointer, capture, waitFor, paint, result, debuggerSession }) => {
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
   const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal, needsVerification, needsAdvance, advancing } = input
@@ -329,6 +404,8 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
   await evaluate('goalsWorkScenes.readBoard(' + JSON.stringify(input) + ')')
   await waitFor('Boolean(' + q('[aria-label="Board view"]') + ')')
   await click(q('[aria-label="Board view"]'))
+  if (!snapshot && process.env.AGENTMUX_BOARD_REMINDER_ONLY === '1')
+    return reviewReminder({ id: reviewGoal, evaluate, size, click, pointer, capture, waitFor, paint, result, debuggerSession })
   const attention = '[data-goal-flow-stage="attention"]', all = '[data-goal-flow-all]', cards = '.goals-board [data-demand-id]'
   const ids = () => evaluate('[...document.querySelectorAll(' + JSON.stringify(cards) + ')].map(row => row.dataset.demandId).sort()')
   const detail = '.goals-detail', work = '[data-goal-work-kind="start"]', reader = work + ' .goal-request-reader'
