@@ -19,6 +19,8 @@ it('renders card markdown and safe labels without authorizing arbitrary resource
   const card = {header:{title:{tag:'plain_text',content:'Report'}},body:{elements:[
     {tag:'markdown',content:'See [results](https://example.org/1)'}, {tag:'img',img_key:'not-saved'},
     {tag:'button',text:{content:'Open'},url:'file:///tmp/private'}]}}
+  const plain = feishuMessageParts({...event,kind:'card',resources:[],text:JSON.stringify(card)}, false)
+  expect(plain).toContainEqual({kind:'link',text:'results',href:'https://example.org/1'})
   const parts = feishuMessageParts({...event,kind:'card',resources:[],text:JSON.stringify(card)})!
   expect(parts).toContainEqual({kind:'text',format:'markdown',text:'See [results](https://example.org/1)'})
   expect(JSON.stringify(parts)).not.toMatch(/private|not-saved/)
