@@ -145,8 +145,8 @@
     },
     "captured-storage-cost": {
       "config": "packages/core/test/captured-history-public.vitest.config.mts",
-      "scenario": "Append twelve tool results, read the full page through a fresh FileStore and recover the same versions from the retained database.",
-      "invariant": "Measure SQLite VFS writes including the journal. Replaying the last append writes nothing and retains no extra files. Compare settled file lengths before backup with used pages and measure backup objects separately.",
+      "scenario": "Append twelve tool results, read the full page and an exact revision through fresh FileStores and recover the same versions from the retained database.",
+      "invariant": "Measure SQLite VFS bytes read and written on append, replay and replacement, including the journal. Replaying the last append writes nothing and retains no extra files. Compare settled file lengths before backup with used pages and measure backup objects separately.",
       "adversary": "Vary repetition, record size and density at equal commit count. Replace the latest result and require the backup to keep the original.",
       "samples": {
         "repeated": [
@@ -165,7 +165,12 @@
           "writeBytesPerSecond",
           "readBytesPerSecond",
           "previewReadBytes",
-          "previewMs"
+          "previewMs",
+          "appendReadBytes",
+          "replayReadBytes",
+          "replaceReadBytes",
+          "replaceWriteBytes",
+          "exactReadBytes"
         ],
         "mixed": [
           "inputBytes",
@@ -183,7 +188,12 @@
           "writeBytesPerSecond",
           "readBytesPerSecond",
           "previewReadBytes",
-          "previewMs"
+          "previewMs",
+          "appendReadBytes",
+          "replayReadBytes",
+          "replaceReadBytes",
+          "replaceWriteBytes",
+          "exactReadBytes"
         ],
         "shortMixed": [
           "inputBytes",
@@ -201,7 +211,12 @@
           "writeBytesPerSecond",
           "readBytesPerSecond",
           "previewReadBytes",
-          "previewMs"
+          "previewMs",
+          "appendReadBytes",
+          "replayReadBytes",
+          "replaceReadBytes",
+          "replaceWriteBytes",
+          "exactReadBytes"
         ],
         "dense": [
           "inputBytes",
@@ -219,7 +234,12 @@
           "writeBytesPerSecond",
           "readBytesPerSecond",
           "previewReadBytes",
-          "previewMs"
+          "previewMs",
+          "appendReadBytes",
+          "replayReadBytes",
+          "replaceReadBytes",
+          "replaceWriteBytes",
+          "exactReadBytes"
         ],
         "small": [
           "inputBytes",
@@ -237,7 +257,12 @@
           "writeBytesPerSecond",
           "readBytesPerSecond",
           "previewReadBytes",
-          "previewMs"
+          "previewMs",
+          "appendReadBytes",
+          "replayReadBytes",
+          "replaceReadBytes",
+          "replaceWriteBytes",
+          "exactReadBytes"
         ]
       }
     }
@@ -675,5 +700,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "ee1910b935718dff9952224c019bc77140cd92b9f5fbd78a725c33c8c32fca4b"
+  "revision": "eab77032ecbb1bb1320a4cff2678d3d4cc899ddc3c38f77fd1b909b229142590"
 }

@@ -132,6 +132,12 @@ it('measures committed tool results and reads the complete original page through
         expect(usage).toMatchObject({ status: 'measured', complete: true, records: count, logicalBytes: inputBytes })
         if (usage.status !== 'measured') throw Error('Expected the original committed stream')
         const original = items.at(-1)!
+        const exact = { recordId: original.id, recordRevision: last.position.revision }
+        probe.reset()
+        const selected = await new AgentMuxFileAgentSessionStore(path).readCapturedHistory(id, exact)
+        const lookup = probe.stats()
+        expect(lookup.failures).toBe(0)
+        expect(selected.records).toEqual([page.records[0]])
         probe.reset()
         expect(await append(original)).toMatchObject({ changed: false, stream: last.stream, position: last.position })
         const replay = probe.stats()
@@ -148,11 +154,11 @@ it('measures committed tool results and reads the complete original page through
         const replaced = probe.stats()
         expect(replaced.failures).toBe(0)
         expect(update.position.sequence).toBe(last.position.sequence + 1)
-        const exact = { recordId: original.id }
-        expect((await reader.readCapturedHistory(id, exact)).records[0]!.item).toEqual(changed)
+        expect((await reader.readCapturedHistory(id, { recordId: original.id })).records[0]!.item).toEqual(changed)
         expect((await restored.readCapturedHistory(id, exact)).records[0]!.item).toEqual(original)
         benchmark[sample] = { records: count, outputBytes, inputBytes, initialBytes, retainedBytes, logicalBytes: usage.logicalBytes, storedBytes: after.stored,
           previewMs, previewReadBytes: summary.readBytes,
+          appendReadBytes: written.readBytes, replayReadBytes: replay.readBytes, replaceReadBytes: replaced.readBytes, exactReadBytes: lookup.readBytes,
           replayWriteBytes: replay.writeBytes, replaceWriteBytes: replaced.writeBytes, replaceRatio: replaced.writeBytes / Buffer.byteLength(JSON.stringify(changed)),
           backupObjectBytes: saved.bytes, backupRatio: saved.bytes / inputBytes,
           serializedRatio: inputBytes / outputBytes, storedRatio: after.stored / inputBytes,
