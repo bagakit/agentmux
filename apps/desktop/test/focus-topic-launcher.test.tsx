@@ -103,6 +103,19 @@ async function open(project: FocusLauncherProject) {
   expect(dom.editorText()).toBe(request)
   return key
 }
+
+// The real spatial commit precedes dispatch. Observe the boundary directly
+// and hold its reply while checking the exact request and the original Tab.
+function holdLaunch() {
+  let notify!: () => void
+  const dispatched = new Promise<void>(resolve => { notify = resolve })
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => {
+    notify()
+    return new Promise(() => {})
+  })
+  return { launch, dispatched }
+}
+
 beforeEach(async () => {
   useLauncherState.setState({ drafts: {}, sections: {}, executors: {}, moteTopicId: null })
   useAppStore.setState({ config: { ...composerConfig, workspaces: [scratch, folder, checkout, library] }, sessions: [], loading: false,
@@ -281,7 +294,7 @@ it('shows a Topic once and launches in the explicitly chosen non-active pane', a
   const [first, second] = focusLauncherTargets(project).filter(item => item.topicId === target.id)
   expect(first?.groupId).toBe(groupId)
   expect(second?.groupId).toBe(added)
-  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise(() => {}))
+  const { launch, dispatched } = holdLaunch()
   const place = vi.spyOn(useAppStore.getState(), 'openLauncher')
   await dom.render(<Heading project={project} />)
   await dom.click('.focus-project-launcher-button')
@@ -292,7 +305,8 @@ it('shows a Topic once and launches in the explicitly chosen non-active pane', a
   await dom.click('.launcher-launch-button')
   expect(place).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: scratch.id, topicId: target.id,
     zoneId: address(target).zoneId, tabGroupId: added, reveal: false }))
-  await act(async () => vi.waitFor(() => expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()))
+  await act(async () => { await dispatched })
+  expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()
   expect(launch.mock.calls[0]![0].scratchTopicId).toBe(target.id)
 })
 
@@ -328,7 +342,7 @@ it.each(['knowledge', 'folder'] as const)('starts a Topic without a card or Tab 
   const project = kind === 'folder' ? folderProject : topicProject([other])
   const selection = { ...selectedHome, spaceId: kind === 'folder' ? folderSpace : category.spaceId }
   useAppStore.setState({ workbenchSpaceSelection: selection })
-  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise(() => {}))
+  const { launch, dispatched } = holdLaunch()
   await dom.render(<Heading project={project} />)
   await dom.click('.focus-project-launcher-button')
   expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
@@ -342,7 +356,8 @@ it.each(['knowledge', 'folder'] as const)('starts a Topic without a card or Tab 
     ].sort())
   }
   await dom.click('.launcher-launch-button')
-  await act(async () => vi.waitFor(() => expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()))
+  await act(async () => { await dispatched })
+  expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()
   const input = launch.mock.calls[0]![0]
   expect(input).toMatchObject({ scratchTopicId: target.id, executionWorkspaceId: scratch.id, workspacePath: scratch.path })
   expect(useAppStore.getState().tabs[input.launcher!.tabId]?.space).toEqual({ spaceId: content(target), zoneId: selectedHome.zoneId })
@@ -414,7 +429,7 @@ it('requires both the saved project membership and the current binding for a sam
 })
 
 it('Focus project + shows the original Topic before a Tab exists and sends the exact Topic through the real Store', async () => {
-  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise(() => {}))
+  const { launch, dispatched } = holdLaunch()
   const place = vi.spyOn(useAppStore.getState(), 'openLauncher')
   await open(topicProject())
   expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
@@ -424,7 +439,8 @@ it('Focus project + shows the original Topic before a Tab exists and sends the e
   await dom.click('.launcher-launch-button')
   expect(place).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: scratch.id, topicId: target.id,
     zoneId: address(target).zoneId, tabGroupId: groupId, reveal: false }))
-  await act(async () => vi.waitFor(() => expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()))
+  await act(async () => { await dispatched })
+  expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()
   const input = launch.mock.calls[0]![0]
   expect(input).toMatchObject({ scratchTopicId: target.id, executionWorkspaceId: scratch.id, workspacePath: scratch.path, prompt: request })
   const state = useAppStore.getState()
@@ -596,10 +612,11 @@ async function chooseLibraryTopic() {
 }
 
 it('launches a directory Topic from its project heading in the original Zone without borrowing a Scratch Topic', async () => {
-  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise(() => {}))
+  const { launch, dispatched } = holdLaunch()
   await chooseLibraryTopic()
   await dom.click('.launcher-launch-button')
-  await act(async () => vi.waitFor(() => expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()))
+  await act(async () => { await dispatched })
+  expect(launch, String(useAppStore.getState().error)).toHaveBeenCalledOnce()
   const input = launch.mock.calls[0]![0]
   expect(input).toMatchObject({ executionWorkspaceId: library.id, workspacePath: library.path, prompt: request })
   expect(input.scratchTopicId).toBeUndefined()
