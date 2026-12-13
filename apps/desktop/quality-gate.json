@@ -1034,6 +1034,7 @@
     "focus-window-restart": "apps/desktop/scripts/fixtures/focus-composable-filters/window-main.cjs",
     "focus-work-restart": "apps/desktop/test/focus-work-history-restart.test.tsx",
     "message-projection-cost": "apps/desktop/test/message-projection-cost.test.tsx",
+    "automation-mote-routing": "apps/desktop/test/automation-workspace-mote.test.tsx",
     "automation-directory": "apps/desktop/test/automation-workspace-ui.test.tsx",
     "automation-bridge": "apps/desktop/test/automation-workspace.test.ts"
   },
@@ -1681,5 +1682,5 @@
       "automation-bridge"
     ]
   },
-  "revision": "836078fc07867c589090eae5abee7b2cdcc7394ba4673cc64fe031db189bfbb4"
+  "revision": "6923430bb14364363ca8b92de22cd39dadb7478c23ab45a0c7e51eddeeb38f3d"
 }
