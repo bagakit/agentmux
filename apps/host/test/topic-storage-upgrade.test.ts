@@ -170,6 +170,35 @@ it('defers standalone conversion until explicit approval, then indexes its origi
   expect(await links(join(preview.category.directoryPath, index))).toContain(join(home, 'topic.md'))
 })
 
+it('previews one spatial revision even if another owner commits a transfer during discovery', async () => {
+  const { state, rpc, workspace, root, topicId, source, destination } = await fixture()
+  const before = (await state.read())!, original = await tree(root)
+  class PreviewReader extends AgentMuxSpatialStateStore {
+    reads = 0
+    override async read() {
+      const snapshot = await super.read()
+      if (++this.reads === 1)
+        await rpc.call('topic.move', { topicId, categoryId: destination.categoryId, expectedRevision: snapshot!.revision })
+      return snapshot
+    }
+  }
+  const reader = new PreviewReader(state.path)
+  const preview = await upgradeTopicStorage({ state: reader, workspace, execute: false })
+  const transferred = (await state.read())!
+  expect(transferred.revision).toBe(before.revision + 1)
+  expect(preview).toMatchObject({ revision: before.revision, pending: [topicId], issues: [] })
+  expect(preview.indexes).toContainEqual({ categoryId: source.categoryId, status: 'planned' })
+  expect(preview.indexes).toContainEqual({ categoryId: destination.categoryId, status: 'empty' })
+  expect(reader.reads).toBe(1)
+  await expect(upgradeTopicStorage({ state, workspace, execute: true, expectedRevision: preview.revision }))
+    .rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+  expect(await state.read()).toEqual(transferred)
+  expect(await tree(root)).toEqual(original)
+  const retry = await upgradeTopicStorage({ state, workspace, execute: false })
+  expect(retry).toMatchObject({ revision: transferred.revision, pending: [], issues: [] })
+  expect(retry.indexes).toContainEqual({ categoryId: destination.categoryId, status: 'planned' })
+})
+
 it('rejects stale previews and never infers ownership from two managed memberships', async () => {
   const { root, upgrade, state, workspace, topicId, zoneId, destination } = await fixture()
   const preview = await upgrade(false)
