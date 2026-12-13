@@ -74,7 +74,7 @@ it('explicit path actions fit the resized viewport once while subsequent observa
 it('actual map consumer draws only reciprocal generation-matched links, retaining one-sided peers without declaring them healthy', async () => {
   const snapshot = observation(); snapshot.network!.records[1]!.neighbors[0]!.connectionId = 'other-generation'
   await render(snapshot)
-  expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('2 reciprocal links')
+  expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('2 confirmed links')
   expect(meshTopologyModel(snapshot).edges.some(edge => edge.source === ids[0] && edge.target === ids[1])).toBe(false)
   await click('[data-mesh-object="route"]')
   expect(container.querySelector('[aria-label="Selected endpoint network path"]')?.textContent).toContain('peer-destination')
@@ -129,7 +129,7 @@ it('the first network observation preserves the adjusted geographic viewport', a
   await act(async () => { await flowTrace.instances[0]!.setViewport(adjusted) })
   expect(flowTrace.instances[0]!.getViewport()).toEqual(adjusted)
   await show(observation())
-  expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('3 reciprocal links')
+  expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('3 confirmed links')
   expect(flowTrace.instances.at(-1)?.getViewport(), 'viewport after the first network receipt').toEqual(adjusted)
   expect(flowTrace.instances).toHaveLength(1)
 })
@@ -208,6 +208,9 @@ it('search absence is explicit and keeps the selected identity; peer directory r
   await click('.mesh-explorer__search-result button'); await click('.mesh-explorer__categories button:first-child')
   const button = container.querySelector<HTMLButtonElement>('[data-mesh-object="peer"]')!;button.focus();expect(document.activeElement).toBe(button)
   await click('[data-mesh-object="peer"]')
+  const selected = container.querySelector('.mesh-explorer-node[aria-pressed="true"]')
+  expect(selected?.querySelector('[data-semantic-icon="status.selected"]')).toBeTruthy()
+  expect(container.querySelector('.mesh-explorer-node[aria-pressed="false"] [data-semantic-icon="status.selected"]')).toBeNull()
   expect(container.querySelector('[aria-label="Selected network object"]')?.textContent).toContain('Peer identity')
 })
 
@@ -256,7 +259,7 @@ it('an actual original Core mesh observation shares the local anchor with saved 
     await act(async () => root.render(<MeshNetworkMap snapshot={actual} localClient
       hosts={[{ id: 'configured-route', kind: 'ssh', hostname: 'configured.internal', label: 'Configured device' }]} />))
     expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('original-topology-consumer')
-    expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('1 reciprocal link')
+    expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('1 confirmed link')
     expect(container.querySelector('[data-geography-row="saved:client"]')).not.toBeNull()
     await click('[aria-label="Network view"] button:nth-child(2)')
     expect(container.querySelector('[data-id="saved:client"] [data-shared-local]')).not.toBeNull()
