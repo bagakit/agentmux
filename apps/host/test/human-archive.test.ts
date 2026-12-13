@@ -69,3 +69,19 @@ it('completes display labels only on personal full records and omits them from s
     expect(db.prepare('SELECT data FROM signals').get()!.data).not.toContain('Private label')
   } finally {db.close()}
 })
+
+it('binds a topic import to a specific version and independent receipt, excluding regular and date requests',()=>{
+  const request = {source,topic:{anchor:34},expectedRevision:'v4'}
+  const saved = {source,revision:'v4',enabled:true,retention:'full',canCollectTopic:true,more:true,issue:'ordinary error',
+    coverage:'partial',collectedAt:null,range:null}
+  const result = {...saved,topicPage:{anchor:34,received:2,written:1,more:true}}
+  expect(parseHumanSourceParams('context.collect',request)).toEqual(request)
+  for (const change of [{range:{from:1,to:2}},{restartWindow:true},{expectedRevision:undefined},
+    {topic:{anchor:0}},{topic:{anchor:34,threadId:'guessed'}}])
+    expect(()=>parseHumanSourceParams('context.collect',{...request,...change})).toThrow()
+  expect(parseHumanSourceResult('context.collect',result,request)).toEqual(result)
+  for (const change of [{topicPage:{...result.topicPage,anchor:5}},{retention:'metadata'},{page:{received:1,written:1}},
+    {topicPage:{...result.topicPage,written:5}}])
+    expect(()=>parseHumanSourceResult('context.collect',{...result,...change},request)).toThrow()
+  expect(()=>parseHumanSourceResult('context.collect',result,{source})).toThrow()
+})
