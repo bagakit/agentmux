@@ -1,9 +1,12 @@
-import { fixture, person, ref, target } from './helpers/context-heartbeat.js'
+import { DatabaseSync } from 'node:sqlite'
+import { scopeKey } from '../src/automation-hook-journal.js'
+import { fixture, identity, person, ref, target } from './helpers/context-heartbeat.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { BatchPlan, BatchPreview, Row } from '@agentmux/automation'
+import { AutomationRuntime } from '@agentmux/automation/runtime'
 import { automationHomeRef, observeAgent, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
@@ -135,7 +138,9 @@ it.each(['before', 'after'] as const)('requires a settled owner receipt if stora
 })
 
 it('surfaces Goal, recording and event rules through their original owners without collecting or disclosing private data', async () => {
-  const c = fixture(true, 'private-account')
+  // Keep the runner attached. Its independent timer must not start a poll
+  // while a slow inventory request is proving that it never collects.
+  const c = fixture(true, 'private-account', undefined, undefined, new AutomationRuntime(() => 0))
   c.host.runner.start({ resource: async () => ({ path: '/private' }), threads: { validateDestination: async () => {} } as never })
   await c.grant(ref.subscriptionId, 'private-room')
   await c.set(true)
@@ -278,7 +283,7 @@ it('continues within a grant without rescanning earlier subscription pages', asy
     const start = after ? Number(after.slice(4)) + 1 : 0
     const items = Array.from({ length: 10 }, (_, i) => ({ ...template,
       subscription: { ...template.subscription, subscriptionId: grant(start + i) } }))
-    return { items, next: grant(start + 9), latestEvent: () => undefined }
+    return { items, next: grant(start + 9), latestRecording: () => undefined, latestEvent: () => undefined }
   })
   const f = await open([], undefined, read)
   let cursor: string | undefined
@@ -385,7 +390,7 @@ it('reads only the selected Agent across execution Hosts even on a sparse or abs
 })
 
 it('keeps the last heartbeat recording when a newer event executes on the same subscription', async () => {
-  const c = fixture(true)
+  const c = fixture(true, undefined, undefined, undefined, new AutomationRuntime(() => 0))
   await c.grant()
   await c.set(true)
   c.batch('first')
@@ -399,11 +404,66 @@ it('keeps the last heartbeat recording when a newer event executes on the same s
   await c.host.automationHooks.call('automation.hook', { ...ref, target, enabled: true,
     rule: { event: 'group', prompt: 'Review', thread: 'shared', debounceMs: 30000, maxWaitMs: 40000, revision: 0 } }, person)
   c.collect.mockResolvedValueOnce({ cursor: 'two', more: false, events: [
-    { id: 'second', senderId: 'other', kind: 'text', text: 'second', automationEvent: 'group', at: Date.now() + 1 },
+    { id: 'second', senderId: 'other', kind: 'text', text: 'second', automationEvent: 'group', at: Date.now() },
   ] })
   await c.host.runner.poll()
   const rows = await latest()
   expect(rows.find(row => row.ref.kind === 'event')?.last).toBeDefined()
   expect(rows.find(row => row.ref.kind === 'recording')?.last).toEqual(recording!.last)
   expect(c.send).not.toHaveBeenCalled()
+})
+
+it('seeks one head per schedule for sparse and absent recordings, even across retired event rules', async () => {
+  const c = fixture(true)
+  await c.grant()
+  await c.set(true)
+  await c.host.automationHooks.call('automation.hook', { ...ref, target, enabled: true,
+    rule: { event: 'group', prompt: 'Review', thread: 'shared', debounceMs: 30000, maxWaitMs: 40000, revision: 0 } }, person)
+  const db = new DatabaseSync(c.path)
+  try {
+    const burst = (start: number) => {
+      db.prepare(`WITH RECURSIVE series(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM series WHERE n<4096)
+        INSERT INTO context_ready(scope,at,subscription,schedule,submission,through)
+        SELECT ?,?+n,subscription,CASE WHEN n%2=0 THEN id ELSE 'retired-rule' END,?+n,n
+        FROM series CROSS JOIN hook_rules`).run(scopeKey(target,identity.moteId),start,start)
+      db.prepare(`INSERT INTO hook_batches(id,rule,event,revision,status,due,size,threadId,agentSessionId)
+        SELECT id,schedule,'group',1,'accepted',0,1,'thread','original' FROM context_ready WHERE at>? AND at<=?`).run(start,start+4096)
+    }
+    burst(0)
+    const f = await open([], undefined, c.host.readSharing)
+    const read = async (kind: 'recording' | 'event', scope: typeof all.scope | {kind:'agent';id:string} = all.scope) => {
+      const trace = vi.spyOn(DatabaseSync.prototype,'prepare')
+      try {
+        const page = await f.service.call('automation.list', { scope, kind, view: 'latest' }, user)
+        expect(page.coverage).toEqual([{ source: 'subscriptions', state: 'complete' }])
+        const queries = trace.mock.calls.map(([sql]) => sql).filter(sql => sql.includes('FROM context_ready'))
+        return { rows: page.rows, queries }
+      } finally { trace.mockRestore() }
+    }
+    const empty = await read('recording')
+    expect(empty.rows).toEqual([])
+    expect(empty.queries).toHaveLength(1)
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + empty.queries[0]).all().map(step => String(step.detail))
+    expect(plan).toContainEqual(expect.stringMatching(/SEARCH context_ready USING COVERING INDEX context_rule_latest .*subscription=.*schedule</u))
+    expect(plan.some(step => /SCAN (context_ready|hook_batches)\b/u.test(step))).toBe(false)
+    c.batch('older')
+    await c.tick('old', { loopId: 'z-first' })
+    c.batch('newer')
+    await c.tick('new', { loopId: 'a-next' })
+    const heartbeat = (await c.history({ limit: 1 })).events[0]!
+    expect(heartbeat.scheduleId).toBe('a-next')
+    burst(4096)
+    const mixed = await read('recording')
+    expect(mixed.queries).toEqual(empty.queries)
+    expect(mixed.rows).toMatchObject([{ last: { kind: 'recorded', occurrenceRef: String(heartbeat.id) } }])
+    const events = await read('event')
+    expect(events.queries).toHaveLength(1)
+    expect(events.rows).toMatchObject([{ last: { kind: 'submitted', at: 8192 } }])
+    expect((await c.host.owner.call('context.sharing',{},person)).items[0]?.latest)
+      .toMatchObject({ at: 8192, execution: { status: 'accepted' } })
+    expect(await read('event',{ kind: 'agent', id: 'unrelated' })).toEqual({ rows: [], queries: [] })
+    await c.set(false)
+    expect(await read('recording')).toEqual({ rows: [], queries: [] })
+    expect(c.send).not.toHaveBeenCalled()
+  } finally { db.close() }
 })
