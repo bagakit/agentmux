@@ -47,3 +47,24 @@ it('does not infer project membership from a detached retained Tab after its res
   expect(lanes[0]).toMatchObject({ workspaceId: 'unconfirmed-project', labels: ['Project location unconfirmed'], path: '', recovery: null, locationUnconfirmed: true, activeAgentRefs: ([row.id]).map(id => ({ hostId: 'local', id })) })
   expect(row.workspacePath).toBe(originalPath)
 })
+
+it('does not lend a retained unconfirmed checkout activity or priority to a confirmed project', () => {
+  const root: WorkspaceRecord = { id: 'root', name: 'Root', kind: 'folder', hostId: 'local', path: _hygiene_fixturePath('root') }
+  const child: WorkspaceRecord = { id: 'child', name: 'Child', kind: 'worktree', hostId: 'local', path: _hygiene_fixturePath('child'),
+    repoPath: root.path, branch: 'test' }
+  const rows = [root, child].map((workspace, i) => ({ id: workspace.id, kind: 'agent', hostId: workspace.hostId, workspace,
+    workspaceId: workspace.id, workspacePath: workspace.path, lastActivityAt: i ? 9000 : 1000, bucket: i ? 'attention' : 'working' })) as FocusContext[]
+  const placement = (status: 'confirmed' | 'unconfirmed') => new Map([[JSON.stringify(['local', child.id]), {
+    occurrenceCount: status === 'confirmed' ? 1 : 0,
+    locations: { status, occurrences: [{
+      source: { spaceId: null, zoneId: null, workspaceId: child.id, hostId: 'local' },
+      display: { workspaceId: child.id, hostId: 'local', groupId: 'g', tabId: 't', regionId: 'r' }
+    }] }
+  }]])
+  const lanes = (status: 'confirmed' | 'unconfirmed') => deriveFocusProjectLanes(rows, { workspaces: [root, child] },
+    undefined, placement(status), 10000)
+  const retained = lanes('unconfirmed')
+  expect(retained.find(lane => lane.workspaceId === child.id)).toMatchObject({ locationUnconfirmed: true, lastActivityAt: 9000, orderPriority: 0 })
+  expect(retained.find(lane => lane.workspaceId === root.id)).toMatchObject({ lastActivityAt: 1000, orderPriority: 1 })
+  expect(lanes('confirmed').map(lane => [lane.lastActivityAt, lane.orderPriority])).toEqual([[9000, 0], [9000, 0]])
+})
