@@ -11,7 +11,7 @@ import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
 import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProviderCoverage, type RetainedProviderCoverageOrigin } from './storage-recovery-coverage.js'
 
-import { absent, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, pendingCapture, sessionSource, recoveryDigest,
+import { absent, automaticCapture, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, pendingCapture, sessionSource, recoveryDigest,
   requireRecoverySpace, snapshotRecoveryFile, stamp, syncFile, syncPath, confirmRecoveryDirectory as confirmDirectoryAncestry,
   type RecoveryCaptureIdentity, type RecoveryDigest, type RecoveryGap, type RecoveryInputCuts, type RecoveryMember,
   type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
@@ -157,7 +157,7 @@ export class AgentMuxStorageRecovery {
     const selected = scheduler?.begin(changedOnly && !!this.latest, automatic)
     this.activeAllSources = !automatic && selected === undefined
     const costs = new Map<string, CaptureCost>()
-    const operation = this.withOwnerLock('write', () => this.captureGeneration(selected, automatic, costs))
+    const operation = this.withOwnerLock('write', () => automaticCapture.run(automatic, () => this.captureGeneration(selected, automatic, costs)))
     this.capturing = operation
     try {
       const result = await operation

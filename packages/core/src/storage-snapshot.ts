@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { constants, lstatSync, statSync, statfsSync, watch, type BigIntStats, type FSWatcher } from 'node:fs'
 import { chmod, copyFile, link, lstat, mkdir, open, readdir, rm, statfs } from 'node:fs/promises'
@@ -59,9 +60,12 @@ export const issueCode = (error: unknown) => {
 }
 export function invalid(message: string): never { throw new AgentMuxError(message, 'STORAGE_RECOVERY_INVALID') }
 export type RecoveryDigest = { sha256: string; bytes: number }
+// Scope scheduling to the capture, including its nested source and retention checks.
+// Concurrent inspections and restores must never inherit another request's priority.
+export const automaticCapture = new AsyncLocalStorage<boolean>()
 async function recoveryCheck(input: string | number): Promise<true | RecoveryDigest> {
   const entry = new URL('./storage-recovery-check-worker' + extname(import.meta.filename), import.meta.url)
-  const worker = new Worker(entry, { workerData: input, execArgv: [] })
+  const worker = new Worker(entry, { workerData: { input, automatic: automaticCapture.getStore() === true }, execArgv: [] })
   let result: true | RecoveryDigest | undefined
   worker.once('message', value => { result = value })
   const [code] = await once(worker, 'exit')
