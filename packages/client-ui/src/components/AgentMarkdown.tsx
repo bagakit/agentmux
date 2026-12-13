@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { semanticIconComponent } from '../theme/icons.js'
 import { observeThemePalette, readResolvedTheme } from '../theme/runtime.js'
 const ThemeFootnoteReferenceIcon = semanticIconComponent('navigation.footnote-reference')
@@ -23,6 +23,7 @@ import { ConversationProgressiveBody, needsProgressiveText } from './Conversatio
 import { markProgrammaticReadingScroll } from '../lib/reading-scroll.js'
 import { isConversationBitmap } from '../lib/conversation-files.js'
 import { VisibleFileImage, type RenderFileThumbnail } from './ConversationFileVisual.js'
+import { ConversationLink, conversationLinkTarget } from './ConversationProse.js'
 import { ConversationLinkCard } from './ConversationLinkCard.js'
 
 export type LinkClickModifiers = { metaKey: boolean; ctrlKey: boolean; altKey?: boolean; clientX: number; clientY: number }
@@ -54,6 +55,8 @@ function imageFrame(node: ImageNode): CSSProperties | undefined {
 }
 
 type InlineContext = {
+  // A captured message permits only an explicitly activated HTTP(S) link.
+  openMessageLink?: (url: string) => Promise<void>
   decorateText?: ((text: string) => ReactNode) | undefined
   openHttpLink: OpenHttpLink | undefined
   openWorkspaceFile?: OpenWorkspaceFile
@@ -100,7 +103,7 @@ function FileReference({ children, reference, openWorkspaceFile, authored }: {
 
 /** Pasted tokens claim their own narrow syntax before the common Terminal file scanner. */
 function TextWithFileReferences({ text, context }: { text: string; context: InlineContext }) {
-  if (context.inLink) return <>{text}</>
+  if (context.inLink && !context.openMessageLink) return <>{text}</>
   const plain = (value: string) => context.decorateText?.(value) ?? value
   if (context.readOnly && !context.readOnlyImages) return <>{plain(text)}</>
   if (context.renderObjectLink) return <>{splitObjectLinkReferences(text).map((segment, index) => segment.kind === 'object'
@@ -186,7 +189,7 @@ function Inline({ nodes, context }: { nodes: InlineNode[]; context: InlineContex
     const key = `${node.kind}-${index}`
     if (node.kind === 'text') return <TextWithFileReferences key={key} text={node.text} context={context} />
     if (node.kind === 'break') return <br key={key} />
-    if (node.kind === 'code') return <code key={key} className="md-code"><TextWithFileReferences text={node.text} context={{ ...context, renderObjectLink: undefined, decorateText: undefined }} /></code>
+    if (node.kind === 'code') return <code key={key} className="md-code"><TextWithFileReferences text={node.text} context={{ ...context, renderObjectLink: undefined, decorateText: context.openMessageLink ? context.decorateText : undefined }} /></code>
     if (node.kind === 'math') return <MarkdownMath key={key} expression={node.text} source={node.source} visible={context.visible && !context.readOnly} />
     if (node.kind === 'strong') return <strong key={key}><Inline nodes={node.children} context={context} /></strong>
     if (node.kind === 'emphasis') return <em key={key}><Inline nodes={node.children} context={context} /></em>
@@ -213,6 +216,9 @@ function Inline({ nodes, context }: { nodes: InlineNode[]; context: InlineContex
     // A link inside a link label (Markdown label with an HTML <a>) is only its text: one control, one destination.
     if (context.inLink) return <Fragment key={key}><Inline nodes={node.children} context={context} /></Fragment>
     const labelContext = { ...context, inLink: true }
+    if (context.openMessageLink) return <ConversationLink key={key} href={node.href} label={inlineLabel(node.children)} open={context.openMessageLink}>
+      <Inline nodes={node.children} context={labelContext} />
+    </ConversationLink>
     if (context.readOnly) return <span key={key} className="md-link md-link--readonly" title={node.href}><Inline nodes={node.children} context={labelContext} /></span>
     const target = resolveLink(node, context)
     if (target.kind === 'object') return <span key={key} data-reading-find-boundary>{context.renderObjectLink?.(target.object) ?? <Inline nodes={node.children} context={labelContext} />}</span>
@@ -380,7 +386,8 @@ function Block({ node, context, path, topLevel = false }: { node: BlockNode; con
       <Inline nodes={node.children} context={context} /></Heading>
       {context.embedCapsules ? <MarkdownCapsuleReferences references={capsuleBlockReferences(node.children)} context={context} path={path} /> : null}</>
   }
-  if (node.kind === 'code') return <MarkdownCodeBlock code={node.text} language={node.language} visible={context.visible && !context.readOnly} readOnly={context.readOnly} previewPng={context.previewPng} />
+  if (node.kind === 'code') return <MarkdownCodeBlock code={node.text} language={node.language}
+    decorateLiteral={context.openMessageLink ? context.decorateText : undefined} visible={context.visible && !context.readOnly} readOnly={context.readOnly} previewPng={context.previewPng} />
   if (node.kind === 'math') return <MarkdownMath expression={node.text} source={node.source} display visible={context.visible && !context.readOnly} />
   if (node.kind === 'list') {
     const Tag = node.ordered ? 'ol' : 'ul'
@@ -548,7 +555,8 @@ function MarkdownDocumentGutter({ children }: { children: ReactNode }) {
 }
 
 /** Stable text only. Opaque image/math/Host output splits a block instead of joining its sides. */
-function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, context: InlineContext): string[] {
+function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, context: InlineContext,
+  links?: MessageLink[]): string[] {
   function textPieces(text: string, value: InlineContext): (string | null)[] {
     if (value.readOnly && !value.readOnlyImages || value.inLink) return [text]
     if (value.renderObjectLink) return splitObjectLinkReferences(text).flatMap(segment => segment.kind === 'object'
@@ -564,6 +572,8 @@ function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, cont
       if (node.kind === 'link') {
         if (value.inLink) return inline(node.children, value)
         const target = resolveLink(node, value)
+        if (links && target.kind === 'http' && conversationLinkTarget(node.href))
+          links.push({ href: node.href, text: inlineLabel(node.children) || node.href })
         return target.kind === 'object' ? [null] : inline(node.children, { ...value, inLink: true })
       }
       return inline(node.children, value)
@@ -599,3 +609,54 @@ function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, cont
   }
   return blocks?.length ? project(blocks) : segments(textPieces(content, context))
 }
+
+type MessageLink = { href: string; text: string }
+type TextSource = { readonly text: string }
+type MessageDocument = { source: string; blocks: BlockNode[]; text: string; links: MessageLink[] }
+
+// Reuse the exact grammar, blocks and reading projection of AgentMarkdown.
+// The lifetime is the caller's immutable message part, never a global text index.
+const messageDocuments = new WeakMap<TextSource, MessageDocument>()
+const messageContext: InlineContext = {
+  workspaceRoot: '', homeDir: '', openHttpLink: undefined,
+  documentMode: false, inputMode: false, readOnly: true, readOnlyImages: false,
+  visible: false, hasDiagramRenderer: false, embedCapsules: false
+}
+
+function messageDocument(part: TextSource) {
+  const known = messageDocuments.get(part)
+  if (known?.source === part.text) return known
+  const blocks = parseAgentMarkdown(part.text)
+  const links: MessageLink[] = []
+  const text = markdownReadingBlocks(blocks, part.text, messageContext, links).join('\n')
+  const value = { source: part.text, blocks, links, text }
+  messageDocuments.set(part, value)
+  return value
+}
+
+/** Search and copy the rendered words. Link targets are separate from labels. */
+export function readConversationMarkdown(part: TextSource): { text: string; links: readonly MessageLink[] } {
+  return messageDocument(part)
+}
+
+/** A captured body has no workspace, embed, image or file ports. Tables
+ * accept literal cells only, even when their contents look like Markdown. */
+export const ConversationFormattedText = memo(function ConversationFormattedText({ part, decorateText, openLink }: {
+  part: (TextSource & { format?: 'markdown' | 'code' }) | { header: readonly string[]; rows: readonly (readonly string[])[] }
+  decorateText?: (text: string) => ReactNode
+  openLink: (url: string) => Promise<void>
+}) {
+  const context = { ...messageContext, decorateText, openMessageLink: openLink }
+  let blocks: BlockNode[]
+  if ('header' in part) {
+    const cells = (row: readonly string[]) => row.map(text => [{ kind: 'text' as const, text }])
+    blocks = [{ kind: 'table', header: cells(part.header), rows: part.rows.map(cells), align: [] }]
+  } else if (part.format === 'code') {
+    blocks = [{ kind: 'code', text: part.text, language: null }]
+  } else if (part.format === 'markdown') blocks = messageDocument(part).blocks
+  else return <>{decorateText?.(part.text) ?? part.text}</>
+  if (!blocks.length && 'text' in part) return <>{decorateText?.(part.text) ?? part.text}</>
+  return <div className="md md-input" data-markdown-root="">
+    {blocks.map((node, index) => <Block key={index} node={node} context={context} path={String(index)} topLevel />)}
+  </div>
+})

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMarkdownCopyText, useMarkdownDiagramRenderer, type MarkdownDiagramInput, type ClientUiPlatform } from '../platform.js'
 import { MarkdownPngButton } from './MarkdownPngButton.js'
 import { ContentCopyButton } from './ContentCopyButton.js'
@@ -14,7 +14,9 @@ export function markdownDiagramLanguage(language?: string | null): MarkdownDiagr
   return normalized === 'mermaid' || normalized === 'dot' || normalized === 'gv' || normalized === 'drawio' || normalized === 'plantuml' ? normalized : normalized === 'puml' ? 'plantuml' : null
 }
 
-export function MarkdownCodeBlock({ code, language, visible = true, readOnly = false, previewPng }: { code: string; language?: string | null; visible?: boolean; readOnly?: boolean; previewPng?: ClientUiPlatform['previewMarkdownPng'] }) {
+export function MarkdownCodeBlock({ code, language, visible = true, readOnly = false, previewPng, decorateLiteral }: {
+  decorateLiteral?: ((text: string) => ReactNode) | undefined
+  code: string; language?: string | null; visible?: boolean; readOnly?: boolean; previewPng?: ClientUiPlatform['previewMarkdownPng'] }) {
   const { ref, visible: inView } = useVisibleWork<HTMLDivElement>(visible)
   const renderDiagram = useMarkdownDiagramRenderer()
   const copyText = useMarkdownCopyText()
@@ -59,7 +61,7 @@ export function MarkdownCodeBlock({ code, language, visible = true, readOnly = f
     </div> : null}
     {inView && diagram && renderDiagram ? renderDiagram({ code, language: diagram, visible: inView }) :
       <pre className="md-block-code md-horizontal-reading" {...reading} aria-label={reading.tabIndex === 0 ? 'Scrollable code' : undefined} {...(language ? { 'data-language': language } : {})}>
-        {markup ? <code ref={codeNode} dangerouslySetInnerHTML={markup} /> : <code ref={codeNode}>{code}</code>}
+        {markup ? <code ref={codeNode} dangerouslySetInnerHTML={markup} /> : <code ref={codeNode}>{readOnly && decorateLiteral ? decorateLiteral(code) : code}</code>}
       </pre>}
     {candidate?.message && <span className="md-math-error" role="status">{candidate.message}</span>}
     {candidate?.error && <span className="md-math-error" role="alert">{candidate.error}</span>}
