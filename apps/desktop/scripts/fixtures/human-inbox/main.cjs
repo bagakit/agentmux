@@ -295,6 +295,7 @@ app.whenReady().then(async () => {
       await until('document.querySelector(".hi-details")?.textContent.includes("2 messages loaded without saved text")')
       assert.ok(await read('document.querySelector(".hi-details").textContent.includes("1 message loaded with saved text")'))
       assert.ok(await read('document.querySelector(".hi-log").textContent.includes("海报已经定稿")'))
+      assert.ok(await read('document.querySelector(".hi-scope").textContent.includes("Text saving on")'))
       await capture('mixed')
       if (width < 720) await click('[aria-label="Back to conversations"]')
       await click('.hi-find')
