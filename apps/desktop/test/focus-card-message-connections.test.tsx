@@ -264,10 +264,10 @@ it('uses half-open work intervals and the current endpoint, reverting to the rai
         <div className="recent-focus__tracks">
           <FocusTimelineConnections range={options.offscreen ? { start: 81, end: 120 } : options.shift ? { ...range, start: 12 } : range} />
           <div className="recent-focus__track" data-focus-timeline-key="a" data-focus-timeline-id={original.id}>
-            <div className="recent-focus__lane">{!options.unmount && <div className="recent-focus__work-row">
+            <div className="recent-focus__track-content"><div className="recent-focus__lane">{!options.unmount && <div className="recent-focus__work-row">
               <button className="recent-focus__working" data-working-entered-at={10} data-working-through={options.overlap ? 81 : 80} data-run-id="old" data-work-end="state-change" />
               <button className="recent-focus__working" data-working-entered-at={80} data-working-through={100} data-run-id={options.wrongRun ? 'wrong' : 'new'} data-work-end="run-ended" />
-            </div>}</div>
+            </div>}</div></div>
           </div>
           <div className="recent-focus__track" data-focus-timeline-key="b" data-focus-timeline-id={peer.id}>
             <button className="recent-focus__working" data-working-entered-at={70} data-working-through={80} data-run-id="child" data-work-end={options.unknown ? 'unknown' : 'current'} />

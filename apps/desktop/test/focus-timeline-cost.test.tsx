@@ -5,7 +5,7 @@ import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { FocusTimelineOrderSubject, FocusTimelineTrack } from '../src/renderer/src/lib/focus-history-timeline'
 import { groupFocusTimeline, replaceFocusTimelineContext, type FocusInputTrack } from '../src/renderer/src/lib/focus-history-timeline'
-import { focusTimeSegments, focusTimeWindow } from '../src/renderer/src/lib/focus-time-window'
+import { focusTimeSegments, focusTimeWindow, HOUR_MS } from '../src/renderer/src/lib/focus-time-window'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
@@ -122,6 +122,43 @@ it.each([4,40])('isolates actual Focus timeline consumers with %i confirmed curr
   await render(false);await updates(()=>vi.advanceTimersByTime(30_000),2);expect(commits).toBe(0)
   await render();expect(host.querySelector('.recent-focus')).toBe(timeline)
   expect(useAppStore.getState().agentComposerDrafts).toBe(draft)
+})
+
+it.each([4, 40])('moves every live marker without revisiting %i unchanged Session sources', async size => {
+  let reads = 0
+  const sessions = Array.from({ length: size }, (_, index) => {
+    const session = composerSession('pan-' + index)
+    return { ...session, get capabilities() { reads++; return session.capabilities } }
+  })
+  useAppStore.setState({ ...initial, loading: false, config: composerConfig, sessions }, true)
+  const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
+  reads = 0
+  await act(async () => root.render(<RecentFocusTimeline entries={[]} contexts={contexts} currentSessionId={null} onSelect={selected} />))
+  expect(reads).toBeGreaterThanOrEqual(size)
+  expect(new Set(renderedTracks)).toEqual(new Set(sessions.map(session => session.id)))
+  const ruler = host.querySelector<HTMLElement>('.recent-focus__time-scale')!
+  vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 24))
+  const panel = host.querySelector<HTMLElement>('.recent-focus')!
+  reads = 0
+  await updates(index => {
+    if (index < 4) ruler.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: -4 }))
+    else host.querySelector<HTMLButtonElement>(`[aria-label="Zoom ${index % 2 ? 'in' : 'out'} Focus timeline"]`)!.click()
+  }, 8, index => {
+    const start = Number(panel.dataset.windowStart), end = Number(panel.dataset.windowEnd)
+    const hours = index < 4 || index % 2 ? 4 : 6
+    // Four 4 px steps across an 800 px ruler, then zoom around the panned anchor.
+    const anchor = Date.now() - Math.min(index + 1, 4) * 4 / 800 * 4 * HOUR_MS
+    expect({ start, end }).toEqual(focusTimeWindow(anchor, hours))
+    const x = (Date.now() - start) / (end - start) * 100
+    const markers = host.querySelectorAll<HTMLElement>('.recent-focus__live')
+    expect(markers).toHaveLength(size)
+    for (const marker of markers) expect(parseFloat(marker.style.left)).toBeCloseTo(x)
+  })
+  expect(renderedTracks).toHaveLength(0)
+  expect(reads).toBe(0)
+  await act(async () => useAppStore.setState({ agentNames: { 'pan-0': 'New name' } }))
+  expect(renderedTracks).toEqual(['pan-0'])
+  expect(host.querySelector('[data-focus-timeline-id="pan-0"] .recent-focus__live')?.getAttribute('aria-label')).toContain('New name')
 })
 
 it.each([4, 40])('isolates track subscriptions across %i original Sessions and their accepted timelines', async size => {
