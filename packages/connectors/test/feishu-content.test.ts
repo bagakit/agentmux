@@ -136,3 +136,71 @@ it('preserves visible cells, including multiline content and literal delimiters,
     {kind:'table',header:['title','value'],rows:[['**not**','one\ntwo\tthree'],['Review','false']]}
   ])
 })
+
+it('reads native post marks only on a styled read and keeps blank paragraphs and code literal', () => {
+  const content = { title: '标题', content: [[
+    { tag: 'text', text: 'A', style: ['bold','bold','italic','background:red'] },
+    { tag: 'a', text: 'B', href: 'https://example.org/', style: ['underline','lineThrough'] },
+    { tag: 'at', user_id: '@_user_1', style: ['bold'] }
+  ], [], [{ tag: 'code_block', text: 'x < 3\n@_user_1' }]] }
+  const saved = { ...event, text: JSON.stringify({ post: { zh_cn: content } }), mentions: ['ou_peer'],
+    mentionLabels: [{ key: '@_user_1', name: 'Lin' }] }
+  expect(feishuMessageParts(saved, 'styled')).toEqual([
+    { kind: 'text', text: '标题', style: { role: 'title' } }, { kind: 'text', text: '\n' },
+    { kind: 'text', text: 'A', style: { marks: ['bold','italic'] } },
+    { kind: 'link', text: 'B', href: 'https://example.org/', style: { marks: ['underline','strike'] } },
+    { kind: 'text', text: '@Lin', style: { marks: ['bold'] } },
+    { kind: 'text', text: '\n\n' }, { kind: 'text', format: 'code', text: 'x < 3\n@_user_1' }
+  ])
+  for (const rich of [false, true]) expect(feishuMessageParts(saved, rich)).toEqual([
+    { kind: 'text', text: '标题\nA' }, { kind: 'link', text: 'B', href: 'https://example.org/' },
+    { kind: 'text', text: '@Lin\n\n' }, { kind: 'text', format: 'code', text: 'x < 3\n@_user_1' }
+  ])
+})
+
+it('selects one meaningful post translation and preserves repeated image positions from historical records', () => {
+  const image = { tag: 'img', image_key: 'cover' }
+  const valid = { content: [[image, {tag:'text',text:' / '}, image]] }
+  const other = { content: [[{ tag: 'img', image_key: 'img_other' }]] }
+  for (const post of [
+    { en_us: other, 'zh-CN': valid },
+    { zh_cn: { content: [[], [{ tag:'text', text:' ' }]] }, en_us: valid, ja_jp: other },
+    { zh_cn: { title:'', content:[] }, en_us: {content_v2: valid.content}, ja_jp: other }
+  ]) {
+    const saved = { ...event, text: JSON.stringify(post), resources: ['img_other','cover'] }
+    expect(feishuMessageParts(saved)).toEqual([{kind:'image',resourceId:'cover'}, {kind:'text',text:' / '},
+      {kind:'image',resourceId:'cover'}])
+    expect(feishuResourceType(saved,'cover')).toBe('image')
+    expect(() => feishuResourceType(saved,'img_other')).toThrow()
+  }
+})
+
+it('keeps independent media and checks historical keys against the actual rendered card', () => {
+  const card = {elements:[
+    {tag:'button', text:{tag:'plain_text',content:'Read'}, value:{image_key:'img_action'}},
+    {tag:'img', img_key:'picture'}
+  ]}
+  const old = {...event, kind:'card' as const, resources:['img_action','picture'], text:JSON.stringify(card)}
+  expect(feishuMessageParts(old)).toEqual([{kind:'text',text:'Read\n'},{kind:'image',resourceId:'picture'}])
+  expect(feishuResourceType(old,'picture')).toBe('image')
+  expect(() => feishuResourceType(old,'img_action')).toThrow()
+  const audio = {...event,kind:'audio' as const,resources:['img_audio'],text:'{"file_key":"img_audio","file_name":"voice.ogg"}'}
+  expect(feishuMessageParts(audio)).toEqual([{ kind:'audio',resourceId:'img_audio',name:'voice.ogg' }])
+  expect(feishuResourceType(audio,'img_audio')).toBe('file')
+})
+
+it('reads the display values of system notice groups without exposing identifiers or actions', () => {
+  const notice = { message_template: '{actor} invited {users} / {unknown}', content_values: {
+    actor:{ name:'A' },
+    users:{ items:[{text:'first',i18n_text:{zh_CN:'甲',en_us:'One'}},{text:'乙',action:{text:'hidden'}},{id:'ou_hidden'}] }
+  } }
+  expect(feishuMessageParts({ ...event, kind:'other', text:JSON.stringify(notice) }))
+    .toEqual([{ kind:'text', text:'A invited 甲, 乙 / {unknown}' }])
+})
+
+it('preserves readable text when the original post fits but the style runs exceed the response limit', () => {
+  const rows = Array.from({length:1050}, (_,i) => ({ tag:'text', text:'a', style:[i % 2 ? 'bold' : 'italic'] }))
+  const text = JSON.stringify({content:[rows]})
+  expect(text.length).toBeLessThan(65536)
+  expect(feishuMessageParts({...event,text}, 'styled')).toEqual([{kind:'text', text:'a'.repeat(rows.length)}])
+})

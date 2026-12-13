@@ -131,3 +131,45 @@ it('admits bounded label hints only on original full messages with mention evide
     { mentionLabels: Array.from({ length: 80 }, (_, i) => ({ key: 'k' + i, name: 'x'.repeat(255) })) }
   ]) expect(() => parseContextSignal({ ...event, ...patch })).toThrow()
 })
+
+it('records only explicit visible attachment keys while keeping the unmodified message', () => {
+  const image = {tag:'img', image_key:'img_chosen'}
+  const post = {zh_cn:{content:[[image,image], [{tag:'media',file_key:'file_movie',image_key:'img_cover'}]]},
+    en_us:{content:[[{tag:'img',image_key:'img_other'}]]}}
+  const card = {header:{title:{tag:'plain_text',content:'Read'}},body:{elements:[
+    {tag:'img',img_key:'img_visible'}, {tag:'button',text:{content:'Open'},value:{file_key:'secret'}}]}}
+  const [first,second] = decode({ ...base, msg_type:'post', body:{content:JSON.stringify(post)} },
+    { ...base, msg_type:'interactive', body:{content:JSON.stringify(card)} })
+  expect(first?.text).toBe(JSON.stringify(post))
+  expect(new Set(first?.resources)).toEqual(new Set(['img_chosen','img_cover','file_movie']))
+  expect(first?.resources).toHaveLength(3)
+  expect(second?.text).toBe(JSON.stringify(card))
+  expect(second?.resources).toEqual(['img_visible'])
+})
+
+it('keeps the page and declared media stable as unrelated payloads grow beyond the record resource budget', () => {
+  for (const count of [1, 500]) {
+    const body = { elements:[{tag:'button',text:{content:'Keep'},value:Array.from({length:count},(_,i)=>({img_key:'img_'+i}))},
+      {tag:'img', img_key:'img_kept'}] }
+    const [item] = decode({...base,msg_type:'interactive',body:{content:JSON.stringify(body)}})
+    expect(item?.resources).toEqual(['img_kept'])
+    expect(createFeishuContextChannel().messageParts!(item!)).toEqual([
+      { kind:'text', text:'Keep\n' }, { kind:'image', resourceId:'img_kept' }
+    ])
+  }
+})
+
+it('reads the richer native post once and keeps separate file attachments in the original message scope', () => {
+  const content = JSON.stringify({
+    content: [[{tag:'text',text:'Fallback'},{tag:'img',image_key:'img_old'}]],
+    content_v2: [[{tag:'text',text:'A &amp; B',un_escape:true},{tag:'img',image_key:'img_current'}]],
+    file_attachments:[{file_key:'file_original',file_name:'results.txt'}]
+  })
+  const [saved] = decode({...base, msg_type:'post', body:{content}})
+  expect(saved?.resources).toEqual(['img_current','file_original'])
+  expect(createFeishuContextChannel().messageParts!(saved!, 'styled')).toEqual([
+    {kind:'text',text:'A & B'}, {kind:'image',resourceId:'img_current'},
+    {kind:'file',resourceId:'file_original',name:'results.txt'}
+  ])
+  expect(saved?.text).toBe(content)
+})
