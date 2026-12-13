@@ -1,4 +1,5 @@
 import { agentStatusRefreshAt } from './agent-status-decay'
+import { changedTimelineIds } from './session-timeline-patch'
 import { sessionPresentationReplacementPosition } from './session-presentation'
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { shallow } from 'zustand/shallow'
@@ -518,13 +519,46 @@ function createFocusProjectionCache() {
       }
       return result
     }
-    if (previous?.sessions === input.sessions && previous.config === input.config && previous.scratchTopicSnapshots === input.scratchTopicSnapshots
-        && previousMode === mode && previousCoordination === coordination) {
-      const sameNames = previous.agentNames === input.agentNames
-      const sameLabels = previous.nameLabels === input.nameLabels
-      const sameTimelines = previous.timelines === input.timelines
-      const sameMetadata = previous.sessionNameMetadata === input.sessionNameMetadata
-      if (sameNames && sameLabels && sameTimelines && sameMetadata) return result
+    const sameTimelines = previous?.timelines === input.timelines
+    const sameSessions = previous?.sessions === input.sessions
+    const sameScope = previous && previous.config === input.config && previous.scratchTopicSnapshots === input.scratchTopicSnapshots &&
+      previousMode === mode && previousCoordination === coordination
+    const sameNames = previous?.agentNames === input.agentNames
+    const sameLabels = previous?.nameLabels === input.nameLabels
+    const sameMetadata = previous?.sessionNameMetadata === input.sessionNameMetadata
+    const samePresentation = sameScope && sameNames && sameLabels && sameMetadata
+    if (samePresentation && sameSessions && sameTimelines) return result
+
+    const now = Date.now()
+    let row: number | undefined
+    let subjects = input.sessions
+    // A live delta may publish a Timeline and advance the same Session together.
+    // Both owners must identify one subject against this exact previous projection.
+    if (previous && samePresentation && !duplicateIds && projectedAt <= now && now < refreshAt) {
+      const ids = sameTimelines ? undefined : changedTimelineIds(previous.timelines, input.timelines)
+      const timelineId = ids?.length === 1 ? ids[0] : undefined
+      if (sameSessions && timelineId !== undefined) {
+        const held = cache.get(timelineId)
+        if (!held?.session) {
+          previous = focusInputs(input)
+          return result
+        }
+        row = held.row
+        subjects = [held.session]
+      } else if (!sameSessions) {
+        const position = sessionPresentationReplacementPosition(previous.sessions, input.sessions)
+        if (position !== undefined) {
+          const changed = input.sessions[position]!
+          const held = changed.kind === 'agent' ? cache.get(changed.id) : undefined
+          if ((sameTimelines || timelineId === changed.id) && held?.session && held.session === previous.sessions[position] &&
+              held.session.hostId === changed.hostId && held.session.workspacePath === changed.workspacePath) {
+            row = held.row
+            subjects = [changed]
+          }
+        }
+      }
+    }
+    if (row === undefined && sameScope && sameSessions) {
       // Only accepted facts for held subjects can affect this projection. A
       // Timeline published in a new Store slice still needs its copied stamp,
       // even if its producer reused the individual Timeline object.
@@ -545,26 +579,6 @@ function createFocusProjectionCache() {
         return result
       }
     }
-    const now = Date.now()
-    // The Store proves one replaced slot only against its immediate predecessor.
-    // The cached row belongs to the filtered execution or coordination array.
-    const position = previous && !duplicateIds && projectedAt <= now && now < refreshAt &&
-      previous.config === input.config && previous.scratchTopicSnapshots === input.scratchTopicSnapshots &&
-      previousMode === mode && previousCoordination === coordination && previous.timelines === input.timelines &&
-      previous.agentNames === input.agentNames && previous.nameLabels === input.nameLabels &&
-      previous.sessionNameMetadata === input.sessionNameMetadata
-      ? sessionPresentationReplacementPosition(previous.sessions, input.sessions) : undefined
-    let row: number | undefined
-    let subjects = input.sessions
-    if (position !== undefined) {
-      const changed = input.sessions[position]!
-      const held = changed.kind === 'agent' ? cache.get(changed.id) : undefined
-      if (held?.session && held.session === previous?.sessions[position] &&
-          held.session.hostId === changed.hostId && held.session.workspacePath === changed.workspacePath) {
-        row = held.row
-        subjects = [changed]
-      }
-    }
     if (row === undefined) {
       duplicateIds = false
       refreshAt = Infinity
@@ -575,7 +589,6 @@ function createFocusProjectionCache() {
     const coordinationRows: FocusContext[] = []
     const retained = new Set<string>()
     const scopeFor = createFocusScopeReader(input)
-    const sameTimelines = previous?.timelines === input.timelines
     for (const session of subjects) {
       // Focus scans Agent work; plain Terminals keep their original workbench and history.
       if (session.kind !== 'agent') continue
