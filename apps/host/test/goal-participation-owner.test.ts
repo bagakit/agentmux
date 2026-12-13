@@ -28,7 +28,7 @@ async function fixture() {
   return { demands, owner, input, creation, client, setMessage: (value: unknown) => { originalMessage = value }, role: (value: boolean) => { role = value }, setReceipt: (value: unknown) => { promptReceipt = value }, beforeSource: (value: () => Promise<void>) => { beforeSource = value } }
 }
 const context = { principal: { kind: 'user' as const, id: 'original-user' } }
-it('public Goal creation commits its routing decision in one snapshot and only confirms the exact retry', async () => {
+it('public Goal writes commit routing with the edit and preserve the original decision on retry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'goal-create-')), configurationPath = join(root, 'configuration.json')
   await fs.writeFile(configurationPath, '{}')
   const readAgentInputEpoch = vi.fn(async () => 'original-cut')
@@ -84,10 +84,41 @@ it('public Goal creation commits its routing decision in one snapshot and only c
   expect(changes).toHaveBeenCalledTimes(1)
   expect(await openDemandStore({ root: store.root }).snapshot()).toEqual(reopened)
   expect((await fs.readdir(store.root)).sort()).toEqual(['store.json', 'store.lock'])
-  const updated = await rpc.call('goal.update', { goalId: created.goal.id, operationId: 'original-update',
-    expectedUpdatedAt: created.goal.updatedAt, patch: { description: 'Updated' },
-    decision: { input: 'Updated routing', risk: 'low', confirmation: 'user', candidates: [], selectedProjectId: null, wikiVersion: null } }, context)
+  const edit = { goalId: created.goal.id, operationId: 'original-update', expectedUpdatedAt: created.goal.updatedAt,
+    patch: { description: 'Updated' }, decision: { input: 'Updated routing', risk: 'low' as const, confirmation: 'user' as const, candidates: [], selectedProjectId: null, wikiVersion: null } }
+  const updated = await rpc.call('goal.update', edit, context)
   expect(updated.goal.decisions).toMatchObject([decision, { ...decision, id: 'routing:original-update', question: 'Updated routing' }])
+  expect(writes).toEqual([size, (await fs.stat(store.storePath)).size])
+  expect(changes).toHaveBeenCalledTimes(2)
+  expect(changes.mock.calls[1]![0].demands.at(-1)).toMatchObject({ description: 'Updated', decisions: updated.goal.decisions })
+  const committed = await openDemandStore({ root: store.root }).snapshot()
+  await expect(rpc.call('goal.update', { ...edit, patch: { description: 'Should not stick' }, expectedUpdatedAt: updated.goal.updatedAt,
+    decision: { ...edit.decision, input: 'Contradiction' } }, context)).rejects.toThrow('different content or author')
+  expect(await openDemandStore({ root: store.root }).snapshot()).toEqual(committed)
+  const append = { goalId: created.goal.id, operationId: 'decision-only', patch: {}, decision: edit.decision }
+  const guarded = { ...append, expectedUpdatedAt: updated.goal.updatedAt }
+  const added = await rpc.call('goal.update', guarded, context)
+  expect(await rpc.call('goal.update', guarded, context)).toEqual(added)
+  await expect(rpc.call('goal.update', { ...guarded, operationId: 'another-decision' }, context)).rejects.toThrow('Goal changed')
+  expect(writes).toHaveLength(3)
+  expect(changes).toHaveBeenCalledTimes(3)
+
+  const rename = { ...append, operationId: 'routed-rename', patch: { title: 'Revised' } }
+  const renamed = await rpc.call('goal.update', rename, context)
+  expect(renamed.goal.decisions?.at(-1)).toMatchObject({ id: 'routing:routed-rename' })
+  expect(await rpc.call('goal.update', rename, context)).toEqual(renamed)
+  await expect(rpc.call('goal.update', { ...rename, decision: { ...edit.decision, input: 'Another' } }, context))
+    .rejects.toThrow('different content or author')
+  expect(writes).toHaveLength(4)
+  expect(changes).toHaveBeenCalledTimes(4)
+
+  const activityLog = (await store.get(created.goal.id))!.activities.map(row => `${row.kind}: ${row.message}`)
+  const board = { ...append, operationId: 'board', patch: { activityLog: [...activityLog, 'Ready'] } }
+  const published = await rpc.call('goal.update', board, context)
+  expect(published.goal.decisions?.at(-1)).toMatchObject({ id: 'routing:board' })
+  expect((await store.get(created.goal.id))!.activities.at(-1)).toMatchObject({ message: 'Ready', operationId: 'board:activity:0' })
+  await expect(rpc.call('goal.update', { ...board, operationId: 'overwrite', patch: { activityLog: [] } }, context))
+    .rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
 })
 
 it('public Goal retries can fill a missing routing decision only for the original user or Agent source', async () => {
