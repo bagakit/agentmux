@@ -15,6 +15,7 @@ type Options = {
   workspace: WorkspaceRecord
   execute: boolean
   expectedRevision?: number
+  surveyZoneIds?: ReadonlySet<string>
   files?: OrdinaryWorkspaceFiles
 }
 type IndexResult = { categoryId: string; status: Awaited<ReturnType<typeof maintainTopicIndex>> }
@@ -32,7 +33,7 @@ function managedMembers(catalog: ProjectCatalog, category: TopicCategory, worksp
 }
 
 /** Upgrade only established Homes. The optional directory is derived from the committed owner. */
-export async function upgradeTopicStorage({ state, workspace, execute, expectedRevision, files = new OrdinaryWorkspaceFiles() }: Options,
+export async function upgradeTopicStorage({ state, workspace, execute, expectedRevision, surveyZoneIds, files = new OrdinaryWorkspaceFiles() }: Options,
   affected?: ReadonlySet<string>) {
   if (workspace.id !== SCRATCH_WORKSPACE_ID || workspace.hostId !== 'local')
     throw new Error('Choose the original local Topics workspace.')
@@ -44,7 +45,7 @@ export async function upgradeTopicStorage({ state, workspace, execute, expectedR
   // A completed creation or move already wrote the owner. Refresh only affected projects.
   const owners: Awaited<ReturnType<typeof spatial.upgradeImplicitOwners>> = affected
     ? { upgraded: [], pending: [], issues: [] }
-    : await spatial.upgradeImplicitOwners(execute, expectedRevision)
+    : await spatial.upgradeImplicitOwners(execute, expectedRevision, surveyZoneIds && { read: async () => surveyZoneIds })
   const current = await state.read()
   const indexes: IndexResult[] = []
   const result = { ...owners, revision: current?.revision ?? 0, indexes }
