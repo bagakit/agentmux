@@ -176,7 +176,7 @@ import type { DesktopLoadedRenderer, DesktopPackageIdentity } from '../shared/cl
 import { projectAppearance } from './project-appearance.js'
 import { readBrowserOperationResult, type BrowserResultReadOptions } from '@agentmux/browser/model'
 import { executeBrowserTaskControl } from './browser-task-control.js'
-import { callAutomationWorkspace } from './automation-workspace-ipc.js'
+import { automationRuntimeFence, callAutomationWorkspace } from './automation-workspace-ipc.js'
 import { createBrowserAutomationGate } from './browser-automation-gate.js'
 import { mintAgentSessionId, runProcess } from '@agentmux/core'
 import { readCliCatalog, readCliHelp } from './cli-reference.js'
@@ -2397,9 +2397,14 @@ export async function registerIpc(args: {
   handleWithEvent('schedule:history', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.history']) => {
     return callUserRpc('schedule.history', input)
   })
-  handleWithEvent('schedule:inspect', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.inspect'], ownerHostId?: string) => {
-    return ownerHostId === undefined ? callUserRpc('schedule.inspect', input)
-      : args.runtime.callOriginalCore(ownerHostId, 'schedule.inspect', input, { transport: 'unix' })
+  handleWithEvent('schedule:inspect', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.inspect'],
+    owner?: string | import('../shared/contracts').AutomationConnection) => {
+    if (owner === undefined) return callUserRpc('schedule.inspect', input)
+    if (typeof owner === 'string') return args.runtime.callOriginalCore(owner, 'schedule.inspect', input, { transport: 'unix' })
+    const hostId = owner.host.id
+    const runtimeFence = await automationRuntimeFence(args.runtime.callOriginalCore.bind(args.runtime), hostId, owner,
+      (id, host) => args.runtime.automationOwner(id, host))
+    return args.runtime.callOriginalCore(hostId, 'schedule.inspect', input, { transport: 'unix', runtimeFence })
   })
   handleWithEvent('schedule:create', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.create']) =>
     ipcResult(() => callUserRpc('schedule.create', input)))

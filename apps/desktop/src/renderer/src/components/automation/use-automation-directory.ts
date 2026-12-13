@@ -15,6 +15,9 @@ const changed = new Set<() => void>()
 // Presentation may replace a label. Only the original typed reference carries
 // the route of the page from which the user selected it.
 const origins = new WeakMap<Row['ref'], AutomationConnection>()
+export function automationOrigin(ref: Row['ref']) {
+  return origins.get(ref)
+}
 function connectedRoute(id: string) {
   const { config, hostTransports } = useAppStore.getState()
   const host = config?.hosts.find(item => item.id === id)
@@ -28,7 +31,7 @@ const batches = createAutomationBatches((...args) => api.automation.workspace(..
     desktopUserFragments.write(member, JSON.stringify(entries))
     await desktopUserFragments.checkpoint(member)
   }
-}, () => { for (const refresh of changed) refresh() }, { current: connectedRoute, origin: ref => origins.get(ref) })
+}, () => { for (const refresh of changed) refresh() }, { current: connectedRoute, origin: automationOrigin })
 
 export function automationSession(sessions: readonly SessionSnapshot[], row: Row) {
   const hostId = row.targetHostId ?? row.ref.hostId

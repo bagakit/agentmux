@@ -2333,7 +2333,7 @@ export type AgentMuxDesktopApi = {
     subscribe(params: AgentMuxRpcParams<'schedule.subscribe'>): Promise<AgentMuxRpcResult<'schedule.subscribe'>>
     list(params: AgentMuxRpcParams<'schedule.list'>): Promise<AgentMuxRpcResult<'schedule.list'>>
     history(params: AgentMuxRpcParams<'schedule.history'>): Promise<AgentMuxRpcResult<'schedule.history'>>
-    inspect(params: AgentMuxRpcParams<'schedule.inspect'>, ownerHostId?: string): Promise<AgentMuxRpcResult<'schedule.inspect'>>
+    inspect(params: AgentMuxRpcParams<'schedule.inspect'>, owner?: string | AutomationConnection): Promise<AgentMuxRpcResult<'schedule.inspect'>>
     create(params: AgentMuxRpcParams<'schedule.create'>): Promise<AgentMuxRpcResult<'schedule.create'>>
     editOccurrence(params: AgentMuxRpcParams<'schedule.occurrence.edit'>): Promise<AgentMuxRpcResult<'schedule.occurrence.edit'>>
     pause(params: AgentMuxRpcParams<'schedule.pause'>): Promise<AgentMuxRpcResult<'schedule.pause'>>

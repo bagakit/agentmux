@@ -14,7 +14,7 @@ import { ContinuousProgressControl } from '../ContinuousProgressControl'
 import { useLocalMoteHomes } from '../settings/context/LocalMotePane'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
 import { CreateArrangement } from './CreateArrangement'
-import { automationSession, useAutomationDirectory } from './use-automation-directory'
+import { automationOrigin, automationSession, useAutomationDirectory } from './use-automation-directory'
 
 function OriginalSchedule({ row, scheduleId }: { row: Row; scheduleId: string }) {
   const [record, set] = useState<ContinuousProgressLoop>()
@@ -22,7 +22,12 @@ function OriginalSchedule({ row, scheduleId }: { row: Row; scheduleId: string })
   const owner = row.ref.hostId
   useEffect(() => {
     let live = true
-    void api.schedule.inspect({ scheduleId }, owner === 'local' ? undefined : owner).then(({ schedule }) => {
+    const source = automationOrigin(row.ref)
+    if (owner !== 'local' && !source?.runtimeId) {
+      fail('The original schedule is unconfirmed. Refresh the original Host.')
+      return
+    }
+    void api.schedule.inspect({ scheduleId }, source).then(({ schedule }) => {
       if (!live) return
       if (!schedule || schedule.loopId !== scheduleId ||
         (row.target.kind === 'agent' && row.target.id !== schedule.targetAgentId) ||
@@ -30,7 +35,7 @@ function OriginalSchedule({ row, scheduleId }: { row: Row; scheduleId: string })
       else set(schedule)
     }, error => { if (live) fail(presentError(error)) })
     return () => { live = false }
-  }, [scheduleId, owner, row.target])
+  }, [scheduleId, owner, row.ref, row.target])
   if (!record) return <p role="status">{issue || 'Checking the original schedule…'}</p>
   if (owner !== 'local' || record.managedSource || record.taskSource?.kind === 'goal') return <>
     <p className="continuous-progress-control__prompt">{record.prompt}</p>
