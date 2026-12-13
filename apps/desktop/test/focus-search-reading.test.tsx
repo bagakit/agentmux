@@ -35,7 +35,7 @@ const archivedInput = (operationId: string, text: string): AgentSteerQueueEntry 
  const ref = { key, waitGeneration: 1 }
  return { operationId, text, status: 'deferred', archived: true,
   directInputControl: { kind: 'agent', hostId: 'original-host', agentSessionId: 'original-agent', run: { runId: 'original-run' } },
-  directInputBinding: { expectedRun: { runId: 'original-run' } },
+  directInputBinding: { expectedRun: { runId: 'original-run' }, admissionIntent: { kind: 'manual-actor' } },
   inputReceipt: { key, ref, status: 'terminal-confirmed', persistence: 'confirmed', observation: 'closed', admission: null,
    control: { ref, state: 'dispatch-authorized', gateId: 'original-gate', at: 2 } } }
 }
@@ -61,6 +61,121 @@ const mockEmptyHistory = () => vi.spyOn(api.search, 'query').mockResolvedValue({
  mode: 'history', query: '', scope: {}, hits: [], nextCursor: null, budgetBytes: 1024 * 1024,
  coverage: { complete: true, examined: 0, totalSources: 0, completedSources: 0, remainingSources: 0, unavailableCount: 0, unavailable: [] }
 } satisfies AgentMuxSearchPage)
+
+async function mountTaskSearch() {
+ const workspace = composerConfig.workspaces[0]!
+ const parent = composerSession('root-job'), child = composerSession('child-job')
+ const tabs = [parent, child].map(({ id }) => createWorkbenchTab('tab-' + id, {
+  kind: 'agent', phase: 'attached', workspaceId: workspace.id, regionId: 'region-' + id, sessionId: id
+ }))
+ const onSelectContext = vi.fn(), onSelectLocation = vi.fn(), read = mockEmptyHistory()
+ useAppStore.setState({ loading: false, mainSurface: 'agents', focusTaskLayout: 'list', config: composerConfig,
+  sessions: [parent, child], agentNames: { [parent.id]: 'Compile', [child.id]: 'Tests for compile' },
+  tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])), layouts: { [workspace.id]: createWorkspaceLayout('group', tabs.map(tab => tab.id)) },
+  timelines: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } } })
+ vi.spyOn(api.spatial, 'read').mockImplementation(async () => ({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) }))
+ vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [
+  { hostId: child.hostId, agentSessionId: child.id, state: 'active', history: {
+   providerId: child.providerId, executorId: child.executorId, workspacePath: child.workspacePath, createdAt: child.createdAt,
+   creation: { createOperationId: 'spawn-child', initialPrompt: 'confirmed',
+    createdBy: { agentSessionId: parent.id, owner: { kind: 'local' }, run: parent.control.run } }
+  } }], warnings: [] })
+ vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
+ vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: workspace.path })
+ await initializeSpatialControlFixture()
+ await dom.render(<GlobalFocusSurface workspaceOpen={false} onSelectContext={onSelectContext} onSelectLocation={onSelectLocation} />)
+ const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+ const press = async (key: string, options?: KeyboardEventInit) => {
+  await act(async () => input.focus())
+  return dom.press(key, options, input)
+ }
+ const active = () => document.getElementById(input.getAttribute('aria-activedescendant') ?? '')
+ return { parent, child, press, input, active, onSelectContext, onSelectLocation, read }
+}
+
+it('keeps the highlighted search task when a better match arrives before Enter', async () => {
+ const { parent, child, active, press, onSelectContext, read } = await mountTaskSearch()
+ await query('compile')
+ await press('ArrowDown')
+ expect(active()?.dataset.sessionId).toBe(parent.id)
+ await act(async () => useAppStore.setState({ agentNames: { [parent.id]: 'Retry compile', [child.id]: 'Compile' } }))
+ await press('Enter')
+ expect(onSelectContext.mock.calls).toEqual([[parent.id, undefined]])
+ expect(active()?.dataset.sessionId).toBe(parent.id)
+ await press('ArrowUp')
+ expect(active()?.dataset.sessionId).toBe(child.id)
+ expect(read).not.toHaveBeenCalled()
+})
+
+it('does not substitute a task or read history when the highlighted search task disappears', async () => {
+ const { parent, child, active, input, press, onSelectContext, read } = await mountTaskSearch()
+ await query('compile')
+ await press('ArrowDown')
+ expect(active()?.dataset.sessionId).toBe(parent.id)
+ await act(async () => useAppStore.setState({ agentNames: { [parent.id]: 'Archived job', [child.id]: 'Tests for compile' } }))
+ await press('Enter')
+ expect(onSelectContext).not.toHaveBeenCalled()
+ expect(read).not.toHaveBeenCalled()
+ expect(input.getAttribute('aria-activedescendant')).toBeNull()
+ await press('ArrowDown')
+ expect(active()?.dataset.sessionId).toBe(child.id)
+ await press('Enter')
+ expect(onSelectContext.mock.calls).toEqual([[child.id, undefined]])
+})
+
+it('reveals a highlighted search task inside a collapsed creation branch before activation', async () => {
+ const { parent, child, active, press, onSelectContext, read } = await mountTaskSearch()
+ await query('compile')
+ await dom.click('[aria-label="Collapse child tasks of Compile"]')
+ expect(dom.container.querySelector('[data-session-id="child-job"]')).toBeNull()
+ await press('ArrowDown')
+ expect(active()?.dataset.sessionId).toBe(parent.id)
+ await press('ArrowDown')
+ expect(active()?.dataset.sessionId).toBe(child.id)
+ expect(active()?.closest('[hidden], [inert]')).toBeNull()
+ await dom.click('[aria-label="Collapse child tasks of Compile"]')
+ expect(dom.container.querySelector('[data-session-id="child-job"]')).toBeNull()
+ await press('Enter')
+ expect(onSelectContext).not.toHaveBeenCalled()
+ await press('ArrowUp')
+ expect(active()?.dataset.sessionId).toBe(child.id)
+ await press('Enter')
+ expect(onSelectContext.mock.calls).toEqual([[child.id, undefined]])
+ expect(read).not.toHaveBeenCalled()
+})
+
+it('keeps the expanded history record while navigating visible search segments', async () => {
+ const { parent, press, active, onSelectContext, onSelectLocation, read } = await mountTaskSearch()
+ const reference = { hostId: parent.hostId, agentSessionId: parent.id, source: 'native' as const }
+ read.mockResolvedValue({ mode: 'history', query: parent.id, scope: {}, nextCursor: null, budgetBytes: 1024 * 1024,
+  coverage: { complete: true, examined: 1, totalSources: 1, completedSources: 1, remainingSources: 0, unavailableCount: 0, unavailable: [] },
+  hits: [{ kind: 'history', reference: { ...reference, sourceHostId: parent.hostId }, page: {
+   ...reference, kind: 'text', revision: 'a'.repeat(64), availability: 'available', order: 'newest-first', budgetBytes: 1024 * 1024,
+   nativeSource: { providerId: 'generic', nativeSessionId: 'native-root' }, items: [{ kind: 'item', item: {
+    id: 'reply', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'root-job complete' }]
+   } }], nextCursor: null
+  } }] })
+ await query(parent.id)
+ await press('Enter', { metaKey: true })
+ const hit = dom.container.querySelector<HTMLDetailsElement>('.focus-history-hit')!
+ await disclose(hit)
+ expect(hit.textContent).toContain('root-job complete')
+ await dom.click('[data-focus-search-segment="contexts"]')
+ expect(hit.closest('[hidden]')).not.toBeNull()
+ await press('ArrowDown')
+ await press('Enter')
+ expect(onSelectContext.mock.calls).toEqual([[parent.id, undefined]])
+ await dom.click('[data-focus-search-segment="locations"]')
+ await press('ArrowDown')
+ expect(active()?.classList.contains('focus-location-choice')).toBe(true)
+ await press('Enter')
+ expect(onSelectLocation).toHaveBeenCalledWith(expect.objectContaining({ regionId: 'region-root-job' }))
+ await dom.click('[data-focus-search-segment="history"]')
+ expect(read).toHaveBeenCalledTimes(1)
+ expect(dom.container.querySelector('.focus-history-hit')).toBe(hit)
+ expect(hit.open).toBe(true)
+ expect(hit.closest('[hidden]')).toBeNull()
+})
 
 it('one result area retains every exact location and exposes full provenance only through its details', async () => {
  const locations = ['first', 'second'].map(groupId => ({ address: JSON.stringify(['workspace', groupId, 'original-tab', 'original-region']), name: 'original-region', kind: 'agent', sessionId: 'same-session',
@@ -123,7 +238,7 @@ it('actual Global search uses the exact current Region name and keeps retained n
  useAppStore.setState({ loading: false, mainSurface: 'agents', config: composerConfig, sessions: [session], agentNames: { [session.id]: 'Readable live task', 'retained-shared': 'Wrong local same-ID name' },
   tabs: { [tab.id]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('live-group', [tab.id]) }, timelines: {},
   agentFocus: { execution: { sessionId: null, history: sources.map((source, index) => ({ sessionId: source.agentSessionId, focusedAt: index + 1,
-   identity: { hostId: source.hostId, kind: 'agent' as const, name: index ? 'Remote second task' : 'Remote first task', workspacePath: source.history!.workspacePath } })) }, pmo: { sessionId: null } } })
+   identity: { hostId: source.hostId, kind: 'agent' as const, providerId: source.history!.providerId, name: index ? 'Remote second task' : 'Remote first task', workspacePath: source.history!.workspacePath } })) }, pmo: { sessionId: null } } })
  vi.spyOn(api.spatial, 'read').mockImplementation(async () => ({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) }))
  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources, warnings: [] })
  vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
@@ -321,7 +436,7 @@ it('caps Mote coordination to top 6 prioritized cards when project lanes also ma
  const now = Date.now()
  const moteSessions = Array.from({ length: 8 }, (_, index) => {
   const topic = index < 4 ? pmoTopic : opsTopic
-  const state = index === 7 ? 'waiting' as const : index === 6 ? 'working' as const : 'idle' as const
+  const state = index === 7 ? 'waiting' as const : index === 6 ? 'working' as const : 'done' as const
   const status = { state, source: 'native-hook' as const, observedAt: now - (8 - index) * 1000 }
   return { ...moteAgent(`mote-agent-${index}`, topic.id), status, semanticStatus: { ...status, stateEnteredAt: now - (8 - index) * 1000 } }
  })

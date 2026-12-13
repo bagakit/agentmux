@@ -485,7 +485,7 @@ async function arrange() {
 }
 
 function OriginalFocusRoute({ lanes, visible }: { lanes: readonly FocusScanLane[]; visible: boolean }) {
-  const rows = useRef<HTMLOListElement>(null), ordered = useFocusProjectOrder(lanes, visible, rows, useRef({}))
+  const rows = useRef<HTMLOListElement>(null), ordered = useFocusProjectOrder({ lanes, visible, layout: rows, pointer: useRef({}) })
   return <ol ref={rows}>{ordered.map(lane => <li key={lane.id} data-original-route-key={focusScanOrderKey(lane)}>{lane.name}</li>)}</ol>
 }
 const renderedRouteKeys = () => [...new Set([...host.querySelectorAll<HTMLElement>('[data-original-route-key]')].map(element => element.dataset.originalRouteKey))]
@@ -503,6 +503,33 @@ it('keeps an exact Source visit when that identity folds into the ordinary proje
   expect(visits.get('ordinary')).toBe(12)
   expect(visits.has('another')).toBe(false)
   expect(visits.has('unknown')).toBe(false)
+})
+
+it('explains a folded project kept first by its pinned Topics without creating a project pin', async () => {
+  const { before, at, firstProject } = await independentContainerScene()
+  const spaceId = directoryIdentity(firstProject.hostId, firstProject.repoPath ?? firstProject.path)
+  const { zoneId } = source(topicBy('a'))
+  const topics = { key: focusCollectionPreferenceKey('local', [spaceId]), pinned: true, note: '', color: 'default' as const, collapsed: null }
+  const folder = { ...topics, key: focusProjectKey('local', firstProject.id), pinned: false, collapsed: true }
+  const show = (pinned: boolean) => act(async () => useAppStore.setState({
+    config: { ...config, focus: { ...config.focus!, projects: [{ ...topics, pinned }, folder] } },
+    spaceZoneBindings: { ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [spaceId]: true } } },
+    sessions: before.sessions.map(row => row.kind === 'agent' && row.id === 'cold-topic'
+      ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + 7000 } } : row)
+  }))
+  await show(true)
+  const marker = () => host.querySelector<HTMLElement>('[aria-label="Pinned via Topics"]')
+  expect(containerOrder()[0]).toBe(firstProject.id)
+  expect(host.querySelector('[data-focus-project-topics]')?.hasAttribute('hidden')).toBe(true)
+  expect(marker()?.closest('[hidden]')).toBeNull()
+  expect(marker()?.closest('button, [draggable="true"]')).toBeNull()
+  await search('Task project')
+  expect(card('hot-topic')).toBeNull()
+  expect(marker()).toBeTruthy()
+  await search('')
+  await show(false)
+  expect(containerOrder()[0]).toBe('Engineering')
+  expect(marker()).toBeNull()
 })
 
 it('ranks the whole folder and shows the same clock when a managed Topic leads it', async () => {
@@ -628,6 +655,92 @@ it('applies a confirmed Topic move after a mouse click leaves focus on the old p
   expect(laneFor('hot-topic')).toBe(laneFor('cold-topic'))
   expect(document.activeElement).toBe(heading)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+})
+
+async function clickAndLeave(button: HTMLButtonElement) {
+  const pointer = (type: string) => button.dispatchEvent(new PointerEvent(type, { bubbles: true }))
+  await act(async () => {
+    pointer('pointerover'); pointer('pointerdown'); button.focus(); pointer('pointerup'); button.click(); pointer('pointerout')
+  })
+}
+
+async function advanceActivity(id: string, at: number) {
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(row =>
+    row.id === id && row.kind === 'agent' ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at } } : row) })))
+}
+
+it.each(['pointer', 'keyboard'])('restores focus after closing group details by mouse without locking the project (opened by %s)', async mode => {
+  const { firstProject, at } = await independentContainerScene()
+  const trigger = laneFor('project').querySelector<HTMLButtonElement>('.focus-group-total')!
+  if (mode === 'pointer') await clickAndLeave(trigger)
+  else await act(async () => { trigger.focus(); trigger.click() })
+  const close = document.querySelector<HTMLButtonElement>('[data-focus-group-details] [aria-label="Close"]')!
+  expect(close).toBeTruthy()
+  await clickAndLeave(close)
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+  await advanceActivity('project', at + 7000)
+  expect(containerOrder()[0]).toBe(firstProject.id)
+  expect(document.activeElement).toBe(trigger)
+})
+
+it('holds a project while reading its details and after Escape returns keyboard focus', async () => {
+  const { firstProject, at } = await independentContainerScene()
+  const trigger = laneFor('project').querySelector<HTMLButtonElement>('.focus-group-total')!
+  await clickAndLeave(trigger)
+  const details = document.querySelector<HTMLElement>('[data-focus-group-details]')!
+  await vi.waitFor(() => expect(details.contains(document.activeElement)).toBe(true))
+  await advanceActivity('project', at + 7000)
+  expect(containerOrder()[0]).toBe('Research')
+  await act(async () => details.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+  expect(containerOrder()[0]).toBe('Research')
+  await act(async () => later.focus())
+  expect(containerOrder()[0]).toBe(firstProject.id)
+})
+
+it('ignores a standalone modifier on a pointer-focused heading but keeps real keyboard focus', async () => {
+  const { firstProject, at } = await independentContainerScene()
+  const trigger = laneFor('hot-topic').querySelector<HTMLButtonElement>('.focus-project-lanes__collection')!
+  await clickAndLeave(trigger)
+  const key = (key: string) => act(async () => {
+    for (const type of ['keydown', 'keyup']) trigger.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }))
+  })
+  await key('Shift')
+  await advanceActivity('project', at + 7000)
+  expect(containerOrder()[0]).toBe(firstProject.id)
+  await key('ArrowDown')
+  await advanceActivity('hot-topic', at + 8000)
+  expect(containerOrder()[0]).toBe(firstProject.id)
+  await act(async () => later.focus())
+  expect(containerOrder()[0]).toBe('Research')
+})
+
+it('removes a hovered project when a filter hides it before pointerout', async () => {
+  const { firstProject } = await independentContainerScene()
+  await act(async () => useAppStore.setState({ agentNames: { project: 'visible-tag folder' } }))
+  const hovered = card('hot-topic')
+  await act(async () => hovered.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })))
+  await search('visible-tag')
+  expect(containerOrder()).toEqual([firstProject.id])
+})
+
+it('holds a visible project slot when a filtered-out project moves across it', async () => {
+  const { firstProject, at } = await independentContainerScene()
+  await act(async () => useAppStore.setState({ agentNames: {
+    'hot-topic': 'visible-tag research', project: 'visible-tag folder', 'second-project': 'visible-tag second' } }))
+  await search('visible-tag')
+  const initial = ['Research', firstProject.id, 'second-project']
+  expect(containerOrder()).toEqual(initial)
+  const hovered = card('project')
+  await act(async () => hovered.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })))
+  await advanceActivity('cold-topic', at + 7000)
+  expect(containerOrder()).toEqual(initial)
+  await advanceActivity('project', at + 8000)
+  expect(containerOrder()).toEqual(initial)
+  await act(async () => hovered.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
+  expect(containerOrder()).toEqual([firstProject.id, 'Research', 'second-project'])
+  await search('')
+  expect(containerOrder()).toEqual([firstProject.id, 'Engineering', 'Research', 'second-project'])
 })
 
 it('releases a clicked project when the pointer leaves without blurring its button', async () => {
