@@ -88,6 +88,10 @@ export function presentation(locale = 'en') {
       if (row.ref.kind === 'event' || row.ref.kind === 'recording') return t('On event', '事件触发')
       return hasTime(row) ? stamp(row.nextEligibleAt, now) : t('Not known', '时间未确认')
     },
+    issue(row: Row) {
+      if (row.issue === 'preparation-unconfirmed') return t('Preparation unconfirmed', '准备结果未确认')
+      if (row.issue === 'invalid-time') return t('Check schedule time', '请核对安排时间')
+    },
     decision(row: Row) {
       return row.last ? (decisions.get(row.last.kind) ?? row.last.kind) : t('No record', '暂无记录')
     },

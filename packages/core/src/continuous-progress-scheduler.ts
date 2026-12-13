@@ -258,6 +258,7 @@ export class ContinuousProgressScheduler {
   private readonly directoryLoops = new Map<string, ScheduleOrder>()
   private readonly sourceLoops = new Map<string, ScheduleOrder>()
   private readonly targetLoops = new Map<string, ScheduleOrder>()
+  private readonly agentLoops = new Map<string, ScheduleOrder>()
   private readonly creationLoops = new Map<string, ScheduleOrder>()
   private order: ScheduleOrder = new Map()
   private readonly orderedIndexes = new WeakMap<ScheduleOrder, SchedulePosition[]>()
@@ -274,6 +275,7 @@ export class ContinuousProgressScheduler {
     this.moteLoops.clear()
     this.directoryLoops.clear()
     this.targetLoops.clear()
+    this.agentLoops.clear()
     this.creationLoops.clear()
     this.sourceLoops.clear()
     this.scheduledLoops.clear()
@@ -346,9 +348,10 @@ export class ContinuousProgressScheduler {
         this.directoryLoops.get(this.directoryKey({ hostId: mote.target.expectedResource.hostId, workspacePath }))),
     ] : scope.target ? [
       this.targetLoops.get(this.targetKey(scope.target)),
-      ...(scope.targetAgentId ? [this.targetLoops.get(this.agentKey(scope.target.hostId, scope.targetAgentId))] : [])
+      ...(scope.targetAgentId ? [this.agentLoops.get(scope.targetAgentId)] : [])
     ]
       : scope.directory ? [this.directoryLoops.get(this.directoryKey(scope.directory))]
+      : scope.targetAgentId ? [this.agentLoops.get(scope.targetAgentId)]
       : [this.order]
     const cursors = indexes.map(index => {
       const entries = this.ordered(index)
@@ -365,7 +368,11 @@ export class ContinuousProgressScheduler {
       if (!next || next[1] > through) return
       const [id, ordinal] = next
       last = ordinal
-      yield { ordinal, record: this.loops.get(id)! }
+      const record = this.loops.get(id)!
+      // An exact Session query includes its Agent only on the same execution Host.
+      // The inventory can ask for that Agent across all execution Hosts.
+      if (scope.target && record.hostId !== scope.target.hostId) continue
+      yield { ordinal, record }
     }
   }
 
@@ -391,10 +398,6 @@ export class ContinuousProgressScheduler {
 
   private targetKey(target: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>): string {
     return JSON.stringify([target.hostId, target.agentSessionId])
-  }
-
-  private agentKey(hostId: string, agentId: string): string {
-    return JSON.stringify(['agent', hostId, agentId])
   }
 
   private directoryKey(target: Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>): string {
@@ -428,7 +431,7 @@ export class ContinuousProgressScheduler {
     else this.scheduledLoops.add(loop.loopId)
     this.addIndex(this.targetLoops, this.targetKey(loop), loop.loopId, ordinal)
     if (loop.creationOperationId) this.addIndex(this.creationLoops, loop.creationOperationId, loop.loopId, ordinal)
-    if (loop.targetAgentId) this.addIndex(this.targetLoops, this.agentKey(loop.hostId, loop.targetAgentId), loop.loopId, ordinal)
+    if (loop.targetAgentId) this.addIndex(this.agentLoops, loop.targetAgentId, loop.loopId, ordinal)
     this.addIndex(this.directoryLoops, this.directoryKey(loop), loop.loopId, ordinal)
     if (loop.moteWork) this.addIndex(this.moteLoops, this.moteKey(loop.moteWork.mote), loop.loopId, ordinal)
     if (loop.managedSource) this.addIndex(this.sourceLoops, loop.managedSource.sourceId, loop.loopId, ordinal)
@@ -446,8 +449,8 @@ export class ContinuousProgressScheduler {
       if (previous.creationOperationId && previous.creationOperationId !== loop.creationOperationId)
         this.removeIndex(this.creationLoops, previous.creationOperationId, loop.loopId)
       if (oldKey !== this.targetKey(loop)) this.removeIndex(this.targetLoops, oldKey, loop.loopId)
-      if (previous.targetAgentId && (previous.hostId !== loop.hostId || previous.targetAgentId !== loop.targetAgentId))
-        this.removeIndex(this.targetLoops, this.agentKey(previous.hostId, previous.targetAgentId), loop.loopId)
+      if (previous.targetAgentId && previous.targetAgentId !== loop.targetAgentId)
+        this.removeIndex(this.agentLoops, previous.targetAgentId, loop.loopId)
       const oldDirectory = this.directoryKey(previous)
       if (oldDirectory !== this.directoryKey(loop)) this.removeIndex(this.directoryLoops, oldDirectory, loop.loopId)
       const oldMote = previous.moteWork && this.moteKey(previous.moteWork.mote)

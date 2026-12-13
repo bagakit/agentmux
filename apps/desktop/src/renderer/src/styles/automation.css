@@ -86,7 +86,7 @@
 .automation-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .automation-choice > legend { padding: 0 0 var(--sp-3); font-size: var(--fs-meta); color: var(--text-3); }
 .automation-choice--timing { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.continuous-progress-control .automation-choice > label { position: relative; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); min-width: 0; min-height: var(--sp-8); padding: var(--sp-3) var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); color: var(--text-2); background: var(--surface-1); cursor: pointer; transition: color var(--dur-fast) ease, background var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+.automation-choice > label { position: relative; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); min-width: 0; min-height: var(--sp-8); padding: var(--sp-3) var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); color: var(--text-2); background: var(--surface-1); cursor: pointer; transition: color var(--dur-fast) ease, background var(--dur-fast) ease, border-color var(--dur-fast) ease; }
 .automation-choice input[type='radio'] { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
 .automation-choice label:has(input:checked) { color: var(--green); background: color-mix(in srgb, var(--green) 8%, var(--surface-0)); border-color: color-mix(in srgb, var(--green) 38%, var(--line)); font-weight: 600; }
 .automation-choice input:checked + span::before { content: '✓'; margin-right: var(--sp-2); }
@@ -112,5 +112,5 @@
   .automation-button:active:not(:disabled) { transform: none; }
 }
 @media (pointer: coarse) {
-  .automation-button, .continuous-progress-panel__actions button, .continuous-progress-control .automation-choice > label { min-height: 44px; }
+  .automation-button, .continuous-progress-panel__actions button, .automation-choice > label { min-height: 44px; }
 }

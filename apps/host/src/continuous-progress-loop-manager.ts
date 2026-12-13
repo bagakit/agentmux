@@ -1,6 +1,6 @@
 import type { BatchMutation } from './automation-batches.js'
 import type { TimingSource } from './automation-catalog.js'
-import { agentContentionTarget, conversationContentionTarget } from './automation-contention.js'
+import { agentContentionTarget, conversationContentionTarget } from './automation-conversation.js'
 import type { AutomationTarget } from '@agentmux/cadence'
 import { isAutomationTime } from '@agentmux/automation'
 import { AutomationRuntime } from '@agentmux/automation/runtime'

@@ -109,13 +109,16 @@ export class AutomationJournal {
       occurrenceRef: String(id) }
   }
 
-  latest(subscriptionId: string): AutomationHookReceipt | undefined {
+  latest(subscriptionId: string, recordingScope?: string): AutomationHookReceipt | undefined {
     if (!this.installed()) return
+    const rules = this.rules
+    const filter = recordingScope === undefined ? '' : ' AND scope=?' + (rules
+      ? ' AND NOT EXISTS (SELECT 1 FROM hook_batches b WHERE b.id=context_ready.id)' : '')
     const row = this.db.prepare(`SELECT id,at,subscription AS subscriptionId,schedule AS scheduleId,
-      submission AS submissionId,through FROM context_ready WHERE subscription=? ORDER BY id DESC LIMIT 1`)
-      .get(subscriptionId) as AutomationHookReceipt | undefined
-    if (!row) return
-    const execution = this.rules?.execution(row.id)
+      submission AS submissionId,through FROM context_ready WHERE subscription=?${filter} ORDER BY id DESC LIMIT 1`)
+      .get(subscriptionId, ...(recordingScope === undefined ? [] : [recordingScope])) as AutomationHookReceipt | undefined
+    if (!row || recordingScope !== undefined) return row
+    const execution = rules?.execution(row.id)
     if (execution) row.execution = execution
     return row
   }

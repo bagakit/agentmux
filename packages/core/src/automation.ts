@@ -30,7 +30,7 @@ export function parseAutomationParams<M extends AutomationMethod>(method: M, val
 
 export function parseAutomationResult<M extends AutomationMethod>(method: M, result: unknown, params: AutomationParamsMap[M]): AutomationResultMap[M] {
   try {
-    return decodeResult(method, result, params)
+    return decodeResult(method, result, params, 'local')
   } catch {
     throw new AgentMuxError('Automation response did not match the original request. Check the original batch before taking further action.', 'CONTROL_PROTOCOL_ERROR')
   }

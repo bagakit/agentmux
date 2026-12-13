@@ -6,7 +6,11 @@ export const AUTOMATION_PAGE_LIMIT = 100
 const key = z.string().min(1).max(4096).regex(/^[^\0\r\n]+$/u).refine(value => value.trim() !== '')
 const text = z.string().max(4096)
 // Restrict wire times to instants that Date and Intl can actually format.
-const timestamp = z.int().nonnegative().max(8_640_000_000_000_000)
+const maxTime = 8_640_000_000_000_000
+const timestamp = z.int().nonnegative().max(maxTime)
+export function isAutomationTime(at: number): boolean {
+  return Number.isSafeInteger(at) && at >= 0 && at <= maxTime
+}
 const hostId = key
 const ref = z.discriminatedUnion('kind', [
   z.strictObject({ hostId, kind: z.literal('schedule'), scheduleId: key }),
@@ -48,6 +52,7 @@ const row = z.strictObject({
   agentSessionId: key.optional(), targetHostId: key.optional(), goalId: key.optional(), homeRef: key.optional(),
   basis: key,
   state: z.enum(['active', 'paused', 'stopped', 'unknown']),
+  issue: z.enum(['preparation-unconfirmed', 'invalid-time']).optional(),
   nextEligibleAt: timestamp.optional(),
   last: z.strictObject({ at: timestamp, kind: key, reasonCode: key.optional(), occurrenceRef: key.optional() }).optional(),
   actions: z.array(key),
@@ -70,7 +75,7 @@ export type Row = z.infer<typeof row>
 export type Page = z.infer<typeof page>
 
 export function isAutomationAttention(row: Row): boolean {
-  return row.state === 'unknown' || !!row.last && ['failed', 'unknown', 'blocked'].includes(row.last.kind)
+  return row.issue !== undefined || row.state === 'unknown' || !!row.last && ['failed', 'unknown', 'blocked'].includes(row.last.kind)
 }
 
 /** The same predicate selects source rows and validates results before rendering. */
@@ -138,8 +143,13 @@ export function parseAutomationParams<M extends AutomationMethod>(method: M, val
   return params[method].parse(value) as AutomationParamsMap[M]
 }
 
-export function parseAutomationResult<M extends AutomationMethod>(method: M, value: unknown, input: AutomationParamsMap[M]): AutomationResultMap[M] {
+export function parseAutomationResult<M extends AutomationMethod>(method: M, value: unknown, input: AutomationParamsMap[M],
+  ownerHostId?: string): AutomationResultMap[M] {
   const result = results[method].parse(value)
+  // The owning connection and the execution destination can be different.
+  if (result && ownerHostId !== undefined && ('rows' in result
+    ? result.rows.some(row => row.ref.hostId !== ownerHostId)
+    : result.hostId !== ownerHostId)) mismatch()
   if (result && 'rows' in result && 'scope' in input) {
     if (result.rows.length > (input.limit ?? AUTOMATION_PAGE_LIMIT) ||
         new Set(result.rows.map(row => automationRuleKey(row.ref))).size !== result.rows.length ||

@@ -9,5 +9,5 @@ export async function callAutomationWorkspace(call: RuntimeController['callOrigi
   }
   const params = parseAutomationParams(method, value)
   const result = await call(hostId, method, params, { transport: 'unix' })
-  return parseAutomationResult(method, result, params)
+  return parseAutomationResult(method, result, params, 'local')
 }

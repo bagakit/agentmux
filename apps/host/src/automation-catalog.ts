@@ -1,4 +1,4 @@
-import { automationRuleKey, type BatchPlan, type BatchPreview, type Page, type Query, type Row, type RuleRef } from '@agentmux/automation'
+import { automationRuleKey, isAutomationTime, type BatchPlan, type BatchPreview, type Page, type Query, type Row, type RuleRef } from '@agentmux/automation'
 import { selectAutomationPage, type Boundary, type Candidate } from '@agentmux/automation/runtime'
 import { AgentMuxError, automationHomeRef, continuousProgressRequestDigest as digest, isAgentSchedule, mintObjectId,
   type ContinuousProgressLoop, type ContinuousProgressScheduler, type UserContextResultMap, type ContextSubscription, type AutomationHookRule } from '@agentmux/core'
@@ -39,7 +39,7 @@ function assess(loop: ContinuousProgressLoop, action: BatchPreview['action'], no
   if (action === 'pause') return { eligibility: loop.status === 'active' ? 'ready' : 'unchanged' }
   if (!isAgentSchedule(loop)) return { eligibility: 'denied', reasonCode: 'may-deliver' }
   if (loop.status === 'active') return { eligibility: 'unchanged' }
-  if (loop.pause?.reason !== 'manual' || loop.nextCheckAt <= now || loop.pendingCompletion || loop.lastOutcome === 'unknown')
+  if (loop.pause?.reason !== 'manual' || !isAutomationTime(loop.nextCheckAt) || loop.nextCheckAt <= now || loop.pendingCompletion || loop.lastOutcome === 'unknown')
     return { eligibility: 'denied', reasonCode: 'may-deliver' }
   return { eligibility: 'ready' }
 }
@@ -74,6 +74,12 @@ function timingRow(loop: ContinuousProgressLoop, ordinal: number, now: number): 
     : schedule ? 'Schedule' : 'Continuous progress'
   const title = loop.subscription?.definition.title ? firstLine(loop.subscription.definition.title) : category + ' ' + (ordinal + 1)
   const { calendar, lastTickAt, lastOutcome, lastTickId } = loop
+  // Preparation can fail before the first occurrence. Keep that fact separate
+  // from the recorded pause state, without inventing a tick or a timestamp.
+  const invalidNext = loop.status !== 'stopped' && !isAutomationTime(loop.nextCheckAt)
+  const invalidLast = lastTickAt !== undefined && !isAutomationTime(lastTickAt)
+  const issue = invalidNext || invalidLast || loop.pause?.reason === 'timing-unrepresentable' ? 'invalid-time'
+    : loop.pause?.reason === 'preparation' && lastOutcome === 'unknown' ? 'preparation-unconfirmed' : undefined
   const outcome = loop.pendingCompletion || !lastOutcome ? 'unknown' : lastOutcome === 'sent' ? 'submitted' : lastOutcome
   const interval = loop.everyMs ?? loop.afterMs ?? loop.intervalMs
   const weekday = calendar?.weekday && ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][calendar.weekday - 1]
@@ -86,8 +92,9 @@ function timingRow(loop: ContinuousProgressLoop, ordinal: number, now: number): 
   return { ref, target, title: title || (schedule ? 'Schedule' : 'Continuous progress'), ruleLabel,
     origin, basis: basis(loop), state: loop.status, actions, targetHostId: loop.hostId,
     ...(loop.agentSessionId && { agentSessionId: loop.agentSessionId }), ...(homeRef && { homeRef }), ...(goalId && { goalId }),
-    ...(loop.status === 'active' && { nextEligibleAt: loop.nextCheckAt }),
-    ...(lastTickAt !== undefined && { last: { at: lastTickAt, kind: outcome,
+    ...(issue && { issue }),
+    ...(loop.status === 'active' && !invalidNext && { nextEligibleAt: loop.nextCheckAt }),
+    ...(lastTickAt !== undefined && !invalidLast && { last: { at: lastTickAt, kind: outcome,
       ...(lastTickId && outcome !== 'skipped' && { occurrenceRef: lastTickId }) } }) }
 }
 
@@ -154,9 +161,12 @@ export class AutomationCatalog {
     function *source(): Generator<Candidate> {
       if (!query.kind || !['event', 'recording'].includes(query.kind)) {
         coverage.push({ source: 'timing', state: timing ? 'complete' : 'unavailable' })
-        if (timing && !start?.startsWith('1:')) {
-          for (const { record, ordinal } of timing.scheduleCandidates({}, start ? Number(start.slice(2)) : -1, through))
+        if (timing && query.scope.kind !== 'thread' && !start?.startsWith('1:')) {
+          const scope = query.scope.kind === 'agent' ? { targetAgentId: query.scope.id } : {}
+          for (const { record, ordinal } of timing.scheduleCandidates(scope, start ? Number(start.slice(2)) : -1, through)) {
+            if (query.kind && reference(record).kind !== query.kind) continue
             yield { position: '0:' + String(ordinal).padStart(16, '0'), row: timingRow(record, ordinal, asOf) }
+          }
         }
       }
       if (!query.kind || query.kind === 'event' || query.kind === 'recording') {

@@ -33,8 +33,8 @@ export const RuleButton = memo(function RuleButton({
   const tone = review ? 'warn' : state ? 'neutral' : row.last?.kind === 'delivered' ? 'good' : 'info'
   const when = next(row, now)
   const previous = row.last ? stamp(row.last.at, now) : ''
-  const summary = state ? states[row.state] : decision(row)
-  const last = state ? decision(row) : previous
+  const summary = display.issue(row) ?? (state ? states[row.state] : decision(row))
+  const last = state && !row.issue ? decision(row) : previous
   const nextEvent = row.ref.kind === 'event' || row.ref.kind === 'recording'
   return (
     <button
@@ -127,6 +127,7 @@ export function RuleDetail({
         </small>
         <h2>{row.title}</h2>
         <p>{row.target.label}</p>
+        {row.issue && <p data-tone="warn">{display.issue(row)}</p>}
         <dl>
           <dt>{t('Trigger', '触发条件')}</dt>
           <dd>{row.ruleLabel}</dd>
