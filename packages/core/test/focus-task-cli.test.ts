@@ -157,9 +157,18 @@ it('reads precisely one reference, including frozen declarations and literal cat
   const selected = { kind: 'members' as const, references: [member("same/%、\n'&lt;"), { hostId: 'other', contextId: 'same' }] }
   for (const group of [scope, category, { ...category, categorySpaceIds: [] }]) {
     for (const selection of [selected, { kind: 'all' as const }, { kind: 'members' as const, references: [] }]) {
-      const input = { scope: group, selection }
-      expect(parseFocusHandoffNote(focusTaskHandoffNote(input))).toEqual(parseFocusTaskReference(input))
+      const input = parseFocusTaskReference({ scope: group, selection })
+      expect(parseFocusHandoffNote(focusTaskHandoffNote(input))).toEqual(input)
     }
+  }
+  const shared = { scope: { ...category, categorySpaceIds: ['A', 'B'] }, selection: selected }
+  const current = focusTaskHandoffNote(shared)
+  expect(current).toContain('话题所属项目 Space ID：A、B')
+  const frozen = current.replace('话题所属项目 Space ID：', 'Collection 类别 Space ID：')
+  for (const note of [current, frozen, frozen.replace('read --ref -', 'read --help')]) {
+    const result = await run(['focus', 'read', '--ref', '-'], note)
+    expect(result.code, result.stderr).toBe(0)
+    expect(probe.requests.at(-1)?.params).toMatchObject(parseFocusTaskReference(shared))
   }
   const original = focusTaskHandoffNote({ scope, selection: selected })
   const legacy = original.replace('read --ref -', 'read --help')
@@ -173,7 +182,7 @@ it('reads precisely one reference, including frozen declarations and literal cat
   const after = probe.requests.length
   expect(after - before).toBe(2)
   const ambiguous = focusTaskHandoffNote({ scope: { ...category, categorySpaceIds: [] }, selection: selected }).replace('read --ref -', 'read --help')
-  for (const invalid of [ambiguous, original.replace('focus-selection', 'agent-context'), original + '\n\nsecond task', original.replace('%2F', '%xx')]) {
+  for (const invalid of [ambiguous, ambiguous.replace('话题所属项目 Space ID：', 'Collection 类别 Space ID：'), original.replace('focus-selection', 'agent-context'), original + '\n\nsecond task', original.replace('%2F', '%xx')]) {
     const result = await run(['focus', 'read', '--ref', '-'], invalid)
     expect(result.code).toBe(1)
   }
@@ -225,7 +234,7 @@ it('follows each batch cursor and returns the entire selected cohort with canoni
     for (const selection of [{ kind: 'members' as const, references: Array.from({ length: 260 }, (_, i) => member(String(i))) },
       { kind: 'members' as const, references: [] }, { kind: 'all' as const }]) {
       const before = probe.requests.length
-      const result = await run(['focus', 'read', '--ref', '-'], focusTaskHandoffNote({ scope, selection }))
+      const result = await run(['focus', 'read', '--ref', '-'], focusTaskHandoffNote(parseFocusTaskReference({ scope, selection })))
       expect(result.code, result.stderr).toBe(0)
       const observation = JSON.parse(result.stdout).result
       const size = selection.kind === 'all' ? 2 : selection.references.length
