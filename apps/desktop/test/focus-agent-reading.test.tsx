@@ -128,6 +128,8 @@ it('a second unplaced action replaces the first and isolates only the covered wo
 })
 
 it('closed cards add no Store observer, reader or hidden SessionPane', async () => {
+  // Mount the real platform's shared configuration observer before measuring what the card adds.
+  await act(async () => root.render(<button>Original card</button>))
   const subscribe = vi.spyOn(useAppStore, 'subscribe'), read = vi.spyOn(api.conversation, 'readAgentConversation')
   const context = agentContextForSession(target, undefined, 'Same Agent', composerConfig.workspaces[0], null)
   await act(async () => root.render(<FocusContextMenu context={context} open={false} onOpenChange={() => {}} onRename={() => {}} onRestoreFocus={() => {}}><button>Original card</button></FocusContextMenu>))
