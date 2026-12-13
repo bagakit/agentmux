@@ -63,8 +63,9 @@ can cancel or replace a peer in the same tick. A failed source reports its
 error independently of other turns. Host adapters pass validated requests
 to the runtime and evaluate current authority at the point of mutation.
 Progress and event delivery to the same explicit Agent share a queue.
-Agent-scoped inventory queries use the scheduler's Agent index across
-execution Hosts, without scanning unrelated rules.
+For Agent-scoped inventory, the scheduler indexes time rules by Agent across
+execution Hosts. Event queries still page through subscription grants and
+check the rules. They read receipts only for matching rules.
 
 ## Verification
 

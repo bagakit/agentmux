@@ -88,9 +88,9 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 
 每个 Host 装配一个 [AutomationRuntime](../../packages/automation/src/runtime.ts)，为时间与事件来源安排唤醒，按实际争用的接收关系共用 Cadence 队列。来源各自维护到期索引、游标、授权、认领和回执，Core 仍决定一次输入的资格。关闭界面不停止后台调度。只读客户端可独立导入[协议](../../packages/automation/src/index.ts)，不会启动任务。
 
-[公共方法](../../packages/core/guides/modules/automation.md)包括 `automation.list` 和 `automation.batch.preview/apply/inspect`。CLI、SDK 和 Desktop 经 Core 核对原连接主体，调用 [Host 业务端口](../../apps/host/src/automation-workspace.ts)。一个请求只在一个 Host 上处理。按持久 Agent 列举时从对应索引读取。日历记录和事件执行各自查最近回执，先按查询范围筛选，再沿订阅和原规则的索引跳过无关历史。预览保留原规则、动作和版本，不能授予权限。提交逐项核对原授权和当前持久 Agent，沿用源业务写入。原批次查询只读已持久化的进度。同一 Agent 的事件与持续推进使用同一争用队列，历史仍按原会话及规则寻址。创建、单项管理和历史继续走原日程、持续推进、事件和 Goal 协议。
+[公共方法](../../packages/core/guides/modules/automation.md)包括 `automation.list` 和 `automation.batch.preview/apply/inspect`。CLI、SDK 和 Desktop 经 Core 核对原连接主体，调用 [Host 业务端口](../../apps/host/src/automation-workspace.ts)。一个请求只在一个 Host 上处理。按持久 Agent 列举时间规则时从对应索引读取。事件仍逐页读取订阅并筛选规则。日历记录和事件执行各自查最近回执，先按查询范围筛选，再沿订阅和原规则的索引跳过无关历史。预览保留原规则、动作和版本，不能授予权限。提交逐项核对原授权和当前持久 Agent，沿用源业务写入。原批次查询只读已持久化的进度。同一 Agent 的事件与持续推进使用同一争用队列，历史仍按原会话及规则寻址。创建、单项管理和历史继续走原日程、持续推进、事件和 Goal 协议。
 
-[Desktop](../../apps/desktop/src/renderer/src/components/automation/AutomationOverview.tsx) 负责连接选择、原目标绑定和返回位置。[共享展示组件](../../packages/client-ui/src/automation/index.ts)消费已授权的摘要、回调和批次控制器。远端请求由 Main 核对原连接和 Runtime 身份，沿该 Runtime 的原实例调用。批次预览、提交和核对都沿用原身份。客户端不解释原触发策略。详见[全局和会话入口](../design/behavior/conversation-input.md#全局-automation-与会话安排)。
+[Desktop](../../apps/desktop/src/renderer/src/components/automation/AutomationOverview.tsx) 负责连接选择、原目标绑定和返回位置。[共享展示组件](../../packages/client-ui/src/automation/index.ts)消费已授权的摘要、回调和批次控制器。远端请求由 Main 核对原连接和 Runtime 身份，沿该 Runtime 的原实例调用。从列表查看单条远端日程时，和批次预览、提交、核对一样，均沿用原连接及 Runtime 身份。客户端不解释原触发策略。详见[全局和会话入口](../design/behavior/conversation-input.md#全局-automation-与会话安排)。
 
 **Automation 持有时间规则和事件规则，各自只存自己的执行事实。** [设置目录](../settings-catalog.md#automation)和 [Mote 日历](../design/behavior/motes-and-coordination.md#mote-安排日历)是控制与阅读入口。Messages 管理收发与对话偏好。需要提交输入的时间安排从 Host 进入 Core 的输入事务，界面是否打开不参与准入。
 
