@@ -32,6 +32,10 @@ export function slackMessageParts(event: ContextSignal): ContextMessagePart[] | 
     names.set(id,name)
     body = body.slice(0,Math.max(0,start - 1))
   }
+  // A file-only fallback can repeat the exact filename. Keep other captions
+  // intact and collapse duplicate file IDs even in previously saved messages.
+  const distinct = new Set(files)
+  if (distinct.size === 1 && body === names.get(files[0]!)) body = ''
   const parts: ContextMessagePart[] = []
   let offset = 0
   for (const match of body.matchAll(/<(https?:\/\/[^\s|<>]{1,4096})(?:\|([^<>\n]*))?>/giu)) {
@@ -44,7 +48,7 @@ export function slackMessageParts(event: ContextSignal): ContextMessagePart[] | 
   }
   if (!parts.length && !files.length && !/&(lt|gt|amp);/u.test(body)) return
   if (offset < body.length) parts.push({kind:'text',text:entities(body.slice(offset))})
-  for (const resourceId of files) {
+  for (const resourceId of distinct) {
     const name = names.get(resourceId)
     parts.push({kind:fileKind(name ?? ''), resourceId, ...(name && {name})})
   }

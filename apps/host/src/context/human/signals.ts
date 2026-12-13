@@ -31,11 +31,15 @@ function revision(event: ContextSignal) {
 
 // Same native version, same original payload. A fuller projection can supply
 // missing attributes, never replace existing evidence or classify a live event.
-function completeDetails(saved: ContextSignal, item: ContextSignal) {
+const personalDetails = ['senderName','threadId','parentId','mentions','resources'] as const
+const sharedDetails = ['mentions'] as const
+function completeDetails(saved: ContextSignal, item: ContextSignal, personal: boolean) {
+  // Shared rereads can only tighten summary handling for a missed mention.
+  if (!personal && (saved.mentions !== undefined || item.mentions === undefined)) return
   if (saved.id !== item.id || saved.at !== item.at || saved.senderId !== item.senderId ||
       saved.kind !== item.kind || saved.text !== item.text) return
-  const missing = (['senderName','threadId','parentId','mentions','resources'] as const)
-    .filter(field => saved[field] === undefined && item[field] !== undefined)
+  const fields = personal ? personalDetails : sharedDetails
+  const missing = fields.filter(field => saved[field] === undefined && item[field] !== undefined)
   if (!missing.length) return
   const combined = { ...saved, ...Object.fromEntries(missing.map(field => [field,item[field]])) }
   // Two individually valid projections can exceed the public record budget together.
@@ -52,7 +56,8 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
     db.prepare('SELECT retention FROM personal_sources WHERE source=?').get(key)?.retention==='metadata'
   const current = db.prepare(`SELECT seq,data,0 AS personal FROM signals WHERE source=? AND native=?
     UNION ALL SELECT seq,data,1 AS personal FROM personal_signals WHERE source=? AND native=?`)
-  const insert = db.prepare(`INSERT INTO ${personal ? 'personal_signals' : 'signals'}(seq,source,native,data) VALUES (?,?,?,?)`)
+  const table = personal ? 'personal_signals' : 'signals'
+  const insert = db.prepare(`INSERT INTO ${table}(seq,source,native,data) VALUES (?,?,?,?)`)
   const archive = db.prepare('INSERT INTO past_signals(seq,source,data) VALUES (?,?,?)')
   const remove = [db.prepare('DELETE FROM signals WHERE seq=?'), db.prepare('DELETE FROM personal_signals WHERE seq=?')]
   const head = db.prepare(`SELECT MAX(IFNULL((SELECT MAX(seq) FROM signals),0),
@@ -83,10 +88,10 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
         if (delta < 0 || delta === 0 && hadEdit && !hasEdit) continue
         if (delta === 0 && hadEdit === hasEdit && !share && !restore) {
           // A personal reread must not add private details to an ordinary subscription.
-          if (!personal || !prior.personal || limited || saved.retained || event.retained) continue
-          const combined = completeDetails(saved,item)
+          if (personal !== !!prior.personal || limited || saved.retained || event.retained) continue
+          const combined = completeDetails(saved,item,personal)
           if (!combined) continue
-          update ??= db.prepare('UPDATE personal_signals SET data=? WHERE seq=?')
+          update ??= db.prepare(`UPDATE ${table} SET data=? WHERE seq=?`)
           update.run(JSON.stringify(combined),prior.seq!)
           completed++
           continue

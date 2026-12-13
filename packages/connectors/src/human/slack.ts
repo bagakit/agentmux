@@ -34,7 +34,9 @@ function checkSource(source: ContextSource) {
     throw new AgentMuxError('Choose an exact Slack team:user account and conversation ID.', 'SLACK_CONTEXT_SOURCE_INVALID')
 }
 
-function project(row: Record<string, unknown>, channel: string, authored: ReadonlySet<string>) {
+const mentionId = (id: unknown): id is string => typeof id === 'string' && /^[UW][A-Z0-9]+$/u.test(id)
+
+function project(row: Record<string, unknown>, channel: string, authored: ReadonlySet<string> | undefined) {
   if (row.type !== 'message' || row.hidden || row.channel !== undefined && row.channel !== channel) return invalid()
   const id = messageTs(row.ts)
   const event: ContextSignal = {
@@ -50,9 +52,12 @@ function project(row: Record<string, unknown>, channel: string, authored: Readon
   }
   // The fallback text may omit native user elements. Both forms restrict summaries,
   // but a mrkdwn reference alone is never proof of an inbound mention.
-  const mentions = new Set(Array.from(event.text.matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>\n]+)?>/gu), match => match[1]!))
-  for (const user of authored) mentions.add(user)
-  if (mentions.size) event.mentions = [...mentions]
+  let mentions: Set<string> | undefined
+  for (const match of event.text.matchAll(/<(?:@([^|<>\n]*)|!(?:here|channel|everyone|subteam(?:\^[^|<>\n]*)?))(?:\|[^<>\n]*)?>/gu)) {
+    mentions ??= new Set()
+    if (mentionId(match[1])) mentions.add(match[1])
+  }
+  if (mentions || authored) event.mentions = [...new Set([...(mentions ?? []), ...(authored ?? [])])]
   if (row.edited !== undefined) {
     event.updatedAtUs = micros(messageTs(object(row.edited).ts))
     event.updatedAt = Math.floor(event.updatedAtUs / 1000)
@@ -65,11 +70,14 @@ function project(row: Record<string, unknown>, channel: string, authored: Readon
     if (!Array.isArray(row.files)) return invalid()
     if (row.files.length) {
       event.kind = 'file'
-      const files = row.files.map(object)
-      const ids = files.map(file => slackId(file.id, /^F[A-Z0-9]+$/u))
-      event.resources = ids
-      const labels = files.map((file,i) => slackFileLabel(file,ids[i]!)).filter(Boolean)
-      const text = [event.text,...labels].filter(Boolean).join('\n')
+      const labels = new Map<string,string>()
+      for (const raw of row.files) {
+        const file = object(raw)
+        const id = slackId(file.id, /^F[A-Z0-9]+$/u)
+        if (!labels.get(id)) labels.set(id, slackFileLabel(file,id))
+      }
+      event.resources = [...labels.keys()]
+      const text = [event.text,...labels.values()].filter(Boolean).join('\n')
       if (text.length <= 65536 && JSON.stringify({...event,text}).length <= 131072) event.text = text
     }
   }
@@ -86,12 +94,16 @@ function inbound(row: Record<string, unknown>, self: string) {
 // Only rich-text user elements in authored sections (including lists) are
 // references for automation. Quoted content, code and mrkdwn text are not.
 function authoredMentions(blocks: unknown) {
-  const users = new Set<string>()
+  // An empty set marks a real mention with no confirmed personal recipient.
+  let users: Set<string> | undefined
   const section = (part: unknown) => {
     const item = part as { type?: unknown; elements?: unknown } | null
     if (item?.type !== 'rich_text_section' || !Array.isArray(item.elements)) return
     for (const element of item.elements) {
-      if (element?.type === 'user') users.add(userId(element.user_id))
+      if (element?.type === 'user') {
+        users ??= new Set()
+        if (mentionId(element.user_id)) users.add(element.user_id)
+      } else if (element?.type === 'broadcast' || element?.type === 'usergroup') users ??= new Set()
     }
   }
   if (!Array.isArray(blocks)) return users
@@ -250,7 +262,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       if (next !== undefined && typeof next !== 'string' || data.has_more && !next) return invalid()
       const rows = data.messages.map(object).reverse()
       const authored = rows.map(item => authoredMentions(item.blocks))
-      const events = rows.map((item, i) => project(item, source.channelId, authored[i]!))
+      const events = rows.map((item, i) => project(item, source.channelId, authored[i]))
       const result = window.result(events, next || undefined)
       if (!automation || window.range) return result
       const candidates = rows.map((row, i) => events[i]!.at >= (window.liveFrom ?? 0) && inbound(row, self))
@@ -267,7 +279,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
         return { ...result, automationIssue: 'Slack conversation type or peer unconfirmed. Check conversation read access and retry the original page.' }
       events.forEach((event, i) => {
         if (candidates[i]) event.automationEvent = mode === 'direct' ? 'direct' :
-          authored[i]!.has(self) ? 'mention' : 'group'
+          authored[i]?.has(self) ? 'mention' : 'group'
       })
       return result
     }
