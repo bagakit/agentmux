@@ -93,15 +93,17 @@ function sameSource(previous: RecoveryManifest['sources'][number], revision: str
 }
 
 export class AgentMuxStorageRecovery {
-  private readonly restoreOperations = new StorageRestoreOperations(this, id => this.sources.get(id), error => { this.stagingIssue ??= issueCode(error) })
+  private readonly restoreOperations = new StorageRestoreOperations(this, id => this.sources.get(id), error => { this.restoreCleanupIssue ??= issueCode(error) })
   private readonly sources = new Map<string, RecoverySource>()
   private scheduler: BackupScheduler | undefined
   private manualOnly = false
+  private startupMaintenance = true
   private capturing: Promise<RecoveryGeneration> | undefined
   private latest: RecoveryGeneration | null = null
   private failure: string | null = null
   private maintenanceIssue: string | null = null
   private stagingIssue: string | null = null
+  private restoreCleanupIssue: string | null = null
   private disposed = false
   private activeAllSources = false
   private readonly objectChecks = new Map<string, RecoveryObjectCheck>()
@@ -138,7 +140,7 @@ export class AgentMuxStorageRecovery {
 
   status(): RecoveryStatus {
     const incomplete = this.latest?.gaps.some(gap => gap.code !== pendingCapture || !(this.capturing || this.scheduler?.pendingSource(gap.sourceId)))
-    const issue = this.scheduler?.failedSubscriptions.values().next().value ?? this.failure ?? this.maintenanceIssue ?? this.stagingIssue ??
+    const issue = this.scheduler?.failedSubscriptions.values().next().value ?? this.failure ?? this.maintenanceIssue ?? this.stagingIssue ?? this.restoreCleanupIssue ??
       (incomplete ? 'RECOVERY_COVERAGE_INCOMPLETE' : null)
     return { state: this.capturing ? 'capturing' : issue ? 'unavailable' : 'idle',
       lastGeneration: this.latest, pending: this.scheduler?.pending ?? false, issue }
@@ -319,13 +321,20 @@ export class AgentMuxStorageRecovery {
       try { await requireRecoverySpace(this.directory, 0n); return }
       catch (error) { if (issueCode(error) !== 'RECOVERY_SPACE_UNAVAILABLE') throw error }
     }
-    try { await this.reclaimUnpublishedObjects(importSource) }
-    catch (error) { this.stagingIssue ??= issueCode(error) }
-    if (!importSource) {
-      try { await this.restoreOperations.reclaimUnusedPreparations() }
-      catch (error) { this.stagingIssue ??= issueCode(error) }
-    }
+    await this.reclaimUnusedStorage('check', importSource)
     await requireRecoverySpace(this.directory, 0n)
+  }
+  private async reclaimUnusedStorage(objects: 'check' | 'prune-on-publication', importSource?: string): Promise<void> {
+    if (objects === 'check') {
+      try { await this.reclaimUnpublishedObjects(importSource) }
+      catch (error) { this.maintenanceIssue ??= issueCode(error) }
+    }
+    if (!importSource) {
+      this.startupMaintenance = false
+      this.restoreCleanupIssue = null
+      try { await this.restoreOperations.reclaimUnusedPreparations() }
+      catch (error) { this.restoreCleanupIssue ??= issueCode(error) }
+    }
   }
   private manifestPath(id: string): string { if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact recovery generation is required.'); return join(this.directory, 'generations', id + '.json') }
   blobPath(hash: string): string { if (!/^[a-f0-9]{64}$/u.test(hash)) invalid('Invalid recovery digest.'); return join(this.directory, 'objects', hash) }
@@ -511,6 +520,10 @@ export class AgentMuxStorageRecovery {
         verified = await this.describe(generationId)
       }
       for (const [digest, checked] of acknowledged) if (this.objectChecks.get(digest) === checked) checked.published = true
+      // Publication already collects unreferenced objects. An unchanged first
+      // observation has no publication, but may inherit a crashed writer's files.
+      const firstObservation = automatic && this.startupMaintenance
+      if (firstObservation || (!same && this.restoreCleanupIssue)) await this.reclaimUnusedStorage(same ? 'check' : 'prune-on-publication')
       if (same) return verified
       this.maintenanceIssue = null
       await this.prune(generationId).catch(error => { this.maintenanceIssue = issueCode(error) })
@@ -595,7 +608,8 @@ export class AgentMuxStorageRecovery {
   async list(): Promise<RecoveryGeneration[]> { return (await this.inventory()).generations }
   async inventory(options?: { requireIdle?: true }): Promise<{ generations: RecoveryGeneration[]; complete: boolean }> {
     const read = () => this.scanGenerations(false, id => this.describe(id, 'inventory'))
-    return await (options?.requireIdle ? this.withOwnerLock('read', read) : read())
+    const { generations, complete } = await (options?.requireIdle ? this.withOwnerLock('read', read) : read())
+    return { generations, complete }
   }
   private async generationDirectoryStamp(path: string): Promise<string | null> {
     const directory = await lstat(path, { bigint: true }).catch(error => { if (absent(error)) return null; throw error })
@@ -632,22 +646,21 @@ export class AgentMuxStorageRecovery {
       if (strict) throw new AgentMuxError('The retained recovery inventory changed during inspection.', 'RECOVERY_INVENTORY_CHANGED')
       complete = false
     }
-    return { generations: generations.sort((a, b) => b.createdAt - a.createdAt || b.generationId.localeCompare(a.generationId)), complete }
+    return { generations: generations.sort((a, b) => b.createdAt - a.createdAt || b.generationId.localeCompare(a.generationId)), complete, revision }
   }
   private async reclaimUnpublishedObjects(importSource?: string): Promise<void> {
-    const generations = join(this.directory, 'generations')
-    const directory = await lstat(generations).catch(error => { if (absent(error)) return null; throw error })
-    if (directory && (!directory.isDirectory() || (directory.mode & 0o077) !== 0)) invalid('The recovery generation directory is not protected.')
-    const names = directory ? await readdir(generations) : []
     const manifests = new Map<string, string>(), referenced = new Set<string>()
-    for (const name of names) if (name.endsWith('.json')) {
-      const { manifest, hash } = await this.readManifest(basename(name, '.json'), false, new Set())
-      manifests.set(manifest.generationId, hash)
+    // Keep only references and revisions. Unpublished objects never need a
+    // full content check of the retained history.
+    const { generations, revision } = await this.scanGenerations(true, async id => {
+      const { manifest, hash, revision } = await this.readManifestFile(id, false, new Set())
+      manifests.set(id, hash)
       for (const source of manifest.sources) for (const member of source.members) {
         this.blobPath(member.sha256)
         referenced.add(member.sha256)
       }
-    }
+      return { ...retentionPoint(manifest), revision }
+    })
     for (const { generationId, manifestHash } of await this.restoreOperations.generationReferences()) {
       if (manifests.get(generationId) !== manifestHash) invalid('A retained restore reference could not be confirmed.')
     }
@@ -656,7 +669,12 @@ export class AgentMuxStorageRecovery {
       const objects = await realpath(join(this.directory, 'objects')).catch(error => { if (absent(error)) return null; throw error })
       if (dirname(original) === objects) referenced.add(basename(original))
     }
-    await this.pruneUnreferencedObjects(await this.unreferencedObjects(referenced), directory ? generations : this.directory)
+    const candidates = await this.unreferencedObjects(referenced)
+    if (!candidates.length) return
+    await this.confirmManifestRevisions(generations)
+    const directory = join(this.directory, 'generations')
+    if (revision !== await this.generationDirectoryStamp(directory)) invalid('The recovery inventory changed during reclamation.')
+    await this.pruneUnreferencedObjects(candidates, revision === null ? this.directory : directory)
   }
   private async unreferencedObjects(referenced: ReadonlySet<string>): Promise<RetentionObject[]> {
     const objects = join(this.directory, 'objects')
@@ -737,15 +755,18 @@ export class AgentMuxStorageRecovery {
       reasons: [...reasonsByGeneration.get(point.generationId)!].sort(),
       ...(sourcesByGeneration.has(point.generationId) ? { sources: sourcesByGeneration.get(point.generationId)! } : {}),
       ...(!manifestHashes.has(point.generationId) ? { proposed: true as const } : {}) }))
+    await this.confirmManifestRevisions(entries)
+    return { removed: entries.filter(value => !retained.has(value.generationId)).map(retentionPoint), extraRetained,
+      referenced, publications, evidence: { manifests, restoreReferences, publications: publications.map(manifest => ({
+        generationId: manifest.generationId, manifestHash: recoveryDigest(JSON.stringify(manifest) + '\n') })) } }
+  }
+  private async confirmManifestRevisions(entries: readonly Pick<RetentionEntry, 'generationId' | 'revision'>[]): Promise<void> {
     // Keep the second observation even though parsing is single-pass.
     // The directory stamp alone cannot detect in-place manifest edits.
     for (const { generationId, revision } of entries) {
       if (stamp(await lstat(this.manifestPath(generationId), { bigint: true })) !== revision)
         invalid('The original recovery manifest changed during retention planning.')
     }
-    return { removed: entries.filter(value => !retained.has(value.generationId)).map(retentionPoint), extraRetained,
-      referenced, publications, evidence: { manifests, restoreReferences, publications: publications.map(manifest => ({
-        generationId: manifest.generationId, manifestHash: recoveryDigest(JSON.stringify(manifest) + '\n') })) } }
   }
   private async applyRetentionSelection(selection: RetentionSelection, objects?: RetentionObject[]): Promise<RetentionObject[]> {
     const manifestDirectory = join(this.directory, 'generations')
