@@ -159,6 +159,35 @@ it('takes a fresh online journal cut when a second process commits between the r
   try { expect(saved.prepare('SELECT count(*) AS n FROM messages').get()?.n).toBe(2) } finally { saved.close() }
 })
 
+it('recaptures a committed message after cloning without a file notification', async () => {
+  if (process.platform !== 'darwin') return
+  const { queue, root } = await fixture()
+  await queue.append(input())
+  const source = queue.storageRecoverySource()
+  const recovery = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original', [source], 2)
+  control.afterClone = async () => {
+    control.afterClone = undefined
+    await child('append', queue.path)
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    // An explicit invalidation enrolls just the scheduler, without a watcher.
+    recovery.changed(source.id)
+    for (const expected of [['original-message'], ['original-message', 'second-process']]) {
+      vi.advanceTimersByTime(30_000)
+      expect(recovery.status().state).toBe('capturing')
+      const cut = await recovery.capture({ changedOnly: true })
+      expect(cut.gaps).toEqual([])
+      const { manifest } = await recovery.readManifest(cut.generationId)
+      const journal = manifest.sources[0]!.members.find(member => member.id === 'journal')!
+      const saved = new DatabaseSync(recovery.blobPath(journal.sha256), { readOnly: true })
+      try { expect(saved.prepare('SELECT message_id FROM messages ORDER BY message_sequence').all().map(row => row.message_id)).toEqual(expected) }
+      finally { saved.close() }
+      expect(recovery.status().pending).toBe(expected.length === 1)
+    }
+  } finally { vi.useRealTimers(); await recovery.dispose() }
+})
+
 it('closes the raw journal descriptor between local writer transactions through a different directory alias', async () => {
   const { queue, root } = await fixture()
   await queue.append(input())

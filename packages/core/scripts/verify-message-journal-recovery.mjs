@@ -96,6 +96,8 @@ const mutations = [
       "const cloned = id === 'journal' ? (await snapshotRecoveryFile(target, file), true) : false &&")
   } },
   ...process.platform === 'darwin' ? [
+    { id: 'forget-concurrent-journal-commit', path: journalPath, pattern: 'recaptures a committed message', edit: source => replace(source,
+      "before === undefined || before !== journalDataVersion(db)", "false") },
     { id: 'recopy-whole-journal', path: journalPath, pattern: 'shares untouched physical journal pages', edit: source => replace(source,
       "const cloned = id === 'journal' &&", "const cloned = false &&") },
     { id: 'clone-read-only-journal', path: 'packages/core/src/storage-snapshot.ts', pattern: 'online backup for a read-only', edit: source => replace(source,
