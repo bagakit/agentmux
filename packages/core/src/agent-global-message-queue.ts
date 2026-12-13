@@ -1,3 +1,6 @@
+import { MessageFieldWindow } from './agent-message-field-reader.js'
+import type { AgentMuxMessageFieldRead, AgentMuxMessageFieldPage } from './agent-message-query.js'
+import { validateMessageFieldRead } from './agent-message-field.js'
 import { inputKeys } from './agent-input-engine.js'
 import { canAppend, DeliveryJournal, type PersistenceAdapter } from '@agentmux/message-engine'
 import { parseSignedMessage, parseMessageProvenance, parseSignedDispatchEvent, assertSignedDispatchLineage, parseRecipientInboxReceipt,
@@ -18,7 +21,7 @@ import { parseMessageReplySelector, type AgentMuxMessageQuery, type AgentMuxMess
 import { isDeepStrictEqual } from 'node:util'
 import { mintObjectId } from './object-id.js'
 import { issueMessageId } from './agent-message-identity.js'
-import { chmod, mkdir } from 'node:fs/promises'
+import { chmod, lstat, mkdir } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
 import type { RecoverySource } from './storage-snapshot.js'
@@ -2313,6 +2316,42 @@ export class DurableAgentMuxMessageQueue {
       await this.appendRecord({ kind: 'message-route', sequence: this.nextSequence, route: candidate })
       return candidate
     }, true)
+  }
+
+  private readonly fieldWindow = new MessageFieldWindow()
+  clearFieldWindow(): void { this.fieldWindow.clear() }
+
+  /** A field read needs the immutable envelope, never delivery or notification history.
+   * Locate its exact binding and journal cut together, then encode outside the writer lock. */
+  async readMessageField(input: AgentMuxMessageFieldRead,
+    reauthorize: (message: { envelope: AgentMuxMessageFieldPage['envelope'] } | null) => Promise<void>): Promise<AgentMuxMessageFieldPage | null> {
+    validateMessageFieldRead(input)
+    const selected = await this.withLock(async () => {
+      const byId = input.messageId !== undefined
+      const row = this.db.prepare(`SELECT m.message_id, m.operation_id, m.message_sequence, (SELECT incarnation FROM metadata) AS incarnation
+        FROM messages m JOIN records r ON r.sequence=m.message_sequence WHERE ${byId ? 'm.message_id' : 'm.operation_id'}=?`)
+        .get(byId ? nonEmpty(input.messageId, 'Message id') : nonEmpty(input.operationId, 'Message operation id'))
+      if (!row) { await reauthorize(null); return null }
+      const original = { queueId: this.queueId, incarnation: String(row.incarnation), sequence: Number(row.message_sequence) }
+      // Originals are append-only. A physical restoration can preserve the logical
+      // incarnation. Never reuse an in-memory continuation across file replacement.
+      const file = await lstat(this.path, { bigint: true }).catch(() => undefined)
+      const key = file?.isFile() && file.ino !== 0n ? JSON.stringify([String(file.dev), String(file.ino), String(file.birthtimeNs), original.incarnation,
+        original.sequence, row.message_id, row.operation_id, input.field]) : undefined
+      const cached = key ? this.fieldWindow.get(key) : undefined
+      if (cached) {
+        await reauthorize({ envelope: JSON.parse(cached.header) })
+        return { key, original, value: cached }
+      }
+      const record = this.db.prepare('SELECT json FROM records WHERE sequence=?').get(original.sequence)!
+      const message = JSON.parse(String(record.json)) as JournalMessage
+      const envelope = validateAgentMuxMessageEnvelope(message.envelope)
+      if (message.kind !== 'message' || message.sequence !== original.sequence || envelope.messageId !== row.message_id ||
+          envelope.operationId !== row.operation_id) throw new AgentMuxError('The original message binding changed.', 'AGENT_MESSAGE_SOURCE_CHANGED')
+      await reauthorize({ envelope })
+      return { key, original, value: envelope }
+    })
+    return selected && this.fieldWindow.read(selected.key, selected.value, input, selected.original)
   }
 
   /** Read the first original operation binding without replaying unrelated communication. */

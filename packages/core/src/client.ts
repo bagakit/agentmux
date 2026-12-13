@@ -56,7 +56,6 @@ import { normalizeSelectedInputImages, readOriginalInputImage, parseAgentInputRe
 import { projectAgentInputSubmissionObservation } from './agent-input-conversation.js';
 import { originalMessageInputKey, parseMessageParticipantSelection, messageHasParticipant } from './agent-message-query.js'
 import { validateMessageFieldRead } from './agent-message-field.js'
-import { readMessageField } from './agent-message-field-reader.js'
 import type { AgentMuxMessageMetadata, AgentMuxMessageRead, AgentMuxMessageReadRequest, AgentMuxMessageFieldRead, AgentMuxMessageReadView, AgentMuxMessageFieldPage } from './agent-message-query.js'
 import { lifecycleDiagnosticSource, lifecycleObserved } from './lifecycle-diagnostic.js'
 import { parsePreparedTerminal, parsePreparedTerminalStop, type AgentMuxPreparedTerminal, type AgentMuxPreparedTerminalStop } from './terminal-preparation.js'
@@ -2948,6 +2947,7 @@ export class AgentMuxClient {
     // Diagnostic IO keeps its own writer lock until settlement. It must not delay
     // healthy business ownership transfer or acquiring the new Core lease.
     void this.startupDiagnostics.dispose()
+    this.messageQueue.clearFieldWindow()
     this.messageNotificationsUnsubscribe()
     await this.messageNotifications.dispose()
     await this.moteInputs.dispose()
@@ -6940,28 +6940,25 @@ export class AgentMuxClient {
   async readMessage(input: AgentMuxMessageReadRequest & { caller?: { agentSessionId: string; capability: string } }): Promise<AgentMuxMessageReadView | AgentMuxMessageFieldPage | null> {
     validateMessageFieldRead(input)
     const participant = parseMessageParticipantSelection(input)
-    this.messageParticipantRuntime(participant, input.caller?.agentSessionId)
+    const caller = input.caller && { ...input.caller }
+    this.messageParticipantRuntime(participant, caller?.agentSessionId)
     if ((input.operationId !== undefined) === (input.messageId !== undefined)) throw new AgentMuxError(
       'Choose exactly one original message operationId or messageId.', 'INVALID_CONTROL_REQUEST')
-    const reauthorize = async (message: DurableAgentMuxMessage | null) => {
-      const caller = input.caller
+    const reauthorize = async (message: { envelope: AgentMuxMessageFieldPage['envelope'] } | null) => {
       if (caller) await this.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
       const sessionId = participant?.participantSessionId ?? caller?.agentSessionId
       if (message && sessionId && !await this.localMessageParticipant(message.envelope, sessionId)) throw new AgentMuxError(
         'Only the selected original Runtime-qualified participant can read this message.', 'MESSAGE_PARTICIPANT_MISMATCH')
     }
+    if (input.field !== undefined) return this.messageQueue.readMessageField({ ...input, field: input.field }, reauthorize)
     const message = await (input.messageId === undefined
       ? this.messageQueue.readByOperationId(input.operationId!, reauthorize, input.notificationId)
       : this.messageQueue.readByMessageId(input.messageId, reauthorize, input.notificationId))
     if (!message) return null
-    if (input.field !== undefined) {
-      const cut = await this.messageQueue.readConversationInputCut(message.envelope.recipientSessionId ?? '')
-      return readMessageField(message, { ...input, field: input.field }, { queueId: cut.queueId, incarnation: cut.incarnation })
-    }
     const key = originalMessageInputKey(message)
     // Optional membership observation cannot revoke the original authorized body read.
     const inputOrigin = key ? await this.messageQueue.readConversationInputOrigin(key).catch(() => null) : null
-    return { ...this.withMessageObservation(message, participant?.participantSessionId ?? input.caller?.agentSessionId), inputOrigin }
+    return { ...this.withMessageObservation(message, participant?.participantSessionId ?? caller?.agentSessionId), inputOrigin }
   }
 
   private async localMessageParticipant(envelope: Pick<AgentMuxMessageEnvelope, 'senderSessionId' | 'recipientSessionId' | 'senderRuntimeId' | 'recipientRuntimeId'>, agentSessionId: string): Promise<boolean> {

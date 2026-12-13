@@ -5311,7 +5311,10 @@ export class AgentMuxRpcService {
           const route = await (await this.messageRouteJournal()).readMessageRoute(messageSelector!.operationId, messageSelector!.messageId)
           const localOwners = route && !caller ? (await this.clients()).filter(scope => scope.hostId === 'local') : []
           const sourceOwner = caller?.client ?? (localOwners.length === 1 ? localOwners[0]!.client : undefined)
-          const localOriginal = route && sourceOwner ? await sourceOwner.readMessage({ ...messageSelector!, field: undefined,
+          // Only look up ownership here. A field budget and continuation belong
+          // to the original field reader and are invalid on this full read.
+          const localOriginal = route && sourceOwner ? await sourceOwner.readMessage({
+            ...(messageSelector!.messageId === undefined ? { operationId: messageSelector!.operationId! } : { messageId: messageSelector!.messageId }),
             ...(caller ? { caller: { agentSessionId: caller.agentSessionId, capability: caller.capability } } : {}) }) : null
           if (route && !localOriginal?.provenance) {
             const remote = await this.messageRouteOwner(route)
