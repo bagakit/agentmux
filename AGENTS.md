@@ -1,14 +1,14 @@
 # AgentMux 协作入口
 
-明确结果、边界与验证场景。按[任务](#需求与验收)查[专题](docs/README.md)。
+按[专题](docs/README.md)明确结果、边界与验收。
 
 - 授权内自主推进。遇阻换方法，完成独立部分，说明还缺什么，不降低验收标准。
 - 面对质疑据实解释，存疑先查，有错就改。补充约束时保留原目标与成果，重验受影响部分。
-- 长任务约每分钟择机报告新进展。达标即收尾，说明结果、证据与缺口。
+- 长任务约每分钟报告进展。达标即交代结果、证据与缺口。
 
 ## 目标与优先级
 
-`packages/core` 优先，可独立发布。以类型安全的公共 API 统一 Agent CLI 发现、配置、Session、输入输出、状态、权限与恢复。新增 Agent 原则上只加 Provider。Desktop 是 Agent-first、terminal-first 的第一方 client，用真实编辑、终端、工作区、worktree 与多 Agent 流程验证 Core，交互与视觉须达到成熟产品水准。
+`packages/core` 优先，可独立发布。用类型安全的公共 API 统一 Agent CLI 发现、配置、Session、输入输出、状态、权限与恢复。新增 Agent 原则上只加 Provider。第一方 Desktop 以 Agent 和终端为先，通过编辑、终端、工作区、worktree 与多 Agent 实测 Core。[交互与视觉](docs/design/behavior/shared-rules.md#设计哲学)须达到成熟产品水准。
 
 P00 为[全局底线](docs/design/behavior/shared-rules.md#低资源下的正确性与可恢复性)，P0 须优先保证。二者与[事故等级](docs/guides/incident-writing.md#1-定性--事故等级)、[评审严重度](docs/testing/strategy.md#评审严重度与未完成项)不互换。
 
@@ -59,7 +59,7 @@ Provider 在 Core 内解释原生协议，Core 结合原对象、意图、权限
 | 实现 | [变异与真实调用链](docs/testing/strategy.md#任务验收与假绿防护)都通过，未接产品消费者标 `blocked`。站点暴露的通用缺陷至少验证两种协议或触发形态 |
 | pnpm 模块 | 按[模块质量门禁](docs/testing/strategy.md#模块质量门禁)评估成本，每轮更新清单、统一校验并回流故障 |
 | 热路径、状态、历史、保存、订阅与扇出 | [持久化合同](docs/design/behavior/persistence.md)与[定向成本测试](docs/testing/strategy.md#定向成本测试) |
-| 界面与生命周期 | UI 须[独立 Agent 看图复审](docs/guides/agent-visual-e2e-review.md)，布局或 Session 生命周期须[真实重启恢复原工作面](docs/testing/strategy.md#真实重启与恢复) |
+| 界面与生命周期 | 样式 `pnpm lint:ui`，UI 须[独立 Agent 看图复审](docs/guides/agent-visual-e2e-review.md)，布局或 Session 生命周期须[真实重启恢复原工作面](docs/testing/strategy.md#真实重启与恢复) |
 | 输入与 Prompt | Core 判定[输入环境](docs/design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)，内置 Prompt 走 [AMUX 模板](docs/architecture/amux-protocols.md) |
 | 文档 | 按[维护规范](docs/guides/document-truth-and-maintenance.md#完成一次文档修改)核对语义和实际消费者，跑 `pnpm verify:docs`。仅说明性修改免实现验收 |
 

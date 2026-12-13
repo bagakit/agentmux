@@ -6,6 +6,10 @@
 
 按[受影响的表面](#各表面的场景要求)选实际操作，沿用已有 probe 与 fixture。记录候选及编译身份、尺寸、主题、操作顺序、关键状态和模拟边界。共享组件变更要核对真实消费者。保留完整 PNG、采集回执与评审记录，缺少场景先补齐。手机 Web 端用[独立采图入口](#手机-web-client-采图)。
 
+对引导用户处理事项的界面，先看不带答案的原图，写下最先注意到的对象、现在轮到谁、点下去会发生什么，再核对原事实与操作回执。选一对进度相同、下一步不同的场景，例如子任务全部通过但分别待核验和已验收。筛选后再检查首项和动作目标。读图与回执不一致时，按[工作面引导原则](../design/behavior/shared-rules.md#工作面如何引导下一步)修正。
+
+涉及[选中与提醒](../design/presentation/shared-rules.md#选中与提醒)时，把指针移到未选项，再用键盘移动焦点。深浅主题与窄窗中都应能指出当前项。持续动效另查运行、悬停和焦点暂停、移开续播、减少动态以及命中位置，单帧图不能证明这些行为。
+
 ### Desktop 的 Message Tool
 
 发送与打断使用 [Composer 操作场景](../../apps/desktop/scripts/fixtures/agent-region-identity-menu/composer-visual.md)，邮箱导航与原记录使用 [Mailbox 阅读场景](../../apps/desktop/scripts/fixtures/agent-region-identity-menu/mailbox-layout.md)。场景说明包含生产入口、行为来源、操作和 preview 数据边界。

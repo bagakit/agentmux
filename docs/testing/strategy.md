@@ -636,8 +636,12 @@ ctxmux 只支持本机同一用户的非提权 daemon。每次发信号前重验
 
 ### 样式与受管节点
 
+样式改动运行 `pnpm lint:ui`，单独复跑 `pnpm check` 的 Vitest 套件中负责样式组织、选中与提醒的检查。样式拆分须比较展开前后的规则与顺序，并让采图、指纹和变异用例继续命中实际来源。
+
 - **负值。** [样式组织检查](../../apps/desktop/test/stylesheet-organisation.test.ts)要求样式表中 `-var(` 为零并报告位置。数字扫描会漏掉 `-var(--sp-2)` 这种无效声明。改用 `calc(-1 * var(--sp-2))` 或随元素尺寸变化的 `translate(-50%)` 等合适写法。重新核对原本未生效的值。
-- **圆角与选中态。** [圆角检查](../../apps/desktop/test/surface-radius-contract.test.ts)从 CSS 反推低于最小 token 的圆角，须有具名例外。[选中态检查](../../apps/desktop/test/surface-selection-contract.test.ts)识别 `box-shadow: inset <n>px 0 …` 及 `border-left`／`border-inline-start` 两类左缘竖条，列表选中态均不得使用。用合法容器分隔线与内容引用条分别证明能识别两种形状。
+- **圆角。** [圆角检查](../../apps/desktop/test/surface-radius-contract.test.ts)从 CSS 反推低于最小 token 的圆角，须有具名例外。
+- **选中与提醒。** [检查入口](../../apps/desktop/test/surface-selection-contract.test.ts)遍历 Desktop 样式入口与组件导入、Mobile 和 Client UI 的源码 CSS。[PostCSS 规则](../../apps/desktop/test/helpers/surface-signals.ts)按常用状态选择器查单侧边框、内阴影与窄伪元素，查持续提醒是否显式允许动态，查同文件循环关键帧是否改变布局。增加规则时配对验证应拦截的声明和合法的分隔、引用、焦点或静态样式。
+- **检查边界。** 静态规则只识别约定写法和字面声明，无法还原变量、完整级联、跨文件动画、运行时绘制或领域语义。按[独立看图评审](../guides/agent-visual-e2e-review.md#选择场景并采图)核对实际呈现和操作，用原回执验证动作对象与结果。
 - **状态标志。** 对 `data-x={cond ? '' : undefined}` 这种在场标志，[渲染类名检查](../../apps/desktop/test/rendered-class-has-rule.test.ts)按同一元素的 class 与属性配对核对 CSS，不设例外。用正确配对与不同元素同名标志两组样本验证。`.log-row__chevron[data-open]` 仍在，不能证明 `.log-fold[data-open] .log-fold__chevron` 还会旋转。除 BEM 外也检查以 `-button` 结尾的扁平类名。按钮档位归[控件语言](../design/presentation/shared-rules.md#控件语言)。
 - **状态颜色。** [状态语汇检查](../../apps/desktop/test/topic-agent-status.test.ts)核对 Agent 状态与颜色只映射一次，其他表面复用。
 - **开合动画。** [Presence 检查](../../apps/desktop/test/presence-exit-animation.test.ts)从 Desktop 和共享 UI 组件推导非空受管节点集合，不手抄类名。保留入场动画断言，要求只在 `[data-state='open']` 生效。有意的退出动画仍须在真实 Native Renderer 验证完成与卸载。
