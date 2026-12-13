@@ -19,6 +19,9 @@ app.whenReady().then(async () => {
       show: false,
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false }
     })
+    win.webContents.on('console-message', details => {
+      if (details.level === 'error') console.error(details.message)
+    })
     const read = code => win.webContents.executeJavaScript(code)
     const paint = () => read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     const until = async (label, code) => {
@@ -39,7 +42,8 @@ app.whenReady().then(async () => {
           width: innerWidth,
           height: innerHeight,
           surface: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, bottom: rect.bottom, right: rect.right },
-          state: node.dataset.homeState,
+          state: node.querySelector('[data-home-state]')?.dataset.homeState,
+          appearance: document.documentElement.dataset.appearance,
           documentWidth: document.documentElement.scrollWidth,
           lead: node.querySelector('.project-home__lead')?.textContent ?? '',
           cards: [...node.querySelectorAll('.project-home__card')].map(card => card.getAttribute('aria-label'))
@@ -73,6 +77,10 @@ app.whenReady().then(async () => {
     report.assertions.push({ name: 'recovery-candidate-owner', passed: true })
     await capture('project-home-recovery-narrow-light', 'Recovery Project Home keeps Resume visible in a narrow light frame')
 
+    win.setContentSize(1200, 800)
+    await read('topicsQuality.theme("dark"); topicsQuality.projectHomeActive()')
+    await paint()
+    await require('./project-tree.cjs')({ win, report, read, until, capture, paint })
     report.passed = true
   } catch (error) {
     report.failure = { name: error.name, message: error.message, stack: error.stack }

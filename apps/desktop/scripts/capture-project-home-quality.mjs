@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { build } from 'vite'
+import { menuRendererSources } from './lib/menu-renderer-sources.mjs'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -25,9 +26,10 @@ const receipt = {
   schema: 'agentmux.project-home-quality-receipt.v1',
   passed: false,
   captureOnly: true,
+  aestheticReview: 'not-performed',
   inputs,
   frames: [],
-  boundary: 'Real desktop renderer, ProjectHomeSurface, Store consumer, controlled Topic transport, Chromium screenshots and no execution lifecycle calls.'
+  boundary: 'Real desktop renderer, ProjectHomeSurface, Store consumer, controlled Topic and focus transports, Chromium screenshots and no execution lifecycle calls.'
 }
 
 await mkdir(evidence, { recursive: true })
@@ -37,6 +39,7 @@ try {
     root: fixture,
     base: './',
     logLevel: 'error',
+    resolve: { alias: await menuRendererSources(root), dedupe: ['react', 'react-dom'] },
     esbuild: { jsx: 'automatic' },
     worker: { format: 'es' },
     define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
@@ -46,10 +49,12 @@ try {
       async transform(_code, id) { await recordInput(id) },
       async generateBundle() { await Promise.all(this.getWatchFiles().map(recordInput)) }
     }],
-    build: { target: 'esnext', outDir: compiled, emptyOutDir: true }
+    build: { target: 'esnext', outDir: compiled, emptyOutDir: true, minify: false, reportCompressedSize: false }
   })
-  await Promise.all([new URL(import.meta.url).pathname, join(fixture, 'main.cjs'), join(fixture, 'entry.mjs')].map(recordInput))
-  assert.ok(inputs['apps/desktop/src/renderer/src/components/ProjectHomeSurface.tsx'])
+  await Promise.all([new URL(import.meta.url).pathname, join(fixture, 'main.cjs'), join(fixture, 'project-tree.cjs'), join(fixture, 'entry.mjs')].map(recordInput))
+  for (const owner of ['ProjectHomeSurface', 'WorkspaceSidebar', 'ProjectRailRow', 'ProjectOpenTabs', 'ProjectMenu'])
+    assert.ok(inputs[`apps/desktop/src/renderer/src/components/${owner}.tsx`])
+  assert.ok(inputs['packages/client-ui/src/lib/project-rail-tree.ts'])
   assert.ok(inputs['apps/desktop/src/renderer/src/styles/project-home.css'])
   receipt.compiled = Object.fromEntries(await Promise.all((await files(compiled)).map(async file => [relative(compiled, file), hash(await readFile(file))])))
   const env = { ...process.env }
@@ -59,10 +64,11 @@ try {
     temporaryRoot: temporary,
     cwd: root,
     env,
-    timeoutMs: 60000,
+    timeoutMs: 120000,
     onLine: line => logs.push(line)
   })
   await writeFile(join(evidence, 'process.log'), logs.join('\n'))
+  assert.equal(receipt.process.timedOut, false, 'Electron project scenarios must finish before cleanup')
   receipt.actual = JSON.parse(await readFile(join(evidence, 'actual.json')))
   assert.equal(receipt.process.exitCode, 0, receipt.actual.failure?.message)
   assert.equal(receipt.actual.passed, true)
