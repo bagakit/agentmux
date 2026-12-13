@@ -60,3 +60,11 @@ it.each([
   expect(existsSync(downloads[0]!.cwd)).toBe(false)
   expect(fetch).not.toHaveBeenCalled()
 })
+
+it.skipIf(process.platform === 'win32')('bounds the CLI file during writing and removes the incomplete download',async () => {
+  const f = await conversation()
+  f.respond({oversize:true})
+  await expect(f.owner.call('context.resource',f.input,person)).rejects.toMatchObject({code:'FEISHU_CLI_READ_UNCONFIRMED'})
+  expect(f.downloads()).toHaveLength(1)
+  expect(existsSync(f.downloads()[0]!.cwd)).toBe(false)
+})
