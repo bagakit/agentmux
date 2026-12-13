@@ -90,17 +90,23 @@ async function send<K>(
 }
 ```
 
-Continue a prepared, unclaimed handoff with `dispatch(ref, { gateId, key, confirm })`. Pass the retained gate to the transport attempt as well. Confirm the exact saved carrier, current authorization, target, writer lease and claim absence. Continuation cannot replace the gate or plan. A claimed effect requires reconciliation by its owner. Only a proven whole refusal of the exact previous attempt permits `retry`. A partial, unreadable or unknown effect cannot justify replay. A recipient can continue an enabled wait. Reopening a stopped wait requires author authority.
+Continue a prepared, unclaimed handoff with `dispatch(ref, { gateId, key, confirm })`. Pass the retained gate to the transport attempt as well. Confirm the exact saved carrier, current authorization, target, writer lease and claim absence. Continuation cannot replace the gate or plan. A claimed effect requires reconciliation by its owner. Only a proven whole refusal of the exact previous attempt permits `retry`. A partial, unreadable or unknown effect cannot justify replay. Only literal `true` confirms a whole refusal for `retry`. A malformed occupancy or refusal result in the claim path throws so the host can reconcile and retry the check. Only `null` from transport authorization means a confirmed decline. Missing authorization remains unknown. A recipient can continue an enabled wait. Reopening a stopped wait requires author authority.
 
 ## Scheduling and observations
 
 The adapter indexes stable, live job objects by recipient. Mark a job requested before scheduling. A blocked storage retry fences later jobs. Priority moves only within an unprotected segment. A parked target can stay unrequested without blocking peers. A second schedule joins the running drain. Equal sequence numbers use the initial enumeration order, then the order of registration.
 
-When both classes are runnable before the earliest fence, at most eight consecutive priority advances precede a turn for the oldest ordinary job. This count belongs to one recipient drain and survives snapshot rebuilds. Repeated requests for one priority job also count. An ordinary advance, a fence or a priority advance without competition resets the count. The bound is in calls to `advance`. It gives no wall-clock or delivery deadline. A blocked job or an unsettled callback can still delay progress. Jobs within a class keep their sequence order. An ordinary head that repeatedly rejoins can delay later ordinary jobs.
+When both classes are runnable before the earliest fence, at most eight consecutive priority advances precede an ordinary turn. A priority rejoin counts again. An ordinary advance, a fence or a priority advance without competition resets this count.
+
+Ordinary work runs in rounds. The first selection closes the current round. Its remaining members keep their sequence order. New requests and reentries join the next round, including a wake received during `advance`. For example, if A and B are waiting when A starts and A requests another pass, B runs before A's second pass. A storage retry interrupts a turn and keeps its place on release. Rebuilding a snapshot preserves the round of waiting members. Stable object identities retain their original tie order even across a failed read.
+
+These guarantees cover selection opportunities in one runnable segment. They require callbacks to settle and notifications to converge. There is no wall-clock deadline. A continuously occupied earlier segment can delay the fence itself and everything after it. No work crosses a protected input, retained handoff or blocked storage location. Process restart needs a fresh authoritative enumeration.
 
 - Use `schedule(recipient)` to read the current list. Repeated calls during a drain coalesce into one reconciliation when the current batch empties or reaches a barrier.
 - Use `schedule(recipient, job)` for each change that must affect the **next** selection. This includes insertion, removal, reordering, changes to a barrier and wakes of sleeping jobs. Mark a removed job cancelled before notifying. The scheduler rechecks the active job after it finishes. A changed object unknown to a basic adapter requires a snapshot to establish membership.
-- For a fully tracked host provide `incremental.has(recipient, job)`, a synchronous check against the exact live object. Start empty or seed existing work once with `schedule(recipient)`. Notify all changes, including cancellations while idle. A targeted wake then updates only the affected jobs, even across idle periods. A blocked queue retains the barrier and pending work. A failed index read rejects the drain and requires a new snapshot on the next wake.
+- For a fully tracked host provide `incremental.has(recipient, job)`, a synchronous check against the exact live object. Start empty or seed existing work once with `schedule(recipient)`. Notify all changes, including cancellations while idle. A targeted wake then updates only the affected jobs, even across idle periods. A blocked queue retains the barrier and pending work. Return a boolean. An exception or unknown membership fails that drain and requires a fresh snapshot on the next wake. Only explicit absence removes a live candidate from consideration.
+
+The host can notify changes synchronously during a read. Report actual changes only. A callback running within a drain must never await its own pending promise or `waitForIdle()`. A terminal read failure releases selection ownership before calling `report`, so the host can explicitly schedule recovery after repairing its index. The failed caller still receives the original error. `waitForIdle()` waits for live recovery work and pending reports before propagating an observed failure. It does not fire timers or retry a broken adapter automatically.
 
 A host migrating from bare wakes must send the changed object for changes to order or membership during a drain. A bare wake alone cannot reveal an inserted barrier before the batch boundary. Keep authorization and effect checks in the writer.
 
@@ -114,7 +120,7 @@ job.requested = true
 await scheduler.schedule(recipient, job)
 ```
 
-The scheduler maintains three indexed min-heaps for ordinary work, priority work and fences. With constant-time host checks, one targeted update or selection costs O(log n) for n eligible jobs. Scheduling a whole batch costs O(n log n) plus the initial list read. A targeted wake does not enumerate unrelated sleepers in tracked mode. The [cost tests](test/scheduler-cost.test.mjs) count membership visits and host probes separately from delivery work.
+The scheduler uses two indexed min-heaps for ordinary rounds, one for priority work and one for fences. Switching rounds swaps two references. With constant-time host checks, one targeted update or selection costs O(log n) for n eligible jobs. Scheduling a whole batch costs O(n log n) plus the initial list read. A targeted wake does not enumerate unrelated sleepers in tracked mode. The [cost tests](test/scheduler-cost.test.mjs) count membership visits and host probes separately from delivery work.
 
 A tracked host must check the recipient and the exact object in an authoritative index with bounded work per query. A key match alone can accept a replaced object. An array search inside `incremental.has` can visit every sleeper even with zero calls to `jobs()`. The engine cannot infer either property from a boolean or independently reconstruct ownership. Use basic mode when complete change notifications or indexed checks are unavailable. That mode may need snapshots on independent wakes and new admissions.
 
@@ -128,7 +134,7 @@ Import the checks from `@agentmux/message-engine/conformance`. Each returns a pr
 
 - `verifyPersistence({ keys, ref, waiting, sameWaiting, open })` needs a fresh enabled intake. Each open returns independent access to the same store. The check covers rollback of both records, read-after-commit, duplicate stop after reopen, stale generation, competing gates, racing retries and recovery of a retry binding.
 - `verifyScheduler(adapter, recipient)` needs two live requested jobs in order. Fail and release the first, allow the second to succeed and record diagnostics. The check injects another failure after the wake joins and verifies the final reconciliation. Tracked adapters require the third argument below.
-- `verifyTransport({ keys, ref, key, open })` needs a fresh adapter and physical write counter per case. The check exercises declined, uncertain and authorized submissions. Use a simulated sink.
+- `verifyTransport({ keys, ref, key, open })` needs a fresh adapter and physical write counter per case. The check samples writes before and after authorization and after submission. Use a simulated sink. Return an additional `settle(): Promise<void>` alongside `adapter` and `writes` when the sink can defer work. It must finish queued writes before resolving. The suite cannot see effects outside the measured sink or after the fixture reports completion.
 
 ### Checking a tracked scheduler
 
@@ -146,10 +152,12 @@ Increment the cumulative counter at each actual index access or record examined 
 
 Run the same fixture with increasing numbers of unrelated sleepers, keeping the wake count and budget fixed. Check completed work and `jobs()` enumeration separately. Repeat behind a storage barrier and on release. Include a deliberately scanning adapter and check that it fails. The host supplies the business key, workload and instrumentation. A passing sample cannot detect an unreported scan or prove worst-case behavior. Production scheduling performs no diagnostic scan or budget check.
 
+The [SQLite scheduler](test/external-adapter.test.mjs) compares indexed access with a forced scan of the same table and invalidates real statements during recovery. It counts candidate rows, excluding initial seeding. These counts do not measure B-tree pages or elapsed time. The [file-backed journal](test/external-journal.test.mjs) closes SQLite after each transaction, loses acknowledgments after commit and checks the actual number of deliveries. Both are independent consumer fixtures using public imports. Apply the same checks to your production adapter.
+
 See [executable fixtures](test/adapters.test.mjs) and the [independent TypeScript consumer](test/standalone.test.mjs). Also test actual process death, storage durability, permission changes and writer idempotency in the host.
 
 ## Development and release status
 
-Use Node.js 22 or newer. Run `npm install`, `npm test` and `npm run typecheck`. Tests install an offline tarball in a separate consumer. The workspace additionally attests its local build when the verifier is present.
+The SQLite fixtures use `node:sqlite` and its user-defined functions. Use Node.js 24 for development. Run `npm install`, `npm test` and `npm run typecheck`. Tests install an offline tarball in a separate consumer. The workspace additionally attests its local build when the verifier is present.
 
 The pre-release API now requires a key codec, explicit storage occupancy and exact continuation evidence. Applications map their domain outcomes at the boundary. The package remains private and unlicensed pending a license decision and separate release review.
