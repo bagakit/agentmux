@@ -105,10 +105,15 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
 // Channel-only evidence must not change the strict public history/read shape.
 export function publicSignal({edited:_,automationEvent:__,...signal}:ContextSignal) { return signal }
 
+// An empty mentions list records native mentions without a resolved recipient.
+// Only an absent field allows text to pass through a summary grant.
+export function allowsSummaryText(event: ContextSignal) {
+  return event.kind === 'text' && event.mentions === undefined && !event.resources?.length
+}
+
 export function preview(event:ContextSignal, read:ContextReadScope['read']) {
   if (read === 'full') return { ...publicSignal(event), text:event.text.slice(0,240), truncated:event.text.length > 240 }
-  // Structured content, mentions and attachments may disclose references beyond a text preview.
-  const plain = read === 'summary' && event.kind === 'text' && !event.mentions?.length && !event.resources?.length
+  const plain = read === 'summary' && allowsSummaryText(event)
   const { id, kind, at, senderId } = event
   return { id, kind, at, senderId, text: plain ? event.text.slice(0,240) : '',
     truncated: plain && event.text.length > 240, ...(event.deleted && { deleted:true as const }), ...(event.retained && { retained:event.retained }) }

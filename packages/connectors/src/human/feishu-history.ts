@@ -50,7 +50,8 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
       if ((id === '' || id == null) && typeof key === 'string' && key.trim()) return []
       return [feishuIdentity(id)]
     })
-    if (mentions.length) event.mentions = mentions
+    // Keep evidence of a native mention even when no personal ID resolved.
+    if (row.mentions.length) event.mentions = mentions
   }
   const content = record(row.body).content
   if (typeof content !== 'string') return invalid()

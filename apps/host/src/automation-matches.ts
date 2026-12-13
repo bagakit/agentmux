@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { AutomationHit, AutomationHookParamsMap, AutomationHookResultMap,
   ContextReadScope, ContextSignal, ContextSubscription, UserContextCaller } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
-import { preview } from './context/human/signals.js'
+import { allowsSummaryText, preview } from './context/human/signals.js'
 import { around } from './context/human/query.js'
 import { sourceKey } from './context/human/sources.js'
 import { decodeRule } from './automation-rules.js'
@@ -41,7 +41,7 @@ function describe(sequence:number, event:ContextSignal|undefined, read:ContextRe
   if (!event || event.deleted) return {sequence,state:'unavailable',issue:'Original changed or withdrawn.'}
   const item = preview(event,read)
   const issue = event.retained ? 'Only metadata was retained.' : read==='metadata' ? 'Metadata access only.' :
-    read==='summary' && (nativeMention || event.kind!=='text' || event.mentions?.length || event.resources?.length)
+    read==='summary' && (nativeMention || !allowsSummaryText(event))
       ? 'Preview withheld for mentions, attachments or structured content.' : undefined
   return {sequence,state:'current',...(issue ? {issue} : {preview:item.text,truncated:item.truncated})}
 }
