@@ -26,6 +26,8 @@ export type AgentComposerProps = Omit<ComposerCompletionProps, 'onChoiceBlockedC
   placeholder: string
   contextUsage?: ReactNode
   mailbox?: ReactNode
+  /** A host action for the current draft, next to Send and outside its keyboard path. */
+  draftAction?: ReactNode
   aboveInput?: ReactNode | ((draft: string) => ReactNode)
   identity?: ReactNode
   onActivateSemanticReference?: (reference: ComposerSemanticReference) => void
@@ -69,6 +71,7 @@ export function AgentComposer({
   tools,
   contextUsage,
   mailbox,
+  draftAction,
   aboveInput,
   identity,
   onActivateSemanticReference,
@@ -108,6 +111,7 @@ export function AgentComposer({
   const hasContent = Boolean(value.trim()) || hasPendingContent
   const [choosing, setChoosing] = useState(false)
   const canSubmit = !disabled && !choosing && !preparingImage && !!onSubmit && hasContent
+  const deliveryAction = hasContent ? draftAction : null
   const sendLabel = submitLabel ?? 'Send'
   const draftTools = useMemo(() => {
     const references = onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
@@ -225,9 +229,9 @@ export function AgentComposer({
               {identity}{configurationTool}{contextUsage}
             </div>
           ) : null}
-          {mailbox || (interruptButton && sendButton) || sendOptions ? (
+          {mailbox || deliveryAction || (interruptButton && sendButton) || sendOptions ? (
             <div className="composer__delivery-actions" role="group" aria-label="Message actions">
-              {mailbox}{interruptButton}{sendOptions}{sendButton}
+              {mailbox}{interruptButton}{deliveryAction}{sendOptions}{sendButton}
             </div>
           ) : interruptButton ?? sendButton}
         </div>

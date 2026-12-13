@@ -798,16 +798,16 @@ export function AgentSessionComposer({
       commands={completion.commands} skills={completion.skills} references={completion.references} materials={completion.materials}
       promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
       completionFeedback={completion.completionFeedback}
+      draftAction={!source && !readOnly && session?.kind === 'agent' && !moteDraftKey && <AutomationEntry session={session} readMessage={() => {
+        const { text, inputImages } = expandComposerInput(readDraft().text)
+        if (inputImages?.length || attachments.preparingImage) {
+          feedback.report(new Error('Only text can be scheduled. Your message and images are kept.'))
+          return
+        }
+        return text
+      }} />}
       tools={(referenceTools) => <AgentComposerTools key={completion.scope} completionConfig={completion.completionConfig} active={visible} disabled={!submitMode.canType} materialPicker={{ context: completion.materialContext, onPick: completion.insertCandidate }} commands={completion.commands}
-        referenceTools={<>{referenceTools}
-          {!source && !readOnly && session?.kind === 'agent' && !moteDraftKey && <AutomationEntry session={session} readMessage={() => {
-            const { text, inputImages } = expandComposerInput(readDraft().text)
-            if (inputImages?.length || attachments.preparingImage) {
-              feedback.report(new Error('Only text can be scheduled. Your message and images are kept.'))
-              return
-            }
-            return text
-          }} />}{submitMode.canType && workspace ? <ActiveFileReference visible={visible}
+        referenceTools={<>{referenceTools}{submitMode.canType && workspace ? <ActiveFileReference visible={visible}
           workspaceId={workspace.id} onReference={path => { void attachments.referencePaths([path]) }} /> : null}</>}
         viewMode={viewMode} onViewModeChange={(mode) => source ? setViewMode(sessionId, mode, { focus: false }) : setViewMode(sessionId, mode)}
         skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills} onChooseSkill={skill => completion.insertCandidate(skillComposerSuggestion(skill))}

@@ -210,10 +210,10 @@
 
 /* The hit area is constant across modes; collapsed controls are quieter, never shorter. */
 .composer { --composer-action-width: 42px; }
-.composer__toolbar :is(.composer-tool, .composer-send, .composer__identity, .composer__context, .composer__mailbox) { height: var(--sp-7); padding-block: 0; flex-shrink: 0; }
+.composer__toolbar :is(.composer-tool, .composer-send, .composer-delivery-action, .composer__identity, .composer__context, .composer__mailbox) { height: var(--sp-7); padding-block: 0; flex-shrink: 0; }
 @media (pointer: coarse) {
   .composer { --composer-action-width: 44px; }
-  .composer__toolbar :is(.composer-tool, .composer-send, .composer__context, .composer__mailbox) { min-width: 44px; height: 44px; justify-content: center; }
+  .composer__toolbar :is(.composer-tool, .composer-send, .composer-delivery-action, .composer__context, .composer__mailbox) { min-width: 44px; height: 44px; justify-content: center; }
   .composer__toolbar .composer-agent-identity .agent-avatar { min-width: 44px; min-height: 44px; }
   .composer:has(.composer-tools[data-mode='collapsed']) { grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content; }
   @container composer (max-width: 560px) {
