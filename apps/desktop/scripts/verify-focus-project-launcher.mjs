@@ -98,7 +98,7 @@ try {
             const anchor = variant === 'duplicate-draft-label'
               ? "savedPane.count > 1 ? `Saved setup ${++savedPane.seen}` : 'Saved setup'"
               : 'select(target, owner, targets)'
-            const replacement = variant === 'duplicate-draft-label' ? "'Saved setup'" : 'select(target, owner)'
+            const replacement = variant === 'duplicate-draft-label' ? "'Saved setup'" : 'select(target, owner, focusLauncherTargets(project))'
             assert.equal(source.split(anchor).length, 2)
             const code = source.replace(anchor, replacement)
             receipt[variant === 'duplicate-draft-label' ? 'loadedDraftLabelMutation' : 'loadedResolutionMutation'] =

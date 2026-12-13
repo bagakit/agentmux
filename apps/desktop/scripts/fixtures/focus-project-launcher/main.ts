@@ -243,6 +243,7 @@ async function assertSavedLocations(saveVisual: boolean) {
     assert.deepEqual(narrowClues, [{ clue: 'Alpha', visible: true }, { clue: 'Beta', visible: true }],
       'Different saved drafts have readable content clues in the narrow menu')
     receipt.narrowDraftClues = narrowClues
+    await screenshot('focus-project-launcher-saved-details-light.png')
   }
   for (const [index, draft] of saved.entries()) {
     if (index) await click(locationField)
@@ -291,6 +292,9 @@ async function capture(name: string, width: number, appearance: 'light' | 'dark'
     await click(locationField)
     await until('!' + query(options))
   }
+  return screenshot(name)
+}
+async function screenshot(name: string) {
   const { data } = await win.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true })
   const file = join(evidence!, name)
   await writeFile(file, Buffer.from(data, 'base64'))
