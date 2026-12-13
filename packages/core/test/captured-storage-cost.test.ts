@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -60,6 +60,16 @@ function storage(path: string) {
   } finally { db.close() }
 }
 
+// Count logical file lengths in this isolated store, including abandoned
+// sidecars. The separately measured recovery directory does not exist yet.
+async function retainedSize(root: string) {
+  let bytes = 0
+  for (const file of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (file.isFile()) bytes += (await stat(join(file.parentPath, file.name))).size
+  }
+  return bytes
+}
+
 it('measures committed tool results and reads the complete original page through a fresh FileStore', async ({ task }) => {
   const benchmark: Record<string, Record<string, number>> = {}
   const probe = await messageJournalIo()
@@ -76,6 +86,7 @@ it('measures committed tool results and reads the complete original page through
         const inputBytes = items.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify(item)), 0)
         const append = (item: typeof items[number]) => store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
         const before = storage(path)
+        const initialBytes = await retainedSize(root)
         probe.target(path)
         probe.reset()
         const start = performance.now()
@@ -93,6 +104,9 @@ it('measures committed tool results and reads the complete original page through
         // include journal requests. Only storedBytes measures the encoded bodies alone.
         const usedPageBytes = after.used - before.used
         expect(usedPageBytes).toBeGreaterThan(0)
+        const retainedBytes = await retainedSize(root)
+        expect(retainedBytes).toBeGreaterThanOrEqual(after.used)
+        expect(retainedBytes - initialBytes).toBeLessThanOrEqual(usedPageBytes)
         if (sample === 'small' || sample === 'dense') {
           if (sample === 'dense') expect(inputBytes).toBeGreaterThan(count * 2048)
           expect(after.texts).toBe(count)
@@ -132,6 +146,7 @@ it('measures committed tool results and reads the complete original page through
         const replay = probe.stats()
         expect(replay).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
         expect(storage(path).versions).toBe(count)
+        expect(await retainedSize(root)).toBe(retainedBytes)
         const saved = await capture(root, store)
         const restored = new AgentMuxFileAgentSessionStore(saved.file)
         expect(await restored.readCapturedHistory(id, { limit: count })).toEqual(page)
@@ -145,7 +160,7 @@ it('measures committed tool results and reads the complete original page through
         const exact = { recordId: original.id }
         expect((await reader.readCapturedHistory(id, exact)).records[0]!.item).toEqual(changed)
         expect((await restored.readCapturedHistory(id, exact)).records[0]!.item).toEqual(original)
-        benchmark[sample] = { records: count, outputBytes, inputBytes, logicalBytes: usage.logicalBytes, storedBytes: after.stored,
+        benchmark[sample] = { records: count, outputBytes, inputBytes, initialBytes, retainedBytes, logicalBytes: usage.logicalBytes, storedBytes: after.stored,
           previewMs, previewReadBytes: summary.readBytes,
           replayWriteBytes: replay.writeBytes, replaceWriteBytes: replaced.writeBytes, replaceRatio: replaced.writeBytes / Buffer.byteLength(JSON.stringify(changed)),
           backupObjectBytes: saved.bytes, backupRatio: saved.bytes / inputBytes,
