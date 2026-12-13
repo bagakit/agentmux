@@ -301,7 +301,11 @@ Renderer 桥使用 Core [`conversation-changes`](../../packages/core/src/convers
 
 **时间轴的内容投影。** [Focus 片段规则](../../apps/desktop/src/renderer/src/lib/focus-work-clips.ts) 分开处理原消息、工作区间和封面。`focusClipCues` 从已读记录提取有归属的短摘录和惰性图片引用，`focusMessageCues` 按原记录 ID 保留逐条入口。`matchFocusClipCues` 只接纳区间与 Run 可唯一匹配的材料。`focusClipStory` 分别选择摘要、封面和按时刻排列的预览帧。纯图消息不会遮掉说明任务的提问。图像只与各自来源绑定，不根据同段出现推断问答关系。
 
-[消息标记](../../apps/desktop/src/renderer/src/lib/focus-message-markers.ts) 根据 Core 已投影的作者、输入、协作和通知身份分配图标，命中区域按原时间布局。A2A 和普通回复分开，其他 Agent 的消息不作为当前 Agent 的工作结果。时间、时长和未确认的边界由 [Focus 事件信息](../../apps/desktop/src/renderer/src/lib/focus-timeline-event-facts.ts) 在检视时生成。[Goal 执行时间轴](../../apps/desktop/src/renderer/src/components/GoalExecutionTimeline.tsx) 使用原尝试的请求、报告、执行人和核验项，只有打开预览才统计核验项。[胶片组件](../../apps/desktop/src/renderer/src/components/TimelineFilm.tsx) 复用已有可见帧和缓存。指针移动更新局部播放头，切帧时才换图，不触发会话查询。缩略图、头像、文字和悬停选择均不写入 Runtime，也不新增 JSON-RPC 或 CLI 能力。
+[消息标记](../../apps/desktop/src/renderer/src/lib/focus-message-markers.ts) 沿真实时间布局，作者身份与消息角色分开解析。[头像](../../apps/desktop/src/renderer/src/components/FocusSpeakerAvatar.tsx) 复用原来源可用的身份资料。[相邻发言](../../apps/desktop/src/renderer/src/lib/focus-message-context.ts) 从已排序的可见标记向两侧有限查找，数量组只取组内节选。其他 Agent 的发言经 `focusPeerExcerpt` 单独提取，不进入工作摘要。[片段检视](../../apps/desktop/src/renderer/src/lib/focus-timeline-event-facts.ts) 分开提供摘要、对话节选和时间边界。
+
+[移入保护](../../apps/desktop/src/renderer/src/lib/focus-preview-transit.ts) 在指针离开标记时读取一次浮层边界，向浮层移动期间暂缓关闭和切换。[记录窗](../../apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx) 在同一已读列表上检索、筛选和虚拟化显示。`Other agents` 和轨道角标共用 `focusMessageVoice`。选中后沿原记录与原读取端口呈现共同正文。阅读范围见[共同消息的有界阅读](../design/behavior/focus-context.md#共同消息的有界阅读)。
+
+[Goal 执行时间轴](../../apps/desktop/src/renderer/src/components/GoalExecutionTimeline.tsx) 使用原尝试的请求、报告、执行人和核验项，只有打开预览才统计核验项。[胶片组件](../../apps/desktop/src/renderer/src/components/TimelineFilm.tsx) 复用已有可见帧和缓存。指针移动更新局部播放头，切帧时才换图，不触发会话查询。缩略图、头像、文字和悬停选择均不写入 Runtime，也不新增 JSON-RPC 或 CLI 能力。
 
 用户命名的阅读点由 [`SaveConversationLandmark`](../../apps/desktop/src/renderer/src/components/ConversationLandmarks.tsx) 经 Main 与公共控制服务写入 [`ConversationLandmarkStore`](../../packages/core/src/conversation-landmark-store.ts)，该 Store 只持引用元数据。`ConversationLandmarkList` 沿 SessionPane 的导航返回原记录。写入未确认时保留 operation 与暂存草稿，不另建一份已保存事实。
 
