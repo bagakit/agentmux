@@ -275,6 +275,8 @@ artifact 只指原 owner 实际保留的材料及其格式、范围、字节、c
 
 公共组合入口是只读的 `system.diagnostics.inspect` RPC 与 `amux system diagnostics inspect` CLI，经既有公共业务服务分派原 owner，保留原领域 inspect 的原件语义；不新增 CLI 直接扫盘。已组装领域、准确目标、`--list` 发现与 recent 范围只见[公共协议《AgentMux 公共入口》](../specs/diagnostic-evidence-protocol.md#agentmux-公共入口)；新增字段、命令与真实消费沿[公共能力贡献约定](../guides/public-capability-contributions.md)。源码中存在该入口不代表当前安装已加载。
 
+投递失败的公开摘要只返回协议已定义的阶段和错误码。旧版转发端和读取端会校验整个响应，未协商的枚举值会使查询失败。摘要中的空值只表示该字段没有公开投影。排查恢复冲突时，按原 Host 和 logId 显式读原件，对照 operationId、原 Run 和恢复操作的 launchInput 回执。日志上传成功仅代表日志已保存，不能据此判断输入已接纳。未收到普通输入回执时，恢复操作仍可能已明确拒绝输入。诊断复制只附已有的阶段、时间与原回执标识，不为查询另写一套追踪记录。
+
 准确记录、领域有界 target/time-range 和分页按实际能力发现。历史发现由领域自己的有界索引提供，例如公共协议中的 recent 范围。各领域独立表达覆盖不足或暂不支持，查询范围随原索引确定。
 
 组合结果保留各来源读取、关系、completeness 和已用预算。root 缺失仍返回其准确状态，related 失败不抹 root；被拒来源不泄露受限记录是否存在。原 owner 级解析失败变成子结果，不把坏 payload 直接塞进外层。外层断线时消费者保留原错误/引用和本次查询失败。取消只释放本 reader，慢 Host 和不可取消 IO 都有实际在途上限。
