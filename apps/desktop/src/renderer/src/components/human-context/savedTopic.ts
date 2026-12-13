@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { HumanSource } from '@agentmux/core'
-import { api } from '../../lib/api'
-import type { Message } from './inboxPages'
+import { readHistory, type Message } from './inboxPages'
 import { messageTimeline } from './messageThreads'
 
 type Cursor = { after: number; beforeAt: number }
@@ -43,12 +42,15 @@ export function useSavedTopic(item: HumanSource, items: Message[], hasEarlier: b
   const [lookup, set] = useState<Lookup>()
   const current = topic && lookup?.key === key ? lookup : undefined
   useEffect(() => {
-    if (!current) { set(undefined); return }
+    if (!current) {
+      set(topicId && item.canReadRichHistory ? { key, busy: true } : undefined)
+      return
+    }
     if (!topicId || !current.busy) return
     let active = true
-    void api.userContext.call('context.history', {
+    void readHistory({
       source: { adapterId, accountId, channelId }, recent: true, order: 'sent', bodies: true, topicId, limit: 20, ...current.cursor
-    }).then(({ events, next }) => {
+    }, item.canReadRichHistory).then(({ events, next }) => {
       if (!active) return
       const tail = events.at(-1)
       if (next !== null && (!tail || next === current.cursor?.after)) {
@@ -65,7 +67,7 @@ export function useSavedTopic(item: HumanSource, items: Message[], hasEarlier: b
       if (active) set({ ...current, busy: false, error: presentError(error) || 'Could not read this topic.' })
     })
     return () => { active = false }
-  }, [current, key, room, first, adapterId, accountId, channelId, topicId])
+  }, [current, key, room, first, adapterId, accountId, channelId, topicId, item.canReadRichHistory])
   return { timeline, topic, topicId, current, reload: () => set({ key, busy: true }), read: () => {
     if (!current?.busy) set({ key, busy: true, ...(current?.cursor && { cursor: current.cursor }) })
   } }

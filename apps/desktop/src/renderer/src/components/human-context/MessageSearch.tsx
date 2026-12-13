@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SearchInput } from '@agentmux/client-ui/input'
+import { messageLinks } from './MessageContent'
 import { messageLabel } from './HumanMessage'
 import type { HistoryPage, useEarlierPages } from './earlierPages'
 import type { Message } from './inboxPages'
@@ -10,8 +11,8 @@ import type { Anchor } from './readingPosition'
 export function matchesMessage(row: Message, term: string, hooks: boolean) {
   if (hooks && !row.hooks?.length) return false
   if (!term) return true
-  return [messageLabel(row), row.senderId, row.senderName, row.id].some(text => text?.toLowerCase().includes(term)) ||
-    row.parts?.some(part => part.kind === 'link' && part.href.toLowerCase().includes(term))
+  return [messageLabel(row), row.senderId, row.senderName, row.person?.name, row.id].some(text => text?.toLowerCase().includes(term)) ||
+    !!row.parts?.length && messageLinks(row).some(link => link.href.toLowerCase().includes(term))
 }
 
 // Results and the surrounding chat are projections of the same rows. The

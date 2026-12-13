@@ -111,6 +111,8 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       // A write receipt describes collection, without the list's local preview.
       loaded.set(key, {
         ...item,
+        ...(!receipt.refreshed && previous?.canPreviewImages && { canPreviewImages:true as const }),
+        ...(!receipt.refreshed && previous?.canReadRichHistory && { canReadRichHistory:true as const }),
         ...(!receipt.refreshed && !item.latest && previous?.latest && previous.retention === item.retention && { latest: previous.latest }),
         ...(!item.avatarDataUrl && previous?.avatarDataUrl && { avatarDataUrl: previous.avatarDataUrl })
       })
@@ -250,7 +252,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
               <span title={current.source.accountId}>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi></span>
               <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
               <span>{isDocument ? 'Latest edit only' :
-                current.retention === 'metadata' ? 'Text off' : 'Keep text'}</span>
+                current.retention === 'metadata' ? 'Text off' : 'Full messages'}</span>
               {current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
                 {current.savedSpan && 'Saved span · '}{savedSpanLabel(current.savedSpan, true)}
               </span>}

@@ -1,10 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { ContextSignal, ContextSource, UserContextResultMap } from '@agentmux/core'
+import type { ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
-export type Message = UserContextResultMap['context.history']['events'][number]
+type History = UserContextResultMap['context.history']
+export type Message = History['events'][number] & { rich?: true; person?: NonNullable<History['people']>[number] | undefined }
+
+export function autoImages(item: Conversation) {
+  return item.enabled && item.retention === 'full' && item.canPreviewImages === true
+}
+
+export async function readHistory(request: UserContextParamsMap['context.history'], rich = false): Promise<{ events: Message[]; next: number | null }> {
+  const page = await api.userContext.call('context.history', { ...request, ...(rich && { rich: true as const }) })
+  if (!rich) return page
+  const people = new Map(page.people?.map(person => [person.senderId, person]))
+  const events: Message[] = page.events.map(event => ({ ...event, rich: true,
+    ...(!event.retained && !event.deleted && event.kind !== 'document' && event.senderId !== 'system' && { person: people.get(event.senderId) }) }))
+  return { ...page, events }
+}
+
 type CursorOptions = { beforeAt?: number; legacy?: boolean }
 type Page<T, Cursor> = CursorOptions & { items: T[]; next: Cursor | null }
 
@@ -12,14 +27,16 @@ function unsupportedRead(error: unknown) {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'INVALID_CONTROL_REQUEST'
 }
 
-async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false): Promise<Page<Conversation, ContextSource>> {
+async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich = !legacy): Promise<Page<Conversation, ContextSource>> {
   try {
     const { sources, next } = await api.userContext.call('context.sources', {
-      ...filter, previews: true, ...(!legacy && { order: 'sent' as const })
+      ...filter, previews: true, ...(rich && {rich: true as const}), ...(!legacy && { order: 'sent' as const })
     })
     return { items: sources, next, legacy }
   } catch (error) {
-    if (legacy || filter.after || !unsupportedRead(error)) throw error
+    if (legacy || !unsupportedRead(error)) throw error
+    if (rich) return conversations(filter, false, false)
+    if (filter.after) throw error
     return conversations(filter, true)
   }
 }
@@ -35,12 +52,12 @@ export async function readConversation(source: ContextSource) {
 
 // A rolling upgrade can leave the local Host one protocol behind. Negotiate only
 // the first read. A continuation always uses the order and cursor of that page.
-export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number): Promise<Page<Message, number>> {
+export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number, rich = false): Promise<Page<Message, number>> {
   try {
-    const { events, next } = await api.userContext.call('context.history', {
+    const { events, next } = await readHistory({
       source, recent: true, limit: 20, ...(anchor !== undefined && after === undefined && {anchor}), ...(!legacy && { bodies: true as const, order: 'sent' as const }),
       ...(after !== undefined && { after, ...(!legacy && beforeAt !== undefined && { beforeAt }) })
-    })
+    }, rich)
     const last = events.at(-1)
     return { items: events, next, legacy, ...(!legacy && last && { beforeAt: last.at }) }
   } catch (error) {

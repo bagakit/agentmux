@@ -8,7 +8,7 @@ import { api } from '../../lib/api'
 import { HumanMessage } from './HumanMessage'
 import { matchesMessage } from './MessageSearch'
 import { MatchTerm, mediaRevision, MessageContent, MessageMediaScope, messageLinks } from './MessageContent'
-import type { Message } from './inboxPages'
+import { readHistory, type Message } from './inboxPages'
 import { useMessageWindow } from './messageWindow'
 import './ArchiveBrowser.css'
 
@@ -39,7 +39,7 @@ function resources(row: Message, section: Section) {
 
 function matches(message: Message, filter: Filter) {
   const { section, sender, text } = filter
-  if (sender && ![message.senderId,message.senderName].some(value => value?.toLowerCase().includes(sender))) return false
+  if (sender && ![message.senderId,message.senderName,message.person?.name].some(value => value?.toLowerCase().includes(sender))) return false
   if (section === 'Threads' && !message.threadId && !message.parentId) return false
   const parts = resources(message,section)
   if (parts && !parts.length) return false
@@ -75,9 +75,9 @@ function ResultsList({ item, filter, open, visible }: {
       // One action stops at a screenful of results or 200 examined records.
       for (let page = 0; page < 10 && current; page++) {
         const prior = last.current
-        const { events, next } = await api.userContext.call('context.history',{
+        const { events, next } = await readHistory({
           source, recent:true, bodies:true, order:'sent', limit:20, ...prior.cursor, ...(range && {range})
-        })
+        }, item.canReadRichHistory)
         if (!current) return
         const rows: Message[] = []
         for (const event of events) {
@@ -85,7 +85,7 @@ function ResultsList({ item, filter, open, visible }: {
           else {
             // A preview is not negative evidence. Fetch that exact version
             // before advancing, never fetch an attachment or a remote page.
-            const full = await api.userContext.call('context.item',{source,sequence:event.sequence})
+            const full = await api.userContext.call('context.item',{source,sequence:event.sequence,...(event.rich && {rich:true as const})})
             if (!current) return
             rows.push({...event,...full.event,...(full.parts && {parts:full.parts}),truncated:false})
           }
@@ -108,7 +108,7 @@ function ResultsList({ item, filter, open, visible }: {
       if (current) { fail(presentError(error) || 'Could not read saved messages.'); run(false) }
     })
     return () => { current = false }
-  }, [busy, visible, invalid, filter, adapterId, accountId, channelId])
+  }, [busy, visible, invalid, item.canReadRichHistory, filter, adapterId, accountId, channelId])
   if (invalid) return <p role="alert" className="hi-info">Choose an end date on or after the start date.</p>
   function resultBody(row: Message) {
     const parts = resources(row,filter.section)
@@ -140,7 +140,8 @@ function ResultsList({ item, filter, open, visible }: {
   </MessageMediaScope>
 }
 
-export function ArchiveBrowser({ item, initial, open, close, visible }: {
+export function ArchiveBrowser({ item, initial, open, close, visible, snapshot }: {
+  snapshot: string
   item: HumanSource; initial: { query:string;hooks:boolean }; open(row: Message):void; close():void; visible:boolean
 }) {
   const [draft, edit] = useState<Filter>({ text:initial.query, section:initial.hooks ? 'Hooks' : 'Messages',sender:'',from:'',until:'' })
@@ -172,6 +173,6 @@ export function ArchiveBrowser({ item, initial, open, close, visible }: {
         <Button type="submit" variant="primary">Search</Button>
       </div>
     </form>
-    <ResultsList key={run + ':' + mediaRevision(item)} item={item} filter={filter} open={open} visible={visible} />
+    <ResultsList key={run + ':' + snapshot} item={item} filter={filter} open={open} visible={visible} />
   </section>
 }

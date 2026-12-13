@@ -107,7 +107,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, wri
       {active && (draft.place === 'thread' || draft.place === 'agent') && <HookDestinationPicker
         key={draftKey + draft.place} kind={draft.place} target={target} hooks={hooks}
         value={draft.id} onChange={id => setDraft({ ...draft, id })} />}
-      {draft.place === 'mote' && <p>New events go to this Mote’s current private Main, even after a handoff. Count only.</p>}
+      {draft.place === 'mote' && <p>The notification gives this Mote’s current private Main a count, even after a handoff. Main can look up matches within its active subscription.</p>}
       {draft.place === 'per-occurrence' && <p>Each batch starts a separate Thread with the match count.</p>}
       {draft.place === 'shared' && <p>Shared Threads receive only the match count. Other schedules and hooks can use this Thread.</p>}
       {draft.place === 'reuse' && <>

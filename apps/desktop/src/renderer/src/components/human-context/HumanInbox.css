@@ -110,6 +110,15 @@
 .hi-import .hi-notice { padding: 10px 14px; background: var(--green-bg); border-radius: 9px; }
 .hi-import .hi-actions { display: flex; flex-wrap: wrap; margin-top: 16px; gap: 10px; }
 .human-inbox .hi-back { display: none; align-items: center; gap: 3px; }
+/* Keep the origin and policy one click away without pushing the conversation
+   down several lines on a narrow window. Collection state stays in view. */
+@media (max-width: 1120px) {
+  .hi-identity[aria-expanded="false"] .hi-scope > span:first-child { display: none; }
+  .hi-identity[aria-expanded="false"] .hi-scope > span[data-automatic] { padding-left: 0; border-left: 0; }
+}
+@media (max-width: 970px) {
+  .hi-identity[aria-expanded="false"] .hi-scope > span[title]:last-child { display: none; }
+}
 @media (max-width: 850px) {
   .hi-room-head { flex-wrap: wrap; }
   .hi-collect-actions { width: 100%; max-width: none; justify-content: start; }

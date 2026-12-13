@@ -7,7 +7,7 @@ import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { sourceKey } from '../settings/context/ContextConversation'
 import { HumanMessage, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
 import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from './MessageContent'
-import { type Message, readMessages, useInboxPages } from './inboxPages'
+import { type Message, autoImages, readMessages, useInboxPages } from './inboxPages'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
 import { createReadingMemory, useReadingPosition } from './readingPosition'
 import { ArchiveBrowser } from './ArchiveBrowser'
@@ -77,6 +77,10 @@ type TimelineProps = {
 export function MessageTimeline(props: TimelineProps) {
   const [archive, browse] = useState<{ query:string; hooks:boolean }>()
   const [target, jump] = useState<Message>()
+  const [latest, restart] = useState(0)
+  // A fresh local read retires old result cards (including any open viewer)
+  // while the archive keeps the user's query and filter draft.
+  const snapshot = JSON.stringify([props.refreshKey, props.item.revision, props.progressKey])
   const archiveButton = useRef<HTMLButtonElement>(null)
   const origin = useRef<HTMLElement | null>(null)
   function backToArchive() {
@@ -89,9 +93,9 @@ export function MessageTimeline(props: TimelineProps) {
   }
   return <MessageMediaSession>
     <div className="hi-reader" hidden={!!archive}>
-      <Reader {...props} browse={browse} archiveButton={archiveButton}/>
+      <Reader key={latest} {...props} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
     </div>
-    {archive && <ArchiveBrowser item={props.item} initial={archive} visible={!target}
+    {archive && <ArchiveBrowser snapshot={snapshot} item={props.item} initial={archive} visible={!target}
       close={close} open={row => { origin.current = document.activeElement as HTMLElement; jump(row) }}/>}
     {target && <div className="hi-reader hi-context-reader" onKeyDown={e=>{
       if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) { e.stopPropagation();backToArchive() }
@@ -100,26 +104,27 @@ export function MessageTimeline(props: TimelineProps) {
         <button className="hi-link" autoFocus onClick={backToArchive}>
           <SemanticIcon name="navigation.back" size={14}/>Back to saved results
         </button>
-        <button className="hi-link" onClick={()=>{ jump(undefined);close() }}>Latest</button>
+        <button className="hi-link" onClick={()=>{ restart(n => n + 1); jump(undefined); close() }}>Latest</button>
       </div>
-      <Reader item={props.item} collected={props.collected} anchor={target}/>
+      <Reader key={snapshot} item={props.item} collected={props.collected} anchor={target}/>
     </div>}
   </MessageMediaSession>
 }
 
-function Reader({ item, collected, onImport, collecting = false, memory, progressKey, refreshKey = 0, anchor, browse, archiveButton }: TimelineProps & {
+function Reader({ item, collected, onImport, collecting = false, memory, progressKey, refreshKey = 0, anchor, fromLatest, browse, archiveButton }: TimelineProps & {
   anchor?: Message
+  fromLatest?: boolean
   archiveButton?: React.RefObject<HTMLButtonElement | null>
   browse?(value:{query:string;hooks:boolean}):void
 }) {
   const { adapterId, accountId, channelId } = item.source
   const key = sourceKey(item.source)
-  const [saved] = useState(() => memory?.restore(key, item.revision))
+  const [saved] = useState(() => fromLatest ? undefined : memory?.restore(key, item.revision))
   // Only the connector can map a composite account to its native sender.
   const self = item.selfSenderId
   const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean) =>
-    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence),
-    [adapterId, accountId, channelId, anchor])
+    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory),
+    [adapterId, accountId, channelId, anchor, item.canReadRichHistory])
   const page = useInboxPages(load)
   const { refresh } = page
   const previous = useRef({ collected, refreshKey, progressKey })
@@ -221,7 +226,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     if (!inResults && !page.busy && !page.error && page.next !== null && !folded && view.scrollTop < 72) page.more()
   }
 
-  return <MessageMediaScope source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active}>
+  return <MessageMediaScope previewRevision={item.revision} autoImages={!anchor && autoImages(item)} source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active}>
     <div className="hi-stream" onKeyDown={e => {
       if (e.nativeEvent.isComposing || e.defaultPrevented || e.key !== 'Escape' || (!filtering && !active)) return
       e.preventDefault()
@@ -291,7 +296,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
             stop={scan.stop} canBrowse={page.next !== null || !!anchor} />}
           {(!savedTopic.current || !active.root) && <EarlierReplies page={page} scan={scan} />}
           {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
-          <MessageMediaScope source={item.source} revision={mediaRevision(item)} rows={active.rows}>
+          <MessageMediaScope previewRevision={item.revision} autoImages={!anchor && autoImages(item)} source={item.source} revision={mediaRevision(item)} rows={active.rows}>
           <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
             data-selected={event.id === selected} data-message-id={event.id}>
             {dateBreak(event, active.rows[index - 1])}
