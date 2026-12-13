@@ -30,7 +30,8 @@ async function collectUsage(scope: Scope, signal: AbortSignal) {
       hostId: scope.hostId, agentSessionId: s.control.agentSessionId, providerId: scope.providerId, nativeSessionId: source.sessionId
     })
   }
-  for (const id of ambiguous) if (sources.delete(id)) unknown++
+  let shared = 0
+  for (const id of ambiguous) if (sources.delete(id)) shared++
   const targets = [...sources.values()].slice(0, maxSources)
   const responses: UsageResponse[] = []
   let covered = 0, observedAt = 0, failure = ''
@@ -45,7 +46,7 @@ async function collectUsage(scope: Scope, signal: AbortSignal) {
       responses.push(...result.value.responses)
     }
   }
-  return { responses, observedAt, covered, total: sources.size + unknown, failure }
+  return { responses, observedAt, covered, sampled: targets.length, total: sources.size, shared, unknown, failure }
 }
 
 type Snapshot = Awaited<ReturnType<typeof collectUsage>>
@@ -57,7 +58,7 @@ function UsageSnapshot({ hostId, executorId, providerId }: Scope) {
     void collectUsage({ hostId, executorId, providerId }, controller.signal).then(value => {
       if (!controller.signal.aborted) setSnapshot(value)
     }, cause => {
-      if (!controller.signal.aborted) setSnapshot({ covered: 0, observedAt: 0, total: 0, responses: [], failure: presentError(cause) })
+      if (!controller.signal.aborted) setSnapshot({ covered: 0, observedAt: 0, total: 0, sampled: 0, shared: 0, unknown: 0, responses: [], failure: presentError(cause) })
     })
     return () => controller.abort()
   }, [hostId, executorId, providerId, revision])
@@ -67,8 +68,15 @@ function UsageSnapshot({ hostId, executorId, providerId }: Scope) {
     {snapshot ? <>
       {snapshot.responses.length
         ? <ModelUsageChart responses={snapshot.responses} observedAt={snapshot.observedAt} />
-        : !snapshot.failure && <p>{snapshot.total ? 'No attributable response counts in recent history.' : 'No matching Agent sessions on this Host.'}</p>}
-      <small>{snapshot.covered} of {snapshot.total} {snapshot.total === 1 ? 'source' : 'sources'} reported counts · Up to {usageWindow} recent records each{snapshot.total > maxSources ? ' · Latest ' + maxSources + ' sources sampled' : ''}</small>
+        : !snapshot.failure && <p>{snapshot.total || snapshot.shared || snapshot.unknown ? 'No attributable response counts in recent history.' : 'No matching Agent sessions on this Host.'}</p>}
+      <small>{[
+        snapshot.sampled > 0 && snapshot.covered + ' of ' + snapshot.sampled + ' sampled ' +
+          (snapshot.sampled === 1 ? 'source' : 'sources') + ' reported counts',
+        snapshot.total > snapshot.sampled && 'Latest ' + snapshot.sampled + ' of ' + snapshot.total + ' sources',
+        snapshot.sampled > 0 && 'Up to ' + usageWindow + ' recent records each',
+        snapshot.shared > 0 && snapshot.shared + ' shared ' + (snapshot.shared === 1 ? 'source' : 'sources') + ' excluded',
+        snapshot.unknown > 0 && snapshot.unknown + (snapshot.unknown === 1 ? ' session' : ' sessions') + ' without a confirmed source'
+      ].filter(Boolean).join(' · ')}</small>
       {snapshot.failure && <p className="settings-inline-error" role="status">{snapshot.failure}</p>}
     </> : <p role="status">Reading native usage…</p>}
   </div>
