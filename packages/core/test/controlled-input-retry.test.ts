@@ -624,20 +624,34 @@ async function restoreRuntime(h: Awaited<ReturnType<typeof fixture>>) {
   await h.settled()
 }
 
-it('lets a waiting ordinary peer advance before the same active prompt rejoins', async () => {
+async function disconnectedNativeQueue() {
   const h = await fixture('queue')
   h.disconnect()
   h.inner.kernel.isConnected = () => false
   const key = (submissionId: string) => ({ kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId })
-  const first = key('first'), peer = key('peer')
-  for (const { submissionId } of [first, peer]) {
-    await h.client.submitAgentPrompt({ agentSessionId: 'recipient', expectedRun: h.old.run, operationId: submissionId, prompt: submissionId,
-      authorHuman: false, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+  const submit = (input: ReturnType<typeof key>, authorHuman = false) => h.client.submitAgentPrompt({
+    agentSessionId: 'recipient', expectedRun: h.old.run, operationId: input.submissionId, prompt: input.submissionId,
+    authorHuman, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+  h.nativeWrites.mockImplementation(async () => ({ outcome: 'admitted', queuedSubmissionId: 'ack-' + h.nativeWrites.mock.calls.length }))
+  const written = () => h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))
+  return { h, key, submit, written }
+}
+
+it.each([
+  { name: 'lets a waiting ordinary peer advance before the same active prompt rejoins', withPerson: false },
+  { name: 'lets a waiting human input and the ordinary peer behind it advance before a background rejoin', withPerson: true }
+])('$name', async ({ withPerson }) => {
+  const { h, key, submit, written } = await disconnectedNativeQueue()
+  const person = key('person'), first = key('first'), peer = key('peer')
+  const waiting: AgentInputSubmissionReceipt[] = []
+  for (const input of withPerson ? [first, person, peer] : [first, peer]) {
+    await submit(input, input === person)
     await h.settled()
+    const receipt = (await h.client.inspectAgentInput({ key: input }))!
+    expect(receipt).toMatchObject({ key: input, status: 'waiting', observation: 'owned' })
+    waiting.push(receipt)
   }
-  const original = (await h.client.inspectAgentInput({ key: first }))!
-  expect(original).toMatchObject({ status: 'waiting', observation: 'owned' })
-  expect(await h.client.inspectAgentInput({ key: peer })).toMatchObject({ status: 'waiting', observation: 'owned' })
+  const original = waiting[0]!
   let wake: AgentInputSubmissionReceipt | undefined
   const provider = h.client.providers.get('codex')
   const prepare = vi.fn(provider.prepareNativeInput!).mockImplementationOnce(async () => {
@@ -646,17 +660,113 @@ it('lets a waiting ordinary peer advance before the same active prompt rejoins',
     throw new AgentMuxError('Temporarily missing native listener', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
   })
   provider.prepareNativeInput = prepare
-  h.nativeWrites.mockImplementation(async () => ({ outcome: 'admitted', queuedSubmissionId: 'ack-' + h.nativeWrites.mock.calls.length }))
   await restoreRuntime(h)
 
   expect(wake).toMatchObject({ status: 'waiting', ref: original.ref })
-  expect(prepare).toHaveBeenCalledTimes(3)
-  expect(h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))).toEqual([peer, first])
+  expect(prepare).toHaveBeenCalledTimes(waiting.length + 1)
+  expect(written()).toEqual(withPerson ? [person, peer, first] : [peer, first])
   expect(h.writes).not.toHaveBeenCalled()
-  expect(await h.client.inspectAgentInput({ key: peer })).toMatchObject({ status: 'admitted',
-    admission: { admission: { native: { queuedSubmissionId: 'ack-1' } } } })
-  expect(await h.client.inspectAgentInput({ key: first })).toMatchObject({ status: 'admitted', ref: original.ref,
-    admission: { admission: { native: { queuedSubmissionId: 'ack-2' } } } })
+  for (const [i, { key, ref }] of [...waiting.slice(1), original].entries()) {
+    expect(await h.client.inspectAgentInput({ key })).toMatchObject({ status: 'admitted', ref,
+      admission: { admission: { transport: 'native', native: { queuedSubmissionId: 'ack-' + (i + 1) } } } })
+  }
+})
+
+it('keeps the interrupted storage turn and its waiting peer ahead of a later arrival across a rejoin', async () => {
+  const { h, key, submit, written } = await disconnectedNativeQueue()
+  const first = key('first'), interrupted = key('interrupted'), peer = key('peer'), later = key('later')
+  for (const input of [first, interrupted, peer]) { await submit(input); await h.settled() }
+  const original = (await h.client.inspectAgentInput({ key: first }))!
+  const waiting = (await h.client.inspectAgentInput({ key: interrupted }))!
+  const provider = h.client.providers.get('codex')
+  provider.prepareNativeInput = vi.fn(provider.prepareNativeInput!).mockImplementationOnce(async () => {
+    await h.rpc.call('agent.input.rejoin', { ref: original.ref, scope: 'wake-only' })
+    await submit(later)
+    throw new AgentMuxError('Temporarily missing native listener', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
+  })
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const authorize = vi.spyOn(queue, 'authorizeInputDispatch').mockRejectedValueOnce(
+    new AgentMuxError('Original journal temporarily unavailable', 'MESSAGE_QUEUE_UNAVAILABLE'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await restoreRuntime(h)
+    expect(authorize.mock.calls[0]?.[0]).toEqual(waiting.ref)
+    // Only the earlier rejoin may proceed while the original storage turn is parked.
+    expect(written()).toEqual([first])
+    await vi.advanceTimersByTimeAsync(150)
+    await h.settled()
+    expect(written()).toEqual([first, interrupted, peer, later])
+    expect(await h.client.inspectAgentInput({ key: interrupted })).toMatchObject({ status: 'admitted', ref: waiting.ref,
+      admission: { admission: { native: { queuedSubmissionId: 'ack-2' } } } })
+    expect(h.writes).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it.each([false, true])('continues the original committed gate after a lost ACK with an active wake=%s', async clicked => {
+  const { h, key, submit, written } = await disconnectedNativeQueue()
+  const first = key('first'), peer = key('peer')
+  for (const input of [first, peer]) { await submit(input); await h.settled() }
+  const original = (await h.client.inspectAgentInput({ key: first }))!
+  let wake: AgentInputSubmissionReceipt | undefined
+  const provider = h.client.providers.get('codex')
+  const prepare = provider.prepareNativeInput!
+  if (clicked) provider.prepareNativeInput = vi.fn(prepare).mockImplementationOnce(async (...args) => {
+    wake = await h.rpc.call('agent.input.rejoin', { ref: original.ref, scope: 'wake-only' })
+    return prepare(...args)
+  })
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const authorize = queue.authorizeInputDispatch.bind(queue)
+  let gate: Awaited<ReturnType<typeof authorize>> | undefined
+  vi.spyOn(queue, 'authorizeInputDispatch').mockImplementationOnce(async (...args) => {
+    gate = await authorize(...args)
+    throw new AgentMuxError('Lost journal reply after committing the gate', 'MESSAGE_QUEUE_UNAVAILABLE')
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await restoreRuntime(h)
+    expect(gate).toMatchObject({ ref: original.ref, gateId: expect.any(String) })
+    if (clicked) expect(wake).toMatchObject({ status: 'waiting', ref: original.ref })
+    expect(written()).toEqual(clicked ? [first, peer] : [])
+    await vi.advanceTimersByTimeAsync(150)
+    await h.settled()
+    expect(written()).toEqual([first, peer])
+    expect(await h.client.inspectAgentInput({ key: first })).toMatchObject({ status: 'admitted', ref: original.ref,
+      control: { gateId: gate!.gateId }, admission: { admission: { inputDispatch: gate, native: { queuedSubmissionId: 'ack-1' } } } })
+    expect(h.writes).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('rechecks an uncommitted input immediately on wake without spending the first automatic retry', async () => {
+  const { h, key, submit, written } = await disconnectedNativeQueue()
+  const first = key('first'), peer = key('peer')
+  for (const input of [first, peer]) { await submit(input); await h.settled() }
+  const original = (await h.client.inspectAgentInput({ key: first }))!
+  const provider = h.client.providers.get('codex')
+  const prepare = provider.prepareNativeInput!
+  provider.prepareNativeInput = vi.fn(prepare).mockImplementationOnce(async (...args) => {
+    await h.rpc.call('agent.input.rejoin', { ref: original.ref, scope: 'wake-only' })
+    return prepare(...args)
+  })
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const unavailable = new AgentMuxError('Journal unavailable before commit', 'MESSAGE_QUEUE_UNAVAILABLE')
+  const authorize = vi.spyOn(queue, 'authorizeInputDispatch').mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await restoreRuntime(h)
+    expect(authorize.mock.calls.map(([ref]) => ref)).toEqual([original.ref, original.ref])
+    expect(await h.client.inspectAgentInput({ key: first })).toMatchObject({ ref: original.ref, control: { state: 'enabled' } })
+    await vi.advanceTimersByTimeAsync(149)
+    await h.settled()
+    expect(written()).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await h.settled()
+    expect(written()).toEqual([first, peer])
+    expect(await h.client.inspectAgentInput({ key: first })).toMatchObject({ status: 'admitted', ref: original.ref })
+    await vi.advanceTimersByTimeAsync(600)
+    await h.settled()
+    expect(written()).toEqual([first, peer])
+    expect(h.writes).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
 })
 
 it('restores background input with bounded priority while preserving user order and original native receipts', async () => {
