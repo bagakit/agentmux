@@ -1,6 +1,6 @@
 import type { AutomationMethod, AutomationParamsMap, AutomationResultMap, BatchPreview } from '@agentmux/automation'
 import { AutomationPlans, type Selection } from '@agentmux/automation/runtime'
-import { AgentMuxError, continuousProgressRequestDigest as digest, mintObjectId, type AgentMuxRpcCallContext, type AutomationPort } from '@agentmux/core'
+import { AgentMuxError, continuousProgressRequestDigest as digest, mintObjectId, type AgentMuxClient, type AgentMuxRpcCallContext, type AutomationPort } from '@agentmux/core'
 import { AutomationBatches, type BatchMutation } from './automation-batches.js'
 import { AutomationCatalog, executionTarget, qualify, type ReadSharing } from './automation-catalog.js'
 import type { ContinuousProgressLoopManager } from './continuous-progress-loop-manager.js'
@@ -10,6 +10,7 @@ type Options = {
   progress: ContinuousProgressLoopManager
   store: ContinuousProgressLoopStore
   readSharing?: ReadSharing
+  readAgentIdentity?: AgentMuxClient['readAgentIdentity']
   now?: () => number
 }
 
@@ -17,7 +18,7 @@ function changed(): never {
   throw new AgentMuxError('Inspect the original Automation item and preview again.', 'SCHEDULE_REVISION_CONFLICT')
 }
 
-export function createAutomationPort({ progress, store, readSharing, now = Date.now }: Options): AutomationPort {
+export function createAutomationPort({ progress, store, readSharing, readAgentIdentity, now = Date.now }: Options): AutomationPort {
   const timing = () => progress.timingSource()
   const catalog = new AutomationCatalog(timing, readSharing)
   const plans = new AutomationPlans('local', mintObjectId, now)
@@ -38,7 +39,28 @@ export function createAutomationPort({ progress, store, readSharing, now = Date.
       const authorize = async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.() }
       await authorize()
       const run = async () => {
-        if (method === 'automation.list') return catalog.list(actor, params as AutomationParamsMap['automation.list'], now())
+        if (method === 'automation.list') {
+          const page = catalog.list(actor, params as AutomationParamsMap['automation.list'], now())
+          // Events address a durable Agent. Resolve only the selected page's local
+          // bindings for display. A receipt's previous Session is not a current binding.
+          const sessions = new Map<string, string | undefined>()
+          if (readAgentIdentity) for (const row of page.rows) {
+            if (row.ref.kind !== 'event' || row.target.kind !== 'agent' || row.agentSessionId !== undefined) continue
+            const id = row.target.id
+            if (!sessions.has(id)) {
+              context.signal?.throwIfAborted()
+              let sid: string | undefined
+              try {
+                const binding = await readAgentIdentity(id)
+                if (binding?.agentId === id) sid = binding.currentSessionId
+              } catch { /* Keep the original event available when its display identity is unknown. */ }
+              sessions.set(id, sid)
+            }
+            const sid = sessions.get(id)
+            if (sid) row.agentSessionId = sid
+          }
+          return page
+        }
         if (method === 'automation.batch.preview') {
           const input = params as BatchPreview
           if (input.items.some(item => item.ref.hostId !== 'local'))
