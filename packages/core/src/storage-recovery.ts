@@ -93,7 +93,7 @@ function sameSource(previous: RecoveryManifest['sources'][number], revision: str
 }
 
 export class AgentMuxStorageRecovery {
-  private readonly restoreOperations = new StorageRestoreOperations(this, id => this.sources.get(id))
+  private readonly restoreOperations = new StorageRestoreOperations(this, id => this.sources.get(id), error => { this.stagingIssue ??= issueCode(error) })
   private readonly sources = new Map<string, RecoverySource>()
   private scheduler: BackupScheduler | undefined
   private manualOnly = false
@@ -322,7 +322,7 @@ export class AgentMuxStorageRecovery {
     try { await this.reclaimUnpublishedObjects(importSource) }
     catch (error) { this.stagingIssue ??= issueCode(error) }
     if (!importSource) {
-      try { await this.restoreOperations.reclaimAbandonedPreparations() }
+      try { await this.restoreOperations.reclaimUnusedPreparations() }
       catch (error) { this.stagingIssue ??= issueCode(error) }
     }
     await requireRecoverySpace(this.directory, 0n)

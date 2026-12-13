@@ -1,6 +1,6 @@
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import { confirmRecoveryDirectory, hashRecoveryFile, recoveryDigest } from './storage-snapshot.js'
@@ -27,7 +27,8 @@ const observation = (op: Operation): RestoreObservation => ({ operationId: op.op
 
 /** One durable maintenance operation, composed with original owners. No Runtime connection or input dispatch. */
 export class StorageRestoreOperations {
-  constructor(private readonly recovery: AgentMuxStorageRecovery, private readonly source: (id: string) => RecoverySource | undefined) {}
+  constructor(private readonly recovery: AgentMuxStorageRecovery, private readonly source: (id: string) => RecoverySource | undefined,
+    private readonly reportCleanupFailure: (error: unknown) => void) {}
   private get directory(): string { return join(this.recovery.directory, 'restore-operations') }
   private path(id: string): string {
     if (!operationIdPattern.test(id)) invalid('An exact original recovery operation is required.')
@@ -44,13 +45,15 @@ export class StorageRestoreOperations {
     return op
   }
   private async load(id: string): Promise<Operation> {
-    const op = await this.read(id), path = this.path(id)
+    const op = await this.read(id)
+    await this.confirmReceipt(this.path(id))
+    return op
+  }
+  private async confirmReceipt(path: string): Promise<void> {
     // An earlier durable write may have applied but lost its file/directory ACK.
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
     try { await file.sync() } finally { await file.close() }
-    const parent = await open(dirname(path), 'r'); try { await parent.sync() } finally { await parent.close() }
     await confirmRecoveryDirectory(dirname(path))
-    return op
   }
   private async privateDirectory(path: string): Promise<boolean> {
     const attributes = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
@@ -72,16 +75,30 @@ export class StorageRestoreOperations {
     return references
   }
   /** The caller holds the original recovery owner lock. */
-  async reclaimAbandonedPreparations(): Promise<void> {
-    for (const id of await this.operationIds()) await this.reclaimAbandonedPreparation(id)
+  async reclaimUnusedPreparations(): Promise<void> {
+    for (const id of await this.operationIds()) await this.reclaimUnusedPreparation(id).catch(this.reportCleanupFailure)
   }
-  private async reclaimAbandonedPreparation(id: string): Promise<void> {
+  private async reclaimUnusedPreparation(id: string, confirmed?: Operation): Promise<void> {
     const path = this.path(id), operation = dirname(path), prepared = join(operation, 'prepared')
     if (!await this.privateDirectory(this.directory) || !await this.privateDirectory(operation) || !await this.privateDirectory(prepared)) return
-    // A readable record is a reference even when its original writer lost its ACK.
-    if (await lstat(path).catch(error => { if (absent(error)) return null; throw error })) return
-    for (const name of await readdir(prepared)) {
-      if (!digestPattern.test(name.slice(0, 64)) || name[64] !== '-' || !isObjectId(name.slice(65))) continue
+    let cuts = (await readdir(prepared)).filter(name => digestPattern.test(name.slice(0, 64)) && name[64] === '-' && isObjectId(name.slice(65)))
+    if (!cuts.length) return
+    if (confirmed || await lstat(path).catch(error => { if (absent(error)) return null; throw error })) {
+      // Only a durable final receipt ends retry access to these exact private files.
+      // The receipt itself continues to pin its original manifest and objects.
+      const op = confirmed ?? await this.read(id)
+      if (op.state !== 'complete' || !op.items.length || !digestPattern.test(op.requestHash)) return
+      const released = new Set<string>()
+      for (const { state, sourceId, member } of op.items) {
+        if (!['restored', 'same', 'retained-current'].includes(state) || member.operationId !== id) return
+        const name = relative(prepared, member.file).split(sep)[0]!
+        if (name.startsWith(recoveryDigest(sourceId) + '-')) released.add(name)
+      }
+      cuts = cuts.filter(name => released.has(name))
+      if (!cuts.length) return
+      if (!confirmed) await this.confirmReceipt(path)
+    }
+    for (const name of cuts) {
       const cut = join(prepared, name), attributes = await lstat(cut)
       if (attributes.isDirectory() && (attributes.mode & 0o077) === 0) await rm(cut, { recursive: true, force: true })
     }
@@ -98,10 +115,10 @@ export class StorageRestoreOperations {
     const requestHash = recoveryDigest(JSON.stringify(request))
     try { const old = await this.load(request.operationId); if (old.requestHash !== requestHash) invalid('This operation ID already selects a different recovery source.'); return observation(old) }
     catch (error) { if (!absent(error)) throw error }
-    await this.reclaimAbandonedPreparation(request.operationId)
+    await this.reclaimUnusedPreparation(request.operationId)
     try { return await this.prepare(request, requestHash) }
     catch (error) {
-      await this.reclaimAbandonedPreparation(request.operationId).catch(() => {})
+      await this.reclaimUnusedPreparation(request.operationId).catch(() => {})
       throw error
     }
   }
@@ -187,11 +204,15 @@ export class StorageRestoreOperations {
     await this.save(op)
     return observation(op)
   }
+  private async completed(op: Operation): Promise<RestoreObservation> {
+    await this.reclaimUnusedPreparation(op.operationId, op).catch(this.reportCleanupFailure)
+    return observation(op)
+  }
   async apply(operationId: string): Promise<RestoreObservation> {
     const op = await this.load(operationId)
     // The durable receipt is an original outcome, not a new request to publish
     // an old snapshot again after later edits, retirement or deletion.
-    if (op.state === 'complete') return observation(op)
+    if (op.state === 'complete') return this.completed(op)
     const actionable = op.items.filter(item => !['retained-current', 'unavailable'].includes(item.state) && !(item.state === 'same' && item.baseline !== null))
     if (op.state === 'unavailable' && !actionable.length) return observation(op)
     if ((await this.recovery.readManifest(op.generationId, true, new Set(actionable.map(item => JSON.stringify([item.sourceId, item.member.id]))))).hash !== op.manifestHash) invalid('The admitted original generation changed after preflight.')
@@ -239,6 +260,7 @@ export class StorageRestoreOperations {
       } catch (error) { item.state = 'unknown'; item.code = code(error); op.state = 'unknown'; await this.save(op).catch(() => {}); return observation(op) }
     }
     op.state = op.items.some(item => item.state === 'unavailable') ? 'unavailable' : 'complete'
-    await this.save(op); return observation(op)
+    await this.save(op)
+    return op.state === 'complete' ? this.completed(op) : observation(op)
   }
 }
