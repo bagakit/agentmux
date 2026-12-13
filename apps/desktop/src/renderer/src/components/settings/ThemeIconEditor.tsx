@@ -148,6 +148,5 @@ export function ThemeIconEditor({ draft, onChange, onValidation }: {
       <label><span>Line ends</span><NativeSelect aria-label="Theme icon line ends" value={draft.iconStyle.linecap} onChange={event => onChange(draft.icons, { ...draft.iconStyle, linecap: event.target.value as ThemeDocument['iconStyle']['linecap'] })}>{(['round', 'square', 'butt'] as const).map(id => <option key={id}>{id}</option>)}</NativeSelect></label>
       <label><span>Line joins</span><NativeSelect aria-label="Theme icon line joins" value={draft.iconStyle.linejoin} onChange={event => onChange(draft.icons, { ...draft.iconStyle, linejoin: event.target.value as ThemeDocument['iconStyle']['linejoin'] })}>{(['round', 'miter', 'bevel'] as const).map(id => <option key={id}>{id}</option>)}</NativeSelect></label>
     </div>
-    <p className="settings-hint">Enable “Preview in this window” to try the drawing on actual controls.</p>
   </section>
 }

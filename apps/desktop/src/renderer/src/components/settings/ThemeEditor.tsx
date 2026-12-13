@@ -23,6 +23,7 @@ export function ThemeEditor({ item, appearance, active, onSave, onClose }: {
   const [mode, setMode] = useState<ThemeMode>(() => readResolvedTheme().mode)
   const [live, setLive] = useState(false)
   const [feedback, setFeedback] = useState('')
+  const [previewFeedback, setPreviewFeedback] = useState('')
   const [iconError, setIconError] = useState('')
   const [reset, setReset] = useState(0)
   const save = useSettingsSave()
@@ -39,9 +40,9 @@ export function ThemeEditor({ item, appearance, active, onSave, onClose }: {
   useEffect(() => {
     if (!active || !live) { previewTheme(undefined); return }
     const checked = themeDocumentSchema.safeParse(draft)
-    if (!checked.success) { setFeedback(`Preview paused: ${checked.error.issues[0]?.message ?? 'Complete the field.'}`); return }
+    if (!checked.success) { setPreviewFeedback(`Preview paused: ${checked.error.issues[0]?.message ?? 'Complete the field.'}`); return }
     const result = previewTheme(checked.data, window, mode)
-    setFeedback(result.applied ? 'Unsaved preview is active in this window. Save to apply it to connected clients.' : result.reason ?? 'Preview is unavailable.')
+    setPreviewFeedback(result.applied ? 'Preview is active in this window.' : result.reason ?? 'Preview is unavailable.')
   }, [active, live, draft, mode])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; previewTheme(undefined) } }, [])
 
@@ -93,6 +94,11 @@ export function ThemeEditor({ item, appearance, active, onSave, onClose }: {
       <label><span>Corner radius</span><input type="range" aria-label="Theme corner radius" min={0} max={16} step={1} value={variant.radius} onChange={event => setDraft(current => ({ ...current, variants: { ...current.variants, [mode]: { ...current.variants[mode], radius: Number(event.target.value) } } }))} /><small>{variant.radius}px</small></label>
     </div>
     <ThemeIconEditor key={reset} draft={draft} onValidation={setIconError} onChange={(icons, iconStyle) => setDraft(current => ({ ...current, icons, iconStyle }))} />
+    <p className="settings-hint" role="status">
+      {active && live
+        ? iconError ? 'Fix the icon paths to preview this drawing.' : previewFeedback
+        : 'Enable “Preview in this window” to try the drawing on actual controls.'}
+    </p>
     {iconError ? <p className="settings-error" role="alert">{iconError}</p> : null}
     {!parsed.success ? <p id={errorId} className="settings-error" role="alert">{parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}</p> : null}
     <p className="settings-hint" role="status">{feedback || (readonly ? 'The built-in theme is read-only. Save creates and applies your own theme.' : 'Your draft is kept until you save or explicitly close this editor.')}</p>
