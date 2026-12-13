@@ -18,66 +18,83 @@ import { readGoalDiscussionBinding } from '../../host/src/goal-discussion-bindin
 
 // The original Unix Host, Core input journal and Demand file are real. Only
 // Electron IPC and Native I/O are controlled. No model or Native daemon is run.
-let useAppStore: typeof import('../src/renderer/src/store')['useAppStore']
-let currentCoreSpatialGraph: typeof import('../src/renderer/src/store')['currentCoreSpatialGraph']
-let prepareRendererUpdate: typeof import('../src/renderer/src/store')['prepareRendererUpdate']
-let GlobalBoardSurface: typeof import('../src/renderer/src/components/GlobalBoardSurface')['GlobalBoardSurface']
-let api: typeof import('../src/renderer/src/lib/api')['api']
+// Collect the real cold module graph outside the per-case fixture deadline.
+// The store defers hydration until initialize(), after the private IPC is bound.
+async function loadWorkbench() {
+  vi.resetModules()
+  window.localStorage.clear()
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
+  const { api } = await import('../src/renderer/src/lib/api')
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+  const { useAppStore, currentCoreSpatialGraph, prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const { GlobalBoardSurface } = await import('../src/renderer/src/components/GlobalBoardSurface')
+  const { openHostGoalDiscussionFixture } = await import('./helpers/host-goal-discussion-fixture')
+  return { api, useAppStore, currentCoreSpatialGraph, prepareRendererUpdate, GlobalBoardSurface, openHostGoalDiscussionFixture }
+}
+let collected: Awaited<ReturnType<typeof loadWorkbench>> | undefined = await loadWorkbench()
+let { api, useAppStore, currentCoreSpatialGraph, prepareRendererUpdate, GlobalBoardSurface, openHostGoalDiscussionFixture } = collected
 const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private Host' }],
   workspaces: [{ id: SCRATCH_WORKSPACE_ID, name: 'Private Mote', path: '.', hostId: 'local', kind: 'scratch' }],
   executors: { private: { label: 'Private Agent', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false } },
   goals: { requesterAsSupervisor: false }, appearance: { terminalTheme: 'graphite' } } as unknown as AppConfig
 const proposal = { summary: 'Preserve the same original work.', criteria: [{ id: 'original', text: 'The original intent and work stay readable.' }], openQuestions: [] }
 const originalDescription = 'Keep my original work, including the unsent draft.'
-let fixture: Awaited<ReturnType<typeof import('./helpers/host-goal-discussion-fixture')['openHostGoalDiscussionFixture']>>, root: Root, container: HTMLDivElement
-let userRoot: string, user: WorkbenchUserStateStore, userWrites: Array<{ payload: string; receipt: unknown }>
+let fixture: Awaited<ReturnType<typeof openHostGoalDiscussionFixture>>, root: Root, container: HTMLDivElement
+let user: WorkbenchUserStateStore, userWrites: Array<{ payload: string; receipt: unknown }>
 let evidence: unknown[], caseName: string
-beforeEach(async context => {
-  caseName = context.task.name; evidence = []; fixture = undefined as never; container = undefined as never
+let cleanup: AsyncDisposableStack, starting: Promise<void>
+beforeEach(context => {
+  cleanup = new AsyncDisposableStack()
+  starting = startCase(context.task.name)
+  return starting
+})
+async function startCase(name: string) {
+  caseName = name; evidence = []; fixture = undefined as never; container = undefined as never
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.resetModules(); window.localStorage.clear()
-  userRoot = await mkdtemp(join(tmpdir(), 'amux-goal-plan-user-')); user = new WorkbenchUserStateStore(join(userRoot, 'workbench-user-state.json')); userWrites = []
+  cleanup.defer(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+  if (!collected) {
+    ;({ api, useAppStore, currentCoreSpatialGraph, prepareRendererUpdate, GlobalBoardSurface, openHostGoalDiscussionFixture } = await loadWorkbench())
+  }
+  collected = undefined
+  const userRoot = await mkdtemp(join(tmpdir(), 'amux-goal-plan-user-'))
+  cleanup.defer(() => rm(userRoot, { recursive: true, force: true }))
+  user = new WorkbenchUserStateStore(join(userRoot, 'workbench-user-state.json')); userWrites = []
   await user.write(JSON.stringify({ state: {}, version: 1 }))
-  // The controlled IPC loads as the Web preview; the store is the shipping Desktop
-  // one, whose user state lives in the original native document.
-  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true); api = (await import('../src/renderer/src/lib/api')).api
-  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
   vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => user.read())
   vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => user.importIfAbsent(value))
   vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(async payload => { const receipt = await user.write(payload); userWrites.push({ payload, receipt }); return receipt })
   vi.spyOn(api.ui, 'requestStorageFlush').mockImplementation(async () => { await user.read() })
-  ;({ useAppStore, currentCoreSpatialGraph, prepareRendererUpdate } = await import('../src/renderer/src/store'))
-  ;({ GlobalBoardSurface } = await import('../src/renderer/src/components/GlobalBoardSurface'))
   useAppStore.setState({ config, demands: {}, selectedDemandId: null, sessions: [], tabs: {}, layouts: {}, mainSurface: 'board', demandPmoTabIds: {} })
-  fixture = await (await import('./helpers/host-goal-discussion-fixture')).openHostGoalDiscussionFixture(config)
+  fixture = await openHostGoalDiscussionFixture(config)
+  cleanup.defer(fixture.dispose)
   // Main forwards Goal delegation reads to the Host's public RPC as the user; so does this controlled IPC.
   vi.spyOn(api.demands, 'delegation').mockImplementation(async (method, input) =>
     await fixture.host.rpc.call(method, parseGoalDelegationParams(method, input) as never) as never)
-  container = document.createElement('div'); document.body.append(container); root = createRoot(container)
+  container = cleanup.adopt(document.createElement('div'), element => element.remove())
+  document.body.append(container)
+  root = cleanup.adopt(createRoot(container), async mounted => { await act(async () => mounted.unmount()) })
   // DOM geometry is the only graph layout input missing in happy-dom. Positions
   // follow actual rendered columns; neither nodes nor dependency facts are seeded.
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const card = this.closest<HTMLElement>('[data-goal-plan-node]'), column = card?.closest<HTMLElement>('[data-goal-plan-column]')
     const left = column ? Number(column.dataset.goalPlanColumn) * 280 : 0
     return { x: left, y: 20, left, top: 20, right: left + (card ? 220 : 800), bottom: 100, width: card ? 220 : 800, height: 80, toJSON: () => ({}) }
   })
-})
+}
 afterEach(async () => {
-  if (!fixture) { if (userRoot) await rm(userRoot, { recursive: true, force: true }); vi.restoreAllMocks(); vi.unstubAllEnvs(); return }
-  const directory = fixture.host.directory
+  // A timed-out hook keeps running. Join it before another case resets modules.
+  await starting.catch(() => {}) // Vitest reports the original setup failure.
   try {
+    if (!fixture || !container) return
     evidence.push({ phase: 'final-owner', goal: await fixture.host.demands.get('discovery'), requests: fixture.host.executed('demand.discuss'),
       controlledNativeWrites: [...fixture.core.writes], nativeUserWrites: userWrites, dom: container.innerHTML })
-    await act(async () => root.unmount())
-    await fixture.dispose()
-    await rm(userRoot, { recursive: true, force: true })
-    await expect(access(directory)).rejects.toMatchObject({ code: 'ENOENT' })
-    evidence.push({ phase: 'cleanup', removedPrivateRoot: true, unixServerAndCoreDisposed: true, nativeDaemonStarted: false })
-    if (process.env.GOAL_PLAN_DISCOVERY_EVIDENCE) {
-      const directory = process.env.GOAL_PLAN_DISCOVERY_EVIDENCE; await mkdir(directory, { recursive: true })
-      await writeFile(join(directory, caseName.replace(/[^a-z0-9]+/giu, '-').slice(0, 100) + '.json'), JSON.stringify({ caseName, evidence }, null, 2) + '\n')
-    }
-  } finally { container.remove(); vi.restoreAllMocks(); vi.unstubAllEnvs() }
+  } finally { await cleanup.disposeAsync() }
+  await expect(access(fixture.host.directory)).rejects.toMatchObject({ code: 'ENOENT' })
+  evidence.push({ phase: 'cleanup', removedPrivateRoot: true, unixServerAndCoreDisposed: true, nativeDaemonStarted: false })
+  if (process.env.GOAL_PLAN_DISCOVERY_EVIDENCE) {
+    const directory = process.env.GOAL_PLAN_DISCOVERY_EVIDENCE; await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, caseName.replace(/[^a-z0-9]+/giu, '-').slice(0, 100) + '.json'), JSON.stringify({ caseName, evidence }, null, 2) + '\n')
+  }
 })
 async function mount() { await act(async () => root.render(<GlobalBoardSurface />)) }
 async function save(alignment = true, supervisor: string | null = fixture.primary.agentSessionId) {
@@ -104,10 +121,10 @@ function binding() {
   if (original.recipient.kind !== 'agent') throw Error('An exact original discussion Agent is required')
   return { ...original, recipient: original.recipient }
 }
-function revision(operationId = 'original-plan'): GoalPlanRevisionInput {
+function revision(operationId = 'original-plan') {
   return { operationId, expectedRevision: 0, alignmentRevision: 1,
     nodes: [{ id: 'inspect', title: 'Inspect the original work', outcome: 'Read the original intent', dependsOn: [], criterionIds: ['original'], check: 'node --test checks/original.test.mjs', executor: null },
-      { id: 'preserve', title: 'Preserve the same work', outcome: 'Keep the original work', dependsOn: ['inspect'], criterionIds: ['original'], check: 'node --test checks/preserve.test.mjs', executor: null }] }
+      { id: 'preserve', title: 'Preserve the same work', outcome: 'Keep the original work', dependsOn: ['inspect'], criterionIds: ['original'], check: 'node --test checks/preserve.test.mjs', executor: null }] } satisfies GoalPlanRevisionInput
 }
 async function cli(args: string[], input?: unknown, caller?: { id: string; capability: string }) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(AGENTMUX_|CTXMUX_|CODEX_)/u.test(key)))
@@ -552,7 +569,7 @@ it.each(['same-entry', 'later-conversation'] as const)('an explicit first planni
   })
   await act(async () => send!.click())
   await returned
-  const index = vi.mocked(api.demands.delegation).mock.calls.findLastIndex(([method]) => method === 'goal.patrol.continue')
+  const index = vi.mocked(api.demands.delegation).mock.calls.map(([method]) => method).lastIndexOf('goal.patrol.continue')
   const pending = vi.mocked(api.demands.delegation).mock.results[index]!.value
   expect(floating.readPmoTeamsTopicFloatingState()).toMatchObject({ agentTarget: { agentSessionId: null } })
   if (choice === 'later-conversation') await act(async () => { floating.requestAgentConversationFloatingOpen(other, 'local') })
@@ -600,7 +617,7 @@ it('first planning send remains eligible when unrelated worker facts change befo
     const callsBefore = vi.mocked(api.demands.delegation).mock.calls.length
     await act(async () => send!.click())
     await vi.waitFor(() => expect(vi.mocked(api.demands.delegation).mock.calls.slice(callsBefore).some(([method]) => method === 'goal.patrol.continue')).toBe(true))
-    const index = vi.mocked(api.demands.delegation).mock.calls.findLastIndex(([method]) => method === 'goal.patrol.continue')
+    const index = vi.mocked(api.demands.delegation).mock.calls.map(([method]) => method).lastIndexOf('goal.patrol.continue')
     await act(async () => { await vi.mocked(api.demands.delegation).mock.results[index]!.value })
     expect(planningRequest().operationId).toBe(request.requestId)
     expect(planningRequest().attempts).toHaveLength(1)

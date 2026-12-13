@@ -18,6 +18,9 @@ import { openHostGoalTransport } from './host-goal-transport'
 
 /** Actual Host discussion, public spatial creation, Core input and stores; only Native I/O is controlled. */
 export async function openHostGoalDiscussionFixture(config: AppConfig) {
+  // Until the fixture is returned, a failed bootstrap owns every release.
+  await using opening = new AsyncDisposableStack()
+  opening.defer(() => { vi.unstubAllEnvs() })
   let core: Awaited<ReturnType<typeof injectedContextCore>>
   const owner: ReturnType<AgentMuxHeadlessRuntime['ownerIdentity']> = {
     runtimeId: 'private-goal-discussion-runtime', ownerInstanceId: 'private-goal-discussion-owner',
@@ -25,6 +28,7 @@ export async function openHostGoalDiscussionFixture(config: AppConfig) {
   }
   const host = await openHostGoalTransport({ config: () => useAppStore.getState().config,
     runtime: () => ({ client: core.core, ownerIdentity: () => owner }) as AgentMuxHeadlessRuntime })
+  opening.defer(() => host.dispose(async () => { await core?.dispose() }))
   const coreRoot = join(host.directory, 'core'), scratchRoot = join(host.directory, 'scratch')
   await mkdir(coreRoot); await mkdir(scratchRoot)
   const listenerAsset = process.env.AGENTMUX_PRIVATE_LISTENER_ASSET
@@ -68,18 +72,14 @@ export async function openHostGoalDiscussionFixture(config: AppConfig) {
     if (event.type !== 'agent-session') return
     useAppStore.setState(state => ({ sessions: [...state.sessions.filter(session => session.id !== event.session.agentSessionId), snapshot(event.session)] }))
   })
+  opening.defer(stopEvents)
   const prepared = useAppStore.getState()
-  const disposeRenderer = await prepared.initialize()
+  opening.defer(await prepared.initialize())
+  opening.defer(() => prepareRendererUpdate())
   // The test starts after bootstrap; preserve the exact pre-operation presentation objects.
   useAppStore.setState({ config: prepared.config, tabs: prepared.tabs, layouts: prepared.layouts, sessions: prepared.sessions,
     demands: prepared.demands, selectedDemandId: prepared.selectedDemandId, mainSurface: prepared.mainSurface,
     agentFocus: prepared.agentFocus, activeWorkspaceId: prepared.activeWorkspaceId, scratchTopicSnapshots: prepared.scratchTopicSnapshots })
-  return { host, core, topic, primary, async dispose() {
-    const failures: unknown[] = []
-    try { await prepareRendererUpdate() } catch (error) { failures.push(error) }
-    disposeRenderer(); stopEvents()
-    try { await host.dispose(() => core.dispose()) } catch (error) { failures.push(error) }
-    vi.unstubAllEnvs()
-    if (failures.length) throw new AggregateError(failures, 'Private Goal discussion fixture cleanup failed: ' + failures.map(String).join('; '))
-  } }
+  const cleanup = opening.move()
+  return { host, core, topic, primary, dispose: () => cleanup.disposeAsync() }
 }
