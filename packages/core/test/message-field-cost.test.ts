@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxClient } from '../src/client.js'
@@ -22,15 +22,17 @@ async function fixture(body: string) {
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', file)
   const open = () => new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(join(root, 'sessions.json')) })
   const queue = new DurableAgentMuxMessageQueue(file)
-  const append = (id: string, text: string) => queue.append({
-    messageId: id, operationId: 'op-' + id, createdAt: 1,
+  const append = (id: string, text: string, operationId = 'op-' + id) => queue.append({
+    messageId: id, operationId, createdAt: 1,
     sender: { kind: 'agent-session', agentSessionId: 'author' },
     recipient: { kind: 'agent-session', agentSessionId: 'reader' },
     threadId: 'thread', correlationId: id, replyTo: null, workspaceId: null,
     senderSessionId: 'author', senderRunId: 'rs', recipientSessionId: 'reader', recipientRunId: 'rr', body: text
   }, { deliveryMode: 'reference' })
+  await queue.readByMessageId('one')
+  await copyFile(file, file + '.before')
   await append('one', body)
-  return { open, append, client: open() }
+  return { open, append, client: open(), file }
 }
 
 it.each([32, 256])('encodes a %i KiB original once and only converts delivered fragment bytes to base64', async kib => {
@@ -106,4 +108,51 @@ it('rechecks the caller on warm reads and resumes the same cursor after reopenin
   expect(await open().readMessage(next)).toEqual(page)
   const foreign = await fixture('a'.repeat(32 * 1024))
   await expect(foreign.client.readMessage(next)).rejects.toMatchObject({ code: 'INVALID_MESSAGE_FIELD_CURSOR' })
+})
+
+it('drops a warm continuation after restoring a fork of the same journal incarnation', async () => {
+  const { client, append, file } = await fixture('a'.repeat(12_000))
+  const input = { field: 'body' as const, messageId: 'one', maxBytes: 4096 }
+  const first = (await client.readMessage(input))!
+  expect(first.nextCursor).toBeTruthy()
+  await rename(file + '.before', file)
+  await append('one', 'b'.repeat(12_000))
+  await expect(client.readMessage({ ...input, cursor: first.nextCursor! })).rejects.toMatchObject({ code: 'INVALID_MESSAGE_FIELD_CURSOR' })
+})
+
+it('reopens evicted continuations and releases completed windows', async () => {
+  const body = 'b'.repeat(16_000)
+  const { client, append } = await fixture(body)
+  const input = { field: 'body' as const, messageId: 'one', maxBytes: 4096 }
+  const first = (await client.readMessage(input))!
+  const next = { ...input, cursor: first.nextCursor!, maxBytes: 48_000 }
+  for (let i = 0; i < 8; i++) {
+    const messageId = 'extra-' + i
+    await append(messageId, body)
+    expect((await client.readMessage({ ...input, messageId }))?.nextCursor).toBeTruthy()
+  }
+  const stringify = JSON.stringify
+  let loads = 0
+  const calls = vi.spyOn(JSON, 'stringify').mockImplementation((value, replacer, space) => {
+    if (value === body) loads++
+    return stringify(value, replacer, space)
+  })
+  try {
+    const end = await client.readMessage(next)
+    expect(end?.nextCursor).toBeNull()
+    expect(loads).toBe(1)
+    expect(await client.readMessage(next)).toEqual(end)
+    expect(loads).toBe(2)
+  } finally { calls.mockRestore() }
+})
+
+it('keeps a legal long operation id readable when a plaintext selector would overflow the cursor', async () => {
+  const { client, append } = await fixture('small')
+  const id = 'x'.repeat(100_000)
+  await append('short-mid', 'c'.repeat(600_000), 'op-' + id)
+  const input = { operationId: 'op-' + id, field: 'body' as const, maxBytes: 512_000 }
+  const first = parseMessageFieldPage(await client.readMessage(input), input)
+  expect(first.nextCursor).toBeTruthy()
+  const next = { ...input, cursor: first.nextCursor! }
+  expect(parseMessageFieldPage(await client.readMessage(next), next).entry.kind).toBe('fragment')
 })
