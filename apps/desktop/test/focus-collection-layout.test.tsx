@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { chooseField } from './helpers/selection-field'
 import { prepareFocusTopicLauncher } from '../src/renderer/src/lib/focus-group-launcher'
-import { focusTaskTopics } from '../src/renderer/src/lib/focus-task-topics'
+import { focusTaskTopics, topicTaskConfirmed } from '../src/renderer/src/lib/focus-task-topics'
 import { focusScanAction } from './fixtures/focus-scan-actions'
 import { act, useRef } from 'react'
 import type { Root } from 'react-dom/client'
@@ -134,6 +134,49 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount()); host.remove(); later.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   useAppStore.setState(initial, true); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+})
+
+it('shows one project heading and launch entry for a folder with its own managed Topics', async () => {
+  const project = composerConfig.workspaces[0]!
+  const spaceId = directoryIdentity(project.hostId, project.repoPath ?? project.path)
+  const { zoneId } = source(topicBy('a'))
+  useAppStore.setState({ spaceZoneBindings: { ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [spaceId]: true } } } })
+  await render()
+  const frame = laneFor('project').closest<HTMLElement>('[data-project-group-key]')!
+  expect(frame.contains(laneFor('a1'))).toBe(true)
+  expect(frame.contains(laneFor('b1'))).toBe(false)
+  expect(frame.querySelectorAll('.focus-project-launcher-button')).toHaveLength(1)
+  expect(laneFor('a1').querySelector('.focus-project-lanes__label strong')?.textContent).toBe('Topics')
+  expect(mainCards().filter(id => id === 'a1')).toHaveLength(1)
+  expect(laneFor('a1').closest('[data-focus-order-key]')?.getAttribute('data-focus-order-key'))
+    .toBe(focusCollectionPreferenceKey(project.hostId, [spaceId]))
+  expect(frame.querySelectorAll('[aria-label^="Project preferences ·"]')).toHaveLength(1)
+  expect(frame.querySelectorAll('[aria-label^="Group preferences · Topics in"]')).toHaveLength(1)
+  await chooseFocusFilter(host, 'project', focusProjectKey(project.hostId, project.id))
+  expect(mainCards().sort()).toEqual(['a1', 'a2', 'project'])
+  expect(laneFor('a1').closest('[data-project-group-key]')).toBe(frame)
+})
+
+it('keeps the folder project when the same Topic is selected outside its heading', async () => {
+  const project = composerConfig.workspaces[0]!
+  const spaceId = directoryIdentity(project.hostId, project.repoPath ?? project.path)
+  const topic = topicBy('a'), { zoneId } = source(topic)
+  useAppStore.setState({ spaceZoneBindings: { ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [spaceId]: true } } } })
+  const target = focusTaskTopics(useAppStore.getState(), [{ hostId: project.hostId, workspacePath: topic.directoryPath }])
+  expect(target?.categories.map(parent => parent.spaceId)).toEqual([spaceId])
+  expect(topicTaskConfirmed(useAppStore.getState(), target!, target!.categories[0])).toBe(true)
+  useAppStore.setState({ spaceZoneBindings: bindings })
+  expect(topicTaskConfirmed(useAppStore.getState(), target!, target!.categories[0])).toBe(false)
+})
+
+it('matches shared Topics from either original project without moving or repeating the cards', async () => {
+  await render()
+  const shared = laneFor('c1')
+  await chooseFocusFilter(host, 'project', focusProjectKey('local', categories[0]!.spaceId))
+  expect(mainCards().sort()).toEqual(['a1', 'a2', 'b1', 'c1', 'd1', 'needs-you'])
+  await chooseFocusFilter(host, 'project', focusProjectKey('local', categories[1]!.spaceId))
+  expect(mainCards().sort()).toEqual(['c1', 'd1'])
+  expect(laneFor('c1')).toBe(shared)
 })
 
 it('actual Global Focus combines two Topics in one Collection without replacing Agent titles, states or independent Project rows', async () => {
@@ -376,7 +419,7 @@ it('offscreen original pending cards still show their exact Topic without mounti
 it('keeps the original Collection instruction preview while portaled focus defers a confirmed regroup', async () => {
   await render()
   const research = laneFor('a1'), originalCard = card('a1'), before = useAppStore.getState()
-  const trigger = research.querySelector<HTMLButtonElement>('[aria-label="Collection preferences · Research"]')!
+  const trigger = research.querySelector<HTMLButtonElement>('[aria-label="Project preferences · Research"]')!
   expect(trigger).toBeTruthy(); await act(async () => trigger.click()); await settle()
   const panel = document.querySelector<HTMLElement>('[data-focus-project-preferences]')!
   const action = panel.querySelector<HTMLButtonElement>('[data-mote-task-action-id="analyze"]')!
@@ -531,7 +574,7 @@ it('actual Global shares Collection and Project pin order and keyboard movement 
   await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, focus: { ...state.config!.focus!, projects: [projectPin, collectionPin] } } })))
   expect(containerOrder()).toEqual([firstProject.id, 'Research', 'second-project', 'Engineering'])
   vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) => applyConfigEdit(useAppStore.getState().config!, expected!, next))
-  const handle = document.querySelector<HTMLButtonElement>('[aria-label="Reorder pinned collection · Research"]')!
+  const handle = document.querySelector<HTMLButtonElement>('[aria-label="Reorder pinned project · Research"]')!
   expect(handle).not.toBeNull()
   await act(async () => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })))
   expect(containerOrder()).toEqual(['Research', firstProject.id, 'second-project', 'Engineering'])
@@ -552,7 +595,7 @@ it('actual Global shares Collection and Project pin order and keyboard movement 
   for (const field of ['tabs', 'layouts', 'sessions', 'agentComposerDrafts', 'agentFocus'] as const) expect(useAppStore.getState()[field]).toBe(before[field])
 })
 
-it('a Collection appearance draft survives failure and reopens on its exact group beside a namesake', async () => {
+it('a Project appearance draft survives failure and reopens on its exact group beside a namesake', async () => {
   const { firstProject, before } = await independentContainerScene()
   const projectPreference = { key: focusProjectKey('local', firstProject.id), pinned: true, note: 'Keep this route', color: 'green' as const, collapsed: false }
   const siblingPreference = { key: focusCollectionPreferenceKey('local', [categories[1]!.spaceId]), pinned: false, note: 'Other team', color: 'blue' as const, collapsed: null }
@@ -570,29 +613,29 @@ it('a Collection appearance draft survives failure and reopens on its exact grou
     await act(async () => button!.click())
   }
   async function openOriginal() {
-    await press('Collection preferences · Research', laneFor('hot-topic'))
-    await press('Collection appearance')
+    await press('Project preferences · Research', laneFor('hot-topic'))
+    await press('Project appearance')
   }
-  const noteInput = () => document.querySelector<HTMLInputElement>('[aria-label="Collection note"]')!
-  const pinInput = () => document.querySelector<HTMLInputElement>('[aria-label="Pin collection"]')!
-  const amber = () => document.querySelector('[aria-label="Collection color · amber"]')
-  expect(document.querySelectorAll('[aria-label="Collection preferences · Research"]')).toHaveLength(2)
+  const noteInput = () => document.querySelector<HTMLInputElement>('[aria-label="Project note"]')!
+  const pinInput = () => document.querySelector<HTMLInputElement>('[aria-label="Pin project"]')!
+  const amber = () => document.querySelector('[aria-label="Project color · amber"]')
+  expect(document.querySelectorAll('[aria-label="Project preferences · Research"]')).toHaveLength(2)
   await openOriginal()
-  await press('Pin collection')
+  await press('Pin project')
   expect(noteInput()).not.toBeNull()
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(noteInput(), 'Review every Friday')
     noteInput().dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await press('Collection color · amber')
-  await press('Save collection preferences')
+  await press('Project color · amber')
+  await press('Save project preferences')
   expect(document.querySelector('[data-focus-project-preferences]')?.textContent).toContain('Original configuration disk failed')
   expect(pinInput().checked).toBe(true)
   expect(noteInput().value).toBe('Review every Friday')
   expect(amber()?.getAttribute('aria-pressed')).toBe('true')
   expect(useAppStore.getState().config?.focus?.projects).toEqual(original)
 
-  await press('Save collection preferences')
+  await press('Save project preferences')
   expect(save).toHaveBeenCalledTimes(2)
   expect(savedConfig.focus?.projects).toEqual([...original, {
     key: focusCollectionPreferenceKey('local', [categories[0]!.spaceId]), pinned: true, note: 'Review every Friday', color: 'amber', collapsed: null,
@@ -750,7 +793,7 @@ async function clickDerive(selector: string) {
   await settle()
 }
 async function reviewCollectionTask() {
-  await clickDerive('[aria-label="Collection preferences · Research"]')
+  await clickDerive('[aria-label="Project preferences · Research"]')
   await clickDerive('[data-mote-task-action-id="organize"]')
   if (!document.querySelector('[data-derive-target="new-agent"][aria-pressed="true"]')) await clickDerive('[data-derive-target="new-agent"]')
   expect(document.querySelector('[data-derived-page]')).toBeTruthy()
@@ -828,7 +871,7 @@ it('does not redirect a Collection task to a same-name replacement while its rev
   await clickDerive('[data-task-confirm]')
   expect(create).not.toHaveBeenCalled()
   expect(useAppStore.getState().tabs).toBe(original.tabs)
-  expect(document.querySelector('[data-derived-page]')?.textContent).toContain('original Topic or Collection changed')
+  expect(document.querySelector('[data-derived-page]')?.textContent).toContain('original Topic or project changed')
 })
 
 it('keeps every original Topic of one multi-location Agent and allows correcting the shared category', async () => {
@@ -839,10 +882,10 @@ it('keeps every original Topic of one multi-location Agent and allows correcting
     topics: group.collection!.topics.map(lane => ({ ...lane, contextRefs: refs })) } }
   expect(focusTaskTopics(state, [], both)?.topics.map(item => item.topicId).sort()).toEqual([topicBy('c').id, topicBy('d').id].sort())
   await render()
-  await clickDerive('[aria-label^="Collection preferences · Multiple Collections"]')
+  await clickDerive('[aria-label^="Group preferences · Multiple projects"]')
   await clickDerive('[data-mote-task-action-id="organize"]')
   if (!document.querySelector('[data-derive-target="new-agent"][aria-pressed="true"]')) await clickDerive('[data-derive-target="new-agent"]')
-  const field = () => document.querySelector<HTMLButtonElement>('[aria-label="Collection for new Topic"]')!
+  const field = () => document.querySelector<HTMLButtonElement>('[aria-label="Project for new Topic"]')!
   expect(document.querySelector('[aria-label="Project for new Agent"]')).toBeNull()
   for (const category of categories.slice(0, 2)) {
     await chooseField(field(), category.spaceId)
@@ -877,7 +920,7 @@ it.each([true, false])('rechecks all original bindings of a single Topic and ope
     { ...binding, relations: { [categories[0]!.spaceId]: true } }
   ]) {
     useAppStore.setState({ spaceZoneBindings: { ...bindings, [zone]: changed } })
-    await expect(prepare()).rejects.toThrow('original Topic or Collection changed')
+    await expect(prepare()).rejects.toThrow('original Topic or project changed')
     expect(useAppStore.getState().tabs).toBe(state.tabs)
   }
   useAppStore.setState({ spaceZoneBindings: bindings })

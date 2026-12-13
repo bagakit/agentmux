@@ -58,7 +58,7 @@ function Heading({ project }: { project: FocusLauncherProject }) {
   const launcher = useFocusProjectLauncher(() => true)
   return <><FocusProjectLauncherButton project={project} onOpen={launcher.open} />{launcher.panel}</>
 }
-function topicProject(items = [target], match?: typeof target) {
+function topicProject(items = [other], match?: typeof target) {
   const [lane] = deriveFocusCollectionLanes(items.map(topic => ({ id: topic.id, workspaceId: scratch.id, hostId: scratch.hostId,
     projectId: '', projectWorkspaceId: null, objectKind: 'topic', topicId: topic.id, name: 'Earlier label',
     summary: null, recovery: null, path: topic.identityDirectoryPath, labels: [], activeAgentRefs: [], contextRefs: [{ hostId: scratch.hostId, id: topic.id }] })),
@@ -112,14 +112,21 @@ beforeEach(async () => {
   await initializeSpatialControlFixture(topics)
 })
 
+it('offers only an original shared Topic from its multi-project group', () => {
+  const project = topicProject([target])
+  expect(project.collection.categories.map(item => item.spaceId).sort()).toEqual([category.spaceId, folderProject.key].sort())
+  expect(focusLauncherTargets(project).map(item => item.topicId)).toEqual([target.id])
+})
+
 it('preserves a selected Topic after a Focus search hides its card', async () => {
-  const project = topicProject([other, target], target)
-  expect(project.collection.topics.map(item => item.topicId)).toEqual([target.id])
+  const project = topicProject([other, target], other)
+  expect(project.collection.topics.map(item => item.topicId)).toEqual([other.id])
+  useAppStore.setState({ workbenchSpaceSelection: selectedHome })
   const launch = vi.spyOn(api.sessions, 'launchAgent')
   await dom.render(<Heading project={project} />)
   await dom.click('.focus-project-launcher-button')
-  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(other.title)
-  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(other.physicalDirectoryPath)
+  expect(dom.container.querySelector('.launcher-environment h2')?.textContent).toBe(target.title)
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(target.physicalDirectoryPath)
   await dom.click('[aria-label="New tab location"]')
   expect([...document.querySelectorAll('[role=option]')].map(option => option.textContent)).toEqual([target.title, other.title])
   expect(launch).not.toHaveBeenCalled()

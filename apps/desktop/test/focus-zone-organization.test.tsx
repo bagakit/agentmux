@@ -85,7 +85,7 @@ it('an unconfigured Collection uses sections and its original preferences presen
  expect(frame.dataset.focusZonePresentation).toBe('sections')
  expect(frame.querySelectorAll('[data-focus-topic-section]')).toHaveLength(2)
  expect(frame.querySelector('[data-focus-zone-footer]')).toBeNull()
- await click('Collection preferences · Research')
+ await click('Project preferences · Research')
  expect(document.querySelector('[data-focus-project-preferences] button[data-focus-zone-presentation="sections"]')?.getAttribute('aria-pressed')).toBe('true')
  expect(button('Default Zone layout · Research').getAttribute('title')).toContain('Sections')
  expect(useAppStore.getState().config?.focus?.topicPresentation).toBeUndefined()
@@ -94,7 +94,7 @@ it('an unconfigured Collection uses sections and its original preferences presen
 it('actual Collection retains authored global choice, then exact override and default reset use the same original Topic cards',async()=>{
  configSave(); const frame=await collection(true,false,'cards'); expect(frame.dataset.focusZonePresentation).toBe('cards')
  const a=card('task-Alpha'); expect(a).not.toBeNull(); expect(frame.querySelectorAll('[data-focus-zone-footer]')).toHaveLength(2)
- await click('Collection preferences · Research')
+ await click('Project preferences · Research')
  await click('Sections · Research')
  expect(frame.dataset.focusZonePresentation).toBe('sections'); expect(card('task-Alpha')).toBe(a)
  expect(button('Zone layout · Sections · Research')).toBeTruthy()
@@ -109,10 +109,10 @@ it('unknown and multiple original Collections never save a guessed unique identi
  const frame=await collection(false,true)
  expect(frame.dataset.focusContainerKey).toBeUndefined(); expect(frame.dataset.focusZonePresentation).toBe('sections'); expect(card('task-Beta')).not.toBeNull()
  expect(frame.querySelector('button[data-focus-zone-presentation]')).toBeNull()
- expect(frame.querySelector('.focus-zone-layout__unavailable')?.getAttribute('title')).toContain('one confirmed Collection')
- await click('Collection preferences · Research')
+ expect(frame.querySelector('.focus-zone-layout__unavailable')?.getAttribute('title')).toContain('one confirmed project')
+ await click('Group preferences · Research')
  const menu=document.querySelector('[data-focus-project-preferences]')!
- expect(menu.textContent).toContain('one confirmed Collection')
+ expect(menu.textContent).toContain('one confirmed project')
  expect(menu.querySelector('[data-focus-zone-presentation]')).toBeNull()
 })
 it('real mounted header merges another container and a concurrent project note without writing the unrelated fields',async()=>{

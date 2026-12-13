@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import type { SpaceObjectImageTarget } from '@agentmux/core/object-avatar'
 import type { ExecutionHost } from '@agentmux/core'
 import type { TopicCategory } from '@agentmux/core/control'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
@@ -184,7 +185,7 @@ afterEach(async () => {
 
 it('actual Collection title opens the shared Category menu by pointer and keyboard without left-click effects, and copies its original Space', async () => {
   await render(); const before = preservation(), original = await open('alpha')
-  expect(items().map(node => node.textContent?.trim())).toEqual(['Change avatar…', 'Rename project…', 'Copy project link', 'Collapse Collection'])
+  expect(items().map(node => node.textContent?.trim())).toEqual(['Change avatar…', 'Rename project…', 'Copy project link', 'Collapse project'])
   await click(item('Copy project link')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(formatSpaceAddress({ spaceId: research.spaceId }))
   await until(() => document.activeElement === original)
@@ -250,7 +251,7 @@ it('remote same-ID/same-revision Category only copies its exact Space and never 
   const original = host.querySelector<HTMLElement>('.focus-project-lanes__axis')!
   await act(async () => { original.focus(); original.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, shiftKey: true, key: 'F10' })) })
   await until(() => menus().length > 0)
-  expect(items().map(node => node.textContent?.trim())).toEqual(['Copy project link', 'Collapse Collection'])
+  expect(items().map(node => node.textContent?.trim())).toEqual(['Copy project link', 'Collapse project'])
   await click(item('Copy project link')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(formatSpaceAddress({ spaceId: remoteCategory.spaceId }))
   expect(api.topics.call).not.toHaveBeenCalled(); expect(vi.mocked(api.objectAvatars.call).mock.calls.filter(([method]) => method === 'space.object.avatar.save')).toHaveLength(0)
@@ -271,7 +272,7 @@ it('unknown membership exposes only the original Collection fold action and neve
 it('a confirmed real default unclassified Category retains its original object menu independently from unknown membership', async () => {
   await render(); expect(lane('unclassified')).not.toBe(lane('unknown'))
   const before = preservation(), original = await open('unclassified', true)
-  expect(items().map(node => node.textContent?.trim())).toEqual(['Change avatar…', 'Rename project…', 'Copy project link', 'Collapse Collection'])
+  expect(items().map(node => node.textContent?.trim())).toEqual(['Change avatar…', 'Rename project…', 'Copy project link', 'Collapse project'])
   await click(item('Copy project link')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(formatSpaceAddress({ spaceId: unclassified.spaceId }))
   await until(() => document.activeElement === original); preserved(before)
@@ -307,7 +308,10 @@ it('Category Picker is the original shared editor and cancelling it preserves th
 it('saving a preset through the original Category heading Picker updates that exact heading, and a saved image reads only its original asset', async () => {
   const saved = vi.fn(async (next: AppConfig, writeAttempted: () => void) => { writeAttempted(); config = structuredClone(next); return config })
   const configOwner = new ConfigOwner({ read: () => config, save: saved, publish: value => { config = value } })
-  const resolver = async target => owner.categoryAppearanceDirectory(target.categoryId, target.objectKey)
+  const resolver = async (target: SpaceObjectImageTarget) => {
+    if (target.kind !== 'category') throw new Error('Unexpected image target')
+    return owner.categoryAppearanceDirectory(target.categoryId, target.objectKey)
+  }
   const avatars = new SpaceObjectAvatarOwner(configOwner, { async confirmSaved() {} }, new SpaceObjectImages(resolver), resolver)
   vi.mocked(api.objectAvatars.call).mockImplementation((method, value) => avatars.call(method, value, { actor: { kind: 'user', id: 'trusted-private-heading' }, async assertCurrent() {} }))
   vi.spyOn(api.config, 'get').mockImplementation(async () => config)
@@ -420,7 +424,7 @@ it('the actual Settings example stays isolated when example IDs collide with rea
   const collisions: WorkspaceRecord[] = ['Atlas', 'Studio', 'Review', 'Research'].map((name, index) => ({
     id: 'example-' + index, name, path: join(fixtureRoot, 'real-example-project-' + index), hostId: 'example', kind: 'folder'
   }))
-  config = { ...config, hosts: [...config.hosts, { id: 'example', kind: 'local', label: 'A real configured resource Host' }],
+  config = { ...config, hosts: [...config.hosts, { id: 'example', kind: 'ssh', hostname: 'example.invalid', label: 'A real configured resource Host' }],
     workspaces: [...config.workspaces, ...collisions, { id: 'example-topic-home', name: 'Example Topics', path: '/example/topics', hostId: 'example', kind: 'folder' }] }
   useAppStore.setState(state => ({ config, layouts: { ...state.layouts, ...Object.fromEntries(collisions.map(value => [value.id, createWorkspaceLayout('real:' + value.id)])) },
     topicCategories: [...state.topicCategories, { categoryId: '33333333-3333-4333-8333-333333333333', spaceId: 'example-collection', hostId: 'example', title: 'Workspace tools', directoryPath: '/example/collections/workspace-tools', revision: research.revision }] }))

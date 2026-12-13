@@ -56,7 +56,7 @@ it('the original GUI changes the shared Collection example immediately, then sav
   expect(useAppStore.getState().config?.focus?.topicPresentation).toBe('cards')
   expect(save).toHaveBeenCalledOnce(); expect(saveButton().disabled).toBe(true)
   expect(focusSettingsModule.savedSummary(f.owner.current)).toContain('Topics on cards')
-  expect(focusSettingsModule.searchTargets.some(target => target.id === 'topic-presentation' && target.keywords.includes('collection'))).toBe(true)
+  expect(focusSettingsModule.searchTargets.some(target => target.id === 'topic-presentation' && target.keywords.includes('project') && target.title === 'Topics in projects')).toBe(true)
 })
 
 it('a real authored-field conflict preserves the Topic draft and original baseline instead of publishing another choice', async () => {

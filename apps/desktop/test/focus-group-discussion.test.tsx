@@ -273,7 +273,7 @@ it('New Agent prepares the exact non-active project Launcher with its own prompt
   expect(tab.workspaceId).toBe(project.id); expect(surface).toMatchObject({ kind: 'launcher', workspaceId: project.id })
   const prompt = state.agentComposerDrafts[surface.regionId]
   expect(prompt).toBe(getAmuxProtocolTemplate('focus-task', 'organize'))
-  expect(prompt).toContain('哪个项目或 Collection、选中和核实了多少会话')
+  expect(prompt).toContain('涉及哪些项目、选中和核实了多少会话')
   expect(prompt).toContain('有明确重复交付才建议合并')
   expect(prompt).toContain('已有授权、条件可用就当场验收')
   expect(prompt).toContain('对应候选的正式回执和结项状态')
