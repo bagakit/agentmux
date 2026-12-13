@@ -53,8 +53,14 @@ describe('ContinuousProgressScheduler', () => {
     const claim = s.claimTick(loop.loopId)
     expect(claim?.tickId).toBe('id-2')
     expect(s.claimTick(loop.loopId)).toBeNull()
+    s.replace(loop.loopId, { ...claim!.loop, lastOutcome: 'sent' })
     now = 1200
     expect(s.claimTick(loop.loopId)?.tickId).toBe('id-3')
+    expect(s.get(loop.loopId)?.lastOutcome).toBeUndefined()
+    const restored = new ContinuousProgressScheduler()
+    restored.restore(s.list())
+    expect(restored.get(loop.loopId)?.lastTickAt).toBe(now)
+    expect(restored.get(loop.loopId)?.lastOutcome).toBeUndefined()
   })
   it('persists lifecycle through restore and pause/resume/stop', () => {
     let now = 0
