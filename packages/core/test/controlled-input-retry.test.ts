@@ -11,6 +11,7 @@ import { originalInputCanRejoin, projectInputReceipt } from '../src/input-receip
 import { AgentMuxClient } from '../src/client.js'
 import type { AgentMuxClientEventPublisher } from '../src/client-event-publisher.js'
 import { AgentMuxError } from '../src/errors.js'
+import { nativeInputObservationUnavailable } from '../src/prompt-preparation.js'
 import { parseAgentInputMailboxPage } from '../src/agent-input-mailbox-codec.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
@@ -46,13 +47,13 @@ async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single'
   })
   const nativeWrites = vi.fn<AgentProviderPreparedNativeInput['send']>(async () => mode === 'refuse'
     ? { outcome: 'not-applied', errorCode: -32600 } : plan === 'queue' ? { outcome: 'admitted', queuedSubmissionId: 'queued-native' } : { outcome: 'admitted', turnId: 'original-native-turn' })
-  const install = async () => {
-    const inner = client as unknown as typeof h.inner
+  const install = async (target = client) => {
+    const inner = target as unknown as typeof h.inner
     await inner.registry.load('local'); inner.connected = true
     inner.kernel.isConnected = () => true; inner.kernel.identity = () => ({ daemonInstanceId: 'fixture-runtime', protocolVersion: 1, buildIdentity: 'fixture' })
     inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), ...(usesNative ? { pid: 1234 } : {}) })); inner.kernel.input = writes; inner.kernel.stop = vi.fn(async () => ({ disposition: 'graceful' as const }))
-    if (plan === 'single') vi.spyOn(client.providers.get('codex'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
-    if (usesNative) client.providers.get('codex').prepareNativeInput = async (context, selected) => {
+    if (plan === 'single') vi.spyOn(target.providers.get('codex'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
+    if (usesNative) target.providers.get('codex').prepareNativeInput = async (context, selected) => {
       expect(context.nativeActor).toEqual(nativeActor)
       expect(selected).toMatchObject({ providerId: 'codex', nativeSessionId: nativeHandle.sessionId })
       return { plan: { kind: 'native-rpc', protocolId: nativeActor.protocolId, actorId: nativeActor.actorId,
@@ -78,7 +79,7 @@ async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single'
   await server.start(); cleanup.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   let peer = await connectHostedAgentMux({ rpc }); cleanup.push(async () => { await peer.dispose(); hosted.dispose(); if (client !== h.client) await client.dispose() })
-  const settled = (): Promise<void> => Reflect.get(client, 'inputWaitingRecipients').waitForIdle()
+  const settled = (target = client): Promise<void> => Reflect.get(target, 'inputWaitingRecipients').waitForIdle()
   const key = { kind: 'message' as const, agentSessionId: 'recipient', expectedRun: old.run, messageId: 'original-message' }
   const read = async () => (await rpc.call('agent.input.inspect', { key })).input!
   const submit = async () => {
@@ -130,7 +131,7 @@ async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single'
     delete next.promptCompletionAdmission; delete next.terminalPromptSubmission
     await h.store.compareAndSwap(previous, next); await (client as unknown as typeof h.inner).registry.load('local')
   }
-  return { ...h, get client() { return client }, key, old, read, submit, rejoin, wireMailboxes, recipientRejoin, reopen, resumeFacts, rpc, settled, writes, nativeWrites, assertCurrent,
+  return { ...h, get client() { return client }, key, old, read, submit, rejoin, wireMailboxes, recipientRejoin, reopen, resumeFacts, rpc, settled, writes, nativeWrites, assertCurrent, install,
     setMode(value: typeof mode) { mode = value }, revoke() { authorized = false }, expireAfterNextCheck() { expireAfterCheck = true },
     disconnect() { Reflect.set(client, 'connected', false) },
     advanceCursor: () => baseInput(activeRun, { operationId: 'independent-terminal-input', expectedByte: h.run(activeRun).acceptedInputBytes!, data: 'intervening input' }),
@@ -783,14 +784,16 @@ it.each([true, false])('scopes a stop to its original observation after a same-g
   expect(h.writes).not.toHaveBeenCalled()
 })
 
-it.each(['during', 'after', 'stopped', 'held'] as const)('coalesces rejoin on the original unclaimed native handoff (%s)', async when => {
+// A failure after the durable gate but before claiming the Session. A generic
+// interruption needs an explicit rejoin. A transport outage can heal by itself.
+async function unclaimedNativeHandoff(errorCode = 'AGENT_PROMPT_INPUT_UNCONFIRMED') {
   const h = await fixture('queue')
   h.setMode('accept')
   const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
   const authorize = queue.authorizeInputDispatch.bind(queue)
   vi.spyOn(queue, 'authorizeInputDispatch').mockImplementationOnce(async (...args) => {
     await authorize(...args)
-    throw new AgentMuxError('Interrupted between gate commit and Session claim', 'CTXMUX_UNAVAILABLE')
+    throw new AgentMuxError('Interrupted between gate commit and Session claim', errorCode)
   })
   const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId: 'original-gated' }
   await h.client.submitAgentPrompt({ agentSessionId: 'recipient', expectedRun: h.old.run, operationId: key.submissionId,
@@ -798,9 +801,168 @@ it.each(['during', 'after', 'stopped', 'held'] as const)('coalesces rejoin on th
   await h.settled()
   const read = async () => (await h.client.inspectAgentInput({ key }))!
   const original = await read()
-  expect(original).toMatchObject({ control: { state: 'dispatch-authorized', gateId: expect.any(String) },
-    admission: null, continuation: 'continue-handoff' })
+  expect(original).toMatchObject({ control: { state: 'dispatch-authorized', gateId: expect.any(String) }, admission: null })
   expect(h.nativeWrites).not.toHaveBeenCalled()
+  return { h, queue, key, read, original }
+}
+
+function nativeGap(phase: 'listener' | 'queue-source' | 'untyped') {
+  const message = 'Temporary native observation gap', code = 'AGENT_NATIVE_INPUT_UNAVAILABLE'
+  return phase === 'untyped' ? new AgentMuxError(message, code) : nativeInputObservationUnavailable(message, code, phase)
+}
+
+it.each(['healthy', 'stale'] as const)('resumes an interrupted original native gate without a second grant or wake (%s)', async mode => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const { h, key, read, original } = await unclaimedNativeHandoff('CTXMUX_UNAVAILABLE')
+    if (mode === 'stale') {
+      vi.mocked(h.inner.kernel.status as (id: string) => Promise<unknown>)
+        .mockRejectedValueOnce(new AgentMuxError('Snapshot is stale on reconnect', 'STALE_AGENT_SESSION'))
+      await vi.advanceTimersByTimeAsync(500)
+      await h.settled()
+      expect(await read()).toMatchObject({ ref: original.ref, control: original.control, admission: null })
+      expect(h.nativeWrites).not.toHaveBeenCalled()
+    }
+    await vi.advanceTimersByTimeAsync(500)
+    await h.settled()
+    expect(await read()).toMatchObject({ status: 'admitted', ref: original.ref, control: original.control,
+      admission: { admission: { inputDispatch: { ref: original.ref, gateId: original.control.gateId } } } })
+    expect(h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))).toEqual([key])
+    expect(h.writes).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['listener', 'queue-source', 'stop', 'untyped'] as const)(
+  'rechecks a manually rejoined native handoff through a silent %s gap', async mode => {
+    const { h, key, read, original } = await unclaimedNativeHandoff()
+    await h.reopen()
+    const provider = h.client.providers.get('codex'), prepare = provider.prepareNativeInput!
+    const observed = vi.fn(prepare).mockRejectedValue(nativeGap(mode === 'stop' ? 'listener' : mode))
+    provider.prepareNativeInput = observed
+    const stopped = mode === 'stop', retry = mode !== 'untyped' && !stopped
+    const tick = async (delay: number) => { await vi.advanceTimersByTimeAsync(delay); await h.settled() }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await h.client.rejoinAgentInputWaiting({ ref: original.ref, scope: 'wake-only' })
+      await h.settled()
+      expect(observed).toHaveBeenCalledTimes(1)
+      expect(originalInputCanRejoin(await read())).toBe(mode === 'untyped')
+      if (stopped) expect(await h.client.stopAgentInputWaiting({ ref: original.ref, cancelOperationId: 'stop-gap' }))
+        .toMatchObject({ outcome: 'observation-stopped' })
+      for (const delay of [500, 1_000, 2_000, 4_000, 8_000, 60_000]) await tick(delay)
+      expect(observed).toHaveBeenCalledTimes(retry ? 6 : 1)
+      expect(h.nativeWrites).not.toHaveBeenCalled()
+      observed.mockImplementation(prepare)
+      await tick(30_000)
+      expect(observed).toHaveBeenCalledTimes(retry ? 7 : 1)
+      expect(await read()).toMatchObject({ ref: original.ref, control: original.control,
+        ...(retry ? { status: 'admitted', admission: { admission: { inputDispatch: { gateId: original.control.gateId } } } }
+          : { admission: null, continuation: 'continue-handoff' }) })
+      await tick(180_000)
+      expect(observed).toHaveBeenCalledTimes(retry ? 7 : 1)
+      expect(h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))).toEqual(retry ? [key] : [])
+      expect(h.writes).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+it('retires a manually rejoined native handoff when another Core claims it during the gap', async () => {
+  const { h, key, read, original } = await unclaimedNativeHandoff()
+  const provider = h.client.providers.get('codex')
+  const other = new AgentMuxClient({ store: h.store, providers: [{ ...provider }] })
+  cleanup.push(() => other.dispose())
+  await h.install(other)
+  const gap = vi.fn(provider.prepareNativeInput!).mockRejectedValueOnce(nativeGap('listener'))
+  provider.prepareNativeInput = gap
+  const wake = { ref: original.ref, scope: 'wake-only' as const }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.client.rejoinAgentInputWaiting(wake)
+    await h.settled()
+    expect(originalInputCanRejoin(await read())).toBe(false)
+    expect(h.nativeWrites).not.toHaveBeenCalled()
+    await other.rejoinAgentInputWaiting(wake)
+    await h.settled(other)
+    expect(await read()).toMatchObject({ ref: original.ref, control: original.control, status: 'admitted' })
+    for (const delay of [500, 180_000]) { await vi.advanceTimersByTimeAsync(delay); await h.settled() }
+    expect(gap).toHaveBeenCalledTimes(1)
+    expect(h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))).toEqual([key])
+    expect(h.writes).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+async function submitThroughNativeClaim(h: Awaited<ReturnType<typeof fixture>>) {
+  const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId: 'native-check' }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.client.submitAgentPrompt({ agentSessionId: 'recipient', expectedRun: h.old.run, operationId: key.submissionId,
+      prompt: 'Original native input', authorHuman: true, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+    await h.settled()
+    for (const delay of [500, 90_000]) { await vi.advanceTimersByTimeAsync(delay); await h.settled() }
+    const result = (await h.client.inspectAgentInput({ key }))!
+    const first = await h.client.inspectAgentPromptSubmission(key)
+    const sends = h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))
+    expect(h.writes).not.toHaveBeenCalled()
+    return { key, first, result, sends }
+  } finally { vi.useRealTimers() }
+}
+
+it.each(['listener', 'queue-source', 'persistent', 'untyped', 'runtime'] as const)(
+  'limits native automatic successors to one after a confirmed pre-send gap (%s)', async mode => {
+    const h = await fixture('queue')
+    h.setMode('accept')
+    const provider = h.client.providers.get('codex'), prepare = provider.prepareNativeInput!
+    const gap = nativeGap(mode === 'persistent' || mode === 'runtime' ? 'listener' : mode)
+    const persistent = mode === 'persistent'
+    const attempts = vi.fn(prepare).mockImplementation(async (...args) => {
+      const prepared = await prepare(...args)
+      return { ...prepared, assertCurrent: async () => {
+        // Fail only after a durable claim, never the initial plan verification.
+        const claim = (await h.store.readMetadata('recipient'))?.promptCompletionAdmission
+        if (claim?.transport === 'native' && claim.native.outcome === 'claimed') {
+          if (!persistent) attempts.mockImplementation(prepare)
+          if (mode === 'runtime') {
+            vi.mocked(h.inner.kernel.status as (id: string) => Promise<unknown>)
+              .mockRejectedValueOnce(new AgentMuxError('Runtime disconnected before send', 'CTXMUX_UNAVAILABLE'))
+            return prepared.assertCurrent()
+          }
+          throw gap
+        }
+        return prepared.assertCurrent()
+      } }
+    })
+    provider.prepareNativeInput = attempts
+    const { key, first, result, sends } = await submitThroughNativeClaim(h)
+    expect(first?.admission).toMatchObject({ transport: 'native', native: { outcome: 'not-applied' } })
+    if (mode === 'untyped') {
+      expect(result).toMatchObject({ key, ref: { waitGeneration: 1 }, status: 'not-applied' })
+      expect(attempts).toHaveBeenCalledTimes(1)
+      expect(sends).toEqual([])
+      return
+    }
+    expect(result).toMatchObject({ key, ref: { waitGeneration: 2 }, status: persistent ? 'not-applied' : 'admitted',
+      control: { retry: { previousKey: key, previousGateId: first!.admission!.inputDispatch!.gateId, previousWaitGeneration: 1 } } })
+    expect(attempts).toHaveBeenCalledTimes(2)
+    expect(sends).toEqual(persistent ? [] : [result.control.deliveryKey])
+  })
+
+it.each(['lost-ack', 'actor-refusal'] as const)(
+  'disallows native automatic successors after entering send (%s)', async mode => {
+    const h = await fixture('queue')
+    const lost = mode === 'lost-ack'
+    h.setMode(lost ? 'accept' : 'refuse')
+    if (lost) h.nativeWrites.mockRejectedValueOnce(nativeGap('listener'))
+    const attempts = vi.spyOn(h.client.providers.get('codex'), 'prepareNativeInput')
+    const { key, first, result, sends } = await submitThroughNativeClaim(h)
+    const outcome = lost ? 'unknown' : 'not-applied'
+    expect(first?.admission).toMatchObject({ transport: 'native', native: { outcome } })
+    expect(result).toMatchObject({ key, ref: { waitGeneration: 1 }, status: outcome })
+    expect(attempts).toHaveBeenCalledTimes(1)
+    expect(sends).toEqual([key])
+  })
+
+it.each(['during', 'after', 'stopped', 'held'] as const)('coalesces rejoin on the original unclaimed native handoff (%s)', async when => {
+  const { h, queue, key, read, original } = await unclaimedNativeHandoff()
+  expect(original.continuation).toBe('continue-handoff')
   if (when === 'held') await queue['holdRestoredInputs']('restore-handoff', 'a'.repeat(64), 'b'.repeat(64))
   await h.reopen()
 
@@ -1095,11 +1257,18 @@ it.each(['parked', 'stopped'] as const)('bounds native checks and lets a real ad
     }
     expect(gap).toHaveBeenCalledTimes(mode === 'stopped' ? 1 : 6)
     expect(h.nativeWrites).not.toHaveBeenCalled()
+    if (mode === 'parked') {
+      // A successful PTY write on this same Run says nothing about its native listener.
+      vi.spyOn(provider, 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
+      expect((await manualInput(h)).status).toBe('terminal-confirmed')
+      expect(gap).toHaveBeenCalledTimes(6)
+      expect((await read()).status).toBe('waiting')
+    }
     gap.mockImplementation(prepare)
     await submit('second-question')
     expect((await read()).status).toBe(mode === 'stopped' ? 'stopped' : 'admitted')
     expect(h.nativeWrites).toHaveBeenCalledTimes(mode === 'stopped' ? 1 : 2)
-    expect(h.writes).not.toHaveBeenCalled()
+    expect(h.writes).toHaveBeenCalledTimes(mode === 'parked' ? 1 : 0)
   } finally { vi.useRealTimers() }
 })
 

@@ -418,7 +418,10 @@
     "routed-message-fields": "packages/core/test/a2a-message-metadata.test.ts",
     "context-message-content": "packages/core/test/context-message-content.test.ts",
     "input-retry-rollback": "packages/core/test/input-retry-rollback.test.ts",
-    "input-restore-progress": "packages/core/test/input-waiting-restore.test.ts"
+    "input-restore-progress": "packages/core/test/input-waiting-restore.test.ts",
+    "input-network-recovery": "packages/core/test/input-network-recovery.test.ts",
+    "hosted-input-recovery": "packages/core/test/hosted-input-recovery.test.ts",
+    "hosted-input-relay-recovery": "packages/core/test/hosted-input-relay-recovery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -512,7 +515,10 @@
       "message-field-cost",
       "message-position-cost",
       "input-retry-rollback",
-      "input-restore-progress"
+      "input-restore-progress",
+      "input-network-recovery",
+      "hosted-input-recovery",
+      "hosted-input-relay-recovery"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -562,7 +568,10 @@
       "project-template-contract",
       "recovery-dispatch-ownership",
       "routed-message-fields",
-      "input-restore-progress"
+      "input-restore-progress",
+      "input-network-recovery",
+      "hosted-input-recovery",
+      "hosted-input-relay-recovery"
     ],
     "disk": [
       "control-listener-recovery",
@@ -617,7 +626,8 @@
       "message-journal-recovery",
       "message-field-cost",
       "message-position-cost",
-      "input-retry-rollback"
+      "input-retry-rollback",
+      "input-network-recovery"
     ],
     "memory": [
       "automation-inventory",
@@ -645,5 +655,5 @@
       "message-field-cost"
     ]
   },
-  "revision": "9fe685d273ad2ca01a41a6b5899e3470e3ec06670c17785b622f935d7bf61c87"
+  "revision": "4b73c0db1efc52dcbdfdb8deab49f64ea38c10407261f0d03301417a8813dc32"
 }

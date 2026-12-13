@@ -63,7 +63,8 @@ async function fixture() {
   const original = (await h.store.readMetadata('recipient'))!
   await h.store.compareAndSwapMetadata(original, { ...original, nativeHandle })
   await h.inner.registry.load('local')
-  let client = h.client, currentRun = original.run.runId, serial = 0, loseReply = false
+  let client = h.client, currentRun = original.run.runId, serial = 0
+  let lostReply: Error | undefined
   const ended = new Set<string>(), beforeWrites: AgentInputJournalEntry[] = []
   const baseInput = h.inner.kernel.input as (id: string, input: { operationId: string; expectedByte: number; data: string }) => Promise<unknown>
   const queue = Reflect.get(client, 'messageQueue') as DurableAgentMuxMessageQueue
@@ -82,7 +83,7 @@ async function fixture() {
       if (entry) beforeWrites.push(structuredClone(entry))
     }
     const reply = await baseInput(id, op)
-    if (loseReply) throw new Error('The original Runtime reply was lost after applying its bytes')
+    if (lostReply) throw lostReply
     return reply
   })
   const installRuntime = async (owner: AgentMuxClient, connected: boolean) => {
@@ -173,7 +174,8 @@ async function fixture() {
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   const read = async (id: string) => (await rpc.call('agent.input.inspect', { key: key(id) })).input!
   return { ...h, get client() { return client }, original, nativeHandle, queue, key, input, wire, save, resumeFacts, resume, reopen, wake, settled, writes, beforeWrites, rpc, read, endpoint: server.path,
-    loseReply: () => { loseReply = true }, connect: () => { Reflect.set(client, 'connected', true) } }
+    loseReply: (error = new Error('The original Runtime reply was lost after applying its bytes')) => { lostReply = error },
+    connect: () => { Reflect.set(client, 'connected', true) } }
 }
 
 it.each(['same Run', 'semantic resume', 'semantic conversation', 'unverified target'])('rechecks the original input after its first queue write fails with %s', async target => {
@@ -884,8 +886,9 @@ it.each(['stopped', 'authorized-unknown'] as const)('does not reconstruct a %s w
   expect(receipt.control.deliveryKey).toBeUndefined()
 })
 
-it('retains an actual unknown original byte claim across semantic recovery without dispatching it again', async () => {
-  const h = await fixture(); h.connect(); h.loseReply()
+it.each(['generic', 'CTXMUX_UNAVAILABLE'] as const)('retains an actual unknown original byte claim across semantic recovery without dispatching it again (%s)', async failure => {
+  const h = await fixture(); h.connect()
+  h.loseReply(failure === 'generic' ? undefined : new AgentMuxError('Runtime reply unavailable after the write', failure))
   const saved = await h.client.submitAgentPrompt(h.input('unknown-applied')) as AgentInputSubmissionReceipt
   await h.settled()
   expect(await h.read('unknown-applied')).toMatchObject({ status: 'unknown', ref: saved.ref })
@@ -1098,6 +1101,77 @@ it.each(['continue', 'stop'] as const)('backs off a stale target without blockin
     await vi.advanceTimersByTimeAsync(60_000)
     await h.settled()
     expect(status).toHaveBeenCalledTimes(calls)
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['reconnect', 'quiet recovery', 'stale on reconnect', 'unverified successor', 'stop'] as const)('keeps a cold original through a prolonged Runtime read outage (%s)', async action => {
+  const h = await fixture(), id = 'cold-runtime-gap', saved = await h.save(id)
+  await h.reopen()
+  const client = h.client as unknown as typeof h.inner
+  const status = vi.mocked(client.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>)
+  status.mockRejectedValue(new AgentMuxError('Run observation unavailable', 'CTXMUX_UNAVAILABLE'))
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const pages = vi.spyOn(queue, 'readRestorablePromptInputs')
+  const dispatch = vi.spyOn(queue, 'authorizeInputDispatch')
+  const reconnect = () => Promise.all(Array.from({ length: 32 }, () => h.wake('connection')))
+  const advance = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await h.settled() }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake('connection')
+    const coldReads = pages.mock.calls.length
+    expect(coldReads).toBeGreaterThan(0)
+    // Exhaust the old 15.5 second target-observation window. No new inputs,
+    // user retries or Session changes will help the original across this gap.
+    for (const delay of [500, 1_000, 2_000, 4_000, 8_000]) await advance(delay)
+    expect(status).toHaveBeenCalledTimes(6)
+    expect(h.writes).not.toHaveBeenCalled()
+    expect(await h.read(id)).toMatchObject({ key: saved.intent.key, ref: saved.control.ref,
+      status: 'waiting', admission: null, control: { state: 'enabled' } })
+    if (action === 'reconnect') {
+      const before = status.mock.calls.length
+      await reconnect()
+      expect(status.mock.calls.length - before).toBeGreaterThan(0)
+      expect(status.mock.calls.length - before).toBeLessThanOrEqual(2)
+    } else if (action === 'quiet recovery') {
+      // Each slow probe waits 75–90 seconds, even if the first one also fails.
+      await advance(74_999)
+      expect(status).toHaveBeenCalledTimes(6)
+      await advance(15_001)
+      expect(status).toHaveBeenCalledTimes(7)
+      await advance(90_000)
+      expect(status).toHaveBeenCalledTimes(8)
+      expect((await h.read(id)).observation).toBe('owned')
+    }
+    expect(dispatch).not.toHaveBeenCalled()
+    if (action === 'stop') await h.rpc.call('agent.input.stop', { ref: saved.control.ref, cancelOperationId: 'stop-cold' })
+    const checks = status.mock.calls.length
+    status.mockImplementation(async runId => h.run(runId))
+    if (action === 'stale on reconnect' || action === 'unverified successor') {
+      // The network outage must not spend the separate, bounded target checks.
+      status.mockRejectedValueOnce(new AgentMuxError('One stale target view', 'STALE_AGENT_SESSION'))
+      await h.wake('connection')
+      expect((await h.read(id)).observation).toBe('owned')
+      expect(h.writes).not.toHaveBeenCalled()
+      if (action === 'unverified successor') await h.resumeFacts(({ nativeBinding: _, ...next }) => next)
+      await advance(500)
+      expect(h.writes).toHaveBeenCalledTimes(action === 'unverified successor' ? 0 : 2)
+    } else if (action !== 'quiet recovery') {
+      await reconnect()
+      expect(h.writes).toHaveBeenCalledTimes(action === 'stop' ? 0 : 2)
+    }
+    await advance(90_000)
+    const receipt = await h.read(id)
+    const outcome = action === 'stop' ? 'stopped' : action === 'unverified successor' ? 'waiting' : 'terminal-confirmed'
+    expect(receipt).toMatchObject({ key: saved.intent.key, ref: saved.control.ref, status: outcome })
+    if (action === 'unverified successor') expect(receipt).toMatchObject({ admission: null,
+      control: { state: 'enabled', waiting: { reason: 'session-resume-needed' } } })
+    expect(receipt.control.retry).toBeUndefined()
+    expect(dispatch).toHaveBeenCalledTimes(outcome === 'terminal-confirmed' ? 1 : 0)
+    expect(pages).toHaveBeenCalledTimes(coldReads)
+    expect(h.writes.mock.calls.map(([run, op]) => [run, op.data])).toEqual(outcome === 'terminal-confirmed' ? [
+      [h.original.run.runId, '\u001b[200~' + h.wire(id) + '\u001b[201~'], [h.original.run.runId, '\r']
+    ] : [])
+    if (action === 'stop') expect(status).toHaveBeenCalledTimes(checks)
   } finally { vi.useRealTimers() }
 })
 
