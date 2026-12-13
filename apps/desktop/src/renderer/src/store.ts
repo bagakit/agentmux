@@ -17613,7 +17613,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           const front = live.terminalFrontend, incoming = session.terminalFrontend
           if (live.agentSessionUpdatedAt > session.agentSessionUpdatedAt ||
               front?.run.runId === live.control.run.runId && incoming?.run.runId === session.control.run.runId &&
-              front.observedAt > incoming.observedAt) return live
+              front.observedAt > incoming.observedAt) {
+            // A newer catalogue placeholder preserves identity without confirming a live Run.
+            return live.processState === 'running' && !live.runUnobserved ? live : undefined
+          }
         }
         set((state) => ({ ...projectRecoveredSession(state, sessionId, session), ...(options?.preserveView ? { agentFocus: state.agentFocus } : {}) }))
         reconcileRetainedQuestionReplies([sessionId])
