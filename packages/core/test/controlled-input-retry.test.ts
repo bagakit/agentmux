@@ -3,7 +3,7 @@ import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
+import { createNativeInputCorrelation, nativeInputCorrelationKey } from '../src/native-input-correlation.js'
 import { channelInputMessageId } from '../src/agent-message-input.js'
 import { consumeConversationWindowPage, conversationSubmissionAdoption, projectConversationWindow } from '../src/conversation.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
@@ -614,6 +614,43 @@ it.each(['queue', 'native'] as const)('reads an external conversation message af
   expect(h.writes).not.toHaveBeenCalled()
 })
 
+it('restores background input with bounded priority while preserving user order and original native receipts', async () => {
+  const h = await fixture('queue')
+  h.disconnect()
+  h.inner.kernel.isConnected = () => false
+  const priority = Array.from({ length: 9 }, (_, i) => 'priority-' + i)
+  const key = (submissionId: string) => ({ kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId })
+  const intake = ['oldest', ...priority, 'second', 'person', 'after', 'priority-after']
+  for (const operationId of intake) {
+    await h.client.submitAgentPrompt({ agentSessionId: 'recipient', expectedRun: h.old.run, operationId, prompt: operationId,
+      authorHuman: operationId === 'person', admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' },
+      operationId.startsWith('priority-') ? { backgroundPriority: true } : {})
+    await h.settled()
+  }
+  expect(h.nativeWrites).not.toHaveBeenCalled()
+  const provider = h.client.providers.get('codex')
+  const prepare = vi.fn(provider.prepareNativeInput!)
+  provider.prepareNativeInput = prepare
+  h.nativeWrites.mockImplementation(async () => ({ outcome: 'admitted', queuedSubmissionId: 'ack-' + h.nativeWrites.mock.calls.length }))
+  h.inner.connected = true
+  h.inner.kernel.isConnected = () => true
+  const publisher = Reflect.get(h.client, 'publisher') as AgentMuxClientEventPublisher
+  publisher.publish({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
+    evidence: { source: 'run-process', observedAt: 1 } })
+  await Reflect.get(h.client, 'inputWaitingRestore')
+  await h.settled()
+
+  // Only eight priorities can precede the oldest peer. Neither class may cross the person.
+  const expected = [...priority.slice(0, 8), 'oldest', priority[8]!, 'second', 'person', 'priority-after', 'after']
+  expect(h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))).toEqual(expected.map(key))
+  expect(prepare.mock.calls.map(([, source]) => !!source.idleOnly)).toEqual(expected.map(id => id.startsWith('priority-')))
+  expect(h.writes).not.toHaveBeenCalled()
+  for (const [i, id] of expected.entries()) {
+    expect(await h.client.inspectAgentInput({ key: key(id) })).toMatchObject({ key: key(id), status: 'admitted',
+      admission: { admission: { transport: 'native', native: { queuedSubmissionId: 'ack-' + (i + 1) } } } })
+  }
+})
+
 it('bounds recipient visits across repeated same-target events and native admissions without parked listeners', async () => {
   const h = await fixture('queue')
   h.disconnect()
@@ -635,6 +672,8 @@ it('bounds recipient visits across repeated same-target events and native admiss
   notify()
   await h.settled()
   const iterate = ids[Symbol.iterator].bind(ids)
+  const index = Reflect.get(h.client, 'inputWaitingContexts') as Map<string, unknown>
+  const scans = [vi.spyOn(index, 'values'), vi.spyOn(index, 'entries'), vi.spyOn(index, Symbol.iterator)]
   let visits = 0
   Object.defineProperty(ids, Symbol.iterator, { configurable: true, *value() {
     for (const id of iterate()) { visits++; yield id }
@@ -643,6 +682,7 @@ it('bounds recipient visits across repeated same-target events and native admiss
     for (const key of keys.slice(1)) await submit(key)
     // Each submission started a distinct drain. Previously it re-read all older sleepers.
     expect(visits).toBe(0)
+    for (const scan of scans) expect(scan).not.toHaveBeenCalled()
     expect([...ids]).toHaveLength(keys.length)
     expect(visits).toBe(keys.length)
     visits = 0
@@ -675,7 +715,10 @@ it('bounds recipient visits across repeated same-target events and native admiss
       expect(await h.client.inspectAgentInput({ key })).toMatchObject({ key, status: 'admitted',
         admission: { admission: { transport: 'native', native: { queuedSubmissionId: 'queued-' + (i + 1) } } } })
     }
-  } finally { Reflect.deleteProperty(ids, Symbol.iterator) }
+  } finally {
+    for (const scan of scans) scan.mockRestore()
+    Reflect.deleteProperty(ids, Symbol.iterator)
+  }
 })
 
 it('visits each parked native listener once per gap as a burst recovers', async () => {

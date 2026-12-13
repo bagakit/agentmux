@@ -40,7 +40,7 @@ const variants = {
   'conflate-mote-space-and-topic': ['apps/host/src/mote-group.ts',
     'sameMotePreferencesTarget(snapshot.target, target)', 'snapshot.identity.moteId === target.spaceId'],
   'ignore-private-priority': ['packages/core/src/client.ts',
-    "else if (context.backgroundOrder === 'priority') ordered.push(context)", "else if (false) ordered.push(context)"],
+    "saved.intent.source.backgroundPriority ? 'priority' : 'ordinary'", "'ordinary'"],
   'steer-with-private-priority': ['packages/core/src/client.ts',
     "saved.intent.source.kind === 'prompt' && saved.intent.source.backgroundPriority ? { nativeIdleOnly: true }", "false ? { nativeIdleOnly: true }"],
   'image-without-thread-scope': ['apps/host/src/mote-direct.ts',
