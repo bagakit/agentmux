@@ -169,6 +169,23 @@ function refusedBeforeWrite(action: ScheduleRequest['action'], code: unknown) {
   }
 }
 
+// The launcher draft is shared by Calendar, Session and Automation. Until the
+// first checkpoint resolves, no other view may dispatch this new creation.
+// Keep the submitted form identity across a retry from another view. Capturing
+// the newer draft on retry would clear its prompt on the older operation's receipt.
+const creations = new WeakMap<ScheduleRequest, { preparing: boolean; submitted: ScheduleFormDraft | undefined }>()
+
+async function expiredCreationRefused(request: ScheduleRequest, code: unknown) {
+  if (request.action !== 'create' || request.params.calendar?.kind !== 'once' || code !== 'SCHEDULE_NO_FUTURE_OCCURRENCE') return false
+  // The connected Host serializes creates and checks the operation before
+  // rejecting an expired time. Recheck that operation on the same user RPC
+  // route (the execution target may be remote). A missing row alone proves nothing.
+  const query = { operationId: request.params.operationId }
+  const receipt = validateScheduleRpcResult('schedule.inspect', await api.schedule.inspect(query), query)
+  if (receipt.schedule) throw new Error('The Host still has a record for this operation. Check the original request before retrying.')
+  return true
+}
+
 /** One original UI operation per arrangement/form. Unknown work never blocks other rows. */
 export function useScheduleOperation(draftKey: string, accept: (record: ContinuousProgressLoop) => void,
   onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest, current: boolean) => void, entryKey?: string, showPersistenceIssue = true) {
@@ -204,6 +221,8 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     if (!isCurrent()) return null
     const original = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
     if (flight.current?.key === draftKey) return null
+    if (pending && !sameRequest(original, pending)) return null
+    if (original && creations.get(original)?.preparing) return null
     if (original && !sameRequest(original, request)) { setError('An original arrangement request remains unconfirmed. Inspect that request before submitting another.'); return null }
     const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey); setError(undefined)
     if(original)request=original
@@ -223,8 +242,20 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         setError('Another request is pending for this target. Check the original before saving.')
         return null
       }
-      remember(request)
-      await checkpointLauncherState()
+      const firstSave = !original && request.action === 'create' ? { preparing: true, submitted } : undefined
+      if (firstSave) creations.set(request, firstSave)
+      try {
+        if (!remember(request)) throw new Error('The original request could not be saved on this device.')
+        await checkpointLauncherState()
+      } catch (failure) {
+        if (firstSave && submitted && finish(request)) {
+          setError('The request was not sent. Your draft is kept. Review it and save again. ' + presentError(failure))
+          return null
+        }
+        throw failure
+      } finally {
+        if (firstSave) firstSave.preparing = false
+      }
       let receipt
       try {
         receipt = request.action === 'create' ? await api.schedule.create(request.params)
@@ -233,7 +264,9 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
               : await api.schedule[request.action](request.params)
       } catch (failure) {
         const code = failure instanceof Error && 'code' in failure ? failure.code : undefined
-        if ((!original || request.action === 'editOccurrence') && refusedBeforeWrite(request.action, code) && finish(request)) {
+        const refused = original && request.action !== 'editOccurrence'
+          ? await expiredCreationRefused(request, code) : refusedBeforeWrite(request.action, code)
+        if (refused && finish(request)) {
           setError(presentError(failure), request.action === 'editOccurrence' ? request.params : undefined)
           if (code === 'SCHEDULE_REVISION_CONFLICT' && 'scheduleId' in request.params && isCurrent()) {
             try {
@@ -250,7 +283,8 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         throw new Error('The Host is still preparing this arrangement. Check the original request before retrying.')
       }
       if (request.action === 'create') {
-        if (!finish(request, submitted)) return receipt.schedule
+        const creation = creations.get(request)
+        if (!finish(request, creation ? creation.submitted : submitted)) return receipt.schedule
         onConfirmed?.(receipt.schedule, request, isCurrent())
         if (isCurrent()) accept(receipt.schedule)
       } else {
