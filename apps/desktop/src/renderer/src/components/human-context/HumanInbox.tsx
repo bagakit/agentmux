@@ -69,12 +69,15 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const { receipts, remember, collectPage, pause, refresh } = useConversationCollection()
   const [refreshKey, recheck] = useState(0)
   const [stale, markStale] = useState<Conversation>()
+  const [lookup, check] = useState<Conversation>()
+  const pinned = selected && list.next && !list.items.some(row => sourceKey(row.source) === key) ? selected : undefined
   const pending = useRef<{ previous: Conversation[]; accept(): void } | undefined>(undefined)
   function refreshLocal() {
     pending.current = { previous: list.items, accept: refresh }
     // A collection receipt may be newer than the row first selected.
     choose(current)
     markStale(undefined)
+    check(undefined)
     list.refresh()
     recheck(key => key + 1)
   }
@@ -88,22 +91,25 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     if (!request || request.previous === list.items) return
     pending.current = undefined
     request.accept()
-    // Pin only the selected later-page chat. A failed lookup does not
-    // withhold the directory or disturb its own continuation cursor.
-    if (!list.next || !selected || list.items.some(row => sourceKey(row.source) === key)) return
+    check(pinned)
+  }, [list.items, pinned])
+  // The exact source owns this read. Other pages can finish in parallel
+  // without retiring it. A directory row for this source supersedes it.
+  useEffect(() => {
+    if (!pinned || lookup !== pinned) return
     let current = true
-    void readConversation(selected.source).then(item => {
+    void readConversation(pinned.source).then(item => {
       if (!current) return
       if (item) choose(item)
-      else markStale(selected)
-    }, () => { if (current) markStale(selected) })
+      else markStale(pinned)
+    }, () => { if (current) markStale(pinned) })
     return () => { current = false }
-  }, [list.items, list.next, refreshKey, selected, key])
+  }, [lookup, pinned])
   const [memory] = useState(createReadingMemory)
   const drafts = useRef(new Map<string, DateDraft>())
   const rows = useMemo(() => {
     const loaded = new Map(list.items.map(row => [sourceKey(row.source), row]))
-    if (list.next && key && selected && !loaded.has(key)) loaded.set(key, selected)
+    if (pinned && key) loaded.set(key, pinned)
     for (const [key, receipt] of receipts) {
       const item = receipt.refreshed ?? receipt.item
       const previous = loaded.get(key)
@@ -116,7 +122,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     }
     return [...loaded.values()].sort((a, b) =>
       (b.latest?.at ?? -1) - (a.latest?.at ?? -1) || (b.latest?.sequence ?? 0) - (a.latest?.sequence ?? 0))
-  }, [list.items, list.next, selected, key, receipts])
+  }, [list.items, pinned, key, receipts])
   // Disambiguate names across the loaded directory, including filtered-out accounts.
   const titleCounts = useMemo(() => {
     const counts = new Map<string, number>()

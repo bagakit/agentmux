@@ -52,9 +52,10 @@ export function useMessageSearch(rows: Message[], saved?: { query: string; hooks
 
   const earlier = {
     scope, count: results.length, limit: 5,
-    found(added: number) {
-      // New hits are prepended in sent order. Start with the one nearest the old page.
-      const closest = results[added - 1]
+    found(appended: Message[]) {
+      // An older Host may page by change time. Choose from this read, not
+      // by position in the timeline, which always displays by sent time.
+      const closest = appended.find(row => matches(row, term, hooks))
       if (closest) land({ id: closest.id, offset: 36 })
     }
   }
