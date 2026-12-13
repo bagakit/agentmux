@@ -25,7 +25,7 @@ import {
   projectRailNavigation, projectRailNodes,
   removeProjectWorkspaces,
   workspaceProjectId,
-  type ProjectRailNode
+  type WorkspaceProject
 } from '../lib/workspace-projects'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { agentActivityCounts } from '../lib/project-board'
@@ -35,7 +35,10 @@ import { originalSpaceWorkspace } from '../lib/original-space-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
-import { type TopicProject, TopicProjectEntry, useTopicProjects } from './TopicProjectEntry'
+import { type ProjectRailNode } from '@agentmux/client-ui/project-rail-tree'
+import { type SpaceProject, useSpaceProjects } from '../lib/space-projects'
+import { projectOverviewIconTarget } from '../lib/space-object-appearance'
+import { PinnedProjectTopics } from './PinnedProjectTopics'
 import { SpaceTopicsTree } from './SpaceTopicsTree'
 import { SpaceCreateMenu } from './SpaceCreateMenu'
 import { DeviceSectionHeader } from './DeviceSectionHeader'
@@ -50,6 +53,7 @@ import { matchesProjectQuery, matchesSpaceQuery, navigateSpaceTree } from '../li
 import { folderLastActivityAt } from '../lib/space-folder-icon-recency'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 
+const TopicIcon = semanticIconComponent('object.topic')
 const ThemeActionPinIcon = semanticIconComponent('action.pin')
 const ThemeActionUnpinIcon = semanticIconComponent('action.unpin')
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
@@ -116,18 +120,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     [config?.workspaces]
   )
   const { scratch, projects } = navigation
-  const { byHost: topicProjects, bySpace } = useTopicProjects(scratch, query)
-  // A managed Project can also have its original directory registered for Files and Git.
-  const combined = useMemo(() => {
-    const entries = new Map<string, TopicProject>()
-    for (const project of projects) {
-      const entry = bySpace.get(project.id)
-      if (entry && entry.category.hostId === project.hostId && entry.category.directoryPath === project.repoPath) {
-        entries.set(project.id, entry)
-      }
-    }
-    return entries
-  }, [projects, bySpace])
+  const { byHost: projectsByHost } = useSpaceProjects(projects, scratch, query)
   const ownerDocument = useWorkbenchDocument()
   const [projectEditor, setProjectEditor] = useState<TopicCategory | 'create' | null>(null)
   const projectInvoker = useRef<HTMLElement | null>(null)
@@ -140,8 +133,8 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const associations = useGitProjectAssociations(projects, config?.hosts, visible)
   const mesh = useSpaceMesh(visible)
   const devices = useMemo(() => spaceDeviceDirectory(config?.hosts ?? [],
-    [...new Set(['local', ...projects.map(project => project.hostId), ...topicProjects.keys()])], mesh.devices ?? [], sourceFolders.byHost),
-    [config?.hosts, projects, mesh.devices, sourceFolders.byHost, topicProjects])
+    [...new Set(['local', ...projectsByHost.keys()])], mesh.devices ?? [], sourceFolders.byHost),
+    [config?.hosts, mesh.devices, sourceFolders.byHost, projectsByHost])
   const groupProjects = useMemo<GroupProject[]>(() => {
     const labels = new Map(devices.map(device => [device.runtimeId, device.label]))
     return [...projects, ...Array.from(sourceFolders.originals.values(), project => {
@@ -153,18 +146,15 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   }, [devices, projects, sourceFolders.originals, config?.hosts])
   const folderSections = useMemo(() => {
     const contexts = new Map(devices.flatMap(device => device.hostIds.map(id => [id, device.context] as const)))
-    const sections = new Map(Array.from(contexts, ([hostId, context]) => [hostId, {
-      hostId, context, key: folderSectionKey(hostId),
-      label: hostIdentityProjection(hostId, config?.hosts.find(host => host.id === hostId)).label,
-      projects: [] as typeof projects, workspaces: [] as WorkspaceRecord[]
-    }] as const))
-    for (const project of projects) {
-      const section = sections.get(project.hostId)!
-      section.projects.push(project)
-      section.workspaces.push(...project.workspaces)
-    }
-    return sections
-  }, [config?.hosts, devices, projects])
+    return new Map(Array.from(contexts, ([hostId, context]) => {
+      const entries = projectsByHost.get(hostId) ?? []
+      return [hostId, {
+        hostId, context, key: folderSectionKey(hostId),
+        label: hostIdentityProjection(hostId, config?.hosts.find(host => host.id === hostId)).label,
+        projects: entries, workspaces: entries.flatMap(entry => entry.workspaces)
+      }] as const
+    }))
+  }, [config?.hosts, devices, projectsByHost])
 
   const removeDevice = removeRequest && (groupProjects.find(project => project.id === removeRequest.id)?.deviceLabel
     ?? config?.hosts.find(host => host.id === removeRequest.hostId)?.label)
@@ -260,7 +250,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     }
   }
 
-  function projectRow({ project, depth, children }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined) {
+  function projectRow({ project, depth, children }: ProjectRailNode<SpaceProject>, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined) {
     const collapsed = disclosure?.expanded === false
     return <ProjectPresence key={project.id} workspaces={project.workspaces} hidden={collapsed ? children : undefined} visible={visible}>{(projectSessions, lastActivityAt) => {
       const sessionCount = projectSessions.length
@@ -289,25 +279,46 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const related = associations.related.get(project.id) ?? []
       const active = project.id === activeProjectId
       const path = displayPath(project.repoPath, project.hostId)
-      const { preferred, branch, sourceFacts, originalSource } = projectTarget(project)
-      const entry = combined.get(project.id)
-      const topicActive = !!scratch && activeWorkspaceId === scratch.id && navigationProject === project.id && !workbenchSpaceSelection?.sourceRuntimeId
-      const renderFolder = (overview?: ReactNode, projectIcon?: SpaceIconTarget) =>
-        <ProjectRailRow folder={project} projectIcon={projectIcon} path={path} deviceLabel={deviceLabel} pathHint={pathHint} branch={branch} icons={icons}
-          workspaceId={preferred ?? project.preferredWorkspaceId} registeredWorkspaceId={project.preferredWorkspaceId}
+      const { folder, overview } = project
+      const { preferred, branch, sourceFacts, originalSource } = folder
+        ? projectTarget(folder) : { preferred: undefined, branch: null, sourceFacts: [], originalSource: undefined }
+      const category = overview?.category
+      const managed = category?.categoryId !== undefined ? category : undefined
+      const canEdit = managed && managed.hostId === 'local' && config?.hosts.some(host => host.id === managed.hostId && host.kind === 'local')
+      const overviewActive = !!scratch && activeWorkspaceId === scratch.id && navigationProject === project.id && !workbenchSpaceSelection?.sourceRuntimeId && !workbenchSpaceSelection?.topicId
+      const openOverview = () => {
+        if (scratch && overview) void openTopicDirectory(scratch, 'topics', project.id, sidebars?.revealTools).catch(reportError)
+      }
+      const count = overview?.count
+      const label = project.name + ' overview · ' + (count == null ? 'Topic count unavailable' : count + (count === 1 ? ' Topic' : ' Topics'))
+      const topicCount = <><TopicIcon size={13} aria-hidden="true" />{count === 0 ? null : count ?? '—'}</>
+      const topics = !overview ? null : folder
+        ? <button type="button" className="project-topic-overview" data-project-entry-space={project.id}
+            data-empty={count === 0 || undefined} title={count === 0 ? 'Open Topics and Knowledge in ' + project.name : label}
+            aria-label={label} aria-current={overviewActive ? 'page' : undefined} onClick={openOverview}>{topicCount}</button>
+        : count === 0 ? null : <span className="project-topic-overview" aria-hidden="true">{topicCount}</span>
+      return <div data-space-folder={project.id}
+        className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
+        <ProjectRailRow folder={project} projectIcon={managed && projectOverviewIconTarget(managed)}
+          path={path} deviceLabel={deviceLabel} pathHint={pathHint} branch={branch} icons={icons}
+          workspaceId={preferred} registeredWorkspaceId={folder?.preferredWorkspaceId}
           lastActivityAt={lastActivityAt} visible={visible} disclosure={disclosure}
-          depth={depth} active={active} navigationId={project.id} parentId={parentKey}
-          onRemove={() => setRemoveRequest(project)} onChangeIcon={changeIcon}
-          onGroupProjects={() => setGroupDialog({ seed: project.id })}
+          depth={depth} active={active || overviewActive} current={active || (!folder && overviewActive)}
+          navigationId={project.id} parentId={parentKey}
+          projectId={project.id} onChangeIcon={!managed || canEdit ? changeIcon : undefined}
+          {...(canEdit ? { onRename: () => editTopicProject(managed) } : {})}
+          {...(folder ? { onRemove: () => setRemoveRequest(folder), onGroupProjects: () => setGroupDialog({ seed: project.id }) } : {})}
           data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
           detail={(memberships.length ? 'In ' + groupNames + '\n' : '') + countTitle}
-          aria-label={[projectIcon?.name ?? project.name, memberships.length ? `In ${groupNames}` : null, rowStateLabel].filter(Boolean).join(' · ')}
+          data-project-entry-space={!folder ? project.id : undefined}
+          aria-label={[folder ? project.name : label, memberships.length ? `In ${groupNames}` : null, rowStateLabel].filter(Boolean).join(' · ')}
           data-workspace-id={preferred ?? undefined}
           data-original-source-space={originalSource?.spaceId}
           {...(active ? { 'data-active-workspace-id': activeWorkspaceId } : {})}
           {...(activity.working > 0 ? { 'data-running': 'true' } : {})}
-          onClick={() => void openProject(project)}
-          accessory={<>{overview}{related.length > 0 ? <IconButton type="button" className="project-association"
+          onClick={folder ? () => void openProject(folder) : openOverview}
+          badge={folder ? null : topics}
+          accessory={<>{folder && topics}{related.length > 0 ? <IconButton type="button" className="project-association"
             aria-label={`Related projects for ${project.name}`} title={`Related Git projects\n${related.map(id => {
               const candidate = projects.find(candidate => candidate.id === id)!
               return `${candidate.name} · ${config?.hosts.find(host => host.id === candidate.hostId)?.label ?? candidate.hostId} · ${displayPath(candidate.repoPath, candidate.hostId)}`
@@ -330,39 +341,30 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           </div> : null}
           {projectSessions.some((session) => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={projectSessions} /> : null}
         </ProjectRailRow>
-      return (
-        <div key={project.id} data-space-folder={project.id}
-          className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
-          {entry && scratch ? <TopicProjectEntry entry={entry} workspace={scratch} parentId={parentKey} active={topicActive}
-            icons={icons} onChangeIcon={changeIcon} onRename={editTopicProject} folder={{ depth, render: renderFolder }} /> : renderFolder()}
-          {!filtering && pinnedItems[project.id]?.map(branchName =>
-            <PinnedBranch key={branchName} project={project} branch={branchName} depth={depth + 1} />)}
-        </div>
-      )
+        {overview?.pinnedTopics.length ? <PinnedProjectTopics entry={overview} depth={depth} onChangeIcon={changeIcon} /> : null}
+        {category?.readError ? <div className="surface-inline-error" role="status">{category.readError}</div> : null}
+        {folder && !filtering && pinnedItems[project.id]?.map(branchName =>
+          <PinnedBranch key={branchName} project={folder} branch={branchName} depth={depth + 1} />)}
+      </div>
     }}</ProjectPresence>
   }
 
   const renderHost: ComponentProps<typeof SpaceDeviceSection>['renderHost'] = (hostId, paths, meshAction, linked) => {
     const section = folderSections.get(hostId)!
-    const entries = topicProjects.get(hostId)?.filter(entry => !combined.has(entry.category.spaceId)) ?? []
     const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
     const sourceProjectCount = [hostId, ...linked?.opened ?? []].reduce((count, route) => count + (sourceFolders.byHost.get(route)?.size ?? 0), 0)
     return <nav className="project-list host-folders" aria-label={`${section.label} Projects · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
-      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + entries.length + sourceProjectCount + (linked?.catalog?.entries.length ?? 0)} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
+      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount + (linked?.catalog?.entries.length ?? 0)} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
         expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
         openHome={() => openHostHome(section.hostId)}
         createLabel={section.hostId === 'local' ? 'Open Folder' : `Open Folder on ${section.label}`} onCreate={async () => { if (section.hostId === 'local') await chooseFolder(); else setFolderHost({ hostId: section.hostId, label: section.label }) }}
         activity={foldersCollapsed ? <DirectoryActivity workspaces={section.workspaces} visible={visible} /> : undefined} />
       {paths}
-      {!foldersCollapsed && scratch ? entries.map(entry => entry.matches ? <TopicProjectEntry key={entry.category.spaceId} entry={entry} workspace={scratch}
-        parentId={section.key} icons={icons} onChangeIcon={changeIcon} onRename={editTopicProject}
-        active={activeWorkspaceId === scratch.id && navigationProject === entry.category.spaceId && !workbenchSpaceSelection?.sourceRuntimeId} /> : null) : null}
       {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon}
         hostId={section.hostId} parentId={section.key} context={section.context} configured={section.projects}
-        topicProjects={combined}
         deviceLabel={section.label} catalog={linked?.catalog} configuredRow={projectRow} visible={visible} meshRoutes={linked?.opened} runtimeId={linked?.runtimeId}
         {...(linked ? { onOpen: linked.open } : {})} /> : null}
-      {section.hostId === 'local' && section.projects.length === 0 && !entries.length && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
+      {section.hostId === 'local' && section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
         <div className="workspace-list__empty"><span>Open a folder or create a project to get started.</span></div>
       ) : null}
     </nav>
@@ -410,10 +412,10 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
           <div className="space-devices">
             {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
-              configured={device.hostIds.some(id => !!folderSections.get(id)?.projects.length || !!topicProjects.get(id)?.length || sourceFolders.byHost.has(id))}
+              configured={device.hostIds.some(id => !!folderSections.get(id)?.projects.length || sourceFolders.byHost.has(id))}
               retained={sourceFolders} onChangeIcon={changeIcon} query={query} renderHost={renderHost}
               matches={!filtering || matchesSpaceQuery(query, device.context) ||
-                device.hostIds.some(id => topicProjects.get(id)?.some(entry => entry.matches) || folderSections.get(id)!.projects.some(p => matchesProjectQuery(query, device.context, p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
+                device.hostIds.some(id => folderSections.get(id)!.projects.some(p => p.overview?.matches || matchesProjectQuery(query, device.context, p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
                 [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
           </div>
         </SpaceFolderImages>
@@ -473,7 +475,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
 }
 
 // A pin identifies a branch within one Project. It may have no registered checkout or several.
-function PinnedBranch({ project, branch, depth }: { project: ProjectRailNode['project']; branch: string; depth: number }) {
+function PinnedBranch({ project, branch, depth }: { project: WorkspaceProject; branch: string; depth: number }) {
   const displayPath = usePathDisplay()
   const sidebars = useContext(WindowSidebarLayoutContext)
   const matches = project.workspaces.filter(workspace => workspace.branch === branch)
@@ -523,7 +525,7 @@ function PinnedBranch({ project, branch, depth }: { project: ProjectRailNode['pr
 
 function ProjectPresence({ workspaces, hidden, visible, children }: {
   workspaces: readonly WorkspaceRecord[]
-  hidden: ProjectRailNode['children'] | undefined
+  hidden: ProjectRailNode<SpaceProject>['children'] | undefined
   visible: boolean
   children(sessions: SessionSnapshot[], lastActivityAt: number | null): ReactNode
 }) {
