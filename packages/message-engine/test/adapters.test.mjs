@@ -94,6 +94,19 @@ test('persistence serializes independent callers and never republishes a stale w
   assert.deepEqual(dispatch.link.deliveryKey, attempt)
 })
 
+test('only an explicit refusal can advance the original retry generation', async () => {
+  const db = storage()
+  const { link } = await db.reopen().dispatch(ref, plan)
+  const saved = db.snapshot()
+  for (const reply of ['false', 1, undefined]) {
+    assert.deepEqual(await db.reopen().retry(ref, async () => reply), { kind: 'unconfirmed' })
+    assert.deepEqual(db.snapshot(), saved)
+  }
+  const next = await db.reopen().retry(ref, async () => true)
+  assert.equal(next.ref.waitGeneration, ref.waitGeneration + 1)
+  assert.equal(db.snapshot().controls.at(-1).retry.previousGateId, link.gateId)
+})
+
 test('commit uncertainty cannot reach the writer and recovery rechecks the exact persisted handoff', async () => {
   const db = storage(), writes = []
   const submit = async authorize => {
@@ -159,9 +172,12 @@ test('only a whole refusal with the same producer, attempt, logical owner and ga
   const next = deliveryKey(keys, control)
   const link = { ref: { ...ref, waitGeneration: 2 }, gateId: 'gate', deliveryKey: previousKey }
   const valid = { inputKey: previousKey, inputDispatch: link, outcome: 'refused' }
-  const check = (record, physical = next) => canClaim(keys, control, physical, {
-    inspect: async k => k === physical ? null : record, claim: value => value, whollyRefused: value => value.outcome === 'refused'
+  const check = (record, physical = next, whollyRefused = value => value.outcome === 'refused') => canClaim(keys, control, physical, {
+    inspect: async k => k === physical ? null : record, claim: value => value, whollyRefused
   })
+  for (const reply of ['false', undefined, Promise.resolve(true)]) {
+    await assert.rejects(check(valid, next, () => reply), { name: 'TypeError', message: /refusal.*unknown/i })
+  }
   assert.equal(await check(valid), true)
   assert.equal(await check(valid, { ...next, attemptId: 'other' }), false)
   for (const wrong of [null, { ...valid, outcome: 'partial' }, { ...valid, inputKey: next },
@@ -336,6 +352,34 @@ test('even a rejected diagnostic sink is surfaced only after the joined work run
   assert.deepEqual(seen, [1, 2])
 })
 
+test('unknown physical occupancy neither authorizes a writer nor reports a collision', async () => {
+  const db = storage(), live = db.open(), writes = []
+  const target = { ...key, expectedRun: { runId: 'resumed' } }
+  const send = occupied => {
+    const journal = new DeliveryJournal(keys, {
+      ...live, transaction: fn => live.transaction(tx => fn({ ...tx, occupied: async () => occupied }))
+    })
+    return new TransportAttempt(keys, ref, target).run({
+      authorize: async () => {
+        const result = await journal.dispatch(ref, { prepare: async () => ({ deliveryKey: target }) })
+        return result.kind === 'authorized' ? result.link : null
+      },
+      submit: async authorize => {
+        const link = await authorize()
+        if (link) writes.push(link.deliveryKey)
+      }
+    })
+  }
+  for (const reply of [undefined, 'false', 0]) {
+    await assert.rejects(send(reply), { name: 'TypeError', message: /occupancy.*unknown/i })
+    assert.deepEqual(db.snapshot().controls, [initial])
+    assert.deepEqual(writes, [])
+  }
+  await send(false)
+  assert.deepEqual(writes, [target])
+  assert.equal(db.snapshot().controls.length, 2)
+})
+
 test('a reserved physical slot blocks dispatch before append without losing the original wait', async () => {
   const db = storage(), live = db.open()
   const target = { ...key, expectedRun: { runId: 'other' } }
@@ -421,5 +465,37 @@ test('tracked conformance measures member visits inside has, including the missi
   for (const mode of ['scan', 'scan-miss', 'scan-sleepers', 'uncounted']) {
     const { host, probe } = indexedFixture(mode, 2048)
     await assert.rejects(verifyScheduler(host, 'r', probe), /member visits/)
+  }
+})
+
+test('transport conformance catches writes inside authorization and deferred writes after refusal', async () => {
+  for (const fault of ['during', 'late']) {
+    await assert.rejects(verifyTransport({ keys, ref, key, open() {
+      let writes = 0
+      const pending = []
+      return { writes: () => writes, settle: async () => { await Promise.all(pending) }, adapter: {
+        authorize: async () => {
+          if (fault === 'during') writes++
+          return { ref, gateId: 'g' }
+        },
+        submit: async authorize => {
+          const link = await authorize('plan')
+          if (link && fault !== 'during') writes++
+          if (!link && fault === 'late') pending.push(new Promise(resolve => setImmediate(() => { writes++; resolve() })))
+        }
+      } }
+    } }), fault === 'during' ? /writer under authorized/ : /writer under declined/)
+  }
+})
+
+test('only an explicit null denotes declined authorization', async () => {
+  for (const invalid of [undefined, false, { ref, gateId: 123 }]) {
+    const attempt = new TransportAttempt(keys, ref, key)
+    let written = false
+    await assert.rejects(attempt.run({
+      authorize: async () => invalid,
+      submit: async authorize => { if (await authorize('plan')) written = true }
+    }), /authorization/)
+    assert.ok(!attempt.declined && !attempt.authorized && !written)
   }
 })
