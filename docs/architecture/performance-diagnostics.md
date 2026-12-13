@@ -38,6 +38,8 @@ Renderer 记录终端写入到回调的墙钟时间，字符串按 UTF-16 code u
 
 Focus 接收单条时间线变化时，复用 Store 标出的变化位置。若同时更新会话，两处变化必须指向同一张卡片。跳过中间版本、身份重复或展示依据过期时，按当前事实复核。固定活动量并增加闲置会话，分别检查无关会话的读取次数和结果发布成本。
 
+列表中出现父子关系后，独立的根卡仍沿用普通卡片的呈现。只给子卡、有子项或有跨组引用的卡片提供树形分支。用[已访问的离屏卡片](../../apps/desktop/test/focus-timeline-cost.test.tsx)核对单卡更新引起的实际提交，同时检查折叠、展开和草稿。
+
 Focus 卡片和 Space Tab 共用 [工作面切换记录器](../../apps/desktop/src/renderer/src/lib/tab-switch-observation.ts)。原 Region 宿主确认落位，TerminalView 分别提供逻辑可见、揭示和输入门，其中 `terminalVisibleMs` 到 `terminalMs` 可区分视图等待与视图内等待。记录使用同一 Renderer 的单调钟，以入口处理开始为基准。终端文字可读和用户输入回执沿[实际使用验收](../design/behavior/settings-and-observation.md#操作成本与当前卡顿)独立核对。
 
 Focus 导航、菜单和讨论入口共用原位置解析。选定原 Tab 与 Region 后，导航复用空间目录的来源规则，语义投影只读该 Tab。仍需选择位置时，同一解析器检查全部可选 occurrence。只有展示工作面的消费者构建展示投影。再次选择已确认的同一位置时，Store 保留原焦点引用。
