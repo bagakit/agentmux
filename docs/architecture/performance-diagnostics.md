@@ -34,7 +34,9 @@
 
 Renderer 记录终端写入到回调的墙钟时间，字符串按 UTF-16 code units 计，二进制按字节计。累计量和时段统计共用一次记录，记录器仅为慢样本保留原归属和载荷大小。要定位停在接收、回放还是揭示，沿[终端字节与附着链路](terminal-runtime.md)核对原 Host、Session、Run 和视图，并从[终端异常留证](../design/diagnostic-evidence.md#terminal-呈现异常的自动留证)回查事发前后。回调完成只确认解析，屏幕呈现需要独立观察。
 
-保留工作面的通知沿原 Session 集合发布。单行替换登记准确的前一集合，通知层只读该 Session 对应的订阅；整体快照或跳过中间集合的发布按实际前后集合比较。记录不持有历史集合；业务读取仍取 Store 当前事实。
+保留工作面的通知沿原 Session 集合发布。单行替换登记准确的前一集合，通知层只读该 Session 对应的订阅；整体快照或跳过中间集合的发布按实际前后集合比较。记录不持有历史集合，业务读取仍取 Store 当前事实。
+
+Focus 接收单条时间线变化时，复用 Store 标出的变化位置。若同时更新会话，两处变化必须指向同一张卡片。跳过中间版本、身份重复或展示依据过期时，按当前事实复核。固定活动量并增加闲置会话，分别检查无关会话的读取次数和结果发布成本。
 
 Focus 卡片和 Space Tab 共用 [工作面切换记录器](../../apps/desktop/src/renderer/src/lib/tab-switch-observation.ts)。原 Region 宿主确认落位，TerminalView 分别提供逻辑可见、揭示和输入门，其中 `terminalVisibleMs` 到 `terminalMs` 可区分视图等待与视图内等待。记录使用同一 Renderer 的单调钟，以入口处理开始为基准。终端文字可读和用户输入回执沿[实际使用验收](../design/behavior/settings-and-observation.md#操作成本与当前卡顿)独立核对。
 
