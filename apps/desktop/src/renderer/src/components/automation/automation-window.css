@@ -57,3 +57,12 @@
   display: flex; align-items: center; justify-content: center; gap: 12px;
   padding-block: 6px; background: var(--green-bg); color: var(--green-text); font-size: var(--fs-body);
 }
+
+/* Reuse Focus typography and avatar, leaving selection and counts with the directory. */
+.automation-window .aw-directory .focus-task-list__line {
+  flex: 1; grid-template-columns: 18px minmax(0, 1fr); gap: 9px; text-align: start; padding-block: 3px;
+}
+.automation-window .aw-directory :is(.focus-task-list__mark, .focus-task-list__trailing) { display: none; }
+.automation-window .aw-directory .focus-task-list__copy { display: grid; gap: 1px; }
+.automation-window .aw-directory .focus-task-list__title { color: inherit; font-size: inherit; }
+.automation-window .aw-directory .focus-task-list__summary { font-size: var(--fs-micro); color: var(--aw-muted); }

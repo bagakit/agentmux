@@ -33,6 +33,7 @@ export function AutomationWorkbench({
   onClose,
   onManage,
   onInspect,
+  renderTarget,
   renderDetail,
   onRefresh,
   onMore,
@@ -77,6 +78,7 @@ export function AutomationWorkbench({
   }, [scope])
   const groups = useMemo(() => {
     const search: Query = { scope: { kind: 'authorized' }, view: 'all', query }
+    const needle = query.trim().toLowerCase()
     const { all, keyFor } = directory
     return views(
       all.filter(
@@ -84,7 +86,7 @@ export function AutomationWorkbench({
           (!target || target === row.target.kind || keyFor(row) === target) &&
           (!kind || kindOf(row) === kind) &&
           (!day || (hasTime(row) && localDay(row.nextEligibleAt) === day)) &&
-          (!query || matchesAutomationQuery(search, row))
+          (!query || matchesAutomationQuery(search, row) || row.target.id.toLowerCase().includes(needle))
       ),
       now
     )
@@ -246,6 +248,7 @@ export function AutomationWorkbench({
       <div className="aw-stage" data-open={!!current}>
         <Targets
           index={directory.index}
+          renderTarget={renderTarget}
           selected={target}
           onSelect={changeTarget}
           display={display}

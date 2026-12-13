@@ -6,13 +6,12 @@ import { useLocalMoteHomes } from '../settings/context/LocalMotePane'
 import type { ContinuousProgressSession } from '../ContinuousProgressControl'
 import { useScheduleRecords } from '../../lib/schedule-controller'
 
+import { useAutomationAgents } from './automation-agents'
 import { agentScheduleTarget } from '../../lib/schedule-draft'
 
 type Home = ReturnType<typeof useLocalMoteHomes>['homes'][number]
 type Destination = { id: string; label: string } & ({ agent: ContinuousProgressSession; home?: never } | { home: Home; agent?: never })
-const forAgent = (agent: ContinuousProgressSession): Destination => ({
-  id: JSON.stringify(agentScheduleTarget(agent)), label: ['Agent', agent.label, agent.control.hostId, agent.control.agentSessionId].join(' · '), agent
-})
+const destinationId = (agent: ContinuousProgressSession) => JSON.stringify(agentScheduleTarget(agent))
 
 type SaveHandlers = { onSaved(): void; onLateSaved?: ((destination: string) => void) | undefined }
 
@@ -38,12 +37,20 @@ export function CreateArrangement({ fixed, initialAgent, initialHome, draft, onS
 }) {
   const sessions = useAppStore(state => fixed ? undefined : state.sessions)
   const { homes, directory } = useLocalMoteHomes(!fixed)
-  const choices = useMemo(() => [
-    ...sessions?.filter(session => session.kind === 'agent').map(forAgent) ?? [],
+  const agents = useMemo(() => fixed ? [fixed] : sessions?.filter(session => session.kind === 'agent') ?? [], [fixed, sessions])
+  const references = useMemo(() => agents.map(agent => agent.control), [agents])
+  const identify = useAutomationAgents(references)
+  const choices = useMemo<Destination[]>(() => [
+    ...agents.map(agent => {
+      const subject = identify(agent.control)
+      const label = ['Agent', subject?.name || agent.label, subject?.project, agent.control.hostId, agent.control.agentSessionId]
+        .filter(Boolean).join(' · ')
+      return { id: destinationId(agent), label, agent }
+    }),
     ...homes.filter(home => !home.archived).map(home => ({ id: home.id, label: 'Mote · '+home.name+' · '+home.path, home }))
-  ], [sessions, homes])
-  const [id, select] = useState(() => initialAgent ? forAgent(initialAgent).id : initialHome ?? '')
-  const choice = fixed ? forAgent(fixed) : choices.find(item => item.id === id)
+  ], [agents, identify, homes])
+  const [id, select] = useState(() => initialAgent ? destinationId(initialAgent) : initialHome ?? '')
+  const choice = fixed ? choices[0] : choices.find(item => item.id === id)
   return <>
     {!fixed && <label className="automation-window__picker">Deliver to
       <NativeSelect aria-label="Automation destination" value={choice?.id ?? ''} onChange={event => select(event.target.value)}>

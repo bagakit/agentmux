@@ -2,6 +2,7 @@ import { memo, type KeyboardEvent } from 'react'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import type { Row } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
+import type { AutomationWorkbenchProps } from './index.js'
 import type { Display } from './display.js'
 
 const icons = {
@@ -59,7 +60,9 @@ export const Targets = memo(function Targets({
   display,
   partial,
   hosts,
+  renderTarget,
 }: {
+  renderTarget: AutomationWorkbenchProps['renderTarget']
   index: ReturnType<typeof targetIndex>
   selected: string
   onSelect(key: string): void
@@ -70,7 +73,7 @@ export const Targets = memo(function Targets({
   const { t } = display
   const labels = { agent: 'Agent', mote: 'Mote', thread: 'Thread', legacy: t('Original target', '原目标') }
   const title = t('Delivery target', '生效对象')
-  const entries: { key: string; label: string; count: number; level: string; icon: (typeof icons)[Kind] }[] = [
+  const entries: { key: string; label: string; count: number; level: string; icon: (typeof icons)[Kind]; row?: Row }[] = [
     {
       key: '',
       label: t('All targets', '全部对象'),
@@ -93,7 +96,7 @@ export const Targets = memo(function Targets({
               .filter(Boolean)
               .join(' · ')
           : name
-      entries.push({ key, label, count, level: 'item', icon: icons[kind] })
+      entries.push({ key, row, label, count, level: 'item', icon: icons[kind] })
     }
   }
   if (selected && !entries.some((e) => e.key === selected))
@@ -114,7 +117,7 @@ export const Targets = memo(function Targets({
           aria-label={title}
           onKeyDown={moveTarget}
         >
-          {entries.map(({ key, label, level, count, icon }) => (
+          {entries.map(({ key, label, level, count, icon, row }) => (
             <button
               type="button"
               key={key}
@@ -122,10 +125,14 @@ export const Targets = memo(function Targets({
               tabIndex={key === selected ? 0 : -1}
               aria-pressed={key === selected}
               onClick={() => onSelect(key)}
-              title={label}
+              title={row && renderTarget && label === row.target.label && label !== row.target.id ? label + ' · ' + row.target.id : label}
             >
-              {level !== 'kind' && <Icon name={icon} size={15} />}
-              <span>{label}</span>
+              {(row && renderTarget?.(row)) ?? (
+                <>
+                  {level !== 'kind' && <Icon name={icon} size={15} />}
+                  <span>{label}</span>
+                </>
+              )}
               <small>{count}</small>
             </button>
           ))}

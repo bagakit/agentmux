@@ -49,6 +49,8 @@ export interface AutomationWorkbenchProps {
   onRefresh(): void
   onMore?: ((hostId: string) => void) | undefined
   onInspect?: ((row: Row) => void) | undefined
+  /** Content of a single delivery target. The list owns selection, counts and keyboard navigation. */
+  renderTarget?: ((row: Row) => ReactNode) | undefined
   renderDetail?: ((row: Row) => ReactNode) | undefined
   batch?: AutomationBatchController | undefined
   locale?: string | undefined

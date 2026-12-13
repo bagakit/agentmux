@@ -13,6 +13,7 @@ import { ScheduleArrangementRow } from '../ScheduleArrangementRow'
 import { ContinuousProgressControl } from '../ContinuousProgressControl'
 import { useLocalMoteHomes } from '../settings/context/LocalMotePane'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
+import { AgentTarget, agentLabels, agentReference, useAutomationAgents } from './automation-agents'
 import { CreateArrangement } from './CreateArrangement'
 import { automationOrigin, automationSession, useAutomationDirectory } from './use-automation-directory'
 
@@ -89,7 +90,7 @@ function Original({ row, homes, onOpenHooks, onExit }: {
         catch (error) { fail(presentError(error)) }
       }}>Open event settings · {home.name}</button>
       : ref.kind === 'progress' && session && ref.hostId === 'local' && !goalId
-      ? <ContinuousProgressControl session={session} targetName={session.label} selectedRule={ref} />
+      ? <ContinuousProgressControl session={session} targetName={row.target.label} selectedRule={ref} />
       : <p role="status">The original target is unavailable in this window. Check it on {ref.hostId}. No target was substituted.</p>}
     {issue && <p role="status">{issue}</p>}
   </>
@@ -104,17 +105,21 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   const [editor, open] = useState<Row | 'create'>()
   const { homes: localHomes } = useLocalMoteHomes(hosts.some(h => h.hostId === 'local' && h.page?.rows.some(row => row.homeRef)))
   const homes = useMemo(() => indexHomes(localHomes), [localHomes])
-  const names = useAppStore(s => s.agentNames)
+  const references = useMemo(() => hosts.flatMap(host => host.page?.rows.flatMap(row => agentReference(row) ?? []) ?? []), [hosts])
+  const identify = useAutomationAgents(references)
+  const labelFor = useMemo(() => agentLabels(hosts, identify), [hosts, identify])
   const views = useMemo(() => {
-    const sessions = useAppStore.getState().sessions
     return hosts.map(host => !host.page ? host : ({ ...host, page: { ...host.page,
       rows: host.page.rows.map(row => {
-        const agent = row.target.kind === 'agent' && automationSession(sessions, row)
         // An event's Home owns the subscription, not necessarily its destination.
-        const label = row.target.kind === 'mote' ? exactHome(homes, row)?.name : agent && (names[agent.id] || agent.label)
+        const label = row.target.kind === 'mote' ? exactHome(homes, row)?.name : labelFor(row)?.label
         return label ? { ...row, target: { ...row.target, label } } : row
       }) } }))
-  }, [hosts, homes, names])
+  }, [hosts, homes, labelFor])
+  const renderTarget = useMemo(() => (row: Row) => {
+    const target = labelFor(row)
+    return target && <AgentTarget agent={target.agent} mark={target.mark} />
+  }, [labelFor])
   useLayoutEffect(() => {
     if (editor && editor !== 'create' && !hosts.some(host => host.hostId === editor.ref.hostId && host.page)) open(undefined)
   }, [editor, hosts])
@@ -122,7 +127,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   return <>
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
-    <AutomationWorkbench hosts={views} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
+    <AutomationWorkbench hosts={views} renderTarget={renderTarget} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
       onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />
     {editor && <Dialog.Root open onOpenChange={value => { if (!value) back() }}>
       <DocumentOverlayPortal component={Dialog.Portal}>
@@ -133,7 +138,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
               <Dialog.Close className="automation-button">Back</Dialog.Close></header>
             <div className="automation-window__body">
               {editor === 'create' ? <CreateArrangement
-                initialAgent={destination?.target.kind === 'agent' && destination.ref.hostId === 'local'
+                initialAgent={destination?.target.kind === 'agent' && destination.ref.hostId === 'local' && destination.ref.kind !== 'event'
                   ? automationSession(useAppStore.getState().sessions, destination) : undefined}
                 initialHome={destination?.target.kind === 'mote' ? exactHome(homes, destination)?.id : undefined}
                 onSaved={() => { showSaved('Schedule saved.'); open(undefined); refresh() }}
