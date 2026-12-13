@@ -60,6 +60,9 @@ export class PersonalPeople {
   async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel,
     assertCurrent: () => Promise<void>, aborted?: AbortSignal) {
     if (!saved.enabled || saved.retention !== 'full' || this.quota !== undefined || aborted?.aborted) return
+    // A bare identifier is already present on the page. Without a directory
+    // or a display name there is nothing to persist beyond the message.
+    if (!channel.senderProfiles && !events.some(event => event.senderName)) return
     try {
       const source = saved.source
       const key = sourceKey(source)
@@ -69,7 +72,7 @@ export class PersonalPeople {
         WHERE source=? AND native IN (${events.map(() => '?').join(',')})`).all(key, ...events.map(row => row.id))
         .map(row => JSON.parse(String(row.data)) as ContextSignal)
         : channel.senderProfiles ? historyPage(this.db,key,undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events : []
-      const authorsOnPage = authors(stored)
+      const authorsOnPage = authors(channel.senderProfiles ? stored : stored.filter(row => row.senderName))
       if (!authorsOnPage.size) return
       const account = accountKey(source)
       this.db.exec(`CREATE TABLE IF NOT EXISTS personal_people (
