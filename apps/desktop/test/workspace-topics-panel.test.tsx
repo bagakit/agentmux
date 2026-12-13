@@ -36,6 +36,7 @@ const fixture = vi.hoisted(() => ({
     spaceObjectIcons: {},
     spacePathStyles: new Map(),
     topicCategories: [],
+    pendingTopicCreations: new Map(),
     spaceZoneBindings: {},
     workbenchSpaceSelection: null,
     get config() { return { workspaces: [workspace], hosts: [], executors: {}, appearance: {} } },
