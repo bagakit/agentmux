@@ -6,9 +6,9 @@ App 品牌图标、大图与插画不属于语义图标：结构见[品牌架构
 
 ## 在设置中定制
 
-打开 **Settings → Appearance → Customize selected theme → Semantic icons**；也可在设置搜索 `icons` 或 `图标` 定位主题设置。按含义搜索并选择图标，使用 **Choose a drawing** 更换库中字形，或在 **Custom path asset** 输入有界路径；**Restore default drawing** 只还原当前语义项。线宽、端点和连接方式沿同一主题编辑。
+打开 **Settings → Appearance → Customize selected theme → Semantic icons**；也可在设置搜索 `icons` 或 `图标` 定位主题设置。按含义、语义 ID、默认或当前字形名搜索。用 **Choose a drawing** 选择库中字形，或在 **Custom path asset** 输入有界路径。**Restore default drawing** 只还原选中项。线宽、端点和连接方式适用于整个主题。
 
-勾选 **Preview in this window** 后，草稿通过原主题运行时应用到当前窗口的真实控件；编辑区的静态小尺寸样本便于比较图形。关闭预览或放弃草稿恢复当前已保存主题，只有 **Save custom copy / Save theme** 才写入原主题配置。图标资产随完整主题文件导入导出，不另存一份图标配置。主题修改不改动控件的动作、可访问名称和命中区；品牌与 Provider 标记及用户头像仍归各自身份 owner。
+勾选 **Preview in this window** 后，草稿通过原主题运行时应用到当前窗口的真实控件；编辑区以 14px 和 24px 并排展示默认图形与草稿。关闭预览或放弃草稿恢复当前已保存主题，只有 **Save custom copy / Save theme** 才写入原主题配置。图标资产随完整主题文件导入导出，不另存一份图标配置。主题修改不改动控件的动作、可访问名称和命中区；品牌与 Provider 标记及用户头像仍归各自身份 owner。
 
 ## 先按含义选择
 
@@ -54,9 +54,9 @@ const node = createSemanticIconElement('object.activity', document, { size: 14 }
 container.append(node)
 ```
 
-静态 native 调用返回 SVG；显式动画可能返回包含同一 SVG 的 HTML 载体，应保留返回节点，不假定动画节点是 SVG。新宿主在应用根沿现有 [theme runtime](../../packages/client-ui/src/theme/runtime.ts) 挂载一次主题与 sprite；业务图标不单独挂载运行时。
+静态 native 调用返回 SVG；显式动画可能返回包含同一 SVG 的 HTML 载体，应保留返回节点，不假定动画节点是 SVG。新宿主在应用根挂载一次[主题运行时](../../packages/client-ui/src/theme/runtime.ts)。需要 CSS 遮罩或原生控件图像时，在[原生映射表](../../packages/client-ui/src/theme/icon-native.ts)关联 CSS 变量与语义 ID。窗口渲染和工作台从这里读取同一份映射。
 
-参数以 [SemanticIconPresentation](../../packages/client-ui/src/theme/icon-presentation.ts) 为准，支持尺寸、颜色、线宽、端点、连接及有限动画预设。明确参数优先于 inline style，再继承主题笔触和上下文颜色。默认静态；标题、历史与未知状态按呈现合同处理。按钮仍负责可访问名称，图标不能代替动作标签。
+参数以 [SemanticIconPresentation](../../packages/client-ui/src/theme/icon-presentation.ts) 为准，支持尺寸、颜色、线宽、端点、连接及有限动画预设。明确参数优先于 inline style，再继承主题笔触和上下文颜色。默认静态；标题、历史与未知状态按呈现合同处理。图标按钮的名称写在按钮上。独立的状态图形可用 `aria-label` 或 `aria-labelledby` 命名，已有等价文字时保留默认装饰图形。
 
 由调用方为每个实例选择动作。自绘条目里的 `design.rest` 和 `design.motion` 描述设计，工具从这些条目派生 `AUTHORED_ICON_DESIGNS`。工作台演示是模拟，不能据此推断运行、权限或成功。
 
