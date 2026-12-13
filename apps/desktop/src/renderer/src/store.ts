@@ -42,7 +42,7 @@ import { spaceMountKey, type SourceAgentLocation, type SpaceMountRecord, type Sp
 import type { SpaceSnapshot } from '@agentmux/core'
 import { parseSpaceCloseReceipt, parseSpaceCloseResult, spaceCloseDecisions, type SpaceClosePrepare, type SpaceCloseReceipt, type SpaceCloseCommitResult } from '@agentmux/core/space-close'
 import { isWorkbenchCloseRendererRequest, type WorkbenchCloseRendererRequest, type WorkbenchCloseRendererResult } from '../../shared/workbench-close-control'
-import { captureWorkbenchClose, validateWorkbenchClose, reconcileWorkbenchClose, workbenchCloseBrowsersAlreadyApplied } from './lib/workbench-close-owner'
+import { captureWorkbenchClose, validateWorkbenchClose, reconcileWorkbenchClose, workbenchCloseAgentsAlreadyApplied, workbenchCloseBrowsersAlreadyApplied } from './lib/workbench-close-owner'
 import { acknowledgedBrowserPages, closingBrowserPages, lastClosedPage, type ClosedBrowserPage, type ReopenTarget } from './lib/browser-reopen'
 import { BROWSER_PAGE_MEMORY_MAX_ENTRIES } from '../../shared/browser-page-memory'
 import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
@@ -4189,6 +4189,15 @@ const PROVIDER_CATALOG_STEP = 'Reading Provider catalog'
 
 function membershipReadForHost(hostId: string): SessionMembershipResync | undefined {
   return sessionMembershipResyncs.get(hostId) ?? sessionMembershipResyncs.get(undefined)
+}
+
+function hasBufferedAgentSuccessor(control: AgentSessionControl): boolean {
+  const pending = membershipReadForHost(control.hostId)
+  if (!pending) return false
+  const successor = ({ event }: BufferedSessionEvent) => event.hostId === control.hostId && event.event.type === 'agent-session' &&
+    event.event.session.agentSessionId === control.agentSessionId && event.event.session.run.runId !== control.run.runId
+  const retained = pending.retainedFacts.get(JSON.stringify([control.hostId, control.agentSessionId, 'agent-session']))
+  return Boolean(retained && successor(retained)) || pending.events.some(successor)
 }
 
 function replaceMembershipStartupNotice(original: ErrorNoticeContext | null, updated: ErrorNoticeContext | null): void {
@@ -11375,6 +11384,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return [{ key, document: original.documents[key], generation: original.documentGenerations[key] }]
     }) : []
     let removedTab: WorkbenchTab | undefined, removedTabOrder: readonly string[] = [], collectionChanged = false
+    let retiredBeforeCommit = false
     let projection = { applied: false, removedRegions: [] as string[], retainedRegions: record.plan.projection.surfaces.map(s => s.owner.regionId), save: null as SpaceCloseCommitResult['clientProjection']['save'] }
     const finishProjection = (current: AppState, topology: Pick<AppState, 'tabs' | 'layouts'>, retainedDocuments?: ReadonlySet<string>) => {
       const committed = { ...reconcileWorkbenchFileProjection(current, topology, retainedDocuments), ...surveyPresentationAfterClose(current, topology.tabs),
@@ -11398,6 +11408,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         !topology.layouts[placement.displayWorkspaceId]?.groups.some(g => g.id === placement.groupId && g.tabOrder.includes(target.tabId))
       projection = { ...projection, applied: Boolean(removedOriginal || unlinkedOriginal || workbenchCloseBrowsersAlreadyApplied(current, record)), removedRegions: closesView ? record.plan.projection.surfaces.filter(s => !topology.tabs[target.tabId]?.regions[s.owner.regionId]).map(s => s.owner.regionId) : [],
         retainedRegions: closesView ? record.plan.projection.surfaces.filter(s => topology.tabs[target.tabId]?.regions[s.owner.regionId]).map(s => s.owner.regionId) : [] }
+      retiredBeforeCommit = !projection.applied && workbenchCloseAgentsAlreadyApplied(current, record)
       // An unplaced Tab can acquire an authoritative position during the spatial CAS.
       // Its file buffers and other client state stay live until the save settles that race.
       return placement ? finishProjection(current, topology) : topology
@@ -11434,6 +11445,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (collectionChanged) void saveSurveyPreferences()
     }
     const [client, spatial] = await Promise.all([save('client'), unplacedSave ?? save('spatial')])
+    if (retiredBeforeCommit) {
+      // A confirmed save may have merged a newer location. Recheck the original
+      // lease, live projection and accepted graph after both writers settle.
+      const graph = currentCoreSpatialGraph()
+      projection.applied = Boolean(graph && workbenchCloseAgentsAlreadyApplied(get(), record, graph) &&
+        !record.plan.projection.resources.some(resource => resource.kind === 'session' && resource.control.kind === 'agent' &&
+          hasBufferedAgentSuccessor(resource.control)))
+      client.layoutApplied = spatial.layoutApplied = projection.applied
+    }
     return { operation: 'workbench.close.commit', requestId: request.requestId, result: { clientProjection: { ...projection, save: client }, spatialContribution: { save: spatial } } }
   },
   async closeTab(workspaceId, tabGroupId, tabId, options) {

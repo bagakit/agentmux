@@ -1,7 +1,8 @@
 import { AgentMuxError } from '@agentmux/core/control'
 import { spaceCloseDigest, type SpaceClosePrepare, type SpaceCloseProjection, type SpaceCloseReceipt } from '@agentmux/core/space-close'
 import type { AppState } from '../store'
-import { removeWorkbenchRegion, workbenchSurfaces, fileDocumentKey, type FileWorkbenchSurface } from './workbench-tabs'
+import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
+import { removeWorkbenchRegion, tabStillOpen, workbenchSurfaces, fileDocumentKey, type FileWorkbenchSurface } from './workbench-tabs'
 import { planWorkbenchViewClose, workbenchRegionCloseTarget, reconcileWorkbenchViewClose, workbenchViewCloseStillApproved,
   browserAgentBinding, closingWorkbenchReservations, type WorkbenchViewClosePlan, type WorkbenchViewCloseSurfaceOwner } from './workbench-view-close'
 import { documentLifetime, fileSaveTails } from './file-document-bookkeeping'
@@ -123,14 +124,18 @@ function plannerProjection(record: SpaceCloseReceipt): WorkbenchViewClosePlan {
   // The strict shared codec has already checked these exact resource-key forms.
   return record.plan.projection as WorkbenchViewClosePlan
 }
+function ownsCloseProjection(state: State, record: SpaceCloseReceipt): boolean {
+  const target = record.plan.target, lease = state.closingWorkbenchViews[target.tabId], surfaces = record.plan.projection.surfaces
+  return lease?.operationId === record.operationId && lease.tabId === target.tabId &&
+    (target.kind === 'region' ? lease.regionId === target.regionId : lease.regionId === undefined) &&
+    record.plan.projection.closesView && surfaces.length > 0
+}
+
 /** Native closed events can retire these exact Browsers before their request returns. */
 export function workbenchCloseBrowsersAlreadyApplied(state: State, record: SpaceCloseReceipt): boolean {
-  const target = record.plan.target, lease = state.closingWorkbenchViews[target.tabId], surfaces = record.plan.projection.surfaces
-  if (lease?.operationId !== record.operationId || lease.tabId !== target.tabId ||
-    (target.kind === 'region' ? lease.regionId !== target.regionId : lease.regionId !== undefined) ||
-    !record.plan.projection.closesView || !surfaces.length) return false
+  if (!ownsCloseProjection(state, record)) return false
   const regions = new Set<string>(), browsers = new Set<string>()
-  for (const surface of surfaces) {
+  for (const surface of record.plan.projection.surfaces) {
     if (surface.owner.kind !== 'browser' || surface.blocker !== null) return false
     const key = `browser:${surface.owner.browserId}` as const, result = record.resources.find(resource => resource.key === key)
     if (!surface.resourceKeys.includes(key) || result?.outcome !== 'acknowledged' || !result.receipt || !('kind' in result.receipt) || result.receipt.kind !== 'browser-closed' ||
@@ -139,6 +144,35 @@ export function workbenchCloseBrowsersAlreadyApplied(state: State, record: Space
   }
   return !Object.values(state.tabs).some(tab => Object.entries(tab.regions).some(([id, surface]) =>
     regions.has(id) || surface.kind === 'browser' && browsers.has(surface.browserId)))
+}
+
+/** The original Stop receipt can arrive after its Region was retired. Absence
+ * alone cannot certify the close, and a current Session may have a new display ID. */
+export function workbenchCloseAgentsAlreadyApplied(state: State, record: SpaceCloseReceipt, graph?: AgentMuxSpatialGraph): boolean {
+  const { target, projection } = record.plan
+  if (!ownsCloseProjection(state, record) || record.plan.keepAgentSessions || target.kind === 'unplaced-tab') return false
+  if (target.kind === 'tab-occurrence' && (state.tabs[target.tabId] || tabStillOpen(state.layouts, target.tabId) ||
+    graph && (graph.tabs.some(tab => tab.tabId === target.tabId) || tabStillOpen(graph.layouts, target.tabId)))) return false
+  const regions = new Set<string>(), sessions = new Set<string>()
+  for (const surface of projection.surfaces) {
+    const owner = surface.owner
+    if (owner.kind !== 'agent' || surface.blocker !== null || surface.bindingAvailability !== 'known') return false
+    const resource = projection.resources.find(r => r.kind === 'session' && r.sessionId === owner.sessionId && surface.resourceKeys.includes(r.key))
+    if (resource?.kind !== 'session' || resource.control.kind !== 'agent') return false
+    const control = resource.control
+    if (control.run.runId !== owner.runId || surface.binding?.hostId !== control.hostId || surface.binding.agentSessionId !== control.agentSessionId) return false
+    const result = record.resources.find(r => r.key === resource.key), receipt = result?.receipt
+    if (result?.outcome !== 'acknowledged' || !receipt || !('agentSessionId' in receipt) ||
+      receipt.admission === 'new' && receipt.operationId !== result.operationId ||
+      receipt.agentSessionId !== control.agentSessionId || receipt.expectedRun.runId !== owner.runId) return false
+    if (state.sessions.some(s => s.id === owner.sessionId || s.control.kind === 'agent' &&
+      s.control.hostId === control.hostId && s.control.agentSessionId === control.agentSessionId)) return false
+    if (graph?.regions.some(region => region.regionId === owner.regionId || region.agentSessionId === control.agentSessionId &&
+      (!region.execution || region.execution.hostId === control.hostId))) return false
+    regions.add(owner.regionId); sessions.add(owner.sessionId)
+  }
+  return !Object.values(state.tabs).some(tab => Object.entries(tab.regions).some(([id, surface]) =>
+    regions.has(id) || surface.kind === 'agent' && sessions.has(surface.sessionId)))
 }
 /** Immediately before every child, not only before the first external await. */
 export function validateWorkbenchClose(state: State, record: SpaceCloseReceipt, resourceKey?: string): void {
