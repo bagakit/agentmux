@@ -14,6 +14,8 @@ const source = { adapterId: 'slack', accountId: 'U00001', channelId: 'C00001' }
 const item: HumanSource = { source, revision: 'v1', enabled: true, retention: 'full',
   coverage: 'partial', issue: null, collectedAt: null, more: false, range: null }
 const history = vi.fn<(input: UserContextParamsMap['context.history']) => Promise<UserContextResultMap['context.history']>>()
+const body = vi.fn<() => UserContextResultMap['context.item']>()
+const resource = vi.fn<(input: UserContextParamsMap['context.resource']) => Promise<UserContextResultMap['context.resource']>>()
 const methods: string[] = []
 function row(id: string, sequence: number, fields: Partial<Message> = {}): Message {
   return { id, at: sequence * 1000, sequence, text: 'message ' + id, truncated: false,
@@ -32,11 +34,14 @@ const write = (query: string) => act(async () => {
 beforeEach(() => {
   methods.length = 0
   history.mockReset()
+  resource.mockReset()
+  body.mockReset().mockReturnValue({ source, sequence: 9,
+    event: { id: 'tail', text: '完整文字', at: 9000, kind: 'text', senderId: 'reader' } })
   vi.spyOn(api.userContext, 'call').mockImplementation(async <M extends DesktopContextMethod,>(method: M, input: UserContextParamsMap[M]) => {
     methods.push(method)
+    if (method === 'context.resource') return await resource(input as UserContextParamsMap['context.resource']) as UserContextResultMap[M]
     if (method === 'context.history') return await history(input as UserContextParamsMap['context.history']) as UserContextResultMap[M]
-    if (method === 'context.item') return { source, sequence: 9,
-      event: { id: 'tail', text: '完整文字', at: 9000, kind: 'text', senderId: 'reader' } } as UserContextResultMap[M]
+    if (method === 'context.item') return body() as UserContextResultMap[M]
     throw Error('Unexpected action ' + method)
   })
 })
@@ -120,7 +125,8 @@ it('keeps structured messages, attachments and long sender IDs as local disclosu
     row('restricted', 1, { retained: 'metadata', text: '' })
   ] })
   await dom.render(<MessageTimeline item={item} collected={false} />)
-  expect(messages()).toEqual(['Details only', 'Deleted message', '可读文件说明'])
+  expect(messages()).toEqual(['Deleted message', '可读文件说明'])
+  expect(dom.container.textContent).toContain('Message text unavailable')
   expect(dom.container.textContent).not.toContain(senderId)
   expect(dom.container.querySelector('bdi[title="' + senderId + '"]')).not.toBeNull()
   const original = dom.container.querySelector('details')!
@@ -160,11 +166,12 @@ it('identifies the reader using the connector sender identity without changing t
   await dom.render(<MessageTimeline item={original} collected={false} />)
   const sender = (id: string) => dom.container.querySelector('bdi[title="' + id + '"]')?.textContent
   expect(sender('U111')).toBe('U111')
+  expect(sender('T111:U111')).not.toBe('You')
   await dom.render(<MessageTimeline item={{ ...original, selfSenderId: 'U111' }} collected={false} />)
   expect(sender('U111')).toBe('You')
   expect(sender('T111:U111')).not.toBe('You')
   expect(dom.container.textContent).not.toContain('Edited')
-  expect(history).toHaveBeenCalledWith({ source: chat, recent: true, limit: 20 })
+  expect(history).toHaveBeenCalledWith({ source: chat, recent: true, bodies: true, limit: 20 })
 })
 
 const metadata: HumanSource = { ...item, retention: 'metadata', coverage: 'unknown' }
@@ -192,7 +199,8 @@ it('explains a details-only page once and reveals exact Hook and thread records 
   await act(async () => reviewButton()!.click())
   expect(onImport).toHaveBeenCalledTimes(1)
   await dom.click('.hi-log button[aria-expanded="false"]')
-  expect(messages()).toHaveLength(3)
+  expect(messages()).toHaveLength(0)
+  expect(dom.container.querySelectorAll('.hi-log [role="article"] time')).toHaveLength(3)
   expect(dom.container.querySelector('.hi-hook')?.textContent).toContain('Batch #21')
   await dom.click('.hi-open-thread')
   expect(thread()?.textContent).toContain('Lee')
@@ -201,11 +209,12 @@ it('explains a details-only page once and reveals exact Hook and thread records 
   await dom.click('.hi-log button[aria-expanded="true"]')
   expect(messages()).toEqual([])
   await dom.click('.hi-toolbar [aria-pressed="false"]')
-  expect(messages()).toEqual(['Details only'])
+  expect(dom.container.querySelectorAll('.hi-log [role="article"]')).toHaveLength(1)
   expect(dom.container.querySelector('.hi-hook')?.textContent).toContain('Batch #21')
   await dom.click('.hi-toolbar [aria-pressed="true"]')
   await write('Lee')
-  expect(messages()).toEqual(['Details only'])
+  expect(dom.container.querySelectorAll('.hi-log [role="article"]')).toHaveLength(1)
+  expect(dom.container.querySelector('.hi-log bdi')?.textContent).toBe('Lee')
   await write('absent')
   expect(dom.container.textContent).toContain('No matches')
   await write('')
@@ -219,8 +228,9 @@ it('keeps earlier pages reachable and immediately surfaces saved text in a mixed
   await dom.render(<MessageTimeline item={metadata} collected={false} onImport={vi.fn()} />)
   expect(dom.container.textContent).toContain('1 message loaded')
   await dom.click('.hi-earlier')
-  expect(messages()).toEqual(['message older', 'Details only'])
-  expect(reviewButton()).toBeUndefined()
+  expect(messages()).toEqual(['message older'])
+  expect(dom.container.querySelector('.hi-kind')?.textContent).toContain('not saved')
+  expect(reviewButton()?.disabled).toBe(false)
   expect(methods).toEqual(['context.history', 'context.history'])
 })
 
@@ -237,8 +247,10 @@ it.each([
 it('keeps the details visible when the source is paused and no import is available', async () => {
   history.mockResolvedValue({ source, events: [row('paused', 1, details)], next: null })
   await dom.render(<MessageTimeline item={{ ...metadata, enabled: false }} collected={false} />)
-  expect(messages()).toEqual(['Details only'])
+  expect(dom.container.textContent).toContain('Message text unavailable')
   expect(reviewButton()).toBeUndefined()
+  await dom.click('.hi-log button[aria-expanded="false"]')
+  expect(dom.container.querySelector('.hi-log bdi')?.textContent).toBe('reader')
 })
 
 it('offers review of an unfinished page instead of promising a new date range', async () => {
@@ -248,4 +260,169 @@ it('offers review of an unfinished page instead of promising a new date range', 
   expect(reviewButton()).toBeUndefined()
   expect(dom.container.textContent).toContain('Review pending import')
   expect(onImport).not.toHaveBeenCalled()
+})
+
+it('explains missing bodies once when full collection failed, preserving the exact local records for review', async () => {
+  history.mockResolvedValue({ source, next: null, events: [
+    row('one', 1, details), row('two', 2, details), row('three', 3, { ...details, updatedAt: 4500 })
+  ] })
+  await dom.render(<MessageTimeline item={{ ...item, issue: 'Unconfirmed page' }} collected={false} />)
+  expect(dom.container.textContent).toContain('Message text unavailable')
+  expect(dom.container.textContent).toContain('3 messages loaded')
+  expect(dom.container.textContent).not.toContain('Details only')
+  expect(dom.container.querySelector('.hi-log [role="article"]')).toBeNull()
+  expect(dom.container.querySelectorAll('.hi-log button')).toHaveLength(1)
+  await dom.click('.hi-log button[aria-expanded="false"]')
+  expect(dom.container.querySelectorAll('.hi-log [role="article"] time')).toHaveLength(3)
+  expect(dom.container.textContent).toContain('Edited')
+  expect(methods).toEqual(['context.history'])
+})
+
+it('shows full local text, matches its tail and retains real sender names in conversation and thread', async () => {
+  const text = '很长的正文'.repeat(400) + '最后一句'
+  const senderName = '李老师'
+  history.mockResolvedValue({ source, next: null, events: [
+    row('one', 1, { senderName, text }), row('two', 2, { senderName }),
+    row('three', 3, { senderName, senderId: 'other' }), row('four', 4, { senderName, at: 330000, senderId: 'other' }),
+    row(root, 340, { senderName }), row('reply', 350, { senderName: 'Lin', parentId: root })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(messages()[0]).toEqual(text)
+  expect(dom.container.querySelector('bdi[title="reader"]')?.textContent).toBe(senderName)
+  expect(dom.container.querySelectorAll('.hi-message[data-message-continuation="true"]')).toHaveLength(1)
+  await write('最后一句')
+  expect(messages()).toEqual([text])
+  await write(senderName)
+  expect(messages()).toHaveLength(5)
+  expect(dom.container.querySelector('.hi-message[data-message-continuation="true"]')).toBeNull()
+  await dom.click('.hi-open-thread')
+  expect(thread()?.querySelector('bdi[title="reader"]')?.textContent).toBe(senderName)
+  expect(methods).toEqual(['context.history'])
+})
+
+it('opens only explicit web links from prose and projected parts without activating markup or partial URLs', async () => {
+  const external = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const text = '看 https://example.invalid/roadmap。 file:///private http://user:pw@example.invalid javascript:alert(0)'
+  history.mockResolvedValue({ source, next: null, events: [
+    row('prose', 1, { text }),
+    row('preview', 2, { text: 'https://example.invalid/incomplete', truncated: true }),
+    row('card', 3, { kind: 'card', text: '{"card":true}', parts: [
+      { kind: 'text', text: '<em>标题</em>\n' },
+      { kind: 'link', text: '阅读', href: 'https://example.invalid/p' },
+      { kind: 'link', text: '禁止', href: 'javascript:alert(1)' }
+    ] })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(messages()[0]).toBe(text)
+  expect(messages()[2]).toBe('<em>标题</em>\n阅读禁止')
+  expect(dom.container.querySelector('em, iframe, img, a')).toBeNull()
+  expect(dom.container.querySelectorAll('[role="link"]')).toHaveLength(2)
+  expect(external).not.toHaveBeenCalled()
+  await dom.click('[role="link"]')
+  await dom.click('[role="link"][title="https://example.invalid/p"]')
+  expect(external.mock.calls).toEqual([['https://example.invalid/roadmap'], ['https://example.invalid/p']])
+  await write('阅读')
+  expect(messages()).toEqual(['<em>标题</em>\n阅读禁止'])
+  expect(methods).toEqual(['context.history'])
+})
+
+it('requires an explicit action to read the selected version and save a file with a safe leaf name', async () => {
+  const input = { source, sequence: 7, resourceId: 'a' }
+  const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const object = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
+  resource.mockResolvedValue({ ...input, mimeType: 'application/octet-stream', base64: 'QWJj' })
+  history.mockResolvedValue({ source, next: null, events: [
+    row('file', 7, { kind: 'file', text: '预算', resources: ['a'],
+      parts: [{ kind: 'file', resourceId: 'a', name: '../报表.pdf' }] })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(messages()[0]).not.toContain('预算')
+  expect(messages()[0]).toContain('报表.pdf')
+  expect(resource).not.toHaveBeenCalled()
+  await dom.click('[aria-label="Save 报表.pdf"]')
+  expect(resource).toHaveBeenCalledWith(input)
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save.mock.contexts[0]).toMatchObject({ download: '报表.pdf', href: 'blob:local' })
+  expect(object.mock.calls[0]?.[0]).toMatchObject({ type: 'application/octet-stream', size: 3 })
+  expect(methods).toEqual(['context.history', 'context.resource'])
+})
+
+it('keeps images inert until requested, rejects active formats and supports retry and release', async () => {
+  const object = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const input = { source, sequence: 4, resourceId: 'p' }
+  const image = { ...input, mimeType: 'image/png', base64: 'QWJj' }
+  resource.mockRejectedValueOnce(Error('Attachment unavailable')).mockResolvedValueOnce({ ...image, mimeType: 'image/svg+xml' })
+    .mockResolvedValueOnce(image)
+  history.mockResolvedValue({ source, next: null, events: [
+    row('photo', 4, { kind: 'image', text: '{"key":"private"}', resources: ['p'], parts: [{ kind: 'image', resourceId: 'p' }] })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(messages()[0]).not.toContain('private')
+  expect(dom.container.querySelector('details pre')?.textContent).toContain('private')
+  const view = () => dom.click('.hi-resource [aria-expanded]')
+  expect(dom.container.querySelector('img')).toBeNull()
+  expect(resource).not.toHaveBeenCalled()
+  await view()
+  expect(dom.container.querySelector('[role="alert"]')?.textContent).toContain('Attachment unavailable')
+  await view()
+  expect(dom.container.querySelector('img')).toBeNull()
+  expect(object).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('[role="alert"]')?.textContent).toContain('Preview unavailable')
+  await view()
+  expect(dom.container.querySelector('img')?.getAttribute('src')).toBe('blob:photo')
+  expect(object.mock.calls[0]?.[0]).toMatchObject({ type: 'image/png' })
+  await view()
+  expect(revoke).toHaveBeenCalledWith('blob:photo')
+  expect(dom.container.querySelector('img')).toBeNull()
+  expect(resource.mock.calls).toEqual([[input], [input], [input]])
+})
+
+it.each([['audio', 'audio/ogg'], ['video', 'video/mp4']] as const)('only creates a %s player on request and releases it on leaving the message', async (kind, mimeType) => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:media')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  resource.mockResolvedValue({ source, sequence: 5, resourceId: 'clip', mimeType, base64: 'QWJj' })
+  history.mockResolvedValue({ source, next: null, events: [
+    row('media', 5, { kind, text: '片段', resources: ['clip'], parts: [{ kind, resourceId: 'clip' }] })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(resource).not.toHaveBeenCalled()
+  expect(dom.container.querySelector(kind)).toBeNull()
+  await dom.click('.hi-resource [aria-expanded]')
+  expect(dom.container.querySelector(kind + '[controls]:not([autoplay])')?.getAttribute('src')).toBe('blob:media')
+  await write('absent')
+  expect(revoke).toHaveBeenCalledWith('blob:media')
+})
+
+it('loads an over-budget card by its original sequence, using the local parts rather than raw markup', async () => {
+  history.mockResolvedValue({ source, next: null, events: [
+    row('tail', 9, { kind: 'card', truncated: true, text: '{"first":"https://example.invalid/chopped' })
+  ] })
+  body.mockReturnValueOnce({ source, sequence: 9,
+    event: { kind: 'card', id: 'tail', senderId: 'reader', at: 9000, text: '{"body":"raw"}' },
+    parts: [{ kind: 'text', text: '报告\n' }, { kind: 'link', href: 'https://example.invalid/report', text: '打开' }] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(dom.container.querySelector('[role="link"]')).toBeNull()
+  await dom.click('.hi-message button.hi-link')
+  expect(api.userContext.call).toHaveBeenCalledWith('context.item', { source, sequence: 9 })
+  expect(messages()).toEqual(['报告\n打开'])
+  expect(dom.container.querySelector('[role="link"]')?.getAttribute('title')).toBe('https://example.invalid/report')
+  await dom.click('.hi-message button.hi-link')
+  expect(dom.container.querySelector('[role="link"]')).toBeNull()
+  expect(methods).toEqual(['context.history', 'context.item'])
+})
+
+it('drops a late attachment result when its message is no longer open', async () => {
+  const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  let finish!: (value: UserContextResultMap['context.resource']) => void
+  resource.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  history.mockResolvedValue({ source, next: null, events: [
+    row('old', 7, { kind: 'file', text: '附件', resources: ['a'], parts: [{ kind: 'file', resourceId: 'a', name: 'a.pdf' }] })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await dom.click('[aria-label="Save a.pdf"]')
+  await write('absent')
+  await act(async () => finish({ source, sequence: 7, resourceId: 'a', mimeType: 'application/octet-stream', base64: 'QWJj' }))
+  expect(save).not.toHaveBeenCalled()
+  expect(resource).toHaveBeenCalledTimes(1)
 })
