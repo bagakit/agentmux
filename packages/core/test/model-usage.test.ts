@@ -41,6 +41,16 @@ it('counts a mirrored tool receipt once without treating unrelated results as du
   expect(read(...first, result(7100, 'other'), last).turn?.samples).toEqual([])
 })
 
+it('keeps verified output when an unconfirmed tool breaks timing only', () => {
+  const diagnostic = { code: 'NATIVE_HISTORY_METRICS_SOURCE_UNCONFIRMED', message: 'Unknown boundary' }
+  const reports = [start, count(1000, 10), count(3000, 110)]
+  const unknown = { ...result(4000, 'foreign'), turnId: 'one', metricsDiagnostic: diagnostic }
+  const report = read(...reports, unknown, end)
+  expect(report.turn).toMatchObject({ outputTokens: 110, samples: [] })
+  expect(report.completed?.outputTokens).toBe(110)
+  expect(read(...reports, row(4000, { turnId: 'one', metricsDiagnostic: diagnostic }), end).completed).toBeUndefined()
+})
+
 it('subtracts overlapping waits once and keeps wall throughput independent of active estimates', () => {
   const report = read(start, count(1000, 40), call(5000, 'a'), count(5100, 200), call(7000, 'b'), result(11000, 'a'),
     result(15000, 'b'), count(20000, 400), end)
