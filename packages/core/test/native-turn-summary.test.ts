@@ -294,7 +294,7 @@ it('projects model usage through native history, RPC and CLI without shipping me
     timed(6000, { type: 'response_item', payload: { type: 'function_call', name: 'tool', arguments: 'private-tool-argument', call_id: 'a' } }),
     timed(6100, sample('one', 200)),
     timed(16000, { type: 'response_item', payload: { type: 'function_call_output', output: 'private-tool-result', call_id: 'a' } }),
-    timed(21000, sample('two', 400)), timed(21000, event('end', 'first', 'task_complete', { duration_ms: 20000 }))])
+    timed(21000, sample('two', 400)), timed(21000, event('end', 'first', 'task_complete', { duration_ms: 20000, time_to_first_token_ms: 2500 }))])
   const input = { ...f.reference, source: 'native', kind: 'model-usage', limit: 80 } as const
   // Exercise the real owner through every public entry, then use a full original read
   // as a positive control for the work each observation must skip.
@@ -311,13 +311,16 @@ it('projects model usage through native history, RPC and CLI without shipping me
   expect(sdk.revision).toBe(page.revision)
   expect(helper.revision).toBe(page.revision)
   expect(page.modelUsage).toMatchObject({ turn: { id: 'first', measuredMs: 5000, measuredTokens: 200, samples: [{ rate: 40 }] },
-    completed: { outputTokens: 400, durationMs: 20000 }, responses: [{ model: 'test-model', outputTokens: 200 }, { model: 'test-model', outputTokens: 200 }] })
+    completed: { outputTokens: 400, durationMs: 20000, decode: { measuredTokens: 199, measuredMs: 2500 } }, responses: [{ model: 'test-model', outputTokens: 200 }, { model: 'test-model', outputTokens: 200 }] })
   expect(page.items).toEqual([])
   const result = await f.cli(['agent', 'history', '--host', 'local', '--session', f.session.agentSessionId, '--source', 'native', '--kind', 'model-usage', '--limit', '80'])
   expect(result.code, result.stderr + result.stdout).toBe(0)
   const cli = JSON.parse(result.stdout).result
   expect(cli.revision).toBe(page.revision)
-  for (const entry of [sdk, helper, cli]) expect(entry.modelUsage.turn).toEqual(page.modelUsage?.turn)
+  for (const entry of [sdk, helper, cli]) {
+    expect(entry.modelUsage.turn).toEqual(page.modelUsage?.turn)
+    expect(entry.modelUsage.completed).toEqual(page.modelUsage?.completed)
+  }
   expect(result.stdout).not.toContain('private-tool')
   expect(normalize).toHaveBeenCalledTimes(4)
   for (const work of receiptWork) expect(work).not.toHaveBeenCalled()

@@ -87,3 +87,24 @@ it('counts a response once across blocks, keeps a missing model unknown and omit
   expect(JSON.stringify(report)).not.toContain('private')
   expect(report.turn).toBeUndefined()
 })
+
+it('pairs first-token latency with the first response only, ending at the first tool dispatch', () => {
+  const first = row(7200, { turnId: 'one', metrics: { scope: 'turn', usage: { outputTokens: 201 },
+    response: { id: 'first', outputTokens: 201 } } })
+  const done = { ...end, metrics: { ...end.metrics!, timeToFirstTokenMs: 3000 } }
+  const report = read(start, call(7000, 'a'), first, result(11000, 'a'), count(16000, 800), done)
+  expect(report.completed).toMatchObject({ outputTokens: 800, decode: { measuredMs: 4000, measuredTokens: 200 } })
+  expect(read(start, first, done).completed?.decode).toEqual({ measuredMs: 4200, measuredTokens: 200 })
+  expect(() => validateModelUsage(report, 6)).not.toThrow()
+  for (const invalid of [{ measuredMs: 999, measuredTokens: 1 }, { measuredMs: 20000, measuredTokens: 2 },
+    { measuredMs: 4000, measuredTokens: 800 }, { measuredMs: 4000, measuredTokens: 0 }]) {
+    expect(() => validateModelUsage({ ...report, completed: { ...report.completed, decode: invalid } }, 6)).toThrow()
+  }
+  for (const items of [[first, done], [start, first, end], [start, result(5000, 'a'), first, done],
+    [start, count(1000, 2), first, done], [start, first, { ...done, completedAt: 7000 }],
+    [start, first, count(7100, 300), done], [start, first, count(8000, 100), done],
+    [start, first, { ...done, metrics: { ...done.metrics, timeToFirstTokenMs: 6300 } }],
+    [start, { ...first, metrics: { ...first.metrics!, usage: { outputTokens: 220 } } }, done]]) {
+    expect(read(...items).completed?.decode).toBeUndefined()
+  }
+})
