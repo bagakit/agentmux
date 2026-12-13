@@ -158,3 +158,14 @@ it('distinguishes local and remote home directories at rail size without changin
   expect(iconShapes(local, icons)).toBe(ICON_GLYPHS['home-directory-local'])
   expect(iconShapes('object.folder', icons)).toBe(ICON_GLYPHS.folder)
 })
+
+it('distinguishes completion and disconnection at rest while honoring saved presence drawings', () => {
+  expect(iconShapes('status.presence-done')).not.toEqual(iconShapes('status.presence-working'))
+  expect(iconShapes('status.presence-disconnected')).not.toEqual(iconShapes('status.presence-unknown'))
+  const saved = {
+    'status.presence-done': { kind: 'glyph', glyph: 'status-dot' },
+    'status.presence-disconnected': { kind: 'glyph', glyph: 'circle' }
+  } as const
+  expect(iconShapes('status.presence-done', saved)).toBe(ICON_GLYPHS['status-dot'])
+  expect(iconShapes('status.presence-disconnected', saved)).toBe(ICON_GLYPHS.circle)
+})
