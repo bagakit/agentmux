@@ -193,6 +193,42 @@ it('routes the original native preview through the latest Context and selection 
   healthy()
 })
 
+it.each(['workbench', 'map'] as const)('parks the interactive Timeline Portal and releases document input on %s', async destination => {
+  const reader = destination === 'map'
+  if (!reader) await writeFile(fixture.path, jsonl([original[0]!]))
+  await render()
+  await wait(() => expect(rawIds()).toContain('u'))
+  if (reader) await records()
+  else await plotRecord('u')
+  const preview = () => overlay().querySelector<HTMLElement>('.recent-focus__message-preview')
+  const node = preview()!
+  await wait(() => expect(node.style.visibility).toBe('visible'))
+  expect(node.hasAttribute('data-expanded-reader')).toBe(reader)
+  const outside = document.createElement('button')
+  document.body.append(outside)
+  try {
+    await act(async () => useAppStore.setState(reader ? { focusView: 'map' } : { mainSurface: 'workbench' }))
+    expect(node.hidden).toBe(true)
+    expect(node.dataset.state).toBe('closed')
+    expect(node.style.visibility).not.toBe('visible')
+    expect(node.contains(document.activeElement)).toBe(false)
+    outside.focus()
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => outside.dispatchEvent(escape))
+    expect(escape.defaultPrevented).toBe(false)
+    await act(async () => outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+    await act(async () => useAppStore.setState({ mainSurface: 'agents', focusView: 'cards' }))
+    expect(preview()).toBe(node)
+    expect(node.hidden).toBe(false)
+    expect(node.dataset.state).toBe('open')
+    await wait(() => expect(node.style.visibility).toBe('visible'))
+    expect(document.activeElement).toBe(outside)
+    await act(async () => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(preview()).toBeNull()
+    healthy()
+  } finally { outside.remove() }
+})
+
 it('neighboring inputs and replies use the actual ruler width, keep original order and read each record with truthful seconds', async () => {
   const resize = measuredTimeline(864)
   await writeFile(fixture.path, '')
