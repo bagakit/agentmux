@@ -7,7 +7,7 @@ import { normalizeAgentContinuityPolicy, type AgentMuxContinuityPolicy } from '@
 import { APP_APPEARANCE_DEFAULT, TERMINAL_FONT_SIZE_DEFAULT, PROJECT_RAIL_DENSITY_DEFAULT, MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT, MOTE_DIRECTORY_VIEW_DEFAULT, MOTE_DIRECTORY_AVATAR_SIZE_DEFAULT, TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT, type AppConfig, type GoalsCommonActionsConfig } from './contracts'
 import { DEFAULT_NOTIFICATION_MODE_ID, DEFAULT_NOTIFICATION_SOUND } from './notification-presentation'
 import { resolveA2ANotifications } from './a2a-preferences'
-import { DEFAULT_PERFORMANCE_PREFERENCES, DEFAULT_MOBILE_CONNECTION_PREFERENCES } from './toolkit-preferences'
+import { DEFAULT_PERFORMANCE_PREFERENCES, DEFAULT_MOBILE_CONNECTION_PREFERENCES, resolveAgentObservationPreferences, type AgentObservationPreferences } from './toolkit-preferences'
 import { resolveUserProfile, type UserProfile } from '@agentmux/host/mote-model'
 import { resolveFocusDefaultView, resolveFocusRecentActivityHours, resolveFocusTopicPresentation, resolveFocusAgentPinMode, resolveFocusLinkDestination, resolveFocusReplyLines, resolveFocusPreviewTrigger, resolveFocusRecentInputs, resolveFocusMapMotion, resolveFocusSelectionFillPercent, resolveFocusSelectionBorderPercent, resolveFocusSelectionAccent } from './focus-preferences'
 import { resolveFocusMapPreferences, type FocusMapPreferences } from './focus-map-preferences'
@@ -80,7 +80,10 @@ const preferenceDomains = new Map<string, PreferenceDomain>(Object.entries({
   'toolkit.performance': { resolve: value => value ?? DEFAULT_PERFORMANCE_PREFERENCES, merge: 'resolved' },
   'toolkit.performance.statusMetrics': { resolve: value => value ?? {}, merge: 'resolved' },
   'toolkit.mobileConnection': { resolve: value => value ?? DEFAULT_MOBILE_CONNECTION_PREFERENCES, merge: 'resolved' },
-  'toolkit.agentObservation': { resolve: value => value ?? { enabled: false }, merge: 'resolved' },
+  'toolkit.agentObservation': {
+    resolve: value => resolveAgentObservationPreferences(value ? { toolkit: { agentObservation: value as Partial<AgentObservationPreferences> } } : {}),
+    merge: 'authored'
+  },
   'toolkit.tools': { resolve: value => value ?? [], merge: 'resolved' },
   'appearance.channelHeaderVisibility': { resolve: value => value ?? {}, merge: 'authored', field: (_key, value) => value ?? true }
 } satisfies Record<string, PreferenceDomain>))
@@ -133,9 +136,8 @@ export function applyConfigEdit(current: AppConfig, before: AppConfig, after: Ap
   function merge(actual: unknown, expected: unknown, requested: unknown, path: string): unknown {
     if (configValuesEqual(effective(path, expected), effective(path, requested))) return actual
     if (configValuesEqual(effective(path, actual), effective(path, requested))) return actual
-    if (path === 'goals.workflow') {
-      // Save the form as one value so concurrent edits cannot splice a new
-      // recipient out of two individually valid reviewer bindings.
+    if (path === 'goals.workflow' || path === 'toolkit.agentObservation.scope') {
+      // A Host and its selected Session must never be spliced from separate edits.
       if (!configValuesEqual(effective(path, actual), effective(path, expected))) throw new ConfigConflict(path)
       return requested
     }

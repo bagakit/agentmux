@@ -49,7 +49,7 @@ import {
   clampTerminalFontSize
 } from '../shared/contracts.js'
 import { DEFAULT_NOTIFICATION_MODE_ID, NOTIFICATION_TIERS } from '../shared/notification-presentation.js'
-import { PERFORMANCE_STATUS_BAR_IDS, PERFORMANCE_STATUS_METRICS, TOOLKIT_ICON_IDS } from '../shared/toolkit-preferences.js'
+import { AGENT_OBSERVATION_METRICS, PERFORMANCE_STATUS_BAR_IDS, PERFORMANCE_STATUS_METRICS, TOOLKIT_ICON_IDS } from '../shared/toolkit-preferences.js'
 import { INITIAL_TOOLKIT_PACKAGES } from '../../resources/toolkit/initial-packages.js'
 import { bootstrapToolkitPackages } from './toolkit-package-bootstrap.js'
 import { USER_PROFILE_NAME_LIMIT, USER_PROFILE_ABOUT_LIMIT, USER_PROFILE_AVATAR_LIMIT, validProfileAvatar } from '@agentmux/host/mote-model'
@@ -94,6 +94,16 @@ const hostsSchema = hostConfigurationSchema(parseHostConfigurations)
 
 const providerIds = new Set(BUILT_IN_AGENT_PROVIDERS.map((provider) => provider.id))
 export const executorIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
+
+// A saved target may be temporarily absent. Validate the address without resolving live objects.
+const observationId = z.string().min(1).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
+export const agentObservationScopeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('machine') }).strict(),
+  z.object({ kind: z.literal('agentmux') }).strict(),
+  z.object({ kind: z.literal('executor'), executorId: executorIdSchema }).strict(),
+  z.object({ kind: z.literal('focus') }).strict(),
+  z.object({ kind: z.literal('session'), hostId: observationId, agentSessionId: observationId }).strict()
+])
 
 // Zod's record parser omits __proto__. Validate own entries, then define every key safely.
 function ownKeyRecordSchema(valueSchema: z.ZodType<string>, message: string) {
@@ -415,7 +425,9 @@ const configSchema = z
         networkInterface: z.string().max(64).regex(/^[a-zA-Z0-9_.:-]*$/u).optional()
       }).strict().optional(),
       mobileConnection: z.object({ enabled: z.boolean().optional(), statusBar: z.enum(PERFORMANCE_STATUS_BAR_IDS).optional(), showActiveDevices: z.boolean().optional() }).strict().optional(),
-      agentObservation: z.object({ enabled: z.boolean() }).strict().optional(),
+      agentObservation: z.object({
+        enabled: z.boolean().optional(), scope: agentObservationScopeSchema.optional(), metric: z.enum(AGENT_OBSERVATION_METRICS).optional()
+      }).strict().optional(),
       tools: z.array(toolkitToolSchema).max(TOOLKIT_MAX_USER_TOOLS).superRefine((tools, context) => {
         if (new Set(tools.map(tool => tool.id)).size !== tools.length) context.addIssue({ code: 'custom', message: 'Tool identities must be unique.' })
       }).optional()

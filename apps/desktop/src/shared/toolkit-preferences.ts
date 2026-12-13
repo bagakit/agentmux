@@ -39,10 +39,47 @@ export const PERFORMANCE_STATUS_METRICS = [
 export type PerformanceStatusMetric = typeof PERFORMANCE_STATUS_METRICS[number]['id']
 export type PerformancePreferences = { enabled: boolean; statusBar: PerformanceStatusBar; statusMetrics?: Partial<Record<PerformanceStatusMetric, boolean>>; networkInterface?: string }
 export const MOBILE_CONNECTION_TOOL_ID = 'builtin:mobile-connection'
-export const AGENT_OBSERVATION_TOOL_ID = 'builtin:agent-observation'
+export { AGENT_OBSERVATION_TOOL_ID } from '@agentmux/core/output-throughput'
 export const MOBILE_CONNECTION_STATUS_BAR_IDS = PERFORMANCE_STATUS_BAR_IDS
 export type MobileConnectionPreferences = { enabled: boolean; statusBar: PerformanceStatusBar; showActiveDevices?: boolean }
-export type ToolkitPreferences = { performance?: Partial<PerformancePreferences>; mobileConnection?: Partial<MobileConnectionPreferences>; agentObservation?: { enabled: boolean }; tools?: ToolkitToolConfiguration[] }
+export const AGENT_OBSERVATION_METRICS = ['fleet', 'session', 'decode'] as const
+export type AgentObservationMetric = typeof AGENT_OBSERVATION_METRICS[number]
+export type AgentObservationScope =
+  | { kind: 'machine' }
+  | { kind: 'agentmux' }
+  | { kind: 'executor'; executorId: string }
+  | { kind: 'focus' }
+  | { kind: 'session'; hostId: string; agentSessionId: string }
+export type AgentObservationPreferences = {
+  enabled: boolean
+  scope: AgentObservationScope
+  /** Preferred reading for focus and pinned sessions. Aggregate scopes always show fleet. */
+  metric: AgentObservationMetric
+}
+export type ToolkitPreferences = {
+  performance?: Partial<PerformancePreferences>
+  mobileConnection?: Partial<MobileConnectionPreferences>
+  agentObservation?: Partial<AgentObservationPreferences>
+  tools?: ToolkitToolConfiguration[]
+}
+
+export const DEFAULT_AGENT_OBSERVATION_PREFERENCES: AgentObservationPreferences = Object.freeze({
+  enabled: true, scope: Object.freeze({ kind: 'machine' as const }), metric: 'session'
+})
+
+export function resolveAgentObservationPreferences(config: { toolkit?: ToolkitPreferences }): AgentObservationPreferences {
+  const value = config.toolkit?.agentObservation
+  const defaults = DEFAULT_AGENT_OBSERVATION_PREFERENCES
+  return { enabled: value?.enabled ?? defaults.enabled, scope: value?.scope ?? defaults.scope, metric: value?.metric ?? defaults.metric }
+}
+
+export function isSessionObservationScope(scope: AgentObservationScope) {
+  return scope.kind === 'focus' || scope.kind === 'session'
+}
+
+export function resolveAgentObservationMetric({ scope, metric }: AgentObservationPreferences): AgentObservationMetric {
+  return isSessionObservationScope(scope) ? metric : 'fleet'
+}
 
 export const DEFAULT_PERFORMANCE_PREFERENCES: PerformancePreferences = Object.freeze({ enabled: true, statusBar: 'icon' })
 
