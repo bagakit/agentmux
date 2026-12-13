@@ -4,6 +4,7 @@ import { claudeTranscriptRoot } from './native-catalog.js'
 
 export const claudeOutput: OutputProvider = {
   id: 'claude', roots: env => [claudeTranscriptRoot(env)], accepts: name => name.endsWith('.jsonl'),
+  markers: ['usage'],
   async open(path) {
     const dir = dirname(path), file = basename(path, '.jsonl')
     const child = basename(dir) === 'subagents'
