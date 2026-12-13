@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { NotebookSelector } from '../src/renderer/src/components/NotebookSelector'
 import { SpaceCreateMenu } from '../src/renderer/src/components/SpaceCreateMenu'
-import { TopicCategoryActionsMenu, TopicCategoryContextMenu } from '../src/renderer/src/components/TopicCategoryMenu'
+import { ProjectActionsMenu, ProjectContextMenu } from '../src/renderer/src/components/ProjectMenu'
 import { TopicActionsMenu, TopicContextMenu } from '../src/renderer/src/components/TopicContextMenu'
 import { useAppStore } from '../src/renderer/src/store'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -25,12 +25,12 @@ function consumers(action: ReturnType<typeof vi.fn>) {
   return [
     { name: 'NotebookSelector', label: 'Switch notebook', item: 'Second notebook', render: () => <NotebookSelector active pending={false} notebooks={[{ notebookId: 'one', name: 'First notebook', createdAt: _historyFixtureEpoch(0, 0, 1) }, { notebookId: 'two', name: 'Second notebook', createdAt: _historyFixtureEpoch(0, 0, 2) }]} selectedId="one" onSelect={id => action(id)} onCreate={() => action('create')} /> },
     { name: 'SpaceCreateMenu', label: 'Add Space', item: 'Open Folder As a Project', render: () => <SpaceCreateMenu onOpenFolder={async () => { action('folder') }} /> },
-    { name: 'TopicCategoryActionsMenu', label: 'Actions for project Original category', item: 'Rename project…', render: () => <TopicCategoryActionsMenu target={category} onChangeIcon={() => action('icon')} onRename={() => action('category')} onCopyLink={() => action('link')} /> },
+    { name: 'ProjectActionsMenu', label: 'Actions for project Original category', item: 'Rename project…', render: () => <ProjectActionsMenu target={category} onChangeIcon={() => action('icon')} onRename={() => action('category')} onCopyLink={() => action('link')} /> },
     { name: 'TopicActionsMenu', label: 'Actions for Original Topic', item: 'Rename Topic', render: () => <TopicActionsMenu title="Original Topic" pinned={false} onCopyPath={() => action('path')} onCopyLink={() => action('link')} onRename={() => action('topic')} onReveal={() => action('reveal')} onTogglePin={() => action('pin')} onEditWiki={() => action('wiki')} /> }
   ]
 }
 
-for (const name of ['NotebookSelector', 'SpaceCreateMenu', 'TopicCategoryActionsMenu', 'TopicActionsMenu']) {
+for (const name of ['NotebookSelector', 'SpaceCreateMenu', 'ProjectActionsMenu', 'TopicActionsMenu']) {
   it(`${name} actual option entry hovers without acting or taking the original caret, and selects once`, async () => {
     const action = vi.fn(), parent = vi.fn(), invokers: Element[] = []
     action.mockImplementation(() => { invokers.push(document.activeElement!) })
@@ -79,7 +79,7 @@ it('Notebook hover closes on inactive without taking a later input, and explicit
 
 it('the actual Topic and Category context entries remain right-click and keyboard menus', async () => {
   const action = vi.fn(), opened = vi.fn()
-  await act(async () => root.render(<><TopicCategoryContextMenu target={category} onChangeIcon={action} onRename={action} onCopyLink={action}><button onClick={opened}>Category row</button></TopicCategoryContextMenu><TopicContextMenu pinned={false} onCopyPath={action} onCopyLink={action} onRename={action} onReveal={action} onTogglePin={action} onEditWiki={action}><button onClick={opened}>Topic row</button></TopicContextMenu></>))
+  await act(async () => root.render(<><ProjectContextMenu target={category} onChangeIcon={action} onRename={action} onCopyLink={action}><button onClick={opened}>Category row</button></ProjectContextMenu><TopicContextMenu pinned={false} onCopyPath={action} onCopyLink={action} onRename={action} onReveal={action} onTogglePin={action} onEditWiki={action}><button onClick={opened}>Topic row</button></TopicContextMenu></>))
   const rows = [...host.querySelectorAll('button')]; expect(rows).toHaveLength(2)
   for (const row of rows) {
     await pointer(row, 'pointerover'); expect(menu()).toBeNull()

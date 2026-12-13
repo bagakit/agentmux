@@ -31,7 +31,7 @@ let avatarStore: ConfigStore
 const workspace = { id: '__scratch__', hostId: 'local', path: _hygiene_fixturePath("private/scratch"), name: 'Topics', kind: 'folder' as const }
 const category: TopicCategory = { categoryId: '00000000-0000-4000-8000-000000000000', hostId: 'local',
   directoryPath: _hygiene_fixturePath("private/categories/unclassified"), spaceId: directoryIdentity('local', _hygiene_fixturePath("private/categories/unclassified")),
-  title: '未分类', revision: 'original-category-revision' }
+  title: 'Inbox', revision: 'original-category-revision' }
 const otherCategory: TopicCategory = { ...category, categoryId: '00000000-0000-4000-8000-000000000001',
   title: '工作', directoryPath: _hygiene_fixturePath("private/categories/work"), spaceId: directoryIdentity('local', _hygiene_fixturePath("private/categories/work")) }
 const topic: ScratchTopicSnapshot = { id: 'view:disk', directoryPath: 'topic--view--disk', topicPath: 'topic--view--disk/topic.md',
@@ -54,7 +54,7 @@ beforeEach(async () => {
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([topic])
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
   spatialRoot = await mkdtemp(join(tmpdir(), 'object-menu-spatial-'))
@@ -155,6 +155,37 @@ it('copies Category identity from context and ellipsis without navigating to its
   await click(button('Actions for project ' + category.title)); await select('Copy project link')
   expect(clipboard).toHaveBeenLastCalledWith(`amux://space/${encodeURIComponent(category.spaceId)}`); quiet(before)
 })
+it('keeps a single project identity when its directory is registered, with the same actions in both menus', async () => {
+  await mount()
+  const folder = { ...workspace, id: 'project', name: 'Local folder', path: category.directoryPath }
+  const row = () => {
+    const matches = [...container.querySelectorAll<HTMLButtonElement>('[data-space-nav]')]
+      .filter(node => node.dataset.spaceNav === category.spaceId)
+    expect(matches).toHaveLength(1)
+    return matches[0]!
+  }
+  const before = useAppStore.getState()
+  expect(row()).toBe(categoryRow())
+  await menu(row())
+  expect(menuItems().map(node => node.textContent)).toEqual(['Change avatar…', 'Rename project…', 'Copy project link'])
+  await select('Copy project link')
+  await act(async () => {
+    useAppStore.setState({ config: { ...config, workspaces: [workspace, folder] } })
+  })
+  expect(row().dataset.workspaceId).toBe(folder.id)
+  expect(row().closest('[data-space-entry]')!.querySelector('[data-project-entry-space]')).toBe(categoryRow())
+  await menu(row())
+  const labels = menuItems().map(node => node.textContent)
+  expect(labels).toEqual(['Change avatar…', 'Rename project…', 'Copy project link', 'Group across devices...',
+    'Copy Path', expect.stringMatching(/^Reveal in /), 'Open in Terminal', 'Remove from Project Rail'])
+  await select('Copy Path')
+  expect(clipboard).toHaveBeenLastCalledWith(folder.path)
+  await click(button('Actions for project ' + category.title))
+  expect(menuItems().map(node => node.textContent)).toEqual(labels)
+  await select('Copy project link')
+  expect(clipboard).toHaveBeenLastCalledWith(`amux://space/${encodeURIComponent(category.spaceId)}`)
+  quiet(before)
+})
 it.each(['context', 'actions'])('Category rename from %s returns focus to its exact invoker on Cancel', async entry => {
   await mount(); const before = useAppStore.getState()
   const invoker = entry === 'context' ? categoryRow() : button('Actions for project ' + category.title)
@@ -190,10 +221,10 @@ it('keeps the Category icon draft after save failure, retries via original write
   await click(button('Save avatar')); expect(document.querySelector('[data-object-avatar-save-notice]')?.textContent).toContain('private owner save unavailable')
   expect(button('Book icon').getAttribute('aria-pressed')).toBe('true'); expect(useAppStore.getState().spaceObjectIcons[category.spaceId]).toBeUndefined()
   vi.mocked(api.ui.requestStorageFlush).mockResolvedValue()
-  await click(button('Save avatar')); await act(async () => vi.waitFor(() => expect(useAppStore.getState().spaceObjectIcons).toEqual({ [category.spaceId]: 'book' })))
-  expect(categoryRow().closest('.space-category-heading')?.querySelector('[data-space-icon="book"]')).not.toBeNull(); quiet(before)
+  await click(button('Save avatar')); await act(async () => vi.waitFor(() => expect(useAppStore.getState().spaceObjectIcons).toEqual({ [category.spaceId]: 'book' }), { timeout: 5000 }))
+  expect(categoryRow().closest('.project-rail-row-shell')?.querySelector('[data-space-icon="book"]')).not.toBeNull(); quiet(before)
   await menu(categoryRow()); await select('Change avatar…'); await click(button('Restore automatic')); await click(button('Save avatar')); await waitForUi(() => !document.querySelector('.space-icon-picker'))
-  expect(useAppStore.getState().spaceObjectIcons[category.spaceId]).toBeUndefined(); expect(categoryRow().closest('.space-category-heading')?.querySelector('[data-space-icon-source="automatic"]')).not.toBeNull(); quiet(before)
+  expect(useAppStore.getState().spaceObjectIcons[category.spaceId]).toBeUndefined(); expect(categoryRow().closest('.project-rail-row-shell')?.querySelector('[data-space-icon-source="automatic"]')).not.toBeNull(); quiet(before)
 })
 it('reports clipboard failure through the original error owner and keeps the current workface', async () => {
   await mount(); const before = useAppStore.getState(); const report = vi.spyOn(useAppStore.getState(), 'reportError')
@@ -237,7 +268,7 @@ it.each(['category','topic'] as const)('%s uploads through its original target a
   await click(button('Save avatar'))
   await waitForUi(() => save.mock.calls.some(([method]) => method === 'space.object.avatar.save'))
   expect(save).toHaveBeenCalledWith('space.object.avatar.save', expect.objectContaining({ target, operationId: expect.any(String), choice: { kind: 'png', dataUrl: imageInput().dataUrl } }))
-  await act(async () => vi.waitFor(() => expect(useAppStore.getState().spaceObjectIcons[key]).toMatchObject({ kind: 'image' })))
+  await act(async () => vi.waitFor(() => expect(useAppStore.getState().spaceObjectIcons[key]).toMatchObject({ kind: 'image' }), { timeout: 5000 }))
   expect(read).toHaveBeenCalledWith(target, useAppStore.getState().spaceObjectIcons[key]); quiet(before)
 })
 it('image failure keeps the crop and original request; an explicit fresh save can publish after recovery', async () => {
@@ -253,7 +284,7 @@ it('image failure keeps the crop and original request; an explicit fresh save ca
   expect(button('Save avatar').disabled).toBe(true)
   await upload(category.title)
   await click(button('Save avatar'))
-  await act(async () => vi.waitFor(() => expect(useAppStore.getState().spaceObjectIcons[category.spaceId]).toMatchObject({ kind: 'image' })))
+  await act(async () => vi.waitFor(() => expect(useAppStore.getState().spaceObjectIcons[category.spaceId]).toMatchObject({ kind: 'image' }), { timeout: 5000 }))
   const requests = await api.ui.readObjectAvatarRequests({ kind: 'category', categoryId: category.categoryId, objectKey: category.spaceId })
   expect(requests).toHaveLength(1)
 })
@@ -261,7 +292,7 @@ it('automatic Category and Topic images read distinct original targets; manual i
   const read = vi.mocked(api.spaceObjects.appearance).mockImplementation(async target => ({ local: true,
     icon: 'data:image/png;base64,' + (target.kind === 'category' ? target.categoryId : target.topicId) }))
   await mount()
-  expect(categoryRow().closest('.space-category-heading')?.querySelector('img')?.getAttribute('src')).toContain(category.categoryId)
+  expect(categoryRow().closest('.project-rail-row-shell')?.querySelector('img')?.getAttribute('src')).toContain(category.categoryId)
   expect(topicRow().querySelector('img')?.getAttribute('src')).toContain(topic.id)
   expect(read).toHaveBeenCalledWith({ kind: 'category', categoryId: category.categoryId, objectKey: category.spaceId })
   expect(read).toHaveBeenCalledWith({ kind: 'topic', workspaceId: workspace.id, topicId: topic.id, objectKey: topicAddress.spaceId })

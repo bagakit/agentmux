@@ -1,7 +1,5 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 
 vi.hoisted(() => {
   vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
@@ -17,14 +15,7 @@ import {
   type WorkspaceRowMenuEntry
 } from '../src/renderer/src/components/WorkspaceRowContextMenu.js'
 
-// 工作区侧栏的 Scratch / Project 行补右键菜单。这组测试守两件事，两侧都判：
-//   1. 每一项「该出现时出现 / 不该出现时不出现」——分支名仅 git worktree、reveal/terminal 仅本机、
-//      移除仅可移除的行；且每一项点下去真的调到它那一路（不是壳）。
-//   2. 渲染层碰不到任何在场判断——在场与顺序全在 entries 数据侧，JSX 只 map，没有可取反的三元。
-//
-// 与 region-context-menu.test.tsx 同一个教训：Radix Content 默认关闭且在 Portal 里，
-// renderToStaticMarkup 渲不出它，"渲出来数菜单项"这条路走不通；所以把在场降成数据来断言。
-
+// DOM 和剪贴板转发由 topic-object-menu.test.tsx 打开两个真实菜单验证。
 /** 一次给全字段的桩，用例只覆盖它关心的那几个。 */
 function modelFor(overrides: Partial<Parameters<typeof createWorkspaceRowMenuModel>[0]> = {}) {
   return createWorkspaceRowMenuModel({
@@ -106,7 +97,7 @@ describe('每一项点下去真的调到它那一路（不是壳）', () => {
       remove: vi.fn()
     })
     const byId = new Map(
-      model.entries.filter((e) => e.kind === 'action').map((e) => (e.kind === 'action' ? [e.action.id, e.action] : ['', e]))
+      model.entries.filter((e) => e.kind === 'action').map(e => [e.action.id, e.action] as const)
     )
     byId.get('copy-path')!.onSelect()
     expect(copyText).toHaveBeenLastCalledWith(_hygiene_fixturePath("w/repo"))
@@ -122,7 +113,7 @@ describe('每一项点下去真的调到它那一路（不是壳）', () => {
     const remove = vi.fn()
     const model = modelFor({ branch: 'b', reveal, openTerminal, remove })
     const byId = new Map(
-      model.entries.filter((e) => e.kind === 'action').map((e) => (e.kind === 'action' ? [e.action.id, e.action] : ['', e]))
+      model.entries.filter((e) => e.kind === 'action').map(e => [e.action.id, e.action] as const)
     )
     byId.get('reveal')!.onSelect()
     byId.get('open-terminal')!.onSelect()
@@ -138,57 +129,5 @@ describe('每一项点下去真的调到它那一路（不是壳）', () => {
     const model = modelFor({ revealLabel: 'Reveal in File Explorer' })
     const reveal = model.entries.find((e) => e.kind === 'action' && e.action.id === 'reveal')
     expect(reveal?.kind === 'action' ? reveal.action.label : '').toBe('Reveal in File Explorer')
-  })
-})
-
-// ---------------------------------------------------------------------------
-// 渲染层碰不到任何在场判断——没有字段可判，就没有条件可取反。
-//
-// 这才是真正挡住「菜单项静默不渲染」的守卫：若 JSX 退回 `{isLocal ? <Item/> : null}`，一个
-// `{false && isLocal ? …}` 就能让 reveal/terminal 对用户彻底消失而源码 grep 照旧命中。渲染只认
-// entries，在场与顺序在数据侧决定，而那一侧上面几条真跑得到。
-// ---------------------------------------------------------------------------
-describe('JSX 里没有可以取反的在场判断', () => {
-  const source = readFileSync(
-    fileURLToPath(new URL('../src/renderer/src/components/WorkspaceRowContextMenu.tsx', import.meta.url)),
-    'utf8'
-  )
-  const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
-  const opens = withoutComments.indexOf('<ContextMenu.Content')
-  const closes = withoutComments.indexOf('</ContextMenu.Content>')
-  const content = withoutComments.slice(opens, closes)
-
-  it('自检：真的截到了那段 JSX', () => {
-    expect(opens).toBeGreaterThan(-1)
-    expect(closes).toBeGreaterThan(opens)
-    expect(content).toContain('ContextMenu.Item')
-  })
-
-  it('画的就是那份清单，不是一串三元表达式', () => {
-    expect(content).toContain('model.entries.map(')
-  })
-
-  it('渲染层不直接读任何 gating 字段——那些判断只在 entries 数据侧', () => {
-    for (const field of ['input.branch', 'input.isLocal', 'input.removable', 'onRemove ?', 'onRemove !==']) {
-      expect(content, `${field} 又被渲染层直接读了`).not.toContain(field)
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// 复制走的是剪贴板唯一出口——这个壳没有自己直接写剪贴板。
-//
-// clipboard-copy.test.ts 已用整树扫描守「只有出口碰 api.ui.writeClipboardText」。这里补壳侧另一半：
-// 本组件的复制路径确实转发给了出口。两条合起来——壳既不能绕过出口，也不能把转发整个删掉。
-// ---------------------------------------------------------------------------
-describe('复制转发给剪贴板唯一出口', () => {
-  const source = readFileSync(
-    fileURLToPath(new URL('../src/renderer/src/components/WorkspaceRowContextMenu.tsx', import.meta.url)),
-    'utf8'
-  )
-  it('源码里出现了对 copyTextToClipboard 的调用，且没有自己直接写剪贴板', () => {
-    expect(source).toContain('copyTextToClipboard(')
-    // 直接写剪贴板的 sink 只该在出口里出现，这个壳不该有。
-    expect(source).not.toMatch(/api\.ui\.writeClipboardText\b/)
   })
 })
