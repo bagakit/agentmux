@@ -48,6 +48,7 @@ async function click(label: string) { await act(async () => button(label).click(
 
 it('the actual Focus consumer persists exact pin order by keyboard and drag without replacing workface or Runs', async () => {
   const { before } = await scene()
+  await click('Pinned first')
   expect(rows().map(row => row.dataset.projectId)).toEqual(['one', 'two', 'three'])
   const original = dom.container.querySelector('[data-session-id="one"]')
   await act(async () => button('Reorder pinned project · two').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })))
@@ -145,6 +146,7 @@ it('new work reopens a previously quiet lane once and completion cannot silently
 
 it('heat changes only presentation while a newer unknown observation cannot be hidden by the old quiet projection', async () => {
   await scene(true)
+  await click('Pinned first')
   const old = rows().find(row => row.dataset.projectId === 'three')!, slot = old.querySelector('[data-focus-card-key]')
   expect(old.dataset.collapsed).toBe('true')
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => {

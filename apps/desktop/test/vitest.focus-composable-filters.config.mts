@@ -11,7 +11,9 @@ const targets = [
   'apps/desktop/src/renderer/src/lib/focus-lane-origin.ts',
   'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx',
   'apps/desktop/src/renderer/src/lib/focus-context.ts',
-  'apps/desktop/src/renderer/src/components/FocusContextCardBody.tsx'
+  'apps/desktop/src/renderer/src/components/FocusContextCardBody.tsx',
+  'apps/desktop/src/renderer/src/lib/open-mote-session.ts',
+  'apps/desktop/src/renderer/src/lib/use-focus-task-filter.ts'
 ]
 const mutations: Record<string, [string, string, string]> = {
   'drop-types': [targets[1]!, 'return selected.length === 0 || selected.some(type => types.includes(type))', 'return true'],
@@ -20,12 +22,12 @@ const mutations: Record<string, [string, string, string]> = {
   'remove-survey': [targets[2]!, "types.push('survey')", "types.push('unknown')"],
   'close-multi-select': [targets[0]!, 'onSelect={event => event.preventDefault()}', 'onSelect={() => {}}'],
   'forget-unavailable': [targets[0]!, '...value.projects.filter(option => !known.has(option.id)).map(', '...[].map('],
-  'drop-coordination': [targets[3]!, 'const coordinationResults = filtering ? matched.filter(row => !executionIds.has(row.id)) : []', 'const coordinationResults = []'],
+  'drop-coordination': [targets[3]!, 'const coordinationResults = filtering && executionIds ?', 'const coordinationResults = false ?'],
   'read-coordination-body': [targets[4]!, 'agentContextWithConversation(session, undefined, name, workspace, topicId, focusConversationFacts(undefined))', 'agentContextForSession(session, timeline, name, workspace, topicId)'],
   'rescan-timeline-peers': [targets[4]!, 'changedTimelineIds(previous.timelines, input.timelines)', 'undefined'],
   'repeat-scope-resolution': [targets[4]!, 'const held = hostScopes.get(session.workspacePath)\n    if (held) return held', 'const held = hostScopes.get(session.workspacePath)\n    if (false && held) return held'],
   'recap-read': [targets[5]!, 'if (!summary || context.recap !== undefined) return', 'if (!summary) return'],
-  'wrong-mote-scope': [targets[3]!, "if (!topicId || focusLaneForSession(topicId, scratchTopicsForWorkspace(current.scratchTopicSnapshots, workspace)) !== 'pmo') {", 'if (!topicId) {'],
+  'wrong-mote-scope': [targets[6]!, "focusLaneForSession(topicId, scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)) !== 'pmo' ||", ''],
   'duplicate-state-actions': [targets[0]!, '        <Menu.Item className="tab-context-menu__item" onSelect={() => { onChange(EMPTY_FOCUS_FILTERS); onClear() }}>Clear filters</Menu.Item>', `        <div><Menu.Item onSelect={() => onChange({ ...value, states: ['attention'] })}>Needs you</Menu.Item><Menu.Item onSelect={() => onChange({ ...value, states: ['results'] })}>Results</Menu.Item></div>
         <Menu.Item className="tab-context-menu__item" onSelect={() => { onChange(EMPTY_FOCUS_FILTERS); onClear() }}>Clear filters</Menu.Item>`]
 }

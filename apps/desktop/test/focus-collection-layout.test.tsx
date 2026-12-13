@@ -505,6 +505,88 @@ it('keeps an exact Source visit when that identity folds into the ordinary proje
   expect(visits.has('unknown')).toBe(false)
 })
 
+async function togglePinnedFirst() {
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Pinned first"]')
+  expect(toggle).not.toBeNull()
+  await act(async () => toggle!.click())
+}
+
+it('orders all projects by time by default and restores saved pins without writing preferences', async () => {
+  const { firstProject } = await independentContainerScene()
+  const pin = { key: focusProjectKey('local', 'second-project'), pinned: true, note: '', color: 'default' as const, collapsed: null }
+  await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, focus: { ...state.config!.focus!, projects: [pin] } } })))
+  const original = useAppStore.getState().config
+  const body = card('project')
+  expect(containerOrder()).toEqual(['Research', firstProject.id, 'second-project', 'Engineering'])
+  expect(host.querySelector('[aria-label="Pinned first"]')?.getAttribute('aria-pressed')).toBe('false')
+  expect(host.querySelector('[aria-label^="Reorder pinned"]')).toBeNull()
+  await togglePinnedFirst()
+  expect(containerOrder()).toEqual(['second-project', 'Research', firstProject.id, 'Engineering'])
+  expect(host.querySelector('[aria-label="Pinned first"]')?.getAttribute('aria-pressed')).toBe('true')
+  await togglePinnedFirst()
+  expect(containerOrder()).toEqual(['Research', firstProject.id, 'second-project', 'Engineering'])
+  expect(card('project')).toBe(body)
+  expect(useAppStore.getState().config).toBe(original)
+})
+
+it('distinguishes recent deliveries from activity and updates the original project on completion-only evidence', async () => {
+  const { at, before } = await independentContainerScene()
+  const metadata = (hostId: string, id: string, retainedTaskCompletedAt: number) => {
+    const agentSessionId = 'canonical-' + id
+    return { [JSON.stringify([hostId, agentSessionId])]: { hostId, agentSessionId, providerId: 'codex', executorId: 'codex',
+      workspacePath: topicBy('a').directoryPath, label: id, state: 'active' as const, retainedTaskActivityAt: at + 6000, retainedTaskCompletedAt } }
+  }
+  const facts = (delivery: number) => ({ ...metadata('local', 'cold-topic', at + 4000), ...metadata('local', 'hot-topic', delivery),
+    ...metadata('other', 'hot-topic', at + 9500), ...metadata('local', 'project', Date.now() + 500000) })
+  const sessions = before.sessions.map(row => row.kind === 'agent' ? { ...row, semanticStatus: { ...row.semanticStatus!, state: 'working' as const } } : row)
+  await act(async () => useAppStore.setState({ sessions, timelines: {}, sessionNameMetadata: facts(at + 2000) }))
+  await focusScanAction(host, 'Recent deliveries')
+  expect(containerOrder().slice(0, 2)).toEqual(['Engineering', 'Research'])
+  const header = () => laneFor('hot-topic').querySelector<HTMLTimeElement>('time[title^="Last delivery"]')
+  expect(header()?.dateTime).toBe(new Date(at + 2000).toISOString())
+  const unknown = laneFor('project').querySelector('[aria-label="Last delivery time unknown"]')
+  expect(unknown?.textContent).toBe('—')
+  expect(unknown?.querySelector('svg')).toBeNull()
+  await act(async () => useAppStore.setState({ sessionNameMetadata: facts(at + 5000) }))
+  expect(containerOrder().slice(0, 2)).toEqual(['Research', 'Engineering'])
+  expect(header()?.dateTime).toBe(new Date(at + 5000).toISOString())
+  await focusScanAction(host, 'Recent activity')
+  expect(header()).toBeNull()
+  expect(useAppStore.getState().sessions).toBe(sessions)
+})
+
+it.each(['changed', 'ambiguous'] as const)('does not promote a delivery when the native source is %s', async state => {
+  const { at, before } = await independentContainerScene()
+  const sessions = before.sessions.map(row => row.kind === 'agent' && row.id === 'hot-topic'
+    ? { ...row, semanticStatus: { ...row.semanticStatus!, state: 'done' as const, stateEnteredAt: at + 3000 } } : row)
+  const agentSessionId = 'canonical-hot-topic'
+  const metadata = { hostId: 'local', agentSessionId, providerId: 'codex', executorId: 'codex', workspacePath: topicBy('a').directoryPath,
+    label: 'Task hot-topic', state: 'active' as const, retainedTaskActivityAt: at + 2000, retainedTaskCompletedAt: at + 2000 }
+  await act(async () => useAppStore.setState({ sessions, sessionNameMetadata: { [JSON.stringify(['local', agentSessionId])]: metadata } }))
+  await focusScanAction(host, 'Recent deliveries')
+  const stamp = () => laneFor('hot-topic').querySelector<HTMLTimeElement>('time[title^="Last delivery"]')?.dateTime
+  expect(stamp()).toBe(new Date(at + 3000).toISOString())
+  const { createAgentDirectorySelector } = await import('../src/renderer/src/lib/agent-directory')
+  const directory = createAgentDirectorySelector()
+  const activity = () => directory(useAppStore.getState()).find(item => item.agentSessionId === agentSessionId)?.lastActivityAt
+  expect(activity()).toBe(at + 3000)
+  const observe = (source: typeof state | 'unknown') => act(async () => useAppStore.setState({
+    sessions: sessions.map(row => row.kind === 'agent' && row.id === 'hot-topic'
+      ? { ...row, nativeSourceObservation: { state: source, run: row.control.run, observedAt: at + 4000, reason: 'Source observation' } } : row)
+  }))
+  await observe(state)
+  expect(stamp()).toBeUndefined()
+  expect(activity()).toBeNull()
+  await act(async () => useAppStore.setState({ sessionNameMetadata: { [JSON.stringify(['local', agentSessionId])]: { ...metadata,
+    retainedTaskActivityAt: at + 2500, retainedTaskCompletedAt: at + 2500 } } }))
+  expect(stamp()).toBeUndefined()
+  expect(activity()).toBeNull()
+  expect(card('hot-topic')).toBeTruthy()
+  await observe('unknown')
+  expect(activity()).toBe(at + 3000)
+  expect(stamp()).toBe(new Date(at + 3000).toISOString())
+})
+
 it('explains a folded project kept first by its pinned Topics without creating a project pin', async () => {
   const { before, at, firstProject } = await independentContainerScene()
   const spaceId = directoryIdentity(firstProject.hostId, firstProject.repoPath ?? firstProject.path)
@@ -518,6 +600,8 @@ it('explains a folded project kept first by its pinned Topics without creating a
       ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + 7000 } } : row)
   }))
   await show(true)
+  expect(containerOrder()[0]).toBe('Engineering')
+  await togglePinnedFirst()
   const marker = () => host.querySelector<HTMLElement>('[aria-label="Pinned via Topics"]')
   expect(containerOrder()[0]).toBe(firstProject.id)
   expect(host.querySelector('[data-focus-project-topics]')?.hasAttribute('hidden')).toBe(true)
@@ -828,6 +912,7 @@ it('actual Global pins keep their authored Project order without lending that ra
   // A retained preference for the Topic storage Project must not promote its Collections.
   await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, focus: { ...state.config!.focus!,
     projects: [pin(scratchWorkspace.id), pin('second-project'), pin(firstProject.id)] } } })))
+  await togglePinnedFirst()
   expect(containerOrder(), JSON.stringify(containerOrder())).toEqual(['second-project', firstProject.id, 'Research', 'Engineering'])
   await arrange()
   expect(containerOrder()).toEqual(['second-project', firstProject.id, 'Research', 'Engineering'])
@@ -843,6 +928,7 @@ it('actual Global shares Collection and Project pin order and keyboard movement 
   const collectionPin = { key, pinned: true, note: '', color: 'default' as const, collapsed: null }
   const body = card('hot-topic')
   await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, focus: { ...state.config!.focus!, projects: [projectPin, collectionPin] } } })))
+  await togglePinnedFirst()
   expect(containerOrder()).toEqual([firstProject.id, 'Research', 'second-project', 'Engineering'])
   vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) => applyConfigEdit(useAppStore.getState().config!, expected!, next))
   const handle = document.querySelector<HTMLButtonElement>('[aria-label="Reorder pinned project · Research"]')!

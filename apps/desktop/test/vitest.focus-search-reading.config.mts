@@ -6,14 +6,15 @@ import { createHash } from 'node:crypto'
 
 const components = 'apps/desktop/src/renderer/src/components/'
 const history = 'apps/desktop/src/renderer/src/input-history/'
-const targets = [components + 'FocusSearchLocations.tsx', history + 'InputHistoryPanel.tsx', history + 'InputHistoryCard.tsx', components + 'GlobalFocusSurface.tsx']
+const targets = [components + 'FocusSearchLocations.tsx', history + 'InputHistoryPanel.tsx', history + 'InputHistoryCard.tsx', 'apps/desktop/src/renderer/src/lib/focus-search-presentation.ts', components + 'GlobalFocusSurface.tsx', components + 'useFocusTaskSearch.tsx']
 const mutants = {
  'first-location': [targets[0]!, 'onSelect(location)', 'onSelect(result.locations[0]!)'],
  'missing-native-fact': [targets[0]!, '{source.history?.previousNativeHandle ?', '{false ?'],
  'drop-orphan': [targets[1]!, 'localRetainedInputs(drafts, queues, graph)', 'localRetainedInputs(drafts, queues, graph).filter(input => input.target)'],
  'copy-preview': [targets[2]!, 'copyTextToClipboard(original,', 'copyTextToClipboard(presentation.excerpt,'],
  'drop-images': [targets[2]!, 'restoreComposerInput(record.originalText, record.images)', 'restoreComposerInput(record.originalText, undefined)'],
- 'wrong-source-host': [targets[3]!, 'JSON.stringify([entry.identity.hostId, entry.sessionId])', "JSON.stringify(['local', entry.sessionId])"]
+ 'wrong-source-host': [targets[3]!, 'focusContextIdentityKey(identity.hostId, sessionId)', "focusContextIdentityKey('local', sessionId)"],
+ 'ignore-history-visibility': [targets[5]!, 'Boolean(history.result) && !historyHidden', 'Boolean(history.result)']
 } as const
 const selected = process.env.AGENTMUX_FOCUS_SEARCH_READING_MUTANT as keyof typeof mutants | undefined
 if (selected && !mutants[selected]) throw Error('Unknown search reading mutation')

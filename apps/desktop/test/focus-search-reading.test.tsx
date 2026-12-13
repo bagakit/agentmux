@@ -19,6 +19,7 @@ import { moteAgent, moteTopic, scratchWorkspace } from './fixtures/mote-workface
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import * as focusSearch from '../src/renderer/src/lib/focus-search'
+import * as searchPresentation from '../src/renderer/src/lib/focus-search-presentation'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
@@ -146,6 +147,7 @@ it('reveals a highlighted search task inside a collapsed creation branch before 
 
 it('keeps the expanded history record while navigating visible search segments', async () => {
  const { parent, press, active, onSelectContext, onSelectLocation, read } = await mountTaskSearch()
+ const places = vi.spyOn(searchPresentation, 'focusSearchLocations')
  const reference = { hostId: parent.hostId, agentSessionId: parent.id, source: 'native' as const }
  read.mockResolvedValue({ mode: 'history', query: parent.id, scope: {}, nextCursor: null, budgetBytes: 1024 * 1024,
   coverage: { complete: true, examined: 1, totalSources: 1, completedSources: 1, remainingSources: 0, unavailableCount: 0, unavailable: [] },
@@ -165,9 +167,13 @@ it('keeps the expanded history record while navigating visible search segments',
  await press('ArrowDown')
  await press('Enter')
  expect(onSelectContext.mock.calls).toEqual([[parent.id, undefined]])
+ expect(places).not.toHaveBeenCalled()
  await dom.click('[data-focus-search-segment="locations"]')
+ expect(places).toHaveBeenCalled()
+ places.mockClear()
  await press('ArrowDown')
  expect(active()?.classList.contains('focus-location-choice')).toBe(true)
+ expect(places).not.toHaveBeenCalled()
  await press('Enter')
  expect(onSelectLocation).toHaveBeenCalledWith(expect.objectContaining({ regionId: 'region-root-job' }))
  await dom.click('[data-focus-search-segment="history"]')

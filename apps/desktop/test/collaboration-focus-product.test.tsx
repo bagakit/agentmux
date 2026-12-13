@@ -229,6 +229,57 @@ it('rechecks each workface choice without redirecting a stale click or leaving t
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
 })
 
+async function inspectTaskFilters() {
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[aria-label="Focus filters"]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }))
+  })
+}
+
+it('keeps live Focus facet counts when the task search moves into Map', async () => {
+  await dom.render(createElement(Fixture))
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Search contexts"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Graph task')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const counts = () => ['[data-focus-state="working"]', '[data-focus-type="project"]', '[data-focus-project]:not([data-focus-project="all"])'].map(selector =>
+    document.querySelector(`${selector} .focus-filter-menu__count`)?.textContent)
+  await inspectTaskFilters()
+  expect(counts()).toEqual(['1', '1', '1'])
+  await act(async () => {
+    document.querySelector('.focus-filter-menu')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+  })
+  await click('Map')
+  await inspectTaskFilters()
+  expect(counts()).toEqual(['1', '1', '1'])
+})
+
+it('expires the Map interaction filter after its inclusive boundary without another edit', async () => {
+  await dom.render(createElement(Fixture))
+  await click('Map')
+  await settleCollaborationCanvas(() => { expect(graph()).toBeTruthy() })
+  await inspectTaskFilters()
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    const visit = { sessionId: peer.id, focusedAt: Date.now() - 15 * 60_000 + 10,
+      identity: { kind: 'agent' as const, hostId: peer.control.hostId, providerId: peer.providerId, workspacePath: peer.workspacePath, name: 'Peer task' } }
+    await act(async () => useAppStore.setState(({ agentFocus }) => ({
+      agentFocus: { ...agentFocus, execution: { ...agentFocus.execution, history: [visit] } },
+    })))
+    const slider = document.querySelector<HTMLInputElement>('.focus-interaction-filter input[type="range"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '0')
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const count = () => document.querySelector('[data-focus-state="working"] .focus-filter-menu__count')?.textContent
+    expect(slider.getAttribute('aria-valuetext')).toContain('15')
+    await act(async () => { vi.advanceTimersByTime(10) })
+    expect(count()).toBe('1')
+    await act(async () => { vi.advanceTimersByTime(1) })
+    expect(count()).toBe('0')
+  } finally { vi.useRealTimers() }
+})
+
 it('switches Cards, List and Map in one addressing control and restores the same workface', async () => {
   await dom.render(createElement(Fixture))
   const group = document.querySelector('[aria-label="Focus view"]')!
