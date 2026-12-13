@@ -31,6 +31,8 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'app.record': 'Record a workface and retrieve its saved WebM.',
   'app.window': 'List, open or focus windows and return to an earlier window.',
 
+  'automation.batch': 'Preview selected controls, apply eligible changes and inspect their original receipts.',
+
   'browser.agent-workspace': 'Prepare an Agent execution directory for an existing Browser.',
   'browser.input': 'Check the captured input scene and message digest.',
   'browser.profile': 'Choose and manage persistent website environments.',

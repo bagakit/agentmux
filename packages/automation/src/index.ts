@@ -1,0 +1,160 @@
+import { z } from 'zod'
+
+/** One preview can cover at most one inventory page. Further pages require explicit selections. */
+export const AUTOMATION_PAGE_LIMIT = 100
+
+const key = z.string().min(1).max(4096).regex(/^[^\0\r\n]+$/u).refine(value => value.trim() !== '')
+const text = z.string().max(4096)
+// Restrict wire times to instants that Date and Intl can actually format.
+const timestamp = z.int().nonnegative().max(8_640_000_000_000_000)
+const hostId = key
+const ref = z.discriminatedUnion('kind', [
+  z.strictObject({ hostId, kind: z.literal('schedule'), scheduleId: key }),
+  z.strictObject({ hostId, kind: z.literal('progress'), agentId: key, loopId: key }),
+  z.strictObject({ hostId, kind: z.literal('recording'), homeRef: key, subscriptionId: key }),
+  z.strictObject({ hostId, kind: z.literal('event'), homeRef: key, subscriptionId: key, event: key }),
+  z.strictObject({ hostId, kind: z.literal('legacy'), scopeRef: key, sourceRef: key }),
+])
+export type RuleRef = z.infer<typeof ref>
+
+/** Comparison only. The original typed reference is required for an operation. */
+export function automationRuleKey(value: RuleRef): string {
+  const identity = [value.hostId, value.kind]
+  switch (value.kind) {
+    case 'schedule': return JSON.stringify([...identity, value.scheduleId])
+    case 'progress': return JSON.stringify([...identity, value.agentId, value.loopId])
+    case 'recording': return JSON.stringify([...identity, value.homeRef, value.subscriptionId])
+    case 'event': return JSON.stringify([...identity, value.homeRef, value.subscriptionId, value.event])
+    case 'legacy': return JSON.stringify([...identity, value.scopeRef, value.sourceRef])
+  }
+}
+
+const query = z.strictObject({
+  scope: z.union([
+    z.strictObject({ kind: z.literal('authorized') }),
+    z.strictObject({ kind: z.enum(['agent', 'mote', 'thread']), id: key }),
+  ]),
+  view: z.enum(['all', 'attention', 'upcoming', 'latest']),
+  kind: z.enum(['schedule', 'progress', 'recording', 'event', 'legacy']).optional(),
+  query: text.optional(),
+  limit: z.int().min(1).max(AUTOMATION_PAGE_LIMIT).optional(),
+  cursor: key.optional(),
+})
+const row = z.strictObject({
+  ref,
+  target: z.strictObject({ kind: z.enum(['agent', 'mote', 'thread', 'legacy']), id: key, label: text }),
+  title: text, ruleLabel: text,
+  origin: z.enum(['manual', 'goal', 'heartbeat', 'subscription', 'other']),
+  agentSessionId: key.optional(), targetHostId: key.optional(), goalId: key.optional(), homeRef: key.optional(),
+  basis: key,
+  state: z.enum(['active', 'paused', 'stopped', 'unknown']),
+  nextEligibleAt: timestamp.optional(),
+  last: z.strictObject({ at: timestamp, kind: key, reasonCode: key.optional(), occurrenceRef: key.optional() }).optional(),
+  actions: z.array(key),
+})
+const page = z.strictObject({
+  rows: z.array(row).max(AUTOMATION_PAGE_LIMIT),
+  asOf: timestamp,
+  coverage: z.array(z.strictObject({
+    source: key, state: z.enum(['complete', 'partial', 'unavailable']), issue: text.optional(),
+  })),
+  nextCursor: key.optional(),
+})
+export type Query = z.infer<typeof query>
+export type Row = z.infer<typeof row>
+export type Page = z.infer<typeof page>
+
+export function isAutomationAttention(row: Row): boolean {
+  return row.state === 'unknown' || !!row.last && ['failed', 'unknown', 'blocked'].includes(row.last.kind)
+}
+
+/** The same predicate selects source rows and validates results before rendering. */
+export function matchesAutomationQuery(query: Query, row: Row): boolean {
+  const { scope, view } = query
+  if (scope.kind !== 'authorized' && (scope.kind !== row.target.kind || scope.id !== row.target.id) &&
+      !(scope.kind === 'mote' && scope.id === row.homeRef)) return false
+  if (query.kind && row.ref.kind !== query.kind) return false
+  if (view === 'attention' && !isAutomationAttention(row) ||
+      view === 'upcoming' && row.nextEligibleAt === undefined || view === 'latest' && !row.last) return false
+  const filter = query.query?.trim().toLowerCase()
+  return !filter || [row.title, row.target.label, row.ruleLabel].some(value => value.toLowerCase().includes(filter))
+}
+
+const batchId = key, itemId = key, operationId = key, planId = key
+const reasonCode = key.optional()
+const items = <T extends z.ZodType<{ itemId: string }>>(item: T) =>
+  z.array(item).min(1).max(AUTOMATION_PAGE_LIMIT)
+    .refine(values => new Set(values.map(value => value.itemId)).size === values.length)
+const preview = z.strictObject({
+  batchId, action: z.enum(['pause', 'resume-schedule']),
+  items: items(z.strictObject({ itemId, ref, basis: key }))
+    .refine(values => new Set(values.map(value => automationRuleKey(value.ref))).size === values.length)
+    .refine(values => new Set(values.map(value => value.ref.hostId)).size === 1),
+})
+const plan = z.strictObject({
+  hostId, batchId, planId, expiresAt: timestamp,
+  items: items(z.strictObject({
+    itemId, eligibility: z.enum(['ready', 'unchanged', 'managed', 'denied', 'unknown', 'conflict']),
+    effect: z.enum(['pause-future', 'resume-schedule']).optional(), reasonCode,
+  })),
+})
+const apply = z.strictObject({
+  batchId, planId,
+  items: items(z.strictObject({ itemId, operationId }))
+    .refine(values => new Set(values.map(value => value.operationId)).size === values.length),
+})
+const receipt = z.strictObject({
+  hostId, batchId,
+  items: items(z.strictObject({
+    itemId, operationId, status: z.enum(['pending', 'confirmed', 'unchanged', 'denied', 'conflict', 'failed', 'unknown', 'unsubmitted']),
+    reasonCode,
+  })).refine(values => new Set(values.map(value => value.operationId)).size === values.length),
+})
+const params = {
+  'automation.list': query, 'automation.batch.preview': preview, 'automation.batch.apply': apply,
+  'automation.batch.inspect': z.strictObject({ batchId }),
+}
+const results = {
+  'automation.list': page, 'automation.batch.preview': plan, 'automation.batch.apply': receipt,
+  'automation.batch.inspect': receipt.nullable(),
+}
+export type BatchPreview = z.infer<typeof preview>
+export type BatchPlan = z.infer<typeof plan>
+export type BatchApply = z.infer<typeof apply>
+export type BatchReceipt = z.infer<typeof receipt>
+export type AutomationMethod = keyof typeof params
+export type AutomationParamsMap = { [K in AutomationMethod]: z.infer<(typeof params)[K]> }
+export type AutomationResultMap = { [K in AutomationMethod]: z.infer<(typeof results)[K]> }
+
+export const isAutomationMethod = (value: unknown): value is AutomationMethod =>
+  typeof value === 'string' && Object.hasOwn(params, value)
+
+export function parseAutomationParams<M extends AutomationMethod>(method: M, value: unknown): AutomationParamsMap[M] {
+  return params[method].parse(value) as AutomationParamsMap[M]
+}
+
+export function parseAutomationResult<M extends AutomationMethod>(method: M, value: unknown, input: AutomationParamsMap[M]): AutomationResultMap[M] {
+  const result = results[method].parse(value)
+  if (result && 'rows' in result && 'scope' in input) {
+    if (result.rows.length > (input.limit ?? AUTOMATION_PAGE_LIMIT) ||
+        new Set(result.rows.map(row => automationRuleKey(row.ref))).size !== result.rows.length ||
+        result.rows.some(row => !matchesAutomationQuery(input, row))) mismatch()
+  } else if (result && 'batchId' in result && 'batchId' in input) {
+    if (input.batchId !== result.batchId) mismatch()
+    if ('action' in input && 'planId' in result) {
+      const ids = new Set(input.items.map(item => item.itemId))
+      if (input.items[0]?.ref.hostId !== result.hostId || ids.size !== result.items.length ||
+          result.items.some(item => !ids.has(item.itemId) || (item.eligibility === 'ready'
+            ? item.effect !== (input.action === 'pause' ? 'pause-future' : 'resume-schedule')
+            : item.effect !== undefined))) mismatch()
+    } else if ('planId' in input && !('planId' in result)) {
+      const ops = new Map(input.items.map(item => [item.itemId, item.operationId]))
+      if (ops.size !== result.items.length || result.items.some(item => ops.get(item.itemId) !== item.operationId)) mismatch()
+    }
+  }
+  return result as AutomationResultMap[M]
+}
+
+function mismatch(): never {
+  throw new TypeError('The Automation result does not match the request.')
+}

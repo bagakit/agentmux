@@ -63,6 +63,7 @@ import { parseMobileAssetsParams } from './mobile-web-codec.js'
 import { MOTE_GROUP_METHODS, MOTE_GROUP_PROGRESS_LIMIT, parseMoteGroupParams, type MoteGroupMethod } from './mote/group.js'
 import { MOTE_DIRECT_METHODS, parseMoteDirectParams, type MoteDirectMethod } from './mote/direct.js'
 import { AGENT_CONTEXT_DEFAULT_LIMIT, AGENT_CONTEXT_MAX_LIMIT } from './agent-context.js'
+import { AUTOMATION_METHODS, parseAutomationParams, type AutomationMethod } from './automation.js'
 import { parseAutomationHookParams } from './automation-hooks.js'
 import { parseUserContextParams } from './context/amux.js'
 import { MOTE_CHAT_UNREVIEWED_BOUND, parseMoteChatParams } from './mote/chat-codec.js'
@@ -1163,6 +1164,21 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
     } satisfies Record<MoteDirectMethod, [string, string]>)[method]
     return command(method, '--input FILE|-', summary, { '--input': 'data' },
       async flags => parseMoteDirectParams(method, await readControlJsonInput(value(flags, '--input', true)!, 'Mote private thread input')), details)
+  }),
+  ...(Object.keys(AUTOMATION_METHODS) as AutomationMethod[]).map(method => {
+    const [summary, details] = ({
+      'automation.list': ['Read authorized arrangements and coverage on this Host.',
+        'JSON {scope:{kind:"authorized"},view:"all"}. Or scope {kind:"agent"|"mote"|"thread",id}. Other views: attention, upcoming, latest. Optional kind, query, limit (1–100), cursor. Reuse nextCursor with unchanged filters. Check coverage before treating an empty list as complete.'],
+      'automation.batch.preview': ['Check a fixed selection without changing any rule.',
+        'JSON {batchId,action:"pause"|"resume-schedule",items:[{itemId,ref,basis}]}. Copy ref and basis from automation list. Use 1–100 distinct items on one Host. Review effects and exclusions before confirming.'],
+      'automation.batch.apply': ['Apply only the explicitly confirmed ready items of one preview.',
+        'JSON {batchId,planId,items:[{itemId,operationId}]}. Preserve the batch ID and each unique operation ID. Check every result. Pausing affects future triggers only. On lost responses use automation batch inspect, never a fresh submission.'],
+      'automation.batch.inspect': ['Read a previous batch without reapplying changes.',
+        'JSON {batchId}. Use the same Host and actor. A null receipt leaves the outcome unknown. Do not resend.']
+    } satisfies Record<AutomationMethod, [string, string]>)[method]
+    return command(method, '--input FILE|-', summary, { '--input': 'data' },
+      async flags => parseAutomationParams(method, await readControlJsonInput(value(flags, '--input', true)!, 'Automation input')),
+      'Original local user only. ' + details)
   }),
   ...([
     ['hits','List exact matches for one event receipt.', 'Original user, current private Main for its own watch, or authorized private execution. Default 10, maximum 20. Reuse next as after. This never marks messages reviewed.', 'receiptId,after?,limit?'],

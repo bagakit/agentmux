@@ -641,6 +641,7 @@
   ],
   "dependencies": {
     "@agentmux/terminal-semantics": "workspace:*",
+    "@agentmux/automation": "workspace:*",
     "@agentmux/cadence": "workspace:*",
     "@agentmux/capsule": "workspace:*",
     "@agentmux/conversation": "workspace:*",

@@ -97,6 +97,7 @@ import { parseExternalConversationReference, parseExternalConversationReceipt } 
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult, type MoteDirectPort, type MoteDirectMethod } from './mote/direct.js'
 import { MOTE_GROUP_DISCUSSION_SCHEMA, isMoteGroupMethod, parseMoteGroupParams, parseMoteGroupResult,
   type MoteGroupCallContext, type MoteGroupPort, type MoteGroupMethod } from './mote/group.js'
+import { isAutomationMethod, parseAutomationParams, parseAutomationResult, type AutomationMethod, type AutomationPort } from './automation.js'
 import { isAutomationHookMethod, parseAutomationHookParams, parseAutomationHookResult, type AutomationHookMethod, type AutomationHookPort } from './automation-hooks.js'
 import { isUserContextMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, type UserContextMethod, type UserContextPort } from './context/amux.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
@@ -313,6 +314,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   sequences?: CaptureSequencePort
   captures?: AppCapturePort
   moteDialogue?: MoteDialoguePort
+  automation?: AutomationPort
   automationHooks?: AutomationHookPort
   userContext?: UserContextPort
   moteChat?: MoteChatPort
@@ -673,7 +675,7 @@ const NATIVE_FIELDS = {
   'goal.activity': ['goalId', 'projectId', 'agentSessionId', 'assigneeSessionId', 'supervisorSessionId', 'status', 'since', 'limit'],
   'system.storage': ['hostId', 'runId'], 'system.doctor': ['workspacePath'], 'system.endpoint': [], 'system.relay.inspect': [],
   'system.subscription.cancel': ['subscriptionId']
-} as const satisfies Record<Exclude<keyof typeof AGENTMUX_RPC_NATIVE_METHODS, StorageRecoveryMethod | FocusMethod | MoteDialogueMethod | CapsuleRuntimeMethod | CapsuleMethod | AgentLearningMethod | 'capsule.input' | import('./public-rpc-device.js').AgentMuxRpcDeviceMethod | AgentMuxHostedRuntimeMethod | ApplicationAccessMethod | AutomationHookMethod | UserContextMethod | MoteChatMethod | MoteGroupMethod | MoteDirectMethod | MoteConnectionMethod | MoteAvatarSeriesMethod | MoteAvatarWriteMethod | AgentPromotionMethod | TopicMethod | ConnectionMethod | ObjectAvatarMethod | TailcatConfigurationMethod | NotesStorageMethod | ProviderCatalogMethod | HostSettingsMethod | MeshNetworkMethod | NodePublishingMethod | NodeLocatorMethod | import('./public-rpc-tailcat-key.js').TailcatKeyMethod | import('./public-rpc-host-maintenance.js').HostMaintenanceMethod | import('./public-rpc-files.js').FileMethod | GitMethod | AppWindowMethod | ScheduleMethod | ImageMethod | NativeDesktopMethod | keyof typeof HOST_ROUTE_METHODS>, readonly string[]>
+} as const satisfies Record<Exclude<keyof typeof AGENTMUX_RPC_NATIVE_METHODS, StorageRecoveryMethod | FocusMethod | MoteDialogueMethod | CapsuleRuntimeMethod | CapsuleMethod | AgentLearningMethod | 'capsule.input' | import('./public-rpc-device.js').AgentMuxRpcDeviceMethod | AgentMuxHostedRuntimeMethod | ApplicationAccessMethod | AutomationMethod | AutomationHookMethod | UserContextMethod | MoteChatMethod | MoteGroupMethod | MoteDirectMethod | MoteConnectionMethod | MoteAvatarSeriesMethod | MoteAvatarWriteMethod | AgentPromotionMethod | TopicMethod | ConnectionMethod | ObjectAvatarMethod | TailcatConfigurationMethod | NotesStorageMethod | ProviderCatalogMethod | HostSettingsMethod | MeshNetworkMethod | NodePublishingMethod | NodeLocatorMethod | import('./public-rpc-tailcat-key.js').TailcatKeyMethod | import('./public-rpc-host-maintenance.js').HostMaintenanceMethod | import('./public-rpc-files.js').FileMethod | GitMethod | AppWindowMethod | ScheduleMethod | ImageMethod | NativeDesktopMethod | keyof typeof HOST_ROUTE_METHODS>, readonly string[]>
 
 /** Home follows an exact execution route; its display name does not identify that route. */
 function homeHostRoute(configuration: import('./control.js').AgentMuxControlSettingsResourceFields | null) {
@@ -2144,6 +2146,22 @@ export class AgentMuxRpcService {
         }, recipientAuthority) } : {})
       })
       return parseMoteGroupResult(method, result, input) as unknown as AgentMuxRpcResult<M>
+    }
+    if (isAutomationMethod(method)) {
+      if (!isOriginalLocalUser(context))
+        throw new AgentMuxError('Automation inventory and batches require the original local user.', 'CONTROL_PERMISSION_DENIED')
+      const input = parseAutomationParams(method, params)
+      const owner = this.ports.automation
+      if (!owner) throw new AgentMuxError('This Host does not expose the Automation inventory. Existing schedule and progress controls remain available.', 'CONTROL_UNAVAILABLE')
+      const assertCurrent = async () => {
+        context.signal?.throwIfAborted()
+        await context.assertCurrent?.()
+        await this.assertRuntimeFence(context)
+      }
+      await assertCurrent()
+      const result = await owner.call(method, input, { ...context, assertCurrent })
+      await assertCurrent()
+      return parseAutomationResult(method, result, input) as AgentMuxRpcResult<M>
     }
     if (isAutomationHookMethod(method)) {
       const caller = await this.authenticated(context, true)
