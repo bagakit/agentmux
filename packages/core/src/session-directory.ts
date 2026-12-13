@@ -1,10 +1,12 @@
 import { splitPastedImageReferences } from './pasted-images.js'
 import type { AgentMuxStoredAgentSession, AgentTimelineItem } from './types.js'
 
-/** Durable directory identity and a short display-only title. Carries no Run authority. */
+/** Durable directory display facts. Carries no Run authority. */
 export type AgentSessionDirectoryEntry = Pick<AgentMuxStoredAgentSession, 'agentSessionId' | 'hostId' | 'providerId' | 'executorId' | 'workspacePath'> & {
   state: 'active' | 'retired'
   promptTitle?: string
+  /** Lower bound from accepted task evidence in the same Session, including its prior Runs. */
+  retainedTaskActivityAt?: number
 }
 
 const PROMPT_DERIVED_MAX_LENGTH = 48

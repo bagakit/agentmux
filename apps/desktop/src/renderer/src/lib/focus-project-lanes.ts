@@ -128,7 +128,10 @@ export function deriveFocusProjectLanes(rows: readonly FocusContext[], config: P
       const branch = workspace?.branch ?? checkout?.branch
       if (!object && branch) labels.push(branch)
       if (!object && topicId) labels.push(topic?.title || topicId)
-      const id = object ? object.id : JSON.stringify([projectHostId, workspaceId, displayPath, topicId])
+      // Confirmation belongs to a placement. Retained and confirmed Sessions can share the same checkout.
+      const locationUnconfirmed = identity?.sourceIssue || located && (!workspace || knownPlacements.length > 0 && identity?.locations.status !== 'confirmed')
+      const originalId = object?.id ?? JSON.stringify([projectHostId, workspaceId, displayPath, topicId])
+      const id = locationUnconfirmed ? JSON.stringify(['unconfirmed-placement', projectHostId, originalId]) : originalId
       const iconTarget = workspace && topic ? topicSpaceIconTarget(workspace, topic) : null
       const lane = lanes.get(id) ?? { id, workspaceId, projectId, projectWorkspaceId: project?.id ?? workspace?.id ?? null,
         ...(!topicId && workspace ? { projectSpaceId: display?.originalSpaceId ?? directoryIdentity(projectHostId, repoPath ?? workspace.path) } : {}),
@@ -136,7 +139,7 @@ export function deriveFocusProjectLanes(rows: readonly FocusContext[], config: P
         path: displayPath, hostId: projectHostId, topicId,
         ...(display?.sourceDeviceId !== undefined ? { sourceDeviceId: display.sourceDeviceId }
           : row.access && !workspace && !object ? { sourceDeviceId: null } : {}),
-        ...(identity?.sourceIssue || located && (!workspace || knownPlacements.length > 0 && identity?.locations.status !== 'confirmed') ? { locationUnconfirmed: true } : {}),
+        ...(locationUnconfirmed ? { locationUnconfirmed: true } : {}),
         ...(topicId ? { objectKind: object?.kind ?? scratchTopicKind(topicId, topics),
           ...(iconTarget ? { objectIconKey: iconTarget.key } : {}) } : {}),
         recovery: checkout?.removed ? 'removed' : !object && !workspace && config && !located ? 'unknown' : null, activeAgentRefs: [], contextRefs: [] }

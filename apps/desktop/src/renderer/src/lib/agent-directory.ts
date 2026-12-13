@@ -4,7 +4,7 @@ import type { AgentProviderId } from '@agentmux/core'
 import type { AppState } from '../store'
 import { createConversationSpeakerMetadataReader } from './conversation-sender-details'
 import { createAgentDirectoryInputs, type DirectorySource, type DirectoryReadings } from './agent-directory-inputs'
-import { originalSessionNameMetadata } from './session-name-metadata'
+import { originalSessionNameMetadata, retainedTaskTime } from './session-name-metadata'
 import { uniqueSessionPresentation } from './session-presentation'
 import { savedMeshDevices } from './saved-mesh-devices'
 
@@ -21,7 +21,7 @@ const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.le
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 type Agent = Extract<AppState['sessions'][number], { kind: 'agent' }>
-type Row = { identity: readonly unknown[]; metadata: Metadata | undefined; entry: AgentDirectoryEntry }
+type Row = { identity: readonly unknown[]; metadata: Metadata | undefined; entry: AgentDirectoryEntry; liveActivityAt?: number }
 const order = (a: AgentDirectoryEntry, b: AgentDirectoryEntry) => a.priority - b.priority ||
   (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0) || compare(a.name, b.name) || compare(a.hostId, b.hostId) || compare(a.agentSessionId, b.agentSessionId)
 
@@ -64,12 +64,24 @@ export function createAgentDirectorySelector() {
     const heldReadings = previousReadings
     previousNames = names
     previousReadings = readings
-    if (heldReadings && same(deps, previous) && (names === heldNames || !state.sessions.some(agent => agent.kind === 'agent' &&
+    const sameInputs = heldReadings && same(deps, previous)
+    if (sameInputs && readings === heldReadings && names === heldNames) return entries
+    const now = Date.now()
+    if (sameInputs && (names === heldNames || !state.sessions.some(agent => agent.kind === 'agent' &&
       originalSessionNameMetadata(names, agent.control)?.promptTitle !== originalSessionNameMetadata(heldNames, agent.control)?.promptTitle))) {
-      if (readings === heldReadings) return entries
       const replacements = new Map<AgentDirectoryEntry, AgentDirectoryEntry>()
       let reorder = false
-      for (const source of sources.changedSources(heldReadings, readings)) {
+      // A retained snapshot can arrive or disappear without a new timeline or a title change.
+      if (names !== heldNames) for (const [key, old] of rows) {
+        if (old.liveActivityAt === undefined || names?.[key] === heldNames?.[key]) continue
+        const lastActivityAt = Math.max(old.liveActivityAt, retainedTaskTime(names, old.entry, now) ?? 0) || null
+        if (lastActivityAt === old.entry.lastActivityAt) continue
+        const entry = { ...old.entry, lastActivityAt }
+        rows.set(key, { ...old, entry })
+        replacements.set(old.entry, entry)
+        reorder = true
+      }
+      if (readings !== heldReadings) for (const source of sources.changedSources(heldReadings, readings)) {
         const key = JSON.stringify([source.hostId, source.agentSessionId]), old = rows.get(key)
         if (!old) continue // A local presentation already represents this Runtime and SID.
         const row = sourceRow(source, readings, old, old.entry)
@@ -132,7 +144,6 @@ export function createAgentDirectorySelector() {
     const labels = new Map(state.config?.hosts.map(host => [host.id, host.label]))
     const next = new Map<string, Row>()
     let changed = subjects.size + sourceOnly.length !== rows.size, orderChanged = changed
-    const now = Date.now()
     for (const [key, agent] of subjects) {
       const { hostId, agentSessionId } = agent.control, old = rows.get(key), timeline = timelines[agent.id]
       const reading = timeline ? timelineReading(timeline) : undefined
@@ -163,17 +174,18 @@ export function createAgentDirectorySelector() {
         }
         timelineAt = held.at
       }
-      const lastActivityAt = Math.max(timelineAt ?? 0, agentTaskStateTime(agent.semanticStatus, now) ?? 0) || null
+      const liveActivityAt = Math.max(timelineAt ?? 0, agentTaskStateTime(agent.semanticStatus, now) ?? 0)
+      const lastActivityAt = Math.max(liveActivityAt, retainedTaskTime(names, agent.control, now) ?? 0) || null
       if (old && same(identity, old.identity) && old.metadata === metadata && old.entry.hostLabel === hostLabel && old.entry.runtimeId === runtimeId &&
         old.entry.reference === reference && old.entry.pinned === isPinned && old.entry.lastActivityAt === lastActivityAt && old.entry.recap === recap) {
-        next.set(key, old); continue
+        next.set(key, old.liveActivityAt === liveActivityAt ? old : { ...old, liveActivityAt }); continue
       }
       const entry: AgentDirectoryEntry = { origin: 'session', presentationSessionId: agent.id, hostId, agentSessionId, runtimeId, name, hostLabel, projectName, workspacePath: agent.workspacePath,
         pinned: isPinned, priority: isPinned ? 0 : 1, lastActivityAt, recap, reference, providerId: agent.providerId,
         project: metadata?.project, mote: metadata?.mote, searchText: [name, agentSessionId, hostId, hostLabel, projectName, agent.workspacePath, agent.providerId].join(' ') }
       changed = true
       if (!old || order(old.entry, entry) !== 0) orderChanged = true
-      next.set(key, { identity, metadata, entry })
+      next.set(key, { identity, metadata, entry, liveActivityAt })
     }
     for (const [, source] of sourceOnly) {
       const { runtimeId, agentSessionId, hostId } = source

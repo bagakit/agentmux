@@ -1,3 +1,4 @@
+import { isKnownAgentTime } from '@agentmux/core/agent-time'
 import type { AgentSessionNameMetadata, SessionHistoryReference } from '../../../shared/contracts'
 
 export type SessionNameMetadata = Readonly<Record<string, AgentSessionNameMetadata>>
@@ -5,6 +6,13 @@ export const sessionNameMetadataKey = (hostId: string, agentSessionId: string) =
 
 export function originalSessionNameMetadata(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference): AgentSessionNameMetadata | undefined {
   return metadata?.[sessionNameMetadataKey(reference.hostId, reference.agentSessionId)]
+}
+
+/** The presentation ID is not a historical source. Match the original Host and Session again at consumption. */
+export function retainedTaskTime(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference, now: number) {
+  const entry = originalSessionNameMetadata(metadata, reference)
+  if (!entry || entry.hostId !== reference.hostId || entry.agentSessionId !== reference.agentSessionId) return
+  return isKnownAgentTime(entry.retainedTaskActivityAt, now) ? entry.retainedTaskActivityAt : undefined
 }
 
 /** Snapshot-only reading facts. Reuse unchanged entries so unrelated names do not rerender a Tab. */

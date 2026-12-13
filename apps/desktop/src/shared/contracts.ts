@@ -1343,6 +1343,8 @@ export type AgentSessionNameMetadata = {
   workspacePath: string
   label: string
   promptTitle?: string
+  /** A historical task time from the original Session directory, independent of the current Run. */
+  retainedTaskActivityAt?: number
   state: 'active' | 'retired'
 }
 

@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, type RefObject } from 'react'
 import type { AgentMuxSpaceCatalog, TopicCategory } from '@agentmux/core/control'
 import type { SpaceZoneBindings } from '../../../shared/space-addresses'
+import { focusedScanControl, openScanControls, type FocusScanPointer } from './focus-scan-interaction'
 import { focusLanesByContext, type FocusContextReference, type FocusProjectLane } from './focus-project-lanes'
 import { createFocusCollectionIndex, focusTopicContextKey, projectFocusCollectionLanes, type FocusScanLane } from './focus-collection-lanes'
 
-function interacting(rows: RefObject<HTMLElement | null>, pressed: RefObject<boolean>) {
+function interacting(rows: RefObject<HTMLElement | null>, pointer: RefObject<FocusScanPointer>) {
   const root = rows.current
   if (!root) return false
-  if (pressed.current || root.querySelector('.is-menu-open, .focus-context--renaming, [data-focus-collection-review]') || root.contains(root.ownerDocument.activeElement)) return true
-  const selection = root.ownerDocument.defaultView?.getSelection()
-  return Boolean(selection && !selection.isCollapsed && selection.anchorNode && root.contains(selection.anchorNode))
+  if (pointer.current.down || focusedScanControl(root, pointer.current) ||
+      root.querySelector(openScanControls + ', [data-focus-collection-review]')) return true
+  const selection = root.ownerDocument.getSelection()
+  return Boolean(selection && !selection.isCollapsed && (root.contains(selection.anchorNode) || root.contains(selection.focusNode)))
 }
 const membership = (lanes: readonly FocusScanLane[]) => JSON.stringify(lanes.map(lane => [lane.id, lane.contextRefs]))
 type CollectionIndex = ReturnType<typeof createFocusCollectionIndex>
@@ -76,7 +78,7 @@ function heldProjection(lanes: readonly FocusProjectLane[], previous: readonly F
 /** Defer only reparenting while a card is being used. Current Context facts,
  * new Agents and original control/navigation stay with their original owners. */
 export function useFocusCollectionLanes(lanes: readonly FocusProjectLane[], catalog: AgentMuxSpaceCatalog,
-  content: { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }, rows: RefObject<HTMLElement | null>, pressed: RefObject<boolean>, visible: boolean): FocusScanLane[] {
+  content: { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }, rows: RefObject<HTMLElement | null>, pointer: RefObject<FocusScanPointer>, visible: boolean): FocusScanLane[] {
   const hasTopics = useMemo(() => lanes.some(lane => lane.objectKind === 'topic' && lane.topicId), [lanes])
   const index = useMemo(() => visible && hasTopics ? createFocusCollectionIndex(catalog, content) : null, [visible, hasTopics, catalog, content])
   const lastIndex = useRef(index)
@@ -88,7 +90,7 @@ export function useFocusCollectionLanes(lanes: readonly FocusProjectLane[], cata
   const desired = useMemo<FocusScanLane[]>(() => currentIndex ? projectFocusCollectionLanes(lanes, currentIndex) : [...lanes], [lanes, currentIndex])
   const prior = held.current
   const heldSources = heldProjection(lanes, prior.lanes, prior.index, currentIndex)
-  const pending = heldSources !== undefined && membership(desired) !== membership(heldSources) && interacting(rows, pressed)
+  const pending = heldSources !== undefined && membership(desired) !== membership(heldSources) && interacting(rows, pointer)
   useLayoutEffect(() => {
     if (index) lastIndex.current = index
     else if (visible && !hasTopics && !pending) lastIndex.current = null
@@ -97,15 +99,19 @@ export function useFocusCollectionLanes(lanes: readonly FocusProjectLane[], cata
   useEffect(() => {
     if (!pending || !rows.current) return
     const root = rows.current, document = root.ownerDocument
-    const flush = () => { if (!interacting(rows, pressed)) update() }
+    const flush = () => { if (!interacting(rows, pointer)) update() }
     // One-shot interaction release, not a polling timer or a fact subscription.
     const observer = new MutationObserver(flush)
-    observer.observe(root, { childList: true, subtree: true })
-    document.addEventListener('focusout', flush)
-    document.addEventListener('pointerup', flush)
-    document.addEventListener('keyup', flush)
-    return () => { observer.disconnect(); document.removeEventListener('focusout', flush); document.removeEventListener('pointerup', flush); document.removeEventListener('keyup', flush) }
-  }, [pending, rows, pressed])
+    observer.observe(root, { childList: true, subtree: true, attributeFilter: ['aria-expanded', 'class', 'data-state'] })
+    const events = ['focusout', 'pointerup', 'pointercancel', 'dragend', 'keyup', 'selectionchange']
+    for (const name of events) document.addEventListener(name, flush)
+    document.defaultView?.addEventListener('blur', flush)
+    return () => {
+      observer.disconnect()
+      for (const name of events) document.removeEventListener(name, flush)
+      document.defaultView?.removeEventListener('blur', flush)
+    }
+  }, [pending, rows, pointer])
   if (!pending) return desired
   const desiredIds = new Map<string, Set<string>>()
   for (const lane of desired) for (const topic of lane.collection?.topics ?? [lane]) for (const ref of topic.contextRefs) {

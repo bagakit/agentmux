@@ -161,7 +161,8 @@ const AGENT_ACTIVITY_STATUS_SOURCE: Record<AgentMuxEvidenceSource, 'native' | 'a
 }
 
 export function isAgentActivityStatusSource(source: AgentMuxEvidenceSource): boolean {
-  return Boolean(AGENT_ACTIVITY_STATUS_SOURCE[source])
+  return typeof source === 'string' && Object.hasOwn(AGENT_ACTIVITY_STATUS_SOURCE, source) &&
+    Boolean(AGENT_ACTIVITY_STATUS_SOURCE[source])
 }
 
 export function isNativeActivitySource(source: AgentMuxEvidenceSource): boolean {

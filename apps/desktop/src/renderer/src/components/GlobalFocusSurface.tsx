@@ -44,6 +44,7 @@ import { FocusWorkfaceControls, FocusWorkfaces, type FocusWorkfaceFilter, type F
 import type { FocusWorkfaceKind } from '../lib/focus-workfaces'
 import { filterFocusScanLanes, focusScanProjectFilters, focusScanPreferenceKey, focusScanProjectKey, focusTopicContextKey, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { focusTimelineLanes, type FocusTimelineOrderSubject } from '../lib/focus-history-timeline'
+import type { FocusScanPointer } from '../lib/focus-scan-interaction'
 import { useFocusCollectionLanes } from '../lib/use-focus-collection-lanes'
 import { useFocusCardOrder, type FocusGroupChanges } from '../lib/use-focus-card-order'
 import { useFocusProjectOrder, type FocusProjectOrder } from '../lib/use-focus-project-order'
@@ -450,7 +451,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const [projectOrder, setProjectOrder] = useState<{ by: FocusProjectOrder; revision: number }>({ by: 'activity', revision: 0 })
   const separateRevealRef = useRef<HTMLDivElement>(null)
   const filterContexts = useMemo(() => coordinationContexts.length ? [...executionRows, ...coordinationContexts] : executionRows, [executionRows, coordinationContexts])
-  const scanInteraction = useRef(false)
+  const scanInteraction = useRef<FocusScanPointer>({})
   const navigationCatalog = useAppStore(workbenchSelectionCatalog)
   const identitySelector = useMemo(createFocusContextIdentitySelector, [])
   const locationsKnown = useAppStore(agentRegionLocationsKnown)
