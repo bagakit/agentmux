@@ -2,6 +2,19 @@ import type { AgentFocusHistoryEntry } from './agent-focus'
 import { timePosition, type TimeWindow } from './timeline-scale'
 
 export const FOCUS_WINDOW_HOURS = [0.5, 1, 2, 4, 6, 8, 12, 18, 24, 36, 48] as const
+export type FocusTimelineWindow = Readonly<{ hours: number; anchor: number | null }>
+export const DEFAULT_FOCUS_WINDOW: FocusTimelineWindow = { hours: 4, anchor: null }
+
+/** Null follows the clock. Only an explicit history choice stores an absolute instant. */
+export function restoreFocusTimelineWindow(value: unknown): FocusTimelineWindow {
+  if (!value || typeof value !== 'object') return DEFAULT_FOCUS_WINDOW
+  const { hours, anchor } = value as Partial<FocusTimelineWindow>
+  return {
+    hours: FOCUS_WINDOW_HOURS.find(size => size === hours) ?? DEFAULT_FOCUS_WINDOW.hours,
+    anchor: typeof anchor === 'number' && Number.isFinite(anchor) && Math.abs(anchor) < 8.64e15 - 48 * HOUR_MS ? anchor : null
+  }
+}
+
 export function focusWindowLabel(hours: number): string {
   return hours < 1 ? `${hours * 60}m` : hours > 24 ? `${hours / 24}d` : `${hours}h`
 }

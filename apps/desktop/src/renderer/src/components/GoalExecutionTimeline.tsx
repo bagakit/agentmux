@@ -8,6 +8,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
 import type { GoalPlanReviewer } from '@agentmux/demand/goal-plan'
 import type { DemandRecord } from '../lib/global-demand-board'
+import { useGoalAgentName } from '../lib/goal-discussion-recipient'
 import { goalPatrolRequestLabel } from '../lib/goal-presentation'
 import { api } from '../lib/api'
 import { moveReadingHost } from '../lib/move-reading-host'
@@ -24,13 +25,14 @@ export type GoalTimelineOriginal = { kind: 'start' | 'delegation'; operationId: 
   | { kind: 'coordination'; key: string }
 type TimelineEventKind = 'pass' | 'changes' | 'report' | 'confirmation' | 'receipt'
 type TimelineEvent = {
-  id: string; at: number; label: string; result: string; kind?: TimelineEventKind; actor?: string; participant?: 'user' | 'device'
+  id: string; at: number; label: string; compact?: string; result: string; kind?: TimelineEventKind; actor?: string; participant?: 'user' | 'device'
   reference?: string; note?: string; original?: GoalTimelineOriginal; reviewOperationId?: string
   approval?: ApprovalObservation
 }
 type ApprovalObservation = NonNullable<DemandRecord['approvalObservations']>[number]
 type TimeSpan = { from: number; to: number }
-type Row = { id: string; title: string; number?: number; ticket?: true; target?: GoalPlanReadingTarget; original?: GoalTimelineOriginal; events: TimelineEvent[]; active?: TimeSpan; planned?: TimeSpan }
+type TimelineAssignee = { agentSessionId: string; hostId: string; role?: 'Target' | 'Assigned' | 'Claimed' }
+type Row = { assignee?: TimelineAssignee; id: string; title: string; number?: number; ticket?: true; target?: GoalPlanReadingTarget; original?: GoalTimelineOriginal; events: TimelineEvent[]; active?: TimeSpan; planned?: TimeSpan }
 type TimelineSource = Pick<DemandRecord, 'id' | 'alignment' | 'plan' | 'delegations' | 'dispatches' | 'patrols' | 'responsibility' | 'approvalObservations'>
 type OpenEvent = { row: Row; event: TimelineEvent; trigger: HTMLButtonElement }
 type ApprovalReading = 'idle' | 'loading' | 'unavailable' | { delivery: ApprovalObservation['delivery']; nativeCompleted: boolean }
@@ -43,6 +45,9 @@ const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeri
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const seconds = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
 const Disclosure = semanticIconComponent('navigation.disclosure')
+const History = semanticIconComponent('object.history')
+const Participant = semanticIconComponent('object.user')
+const Agent = semanticIconComponent('object.agent')
 const ZoomIn = semanticIconComponent('action.zoom-in')
 const ZoomOut = semanticIconComponent('action.zoom-out')
 const Expand = semanticIconComponent('layout.expand')
@@ -104,7 +109,7 @@ function goalParticipationEvents(demand: TimelineSource): TimelineEvent[] {
     if (!alignment || alignment.confirmedAt === null || alignment.confirmedBy?.kind === 'agent') return
     const { revision, confirmedAt, confirmedBy } = alignment
     const id = `confirmation:${revision}`
-    confirmations.set(revision, { id, at: confirmedAt, label: 'Goal confirmed', result: `Proposal revision ${revision} confirmed`, kind: 'confirmation',
+    confirmations.set(revision, { id, at: confirmedAt, label: 'Goal confirmed', compact: 'Confirmed', result: `Proposal revision ${revision} confirmed`, kind: 'confirmation',
       ...participantIdentity(confirmedBy), ...(source ? { original: { kind: 'coordination', key: source.key }, reference: source.operationId }
         : { original: { kind: 'confirmation', revision, at: confirmedAt } }) })
   }
@@ -133,16 +138,18 @@ export function goalExecutionRows(demand: TimelineSource): Row[] {
     const nodeId = attempt.planNodeId && nodes.has(attempt.planNodeId) ? attempt.planNodeId : undefined
     const row: Row = { id: attempt.operationId, title: nodeId ? nodes.get(nodeId)! : 'Delegated work',
       original: { kind: 'delegation', operationId: attempt.operationId },
-      events: [{ id: 'prepare', at: attempt.preparedAt, label: 'Delegation prepared', result: 'Preparation recorded',
+      assignee: { agentSessionId: attempt.workerAgentSessionId, hostId: delegationWorkerHostId(attempt),
+        ...(attempt.linkedAt === undefined ? { role: 'Target' as const } : {}) },
+      events: [{ id: 'prepare', at: attempt.preparedAt, label: 'Delegation prepared', compact: 'Prepared', result: 'Preparation recorded',
         actor: attempt.ownerAgentSessionId + ' · ' + attempt.hostId, reference: attempt.operationId }] }
     if (nodeId) {
       row.number = (counts.get(nodeId) ?? 0) + 1
       counts.set(nodeId, row.number)
       row.target = { nodeId, attemptId: attempt.operationId }
     }
-    if (attempt.linkedAt !== undefined) row.events.push({ id: 'link', at: attempt.linkedAt, label: 'Original dispatch linked',
+    if (attempt.linkedAt !== undefined) row.events.push({ id: 'link', at: attempt.linkedAt, label: 'Original dispatch linked', compact: 'Linked',
       result: 'Original dispatch association verified', reference: attempt.sourceMessageId })
-    if (attempt.report) row.events.push({ id: 'report', at: attempt.report.submittedAt, label: 'Report recorded', kind: 'report',
+    if (attempt.report) row.events.push({ id: 'report', at: attempt.report.submittedAt, label: 'Report recorded', compact: 'Report', kind: 'report',
       result: 'Worker report saved', actor: attempt.report.authorAgentSessionId + ' · ' + delegationWorkerHostId(attempt),
       reference: attempt.report.replyMessageId, note: attempt.report.grounding.summary })
     if (attempt.collection) {
@@ -165,7 +172,8 @@ export function goalExecutionRows(demand: TimelineSource): Row[] {
     const author = participantIdentity(review.reviewer) ?? { actor: [review.reviewer.id, review.reviewer.hostId].filter(Boolean).join(' · ') }
     if (row?.target?.nodeId === review.nodeId) row.events.push({ id: `review:${review.operationId}`, at: review.reviewedAt,
       kind: review.verdict === 'pass' ? 'pass' : 'changes',
-      label: review.verdict === 'pass' ? 'Review passed' : 'Changes requested', result: review.check.result || (review.verdict === 'pass' ? 'Passed' : 'Changes requested'),
+      label: review.verdict === 'pass' ? 'Review passed' : 'Changes requested',
+      compact: review.verdict === 'pass' ? 'Passed' : 'Changes', result: review.check.result || (review.verdict === 'pass' ? 'Passed' : 'Changes requested'),
       ...author, reference: review.operationId,
       note: review.note, reviewOperationId: review.operationId })
   }
@@ -229,7 +237,36 @@ export function goalExecutionRows(demand: TimelineSource): Row[] {
   return goalEvents.length ? [{ id: 'goal-participation', title: 'Goal participation', events: goalEvents }, ...sorted] : sorted
 }
 
-function TimelineEventButton({ event, open, detailsId, style, onOpen }: {
+function TimelineAssigneeName({ assignee }: { assignee: TimelineAssignee }) {
+  const { agentSessionId, hostId, role } = assignee
+  const name = useGoalAgentName(agentSessionId, hostId)
+  // Use only the leading display clause in the roster. The host-qualified
+  // identity and the complete display name remain available on the same row.
+  const label = name?.split(' · ', 1)[0] || name || agentSessionId
+  const identity = [role, name, agentSessionId, hostId].filter(Boolean).join(' · ')
+  return <span className="goal-execution-time__assignee" title={identity}>
+    {role && role + ' '}{label}
+  </span>
+}
+
+function shortPlanState(item: GoalPlanNodeView, full: string) {
+  if (item.wholeGoal) return full
+  if (item.state === 'waiting') return 'Waiting'
+  if (item.state === 'ready') return 'Ready'
+  if (item.state === 'changes') return 'Needs changes'
+  if (item.state === 'unknown') {
+    if (item.unknown.length > 1) return `${item.unknown.length} unknowns`
+    if (item.unknown[0] === 'completion-proof') return 'Proof unavailable'
+    if (item.unknown[0] === 'dispatch-link') return 'Unconfirmed'
+    if (item.unknown[0] === 'predecessors') return 'Evidence changed'
+  }
+  return full
+}
+
+type Milestone = { side: 'left' | 'right'; width: number; text: string; latest: boolean }
+
+function TimelineEventButton({ event, open, detailsId, style, caption, onOpen }: {
+  caption?: Milestone | undefined
   event: TimelineEvent; open: boolean; detailsId: string; style?: CSSProperties | undefined; onOpen: (trigger: HTMLButtonElement) => void
 }) {
   const preview = useWorkbenchNameTooltip(event.label, [eventTime.format(event.at), event.actor || unknownActor, event.result,
@@ -242,6 +279,9 @@ function TimelineEventButton({ event, open, detailsId, style, onOpen }: {
     aria-label={style ? event.label : undefined} aria-expanded={open} aria-controls={open ? detailsId : undefined}
     onKeyDown={e => { if (e.key === 'Escape' && wasWindowOverlayDismissed(e.nativeEvent)) e.stopPropagation() }}
     onClick={e => { preview.cancelHover(); onOpen(e.currentTarget) }}>
+    {caption && <span aria-hidden="true" className={`goal-execution-time__milestone${caption.latest ? ' goal-execution-time__tag' : ''}`}
+      data-goal-time-side={caption.side} data-goal-time-kind={event.kind ?? 'receipt'}
+      style={{ maxWidth: caption.width }}>{caption.text}</span>}
     {style ? null : <><span className="goal-execution-time__receipt-copy"><span>{event.label}</span>{event.result && event.result !== event.label ? <small>{event.result}</small> : null}</span><time dateTime={new Date(event.at).toISOString()}>{format.format(event.at)}</time></>}
   </button>{preview.content}</>
 }
@@ -268,23 +308,30 @@ function formatTimelineSpan(ms: number): string {
   return formatDuration(ms)
 }
 
-/** Reserve both hit boxes before placing a label. At high zoom, even a
- * short fraction of the axis can have room for a complete outcome. */
-function inlineMilestoneTag(points: ReturnType<typeof timelinePoints>['points'], plotWidth: number) {
-  const latest = points.at(-1)
-  if (!latest) return null
-  const { position, lane } = latest
-  let left = position * plotWidth / 100
-  for (let i = points.length - 2; i >= 0; i--) {
-    const previous = points[i]!
-    if (previous.lane !== lane) continue
-    left = (position - previous.position) * plotWidth / 100 - 14
-    break
+/**
+ * Give the last receipt first choice, then work backwards on each lane. A
+ * label belongs to its event's button. Reserve its full width before trying
+ * an earlier label, and never place one on top of a confirmed work interval.
+ */
+function milestoneCaptions(points: ReturnType<typeof timelinePoints>['points'], plotWidth: number, activityStart?: number) {
+  const captions = new Map<TimelineEvent, Milestone>()
+  const boundary: number[] = []
+  if (activityStart !== undefined) boundary[0] = activityStart * plotWidth / 100 - 4
+  for (let i = points.length - 1; i >= 0; i--) {
+    const { event, position, lane, prior } = points[i]!
+    const x = position * plotWidth / 100
+    const left = x - (prior === undefined ? 0 : prior * plotWidth / 100 + 14) - 14
+    const right = (boundary[lane] ?? plotWidth) - x - 14
+    const latest = i === points.length - 1
+    const side = right >= left ? 'right' : 'left'
+    const space = Math.floor(Math.max(left, right))
+    const text = event.compact && (!latest || space < event.label.length * 6 + 10) ? event.compact : event.label
+    const width = Math.min(152, space)
+    const fits = width >= Math.min(text.length * 6 + 6, latest ? 86 : 110)
+    if (fits) captions.set(event, { side, width, text, latest })
+    boundary[lane] = x - 14 - (fits && side === 'left' ? width + 4 : 0)
   }
-  const right = (100 - position) * plotWidth / 100
-  const side = right >= left ? 'right' : 'left'
-  const width = Math.floor(Math.max(left, right)) - 14
-  return width >= 64 ? { ...latest, side, width } : null
+  return captions
 }
 
 /** Keep source order. Only adjacent older attempts of the very same
@@ -327,8 +374,9 @@ function timelinePoints(events: TimelineEvent[], offset: (at: number) => number,
     const position = offset(event.at)
     const free = lastPosition.findIndex(last => position - last >= hitWidth)
     const lane = free === -1 ? lastPosition.length : free
+    const prior = lastPosition[lane]
     lastPosition[lane] = position
-    return { event, position, lane }
+    return { event, position, lane, prior }
   })
   return { points, lanes: Math.max(1, lastPosition.length) }
 }
@@ -514,8 +562,8 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     </div>
   }
 
-  function eventButton(row: Row, event: TimelineEvent, style?: CSSProperties) {
-    return <TimelineEventButton key={event.id} event={event} style={style} detailsId={detailsId}
+  function eventButton(row: Row, event: TimelineEvent, style?: CSSProperties, caption?: Milestone) {
+    return <TimelineEventButton key={event.id} event={event} style={style} caption={caption} detailsId={detailsId}
       open={openEvent !== null && timelineRowKey(openEvent.row) === timelineRowKey(row) && openEvent.event.id === event.id}
       onOpen={trigger => {
         setSourceUnavailable(false)
@@ -640,9 +688,9 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   }
   const window = { start, end }
   const scale = TIME_ZOOM_LEVELS[zoom]!
-  const tickFormat = hasTimes && new Date(start).toDateString() === new Date(end).toDateString()
-    ? span / scale < 60_000 ? seconds : clock
-    : format
+  const progress = demand.planState
+  const clockDetail = span / scale < (plotWidth >= 400 ? 300_000 : 60_000) ? seconds : clock
+  const tickFormat = hasTimes && new Date(start).toDateString() === new Date(end).toDateString() ? clockDetail : format
   const measuredWidth = plotWidth || 260 * scale
   const ticks = hasTimes ? goalTimelineTicks(window, scale, measuredWidth, tickFormat) : []
   const offset = (at: number) => timePosition(at, window)
@@ -661,8 +709,9 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       <div className="goal-execution-time__rows" data-timed={hasTimes || undefined} style={{ '--goal-time-zoom': scale } as CSSProperties}>
       {hasTimes ? <TimelineGrid window={window} ticks={ticks} className="goal-execution-time__grid" /> : null}
       <div className="goal-execution-time__row goal-execution-time__axis">
-        <span className="goal-execution-time__axis-label">Task and attempt
-          {eventCount > 0 && <small>{eventCount} {eventCount === 1 ? 'event' : 'events'}</small>}
+        <span className="goal-execution-time__axis-label">Task &amp; executor
+          <small>{progress && <span data-goal-time-progress>{progress.done}/{progress.total} done</span>}
+            {eventCount > 0 && <span>{eventCount} {eventCount === 1 ? 'event' : 'events'}</span>}</small>
         </span>
         {hasTimes ? <TimelineRuler window={window} ticks={ticks} className="goal-execution-time__ticks" tickClassName="goal-execution-time__tick"
           title={zoom ? 'Scroll horizontally or use Shift+scroll to browse time' : undefined}
@@ -691,30 +740,43 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     const { target, active: activity } = row
     const active = target && selected?.nodeId === target.nodeId && selected.attemptId === target.attemptId && selected.wholeGoal === target.wholeGoal
     const item = target && byId.get(target.nodeId)
-    const previous = Boolean(target?.attemptId && item?.delegation?.operationId !== target.attemptId)
+    const previous = Boolean(target?.attemptId && item?.delegation && item.delegation.operationId !== target.attemptId)
     const state = row.ticket ? 'Ticket' : previous ? 'Previous attempt' : item ? goalPlanStateLabel(item) : undefined
+    const compactState = previous ? 'Earlier' : item && state && !row.ticket ? shortPlanState(item, state) : state
     const attempt = row.number && (previous || row.number > 1) ? `Attempt ${row.number}` : undefined
     const duration = activity && formatDuration(activity.to - activity.from)
     const activityDetails = activity && `Observed activity · ${duration} · ${format.format(activity.from)} – ${format.format(activity.to)}`
+    const { points, lanes } = timelinePoints(row.events, offset, measuredWidth)
+    const last = points.at(-1)?.event
+    const captions = milestoneCaptions(points, measuredWidth, activity && offset(activity.from))
+    // Historical attempts have their own worker. Never relabel one with the
+    // current Ticket's executor, even when its original Session is gone.
+    const assignee: TimelineAssignee | undefined = row.assignee ?? (item?.node.executor && !row.ticket
+      ? { ...item.node.executor, role: item.claimed ? 'Claimed' : 'Assigned' } : undefined)
+    const secondary = row.planned ? `${tickFormat.format(row.planned.from)} – ${tickFormat.format(row.planned.to)}`
+      : row.ticket || !target ? last?.actor : item?.claimable ? 'Open to claim' : undefined
     const marker = <>
-      {item && !previous ? <GoalPlanMark item={item} /> : null}
+      {item && !previous ? <GoalPlanMark item={item} />
+        : <span className="goal-execution-time__symbol" aria-hidden="true">{previous || row.planned || row.id === 'goal-schedule' ? <History size={14} />
+          : last?.participant ? <Participant size={14} /> : <Agent size={14} />}</span>}
       <span className="goal-execution-time__task-copy">
         <span className="goal-execution-time__task-name"><strong>{row.title}</strong>
           {target ? <Disclosure className="goal-execution-time__open" size={11} aria-hidden="true" /> : null}
         </span>
-        {state || attempt ? <small>{[state, attempt].filter(Boolean).join(' · ')}</small> : null}
+        <small className="goal-execution-time__metadata">
+          {assignee ? <TimelineAssigneeName assignee={assignee} /> : secondary ? <span title={secondary}>{secondary}</span> : null}
+          {state ? <span className="goal-execution-time__state" title={state}>{compactState}</span> : null}
+          {attempt && <span className="goal-execution-time__attempt" title={attempt}>#{row.number}</span>}
+        </small>
         {duration ? <small className="goal-execution-time__activity-focus" aria-hidden="true">{duration} observed</small> : null}</span>
     </>
-    const { points, lanes } = timelinePoints(row.events, offset, measuredWidth)
     const spanWidth = points.length >= 2 ? points.at(-1)!.position - points[0]!.position : 0
-    const last = points.at(-1)?.event
-    const tag = activity || row.planned || (previous && !last?.kind && !last?.participant) ? null : inlineMilestoneTag(points, measuredWidth)
-    const title = [`Read ${row.title}`, state, attempt, activityDetails].filter(Boolean).join(' · ')
+    const title = [`Read ${row.title}`, state, attempt, assignee && [assignee.role, assignee.agentSessionId, assignee.hostId].filter(Boolean).join(' · '), activityDetails].filter(Boolean).join(' · ')
     function selectRow(trigger: HTMLButtonElement) {
       if (target) readTarget({ target, trigger })
     }
     return <div className={`goal-execution-time__row${target ? ' goal-execution-time__row--action' : ''}`} key={timelineRowKey(row)}
-      data-goal-time-row={row.id} data-goal-time-row-key={timelineRowKey(row)} data-selected={active || undefined} data-previous={previous || undefined} tabIndex={-1}>
+      data-plan-state={previous || row.ticket ? undefined : item?.state ?? undefined} data-goal-time-row={row.id} data-goal-time-row-key={timelineRowKey(row)} data-selected={active || undefined} data-previous={previous || undefined} tabIndex={-1}>
       {target ? <button className="goal-execution-time__task" type="button" data-goal-time-open aria-pressed={Boolean(active)}
         aria-label={title} title={activityDetails ?? title} onClick={e => selectRow(e.currentTarget)}>{marker}</button>
         : <div className="goal-execution-time__task">{marker}</div>}
@@ -732,10 +794,8 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         {row.planned ? <span className="goal-execution-time__planned" data-goal-planned-period style={{ left: `${offset(row.planned.from)}%`, width: `${offset(row.planned.to) - offset(row.planned.from)}%` }}
           role="img" aria-label={`Planned · ${format.format(row.planned.from)} – ${format.format(row.planned.to)}`}
           title={`Planned · ${format.format(row.planned.from)} – ${format.format(row.planned.to)}`}>Planned</span> : null}
-        {points.map(({ event, position, lane }) => eventButton(row, event, { left: `${position}%`, '--goal-event-lane': lane } as CSSProperties))}
-        {tag ? <span className="goal-execution-time__tag" data-goal-time-kind={tag.event.kind ?? 'receipt'} data-goal-time-side={tag.side}
-          style={{ '--goal-event-lane': tag.lane, maxWidth: `min(144px, ${tag.width}px)`, left: tag.side === 'right' ? `calc(${tag.position}% + 14px)` : undefined, right: tag.side === 'left' ? `calc(${100 - tag.position}% + 14px)` : undefined } as CSSProperties}
-          aria-hidden="true">{tag.event.label}</span> : null}
+        {points.map(({ event, position, lane }) => eventButton(row, event,
+          { left: `${position}%`, '--goal-event-lane': lane } as CSSProperties, captions.get(event)))}
       </div> : <span className="goal-execution-time__track goal-execution-time__track--empty">No attempt recorded</span>}
     </div>
   }

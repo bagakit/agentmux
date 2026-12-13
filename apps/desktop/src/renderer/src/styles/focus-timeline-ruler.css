@@ -22,7 +22,7 @@
 .focus-ruler-settings__dates span { color: var(--text-3); font-size: var(--fs-micro); }
 .recent-focus[data-ruler-mode] .recent-focus__canvas { position: relative; }
 .recent-focus[data-ruler-mode] .recent-focus__lane { background: transparent; }
-.recent-focus__grid { position: absolute; top: 18px; left: calc(var(--focus-name-width, 112px) + 8px); width: calc(100% - var(--focus-name-width, 112px) - 24px); height: calc(100% - 18px); pointer-events: none; }
+.recent-focus__grid { position: absolute; top: var(--focus-ruler-height); left: calc(var(--focus-name-width, 180px) + 8px); width: calc(100% - var(--focus-name-width, 180px) - 24px); height: calc(100% - var(--focus-ruler-height)); pointer-events: none; }
 .recent-focus__grid path { fill: none; stroke: var(--line); stroke-width: 1; opacity: .25; }
 .recent-focus__grid path[data-tier='major'] { opacity: .65; }
 .recent-focus__grid path[data-tier='short'] { opacity: .45; }

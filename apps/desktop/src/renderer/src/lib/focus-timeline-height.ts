@@ -1,4 +1,4 @@
-export const FOCUS_TIMELINE_HEIGHT_DEFAULT = 96
+export const FOCUS_TIMELINE_HEIGHT_DEFAULT = 216
 export const FOCUS_TIMELINE_HEIGHT_MIN = 72
 export const FOCUS_TIMELINE_HEIGHT_MAX = 480
 /** A presentation preference. Geometry clamps again to the actual available content height. */
