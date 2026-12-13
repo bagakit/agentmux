@@ -50,9 +50,11 @@ A `PersistenceAdapter` provides `now`, `newId` and `transaction`. Serialize conf
 | Operation | Storage contract |
 | --- | --- |
 | `read` | Resolve the exact original key. Reject a collision with another producer. |
-| `occupied` | Return a boolean. Check the host's physical uniqueness domain across original intake and historical attempts, including other producers that share a writer. |
-| `appendControl` | Compare and append one legal step. Atomically reserve the physical slot for a new binding and update the original-owner index. Preserve old bindings. |
+| `occupied` | Return a boolean for the writer's full uniqueness domain, including intake, pending retries and historical attempts. With the optional second argument, exclude only a pending reservation of this exact original and generation at this key. |
+| `appendControl` | Reserve the physical slot in the transaction that issues a retry. Keep it across stop and update its generation on resume. At dispatch, atomically replace the reservation with the actual binding. Preserve historical bindings. |
 | `readStop`, `appendStop` | Address the exact original, generation and cancellation id. Commit the receipt with the control change. A duplicate resolves to its original outcome. |
+
+A retry can remain enabled without a gate across a restart. During that interval, a new intake must not take its attempt id. The reservation grants no write permission. If the target changes, check the new slot without an exemption. When upgrading an adapter, reconstruct pending reservations from the latest durable controls and reconcile any existing collisions before allowing a write. Run `verifyPersistence` after the migration. Type checking alone cannot tell whether an adapter honors the optional argument.
 
 Do not infer global uniqueness from logical key equality. For example, two producers may be distinct but share one writer's operation namespace. An unavailable store must throw. After a lost commit acknowledgment reopen the same store and inspect the original record before taking further action.
 
@@ -89,6 +91,8 @@ async function send<K>(
   })
 }
 ```
+
+An adapter calling `authorize` must await it under the writer lease before settling `submit`. Returning while authorization is pending fails the attempt. A late grant or refusal cannot change the closed attempt. The transaction may still have committed. Reconcile it by the original reference before continuing.
 
 Continue a prepared, unclaimed handoff with `dispatch(ref, { gateId, key, confirm })`. Pass the retained gate to the transport attempt as well. Confirm the exact saved carrier, current authorization, target, writer lease and claim absence. Continuation cannot replace the gate or plan. A claimed effect requires reconciliation by its owner. Only a proven whole refusal of the exact previous attempt permits `retry`. A partial, unreadable or unknown effect cannot justify replay. Only literal `true` confirms a whole refusal for `retry`. A malformed occupancy or refusal result in the claim path throws so the host can reconcile and retry the check. Only `null` from transport authorization means a confirmed decline. Missing authorization remains unknown. A recipient can continue an enabled wait. Reopening a stopped wait requires author authority.
 
@@ -128,7 +132,7 @@ The scheduler keeps a balanced sequence index per class and one for fences. Each
 
 A tracked host must check the recipient and the exact object in an authoritative index with bounded work per query. A key match alone can accept a replaced object. An array search inside `incremental.has` can visit every sleeper even with zero calls to `jobs()`. The engine cannot infer either property from a boolean or independently reconstruct ownership. Use basic mode when complete change notifications or indexed checks are unavailable. That mode may need snapshots on independent wakes and new admissions.
 
-Use `requestRejoin(job)` during an active observation. When the probe fails, check `hasRejoin(job)` before retiring the observer or parking a timer. Preserve the request for one fresh pass. Cancel on explicit stop, revoked authority or replacement. Use `clearRejoin` when changing generations. The scheduler never persists credentials or transfers requests to replacement jobs. A failure handler must park, cancel or release its job. Diagnostic failures do not drop joined work. A failed diagnostic sink rejects the drain after eligible work completes. Parked timers are outside `waitForIdle()`.
+Use `requestRejoin(job)` during an active observation. When the probe fails, check `hasRejoin(job)` before retiring the observer or parking a timer. Preserve the request for one fresh pass. Cancel on explicit stop, revoked authority or replacement. Use `clearRejoin` when changing generations. The scheduler never persists credentials or transfers requests to replacement jobs. A failure handler must park, cancel or release its job. An accepted rejoin survives a failed membership read or a parked storage timer. A wake for another recipient cannot release this recipient's barrier. If a timer can expire entirely inside `failed` before the scheduler sees the block, keep the job's `backgroundOrder` set to `protected` through its first storage recheck. Restore its normal order afterwards. The scheduler cannot infer a storage interruption from an arbitrary exception. Diagnostic failures do not drop joined work. A failed diagnostic sink rejects the drain after eligible work completes. Parked timers are outside `waitForIdle()`.
 
 Order receipts only for validated snapshots of one original. Different explicit journal instances conflict. Sequence numbers order control updates only. For `same-attempt`, reconcile the writer evidence and observer lifetime separately. A process-local observer change can occur at an unchanged durable position. Wall time cannot establish causal order.
 
@@ -136,7 +140,7 @@ Order receipts only for validated snapshots of one original. Different explicit 
 
 Import the checks from `@agentmux/message-engine/conformance`. Each returns a promise and throws on a failed invariant. Use **disposable fixtures only**. The suite writes controls, forces rollback, races writers and simulates a lost authorization.
 
-- `verifyPersistence({ keys, ref, waiting, sameWaiting, open })` needs a fresh enabled intake. Each open returns independent access to the same store. The check covers rollback of both records, read-after-commit, duplicate stop after reopen, stale generation, competing gates, racing retries and recovery of a retry binding.
+- `verifyPersistence({ keys, ref, waiting, sameWaiting, open })` needs a fresh enabled intake. Each open returns independent access to the same store. The check covers rollback of both records, read-after-commit, duplicate stop after reopen, stale generation, competing gates, racing retries, exclusive pending reservations and recovery of a retry binding.
 - `verifyScheduler(adapter, recipient)` needs two live requested jobs in order. Fail and release the first, allow the second to succeed and record diagnostics. The check injects another failure after the wake joins and verifies the final reconciliation. Tracked adapters require the third argument below.
 - `verifyTransport({ keys, ref, key, open })` needs a fresh adapter and physical write counter per case. The check samples writes before and after authorization and after submission. Use a simulated sink. Return an additional `settle(): Promise<void>` alongside `adapter` and `writes` when the sink can defer work. It must finish queued writes before resolving. The suite cannot see effects outside the measured sink or after the fixture reports completion.
 
