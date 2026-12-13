@@ -49,6 +49,7 @@ type ReadFact = SourceRecap & { key: string; session?: SessionSnapshot; name?: N
 
 const NO_SOURCE_CONTEXTS: FocusContext[] = []
 const NO_SOURCE_IDENTITIES = new Map<string, FocusContextIdentity>()
+const NO_SOURCE_ALIASES: ReadonlyMap<string, FocusContextAccess> = new Map()
 
 const OriginalLocationsReader = memo(function OriginalLocationsReader({ host, sessions, visible, revision, observation, mountedSourceKeys, publish }: {
   host: HostConfig; sessions: string[]; visible: boolean; revision: number; observation: SourceAgentLocations | undefined;
@@ -934,7 +935,8 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
       contexts: rows, laneRevision, refreshAt, historyNames, revision }
     const result = { history, directoryReadings, runtimeByHost: runtimes, laneRevision: rows.length ? laneRevision : NO_SOURCE_CONTEXTS,
       contexts: rows.length ? rows : NO_SOURCE_CONTEXTS,
-      identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues: routes.issues, readers: routes.readers }
+      identities: identities.size ? identities : NO_SOURCE_IDENTITIES,
+      aliases: aliases.size ? aliases : NO_SOURCE_ALIASES, issues: routes.issues, readers: routes.readers }
     return { presentation, refreshAt, result }
   }, [routes, runtimes, revision, history, historyNames, layouts, config, visible, clock, refresh, actions])
   // Only committed rows can be the baseline for the next directory contribution.
