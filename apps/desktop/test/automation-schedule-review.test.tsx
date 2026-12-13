@@ -32,7 +32,8 @@ type Request = Parameters<typeof api.schedule.create>[0]
 function saved(request: Request) {
   return receipt({ ...request.target!, loopId: 'saved', status: 'active', creationOperationId: request.operationId,
     prompt: request.prompt, nextCheckAt: Date.now() + 300000, revision: 1, futureIntentId: 'original-future',
-    intervalMs: 1000, everyMs: request.everyMs! })
+    intervalMs: 1000, ...(request.calendar ? { calendar: request.calendar } :
+      request.afterMs !== undefined ? { afterMs: request.afterMs } : { everyMs: request.everyMs! }) })
 }
 async function change(selector: string, value: string) {
   const field = element<HTMLTextAreaElement | HTMLSelectElement | HTMLInputElement>(selector)
@@ -64,7 +65,12 @@ it.each(['session', 'global', 'composer'])('reviews the full %s request and inva
   expect(create).not.toHaveBeenCalled()
   expect(element('.automation-review').textContent).toContain(a.control.agentSessionId)
   expect(element('.automation-review').textContent).toContain(message)
-  expect(element('.automation-review').textContent).toContain('Every 5 minutes')
+  if (entry === 'composer') {
+    expect(element('.automation-review').textContent).toContain('After 5 minutes')
+    await click('[aria-label="Arrangement timing"] input[value="calendar"]')
+    expect(document.querySelector<HTMLSelectElement>('[aria-label="Arrangement repeat"]')?.value).toBe('once')
+    await click('[aria-label="Arrangement timing"] input[value="everyMs"]')
+  } else expect(element('.automation-review').textContent).toContain('Every 5 minutes')
   await change('[aria-label="Repeat interval in minutes"]', '12')
   expect(document.querySelector('.automation-review')).toBeNull()
   await click(submit)
@@ -73,6 +79,24 @@ it.each(['session', 'global', 'composer'])('reviews the full %s request and inva
   await click(submit)
   expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, everyMs: 720000, prompt: message }))
   expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('requires explicit confirmation for a one-time copy and keeps a saved repeat choice', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockRejectedValue(refusal('SCHEDULE_NO_FUTURE_OCCURRENCE'))
+  const open = () => dom.render(<CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />)
+  await open()
+  await click(submit)
+  expect(create).not.toHaveBeenCalled()
+  await click(submit)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, afterMs: 300000, prompt: message }))
+  expect(create.mock.calls[0]![0].everyMs).toBeUndefined()
+  await click('[aria-label="Arrangement timing"] input[value="everyMs"]')
+  await change('[aria-label="Repeat interval in minutes"]', '17')
+  await dom.render(<div />)
+  await open()
+  await click(submit)
+  expect(element('.automation-review').textContent).toContain('Every 17 minutes')
+  expect(create).toHaveBeenCalledOnce()
 })
 
 it('unlocks a rejected creation at its original destination and accepts a newly reviewed correction', async () => {
@@ -199,11 +223,12 @@ it('preserves a newer draft with identical text when another view retries after 
   expect(draft()?.form).toMatchObject({ prompt: message, delay: '17' })
 })
 
-it('keeps the original request when the Host has only prepared the arrangement', async () => {
+it.each(['afterMs', 'everyMs'])('keeps the original %s request when the Host has only prepared the arrangement', async timing => {
   const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request =>
     receipt({ ...saved(request).schedule, status: 'paused', pause: { reason: 'preparation' } }))
   const accepted = vi.fn()
   await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={accepted} />)
+  if (timing === 'everyMs') await click('[aria-label="Arrangement timing"] input[value="everyMs"]')
   await click(submit)
   await click(submit)
   expect(accepted).not.toHaveBeenCalled()
