@@ -243,18 +243,20 @@ export async function measureConversationNavigation({ renderer, monitor, click, 
     const expectedDrafts = Array.from({ length: draft.length + 1 }, (_, i) => draft.slice(0, i) + key + draft.slice(i))
     const initial = await renderer.evaluate(`(globalThis.chatNavigation = (${watchConversation})(
       ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(key)}, ${JSON.stringify(expectedDrafts)})).initial`)
+    const commands = {}
+    const result = { probeCommandMs: commands }
+    output[route] = result
+    let failed = false
     try {
       assert.deepEqual(initial, { readable: false, editable: false }, `${route} starts with the original conversation out of view`)
       // Probe clock only. Keep command round trips separate from trusted
       // event timestamps, including time spent in the polling helper.
-      const commands = {}
-      output[route] = { probeCommandMs: commands }
       const timed = async (name, action) => {
         const start = performance.now()
         try { return await action() }
         finally { commands[name] = performance.now() - start }
       }
-      await measureResponse(monitor, output[route], async () => {
+      await measureResponse(monitor, result, async () => {
         await timed('entryClick', () => click(entry))
         await timed('waitEditable', () => waitFor(`${route}: original Composer editable`, () => renderer.evaluate('chatNavigation.timing()?.editableAt')))
         assert.equal(await timed('draftCheck', () => renderer.evaluate('chatNavigation.text()')), draft, `${route}: same draft owner`)
@@ -269,23 +271,36 @@ export async function measureConversationNavigation({ renderer, monitor, click, 
       // A native body can replace the preview while the metrics cross CDP.
       const sample = await renderer.evaluate('chatNavigation.timing()')
       draft = sample.draft
-      Object.assign(output[route], navigationSample(sample, sessionId, readiness))
-      visits.push({ clickAt: sample.clickAt, result: output[route] })
+      Object.assign(result, navigationSample(sample, sessionId, readiness))
+      visits.push({ clickAt: sample.clickAt, result })
       // Preserve both first clicks. Measure any subsequent disclosure separately.
       if ((route === 'focus' || readiness) && !sample.body) {
         try {
-          const expanded = await reveal(route, output[route])
-          Object.assign(output[route], navigationSample(expanded, sessionId, readiness))
+          const expanded = await reveal(route, result)
+          Object.assign(result, navigationSample(expanded, sessionId, readiness))
         } catch (error) {
-          output[route].disclosureFailure = { message: error.message, state: await renderer.evaluate('chatNavigation.disclosure()') }
+          result.disclosureFailure = { message: error.message, state: await renderer.evaluate('chatNavigation.disclosure()') }
         }
       }
       const current = await readRun()
       assert.deepEqual([current.id, current.pid, current.state.type], [original.id, original.pid, 'running'], `${route}: original Run and process`)
       await click('button[aria-label^="Space: show terminal"]')
       await opened.leaveConversation()
+    } catch (error) {
+      failed = true
+      // Keep failure evidence separate from validated visits. Never copy draft content.
+      try {
+        const sample = await renderer.evaluate('chatNavigation.timing()')
+        result.partial = Object.fromEntries(Object.entries(sample ?? {}).filter(([key, value]) =>
+          key.endsWith('At') && Number.isFinite(value)))
+      } catch (cause) { result.observationError = String(cause) }
+      throw error
     } finally {
-      await renderer.evaluate('chatNavigation.dispose()')
+      try { await renderer.evaluate('chatNavigation.dispose()') }
+      catch (cause) {
+        if (!failed) throw cause
+        result.disposeError = String(cause)
+      }
     }
   }
   await visit('space', 'a', receipt)
