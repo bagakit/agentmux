@@ -64,7 +64,7 @@ it('collaboration trusted creation eligibility respects manual null and records 
   await expect(store.create({ title: 'Body policy', creationOrigin: { requesterAsSupervisor: true } } as any)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
 })
 
-it('collaboration confirms exact participation and requester retries without replacing the snapshot or losing a pending default', async () => {
+it.each([true, false])('collaboration confirms exact participation and requester retries with supervisor default allowed=%s', async allowSupervisorDefault => {
   const { demand } = await store.create({ title: 'Original' }, { operationId: 'create', creationOrigin: { requesterAsSupervisor: true } })
   const named = await store.update(demand.id, { title: 'Current' })
   const source = { kind: 'discussion' as const, agentSessionId: 'worker', hostId: 'local', entryPoint: 'discussion' }
@@ -91,9 +91,9 @@ it('collaboration confirms exact participation and requester retries without rep
   })
   const participant = await record()
   expect(participant.demand.activities.at(-1)?.nameChange).toEqual(named.nameChange)
-  const resolve = (entry = source) => store.resolveCreationOrigin(demand.id, {
+  const resolve = (entry = source, expectedUpdatedAt = participant.demand.updatedAt) => store.resolveCreationOrigin(demand.id, {
     creationOperationId: 'create', sourceOperationId: 'input', source: entry
-  }, { expectedUpdatedAt: participant.demand.updatedAt, allowSupervisorDefault: true })
+  }, { expectedUpdatedAt, allowSupervisorDefault })
   const checkReplay = async (retry: typeof record, saved: typeof participant) => {
     expect(writeBytes).toBeGreaterThan(0)
     const before = await fs.stat(store.storePath)
@@ -114,11 +114,17 @@ it('collaboration confirms exact participation and requester retries without rep
   const pending = JSON.parse(await readFile(store.storePath, 'utf8'))
   pending.demands[0].creationOrigin.requesterParticipationId = participant.demand.participations[0]!.id
   await writeFile(store.storePath, JSON.stringify(pending))
+  await expect(resolve(source, named.demand.updatedAt)).rejects.toThrow('Goal changed before its original requester was confirmed')
+  expect(writeBytes).toBe(0)
+  expect(published).not.toHaveBeenCalled()
   const bound = await resolve()
-  expect(bound.demand.supervisorSessionId).toBe('worker')
+  expect(bound.demand.updatedAt).toBeGreaterThan(participant.demand.updatedAt)
+  expect(bound.demand.supervisorSessionId).toBe(allowSupervisorDefault ? 'worker' : null)
+  expect(bound.demand.assigneeSessionIds).toEqual(allowSupervisorDefault ? ['worker'] : [])
+  expect(bound.demand.sessionIds).toEqual(allowSupervisorDefault ? ['worker'] : [])
   expect(bound.demand.participations).toEqual(participant.demand.participations)
   expect(bound.demand.creationOrigin?.supervisorDefaultPending).toBe(false)
-  await checkReplay(resolve, bound)
+  await checkReplay(resolve, bound) // Same pre-commit version is now a completed retry.
   const later = await store.recordParticipation(demand.id, source, { operationId: 'next-input' })
   expect(later.demand.participations.map(entry => entry.operationId)).toEqual(['input', 'next-input'])
   expect(writeBytes).toBeGreaterThan(0)
