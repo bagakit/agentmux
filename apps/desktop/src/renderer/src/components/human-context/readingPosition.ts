@@ -1,0 +1,129 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { Message } from './inboxPages'
+
+type Anchor = { id: string; offset: number }
+type Reading = {
+  revision: string; query: string; hooks: boolean; expanded: boolean
+  selected: string | undefined; stream: Anchor | undefined; thread: Anchor | undefined
+  filteredHit: string | undefined
+}
+
+/** One inbox lifetime. Keep navigation hints only. The Host supplies fresh
+ * records on every switch, including the original message behind a reply. */
+export function createReadingMemory() {
+  const visits = new Map<string, Reading>()
+  return {
+    restore(key: string, revision: string) {
+      const visit = visits.get(key)
+      return visit?.revision === revision ? visit : undefined
+    },
+    remember(key: string, visit: Reading) {
+      visits.delete(key)
+      visits.set(key, visit)
+      // A convenience for recent conversations, never a limit on reading.
+      if (visits.size > 32) visits.delete(visits.keys().next().value!)
+    }
+  }
+}
+
+// Rows are in visual order. Locate the first intersecting message, without
+// enumerating all of the earlier pages on each scroll frame.
+function visibleAnchor(log: HTMLElement, entries: HTMLElement): Anchor | undefined {
+  const top = log.getBoundingClientRect().top
+  let low = 0
+  let high = entries.children.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (entries.children[mid]!.getBoundingClientRect().bottom > top) high = mid
+    else low = mid + 1
+  }
+  const row = entries.children[low] as HTMLElement | undefined
+  const body = row?.lastElementChild
+  if (!row?.dataset.messageId || !body) return
+  return { id: row.dataset.messageId, offset: body.getBoundingClientRect().top - top }
+}
+
+type Jump = 'Latest' | 'New messages'
+
+/** A day divider can move independently of its message, and edits can be
+ * inserted on either side. Pin the message itself, never the list height. */
+export function useReadingPosition(rows: Message[], scope: string | undefined, saved: Anchor | undefined, thread = false) {
+  const log = useRef<HTMLDivElement>(null)
+  const entries = useRef<HTMLDivElement>(null)
+  const anchor = useRef(saved)
+  const previousScope = useRef(scope)
+  const top = useRef(0)
+  const tail = useRef<Message | undefined>(undefined)
+  const [jump, setJump] = useState<Jump>()
+
+  function latest() {
+    anchor.current = undefined
+    const view = log.current
+    if (view) {
+      view.scrollTop = view.scrollHeight
+      top.current = view.scrollTop
+    }
+    setJump(undefined)
+  }
+
+  function scroll(view: HTMLElement) {
+    // Ignore programmatic corrections, including the initial jump to latest.
+    if (!entries.current || !view.clientHeight || top.current === view.scrollTop) return false
+    const upward = view.scrollTop < top.current
+    top.current = view.scrollTop
+    const above = view.scrollHeight - view.scrollTop - view.clientHeight > 2
+    anchor.current = above ? visibleAnchor(view, entries.current) : undefined
+    setJump(last => above ? last ?? 'Latest' : undefined)
+    return upward
+  }
+
+  useLayoutEffect(() => {
+    if (scope !== previousScope.current) {
+      previousScope.current = scope
+      anchor.current = undefined
+      tail.current = undefined
+      setJump(undefined)
+    }
+    const view = log.current
+    const list = entries.current
+    if (!view || !list || !rows.length) return
+    const current = rows.at(-1)!
+    const previous = tail.current
+    tail.current = current
+    let arrived = !!previous && current.id !== previous.id && (current.at > previous.at ||
+      current.at === previous.at && current.sequence > previous.sequence)
+    let openAtRoot = thread && !previous
+
+    function restore() {
+      if (!view || !list || !view.clientHeight) return
+      const target = anchor.current
+      if (target) {
+        const index = rows.findIndex(row => row.id === target.id)
+        const body = list.children[index]?.lastElementChild
+        if (!body) return // Still seeking the saved row.
+        view.scrollTop += body.getBoundingClientRect().top - view.getBoundingClientRect().top - target.offset
+      } else if (!openAtRoot) {
+        view.scrollTop = view.scrollHeight
+      } else {
+        // A newly opened thread starts at its root. Keep it there when a
+        // reply search adds earlier records to either pane.
+        view.scrollTop = 0
+        anchor.current = visibleAnchor(view, list)
+      }
+      top.current = view.scrollTop
+      const above = view.scrollHeight - view.scrollTop - view.clientHeight > 2
+      const notify = arrived
+      setJump(last => !above ? undefined : notify ? 'New messages' : last ?? 'Latest')
+      arrived = openAtRoot = false
+    }
+    restore()
+    // The inbox may have been hidden while collecting, or media may have
+    // expanded after the commit. Both paths reuse the same anchor.
+    const observer = new ResizeObserver(restore)
+    observer.observe(view)
+    observer.observe(list.parentElement!)
+    return () => observer.disconnect()
+  }, [rows, scope, thread])
+
+  return { log, entries, anchor, scroll, latest, jump }
+}

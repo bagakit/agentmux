@@ -32,7 +32,7 @@ export function editedMessage(event: Message) {
   return !event.deleted && (event.edited || event.updatedAt !== undefined && event.updatedAt > event.at)
 }
 
-function MessageText({ source, event }: { source: ContextSource; event: Message }) {
+function MessageText({ source, event, revision }: { source: ContextSource; event: Message; revision: string }) {
   const [expanded, expand] = useState(false)
   const { page, error, reload } = useContextRead(expanded, 'context.item', { source, sequence: event.sequence })
   const full = expanded ? page : undefined
@@ -45,7 +45,7 @@ function MessageText({ source, event }: { source: ContextSource; event: Message 
     {!original || parts?.length ? <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
       {item.deleted || item.retained || item.kind === 'document' ? preview(item)
         : shortened ? item.text + '…'
-        : <MessageContent source={source} sequence={event.sequence} text={preview(item)} parts={parts} />}
+        : <MessageContent key={revision} source={source} sequence={event.sequence} text={preview(item)} parts={parts} />}
     </ConversationMessageText> : null}
     {original && <div className="hi-structured" data-projected={!!parts?.length}>
       {!parts?.length && <strong>{item.kind}</strong>}
@@ -124,7 +124,8 @@ function ThreadLink({ thread, event, account, parent, selected, open }: OpenThre
   </button>
 }
 
-export function HumanMessage({ event, source, self, parent, topic, continuation }: {
+export function HumanMessage({ event, source, revision, self, parent, topic, continuation }: {
+  revision: string
   event: Message; source: ContextSource; self: string | undefined; continuation: boolean; parent?: Message | undefined; topic?: OpenThread | undefined
 }) {
   const link = topic && <ThreadLink {...topic} event={event} account={self} parent={parent} />
@@ -142,7 +143,7 @@ export function HumanMessage({ event, source, self, parent, topic, continuation 
       senderIdentity={null} bodyFirst={false} actions={null} metadata={null} details={null}
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}
-        {!missing && <MessageText source={source} event={event} />}
+        {!missing && <MessageText source={source} event={event} revision={revision} />}
         <HookActivity event={event} />
         {!event.parentId && link}
       </ConversationMessageBody>} />

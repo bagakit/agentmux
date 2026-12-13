@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { ContextMessagePart, ContextSource, UserContextResultMap } from '@agentmux/core'
 import { parseHttpLinkUrl } from '@agentmux/client-ui/link-url'
 import { terminalUriTokens } from '@agentmux/client-ui/terminal-path-link'
@@ -6,6 +6,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { api } from '../../lib/api'
 import { terminalHttpLinkText } from '../../lib/terminal-http-link'
+import { sourceKey } from '../settings/context/ContextConversation'
 
 function MessageLink({ text, href }: { text: string; href: string }) {
   const [error, fail] = useState('')
@@ -41,6 +42,9 @@ function linkText(text: string) {
 type ResourcePart = Extract<ContextMessagePart, { resourceId: string }>
 type Resource = UserContextResultMap['context.resource']
 type MessageRef = { source: ContextSource; sequence: number }
+// The same attachment can be open in both the thread and the stream. Keep
+// only a notification channel, never file data or an authorization cache.
+export const PreviewRevocations = createContext<EventTarget | null>(null)
 const media = new Map([
   ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'],
   ['audio/mpeg', 'mp3'], ['audio/ogg', 'ogg'], ['audio/wav', 'wav'], ['video/mp4', 'mp4']
@@ -84,17 +88,32 @@ function MessageResource({ part, source, sequence }: MessageRef & { part: Resour
   const [error, fail] = useState('')
   const name = part.name?.split(/[\\/]/u).pop()?.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/^\.+/u, '')
   const label = name || part.kind
+  const revocations = useContext(PreviewRevocations)
+  const key = JSON.stringify([sourceKey(source), sequence, part.resourceId])
+  useEffect(() => {
+    if (!file || !revocations) return
+    const hide = () => preview(undefined)
+    revocations.addEventListener(key, hide)
+    return () => revocations.removeEventListener(key, hide)
+  }, [file, revocations, key])
   async function open(button: HTMLButtonElement, action: 'preview' | 'save') {
     fail('')
     wait(true)
     try {
-      const data = file ?? await api.userContext.call('context.resource', { source, sequence, resourceId: part.resourceId })
+      // Each save has its own authorization and current-version check. The
+      // preview is display-only and cannot be reused as a download receipt.
+      const data = await api.userContext.call('context.resource', { source, sequence, resourceId: part.resourceId })
       if (!button.isConnected) return
+      if (sourceKey(data.source) !== sourceKey(source) || data.sequence !== sequence || data.resourceId !== part.resourceId)
+        throw Error('The attachment no longer matches this message. Refresh messages and try again.')
       const extension = media.get(data.mimeType)
       if (action === 'save') download(data, name || part.kind + '.' + (extension ?? 'bin'))
       else if (extension && data.mimeType.startsWith(part.kind + '/')) preview(data)
       else fail('Preview unavailable for this format.')
     } catch (cause) {
+      if (!button.isConnected) return
+      revocations?.dispatchEvent(new Event(key))
+      preview(undefined)
       fail(presentError(cause) || 'Could not read the attachment.')
     } finally {
       wait(false)
