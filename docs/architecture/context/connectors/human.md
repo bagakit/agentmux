@@ -27,7 +27,7 @@
 2. 在 Human Context → Sources → Add source 选择 Lark CLI。也可在 Human Connectors 中选择本机配置。`context.accounts` 对应本机 `profile list` 和 `whoami --as user`，核验时才访问平台。未登录时使用原配置登录后刷新。
 3. 先按需检查[会话](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_list.go)和[消息](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_messages_list.go)的用户权限。示例 `lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"` 依次检查列会话、读群聊、读单聊。只保留需要的范围。需要补授权时由本人用同样的配置和选定范围执行 `auth login`，应用和租户也须允许。AgentMux 不替人申请权限。
 4. 点击 Check account 核对账号。选 Search chats，输入人名或群名后点 Search 或按 Enter。按人名找私聊才需要 `contact:user:search`，可单独执行 `lark-cli auth check --profile NAME --scope "contact:user:search"`。可随时用 Browse conversations 浏览，按已加载的名称与 ID 筛选。知道准确的 `oc_…` 时直接用 Enter ID。
-5. 选择保留内容后点 Save source。新聊天默认 Full message。选择 Details only 则只保留发件人、时间、标识、回复关系和类型。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
+5. 选择保留内容后点 Save source。新聊天默认 Full message。选择 Details only 只保存发件人标识、消息标识、时间和类型等基础信息。正文、回复关系和附件引用须明确选择全文后重新读取。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
 
 [执行器](../../../../packages/connectors/src/human/lark-cli.ts)逐次固定配置和用户身份，核对 `whoami` 和平台 `user_info.open_id`。读取前复查授权，核对配置文件版本，读取后复核配置与账号。如果有人同时改动配置，整页拒收，已经发出的平台请求无法收回。CLI 缺少将单次请求原子限定到指定用户 ID 的参数，只开放本人按需读取。后台采集、实时订阅、Hook 和代发均不可用。本人仍可授权 Mote 查阅指定日期的本地归档。
 
