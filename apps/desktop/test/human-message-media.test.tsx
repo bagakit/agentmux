@@ -277,3 +277,83 @@ it('shows the reason for an automatic denial and allows retrying the original ex
   expect(dom.container.querySelector('img')?.src).toBe('blob:allowed')
   expect(dom.container.querySelector('[role=alert]')).toBeNull()
 })
+
+async function switchTimeline(channelId: string, revision: string, count = 1) {
+  const room = { ...source, channelId }
+  const item: HumanSource = { source: room, revision, enabled: true, retention: 'full', canPreviewImages: true,
+    coverage: 'unknown', issue: null, collectedAt: null, more: false, range: null }
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({
+    source: room, events: Array.from({ length: count }, (_, index) => photo(count - index)), next: null
+  })
+  await dom.render(<MessageTimeline key={channelId} item={item} collected={false} />)
+}
+
+it('keeps one window budget across three remounted conversations and drops the closed queue', async () => {
+  const observer = viewport()
+  const finish: (() => void)[] = []
+  read.mockImplementation(() => new Promise((_, reject) => finish.push(() => reject(Error('offline')))))
+  for (const channel of ['A', 'B', 'C']) {
+    await switchTimeline(channel, 'same-revision', 4)
+    await observer.enter()
+    expect(observer.observed.size).toBe(4)
+    expect(read).toHaveBeenCalledTimes(3)
+  }
+  await act(async () => { for (const done of finish.splice(0)) done() })
+  const calls = vi.mocked(api.userContext.call).mock.calls
+  expect(calls.filter(([method]) => method === 'context.resource')).toMatchObject(
+    ['A', 'A', 'A', 'C', 'C', 'C'].map(channelId => ['context.resource', { source: { channelId } }]))
+  await dom.render(<></>)
+  expect(observer.observed.size).toBe(0)
+  await act(async () => { for (const done of finish.splice(0)) done() })
+  expect(read).toHaveBeenCalledTimes(6)
+})
+
+it('shares only the in-flight thumbnail of the same source revision across remounts', async () => {
+  const observer = viewport()
+  const finish: ((value: UserContextResultMap['context.resource']) => void)[] = []
+  const issued = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:new')
+  read.mockImplementation(() => new Promise(resolve => finish.push(resolve)))
+  const image = { ...data(1), purpose: 'preview' as const }
+  for (const revision of ['one', 'one', 'two']) {
+    await dom.render(<></>)
+    await switchTimeline(source.channelId, revision)
+    await observer.enter()
+    expect(read).toHaveBeenCalledTimes(revision === 'one' ? 1 : 2)
+  }
+  await act(async () => { finish[0]!(image) })
+  expect(issued).not.toHaveBeenCalled()
+  await act(async () => { finish[1]!(image) })
+  expect(issued).toHaveBeenCalledTimes(1)
+  await dom.render(<></>)
+  await switchTimeline(source.channelId, 'two')
+  await observer.enter()
+  expect(read).toHaveBeenCalledTimes(3)
+  await act(async () => { finish[2]!(image) })
+})
+
+it('resumes intersecting but CSS-hidden stream cards after leaving a narrow thread', async () => {
+  const observer = viewport()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo')
+  read.mockResolvedValueOnce({ ...data(2), purpose: 'preview' }).mockResolvedValueOnce({ ...data(1), purpose: 'preview' })
+  function panel(hidden: boolean) {
+    return dom.render(<MessageMediaSession>
+      <MessageMediaScope source={source} revision="v1" autoImages rows={[photo(1), photo(2)]}>
+        <div className="hi-timeline" data-thread={hidden}>
+          <div className="hi-stream" style={{ visibility: hidden ? 'hidden' : 'visible' }}>
+            <HumanMessage source={source} event={photo(1)} revision="v1" self={undefined} continuation={false} />
+          </div>
+          {hidden && <aside className="hi-thread">
+            <HumanMessage source={source} event={photo(2)} revision="v1" self={undefined} continuation={false} />
+          </aside>}
+        </div>
+      </MessageMediaScope>
+    </MessageMediaSession>)
+  }
+  await panel(true)
+  await observer.enter()
+  expect(vi.mocked(api.userContext.call).mock.calls).toEqual([['context.resource', { ...input(2), purpose: 'preview' }]])
+  expect(dom.container.querySelector('.hi-thread img')).not.toBeNull()
+  await panel(false)
+  await act(async () => vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2)))
+  expect(dom.container.querySelector('.hi-stream img')).not.toBeNull()
+})
