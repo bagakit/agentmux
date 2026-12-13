@@ -2685,8 +2685,8 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions'
   spatial: Omit<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>>
   topics: { call<M extends import('@agentmux/core').TopicMethod>(method: M, params: import('@agentmux/core').TopicParams<M>): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').TopicResult<M>>> }
   automation: {
-    call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<import('./ipc-result').IpcResult<AutomationHookResultMap[M]>>
-    workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M]): Promise<import('./ipc-result').IpcResult<AutomationResultMap[M]>>
+    call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<import('./ipc-result.js').IpcResult<AutomationHookResultMap[M]>>
+    workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M]): Promise<import('./ipc-result.js').IpcResult<AutomationResultMap[M]>>
   }
   userContext: {
     configureAccount(input: PersonalAccountInput): Promise<import('./ipc-result').IpcResult<UserContextResultMap['context.account']>>
