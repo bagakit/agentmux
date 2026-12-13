@@ -80,3 +80,85 @@ it('rejects route injection, corrupt journal keys and failed checkpoints before 
   await expect(controller.apply(plan)).rejects.toMatchObject({ undispatched: true })
   expect(call.mock.calls.map(([host, name]) => [host, name])).toEqual([['local', 'automation.batch.preview'], ['remote', 'automation.batch.preview']])
 })
+
+it('keeps excluded rows in the original count without submitting, inspecting or saving diagnostic text for them', async () => {
+  const row = (hostId: string, scheduleId: string): Row => ({
+    ref: { hostId, kind: 'schedule', scheduleId }, target: { kind: 'agent', id: 'agent', label: 'private label' },
+    title: 'private title', ruleLabel: 'private trigger', origin: 'manual', state: 'active', basis: 'one', actions: ['pause']
+  })
+  const selection = [row('local', 'stale'), row('local', 'same'), row('blocked', 'same'), row('offline', 'same')]
+  const denied = Object.assign(new Error('private diagnostic'), { code: 'CONTROL_PERMISSION_DENIED' })
+  let raw: string | null = null
+  const save = vi.fn(async (entries: unknown) => { raw = JSON.stringify(entries) })
+  const journal = { load: async () => parseBatchJournal(raw), save }
+  let submitted: BatchApply | undefined
+  let checks = 0
+  const call = vi.fn(async (host: string, method: string, input: BatchPreview | BatchApply) => {
+    if (host === 'blocked') throw denied
+    if (host === 'offline') throw new Error('private connection')
+    if (method === 'automation.batch.preview') {
+      return { hostId: 'local', batchId: input.batchId, planId: 'plan', expiresAt: Date.now() + 90000,
+        items: input.items.map(({ itemId }, i) => i === 0 ? { itemId, eligibility: 'conflict', reasonCode: 'private change' }
+          : { itemId, eligibility: 'ready', effect: 'pause-future' }) }
+    }
+    if (method === 'automation.batch.apply') submitted = input as BatchApply
+    if (method === 'automation.batch.inspect') {
+      checks++
+      if (checks === 1) throw denied
+      if (checks === 2) return null
+      if (checks === 3) throw new Error('private diagnostic')
+    }
+    return { hostId: 'local', batchId: input.batchId, items: submitted!.items.map(item => ({ ...item, status: 'confirmed' })) }
+  })
+  const open = () => createAutomationBatches(call as unknown as Call, journal, () => {})
+  const original = open()
+  const plan = await original.controller.preview('pause', selection)
+  expect(plan.items.map(i => i.reason)).toEqual(['Rule changed', undefined, 'Preview permission denied', 'Preview unavailable'])
+  const summary = ['skipped', 'confirmed', 'skipped', 'skipped']
+  const result = await original.controller.apply(plan)
+  expect(result.items.map(i => i.status)).toEqual(summary)
+  expect(submitted?.items).toHaveLength(1)
+  expect((await original.restore(selection))[0]?.items).toEqual(result.items)
+  expect(raw).not.toContain('private')
+  const reopened = open()
+  const cold = (await reopened.restore([]))[0]!
+  expect(cold.items.map(i => i.status)).toEqual(['skipped', 'unknown', 'skipped', 'skipped'])
+  expect(cold.items.map(i => i.reason)).toEqual(plan.items.map(i => i.reason))
+  for (const issue of ['permission denied', 'No receipt found', 'Receipt check unavailable']) {
+    const receipt = await reopened.controller.inspect(plan.id)
+    expect(receipt.items[1]?.status).toBe('unknown')
+    expect(receipt.items[1]?.reason).toContain(issue)
+    expect(JSON.stringify(receipt)).not.toContain('private')
+    expect((await reopened.restore([]))[0]?.items).toEqual(receipt.items)
+  }
+  expect((await reopened.controller.inspect(plan.id)).items.map(i => i.status)).toEqual(summary)
+  expect((await reopened.restore(selection))[0]?.items).toEqual(result.items)
+  expect(save).toHaveBeenCalledOnce()
+  expect(call.mock.calls.filter(([, name]) => name === 'automation.batch.apply').map(([host]) => host)).toEqual(['local'])
+  expect(call.mock.calls.filter(([, name]) => name === 'automation.batch.inspect').map(([host]) => host))
+    .toEqual(['local', 'local', 'local', 'local'])
+  const stored = parseBatchJournal(raw)
+  const first = stored[0]!.groups[0]!
+  expect(first.selected[0]).not.toHaveProperty('operationId')
+  expect(first.selected[1]!.operationId).toBe(submitted!.items[0]!.operationId)
+  expect(stored[0]!.groups[1]).not.toHaveProperty('request')
+  const corrupt = JSON.stringify(stored)
+  expect(() => parseBatchJournal(corrupt.replace('"excluded":"conflict"', '"excluded":"private data"'))).toThrow()
+  expect(() => parseBatchJournal(corrupt.replace('"excluded":"conflict"', '"excluded":"conflict","operationId":"other"'))).toThrow()
+})
+
+it('reads earlier submitted-only journals using their original operation without reconstructing a preview', async () => {
+  const batchId = 'old-batch', operation = { itemId: 'old-item', operationId: 'old-operation' }
+  const raw = JSON.stringify([{ id: batchId, action: 'pause', groups: [{
+    hostId: 'peer', request: { batchId, planId: 'old-plan', items: [operation] },
+    selected: [{ ...operation, ref: { kind: 'schedule', hostId: 'peer', scheduleId: 'original' }, basis: 'old',
+      target: { kind: 'agent', id: 'agent-1' } }]
+  }] }])
+  const inspect = vi.fn(async () => ({ batchId, hostId: 'local', items: [{ ...operation, status: 'confirmed' }] }))
+  const save = vi.fn()
+  const batches = createAutomationBatches(inspect as unknown as Call, { load: async () => parseBatchJournal(raw), save }, () => {})
+  expect((await batches.restore([]))[0]?.items[0]?.status).toBe('unknown')
+  expect((await batches.controller.inspect(batchId)).items[0]?.status).toBe('confirmed')
+  expect(inspect.mock.calls).toEqual([['peer', 'automation.batch.inspect', { batchId }]])
+  expect(save).not.toHaveBeenCalled()
+})
