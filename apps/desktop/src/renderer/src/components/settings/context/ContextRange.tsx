@@ -28,8 +28,8 @@ export function formatEndpoint(time: number) {
   })
 }
 
-export function RangeLabel({ range }: { range: Range }) {
-  return <><time>{formatEndpoint(range.from)}</time> until <time>{formatEndpoint(range.to)}</time>&nbsp;(exclusive)</>
+export function RangeLabel({ range, editing = false }: { range: Range; editing?: boolean }) {
+  return <><time>{formatEndpoint(range.from)}</time> until <time>{formatEndpoint(range.to)}</time>{!editing && ' (exclusive)'}</>
 }
 
 export function ContextRange({ value, onChange }: { value: RangeDraft; onChange(value: RangeDraft): void }) {
@@ -40,8 +40,8 @@ export function ContextRange({ value, onChange }: { value: RangeDraft; onChange(
       onChange={e => onChange({ ...value, from: e.target.value })} /></label>
     <label>Until (exclusive)<TextInput type="datetime-local" step="0.001" value={value.to} aria-invalid={invalid}
       onChange={e => onChange({ ...value, to: e.target.value })} /></label>
-    <p>{Intl.DateTimeFormat().resolvedOptions().timeZone} · Local time to the millisecond. Includes the start and excludes the end.</p>
+    <p>{Intl.DateTimeFormat().resolvedOptions().timeZone} · Local time to the millisecond. Includes the start.</p>
     {invalid ? <p role="alert">Choose valid local times on or after 1970, with the end after the start.</p>
-      : range ? <p><RangeLabel range={range} /></p> : null}
+      : range ? <p><RangeLabel range={range} editing /></p> : null}
   </div>
 }

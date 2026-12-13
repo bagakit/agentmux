@@ -94,6 +94,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   // A draft survives leaving this Home. An observation must not survive leaving it.
   useLayoutEffect(() => { if (!checking && (check.page || check.error)) check.reload() }, [checking])
   const current = checking ? check.page?.sources[0] : undefined
+  const displayName = saved ? (current ? current.displayName : saved.displayName) : typeof chat === 'object' ? chat.name : undefined
   const confirmed = !saved || current?.retention === saved.retention
   const channelId = savedMode ? saved?.source.channelId ?? '' : conversationId(chat)
   const source = savedMode ? saved?.source :
@@ -163,7 +164,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
       </div>
       {savedMode ? <>
         {saved ? <div className="context-line">
-          <div className={shared ? 'context-grant-target' : undefined}><ConversationTitle source={saved.source} displayName={current?.displayName ?? saved.displayName} /><p>Account <code>{saved.source.accountId}</code></p>
+          <div className={shared ? 'context-grant-target' : undefined}><ConversationTitle source={saved.source} displayName={displayName} /><p>Account <code>{saved.source.accountId}</code></p>
             {current ? <>
               <p>{document ? 'This source records the latest observed change.' : current.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
                 'New records may include full messages.'}</p>
@@ -186,7 +187,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
       {(saved || account) && <fieldset>
         <ConversationPicker picker={picker} choice={chat} onSelect={chat => edit({ chat, observedGrant: false })}>
           {shared ? <div className="context-detail">
-            {!saved && <GrantTarget name={home.name} source={shared.source} />}
+            {!saved && <GrantTarget name={home.name} source={shared.source} displayName={displayName} />}
             <p role="status">{savedHere ? 'Grant saved' : 'Already shared'} with <strong>{home.name}</strong></p>
             <ReadingScope item={shared} label="Read access" />
             <p>{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</p>
@@ -204,7 +205,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
             </p>
             <div className="context-line context-grant-review">
               <div>
-                {source && <GrantTarget name={home.name} source={source} />}
+                {source && <GrantTarget name={home.name} source={source} displayName={displayName} />}
                 <GrantLimits documents={document} read={read} history={history} available={!!connector} />
               </div>
               <Button variant="primary" disabled={!confirmed || !connector || !source || !observed || (history && !range)} onClick={submit}>

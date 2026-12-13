@@ -9,8 +9,8 @@ export function ConversationTitle({ source, displayName }: { source: ContextSour
   return <h3><HumanConnectorIcon adapterId={source.adapterId} />{displayName && <><bdi>{displayName}</bdi> · </>}{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>
 }
 
-export function GrantTarget({ name, source }: { name: string; source: ContextSource }) {
-  return <p className="context-grant-target"><strong>{name}</strong> · {humanConnectorName(source.adapterId)} · <code>{source.channelId}</code>
+export function GrantTarget({ name, source, displayName }: { name: string; source: ContextSource; displayName?: string | undefined }) {
+  return <p className="context-grant-target"><strong>{name}</strong> · {displayName && <><bdi>{displayName}</bdi> · </>}{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code>
     <br />Account <code>{source.accountId}</code></p>
 }
 
