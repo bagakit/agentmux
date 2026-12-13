@@ -234,7 +234,9 @@ describe('original calendar control', () => {
     await clickText('New automation')
     await edit('[aria-label="Repeat interval in minutes"]', '20')
     await edit('[aria-label="Arranged message"]', 'Keep the original scheduled message')
-    await clickText('Save arrangement')
+    await clickText('Review arrangement')
+    expect(create).not.toHaveBeenCalled()
+    await clickText('Create and enable')
     expect(create).toHaveBeenCalledTimes(1)
     const original = create.mock.calls[0]![0]
     expect(original).toMatchObject({ target, prompt: 'Keep the original scheduled message', everyMs: 1_200_000 })

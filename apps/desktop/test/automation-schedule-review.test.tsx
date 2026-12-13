@@ -1,0 +1,206 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
+import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { agentScheduleTarget } from '../src/renderer/src/lib/schedule-draft'
+import { AutomationOverview } from '../src/renderer/src/components/automation/AutomationOverview'
+import AutomationWindow from '../src/renderer/src/components/automation/AutomationWindow'
+import { CreateArrangement } from '../src/renderer/src/components/automation/CreateArrangement'
+import { CalendarScheduleControl } from '../src/renderer/src/components/CalendarScheduleControl'
+
+const dom = composerDOM()
+const a = composerSession(), b = composerSession('other-agent')
+const target = agentScheduleTarget(a)
+const key = 'schedule-create:' + JSON.stringify(target)
+const draft = () => useLauncherState.getState().drafts[key]?.schedule
+const prompt = '[aria-label="Arranged message"]'
+const picker = '[aria-label="Automation destination"]'
+const submit = '.calendar-schedules__form button[type="submit"]'
+const message = 'Original first line\nLast line of the message.'
+const element = <T extends HTMLElement = HTMLButtonElement,>(selector: string) => document.querySelector<T>(selector)!
+const click = (selector: string) => act(async () => element(selector).click())
+const input = () => element<HTMLTextAreaElement>(prompt)
+const refusal = (code: string) => Object.assign(new Error('Original schedule refused.'), { code })
+const receipt = (schedule: ContinuousProgressLoop) => ({ schedule, executionScope: 'connected-host' as const, diskDurability: 'confirmed' as const })
+type Request = Parameters<typeof api.schedule.create>[0]
+function saved(request: Request) {
+  return receipt({ ...request.target!, loopId: 'saved', status: 'active', creationOperationId: request.operationId,
+    prompt: request.prompt, nextCheckAt: Date.now() + 300000, revision: 1, futureIntentId: 'original-future',
+    intervalMs: 1000, everyMs: request.everyMs! })
+}
+async function change(selector: string, value: string) {
+  const field = element<HTMLTextAreaElement | HTMLSelectElement | HTMLInputElement>(selector)
+  await act(async () => {
+    const type = field instanceof HTMLSelectElement ? HTMLSelectElement : field instanceof HTMLInputElement ? HTMLInputElement : HTMLTextAreaElement
+    Object.getOwnPropertyDescriptor(type.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+  })
+}
+beforeEach(() => {
+  useLauncherState.setState({ drafts: {}, persistenceIssue: null })
+  useAppStore.setState({ sessions: [a, b] })
+  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+})
+
+it.each(['session', 'global', 'composer'])('reviews the full %s request and invalidates consent after editing', async entry => {
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => saved(request))
+  if (entry === 'global') {
+    await dom.render(<CreateArrangement onSaved={vi.fn()} />)
+    await change(picker, JSON.stringify(target))
+  } else {
+    await dom.render(<AutomationWindow session={a} draft={entry === 'composer' ? message : undefined}
+      opener={null} name={a.label} onClose={vi.fn()} />)
+    if (entry === 'session') await click('.calendar-schedules__heading button')
+  }
+  if (entry !== 'composer') await change(prompt, message)
+  await click(submit)
+  expect(create).not.toHaveBeenCalled()
+  expect(element('.automation-review').textContent).toContain(a.control.agentSessionId)
+  expect(element('.automation-review').textContent).toContain(message)
+  expect(element('.automation-review').textContent).toContain('Every 5 minutes')
+  await change('[aria-label="Repeat interval in minutes"]', '12')
+  expect(document.querySelector('.automation-review')).toBeNull()
+  await click(submit)
+  expect(element('.automation-review').textContent).toContain('Every 12 minutes')
+  expect(create).not.toHaveBeenCalled()
+  await click(submit)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, everyMs: 720000, prompt: message }))
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('unlocks a rejected creation at its original destination and accepts a newly reviewed correction', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(refusal('SCHEDULE_NO_FUTURE_OCCURRENCE'))
+    .mockImplementation(async request => saved(request))
+  const accepted = vi.fn()
+  await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={accepted} />)
+  await click('[aria-label="Arrangement timing"] input[value="calendar"]')
+  await change('[aria-label="Arrangement repeat"]', 'once')
+  await change('[aria-label="Arrangement date"]', new Date(0).toISOString().slice(0, 10))
+  await click(submit)
+  await click(submit)
+  expect(create).toHaveBeenCalledOnce()
+  expect(accepted).not.toHaveBeenCalled()
+  expect(draft()?.pending).toBeUndefined()
+  expect(input().disabled).toBe(false)
+  expect(input().value).toBe(message)
+  expect(dom.container.textContent).toContain('Original schedule refused.')
+  await click('[aria-label="Arrangement timing"] input[value="everyMs"]')
+  await click(submit)
+  expect(create).toHaveBeenCalledOnce()
+  await click(submit)
+  expect(accepted).toHaveBeenCalledOnce()
+  expect(create.mock.calls[1]![0].operationId).not.toBe(create.mock.calls[0]![0].operationId)
+  expect(draft()?.form?.prompt).toBe('')
+})
+
+it('keeps the exact unknown request despite similar text and a conflicting retry', async () => {
+  const create = vi.spyOn(api.schedule, 'create')
+    .mockRejectedValueOnce(Error('SCHEDULE_NO_FUTURE_OCCURRENCE'))
+    .mockRejectedValueOnce(refusal('SCHEDULE_NO_FUTURE_OCCURRENCE'))
+    .mockImplementation(async request => saved(request))
+  const accepted = vi.fn()
+  await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={accepted} />)
+  await click(submit)
+  await click(submit)
+  const original = create.mock.calls[0]![0]
+  const retry = '.calendar-schedules__actions button:last-child'
+  await click(retry)
+  expect(draft()?.pending?.params).toEqual(original)
+  expect(input().disabled).toBe(true)
+  await click(retry)
+  expect(create.mock.calls.map(([request]) => request)).toEqual([original, original, original])
+  expect(accepted).toHaveBeenCalledOnce()
+  expect(draft()?.pending).toBeUndefined()
+})
+
+it('keeps the original request when the Host has only prepared the arrangement', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request =>
+    receipt({ ...saved(request).schedule, status: 'paused', pause: { reason: 'preparation' } }))
+  const accepted = vi.fn()
+  await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={accepted} />)
+  await click(submit)
+  await click(submit)
+  expect(accepted).not.toHaveBeenCalled()
+  expect(draft()?.pending?.params).toEqual(create.mock.calls[0]![0])
+  expect(input().value).toBe(message)
+  expect(dom.container.textContent).toContain('still preparing')
+})
+
+it('rechecks a stale control revision and lets the user explicitly act on the new one', async () => {
+  const schedule = saved({ target, everyMs: 300000, prompt: message, operationId: 'creation' }).schedule
+  const latest = { ...schedule, revision: 2 }
+  vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [schedule], executionScope: 'connected-host' })
+  const pause = vi.spyOn(api.schedule, 'pause').mockRejectedValueOnce(refusal('SCHEDULE_REVISION_CONFLICT'))
+    .mockImplementation(async request => receipt({ ...latest, revision: 3, status: 'paused',
+      lastMutation: { action: 'pause', operationId: request.operationId, expectedRevision: request.expectedRevision } }))
+  const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue(receipt(latest))
+  await dom.render(<CalendarScheduleControl target={target} unified />)
+  const toggle = '.schedule-arrangement__toggle'
+  await click(toggle)
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ scheduleId: schedule.loopId })
+  expect(pause).toHaveBeenCalledOnce()
+  expect(element(toggle).disabled).toBe(false)
+  await click(toggle)
+  expect(pause.mock.calls.map(([request]) => request.expectedRevision)).toEqual([1, 2])
+  expect(element(toggle).textContent).toBe('Resume')
+})
+
+it.each(['switch', 'back', 'close', 'newer draft'])('settles a late success only at the original destination after %s', async mode => {
+  let reply!: () => void
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(request =>
+    new Promise(resolve => { reply = () => resolve(saved(request)) }))
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  const read = vi.spyOn(api.automation, 'workspace').mockResolvedValue({ rows: [], coverage: [], asOf: 1 })
+  await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await click('.aw-create')
+  await change(picker, JSON.stringify(target))
+  await change(prompt, message)
+  await click(submit)
+  await click(submit)
+  expect(draft()?.pending?.params.operationId).toBe(create.mock.calls[0]![0].operationId)
+  if (mode === 'switch') {
+    await change(picker, JSON.stringify(agentScheduleTarget(b)))
+    await change(prompt, 'Another draft')
+  } else if (mode === 'close') await dom.render(null)
+  else {
+    await click('.automation-window__target header button')
+    if (mode === 'newer draft') useLauncherState.getState().setScheduleDraft(key, { form: { ...draft()!.form!, delay: '17' } })
+  }
+  await act(async () => reply())
+  expect(draft()?.pending).toBeUndefined()
+  expect(draft()?.form?.prompt).toBe(mode === 'newer draft' ? message : '')
+  if (mode === 'newer draft') expect(draft()?.form?.delay).toBe('17')
+  if (mode === 'switch') expect(input().value).toBe('Another draft')
+  if (mode !== 'close') expect(element('.automation-result').textContent).toContain(a.control.agentSessionId)
+  expect(read).toHaveBeenCalledTimes(mode === 'close' ? 1 : 2)
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('leaves IME Escape alone and restores the session overview before closing the window', async () => {
+  const close = vi.fn()
+  await dom.render(<AutomationWindow session={a} draft={undefined} name={a.label} opener={null} onClose={close} />)
+  const open = element('.calendar-schedules__heading button')
+  await act(async () => open.click())
+  const heading = element('.automation-editor h3')
+  const editor = element('.automation-editor')
+  expect(element('.automation-editor [aria-label="Back to automations"]').textContent).toBe('Back')
+  expect(element('.automation-window__target > header button').textContent).toBe('All automations')
+  for (const marker of [{ isComposing: true }, { keyCode: 229 }]) {
+    const event = await dom.press('Escape', marker, input())
+    expect(event.defaultPrevented).toBe(true)
+    expect(editor.hidden).toBe(false)
+    expect(close).not.toHaveBeenCalled()
+  }
+  await dom.press('Escape', {}, heading)
+  expect(editor.hidden).toBe(true)
+  expect(close).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(document.activeElement).toBe(open))
+  await dom.press('Escape', {}, open)
+  expect(close).toHaveBeenCalledOnce()
+})
