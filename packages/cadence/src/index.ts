@@ -37,6 +37,11 @@ export class AutomationClock {
 export class AutomationQueue {
   private readonly tails = new Map<string, Promise<void>>()
 
+  /** Admission hint for owners that can defer instead of holding a scarce slot. */
+  busy(target: AutomationTarget): boolean {
+    return this.tails.has(JSON.stringify(target))
+  }
+
   enqueue<T>(target: AutomationTarget | undefined, check: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
     const key = target === undefined ? undefined : JSON.stringify(target)
     const previous = key === undefined ? undefined : this.tails.get(key)
