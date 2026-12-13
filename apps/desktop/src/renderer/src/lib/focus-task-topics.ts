@@ -1,4 +1,4 @@
-import type { TopicCategory } from '@agentmux/core/control'
+import { desktopProjectCatalog, type ProjectOverview } from './project-topic-navigation'
 import { SCRATCH_WORKSPACE_ID, scratchTopicIdFromWorkspacePath } from '@agentmux/host/mote-model'
 import { boundTopicZone, originalTopicAddress } from '../../../shared/space-addresses'
 import type { AppState } from '../store'
@@ -6,11 +6,22 @@ import type { FocusScanLane } from './focus-collection-lanes'
 import { focusContextIdentityKey } from './focus-context-identity'
 import { publishedScratchTopicPaths, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 
-type TopicState = Pick<AppState, 'config' | 'scratchTopicSnapshots' | 'spaceZoneBindings' | 'topicCategories' | 'workbenchSpaceSelection'>
 type Member = { hostId: string; workspacePath: string }
 
-/** Capture only at menu open. A checked subset can have a narrower original Zone than its Collection. */
-export function focusTaskTopics(state: TopicState, members: readonly Member[], lane?: FocusScanLane) {
+// Without a heading, intersect the original Zone bindings. Space also knows
+// about folder projects that have no category record.
+function commonProjects(state: AppState, hostId: string, topics: readonly { zoneId: string }[]) {
+  const { overviewById } = desktopProjectCatalog(state)
+  const first = state.spaceZoneBindings[topics[0]!.zoneId]
+  return Object.keys(first?.relations ?? {}).flatMap(spaceId => {
+    const project = overviewById.get(spaceId)
+    return project?.hostId === hostId && topics.every(topic =>
+      state.spaceZoneBindings[topic.zoneId]?.relations?.[spaceId] === true) ? [project] : []
+  })
+}
+
+/** Capture only at menu open. A selection can have a narrower original Zone than its project group. */
+export function focusTaskTopics(state: AppState, members: readonly Member[], lane?: FocusScanLane) {
   const workspace = state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
   if (!workspace || workspace.closeout || lane && lane.hostId !== workspace.hostId) return
   const snapshots = scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)
@@ -45,8 +56,7 @@ export function focusTaskTopics(state: TopicState, members: readonly Member[], l
     return address ? [{ topicId: topic.id, title: topic.title || topic.id, zoneId: address.zoneId }] : []
   })
   if (topics.length !== ids.size) return
-  const categories = lane?.collection?.confirmed ? lane.collection.categories : state.topicCategories.filter(category =>
-    category.hostId === workspace.hostId && topics.every(topic => state.spaceZoneBindings[topic.zoneId]?.relations?.[category.spaceId] === true))
+  const categories = lane?.collection?.confirmed ? lane.collection.categories : commonProjects(state, workspace.hostId, topics)
   if (topics.length > 1 && !categories.length) return
   const held = state.workbenchSpaceSelection
   const displaySpaceId = topics.length === 1 && held?.workspaceId === workspace.id && held.zoneId === topics[0]!.zoneId &&
@@ -56,13 +66,15 @@ export function focusTaskTopics(state: TopicState, members: readonly Member[], l
 export type FocusTaskTopics = NonNullable<ReturnType<typeof focusTaskTopics>>
 
 /** Recheck the captured resources, including the actual relation. Labels never grant membership. */
-export function topicTaskConfirmed(state: TopicState, target: FocusTaskTopics, category?: TopicCategory) {
+export function topicTaskConfirmed(state: AppState, target: FocusTaskTopics, category?: ProjectOverview) {
   const { workspace, topics, categories } = target
   // Other available parents are alternatives. Only the chosen binding authorizes this operation.
   if (category) {
-    const matches = (item: TopicCategory) => item.hostId === workspace.hostId &&
+    const matches = (item: ProjectOverview) => item.hostId === workspace.hostId &&
       item.spaceId === category.spaceId && item.categoryId === category.categoryId
-    if (category.hostId !== workspace.hostId || !categories.some(matches) || !state.topicCategories.some(matches)) return false
+    if (category.hostId !== workspace.hostId || !categories.some(matches)) return false
+    const current = desktopProjectCatalog(state).overviewById.get(category.spaceId)
+    if (!current || !matches(current)) return false
   } else if (categories.length) return false
   const snapshots = scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)
   const byId = new Map(snapshots?.map(topic => [topic.id, topic]))

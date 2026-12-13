@@ -111,9 +111,9 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
       {topic ? <div className="focus-group-discussion__destination" role="group" aria-label="Launcher destination">
         <strong>{topic.title}</strong><small>{host}</small>
       </div> : null}
-      <SelectionField label={topic ? 'Collection for this Topic' : 'Collection for new Topic'} value={selection}
+      <SelectionField label={topic ? 'Project for this Topic' : 'Project for new Topic'} value={selection}
         options={topics.categories.map(item => ({ value: item.spaceId, label: item.title, description: item.directoryPath }))}
-        missingOptionLabel="Choose a Collection" missingOptionDescription={topic ? 'Open this Topic in one of its Collections.' : 'Create a Topic in one of the original Collections.'}
+        missingOptionLabel="Choose a project" missingOptionDescription={topic ? 'Open this Topic in one of its projects.' : 'Create a Topic in one of the original projects.'}
         onValueChange={choose} />
     </>
     if (topics || exactProject) {
@@ -122,7 +122,7 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
         <small>{topics ? [host, category?.title ?? source.name].join(' · ') : projectLocation(exactProject!)}</small>
       </div>
     }
-    if (source.collection) return <small>Original Collection unavailable. Check its Host and reopen this group.</small>
+    if (source.collection) return <small>Original project unavailable. Check its Host and reopen this group.</small>
     return <SelectionField label="Project for new Agent" value={selection}
       options={projects.map(project => ({ value: focusGroupProjectKey(project), label: project.name, description: projectLocation(project) }))}
       missingOptionLabel="Choose a project" missingOptionDescription="Choose the exact project and Host for this new Agent."

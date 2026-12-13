@@ -2,7 +2,7 @@ import type { WorkspaceRecord } from '../../../shared/contracts'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { useAppStore } from '../store'
 import type { AgentMuxFocusTaskReference } from '@agentmux/core/focus-control'
-import type { TopicCategory } from '@agentmux/core/control'
+import type { ProjectOverview } from './project-topic-navigation'
 import { boundTopicZone } from '../../../shared/space-addresses'
 import { topicTaskConfirmed, type FocusTaskTopics } from './focus-task-topics'
 
@@ -19,15 +19,15 @@ function confirmedWorkspace(project: Project) {
   return original
 }
 
-/** An existing Topic owns its Zone. A Collection creates a sibling only on explicit preparation. */
-export async function prepareFocusTopicLauncher(target: FocusTaskTopics, category: TopicCategory | undefined,
+/** An existing Topic owns its Zone. A project creates a sibling only on explicit preparation. */
+export async function prepareFocusTopicLauncher(target: FocusTaskTopics, category: ProjectOverview | undefined,
   topicId: string, prompt: string, current: () => boolean, focusTask?: AgentMuxFocusTaskReference, executorId?: string, allowedExecutorIds?: string[]) {
   if (!current()) return
   const workspace = confirmedWorkspace(target.workspace)
   const check = () => {
     if (!topicTaskConfirmed(useAppStore.getState(), target, category) ||
         target.topics.length === 1 && topicId !== target.topics[0]!.topicId)
-      throw new FocusGroupLauncherRefused('The original Topic or Collection changed. Your task is kept. Reopen the original group to check its destination.')
+      throw new FocusGroupLauncherRefused('The original Topic or project changed. Your task is kept. Reopen the original group to check its destination.')
   }
   check()
   let zoneId: string
@@ -36,7 +36,7 @@ export async function prepareFocusTopicLauncher(target: FocusTaskTopics, categor
   } else {
     const state = useAppStore.getState()
     if (!category || !state.config?.hosts.some(host => host.id === category.hostId && host.kind === 'local'))
-      throw new FocusGroupLauncherRefused('The original Collection is unavailable for Topic creation. Check its Host and retry.')
+      throw new FocusGroupLauncherRefused('The original project is unavailable for Topic creation. Check its Host and retry.')
     try {
       const topic = await state.createScratchTopic(undefined, undefined, { spaceId: category.spaceId },
         { resourceOnly: { topicId, spaceId: category.spaceId } })
@@ -44,7 +44,7 @@ export async function prepareFocusTopicLauncher(target: FocusTaskTopics, categor
       check()
       const bound = boundTopicZone(workspace, topic, useAppStore.getState().spaceZoneBindings)
       if (!bound || bound.relations?.[category.spaceId] !== true)
-        throw new Error('The new Topic has no confirmed link to the original Collection.')
+        throw new Error('The new Topic has no confirmed link to the original project.')
       zoneId = bound.zoneId
     } catch (error) {
       throw new FocusGroupLauncherRefused(`${error instanceof Error ? error.message : 'Topic creation is unconfirmed.'} Nothing was sent. Retry with the same Topic (${topicId}).`)
