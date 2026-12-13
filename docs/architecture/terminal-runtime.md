@@ -172,7 +172,7 @@ ctxmux 是完整、独立的 Runtime 产品。它的 daemon、CLI、协议和 SD
 | 关注点 | Owner | 源码入口 |
 | --- | --- | --- |
 | PTY raw bytes（stdout／stdin） | ctxmux daemon，经 `CtxmuxRunAdapter` 投影 | [ctxmux-run-adapter.ts](../../packages/core/src/ctxmux-run-adapter.ts) 的 `decodeChunk` / `emitRunEvent` |
-| Run lifecycle（start／stop／interrupt／resize） | ctxmux，经 adapter 暴露稳定投影 | 同一 adapter 的 `start` / `stop` / `interrupt` / `resize` |
+| Run lifecycle（start／stop／interrupt／resize） | ctxmux，经 adapter 暴露稳定投影。停止只按原进程、Run 和操作键领取停止回执，无须附着或下载历史 | 同一 adapter 的 `start` / `stop` / `interrupt` / `resize` |
 | Desktop 工作面控制事务 | Desktop Main 把公共业务服务的工作面请求委托给 Renderer；公共 RPC 与无 UI 的语义服务归 Core | [ipc.ts](../../apps/desktop/src/main/ipc.ts)、[系统接入边界](system-ownership.md#当前接入边界) |
 | Tab／Region 持久布局与绑定 | Core 空间 owner；Renderer reducer 消费同一张图并投影屏幕 | [空间状态机制](spatial-state.md)、[store.ts](../../apps/desktop/src/renderer/src/store.ts)、[Layout 代数入口](../../packages/layout/README.md) |
 | Tab 关闭与后台保留决策 | Desktop Renderer 决定，停止动作经 Core public API 下达；关闭规则见 [关闭最后一个 View](../design/behavior/session-recovery.md#关闭最后一个-view) | 第 2.1 节的关闭事务；[store.ts](../../apps/desktop/src/renderer/src/store.ts) |
