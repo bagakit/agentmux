@@ -475,10 +475,14 @@ export async function captureMessageJournalRecovery(path: string, directory: str
         const file = join(directory, id + '.sqlite')
         try {
           if (db.isTransaction) throw new Error('Recovery cannot retain a read transaction across backup.')
-          const before = id === 'journal' ? journalDataVersion(db) : undefined
+          let before = id === 'journal' ? journalDataVersion(db) : undefined
           const cloned = id === 'journal' && original && mutex && mutexIdentity &&
             await cloneRecoverySqlite(db, target, original, file, action => betweenWrites(mutexIdentity!, action))
-          if (!cloned) await backupRecoverySqlite(db, file)
+          if (!cloned) {
+            // The online cut includes commits that preempted the clone.
+            if (id === 'journal') before = journalDataVersion(db)
+            await backupRecoverySqlite(db, file)
+          }
           await verifyRecoverySqlite(file, async () => {
             const verified = new DatabaseSync(file, { readOnly: true })
             try {
