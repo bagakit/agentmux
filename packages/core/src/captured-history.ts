@@ -173,14 +173,14 @@ function requireHead(record: ConversationVersion) {
 }
 
 function capturedHead(db: DatabaseSync, id: string, epoch: string, recordId: string) {
-  const row = db.prepare(`SELECT v.*,h.first_sequence FROM captured_record_heads h LEFT JOIN captured_record_versions v
+  const row = db.prepare(`SELECT v.*,h.first_sequence,h.kind,h.activity FROM captured_record_heads h LEFT JOIN captured_record_versions v
   ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.record_id=h.record_id AND v.sequence=h.latest_sequence
   WHERE h.session_id=? AND h.epoch=? AND h.record_id=?`).get(id, epoch, recordId);
   if (row === undefined) return undefined;
   const record = requireHead(decode(row));
   if (record.item.id !== recordId || record.item.agentSessionId !== id)
     throw new AgentMuxError('The current captured head body disagrees with its original record identity.', 'INVALID_AGENT_TIMELINE');
-  return { ...record, compressed: row.item_json instanceof Uint8Array };
+  return { ...record, compressed: row.item_json instanceof Uint8Array, kind: row.kind, activity: row.activity };
 }
 
 export function hasCapturedActivity(db: DatabaseSync, id: string, epoch: string, recordId: string): boolean {
@@ -248,9 +248,12 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
     .run(id, stream.epoch, sequence, recordId, itemRevision, revision, body);
   if (typeof body !== 'string') indexCapturedFrame(db, id, stream.epoch, sequence, Buffer.byteLength(itemJson), item.createdAt)
+  // Updating unchanged index columns still journals captured_recent on tool completion.
+  const activity = Number(item.activityState !== undefined)
+  const reclassify = head?.kind === item.kind && head.activity === activity ? '' : ',kind=excluded.kind,activity=excluded.activity'
   db.prepare(`INSERT INTO captured_record_heads VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id,epoch,record_id)
-  DO UPDATE SET latest_sequence=excluded.latest_sequence,kind=excluded.kind,activity=excluded.activity`)
-    .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
+  DO UPDATE SET latest_sequence=excluded.latest_sequence${reclassify}`)
+    .run(id, stream.epoch, recordId, sequence, sequence, item.kind, activity);
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
   const firstSequence = head?.firstSequence ?? sequence
   afterCommit?.({ id, stream, version: { sequence, revision: itemRevision, firstSequence, item }, change: { previous },

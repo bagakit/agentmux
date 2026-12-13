@@ -3673,9 +3673,17 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   private readonly startupHistory = new StartupObservationHistory()
   private dirty = false
 
-  private assertRecordReadable(db: DatabaseSync, id: string): void {
-    const fact = db.prepare("SELECT json_extract(json,'$.recordDeletion') AS fact FROM retired_sessions WHERE id=?").get(id)?.fact
-    if (fact != null) { parseAgentSessionRecordDeletion(JSON.parse(String(fact))); deletedAgentSessionRecord(id) }
+  private recordDeletion(source: DatabaseSync | AgentSessionStoreDocument, id: string) {
+    if ('retiredAgentSessions' in source) {
+      const fact = source.retiredAgentSessions.find(value => value.agentSessionId === id)?.recordDeletion
+      return fact ? parseAgentSessionRecordDeletion(fact) : null
+    }
+    const fact = source.prepare("SELECT json_extract(json,'$.recordDeletion') AS fact FROM retired_sessions WHERE id=?").get(id)?.fact
+    return fact == null ? null : parseAgentSessionRecordDeletion(JSON.parse(String(fact)))
+  }
+
+  private assertRecordReadable(source: DatabaseSync | AgentSessionStoreDocument, id: string): void {
+    if (this.recordDeletion(source, id)) deletedAgentSessionRecord(id)
   }
 
   private async timelineMutationAllowed(mutation: AgentTimelineMutation, signal?: AbortSignal, expectedRunId?: string): Promise<boolean> {
@@ -4256,13 +4264,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     signal?.throwIfAborted()
     // Committed terminal point only: an error/cancel observer must not wait for a queued
     // writer. An uncommitted deletion is not evidence to purge a healthy reading view.
-    return await this.withReadDatabase(db => {
-      const row = db.prepare("SELECT json_extract(json,'$.recordDeletion') AS fact FROM retired_sessions WHERE id=?").get(agentSessionId)
-      return row?.fact == null ? null : parseAgentSessionRecordDeletion(JSON.parse(String(row.fact)))
-    }, document => {
-      const fact = document.retiredAgentSessions.find(value => value.agentSessionId === agentSessionId)?.recordDeletion
-      return fact ? parseAgentSessionRecordDeletion(fact) : null
-    }, signal, true)
+    const read = (source: DatabaseSync | AgentSessionStoreDocument) => this.recordDeletion(source, agentSessionId)
+    return await this.withReadDatabase(read, read, signal, true)
   }
 
   async deleteRecord(expected: AgentMuxRetiredAgentSession, operationId: string, signal?: AbortSignal) {
@@ -4912,24 +4915,24 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   private async prepareCapturedHistory(id: string, signal?: AbortSignal): Promise<void> {
-    if (await this.readRecordDeletion(id, signal)) deletedAgentSessionRecord(id)
-
     const pending = this.capturedPreparations.get(id);
-    if (pending)
-      return await pending;
+    if (pending) {
+      // A shared import can outlive the caller's original record.
+      if (await this.readRecordDeletion(id, signal)) deletedAgentSessionRecord(id)
+      return await observeRead(pending, signal);
+    }
     const work = (async () => {
       await this.sessionWrites(id, signal);
-      // Schema creation and initial source ownership use the original writer, once.
-      const committed = await readCurrentSessionDatabase(this.path);
-      let existing: ReturnType<typeof capturedStream>;
-      try {
-        existing = committed ? this.readCapturedStream(committed, id) : undefined;
-      }
-      finally {
-        committed?.close();
-      }
-      if (existing?.state === 'ready')
-        return;
+      // Read deletion and readiness in one committed snapshot. A rescued
+      // document can confirm deletion but cannot attest a ready SQLite stream.
+      const ready = await this.withReadDatabase(db => {
+        this.assertRecordReadable(db, id)
+        return this.readCapturedStream(db, id)?.state === 'ready'
+      }, document => {
+        this.assertRecordReadable(document, id)
+        return false
+      }, signal, true)
+      if (ready) return
       const path = this.timelinePath(id);
       const witness = await capturedFileWitness(path);
       await this.enqueue(async () => {
