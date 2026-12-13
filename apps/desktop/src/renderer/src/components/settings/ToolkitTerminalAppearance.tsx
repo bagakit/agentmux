@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { observeResolvedTheme, readResolvedTheme } from '@agentmux/client-ui/theme'
+import { observeThemePalette, readResolvedTheme } from '@agentmux/client-ui/theme'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { TERMINAL_THEME_CATALOG, terminalTheme } from '../../lib/terminal-theme'
@@ -10,7 +10,7 @@ import type { ToolkitPaletteDraft } from './use-toolkit-palette-drafts'
 export function ToolkitTerminalAppearance({ toolId, draft }: { toolId: string; draft: ToolkitPaletteDraft }) {
   const uid = useId()
   const [workspaceTheme, setWorkspaceTheme] = useState(readResolvedTheme)
-  useEffect(() => observeResolvedTheme(setWorkspaceTheme), [])
+  useEffect(() => observeThemePalette(setWorkspaceTheme), [])
   const theme = useAppStore(state => state.toolkitPresentation[toolId]?.theme)
   const globalTheme = useAppStore(state => state.config?.appearance.terminalTheme ?? 'workspace')
   const global = TERMINAL_THEME_CATALOG.find(item => item.id === globalTheme)!

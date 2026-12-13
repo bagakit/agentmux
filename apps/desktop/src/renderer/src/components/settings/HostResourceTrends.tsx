@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { readResolvedTheme, observeResolvedTheme } from '@agentmux/client-ui/theme'
+import { readResolvedTheme, observeThemePalette } from '@agentmux/client-ui/theme'
 import { createVegaPreview } from '@agentmux/editor-extensions/engines/vega-worker'
 import type { NodeTrendPoint } from './node-resource-view'
 
@@ -8,8 +8,8 @@ export function HostResourceTrends({ points, active }: { points: NodeTrendPoint[
   const container=useRef<HTMLDivElement>(null),chart=useRef<ReturnType<typeof createVegaPreview>|null>(null)
   const [url,setUrl]=useState<string>(),[error,setError]=useState('')
   const current=useRef(points);current.current=points
-  const [theme,setTheme]=useState(()=>JSON.stringify(readResolvedTheme()))
-  useEffect(()=>observeResolvedTheme(value=>setTheme(JSON.stringify(value))),[])
+  const [theme,setTheme]=useState(readResolvedTheme)
+  useEffect(()=>observeThemePalette(setTheme),[])
   useEffect(()=>{
     if(!active||!container.current)return
     const controller=new AbortController(),element=container.current,style=getComputedStyle(element)

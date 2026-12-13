@@ -1,4 +1,4 @@
-import { observeResolvedTheme } from '@agentmux/client-ui/theme'
+import { observeThemePalette } from '@agentmux/client-ui/theme'
 
 const MAX_PIXELS = 800_000
 const FRAME_INTERVAL = 1000 / 30
@@ -96,7 +96,7 @@ export function paintConversationLoadingFlow(canvas: HTMLCanvasElement, clock: {
   const mint = gl.getUniformLocation(program, 'u_mint')
   const light = gl.getUniformLocation(program, 'u_light')
   // Child workbench windows mirror the root theme but own their drawing surfaces.
-  const disposeTheme = observeResolvedTheme(({ variant, mode }) => {
+  const disposeTheme = observeThemePalette(({ variant, mode }) => {
     const rgb = Number.parseInt(variant.colors.action.slice(1), 16)
     gl.uniform3f(mint, (rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255)
     gl.uniform1f(light, mode === 'light' ? 1 : 0)

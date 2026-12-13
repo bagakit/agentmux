@@ -1,4 +1,4 @@
-import { observeResolvedTheme, type ResolvedTheme } from '@agentmux/client-ui/theme'
+import { observeThemePalette, type ResolvedTheme } from '@agentmux/client-ui/theme'
 import type { editor } from 'monaco-editor'
 
 export const MONACO_THEME_ID = 'agentmux-workbench' as const
@@ -63,7 +63,7 @@ export function mountMonacoTheme(native: Pick<typeof editor, 'defineTheme' | 'se
   style.textContent = `.monaco-editor .find-widget,.monaco-editor .suggest-widget,.monaco-editor .monaco-hover,.monaco-menu-container .monaco-menu{border-radius:var(--radius-sm);box-shadow:var(--elev-2)} .monaco-menu-container .monaco-menu{font-family:var(--font-sans)}`
   host.document.head.append(style)
   let previous = ''
-  const unsubscribe = observeResolvedTheme(theme => {
+  const unsubscribe = observeThemePalette(theme => {
     const signature = JSON.stringify([theme.mode, theme.variant.colors, theme.variant.elevation])
     if (signature === previous) return
     native.defineTheme(MONACO_THEME_ID, monacoTheme(theme))

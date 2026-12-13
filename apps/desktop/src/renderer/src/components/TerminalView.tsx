@@ -2,7 +2,7 @@ import { useTerminalKeyframe } from '../lib/use-timeline-keyframe'
 import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
 import type { TerminalRegionReadingRecord } from '../../../shared/workbench-user-state'
 import type { TerminalSessionSnapshot } from '../../../shared/contracts'
-import { observeResolvedTheme } from '@agentmux/client-ui/theme'
+import { observeThemePalette } from '@agentmux/client-ui/theme'
 import { TextInput } from '@agentmux/client-ui/input'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -651,8 +651,9 @@ function TerminalViewOwner({
   // Palette updates preserve the original terminal, buffer, viewport, selection and Attachment.
   useEffect(() => {
     const apply = () => { if (terminalRef.current) terminalRef.current.options.theme = terminalTheme(themeId) }
+    if (themeId === 'workspace') return observeThemePalette(apply)
     apply()
-    return themeId === 'workspace' ? observeResolvedTheme(apply) : undefined
+    return undefined
   }, [themeId])
 
   // Live font-size application. The attach effect already built xterm at the current size, so this must

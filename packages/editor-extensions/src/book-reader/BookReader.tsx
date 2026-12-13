@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { THEME_CHANGE_EVENT } from '@agentmux/client-ui/theme'
+import { THEME_PALETTE_CHANGE_EVENT } from '@agentmux/client-ui/theme'
 import { readBookProgress, restoreBookProgress } from './reading-progress'
 import { BOOK_CONTENT_CSP } from '../books/security'
 import type { BookLocation, BookTocItem } from '../books/types'
@@ -129,9 +129,9 @@ export function BookReader({ host, name, position, onPosition, onRetry, position
         if (event.key === 'ArrowRight' && value.section + 1 < value.opened.book.sections.length) { event.preventDefault(); navigate({ index: value.section + 1 }) }
         else if (event.key === 'ArrowLeft' && value.section > 0) { event.preventDefault(); navigate({ index: value.section - 1 }) }
       }
-      hostWindow.addEventListener(THEME_CHANGE_EVENT, applyTheme)
+      hostWindow.addEventListener(THEME_PALETTE_CHANGE_EVENT, applyTheme)
       doc.addEventListener('scroll', scroll, { passive: true }); doc.addEventListener('click', click); doc.addEventListener('keydown', key)
-      hooks.current = () => { if (scheduled) hostWindow.clearTimeout(scheduled); publish(); themeStyle?.remove(); if (positionCheckpoint?.current === publish) positionCheckpoint.current = null; hostWindow.removeEventListener(THEME_CHANGE_EVENT, applyTheme); doc.removeEventListener('scroll', scroll); doc.removeEventListener('click', click); doc.removeEventListener('keydown', key) }
+      hooks.current = () => { if (scheduled) hostWindow.clearTimeout(scheduled); publish(); themeStyle?.remove(); if (positionCheckpoint?.current === publish) positionCheckpoint.current = null; hostWindow.removeEventListener(THEME_PALETTE_CHANGE_EVENT, applyTheme); doc.removeEventListener('scroll', scroll); doc.removeEventListener('click', click); doc.removeEventListener('keydown', key) }
       const navigated = pendingNavigation.current === value.section
       if (navigated) pendingNavigation.current = null
       publish(navigated ? 'scroll' : 'initial'); setReady(true)

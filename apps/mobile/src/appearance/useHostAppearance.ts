@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { observeResolvedTheme, readResolvedTheme, workspaceTerminalPalette, mountThemeRuntime, updateObservedTheme, type AppAppearanceId, type ThemeDocument } from '@agentmux/client-ui/theme'
+import { observeThemePalette, readResolvedTheme, workspaceTerminalPalette, mountThemeRuntime, updateObservedTheme, type AppAppearanceId, type ThemeDocument } from '@agentmux/client-ui/theme'
 import { parseAppearanceObservation, type AgentMuxAppearanceObservation, type AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { ITheme } from '@xterm/xterm'
 import { DEFAULT_APP_ICON, isAppIconId, type AppIconId } from '@agentmux/client-ui/app-icon-catalog'
@@ -37,7 +37,7 @@ export function useHostAppearance(client: AgentMuxHostedClient | null, connectio
   }, [])
   useEffect(() => {
     if (!mounted) return
-    return observeResolvedTheme(theme => {
+    return observeThemePalette(theme => {
       if (terminalChoice.current === 'workspace') setTerminalPalette(workspaceTerminalPalette(theme))
     })
   }, [mounted])

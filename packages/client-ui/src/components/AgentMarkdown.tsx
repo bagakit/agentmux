@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { semanticIconComponent } from '../theme/icons.js'
-import { observeResolvedTheme, readResolvedTheme } from '../theme/runtime.js'
+import { observeThemePalette, readResolvedTheme } from '../theme/runtime.js'
 const ThemeFootnoteReferenceIcon = semanticIconComponent('navigation.footnote-reference')
 const ImageReferenceIcon = semanticIconComponent('object.image')
 import { looksLikeMarkdown, parseAgentMarkdown, parseAgentMarkdownDocument, type BlockNode, type InlineNode, type MarkdownAlertType } from '../lib/agent-markdown.js'
@@ -37,7 +37,7 @@ type ImageNode = Extract<InlineNode, { kind: 'image' }>
 
 /** `<picture>` follows the App appearance owner, not the operating system. */
 function useAppearanceMode(): 'dark' | 'light' {
-  return useSyncExternalStore(listener => observeResolvedTheme(() => listener()), () => readResolvedTheme().mode, () => 'dark')
+  return useSyncExternalStore(listener => observeThemePalette(() => listener()), () => readResolvedTheme().mode, () => 'dark')
 }
 
 /** The theme variant replaces only the address; size and alternative text stay the author's. */
