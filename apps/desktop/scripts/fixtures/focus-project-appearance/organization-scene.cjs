@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 async function captureContainerOrder({ win, read, click, frame, until, settle, result }) {
   const project = "[...document.querySelectorAll('[data-project-group-key]')].find(e=>e.dataset.projectGroupKey===JSON.stringify(['local','alpha']))"
   const collection = "[...document.querySelectorAll('[data-focus-container-key]')].find(e=>e.dataset.focusContainerKey===window.appearanceProof.collectionKey)"
-  await until('confirmed original two-Topic Collection', () => read(`Boolean(${collection}?.querySelector('[aria-label="Container preferences · Research"]'))`))
+  await until('confirmed original two-Topic Collection', () => read(`Boolean(${collection}?.querySelector('[aria-label="Project preferences · Research"]'))`))
   assert.equal(await read(`${project}.dataset.focusZonePresentation`), 'cards', 'Unauthored Project uses Zone tags')
   assert.equal(await read(`${collection}.dataset.focusZonePresentation`), 'sections', 'Unauthored Collection uses Topic sections')
   assert.deepEqual(await read('window.appearanceProof.facts().organizationPreferences'), [], 'Defaults do not write authored container preferences')
@@ -54,10 +54,10 @@ async function captureContainerOrder({ win, read, click, frame, until, settle, r
   await shot('worktree', project, 'dark', 420, 'dark-worktree-authored-sections-420.png')
   await scrolledSection(project, '[data-focus-zone-section][aria-label="Zone · interface"]', 'dark-interface-section-420.png', 'Original interface worktree section and card after scrolling the board')
   win.setContentSize(1440, 900); await settle()
-  await change(collection, 'Container preferences · Research', 'cards')
+  await change(collection, 'Project preferences · Research', 'cards')
   assert.ok(await read(`${collection}.querySelectorAll('[data-focus-zone-tags]').length >= 2`), 'Authored Collection tags override the section default')
   assert.equal(await read(`${collection}.querySelectorAll('.focus-topic-section').length`), 0)
-  await change(collection, 'Container preferences · Research', 'sections')
+  await change(collection, 'Project preferences · Research', 'sections')
   await shot('Topic', collection, 'light', 1440, 'light-topic-authored-sections-1440.png')
   await change(project, 'Project preferences · AgentMux', 'cards')
   assert.ok(await read(`${project}.querySelectorAll('[data-focus-zone-tags]').length > 0`), 'Explicit Project tags retain the original footer consumer')
@@ -69,14 +69,13 @@ module.exports = async function captureOrganization(options) {
   win.setContentSize(1440, 900); await read("window.appearanceProof.theme('dark')"); await settle()
   const group = "[...document.querySelectorAll('[data-project-group-key]')].find(e=>e.dataset.projectGroupKey===JSON.stringify(['local','alpha']))"
   await read(`(()=>{window.organizationCards=new Map([...${group}.querySelectorAll('button.focus-context[data-session-id]')].map(e=>[e.dataset.sessionId,e]));return true})()`)
-  const change = async (trigger, mode, _save, container) => {
-    const name = trigger.includes('Project preferences') ? 'AgentMux' : 'Research'
-    await click(trigger)
+  const change = async (name, mode, container) => {
+    await click(`[aria-label="Project preferences · ${name}"]`)
     await until('original organization preferences opened', () => read('Boolean(document.querySelector("[data-focus-project-preferences]"))'))
     await click(`[aria-label="${mode === 'cards' ? 'Tags' : 'Sections'} · ${name}"]`)
     await until('original organization saved', () => read(`${container}.dataset.focusZonePresentation === ${JSON.stringify(mode)}`))
   }
-  await change('[aria-label="Project preferences · AgentMux"]', 'cards', '[aria-label="Save project preferences"]', group)
+  await change('AgentMux', 'cards', group)
   const stable = await read(`(()=>{const group=${group};return{cards:group.querySelectorAll('button.focus-context[data-session-id]').length,same:[...group.querySelectorAll('button.focus-context[data-session-id]')].every(e=>window.organizationCards.get(e.dataset.sessionId)===e),tags:group.querySelectorAll('[data-focus-zone-tags]').length,sections:group.querySelectorAll('[data-focus-zone-section]').length}})()`)
   assert.ok(stable.same && stable.cards > 3 && stable.tags > 0 && stable.sections === 0, 'Zone tags reuse the original exact card elements')
   result.scenarios.push({ label: 'Project Zone tags retain original cards', ...stable })
@@ -89,15 +88,15 @@ module.exports = async function captureOrganization(options) {
   await checkFooters(group,'worktrees')
   await frame('dark-project-tags.png', 'Project worktrees as original Zone tags after task content')
   const collection = "[...document.querySelectorAll('[data-focus-container-key]')].find(e=>e.dataset.focusContainerKey===window.appearanceProof.collectionKey)"
-  await until('confirmed original two-Topic Collection', () => read(`Boolean(${collection}?.querySelector('[aria-label="Container preferences · Research"]'))`))
-  await change('[aria-label="Container preferences · Research"]', 'cards', '[aria-label="Save container preferences"]', collection)
+  await until('confirmed original two-Topic Collection', () => read(`Boolean(${collection}?.querySelector('[aria-label="Project preferences · Research"]'))`))
+  await change('Research', 'cards', collection)
   assert.equal(await read(`${collection}.dataset.focusZonePresentation`), 'cards', 'Explicit Topic tags override the section default')
   await read(`${collection}.scrollIntoView({block:'start'})`); await settle()
   await checkFooters(collection,'Topics')
   win.setContentSize(420,900); await settle(); await read(`${collection}.scrollIntoView({block:'start'})`); await settle(); await checkFooters(collection,'narrow long Topics'); await frame('dark-topic-footer-420.png','Narrow original long Topic footer in one line','collection')
   win.setContentSize(1440,900); await settle(); await read(`${collection}.scrollIntoView({block:'start'})`); await settle()
   await frame('dark-collection-tags.png', 'Collection Topic tags under their original container', 'collection')
-  await change('[aria-label="Container preferences · Research"]', 'sections', '[aria-label="Save container preferences"]', collection)
+  await change('Research', 'sections', collection)
   await read("window.appearanceProof.theme('light')"); await settle()
   assert.ok(await read(`${collection}.querySelectorAll('[data-focus-topic-section]').length >= 2`), 'Original two Topics are visibly sectioned')
   await frame('light-collection-sections.png', 'Collection Topic sections using the same organization choice', 'collection')

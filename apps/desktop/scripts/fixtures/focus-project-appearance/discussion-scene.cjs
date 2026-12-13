@@ -26,8 +26,8 @@ module.exports = async function captureDiscussion({ win, read, click, frame, unt
     assert.ok(Object.values(facts.controls).every(value => value === 0), 'Discussion and Launcher preparation never start, send to or stop a Run')
     result.scenarios.push({ label, facts, preservation })
   }
-  const open = async (kind = 'Project') => {
-    await click(`[aria-label="${kind} preferences · ${kind === 'Project' ? 'AgentMux' : 'MAC'}"]`)
+  const open = async (name = 'AgentMux') => {
+    await click(`[aria-label="Project preferences · ${name}"]`)
     await until('one original shared discussion owner', () => read(`document.querySelectorAll('${menu} [data-mote-task-action]').length===1`))
     assert.equal(await read(`document.querySelectorAll('${menu} [data-mote-task-action-id]').length`), 3)
   }
@@ -111,14 +111,14 @@ module.exports = async function captureDiscussion({ win, read, click, frame, unt
   await frame('light-derived-project-420.png', 'Exact Project and editable instruction in a narrow review', 'task-review')
   await check('Reviewing all three recipients preserves original work')
   await close()
-  await open('Collection')
+  await open('MAC')
   await frame('light-mac-menu-420.png','MAC · 9 Agents, actions before destination','menu')
   await review('organize')
   const initial = await read('window.appearanceProof.discussionFacts()')
   assert.equal(initial.memberSessions.length, 9)
   assert.equal(initial.memberTopics.length, 2)
   assert.equal(initial.savedMote, savedMote, 'New Agent choice does not overwrite the saved Mote')
-  assert.equal(await read(`Boolean(document.querySelector('[aria-label="Project for new Agent"],[aria-label="Collection for new Topic"]'))`), false)
+  assert.equal(await read(`Boolean(document.querySelector('[aria-label="Project for new Agent"],[aria-label="Project for new Topic"]'))`), false)
   assert.equal(await read(`document.querySelector('${fixed} strong')?.textContent`), 'New Topic')
   assert.match(await read(`document.querySelector('${fixed} small').textContent`), /MAC/)
   assert.equal(await read("document.querySelector('[data-task-confirm]').disabled"), false)
@@ -131,7 +131,7 @@ module.exports = async function captureDiscussion({ win, read, click, frame, unt
   await check('Before original Launcher preparation')
   await click('[data-task-confirm]')
   const { facts, prepared, exactLauncher } = await topicLauncher({ read, until, result, initial, create: true })
-  assert.ok(prepared[0].prompt.includes('哪个项目或 Collection、选中和核实了多少会话'))
+  assert.ok(prepared[0].prompt.includes('涉及哪些项目、选中和核实了多少会话'))
   assert.ok(!prepared[0].prompt.includes('Group reference data (JSON):'),'Launcher task has no card snapshot')
   assert.equal(await read(`document.querySelectorAll('${menu}').length`),0,'Leaving Focus closes the original menu without discarding its owner')
   const incidentalCaptureMenu=await read("Boolean(document.querySelector('[aria-label=\"Choose screenshot source\"][aria-expanded=true]'))")
@@ -139,7 +139,7 @@ module.exports = async function captureDiscussion({ win, read, click, frame, unt
   await frame('dark-mac-launcher-1440.png', 'Original MAC Topic Launcher awaits explicit Executor and Launch', 'launcher')
   await check('Original draft and Runs retained after exact Launcher preparation')
   await click('button.surface-navigation__focus');await until('return to Focus without reviving old menu',()=>read(`window.appearanceProof.facts().mainSurface==='agents'&&!document.querySelector('${menu}')`))
-  await open('Collection'); await review('organize'); await click('[data-task-confirm]')
+  await open('MAC'); await review('organize'); await click('[data-task-confirm]')
   await until('original prepared Launcher reopened',()=>read(`window.appearanceProof.facts().mainSurface==='workbench'&&!document.querySelector('${menu}')&&Boolean(document.querySelector(${JSON.stringify(exactLauncher)}))`))
   const reopened = await read('window.appearanceProof.discussionFacts()')
   assert.deepEqual(reopened.topicCreations, facts.topicCreations, 'Reopening must not create a second Topic')
@@ -164,12 +164,12 @@ module.exports = async function captureDiscussion({ win, read, click, frame, unt
   const shared = await read('window.appearanceProof.discussionFacts()')
   assert.equal(memberSessions.length, 5)
   await click('button.surface-navigation__focus')
-  const sharedMenu = '[aria-label^="Collection preferences · Multiple Collections"]'
+  const sharedMenu = '[aria-label^="Group preferences · Multiple projects"]'
   await until('the original Topic under two Collections', () => read(`Boolean(document.querySelector('${sharedMenu}'))`))
   await click(sharedMenu)
   await review('organize')
-  const field = 'button[aria-label="Collection for this Topic"]'
-  assert.equal(await read(`Boolean(document.querySelector('[aria-label="Project for new Agent"],[aria-label="Collection for new Topic"]'))`), false)
+  const field = 'button[aria-label="Project for this Topic"]'
+  assert.equal(await read(`Boolean(document.querySelector('[aria-label="Project for new Agent"],[aria-label="Project for new Topic"]'))`), false)
   assert.equal(await read("document.querySelector('[data-task-confirm]').disabled"), true)
   await frame('light-shared-topic-1440.png', 'Existing Topic with two display Collections and no unrelated Project choice', 'task-review')
   win.setContentSize(420,900); await read("window.appearanceProof.theme('dark')"); await settle()

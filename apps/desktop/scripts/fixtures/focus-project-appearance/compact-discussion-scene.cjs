@@ -57,7 +57,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   }
   const open = async (collection=false) => {
     openedAt=Date.now()
-    await click(`[aria-label="${collection?'Collection preferences · Research':'Project preferences · AgentMux'}"]`)
+    await click(`[aria-label="${collection?'Project preferences · Research':'Project preferences · AgentMux'}"]`)
     await until('one original discussion owner',()=>read(`document.querySelectorAll('${menu} [data-mote-task-action]').length===1`))
     assert.equal(await read(`document.querySelectorAll('${menu} [data-mote-task-action-id]').length`),3)
   }
@@ -328,7 +328,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await settleReview()
   await frame('dark-compact-task-details-420.png','Task details retain the consultation body without a card snapshot','task-review')
   await close();await open(true)
-  assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]')===null`),true,'Collection has no Project editor')
+  assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]')!==null`),true,'A confirmed Project retains its display preferences')
   await click(analyze)
   await click('[data-derive-target="new-agent"]')
   const initial = await read('window.appearanceProof.discussionFacts()')
@@ -337,7 +337,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(initial.topicCreations.length, 0)
   const topic = initial.memberTopics[0]
   const destination = '[aria-label="Launcher destination"]'
-  assert.equal(await read(`Boolean(document.querySelector('[aria-label="Project for new Agent"],[aria-label="Collection for new Topic"]'))`), false)
+  assert.equal(await read(`Boolean(document.querySelector('[aria-label="Project for new Agent"],[aria-label="Project for new Topic"]'))`), false)
   assert.equal(await read(`document.querySelector('${destination} strong')?.textContent`), topic.title)
   assert.match(await read(`document.querySelector('${destination} small').textContent`), /Research/)
   await settleReview()
@@ -375,7 +375,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await win.webContents.debugger.sendCommand('Input.insertText',{text:edited});await settle()
   assert.equal(await read(`document.querySelector('${editor}').value`),edited)
   await close()
-  await until('leaving the editor returns to its original group trigger',()=>read(`document.activeElement.matches('[aria-label="Collection preferences · Research"]')`))
+  await until('leaving the editor returns to its original group trigger',()=>read(`document.activeElement.matches('[aria-label="Project preferences · Research"]')`))
   await open(true)
   await click(analyze)
   await until('a saved edit reopens rather than sending the default prompt',()=>read(`Boolean(document.querySelector('${editor}'))`))
