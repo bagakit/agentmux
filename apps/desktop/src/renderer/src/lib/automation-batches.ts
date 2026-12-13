@@ -179,14 +179,30 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
     return result
   }
 
+  function excludeUnsent(group: Group, keys: Set<string>) {
+    // We still own these keys. Once an RPC starts only its Host may resolve them.
+    delete group.request
+    group.selected = group.selected.map(item => {
+      if (item.excluded) return item
+      keys.add(automationRuleKey(item.ref))
+      const { operationId: _, ...original } = item
+      return { ...original, excluded: 'host-changed' }
+    })
+  }
+
   async function readOrApply(batch: Saved, initial: AutomationReceipt, apply: boolean): Promise<AutomationReceipt> {
     const updates = new Map<string, Omit<Item, 'row'>>()
-    await Promise.all(batch.groups.map(async group => {
+    const unsent = new Set<string>()
+    const pending = batch.groups.map(async group => {
       const { hostId, request, selected } = group
       if (!request) return
       let receipt: BatchReceipt | null = null
       let issue: string | undefined
       const source = route(group, apply ? selected : undefined)
+      if (apply && source === false) {
+        excludeUnsent(group, unsent)
+        return
+      }
       try {
         if (source === false) issue = exclusions['host-changed']
         else receipt = apply ? await call(hostId, 'automation.batch.apply', request, ...routeArgs(source))
@@ -205,7 +221,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
         if (item.excluded) continue
         const answer = !issue && receipt?.items.find(a => a.itemId === item.itemId && a.operationId === item.operationId)
         if (!answer) {
-          updates.set(automationRuleKey(item.ref), { status: apply && source === false ? 'skipped' : 'unknown',
+          updates.set(automationRuleKey(item.ref), { status: 'unknown',
             reason: issue ?? 'No matching operation in this receipt.' })
           continue
         }
@@ -215,7 +231,17 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
           reason: receiptReason(answer)
         })
       }
-    }))
+    })
+    // The route can change while the original keys are being saved. Checkpoint
+    // only these proven non-submissions, independently of other Hosts' replies.
+    if (unsent.size) {
+      const persist = serial.then(async () => journal.save(await load()))
+      serial = persist.catch(() => {})
+      let reason = exclusions['host-changed']
+      try { await persist } catch { reason += ' Could not save this exclusion to history.' }
+      for (const key of unsent) updates.set(key, { status: 'skipped', reason })
+    }
+    await Promise.all(pending)
     const result = { ...initial, items: initial.items.map(item => {
       const update = updates.get(automationRuleKey(item.row.ref))
       return update && (item.status === 'unknown' || item.status === 'pending') ? { ...item, ...update } : item
@@ -237,18 +263,11 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
       if (!batch?.groups.some(group => group.request) || plan.expiresAt <= Date.now()) throw undispatched('Preview unavailable or expired. Preview again.')
       plans.delete(plan)
       const retired = new Set<string>()
-      for (const group of batch.groups) {
-        if (!group.request || route(group, group.selected) !== false) continue
-        delete group.request
-        group.selected = group.selected.map(item => {
-          if (item.excluded) return item
-          retired.add(automationRuleKey(item.ref))
-          const { operationId: _, ...original } = item
-          return { ...original, excluded: 'host-changed' }
-        })
-      }
       const persist = serial.then(async () => {
         const previous = await load()
+        for (const group of batch.groups) {
+          if (group.request && route(group, group.selected) === false) excludeUnsent(group, retired)
+        }
         // Limit recent settled history. Never drop an unconfirmed key for display capacity.
         const recent = new Set(previous.slice(-19))
         const entries = previous.filter(entry => {
