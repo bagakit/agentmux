@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { CtxmuxClient } from '@ctxmux/sdk'
 import contract from '../../src/ctxmux-artifact-contract.json' with { type: 'json' }
 import { once } from 'node:events'
 import { execFile, spawn } from 'node:child_process'
@@ -193,6 +194,20 @@ try {
   const daemonPid = await exactDaemon()
   assert.equal(daemonPid, daemon.pid)
   const initialRuntimeIdentity = client.runtimeIdentity()
+  // Core exposes live output, not the disk commit cursor. Observe only that
+  // boundary through the pinned SDK, on the same test-owned daemon.
+  const identity = await new CtxmuxClient({ socketPath }).runtimeInfo()
+  assert.equal(identity.daemonInstanceId, initialRuntimeIdentity.instanceId)
+  const native = new CtxmuxClient({ socketPath, expectedRuntimeIdentity: identity })
+  function committedHead(run, label) {
+    return waitFor(label, async () => {
+      const status = await native.status(run.runId)
+      assert.equal(status.id, run.runId)
+      assert.equal(status.state.type, 'running')
+      assert.notEqual(status.durable_output_bytes, null)
+      return status.durable_output_bytes === status.latest_output_bytes && status.latest_output_bytes
+    })
+  }
   const runtimeDiagnostics = await client.runtimeDiagnostics()
   assert.equal(runtimeDiagnostics.ctxmux.bundled.sourceCommit, contract.sources['darwin-arm64'].commit)
   assert.equal(runtimeDiagnostics.ctxmux.serving.protocolVersion, contract.protocol)
@@ -288,7 +303,10 @@ try {
   assert.equal(initialBytes, burstAttachment.replay.at(-1)?.endByte ?? 0)
   const fastConsumerBytes = initialBytes + observer.bytes(burst.runId)
   const fastConsumerGapCount = observer.gaps(burst.runId)
+  // Until both heads agree, older disk bytes can extend the hot window.
+  const burstHead = await committedHead(burst, 'burst persisted')
   const delayed = await client.readRunReplay(burst, 0)
+  assert.equal(delayed.run.latestOutputBytes, burstHead)
   assert.ok(delayed.gap)
   assert.ok(delayed.gap.firstAvailableByte > 0)
   let replayCursor = delayed.gap.firstAvailableByte
@@ -340,9 +358,10 @@ try {
     data: 'before-crash\n'
   })
   await waitFor('pre-crash marker', () => observer.tail(crashRun.runId).includes('run-kernel-input:before-crash'))
+  const crashHead = await committedHead(crashRun, 'pre-crash output persisted')
   const crashReplayBefore = await client.readRunReplay(crashRun, 0)
+  assert.equal(crashReplayBefore.run.latestOutputBytes, crashHead)
   assert.ok(crashReplayBefore.replay.map((event) => event.data).join('').includes('run-kernel-input:before-crash'))
-  await delay(100)
   stage = 'live daemon SIGKILL'
   process.kill(daemonPid, 'SIGKILL')
   await waitFor('crashed daemon exit', async () => await processIsGone(daemonPid), 5_000)
@@ -368,6 +387,7 @@ try {
   assert.equal(historical.pid, null)
   stage = 'read recovered replay'
   const recoveredReplay = await recovered.readRunReplay(crashRun, 0)
+  assert.equal(recoveredReplay.run.latestOutputBytes, crashHead)
   assert.ok(recoveredReplay.replay.map((event) => event.data).join('').includes('run-kernel-input:before-crash'))
   const recoveredSample = await sample('replacement-daemon-historical-recovery', replacementDaemonPid)
   await recovered.dispose()
@@ -427,6 +447,8 @@ try {
         ? { status: 'applied' }
         : { status: 'rejected-after-stop', code: inputRace.reason.code },
       slowConsumerGap: delayed.gap,
+      committedBurstBytes: burstHead,
+      committedCrashBytes: crashHead,
       retainedReplayBytes: delayed.run.latestOutputBytes - delayed.gap.firstAvailableByte,
       initialBytes,
       fastConsumerBytes,
