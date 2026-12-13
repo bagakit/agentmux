@@ -1511,6 +1511,7 @@ it('explains the regular chat window, retention and date backfill without fetchi
   await render()
   const button = dom.container.querySelector<HTMLButtonElement>('[data-personal-source] .primary-button')!
   const check = await hoverHint(button)
+  expect(check).toContain('Collect now · ' + source.channelId)
   expect(check).toContain('24 hours')
   expect(check).toContain('resume')
   expect(await hoverHint(dom.container.querySelector('[data-personal-source] p .source-hint')!)).toContain('Full message')

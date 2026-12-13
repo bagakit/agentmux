@@ -73,6 +73,16 @@ try {
       } }], build: { target: 'esnext', outDir: compiled, emptyOutDir: true } })
   receipt.compiled = Object.fromEntries(await Promise.all((await readdir(compiled, { recursive: true })).filter(name => /\.(?:html|js|css)$/u.test(name))
     .map(async name => [name, sha(await readFile(resolve(compiled, name)))])))
+  if (guide) {
+    // The Vite transform sees a module string for images. Bind the actual bytes too.
+    const art = 'packages/client-ui/brand/illustrations/concepts/human-source-map.avif'
+    const digest = sha(await readFile(resolve(root, art)))
+    const output = (await readdir(compiled, { recursive: true })).find(name => /human-source-map-.*\.avif$/u.test(name))
+    assert.ok(output)
+    assert.equal(sha(await readFile(resolve(compiled, output))), digest)
+    receipt.inputs[art] = digest
+    receipt.compiled[output] = digest
+  }
   const visual = resolve(evidence, 'visual'); await mkdir(visual)
   const lines = []
   const execution = await runProbeProcess(desktopRequire('electron'), [resolve(fixture, 'main.cjs'), resolve(compiled, 'index.html'), temporary, visual, ...(guide ? ['source-guide'] : [])],
@@ -82,7 +92,7 @@ try {
   const render = JSON.parse(await readFile(resolve(visual, 'render.json'), 'utf8'))
   assert.equal(execution.exitCode, 0, JSON.stringify(render.failure)); assert.equal(render.passed, true)
   assert.deepEqual([...render.frames].sort(), guide
-    ? ['route', 'detail', 'hint'].flatMap(view => ['dark', 'light'].flatMap(theme =>
+    ? ['route', 'detail', 'hint', 'retention'].flatMap(view => ['dark', 'light'].flatMap(theme =>
         [1380, 520].map(width => view + '-' + theme + '-' + width + '.png'))).sort()
     : inbox ? ['footer', 'conversations', 'timeline', 'matches', 'delayed', 'account', 'directory', 'collect', 'collected'].flatMap(view => ['dark','light'].flatMap(theme =>
         [1360, 480].map(width => view + '-' + theme + '-' + width + '.png'))).sort()
