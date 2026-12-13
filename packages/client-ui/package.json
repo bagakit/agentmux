@@ -260,6 +260,11 @@
       "browser": "./src/components/ConversationMessage.tsx",
       "import": "./dist/components/ConversationMessage.js"
     },
+    "./components/ConversationMessageCard": {
+      "types": "./src/components/ConversationMessageCard.tsx",
+      "browser": "./src/components/ConversationMessageCard.tsx",
+      "import": "./dist/components/ConversationMessageCard.js"
+    },
     "./components/ConversationProgressiveBody": {
       "types": "./src/components/ConversationProgressiveBody.tsx",
       "browser": "./src/components/ConversationProgressiveBody.tsx",
