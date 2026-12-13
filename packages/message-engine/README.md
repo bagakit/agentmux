@@ -50,7 +50,7 @@ A `PersistenceAdapter` provides `now`, `newId` and `transaction`. Serialize conf
 | Operation | Storage contract |
 | --- | --- |
 | `read` | Resolve the exact original key. Reject a collision with another producer. |
-| `occupied` | Check the host's physical uniqueness domain across original intake and historical attempts, including other producers that share a writer. |
+| `occupied` | Return a boolean. Check the host's physical uniqueness domain across original intake and historical attempts, including other producers that share a writer. |
 | `appendControl` | Compare and append one legal step. Atomically reserve the physical slot for a new binding and update the original-owner index. Preserve old bindings. |
 | `readStop`, `appendStop` | Address the exact original, generation and cancellation id. Commit the receipt with the control change. A duplicate resolves to its original outcome. |
 
@@ -98,9 +98,13 @@ The adapter indexes stable, live job objects by recipient. Mark a job requested 
 
 When both classes are runnable before the earliest fence, at most eight consecutive priority advances precede an ordinary turn. A priority rejoin counts again. An ordinary advance, a fence or a priority advance without competition resets this count.
 
-Ordinary work runs in rounds. The first selection closes the current round. Its remaining members keep their sequence order. New requests and reentries join the next round, including a wake received during `advance`. For example, if A and B are waiting when A starts and A requests another pass, B runs before A's second pass. A storage retry interrupts a turn and keeps its place on release. Rebuilding a snapshot preserves the round of waiting members. Stable object identities retain their original tie order even across a failed read.
+Each class runs in rounds. Its first selection closes that round. Waiting peers keep their turn in sequence order. New requests and reentries join the next round, including a wake received during `advance`. Rebuilding a snapshot preserves the round of waiting members. Stable objects retain their original tie order even across a failed read.
 
-These guarantees cover selection opportunities in one runnable segment. They require callbacks to settle and notifications to converge. There is no wall-clock deadline. A continuously occupied earlier segment can delay the fence itself and everything after it. No work crosses a protected input, retained handoff or blocked storage location. Process restart needs a fresh authoritative enumeration.
+When the earliest protected input or retained handoff becomes runnable, the scheduler closes admission to its prefix in both classes. Jobs already waiting ahead of it can each take a turn. A reentry cannot extend that prefix. With ordinary A, protected F and ordinary B already waiting, a rejoining A yields the order A, F, B, A. Every selection still checks the earliest fence. A fence that remains protected and requested continues to guard its tail.
+
+A blocked storage location always stops later work. Earlier jobs can still advance. If the adapter parks a failed attempt on storage, the first recheck of that same object retains its barrier even against newly arrived priority work. The host must check whether the original handoff committed. Releasing a barrier never confirms a write.
+
+These are selection opportunities within a live drain. They require callbacks to settle, notifications to converge and the same fence to remain runnable. A blocked store, an endlessly reasserted handoff or a non-returning adapter can still delay the tail. There is no wall-clock deadline. A process restart needs a fresh authoritative enumeration and reconstruction of barriers from durable records.
 
 - Use `schedule(recipient)` to read the current list. Repeated calls during a drain coalesce into one reconciliation when the current batch empties or reaches a barrier.
 - Use `schedule(recipient, job)` for each change that must affect the **next** selection. This includes insertion, removal, reordering, changes to a barrier and wakes of sleeping jobs. Mark a removed job cancelled before notifying. The scheduler rechecks the active job after it finishes. A changed object unknown to a basic adapter requires a snapshot to establish membership.
@@ -120,7 +124,7 @@ job.requested = true
 await scheduler.schedule(recipient, job)
 ```
 
-The scheduler uses two indexed min-heaps for ordinary rounds, one for priority work and one for fences. Switching rounds swaps two references. With constant-time host checks, one targeted update or selection costs O(log n) for n eligible jobs. Scheduling a whole batch costs O(n log n) plus the initial list read. A targeted wake does not enumerate unrelated sleepers in tracked mode. The [cost tests](test/scheduler-cost.test.mjs) count membership visits and host probes separately from delivery work.
+The scheduler keeps a balanced sequence index per class and one for fences. Each subtree records its oldest waiting turn. A prefix lookup follows one search path, so earlier work can rejoin without moving older jobs behind a barrier. With constant-time host checks, one targeted update or selection costs O(log n) for n eligible jobs. Scheduling a whole batch costs O(n log n) plus the initial list read. A targeted wake does not enumerate unrelated sleepers in tracked mode. The source tests count membership visits, host probes and [index rank reads](test/round-index.node-test.mjs) separately from delivery work.
 
 A tracked host must check the recipient and the exact object in an authoritative index with bounded work per query. A key match alone can accept a replaced object. An array search inside `incremental.has` can visit every sleeper even with zero calls to `jobs()`. The engine cannot infer either property from a boolean or independently reconstruct ownership. Use basic mode when complete change notifications or indexed checks are unavailable. That mode may need snapshots on independent wakes and new admissions.
 
@@ -152,12 +156,14 @@ Increment the cumulative counter at each actual index access or record examined 
 
 Run the same fixture with increasing numbers of unrelated sleepers, keeping the wake count and budget fixed. Check completed work and `jobs()` enumeration separately. Repeat behind a storage barrier and on release. Include a deliberately scanning adapter and check that it fails. The host supplies the business key, workload and instrumentation. A passing sample cannot detect an unreported scan or prove worst-case behavior. Production scheduling performs no diagnostic scan or budget check.
 
-The [SQLite scheduler](test/external-adapter.test.mjs) compares indexed access with a forced scan of the same table and invalidates real statements during recovery. It counts candidate rows, excluding initial seeding. These counts do not measure B-tree pages or elapsed time. The [file-backed journal](test/external-journal.test.mjs) closes SQLite after each transaction, loses acknowledgments after commit and checks the actual number of deliveries. Both are independent consumer fixtures using public imports. Apply the same checks to your production adapter.
+The [SQLite scheduler](test/external-adapter.test.mjs) compares indexed access with a forced scan of the same table and invalidates real statements during recovery. It counts candidate rows, excluding initial seeding. These counts do not measure B-tree pages or elapsed time. The [file-backed journal](test/external-journal.test.mjs) closes SQLite after each transaction, loses acknowledgments after commit and checks the actual number of deliveries. The [process test](test/external-crash.test.mjs) kills an isolated child immediately before and after both commits. The [storage test](test/external-disk.test.mjs) limits SQLite pages, enables read-only queries and holds a competing write lock on a temporary database. After reopening, both fixtures verify the original identity, payload and actual delivery count on an append-only sink without duplicate suppression.
 
-See [executable fixtures](test/adapters.test.mjs) and the [independent TypeScript consumer](test/standalone.test.mjs). Also test actual process death, storage durability, permission changes and writer idempotency in the host.
+These source fixtures use the public API. They exercise SQLite transaction recovery on a local filesystem. They cannot establish power-loss durability or atomicity for a separate remote writer. Repeat the same faults against the actual adapter and writer, including an uncertain remote acknowledgment. Measure effects independently of the adapter's return value.
+
+In the source checkout, see [executable fixtures](test/adapters.test.mjs) and the [independent TypeScript consumer](test/standalone.test.mjs). The tarball contains compiled modules, declarations and this README. Run fixture scripts from the source tree.
 
 ## Development and release status
 
-The SQLite fixtures use `node:sqlite` and its user-defined functions. Use Node.js 24 for development. Run `npm install`, `npm test` and `npm run typecheck`. Tests install an offline tarball in a separate consumer. The workspace additionally attests its local build when the verifier is present.
+The SQLite fixtures use `node:sqlite` and its user-defined functions. Use Node.js 24 for development. Run `npm install`, `npm test` and `npm run typecheck`. The package tests pack clean sources, extract and run a strict TypeScript consumer, and separately exercise offline installation over a previously built source tree. The workspace additionally attests its local build when the verifier is present.
 
-The pre-release API now requires a key codec, explicit storage occupancy and exact continuation evidence. Applications map their domain outcomes at the boundary. The package remains private and unlicensed pending a license decision and separate release review.
+The pre-release API now requires a key codec, explicit storage occupancy and exact continuation evidence. Applications map their domain outcomes at the boundary. The package is private and marked `UNLICENSED`. Before a public release, confirm rights and the distribution license, package name and publishing access. Define supported runtimes, API migration rules and a standalone release process. No publication is configured here.
