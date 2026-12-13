@@ -18,7 +18,7 @@ import { directoryIdentity, homeZoneId } from './mote-model.js'
 import type { HostWorkspaceResources } from './workspace-resources.js'
 import { withDirectory } from './folder-directory-owner.js'
 import { projectAppearance } from './project-appearance.js'
-import { resizeProjectIcon } from './project-icon-resize.js'
+import { resizeRaster } from './raster-resize.js'
 import { createHostMoteAvatarRead } from './mote-avatar-read.js'
 
 type Client = AgentMuxClient | AgentMuxHostedClient
@@ -272,7 +272,7 @@ async function readFolderAppearance(resources: HostWorkspaceResources, catalog: 
     const same = ({ witness }: typeof resource) => !witness || witness.realPath === directory.realPath &&
       witness.device === directory.device && witness.inode === directory.inode
     if (!same(resource)) return
-    const appearance = await projectAppearance(directory.realPath, resizeProjectIcon, undefined, context.signal)
+    const appearance = await projectAppearance(directory.realPath, resizeRaster, undefined, context.signal)
     const latest = await original()
     if (!latest || latest.selectedIcon !== undefined || !!latest.witness !== !!resource.witness || !same(latest)) return
     await current()

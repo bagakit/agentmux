@@ -1,9 +1,9 @@
 import { constants, open, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { projectIconImage, type ProjectIconDecoder } from './project-icon-image.js'
+import { boundedThumbnail, type RasterDecoder as ProjectIconDecoder } from './image-thumbnail.js'
 
-export type { ProjectIconDecoder } from './project-icon-image.js'
+export type { RasterDecoder as ProjectIconDecoder } from './image-thumbnail.js'
 export type ProjectAppearance = { kind: 'repository' | 'directory'; icon: string | null }
 
 // The renderer's CSP is `img-src 'self' data:` (no `file:`), so a filesystem path in an <img src>
@@ -84,7 +84,7 @@ async function tryFile(path: string, root: string, decode: ProjectIconDecoder, b
     const bytes = buffer.subarray(0, count)
     const mime = sniffImageMime(bytes)
     if (!mime) return null
-    const image = await projectIconImage(bytes, mime, decode, budget.signal)
+    const image = await boundedThumbnail(bytes, mime, decode, budget.signal)
     if (!image) return null
     return { icon: `data:${image.mime};base64,${image.bytes.toString('base64')}`, winner: path, winnerSig: `${info.mtimeMs}:${info.size}` }
   } catch (error) {
