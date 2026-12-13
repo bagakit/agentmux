@@ -329,6 +329,60 @@ describe('Recent Focus timeline', () => {
     expect(range()[0]).toBeGreaterThan(NOW - 3 * HOUR_MS)
   })
 
+  it('paints only the last ruler sample per frame and cancels pending inspection on exit', async () => {
+    await render()
+    const viewport = container.querySelector<HTMLElement>('.recent-focus__viewport')!
+    const scale = container.querySelector<HTMLElement>('.recent-focus__time-scale')!
+    const guide = scale.querySelector<HTMLElement>('.timeline-guide')!
+    const tick = scale.querySelector<HTMLElement>('[data-tick-at] time')!
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 512, 180))
+    const measure = vi.spyOn(scale, 'getBoundingClientRect').mockReturnValue(new DOMRect(112, 0, 400, 18))
+    vi.spyOn(tick, 'getBoundingClientRect').mockReturnValue(new DOMRect(250, 0, 36, 14))
+    const beforeHeightRead: string[] = []
+    vi.spyOn(viewport, 'clientHeight', 'get').mockImplementation(() => {
+      beforeHeightRead.push(guide.style.left)
+      return 180
+    })
+    const frames = new Map<number, FrameRequestCallback>()
+    let scheduled = 0
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+      frames.set(scheduled, callback)
+      return scheduled++
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id) })
+    const paint = () => {
+      for (const [id, callback] of [...frames]) {
+        frames.delete(id)
+        callback(0)
+      }
+    }
+    const move = (clientX: number) => scale.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX }))
+    for (let x = 213; x <= 312; ++x) move(x)
+    expect(scheduled).toBe(1)
+    expect(measure).not.toHaveBeenCalled()
+    paint()
+    expect(beforeHeightRead).toEqual([''])
+    expect(guide.style.left).toBe('50%')
+    expect(guide.style.height).toBe('180px')
+    expect(tick.style.opacity).toBe('0')
+    const write = vi.spyOn(guide.style, 'setProperty')
+    move(312)
+    paint()
+    expect(write).not.toHaveBeenCalled()
+    for (const event of ['scroll', 'pointerleave', 'pointercancel', 'focusout']) {
+      move(412)
+      viewport.dispatchEvent(new Event(event))
+      expect(frames.size).toBe(0)
+      paint()
+      expect(guide.hidden).toBe(true)
+      expect(tick.style.opacity).toBe('')
+      move(312)
+      paint()
+      expect(guide.hidden).toBe(false)
+      expect(tick.style.opacity).toBe('0')
+    }
+  })
+
   it('compares the same clock position across lanes without selecting a Context', async () => {
     const onSelect = vi.fn()
     await render(onSelect)

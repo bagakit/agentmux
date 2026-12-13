@@ -218,7 +218,10 @@ it('continues horizontal and Shift navigation after a real track leaves the wind
   expect(lane.isConnected).toBe(false)
   const targets = ['.recent-focus__tracks', '.recent-focus__canvas', '.recent-focus__viewport', '.recent-focus__empty']
     .map(selector => h.element.querySelector<HTMLElement>(selector)!)
-  expect(targets).not.toContain(null); expect(targets[0]!.children).toHaveLength(0)
+  expect(targets).not.toContain(null)
+  // The fallback is the final sibling of the projects so a clip moving in
+  // another row cannot invalidate the entire tracks subtree via :has().
+  expect(Array.from(targets[0]!.children)).toEqual([targets[3]])
   const blankStart = h.range()
   for (const target of targets) {
     expect((await h.wheel({ deltaX: -400, clientX: 312, clientY: 80 }, target)).defaultPrevented).toBe(true)

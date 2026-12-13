@@ -12,6 +12,8 @@ import { AgentAvatar } from '../src/renderer/src/components/AgentAvatar'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import * as MessageContext from '../src/renderer/src/lib/focus-message-context'
+import * as WorkClips from '../src/renderer/src/lib/focus-work-clips'
 import { deriveFocusProjectLanes } from '../src/renderer/src/lib/focus-project-lanes'
 import type { AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
 import { HOUR_MS } from '../src/renderer/src/lib/focus-time-window'
@@ -150,10 +152,12 @@ it('keeps historical identity and missing project distinct from the live Store C
 
 it('cancels a fly-by and lets pointer cross to a passive quick summary without stealing focus or fetching content', async () => {
   await render(); const target = marker(), input = dom.container.querySelector<HTMLInputElement>('input[aria-label="Late active input"]')!
+  const nearby = vi.spyOn(MessageContext, 'focusMessageContext')
   await act(async () => input.focus()); const before = counts()
   await enter(target); await wait(100); await leave(target); await wait(220)
-  expect(tooltip()).toBeNull()
+  expect(tooltip()).toBeNull(); expect(nearby).not.toHaveBeenCalled()
   await enter(target); await wait(181)
+  expect(nearby).toHaveBeenCalledTimes(1)
   const quick = tooltip()!; expect(quick).not.toBeNull()
   expect(quick.textContent).toContain(BODY); expect(quick.textContent).toContain('Recipient worker')
   expect(quick.querySelectorAll('.log-turn, button, a, input, [tabindex]')).toHaveLength(0)
@@ -170,6 +174,57 @@ it('cancels a fly-by and lets pointer cross to a passive quick summary without s
   })
   await wait(200); expect(tooltip()).toBe(quick); expect(document.activeElement).toBe(input)
   expect(counts()).toEqual(before); expect(image).not.toHaveBeenCalled()
+})
+
+it.for([4, 24])('only prepares the group that opens when crossing %i simultaneous inputs', async (count, { onTestFinished }) => {
+  // Give the real ruler a width so that its production marker layout merges the crowded inputs.
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly deliver: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!target.matches('.recent-focus__time-scale, .recent-focus__tick > time')) return
+      const size = { inlineSize: target.matches('time') ? 40 : 864, blockSize: 18 }
+      this.deliver([{ target, contentRect: new DOMRect(0, 0, size.inlineSize, size.blockSize),
+        borderBoxSize: [size], contentBoxSize: [size], devicePixelContentBoxSize: [size] }], this)
+    }
+    unobserve() {}
+    disconnect() {}
+  })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const at = NOW - 15 * 60_000
+  const inputs = Array.from({ length: count }, (_, i) => ({
+    ...producer.captured.items[0]!, id: 'prompt:dense-' + i, content: 'Review input ' + i, createdAt: at, updatedAt: at
+  }))
+  const captured = { ...producer.captured, revision: producer.captured.revision + count, items: [...producer.captured.items, ...inputs] }
+  useAppStore.setState({ timelines: { [ID]: captured } })
+  await render()
+  const group = dom.container.querySelector<HTMLButtonElement>('.recent-focus__message--group')!
+  const size = Number(group.dataset.recordCount)
+  expect(size).toBeGreaterThanOrEqual(count - 1)
+  const nearby = vi.spyOn(MessageContext, 'focusMessageContext')
+  const story = vi.spyOn(WorkClips, 'focusClipStory')
+  const before = counts()
+  for (let i = 0; i < 12; i++) {
+    await enter(group); await leave(group)
+    await enter(marker()); await leave(marker())
+  }
+  await enter(group); await wait(179)
+  expect(nearby).not.toHaveBeenCalled()
+  expect(story).not.toHaveBeenCalled()
+  expect(tooltip()).toBeNull()
+  await wait(2)
+  expect(story).toHaveBeenCalledTimes(1)
+  expect(story.mock.calls[0]![0]).toHaveLength(size)
+  expect(nearby).toHaveBeenCalledTimes(1)
+  expect(tooltip()!.querySelectorAll('[data-nearby-record="group"]')).toHaveLength(Math.min(12, size))
+  expect(counts()).toEqual(before)
+  await leave(group); await wait(170)
+  expect(tooltip()).toBeNull()
+  await act(async () => group.focus())
+  expect(tooltip()!.dataset.eventKind).toBe('messages')
+  expect(story).toHaveBeenCalledTimes(2)
+  await click(group)
+  expect(preview()!.querySelector('[aria-label="Available conversation records"]')).not.toBeNull()
+  expect(story).toHaveBeenCalledTimes(2)
 })
 
 it('shows the configured author and both nearby voices without fetching or activating on hover', async () => {
@@ -301,6 +356,7 @@ it('hidden documents and Escape during a pending intent cancel both message and 
 
 it('200 quick passes and 200 viewport updates leave catalog/page/timeline/projector counts unchanged and keep the pinned body', async () => {
   await render(); const target = marker(); await click(target); const { body } = selectedBody()
+  const nearby = vi.spyOn(MessageContext, 'focusMessageContext')
   const before = counts()
   expect(page.mock.calls.length).toBeGreaterThan(0)
   expect(onSelect).toHaveBeenCalledExactlyOnceWith(ID)
@@ -312,6 +368,7 @@ it('200 quick passes and 200 viewport updates leave catalog/page/timeline/projec
   for (let i = 0; i < 200; i++) {
     await enter(marker('agent')); await leave(marker('agent'))
   }
+  expect(nearby).not.toHaveBeenCalled()
   for (let i = 0; i < 200; i++) {
     const next = controls().find(node => node.getAttribute('aria-label') === (i % 2 ? 'Previous focus window' : 'Next focus window'))!
     await click(next)
