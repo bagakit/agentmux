@@ -50,7 +50,7 @@ function expectTopicCount(count: number | null) {
   const label = count === null ? 'Topic count unavailable' : `${count} ${count === 1 ? 'Topic' : 'Topics'}`
   const button = topicProject()
   expect(button?.getAttribute('aria-label')).toBe(`${topicCategory.title} overview · ${label}`)
-  const value = button!.querySelector('small')
+  const value = button!.querySelector('.project-topic-overview')
   if (count === 0) expect(value).toBeNull()
   else expect(value?.textContent).toBe(String(count ?? '—'))
 }
@@ -58,7 +58,7 @@ function expectTopicCount(count: number | null) {
 const pinned = qualityTopics[0]!
 const zoneId = originalTopicAddress(topicWorkspace, pinned, {})!.zoneId
 function projectPin() {
-  return topicProject()!.closest('[data-space-entry]')!.querySelector<HTMLButtonElement>(`[aria-label="Open pinned Topic · ${pinned.title}"]`)
+  return topicProject()!.closest('[data-space-folder]')!.querySelector<HTMLButtonElement>(`[aria-label="Open pinned Topic · ${pinned.title}"]`)
 }
 
 async function refresh(topics: typeof qualityTopics) {
@@ -92,7 +92,7 @@ async function mount(): Promise<void> {
   await act(async () => root!.render(createElement(WorkspaceSidebar)))
 }
 
-it('aligns TopicProjectEntry with ordinary project rows and keeps its exact owner selection', async () => {
+it('renders a project with only Topics in the same tree as a registered folder and keeps its exact owner selection', async () => {
   await mount()
   const topicButton = topicProject()!
   const topicEntry = topicButton.closest<HTMLElement>('.project-rail-entry')!

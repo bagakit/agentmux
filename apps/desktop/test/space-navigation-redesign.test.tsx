@@ -55,8 +55,14 @@ function CompactNavigation() {
     {selected && <TopicFilesTool workspace={scratch} isScratch visible={sidebars.toolsOpen} actions={null} />}
   </WindowSidebarLayoutContext.Provider>
 }
+function projectEntry() {
+  const entry = [...container.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
+    .find(node => node.dataset.projectEntrySpace === topicCategory.spaceId)
+  expect(entry, topicCategory.spaceId).toBeDefined()
+  return entry!
+}
 async function openProject() {
-  await act(async () => button('[data-project-entry-space]').click())
+  await act(async () => projectEntry().click())
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, topicId: null, zoneId: null })
   expect(container.querySelector('.workspace-topic-list')?.getAttribute('data-category-space-id')).toBe(topicCategory.spaceId)
 }
@@ -152,7 +158,7 @@ it('creates each category through its existing owner without toggling or selecti
   const select = vi.fn(async () => {})
   await act(async () => useAppStore.setState({ createScratchTopic: create, openProjectFolder: openFolder, selectWorkspace: select }))
   expect([...container.querySelectorAll('.space-section-label')].map((node) => node.textContent)).toEqual(['Motes2', 'All Topics1', 'This Mac~3'])
-  expect(button('[data-project-entry-space]').getAttribute('aria-label')).toBe(`${topicCategory.title} overview · 1 Topic`)
+  expect(projectEntry().getAttribute('aria-label')).toBe(`${topicCategory.title} overview · 1 Topic`)
   await act(async () => button('[aria-label="Create Mote"]').click())
   await act(async () => button('[aria-label="Open Folder"]').click())
   await openSpaceCreateMenu()
@@ -271,6 +277,7 @@ it('pins and unpins Topics and Motes with the same durable owner used by the ove
   expect(button(pinnedSelector).getAttribute('aria-label')).toBe('Open pinned Topic · Alpha notes')
   expect(button('[aria-label="Unpin Researcher"]').classList.contains('space-pin--pinned')).toBe(true)
   await choosePin(button(pinnedSelector), 'Unpin Topic')
+  await vi.waitFor(() => expect(document.activeElement).toBe(projectEntry()))
   expect(useAppStore.getState().pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual(['view:mote'])
   expect(container.querySelector(pinnedSelector)).toBeNull()
   expect(topicRow('view:a').querySelector('.workspace-topic-entry__pin')).toBeNull()

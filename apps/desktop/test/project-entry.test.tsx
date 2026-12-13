@@ -41,12 +41,12 @@ it('shows each original project once under its device and preserves member bindi
   const row = entries.find(node=>node.dataset.projectEntrySpace===topicCategory.spaceId)!
   expect(row.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe('local')
   expect(row.querySelector('strong')?.textContent).toBe('Product research')
-  expect(row.querySelector('small')?.textContent).toBe('7')
+  expect(row.querySelector('.project-topic-overview')?.textContent).toBe('7')
   expect(row.getAttribute('aria-label')).toBe('Product research overview · 7 Topics')
   const remote = entries.find(node=>node.dataset.projectEntrySpace===other.spaceId)!
   expect(remote.closest('[data-folder-host]')?.getAttribute('data-folder-host')).toBe(other.hostId)
   expect(remote.querySelector('strong')?.textContent).toBe('Product research')
-  expect(remote.querySelector('small')?.textContent).toBe('1')
+  expect(remote.querySelector('.project-topic-overview')?.textContent).toBe('1')
   expect(remote.getAttribute('aria-label')).toBe('Product research overview · 1 Topic')
   expect(remote.dataset.spaceNav).not.toBe(row.dataset.spaceNav)
   expect(dom.container.textContent).toContain(other.readError)
@@ -85,10 +85,12 @@ it('keeps one device row with both actions when a managed Project directory is o
     kind: 'category', categoryId: topicCategory.categoryId, objectKey: topicCategory.spaceId
   })
   expect(overview().getAttribute('aria-label')).toContain(topicCategory.title)
+  expect(entry.querySelector('[data-monogram]')?.textContent).toBe('P')
   expect(dom.container.querySelectorAll('[data-space-pin-owner]')).toHaveLength(1)
   await act(async () => row().click())
   expect(selectWorkspace).toHaveBeenCalledWith(folder.id)
   await act(async () => overview().click())
+  expect([...entry.querySelectorAll('[aria-current="page"]')]).toEqual([overview()])
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: topicCategory.spaceId, zoneId: null })
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
   await act(async () => {
@@ -97,6 +99,10 @@ it('keeps one device row with both actions when a managed Project directory is o
   })
   expect(row().closest('[data-space-entry]')?.contains(overview())).toBe(true)
   expect(selectWorkspace).toHaveBeenCalledTimes(1)
+  await act(async () => useAppStore.setState({ config: topicConfig }))
+  expect(row()).toBeNull()
+  expect(overview().dataset.spaceNav).toBe(topicCategory.spaceId)
+  expect(overview().hasAttribute('data-workspace-id')).toBe(false)
 })
 
 it('does not send a retained remote project ID to the local Topic writer', async () => {
@@ -165,14 +171,14 @@ it('keeps the project Topic count unknown while directory discovery is pending',
   vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => new Promise(resolve => { resolveTopics = resolve }))
   await dom.render(<WorkspaceSidebar />)
   const row = dom.container.querySelector('[data-project-entry-space]')!
-  expect(row.querySelector('small')?.textContent).toBe('—')
+  expect(row.querySelector('.project-topic-overview')?.textContent).toBe('—')
   expect(row.getAttribute('aria-label')).toContain('Topic count unavailable')
   const overview = dom.container.querySelector<HTMLButtonElement>('[aria-label="All Topics overview"]')!
   expect(overview.querySelector('small')?.textContent).toBe('Checking…')
   expect(overview.disabled).toBe(false)
   await act(async () => resolveTopics?.([]))
   await vi.waitFor(() => expect(row.getAttribute('aria-label')).toContain('0 Topics'))
-  expect(row.querySelector('small')).toBeNull()
+  expect(row.querySelector('.project-topic-overview')).toBeNull()
   expect(overview.querySelector('small')).toBeNull()
   expect(overview.disabled).toBe(false)
 })
@@ -187,7 +193,7 @@ it('opens the requested namesake project and its known pinned Topic during incom
     scratchTopicSnapshots: { [topicWorkspace.id]: { scope: scratchTopicsScope(topicWorkspace), revision: 1,
       topics: [known], error: 'Incomplete scan', discoveryError: 'Incomplete scan', reading: false } } })
   await dom.render(<WorkspaceSidebar />)
-  const overview = dom.container.querySelector<HTMLButtonElement>(`[data-space-nav="topic-category:${topicCategory.categoryId}"]`)!
+  const overview = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')].find(button => button.dataset.projectEntrySpace === topicCategory.spaceId)!
   expect(overview.getAttribute('aria-label')).toContain('Topic count unavailable')
   expect(dom.container.querySelector('[aria-label="All Topics overview"] small')?.textContent).toBe('Incomplete')
   await act(async () => overview.click())

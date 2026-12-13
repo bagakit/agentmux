@@ -1,0 +1,56 @@
+// @vitest-environment happy-dom
+import { expect, it } from 'vitest'
+import { projectRailTree } from '@agentmux/client-ui/project-rail-tree'
+import { spaceProjects, type ProjectOverviewEntry } from '../src/renderer/src/lib/space-projects'
+import { projectWorkspaces } from '../src/renderer/src/lib/workspace-projects'
+import { directoryIdentity } from '../src/shared/space-addresses'
+import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+
+function overview(name: string, path: string, hostId = 'local'): ProjectOverviewEntry {
+  return {
+    category: { title: name, hostId, directoryPath: path, spaceId: directoryIdentity(hostId, path) },
+    count: null, matches: false, pinnedTopics: []
+  }
+}
+
+const path = fixturePath('workspace/library')
+const workspace = { id: 'library', hostId: 'local', path, name: 'Original', kind: 'folder' as const }
+const folder = projectWorkspaces([workspace])[0]!
+
+it('keeps the configured order and joins only the exact original folder, including its worktrees', () => {
+  const second = { ...workspace, name: 'Another', id: 'second', path: fixturePath('other/project') }
+  const tree = { ...workspace, kind: 'worktree' as const, id: 'branch', repoPath: path, path: fixturePath('worktrees/branch') }
+  const folders = projectWorkspaces([workspace, second, tree])
+  const first = overview('Renamed', path)
+  const remote = overview('Renamed', path, 'remote')
+  const local = overview('Renamed', fixturePath('managed/library'))
+  const { byHost } = spaceProjects(folders, [local, remote, first])
+  const projects = byHost.get('local')!
+  expect(projects.map(item => item.id)).toEqual([...folders.map(item => item.id), local.category.spaceId])
+  expect(projects[0]).toMatchObject({ name: 'Renamed', folder: folders[0], overview: first, workspaces: [workspace, tree] })
+  expect(folders[0]?.name).toBe('Original')
+  expect(projects[2]?.folder).toBeUndefined()
+  expect(byHost.get('remote')).toMatchObject([{ overview: remote, workspaces: [] }])
+})
+
+it('shows both overview-only projects as peers even when their backing directories are siblings', () => {
+  const first = overview('Notes', fixturePath('storage/one'))
+  const second = overview('Inbox', fixturePath('storage/two'))
+  const rows = spaceProjects([], [first, second]).byHost.get('local')!
+  expect(rows.map(item => item.name)).toEqual(['Notes', 'Inbox'])
+  expect(projectRailTree(rows).map(group => group.label)).toEqual([null, null])
+})
+
+it.each([{ hostId: 'another' }, { directoryPath: fixturePath('other/path') }])(
+  'retains an available folder without applying a conflicting descriptor %o', conflict => {
+    const entry = overview('Wrong', path)
+    Object.assign(entry.category, conflict)
+    const { byHost } = spaceProjects([folder], [entry])
+    expect(byHost.size).toBe(1)
+    const rows = byHost.get('local')!
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.folder).toBe(folder)
+    expect(rows[0]?.overview).toBeUndefined()
+    expect(rows[0]?.name).toBe('Original')
+  }
+)

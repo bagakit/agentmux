@@ -111,12 +111,15 @@ it('moves through rendered objects, first/last and disclosure parents without ac
   const topics = button('[data-space-nav="space:folders"]')
   topics.focus()
   await key(topics, 'ArrowRight')
-  expect(document.activeElement?.querySelector('strong')?.textContent).toBe('Knowledge')
+  expect(document.activeElement).toBe(button(`[data-space-nav='${groupKey}']`))
+  await key(document.activeElement as HTMLElement, 'ArrowLeft')
+  expect(document.activeElement?.getAttribute('data-space-expanded')).toBe('false')
   await key(document.activeElement as HTMLElement, 'ArrowLeft')
   expect(document.activeElement).toBe(topics)
   await key(topics, 'ArrowLeft')
   expect(container.querySelectorAll('[data-project-entry-space]')).toHaveLength(0)
   await key(topics, 'ArrowRight')
+  await key(button(`[data-space-nav='${groupKey}']`), 'ArrowRight')
   const projects = [...container.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
   const expected = [...categories.map(category => category.spaceId), ...[alpha, core, beta].map(workspaceProjectId)]
   expect(projects.map(row => row.dataset.projectEntrySpace).sort()).toEqual(expected.sort())
@@ -127,7 +130,11 @@ it('moves through rendered objects, first/last and disclosure parents without ac
   }
   expect(container.querySelectorAll('.space-topic-row')).toHaveLength(0)
   await key(topics, 'End')
-  expect(document.activeElement).toBe(button('[data-workspace-id="beta"]'))
+  expect(document.activeElement).toBe(button('[data-space-nav="topic:view:b"]'))
+  for (const id of [categories[1]!.spaceId, categories[0]!.spaceId, workspaceProjectId(beta)]) {
+    await key(document.activeElement as HTMLElement, 'ArrowUp')
+    expect(document.activeElement?.getAttribute('data-space-nav')).toBe(id)
+  }
   await key(document.activeElement as HTMLElement, 'ArrowUp')
   expect(document.activeElement?.textContent).toContain('dev')
   await key(document.activeElement as HTMLElement, 'ArrowLeft')
@@ -146,7 +153,7 @@ it('retains exact opening owners and leaves text editing keys in the find input'
   const input = container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
   input.focus(); await key(input, 'End'); await key(input, 'ArrowDown')
   expect(document.activeElement).toBe(input)
-  await act(async () => button('[data-space-nav="topic-category:category-0"]').click())
+  await act(async () => button('[data-space-nav="category-space-0"]').click())
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: categories[0]!.spaceId, zoneId: null, topicId: null })
   expect(openTopic).not.toHaveBeenCalled()
   await key(input, 'Escape')
@@ -161,10 +168,10 @@ it('keeps pinned Topics reachable under their owning Category without restoring 
   const pinned = button('[data-space-nav="topic:view:b"]')
   expect(pinned.classList.contains('project-rail-row--pinned-child')).toBe(true)
   expect(pinned.dataset.spacePinOwner).toBe(SCRATCH_WORKSPACE_ID)
-  expect(pinned.dataset.spaceParent).toBe('topic-category:category-1')
+  expect(pinned.dataset.spaceParent).toBe('category-space-1')
   expect(container.querySelectorAll('.space-topic-row')).toHaveLength(0)
 
-  const category = button('[data-space-nav="topic-category:category-1"]')
+  const category = button('[data-space-nav="category-space-1"]')
   category.focus()
   await key(category, 'ArrowRight')
   expect(document.activeElement).toBe(pinned)
@@ -173,9 +180,9 @@ it('keeps pinned Topics reachable under their owning Category without restoring 
 
   await search('release planning')
   expect(container.querySelector('[data-space-nav="topic:view:b"]')).not.toBeNull()
-  expect(container.querySelector('[data-space-nav="topic-category:category-1"]')).not.toBeNull()
+  expect(container.querySelector('[data-space-nav="category-space-1"]')).not.toBeNull()
   await search('harness')
-  expect(container.querySelector('[data-space-nav="topic-category:category-0"]')).not.toBeNull()
+  expect(container.querySelector('[data-space-nav="category-space-0"]')).not.toBeNull()
   expect(container.querySelector('[data-space-nav="topic:view:b"]')).toBeNull()
 })
 
