@@ -9,7 +9,7 @@ import { fixturePath } from './helpers/fixture-values.js'
 const hostId = 'local', workspaceId = '__scratch__', workspacePath = fixturePath('scratch')
 const scratch = directoryIdentity(hostId, workspacePath)
 const directoryPath = fixturePath('inbox'), spaceId = directoryIdentity(hostId, directoryPath)
-const input = { hostId, workspaceId, workspacePath, spaceId }
+const input = { hostId, workspaceId, workspacePath, spaceId, surveyZoneIds: new Set<string>() }
 
 function fixture() {
   const graph: AgentMuxSpatialGraph = {
@@ -88,6 +88,7 @@ it('requires exact original resources and rejects unrelated bindings, Survey, To
   graph.resources['tab:' + graph.tabs.at(-1)!.tabId] = { space: { spaceId, zoneId: moved } }
   zone()
   graph.regions.at(-1)!.tabId = 'another'
+  graph.layouts[workspaceId] = createWorkspaceLayout('work', graph.tabs.map(t => t.tabId))
   expect(inboxCandidateZoneIds(graph, input)).toEqual([valid])
   graph.spaces[0]!.kind = 'mote'
   expect(inboxCandidateZoneIds(graph, input)).toEqual([])
@@ -96,9 +97,32 @@ it('requires exact original resources and rejects unrelated bindings, Survey, To
 it('uses the registered Inbox identity even when another project has its display name', () => {
   const { graph, zone } = fixture()
   const zoneId = zone()
+  graph.layouts[workspaceId] = createWorkspaceLayout('work', graph.tabs.map(t => t.tabId))
   const other = { hostId, categoryId: mintObjectId(), spaceId: 'another', directoryPath: fixturePath('other'), title: 'Inbox', revision: null }
   registerProjectDescription(graph, other)
   for (const change of [{ spaceId: other.spaceId }, { spaceId: scratch }, { hostId: 'other' }])
     expect(() => planInboxBindings(graph, { ...input, ...change })).toThrowError(expect.objectContaining({ code: 'SPACE_TARGET_CHANGED' }))
   expect(planInboxBindings(graph, input).zoneIds).toEqual([zoneId])
+})
+
+it('only considers displayed work and skips the Region and Tab scan after migration', () => {
+  const { graph, zone } = fixture()
+  const visible = zone()
+  const first = graph.tabs[0]!.tabId
+  zone()
+  graph.layouts.other = createWorkspaceLayout('shared', [first])
+  expect(inboxCandidateZoneIds(graph, { hostId, workspaceId, workspacePath })).toEqual([])
+  expect(inboxCandidateZoneIds(graph, { ...input, surveyZoneIds: new Set([visible]) })).toEqual([])
+  expect(inboxCandidateZoneIds(graph, input)).toEqual([visible])
+  const migrated = planInboxBindings(graph, input).graph
+  expect(migrated.tabs).toEqual(graph.tabs)
+  expect(inboxCandidateZoneIds(migrated, input)).toEqual([])
+  // Give the second Tab its own display, then grow unrelated presentation facts.
+  graph.layouts[workspaceId] = createWorkspaceLayout('local', [graph.tabs[1]!.tabId])
+  const done = planInboxBindings(graph, input).graph
+  const cold = new Proxy(done, { get(target, key, receiver) {
+    if (['regions', 'tabs', 'layouts'].includes(String(key))) throw new Error('Unrelated workface read')
+    return Reflect.get(target, key, receiver)
+  } })
+  expect(inboxCandidateZoneIds(cold, input)).toEqual([])
 })
