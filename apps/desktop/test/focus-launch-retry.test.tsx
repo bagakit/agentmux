@@ -1,0 +1,197 @@
+// @vitest-environment happy-dom
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { act } from 'react'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { FocusProjectLauncherButton, useFocusProjectLauncher } from '../src/renderer/src/components/FocusProjectLauncher'
+import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
+import { api } from '../src/renderer/src/lib/api'
+import { desktopBindingsFromSpatial, desktopSpatialGraph, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
+import { earlierTopicInputId, focusLauncherId, focusLauncherTargets } from '../src/renderer/src/lib/focus-project-launcher'
+import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { restoredPendingAgentLaunches } from '../src/renderer/src/lib/session-state'
+import { hydratePersistedTab } from '../src/renderer/src/lib/workbench-persistence'
+import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
+import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
+import { useAppStore } from '../src/renderer/src/store'
+import { workspaceZoneId } from '../src/shared/space-addresses'
+import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
+
+vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
+const dom = composerDOM()
+const workspace = composerConfig.workspaces[0]!, spaceId = workspaceProjectId(workspace)
+const topicId = '23456789ABCD', zoneId = projectTopicZoneId(topicId), groupId = 'project-pane'
+const prompt = 'Keep the first request'
+
+async function projectFixture() {
+  const root = await mkdtemp(join(tmpdir(), 'amux-focus-retry-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const file = join(root, 'spatial.json')
+  const owner = new AgentMuxSpatialStateStore(file)
+  useAppStore.setState({ config: composerConfig, sessions: [], loading: false, tabs: {}, activeWorkspaceId: workspace.id,
+    layouts: { [workspace.id]: createWorkspaceLayout(groupId, []) }, spaceZoneBindings: {},
+    detectExecutors: vi.fn(), pendingAgentLaunches: {}, agentComposerDrafts: {} })
+  const graph = addProjectTopic(desktopSpatialGraph(useAppStore.getState(), []), {
+    spaceId, sourceZoneId: workspaceZoneId(spaceId, workspace.id), topicId, title: 'First topic', expectedRevision: 1
+  })
+  useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(graph, composerConfig) })
+  await owner.commit({ expectedRevision: 0, graph })
+  vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.readForLayout())
+  vi.spyOn(api.spatial, 'commit').mockImplementation(input => owner.commit(input))
+  vi.spyOn(api.spatial, 'retainLabels').mockImplementation(input => owner.retainDisplayLabels(input))
+  vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => owner.subscribe(listener))
+  await initializeSpatialControlFixture()
+  const spaceIds = [spaceId]
+  const target = focusLauncherTargets({ name: workspace.name, spaceIds }).find(item => item.zoneId === zoneId)!
+  const key = focusLauncherId(target)
+  useLauncherState.setState({ drafts: {}, sections: {}, executors: {} })
+  useLauncherState.getState().setDraft(key, 'prompt', prompt)
+  return { file, key, target, spaceIds }
+}
+
+function Heading() {
+  const launcher = useFocusProjectLauncher(() => true)
+  return <><FocusProjectLauncherButton project={{ name: workspace.name, spaceIds: [spaceId] }} onOpen={launcher.open} />{launcher.panel}</>
+}
+
+it('rechecks a manually chosen location without falling back to the root or replacing current edits', async () => {
+  const { key } = await projectFixture()
+  await dom.render(<Heading />)
+  await dom.click('.focus-project-launcher-button')
+  await dom.click('[aria-label="New tab location"]')
+  const topic = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(item => item.textContent?.includes('First topic'))!
+  await act(async () => topic.click())
+  expect(dom.editorText()).toBe(prompt)
+  const original = useAppStore.getState().spaceZoneBindings
+  const refresh = vi.fn(async () => {})
+  await act(async () => useAppStore.setState({ refreshSpatialState: refresh, spaceZoneBindings: {
+    ...original, [zoneId]: { ...original[zoneId]!, relations: {} }
+  } }))
+  const button = () => [...dom.container.querySelectorAll('button')].find(item => item.textContent === 'Check project locations')
+  const launch = () => dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')!
+  expect(launch().disabled).toBe(true)
+  expect(dom.editor().getAttribute('contenteditable')).toBe('true')
+  const edited = 'Edited while the original location is unavailable'
+  await act(async () => { useLauncherState.getState().setDraft(key, 'prompt', edited) })
+  await act(async () => button()!.click())
+  expect(refresh).toHaveBeenCalledOnce()
+  expect(dom.editorText()).toBe(edited)
+  expect(launch().disabled).toBe(true)
+  refresh.mockImplementationOnce(async () => useAppStore.setState({ spaceZoneBindings: original }))
+  await act(async () => button()!.click())
+  expect(launch().disabled).toBe(false)
+  expect(button()).toBeUndefined()
+  expect(dom.editorText()).toBe(edited)
+  expect(useAppStore.getState().tabs).toEqual({})
+})
+
+async function failedCreation(replaceShortcut = false) {
+  const { file, key, target, spaceIds } = await projectFixture()
+  const rejected = Object.assign(new Error('Not applied'), { controlFailure: { disposition: 'not_applied' } })
+  const report = vi.spyOn(useAppStore.getState(), 'reportError')
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockRejectedValue(rejected)
+  if (replaceShortcut) launch.mockImplementationOnce(async () => {
+    const tabId = useAppStore.getState().openLauncher({ workspaceId: workspace.id, tabGroupId: groupId,
+      targetSpaceId: spaceId, zoneId, reveal: false })!
+    const regionId = useAppStore.getState().tabs[tabId]!.layout.activeRegionId
+    useLauncherState.getState().setFocusProject(key, { placement: { displayWorkspaceId: workspace.id, groupId, tabId, regionId } })
+    throw rejected
+  })
+  const start = vi.spyOn(useAppStore.getState(), 'launchAgent')
+  await dom.render(<NewTabSurface tabGroupId={groupId} focusProject={{ spaceIds, target,
+    current: () => true, valid: () => true, checkLocations: null, onMaterialized: vi.fn() }} />)
+  await dom.click('.launcher-launch-button')
+  await act(async () => { await expect(start.mock.results[0]!.value).rejects.toThrow('Not applied') })
+  await dom.render(null)
+  const placement = { ...launch.mock.calls[0]![0].launcher!, displayWorkspaceId: workspace.id, groupId }
+  const { tabId, regionId } = placement
+  expect(launch).toHaveBeenCalledOnce()
+  launch.mockClear()
+  // Read the durable graph through a fresh owner. The original in-memory
+  // Launcher must not furnish any of the identity checks below.
+  const stored = await new AgentMuxSpatialStateStore(file).readForLayout()
+  const workbench = desktopWorkbenchFromSpatial(stored!.graph)
+  const tab = hydratePersistedTab(workbench.tabs[tabId]!)
+  useAppStore.setState({ tabs: { [tabId]: tab }, layouts: workbench.layouts })
+  const retry = () => useAppStore.getState().launchAgent('codex', prompt, groupId, { tabId, regionId })
+  return { placement, tab, key, target, launch, report, retry }
+}
+
+function observePendingRequest(launch: Awaited<ReturnType<typeof failedCreation>>['launch']) {
+  let original: ReturnType<typeof restoredPendingAgentLaunches>[string]['request']
+  launch.mockImplementationOnce(async input => {
+    const saved = JSON.parse(localStorage.getItem(WORKBENCH_USER_STATE_KEY)!).state
+    original = restoredPendingAgentLaunches(saved.pendingAgentLaunches)[input.agentSessionId!]?.request
+    throw Error('Lost reply')
+  })
+  return () => original
+}
+
+it('retains the exact original retry before dispatch even after another task takes the project shortcut', async () => {
+  const { placement, key, launch, report, retry } = await failedCreation(true)
+  const newer = useLauncherState.getState().drafts[key]!.focusProject!.placement!
+  expect(newer.regionId).not.toBe(placement.regionId)
+  const failureAt = (regionId: string) => expect.objectContaining({ lifecycle: expect.objectContaining({ regionId }) })
+  expect(report).toHaveBeenCalledWith(expect.any(Error), failureAt(placement.regionId))
+  expect(report).not.toHaveBeenCalledWith(expect.any(Error), failureAt(newer.regionId))
+  let scans = 0
+  const unrelated = Object.fromEntries(Array.from({ length: 128 }, (_, index) =>
+    ['other-' + index, { note: '', browser: '', prompt: 'Other input' }]))
+  useLauncherState.setState({ drafts: new Proxy({ ...useLauncherState.getState().drafts, ...unrelated }, {
+    ownKeys(drafts) { scans++; return Reflect.ownKeys(drafts) }
+  }) })
+  scans = 0
+  const set = localStorage.setItem.bind(localStorage)
+  const write = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+    if (name === WORKBENCH_USER_STATE_KEY && Object.keys(JSON.parse(value).state.pendingAgentLaunches).length)
+      throw Error('Cannot save pending request')
+    set(name, value)
+  })
+  await expect(retry()).rejects.toThrow('Cannot save pending request')
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.draft(placement.regionId)).toBe(prompt)
+  expect(useAppStore.getState().tabs[placement.tabId]?.regions[placement.regionId]?.kind).toBe('launcher')
+  expect(scans).toBe(0)
+  write.mockRestore()
+  const observed = observePendingRequest(launch)
+  await expect(retry()).rejects.toThrow('Lost reply')
+  expect(launch).toHaveBeenCalledOnce()
+  expect(observed()).toMatchObject({ createOperationId: launch.mock.calls[0]![0].createOperationId,
+    prompt, launcher: { tabId: placement.tabId, regionId: placement.regionId } })
+  expect(useLauncherState.getState().drafts[key]?.focusProject?.placement).toEqual(newer)
+})
+
+it('refuses a different owner during the input handshake without losing the restored draft', async () => {
+  const { placement, launch, retry } = await failedCreation()
+  const original = useAppStore.getState().spaceZoneBindings
+  vi.spyOn(api.sessions, 'readInputEpoch').mockImplementationOnce(async () => {
+    useAppStore.setState({ spaceZoneBindings: { ...original, [zoneId]: { ...original[zoneId]!, spaceId: 'another-project' } } })
+    return null
+  })
+  await expect(retry()).rejects.toThrow('original Topic directory')
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.draft(placement.regionId)).toBe(prompt)
+  useAppStore.setState({ spaceZoneBindings: original })
+  await expect(retry()).rejects.toThrow('Not applied')
+  expect(launch).toHaveBeenCalledOnce()
+})
+
+it('keeps a pre-upgrade address-only shortcut eligible for a checkpoint without consuming its private input', async () => {
+  const { placement, tab, target, launch, retry } = await failedCreation()
+  const surface = tab.regions[placement.regionId]
+  if (surface?.kind !== 'launcher') throw Error('Expected original Launcher')
+  const { focusOrigin: _oldVersion, ...old } = surface
+  useAppStore.setState({ tabs: { [tab.id]: { ...tab, regions: { [placement.regionId]: old } } } })
+  const legacy = earlierTopicInputId(target)!
+  useLauncherState.setState({ drafts: { [legacy]: { browser: '', note: '', prompt: 'Earlier private input', focusProject: { placement } } } })
+  const observed = observePendingRequest(launch)
+  await expect(retry()).rejects.toThrow('Lost reply')
+  expect(observed()?.prompt).toBe(prompt)
+  expect(useLauncherState.getState().drafts[legacy]?.prompt).toBe('Earlier private input')
+})
