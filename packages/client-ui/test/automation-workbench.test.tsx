@@ -405,3 +405,36 @@ it('uses the loaded selection only for batches and extends a selected target as 
   expect(preview).toContain('Third')
   expect(preview).not.toContain('Second')
 })
+
+it('clears a search without silently expanding the selected recipient or the batch scope', async () => {
+  props.hosts = [host('host-a', [rule('Alpha'), rule('Beta')])]
+  draw()
+  await click(find('.aw-directory [data-level=item]'))
+  await click(action('Search and filter'))
+  const search = find('input[type=search]') as HTMLInputElement
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'alpha')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click(action('Search and filter'))
+  await click(action('Clear filters'))
+  expect(all('.aw-rule')).toHaveLength(1)
+  expect(find('.aw-rule').textContent).toContain('Alpha')
+  await click(find('.aw-directory button'))
+  expect(all('.aw-rule')).toHaveLength(2)
+})
+
+it('keeps identical public titles distinguishable in the list, batch and frozen confirmation', async () => {
+  const a = rule('Weekly review')
+  const b = { ...a, ref: { ...a.ref, kind: 'schedule' as const, scheduleId: 'other-schedule' } }
+  const controller = batch([a, b])
+  props = { ...props, hosts: [host('host-a', [a, b])], batch: controller }
+  draw()
+  expect(all('.aw-rule')[1]!.textContent).toContain('other-schedule')
+  await click(action('Batch actions'))
+  expect(all('.aw-item')[1]!.textContent).toContain('other-schedule')
+  await click(action('Select all'))
+  await click(action('Preview · 2'))
+  expect(all('.aw-item')[1]!.textContent).toContain('other-schedule')
+  expect(controller.apply).not.toHaveBeenCalled()
+})

@@ -317,7 +317,7 @@ it.each(['selection', 'preview', 'checkpoint', 'exclusion-save-failure', 'rename
     .toMatchObject({ runtimeId: 'first', host: { id: 'peer', label: 'New label' } })
 })
 
-it('pins refresh to the authenticated page when transport metadata lacks a Runtime and retires a rejected selection', async () => {
+it.each([false, true])('pins refresh to the authenticated page when the transport omits the Runtime (target filter %s)', async filtered => {
   seedMoteWorkface()
   const peer = { kind: 'ssh' as const, id: 'peer', hostname: 'original', label: 'Peer' }
   useAppStore.setState({ config: { ...moteConfig, hosts: [...moteConfig.hosts, peer] },
@@ -333,12 +333,20 @@ it('pins refresh to the authenticated page when transport metadata lacks a Runti
     return { rows: [rule('schedule', title)], asOf: 1, coverage: [], ownerRuntimeId: title }
   }) as typeof api.automation.workspace)
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  if (filtered) await dom.click('.aw-directory button[data-level="item"]:last-of-type')
   await dom.click('.aw-rule[title^="Original"]')
   await dom.click('button[aria-label="Refresh"]')
   expect(dom.container.querySelector('.aw-detail')).toBeNull()
-  expect(dom.container.textContent).toContain('Healthy')
+  if (!filtered) expect(dom.container.textContent).toContain('Healthy')
   await dom.click('button[aria-label="Refresh"]')
   expect(reads).toEqual([undefined, 'Original', undefined])
+  if (filtered) {
+    expect(dom.container.querySelector('.aw-rule')).toBeNull()
+    expect(dom.container.textContent).toContain('Target unavailable')
+    expect(dom.container.querySelector<HTMLButtonElement>('.aw-bulk')!.disabled).toBe(true)
+    await dom.click('.aw-directory button')
+    expect(dom.container.textContent).toContain('Healthy')
+  }
   expect(dom.container.textContent).toContain('Replacement')
   expect(dom.container.querySelector('.aw-detail')).toBeNull()
 })
