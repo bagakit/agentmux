@@ -23,8 +23,8 @@ import { describe, expect, it } from 'vitest'
  * 1. SDK 确实以 `forced` 作为 `stop` 的一种结局——推翻「没有强制路径」的那件事实本身。
  *    直接读 SDK 的类型声明，不手抄一份枚举：手抄的那份会和上游一起漂，而漂的时候它不会响
  *    （记忆 constant-copies-outside-the-build-graph）。
- * 2. Core 自己不发信号阶梯。`signalTerminal` 只放行 SIGINT，且整个 `packages/core/src`
- *    里不出现 SIGKILL/SIGTERM 这类名字——出现了就说明有人开始自建第二条路。
+ * 2. Core 停止路径不自建终止信号阶梯。公开中断操作的信号范围由
+ *    capsule-terminal-preparation.test.ts 经真实 Client 与 adapter 验证。
  *
  * **本文件红的时候不一定是缺陷。** 如果上游哪天真的把强制从 `stop` 里拿走了，第 1 条会红，
  * 那时该做的是重新回答「谁来负责杀不掉的进程」，而不是把这条判据删掉了事。如果第 2 条红了，
@@ -102,17 +102,5 @@ describe('停止的强制阶梯归 daemon 所有', () => {
     }
     expect(checked, '一个停止路径函数都没扫到').toBeGreaterThan(0)
     expect(offenders, 'Run 停止路径上出现了终止信号——先回答「daemon 的 graceful+forced 为什么不够」').toEqual([])
-  })
-
-  it('signalTerminal 只放行 SIGINT——它是这条路上唯一的信号，且语义是回合级 Ctrl-C', () => {
-    const text = readFileSync(join(coreSrc, 'client.ts'), 'utf8')
-    const body = text.match(/async signalTerminal\([^)]*\)[^{]*\{([\s\S]*?)\n  \}/)?.[1]
-    expect(body, 'client.ts 里找不到 signalTerminal——这条判据在问空气').not.toBeUndefined()
-    // `SIG[A-Z]+` 会顺手吃掉错误码 `SIGNAL_UNSUPPORTED`——那不是一个信号名。这里点名真实存在的
-    // 信号，而不是「SIG 开头的任意大写串」。
-    const signals = [...body!.matchAll(/\bSIG(?:INT|KILL|TERM|QUIT|HUP|USR[12]|STOP|CONT)\b/g)]
-      .map((match) => match[0])
-    // 钉死集合而不是 `.includes('SIGINT')`：放宽到第二个信号正是这条判据要拦的那件事。
-    expect([...new Set(signals)]).toEqual(['SIGINT'])
   })
 })

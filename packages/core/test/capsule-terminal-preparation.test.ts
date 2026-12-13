@@ -81,7 +81,6 @@ async function fixture(stored?: AgentMuxStoredAgentSession, prepareExecutionEnvi
   await inner.registry.load('local')
   inner.connected = true
   const runs = new Map<string, RunInfo>()
-  const close = vi.fn()
   const sdk = {
     list: vi.fn(async () => { throw new Error('Unrelated inventory must not be consulted.') }),
     observeCreation: vi.fn(async (operationKey: string) => ({ observation: runs.has('original-run')
@@ -97,9 +96,10 @@ async function fixture(stored?: AgentMuxStoredAgentSession, prepareExecutionEnvi
       runs.set(run.id, run)
       return structuredClone(run)
     }),
-    attachRecoverableStop: vi.fn(async (_operation: unknown, _afterByte: number) => ({
-      attachment: { close },
-      stop: { run: { ...info('original-run'), pid: null, state: { type: 'exited', code: 0 } }, receipt: { disposition: 'graceful' } },
+    interrupt: vi.fn(async (id: string) => ({ run: info(id), receipt: { signal: 'interrupt' } })),
+    stop: vi.fn(async (_operation: unknown) => ({
+      run: { ...info('original-run'), pid: null, state: { type: 'exited', code: 0 } },
+      receipt: { disposition: 'graceful' },
     })),
   }
   const native = inner.kernel as unknown as {
@@ -110,7 +110,7 @@ async function fixture(stored?: AgentMuxStoredAgentSession, prepareExecutionEnvi
   native.runtime = { daemonInstanceId: 'original-native-owner', runtimeId: 'private-runtime', buildId: 'fixture', protocolGeneration: 1 }
   const events: AgentMuxClientEvent[] = []
   client.onEvent((event) => events.push(event))
-  return { client, inner, adapter: inner.kernel, sdk, runs, native, close, events }
+  return { client, inner, adapter: inner.kernel, sdk, runs, native, events }
 }
 
 describe('Capsule terminal preparation consumes the original Native seams', () => {
@@ -165,7 +165,7 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
     expect(f.sdk.list).not.toHaveBeenCalled()
     expect(f.sdk.status).not.toHaveBeenCalled()
     expect(f.sdk.start).not.toHaveBeenCalled()
-    expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
+    expect(f.sdk.stop).not.toHaveBeenCalled()
   })
 
   it('reads only the exact bound Run and rejects matching program arguments with another full specification', async () => {
@@ -242,7 +242,7 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
     expect(f.sdk.status.mock.calls).toEqual([['original-run']])
     expect(f.sdk.list).not.toHaveBeenCalled()
     expect(f.sdk.start).not.toHaveBeenCalled()
-    expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
+    expect(f.sdk.stop).not.toHaveBeenCalled()
   })
 
   it('refuses to relabel a current Agent Session Run as a prepared raw Terminal', async () => {
@@ -266,7 +266,19 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
       code: 'RUN_KIND_MISMATCH',
     })
     expect(f.sdk.start).not.toHaveBeenCalled()
-    expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
+    expect(f.sdk.stop).not.toHaveBeenCalled()
+  })
+
+  it('interrupts only the original Run with SIGINT and rejects every other signal without stopping it', async () => {
+    const f = await fixture()
+    const run = { runId: 'original-run' }
+    for (const signal of ['SIGKILL', 'SIGTERM', 'SIGQUIT', 'SIGHUP', 'SIGUSR1', 'SIGUSR2', 'SIGSTOP', 'SIGCONT', 'other']) {
+      await expect(f.client.signalTerminal(run, signal)).rejects.toMatchObject({ code: 'SIGNAL_UNSUPPORTED' })
+    }
+    expect(f.sdk.interrupt).not.toHaveBeenCalled()
+    await f.client.signalTerminal(run, 'SIGINT')
+    expect(f.sdk.interrupt).toHaveBeenCalledExactlyOnceWith(run.runId)
+    expect(f.sdk.stop).not.toHaveBeenCalled()
   })
 
   it('prepares Stop without effects and submits the original owner operation and exact Run unchanged', async () => {
@@ -277,20 +289,18 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
       ownerInstanceId: 'original-native-owner',
     })
     expect(token.operationId).toEqual(expect.any(String))
-    expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
+    expect(f.sdk.stop).not.toHaveBeenCalled()
     f.native.runtime = { ...f.native.runtime, daemonInstanceId: 'replacement-native-owner' }
     await f.client.stopPreparedTerminal(structuredClone(token))
-    expect(f.sdk.attachRecoverableStop.mock.calls).toEqual([
+    expect(f.sdk.stop.mock.calls).toEqual([
       [
         {
           runId: 'original-run',
           daemonInstance: 'original-native-owner',
           operationKey: token.operationId,
         },
-        0,
       ],
     ])
-    expect(f.close).toHaveBeenCalledTimes(1)
     expect(f.events.filter((event) => event.type === 'run-removed')).toMatchObject([
       { run: { runId: 'original-run' } },
     ])
@@ -307,11 +317,11 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
     const forged = { ...token, run: { ...token.run, pid: run.pid } }
     await expect(f.client.stopPreparedTerminal(forged))
       .rejects.toMatchObject({ code: 'INVALID_TERMINAL_PREPARATION' })
-    expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
+    expect(f.sdk.stop).not.toHaveBeenCalled()
     await f.client.stopPreparedTerminal(token)
-    expect(f.sdk.attachRecoverableStop).toHaveBeenCalledExactlyOnceWith({
+    expect(f.sdk.stop).toHaveBeenCalledExactlyOnceWith({
       runId: 'original-run', daemonInstance: 'original-native-owner', operationKey: token.operationId
-    }, 0)
+    })
   })
 
   it('retains an unknown original Stop without a replacement key, retry, or false removal event', async () => {
@@ -323,21 +333,19 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
       undefined,
       { disposition: 'unknown', confirmedInputBytes: null },
     )
-    f.sdk.attachRecoverableStop.mockRejectedValueOnce(failure)
+    f.sdk.stop.mockRejectedValueOnce(failure)
     await expect(f.client.stopPreparedTerminal(token)).rejects.toBe(failure)
-    expect(f.sdk.attachRecoverableStop.mock.calls).toEqual([
+    expect(f.sdk.stop.mock.calls).toEqual([
       [
         {
           runId: token.run.runId,
           daemonInstance: token.ownerInstanceId,
           operationKey: token.operationId,
         },
-        0,
       ],
     ])
     expect(f.inner.stopRequestedRuns.has(token.run.runId)).toBe(false)
     expect(f.events.some((event) => event.type === 'run-removed')).toBe(false)
-    expect(f.close).not.toHaveBeenCalled()
     expect(f.sdk.start).not.toHaveBeenCalled()
   })
 
@@ -359,7 +367,7 @@ describe('Capsule terminal preparation consumes the original Native seams', () =
         code: 'INVALID_TERMINAL_PREPARATION',
       })
     expect(f.sdk.start).not.toHaveBeenCalled()
-    expect(f.sdk.attachRecoverableStop).not.toHaveBeenCalled()
+    expect(f.sdk.stop).not.toHaveBeenCalled()
   })
 })
 
