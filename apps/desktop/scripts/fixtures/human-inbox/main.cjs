@@ -28,7 +28,7 @@ app.whenReady().then(async () => {
       async function capture(name) {
         for (const theme of ['dark', 'light']) {
           await read('window.inboxProof.theme("' + theme + '")')
-          await until('[...document.querySelectorAll(".human-connector-icon img")].every(img => img.complete && img.naturalWidth > 0)')
+          await read('Promise.all([...document.querySelectorAll(".human-context-surface img")].filter(img => img.getClientRects().length).map(img => img.decode())).then(() => true)')
           await settle()
           const file = name + '-' + theme + '-' + width + '.png'
           fs.writeFileSync(path.join(evidence, file), (await win.webContents.capturePage()).toPNG())
