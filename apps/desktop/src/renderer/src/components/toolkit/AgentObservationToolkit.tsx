@@ -62,8 +62,10 @@ function FleetObservation({ scope, active, revision, ...view }: ReaderProps & { 
   const machine = scope.kind === 'machine'
   useEffect(() => {
     setReading(undefined)
-    if (active) return observeFleet(machine ? undefined :
-      signal => agentMuxOutput(useAppStore.getState().sessions, executorId, signal), setReading)
+    if (!active) return
+    const cutoffs = new Map<string, number>()
+    return observeFleet(machine ? undefined :
+      signal => agentMuxOutput(useAppStore.getState().sessions, executorId, signal, cutoffs), setReading)
   }, [active, machine, executorId, revision])
   const label = machine ? 'This machine · All executors' : 'AgentMux · ' + (executorId ?? 'All executors')
   const sample = reading && 'snapshot' in reading ? reading.snapshot : undefined
@@ -100,6 +102,11 @@ function SessionObservation({ scope, active, revision, metricName, ...view }: Re
     if (!hostId || !agentSessionId || !providerId || !nativeSessionId) return
     let expiry: ReturnType<typeof setTimeout> | undefined
     setOffline(undefined)
+    let retry: ReturnType<typeof setTimeout> | undefined
+    function disconnected() {
+      setOffline(key)
+      retry ??= setTimeout(view.refresh, OUTPUT_BUCKET_MS)
+    }
     const stop = observeModelUsage({ hostId, agentSessionId, providerId, nativeSessionId }, usage => {
       clearTimeout(expiry)
       const sample = usage.turn?.samples.at(-1)
@@ -108,8 +115,8 @@ function SessionObservation({ scope, active, revision, metricName, ...view }: Re
       const receivedAt = Date.now()
       setReading({ key, usage, expired, receivedAt })
       if (!expired && !usage.turn?.ended) expiry = setTimeout(() => setReading({ key, usage, expired: true, receivedAt }), 60000 - age)
-    }, cause => { clearTimeout(expiry); setReading({ key, detail: presentError(cause) }) }, () => setOffline(key))
-    return () => { stop(); clearTimeout(expiry) }
+    }, cause => { clearTimeout(expiry); setReading({ key, detail: presentError(cause) }) }, disconnected)
+    return () => { stop(); clearTimeout(expiry); clearTimeout(retry) }
   }, [active, key, agentSessionId, hostId, providerId, nativeSessionId])
   const current = reading?.key === key && active ? reading : undefined
   const usage = current?.usage
@@ -150,18 +157,18 @@ function SessionObservation({ scope, active, revision, metricName, ...view }: Re
   }
   const [now, setNow] = useState(0)
   useEffect(() => {
-    if (!active || metricName !== 'fleet') return
+    if (!active || metricName !== 'fleet' || offline === key) return
     const timer = setInterval(() => setNow(Date.now()), OUTPUT_BUCKET_MS)
     return () => clearInterval(timer)
-  }, [active, metricName])
-  const sample = metricName === 'fleet' && usage && current?.receivedAt !== undefined && providerId && nativeSessionId
+  }, [active, metricName, offline, key])
+  const sample = metricName === 'fleet' && offline !== key && usage && current?.receivedAt !== undefined && providerId && nativeSessionId
     ? fleetOutput([{ usage, receivedAt: current.receivedAt, source: nativeSessionId, provider: providerId }],
       Math.max(now, current.receivedAt), false) : undefined
-  const metric = metricName === 'fleet' ? fleetMetric(agent?.label ?? 'Session', sample, !usage ? detail : undefined)
+  const metric = metricName === 'fleet' ? fleetMetric(agent?.label ?? 'Session', sample, offline === key ? 'Automatic updates unavailable. Retrying…' : !usage ? detail : undefined)
     : metricName === 'decode' ? decoding : sessionMetric
   return <Observation {...view} metric={metric}>
         <p className="performance-note">{agent ? [scope.kind === 'session' ? 'Pinned' : 'Focused', agent.label, agent.providerLabel, agent.hostId].join(' · ') : detail}</p>
-        {offline === key && <p className="performance-note">Automatic updates unavailable. Refresh to retry.</p>}
+        {offline === key && metricName !== 'fleet' && <p className="performance-note">Automatic updates unavailable. Retrying…</p>}
         {metricName === 'fleet' && <FleetOutput sample={sample} metric={metric} />}
         {turn && <section className="usage-speed" aria-label="Active output estimate">
           <div className="usage-speed__head"><span>{turn.ended ? 'Measured average' : paused ? 'Waiting' : 'Recent speed'}</span>

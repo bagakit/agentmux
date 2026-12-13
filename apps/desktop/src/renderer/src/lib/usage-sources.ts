@@ -5,7 +5,7 @@ type Scope = { hostId?: string; executorId?: string; providerId?: string }
 
 /** Session aliases are display identities. One native owner per Host and Provider
  * can contribute once. Attribution to an executor requires exclusive ownership. */
-export function usageSources(sessions: readonly SessionSnapshot[], scope: Scope, since?: number) {
+export function usageSources(sessions: readonly SessionSnapshot[], scope: Scope, cutoffs?: ReadonlyMap<string, number>) {
   const selected = new Map<string, { updated: number; target: UsageTarget }>()
   const ambiguous = new Set<string>()
   let unknown = 0, shared = 0
@@ -15,6 +15,7 @@ export function usageSources(sessions: readonly SessionSnapshot[], scope: Scope,
     const { providerId, nativeHandle: source, semanticStatus: status } = session
     if (scope.hostId && hostId !== scope.hostId || scope.providerId && providerId !== scope.providerId) continue
     const matches = !scope.executorId || session.executorId === scope.executorId
+    const since = cutoffs?.get(hostId)
     if (matches && since !== undefined && Math.max(session.updatedAt, session.agentSessionUpdatedAt, status?.observedAt ?? 0) < since &&
         status?.state !== 'working' && status?.state !== 'waiting' && status?.state !== 'blocked' &&
         !(session.processState === 'running' && !status)) continue

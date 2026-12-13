@@ -27,13 +27,18 @@ export function fleetOutput(reports: Report[], now: number, partial: boolean) {
   return outputThroughput(events, now, providers.length, providers, partial)
 }
 
-export async function agentMuxOutput(sessions: readonly SessionSnapshot[], executorId: string | undefined, signal: AbortSignal) {
-  const { targets, unknown, shared } = usageSources(sessions, executorId ? { executorId } : {}, Date.now() - OUTPUT_WINDOW_MS)
+export async function agentMuxOutput(sessions: readonly SessionSnapshot[], executorId: string | undefined, signal: AbortSignal,
+  cutoffs: Map<string, number>) {
+  // A remote Host can be behind the display clock. Until its own observation
+  // provides a conservative cutoff, retain its candidates.
+  cutoffs.set('local', Date.now() - OUTPUT_WINDOW_MS)
+  const { targets, unknown, shared } = usageSources(sessions, executorId ? { executorId } : {}, cutoffs)
   const reports: Report[] = []
   let partial = unknown + shared > 0
   for await (const result of readUsageSources(targets, signal)) {
     if (result.status === 'rejected') { partial = true; continue }
     const { usage, target, receivedAt } = result.value
+    if (target.hostId !== 'local') cutoffs.set(target.hostId, usage.observedAt - OUTPUT_WINDOW_MS)
     reports.push({ usage, receivedAt, provider: target.providerId, source: String(reports.length) })
   }
   return fleetOutput(reports, Date.now(), partial)
