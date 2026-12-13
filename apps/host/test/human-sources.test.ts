@@ -108,6 +108,12 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   const recent = await cli('history',{source,recent:true,limit:1})
   expect(recent).toEqual({source,events:[second],next:second.sequence})
   expect(await cli('history',{source,recent:true,after:recent.next})).toEqual({source,events:history.events,next:null})
+  const sent = {source,recent:true,bodies:true,order:'sent',limit:1}
+  const newest = await cli('history',sent)
+  expect(newest).toMatchObject({events:[{text:content,at:range.from+200,sequence}],next:sequence})
+  expect((await cli('sources',{source,previews:true,order:'sent'})).sources[0].latest).toEqual(history.events[0])
+  expect(await cli('history',{...sent,after:newest.next,beforeAt:newest.events[0].at}))
+    .toMatchObject({events:[{text:'second',sequence:second.sequence}],next:null})
   expect(requests).toEqual(['','private-cursor'])
   expect(await cli('source',{source,enabled:true,retention:'full',continuous:true})).toMatchObject({continuous:true})
   expect((await cli('source',{source,enabled:true,retention:'full',continuous:false})).continuous).toBeFalsy()

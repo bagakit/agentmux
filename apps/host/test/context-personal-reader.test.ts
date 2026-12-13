@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ContextSignal, ContextSource } from '@agentmux/core'
 import { ContextMux } from '../src/context/amux/index.js'
@@ -168,6 +168,10 @@ it('limits receipts per version and keeps preview and batch lookups indexed as t
   expect(list.next).toEqual(list.sources.at(-1)?.source)
   expect(list.sources[0]?.latest?.sequence).toBe(10001)
   expect(list.sources[0]?.savedSpan).toEqual({ earliestAt: 1, latestAt: 10000 })
+  // The first preview page also checks once for the optional avatar table.
+  expect(prepare.mock.calls).toHaveLength(2)
+  prepare.mockClear()
+  expect(await owner.call('context.sources',{previews:true},person)).toEqual(list)
   expect(prepare.mock.calls).toHaveLength(1)
   const sourcePlan = db.prepare('EXPLAIN QUERY PLAN '+prepare.mock.calls[0]![0]).all().map(row=>String(row.detail))
   expect(sourcePlan.filter(step=>/SEARCH .*COVERING INDEX by_personal_at /.test(step))).toHaveLength(2)
@@ -185,4 +189,91 @@ it('limits receipts per version and keeps preview and batch lookups indexed as t
   expect(plans.filter(step=>/SEARCH .*INDEX (?:by_personal|by_channel) /.test(step))).toHaveLength(4)
   expect(plans.some(step=>/SEARCH .*INDEX hook_versions /.test(step))).toBe(true)
   expect(plans.filter(step=>/SCAN (?:signals|personal_signals|hook_hits)\b|TEMP B-TREE/.test(step))).toEqual([])
+})
+
+it('keeps backfills behind live messages across both archives, including ties, edits, Hooks and a reopen', async () => {
+  const { store, owner, watch, add, open, close } = setup()
+  const push = watch('sub')
+  push([signal('live',95), signal('shared',90), signal('also-shared',90)])
+  const full = { ...signal('private',90), text:'x'.repeat(300) }
+  store.append(store.sources.access(source),null,{cursor:'a',more:false,
+    events:[full, signal('backfill',10), signal('epoch-a',0), signal('epoch-b',0)]})
+  add(other,'metadata')
+  store.append(store.sources.access(other),null,{cursor:'a',more:false,events:[signal('live',500)]})
+  const input = { source, order:'sent', recent:true, bodies:true, limit:2 } as const
+  const previews = { previews:true, order:'sent' } as const
+  const listed = await owner.call('context.sources',previews,person)
+  const exact = (await owner.call('context.sources',{...previews,source},person)).sources[0]!
+  expect(exact.latest).toMatchObject({ id:'live', at:95, sequence:1 })
+  expect(listed.sources).toContainEqual(exact)
+  expect(listed.sources.find(row => row.source.accountId === other.accountId)?.latest)
+    .toMatchObject({ id:'live', at:500, retained:'metadata', text:'' })
+  expect((await owner.call('context.sources',{source,previews:true},person)).sources[0]?.latest?.id).toBe('epoch-b')
+  const first = await owner.call('context.history',input,person)
+  expect(first.events.map(row => row.id)).toEqual(['live','private'])
+  expect(first.events[0]?.hooks).toMatchObject([{ subscriptionId:'sub', receiptId:1 }])
+  expect(first.events[1]).toMatchObject({ text:full.text, truncated:false })
+  expect(first.next).toBe(4)
+  const next = await owner.call('context.history',{...input,after:first.next!,beforeAt:90},person)
+  expect(next.events.map(row => row.id)).toEqual(['also-shared','shared'])
+  expect(next.next).toBe(2)
+  const range = { from:10, to:95 }
+  expect((await owner.call('context.history',{...input,limit:20,range,after:4,beforeAt:90},person)).events.map(row => row.id))
+    .toEqual(['also-shared','shared','backfill'])
+  store.append(store.sources.access(source),'a',{cursor:'b',more:false,events:[
+    { ...signal('backfill',999), edited:true, updatedAt:999, text:'edited' }, signal('new-tie',95), signal('old',5)
+  ]})
+  close()
+  const reopened = open()
+  expect((await reopened.owner.call('context.sources',{...previews,source},person)).sources[0]?.latest)
+    .toMatchObject({ id:'new-tie', at:95 })
+  const rest = await reopened.owner.call('context.history',{...input,limit:3,after:next.next!,beforeAt:90},person)
+  expect(rest.events.map(row => [row.id,row.at])).toEqual([['backfill',10],['old',5],['epoch-b',0]])
+  expect(rest.events[0]?.text).toBe('edited')
+  expect(rest.next).toBe(7)
+  const last = await reopened.owner.call('context.history',{...input,after:rest.next!,beforeAt:0},person)
+  expect(last.events.map(row => row.id)).toEqual(['epoch-a'])
+  expect(last.next).toBeNull()
+})
+
+it('seeks directly into tied and older sent times with bounded reads as unrelated history grows', async () => {
+  const { store, owner, db, watch } = setup()
+  watch('sub')([signal('live',100), signal('tie',50)])
+  store.append(store.sources.access(source),null,{cursor:'a',more:false,events:[
+    signal('boundary',50), ...Array.from({length:25},(_,i) => signal('message'+i, i))
+  ]})
+  const input = { source, recent:true, order:'sent', after:3, beforeAt:50, limit:20 } as const
+  async function measure() {
+    const state = db.prepare('PRAGMA data_version').get()
+    const prepare = vi.spyOn(DatabaseSync.prototype,'prepare')
+    const all = vi.spyOn(StatementSync.prototype,'all')
+    const list = await owner.call('context.sources',{previews:true,order:'sent'},person)
+    const page = await owner.call('context.history',input,person)
+    const sql = prepare.mock.calls.map(([query])=>query)
+    const bytes = all.mock.results.map(row => Buffer.byteLength(JSON.stringify(row.value)))
+    const rows = all.mock.results.map(row => row.value.length)
+    all.mockRestore()
+    prepare.mockRestore()
+    expect(db.prepare('PRAGMA data_version').get()).toEqual(state)
+    expect(list.sources[0]?.latest?.id).toBe('live')
+    expect(page.events.map(row => row.id)).toEqual(['tie',...Array.from({length:19},(_,i) => 'message'+(24-i))])
+    const plans = sql.flatMap(query => db.prepare('EXPLAIN QUERY PLAN '+query).all().map(row=>String(row.detail)))
+    expect(plans.filter(step=>/SCAN (?:signals|personal_signals)\b|TEMP B-TREE/.test(step))).toEqual([])
+    for (const index of ['by_channel_at','by_personal_at']) {
+      const searches = plans.filter(step=>step.includes('INDEX '+index+' '))
+      expect(searches.some(step=>step.includes('rowid<?'))).toBe(true)
+      expect(searches.some(step=>step.includes('<expr><?'))).toBe(true)
+    }
+    // One source, one tied message, nineteen earlier messages plus lookahead,
+    // and one Hook receipt list per visible version.
+    expect(rows).toEqual([1,1,20,20])
+    return { bytes, rows, statements:sql.length }
+  }
+  await owner.call('context.sources',{order:'sent',previews:true},person)
+  const small = await measure()
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 10000)
+    INSERT INTO personal_signals(seq,source,native,data)
+    SELECT i+28,(SELECT source FROM signals LIMIT 1),'x'||i,
+      json_object('id','x'||i,'kind','text','senderId','a','at',50+i%2,'text','stored') FROM n`)
+  expect(await measure()).toEqual(small)
 })

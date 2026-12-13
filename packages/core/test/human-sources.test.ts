@@ -121,6 +121,9 @@ it('discovers each local-only source method in the group, offline help and modul
   expect(agentMuxCommandHelp('context.subscribe', 'full')).toContain('expectedRetention')
   expect(guide).toContain('expectedRetention')
   expect(guide).toContain('expectedPolicy')
+  expect(guide).toContain('beforeAt')
+  expect(agentMuxCommandHelp('context.history', 'full')).toContain('beforeAt')
+  expect(agentMuxCommandHelp('context.sources', 'full')).toContain('order:"sent"')
   for (const field of ['page.received', 'page.written']) {
     expect(guide).toContain(field)
     expect(agentMuxCommandHelp('context.collect', 'full')).toContain(field)
@@ -210,6 +213,12 @@ it('keeps all personal methods behind the authenticated local user at the Unix s
     expect(cli.code, cli.stdout + cli.stderr).toBe(0)
     expect(JSON.parse(cli.stdout).result).toEqual(history)
     expect(call).toHaveBeenCalledTimes(methods.length + 1)
+    const sent = { source, recent:true, bodies:true, order:'sent', after:1, beforeAt:1500 }
+    const sentCli = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'context', 'history', '--input', '-'],
+      objectCliEnvironment(f.root), JSON.stringify(sent), 30_000)
+    expect(sentCli.code, sentCli.stdout + sentCli.stderr).toBe(0)
+    expect(JSON.parse(sentCli.stdout).result).toEqual(history)
+    expect(call).toHaveBeenLastCalledWith('context.history', sent, expect.anything())
   } finally {
     await server.stop()
     await f.close()
@@ -374,4 +383,31 @@ it('binds newest-first cursors and bounded exact-version receipts to personal hi
     expect(() => result('context.history', { ...history, events:[{ ...preview, ...bad }] }, request)).toThrow()
   const full = { ...history, events:[{ ...preview, hooks:hooks.slice(0,5), moreHooks:true }] }
   expect(result('context.history', full, request)).toEqual(full)
+})
+
+it('uses the exact sent timestamp and sequence together for conversation order', () => {
+  const base = { source, recent:true, order:'sent' } as const
+  const cursor = { ...base, beforeAt:1200, after:2 }
+  for (const request of [base, cursor, { ...cursor, beforeAt:0 }])
+    expect(params('context.history', request)).toEqual(request)
+  for (const bad of [{ order:'sent' }, { recent:true, beforeAt:1200, after:2 }, { ...base, order:'local' },
+    { ...base, after:2 }, { ...base, beforeAt:1200 }, { ...cursor, after:0 },
+    ...[-1, 0.5, 2 ** 53, undefined, null, '1'].map(beforeAt => ({ ...cursor, beforeAt }))])
+    expect(() => params('context.history', { source, ...bad })).toThrow()
+  const tie = { ...preview, sequence:1, at:1200 }
+  const page = { source, events:[tie, preview], next:preview.sequence }
+  expect(parseRpcNativeResult('context.history', page, cursor)).toEqual(page)
+  for (const events of [[{ ...tie, at:1201 }], [{ ...tie, sequence:2 }], [{ ...tie, sequence:3 }],
+    [tie, { ...preview, sequence:1 }], [preview, tie], [tie, { ...preview, at:1200 }]])
+    expect(() => result('context.history', { source, events, next:null }, cursor)).toThrow()
+  expect(() => result('context.history', { ...page, next:tie.sequence }, cursor)).toThrow()
+  const request = params('context.sources', { source, previews:true, order:'sent' })
+  for (const bad of [{ order:'sent' }, { previews:true, order:'at' }, { previews:true, beforeAt:0 }])
+    expect(() => params('context.sources', bad)).toThrow()
+  const latest = { ...status, latest:tie, savedSpan:{ earliestAt:1000, latestAt:1200 } }
+  const list = { sources:[latest], next:null }
+  expect(parseRpcNativeResult('context.sources', list, request)).toEqual(list)
+  const earlier = { sources:[{ ...latest, latest:preview }], next:null }
+  expect(() => result('context.sources', earlier, request)).toThrow()
+  expect(result('context.sources', earlier, { source, previews:true })).toEqual(earlier)
 })

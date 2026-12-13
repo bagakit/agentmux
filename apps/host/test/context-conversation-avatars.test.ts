@@ -56,6 +56,7 @@ it('hydrates pre-existing sources only on explicit collection and never sends an
   expect(receipt).not.toHaveProperty('avatarDataUrl')
   expect((await owner.call('context.sources',{},caller)).sources.some(v=>v.avatarDataUrl)).toBe(false)
   const single = await owner.call('context.sources',{source,previews:true},caller)
+  expect(await owner.call('context.sources',{source,previews:true,order:'sent'},caller)).toEqual(single)
   expect(single.sources).toMatchObject([{avatarDataUrl:avatar,revision:receipt.revision,latest:{text:'body'}}])
   expect((await previews()).sources.find(v => v.source.accountId === other.accountId)).not.toHaveProperty('avatarDataUrl')
   expect(() => parseUserContextResult('context.sources',single,{})).toThrow()
