@@ -486,7 +486,7 @@ it.each([false, true])('narrows a published supplement after one Session returns
   expect((await cold.list()).map(point => point.generationId)).toContain(childId)
   const { manifest, hash } = await cold.readManifest(childId, true)
   expect(manifest.gaps).toEqual(parent.gaps)
-  expect(manifest.sources).toEqual([{ ...source, members: remaining }])
+  expect(manifest.sources).toEqual([{ ...source, members: remaining, bindingDigests: { wanted: source.bindingDigests!.wanted } }])
   expect(manifest.retainedProviderCoverage).toEqual({ generationId: parent.generationId, manifestHash: parent.manifestHash })
   // The directory can return either ID first after the lost acknowledgement.
   const newest = await cold.readManifest(latest.generationId), before = await cold.readManifest(parent.generationId)

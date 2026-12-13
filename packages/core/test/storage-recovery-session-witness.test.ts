@@ -1,19 +1,23 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
+import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxStorageRecovery, restoreMissingRecoveryFile, snapshotRecoveryFile, type RecoveryManifest, type RecoverySource } from '../src/storage-recovery.js'
 import { planRecoveryCoverage } from '../src/storage-recovery-coverage.js'
 import { recoveryDigest, type RecoveryGap, type RecoveryMember } from '../src/storage-snapshot.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
+import { grokChunk, grokDone, grokUser } from './fixtures/grok-updates.js'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  vi.unstubAllEnvs()
 })
 
 const changed = { sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' }
@@ -116,7 +120,7 @@ async function fixture(mode: 'match' | 'tie' | 'older' | 'rebound' | 'previousNa
   return { root, owner, confirm, complete, old, oldDatabase, provider, covered, witness }
 }
 
-async function connectRecovery(f: Awaited<ReturnType<typeof fixture>>) {
+async function connectRecovery(f: { root: string; owner: AgentMuxStorageRecovery }) {
   const path = join(f.root, 'recovery.sock')
   const server = new AgentMuxControlServer({ socketPath: path, storageRecovery: f.owner })
   await server.start(); cleanups.push(() => server.stop())
@@ -125,13 +129,155 @@ async function connectRecovery(f: Awaited<ReturnType<typeof fixture>>) {
   return rpc
 }
 
+it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'between-sources', 'newer-native'] as const)(
+  'checks the original native bindings through Unix retention with a missing or mismatched Session database (%s)', async mode => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-cut-')))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+    vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
+    const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.sqlite'))
+    const client = new AgentMuxClient({ store, controlSocketPath: join(root, 'client.sock') })
+    cleanups.push(() => client.dispose())
+    const native = client.storageRecoverySources().find(source => source.id === 'provider.native')!
+    const withoutProof: RecoverySource = { id: native.id, async capture(output) {
+      const { revision, members, gaps } = await native.capture(output)
+      return { revision, members, gaps }
+    } }
+    const open = (provider = native) => {
+      const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [sessionRecoverySource(store), provider])
+      cleanups.push(() => owner.dispose())
+      return owner
+    }
+    const add = async (id: string) => {
+      const directory = join(root, id), sessionId = 'native-' + id, transcriptPath = join(directory, 'updates.jsonl')
+      const nativeHandle = { kind: 'provider' as const, providerId: 'grok' as const, sessionId, transcriptPath }
+      const session = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: id, providerId: 'grok', executorId: 'grok',
+        hostId: 'local', workspacePath: root, run: { runId: 'run-' + id }, retiredRuns: [], createdAt: 1, updatedAt: 1,
+        hookBindingId: 'binding-' + id, hookToken: 'token-' + id, nativeHandle })
+      await store.compareAndSwap(null, session)
+      if (id !== 'absent') {
+        await mkdir(directory, { mode: 0o700 })
+        const rows = [grokUser(sessionId, id + ' question'), grokChunk(sessionId, id + ' answer'), grokDone(sessionId)]
+        await writeFile(transcriptPath, rows.map(row => JSON.stringify(row)).join('\n') + '\n', { mode: 0o600 })
+        await writeFile(join(directory, 'summary.json'), JSON.stringify({ info: { id: sessionId, cwd: root } }), { mode: 0o600 })
+      }
+      return { directory, session, nativeHandle }
+    }
+    await add('absent') // An independent permanent gap makes this a member-only cut.
+    const wanted = await add('wanted'), peer = await add('peer')
+    // Change only the previous binding. All file IDs and targets stay identical.
+    const target = mode === 'original' || mode === 'witness' ? wanted : peer
+    let current = target.session
+    const changeBinding = async (rebound: boolean) => {
+      const updatedAt = current.updatedAt + 1
+      const next = { ...target.session, updatedAt, ...(rebound && { nativeConfirmation: {
+        operationId: 'confirmed-' + updatedAt, run: target.session.run, nativeHandle: target.nativeHandle,
+        previousNativeHandle: { ...target.nativeHandle, sessionId: 'previous-native' },
+        observedAt: updatedAt, candidateObservedAt: updatedAt - 1 } }) }
+      await store.compareAndSwap(current, next)
+      current = next
+    }
+    const betweenSources: RecoverySource = { id: native.id, async capture(output) {
+      // The database cuts and the live binding agree, but the native capture saw another binding.
+      await changeBinding(true)
+      try { return await native.capture(output) }
+      finally { await changeBinding(false) }
+    } }
+    const first = open(mode === 'between-sources' ? betweenSources : mode === 'missing-proof' ? withoutProof : native)
+    const code = mode === 'default' ? 'RECOVERY_SQLITE_STALLED' : 'RECOVERY_SPACE_UNAVAILABLE'
+    if (mode !== 'between-sources')
+      vi.spyOn(store, 'captureRecovery').mockRejectedValueOnce(Object.assign(new Error('fixture low headroom'), { code }))
+    const old = await first.capture()
+    expect(old.gaps).toContainEqual(expect.objectContaining({ sourceId: native.id, memberId: 'absent' }))
+    const sources = (await first.readManifest(old.generationId)).manifest.sources
+    if (mode === 'between-sources') {
+      expect(old.gaps.some(gap => gap.sourceId === 'core.sessions')).toBe(false)
+      expect(sources.find(source => source.id === 'core.sessions')?.members).toContainEqual(expect.objectContaining({ id: 'database' }))
+    } else {
+      expect(old.gaps).toContainEqual({ sourceId: 'core.sessions', code })
+      expect(sources.map(source => source.id)).toEqual([native.id])
+    }
+    const original = sources.find(source => source.id === native.id)!
+    expect(original.members).toHaveLength(4)
+    const remaining = original.members.filter(member => member.target.startsWith(wanted.directory + '/'))
+    expect(remaining).toHaveLength(2)
+    const replaced = original.members.find(member => member.target === peer.nativeHandle.transcriptPath)!
+    await first.dispose()
+    await rename(wanted.directory, wanted.directory + '-absent')
+    await appendFile(replaced.target, JSON.stringify(grokUser(peer.nativeHandle.sessionId, 'later', 'prompt-2')) + '\n')
+
+    if (mode === 'original' || mode === 'witness') await changeBinding(true)
+    const owner = open(mode === 'between-sources' || mode === 'newer-native' ? betweenSources : native)
+    const witness = await owner.capture()
+    const newer = (await owner.readManifest(witness.generationId)).manifest
+    expect(newer.sources.find(source => source.id === 'core.sessions')?.members).toContainEqual(expect.objectContaining({ id: 'database' }))
+    const newerNative = newer.sources.find(source => source.id === native.id)!
+    expect(newerNative.members.map(member => member.target))
+      .toEqual(original.members.filter(member => member.target.startsWith(peer.directory + '/')).map(member => member.target))
+    if (mode === 'newer-native') expect(newerNative.bindingDigests?.peer).not.toBe(original.bindingDigests?.peer)
+    expect(witness.gaps.some(gap => gap.sourceId === 'core.sessions')).toBe(false)
+    expect(witness.gaps).toContainEqual(expect.objectContaining({ sourceId: native.id, memberId: 'wanted' }))
+    if (mode === 'default') {
+      // The third cut expires the first without a settings change or a manual cleanup.
+      await expect(owner.retentionInspect()).resolves.toMatchObject({ ordinaryGenerations: 2, configuration: 'default' })
+      await expect(owner.inspect(old.generationId)).resolves.toMatchObject({ manifestHash: old.manifestHash })
+      const third = await owner.capture()
+      const points = await owner.list()
+      expect(points).toHaveLength(3)
+      const extra = points.find(point => point.generationId !== third.generationId && point.generationId !== witness.generationId)!
+      const { manifest } = await owner.readManifest(extra.generationId, true)
+      expect(manifest.sources).toHaveLength(1)
+      expect(manifest.sources[0]!.members).toEqual(remaining)
+      expect(manifest.gaps).toEqual(expect.arrayContaining(old.gaps))
+      await expect(lstat(owner.blobPath(replaced.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+      return
+    }
+    if (mode === 'witness') await changeBinding(false)
+    const rpc = await connectRecovery({ root, owner }), policy = { ordinaryGenerations: 1 }
+    let { plan } = await rpc.call('storage.retention.preview', policy)
+    if (mode === 'live') {
+      expect(plan.removeGenerations.map(point => point.generationId)).toEqual([old.generationId])
+      await changeBinding(true)
+      await expect(rpc.call('storage.retention.apply', { ...policy, planHash: plan.planHash }))
+        .rejects.toMatchObject({ code: 'RECOVERY_RETENTION_PLAN_STALE' })
+      plan = (await rpc.call('storage.retention.preview', policy)).plan
+    }
+    await expect(owner.inspect(old.generationId)).resolves.toMatchObject({ manifestHash: old.manifestHash })
+    const { receipt } = await rpc.call('storage.retention.apply', { ...policy, planHash: plan.planHash })
+    await expect(owner.inspect(witness.generationId)).resolves.toMatchObject({ manifestHash: witness.manifestHash })
+    if (mode !== 'match') {
+      expect(receipt.removedGenerationIds).toEqual([])
+      const retained = plan.extraRetainedGenerations.find(point => point.generationId === old.generationId)
+      expect(retained).toBeDefined()
+      if (mode === 'newer-native') expect(retained!.sources).toEqual([{ sourceId: native.id, latestComplete: false, memberCount: 4 }])
+      await expect(owner.inspect(old.generationId)).resolves.toMatchObject({ memberCount: old.memberCount, manifestHash: old.manifestHash })
+      return
+    }
+    expect(receipt.removedGenerationIds).toEqual([old.generationId])
+    expect(receipt.reclaimedBytes).toBe(replaced.bytes)
+    const digest = expect.stringMatching(/^[a-f0-9]{64}$/u)
+    expect(original.bindingDigests).toEqual({ wanted: digest, peer: digest })
+    expect(newerNative.bindingDigests).toEqual({ peer: original.bindingDigests!.peer })
+    await expect(lstat(owner.blobPath(replaced.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+    const supplement = (await rpc.call('storage.backup.list', {})).generations.find(point => point.generationId !== witness.generationId)!
+    const { manifest } = await owner.readManifest(supplement.generationId, true)
+    expect(manifest.gaps).toEqual(expect.arrayContaining(old.gaps))
+    expect(manifest.sources).toEqual([{ id: native.id, revision: original.revision, capturedAt: original.capturedAt, members: remaining,
+      bindingDigests: { wanted: original.bindingDigests!.wanted } }])
+    await mkdir(wanted.directory, { mode: 0o700 })
+    for (const member of remaining) await copyFile(owner.blobPath(member.sha256), member.target)
+    const page = await client.sessionHistoryPage('wanted')
+    expect(page.source.nativeSessionId).toBe(wanted.nativeHandle.sessionId)
+    expect(JSON.stringify(page.items)).toContain('wanted answer')
+  })
+
 it.each([false, true])('uses the independently retained newer Session coverage witness through Unix retention preview and apply (old source changed = %s)', async racing => {
   const f = await fixture('match', racing ? [changed] : [])
   const rpc = await connectRecovery(f)
   if (racing) expect(f.old.gaps).toContainEqual(changed)
   const { plan } = await rpc.call('storage.retention.preview', { ordinaryGenerations: 2 })
   const witness = (await f.owner.readManifest(f.witness.generationId)).manifest.sources.find(s => s.id === 'core.sessions')!.members.find(m => m.id === 'database')!
-  expect(f.confirm).toHaveBeenCalledExactlyOnceWith(f.owner.blobPath(f.oldDatabase.sha256), f.owner.blobPath(witness.sha256), ['wanted', 'covered'])
+  expect(f.confirm).toHaveBeenCalledExactlyOnceWith({ database: f.owner.blobPath(f.oldDatabase.sha256) }, f.owner.blobPath(witness.sha256), ['wanted', 'covered'])
   expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.witness.generationId, reasons: expect.arrayContaining(['source-coverage']) }))
   expect(plan.removeGenerations).toContainEqual(expect.objectContaining({ generationId: f.old.generationId }))
   expect(plan.reclaimableBytes).toBeGreaterThanOrEqual(f.oldDatabase.bytes + f.covered.bytes)
@@ -262,4 +408,48 @@ it.for([16, 1024])('retains only two needed cohorts among %i covered peers and r
   Object.assign(task.meta, { benchmark: { ['covered-' + peers]: {
     coveredSessions: peers, retainedFiles: retained.length, retainedBytes
   } } })
+})
+
+it.for([16, 1024])('bounds native retention after a failed Session backup with %i covered peers', async (peers, { task }) => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-bindings-'))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.sqlite'))
+  const ids = Array.from({ length: peers + 1 }, (_, index) => 'session-' + index)
+  const session = (id: string) => normalizeStoredAgentSession({ kind: 'agent', agentSessionId: id, providerId: 'grok', executorId: 'grok',
+    hostId: 'local', workspacePath: root, run: { runId: 'run-' + id }, retiredRuns: [], createdAt: 1, updatedAt: 1,
+    hookBindingId: 'binding-' + id, hookToken: 'token-' + id, nativeHandle: { kind: 'provider', providerId: 'grok', sessionId: 'native-' + id } })
+  await store.compareAndSwap(null, session(ids[0]!))
+  // Populate the isolated catalog in one transaction. One unrelated row has a mismatched identity.
+  const db = new DatabaseSync(store.path)
+  try {
+    db.exec('BEGIN')
+    const insert = db.prepare('INSERT INTO sessions(id, json, future_present) VALUES (?, ?, 0)')
+    for (const id of ids.slice(1)) insert.run(id, JSON.stringify(session(id)))
+    insert.run('bad', JSON.stringify(session('other')))
+    db.exec('COMMIT')
+  } finally { db.close() }
+  const { bindings, gaps } = await store.readProviderRecoverySources()
+  expect(gaps).toEqual([expect.objectContaining({ sourceId: 'provider.native', memberId: 'bad' })])
+  expect(bindings.size).toBe(ids.length)
+  const snapshot = await store.captureRecovery(join(root, 'snapshot'))
+  const database = snapshot.members.find(member => member.id === 'database')!.file
+  const { file, cut, entry } = coverageCuts()
+  const [wanted, ...covered] = ids.map(file)
+  const old = cut(1, [wanted!, ...covered]).manifest
+  old.sources.shift()
+  old.sources[0]!.bindingDigests = Object.fromEntries(bindings)
+  const current = cut(2, covered.map(member => ({ ...member, sha256: recoveryDigest('new-' + member.id) }))).manifest
+  current.sources[1]!.bindingDigests = Object.fromEntries(ids.slice(1).map(id => [id, bindings.get(id)!]))
+  for (const code of ['RECOVERY_SPACE_UNAVAILABLE', 'RECOVERY_SQLITE_STALLED']) {
+    const failed = entry({ ...old, gaps: [...old.gaps, { sourceId: 'core.sessions', code }] })
+    const { publications } = await planRecoveryCoverage([entry(current), failed], new Set([current.generationId]),
+      (evidence, _, sessions) => store.confirmProviderRecoveryBindings({ bindingDigests: evidence.bindingDigests! }, database, sessions))
+    expect(publications).toHaveLength(1)
+    const [group] = publications[0]!.sources
+    expect(group!.members).toEqual([wanted])
+    expect(group!.bindingDigests).toEqual({ [ids[0]!]: bindings.get(ids[0]!) })
+    Object.assign(task.meta, { benchmark: { ['gap-' + peers]: {
+      coveredSessions: peers, retainedFiles: group!.members.length, proofBytes: Buffer.byteLength(JSON.stringify(group!.bindingDigests))
+    } } })
+  }
 })
