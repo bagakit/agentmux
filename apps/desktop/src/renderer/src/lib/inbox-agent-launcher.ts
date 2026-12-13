@@ -3,7 +3,7 @@ import { directoryIdentity, homeZoneId } from '@agentmux/core/space-identity'
 import { SCRATCH_TOPIC_TITLE_MAX_LENGTH, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { boundTopicOwner, originalTopicAddress, topicSpatialAddress } from '../../../shared/space-addresses'
-import { checkpointSpatialWorkbench, useAppStore } from '../store'
+import { checkpointMountedSpaceInputs, checkpointSpatialWorkbench, useAppStore } from '../store'
 import { defaultTopicProject } from './topic-creation-authorization'
 import { inheritedTopicIdForNewTab } from './workbench-tabs'
 import { workbenchDisplayReferenceMatches } from './workbench-resource-display'
@@ -39,6 +39,13 @@ export function isInboxLauncher(state: Pick<ReturnType<typeof useAppStore.getSta
 
 const pending = new Set<string>()
 
+// The Region carries the creation ID. Its draft belongs to the Desktop document.
+// Both originals must be recoverable before a Topic can outlive this Launcher.
+async function saveInboxRequest() {
+  await checkpointSpatialWorkbench()
+  await checkpointMountedSpaceInputs()
+}
+
 /** Keep the creation ID with the original Launcher across lost replies and restart.
  * An existing workface cannot be rebound by a late Topic receipt. */
 export async function prepareInboxAgent(workspace: WorkspaceRecord, groupId: string,
@@ -72,7 +79,7 @@ export async function prepareInboxAgent(workspace: WorkspaceRecord, groupId: str
     const prepared = useAppStore.getState().tabs[tabId]?.topicId
     if (prepared) {
       const zoneId = original(prepared).tab.space?.zoneId
-      await checkpointSpatialWorkbench()
+      await saveInboxRequest()
       if (original(prepared).tab.space?.zoneId !== zoneId)
         throw new Error('The original Agent Launcher changed. Check the Topic before launching again.')
       return
@@ -82,7 +89,7 @@ export async function prepareInboxAgent(workspace: WorkspaceRecord, groupId: str
     if (!surface.inboxTopicId) useAppStore.setState(state => ({
       tabs: { ...state.tabs, [tabId]: { ...tab, regions: { ...tab.regions, [regionId]: { ...surface, inboxTopicId: topicId } } } }
     }))
-    await checkpointSpatialWorkbench()
+    await saveInboxRequest()
     const intent = original()
     if (intent.surface.inboxTopicId !== topicId) throw new Error('The original Topic request changed. Your draft is kept.')
     const title = name && name.length <= SCRATCH_TOPIC_TITLE_MAX_LENGTH ? name : 'New Topic'
