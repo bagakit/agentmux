@@ -21,7 +21,11 @@ export type RecoveryCaptureIdentity = Pick<RecoverySourceMember, 'id' | 'target'
 type RecoveryFileReuse = (member: RecoveryCaptureIdentity, revision: string) => Promise<Pick<RecoveryMember, 'sha256' | 'bytes' | 'capturedAt'> | undefined>
 export type RecoveryCaptureMember = RecoverySourceMember | RecoveryMember
 export type ProviderBindingEvidence<T = string> = { database?: T; bindingDigests?: Record<string, string> }
-type RecoverySourceCapture<Member = RecoverySourceMember> = { revision: string; members: Member[]; gaps: RecoveryGap[]; bindingDigests?: Record<string, string> }
+type RecoverySourceCapture<Member = RecoverySourceMember> = {
+  revision: string; members: Member[]; gaps: RecoveryGap[]; bindingDigests?: Record<string, string>
+  /** The cut is valid. Recheck later changes even if the subscription missed them. */
+  recapture?: boolean
+}
 /** Private composition port. Neither source paths nor bytes are accepted as an RPC snapshot. */
 export type RecoverySource = {
   id: string

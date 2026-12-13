@@ -424,6 +424,7 @@ export class AgentMuxStorageRecovery {
                 return { sha256: prior.sha256, bytes: prior.bytes, capturedAt: prior.capturedAt }
               } catch (error) { if (!absent(error)) throw error }
             }, automatic) : await source.capture(sourceOutput, automatic)
+            if (capture.recapture) this.scheduler?.changed(source.id)
             revision = capture.revision
             bindingDigests = capture.bindingDigests
             manifest.gaps.push(...capture.gaps)

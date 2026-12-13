@@ -4,11 +4,11 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { watch } from 'node:fs'
 import { lstat, mkdir, readFile, readdir } from 'node:fs/promises'
 import { AgentMuxFileAgentSessionStore } from './agent-session-store.js'
-import { canonicalSessionFile, sessionDatabaseFile } from './agent-session-database.js'
+import { canonicalSessionFile, readCurrentSessionDatabase, sessionDatabaseFile } from './agent-session-database.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import type { RecoveryInputSelector, RecoveryRestoreMember } from './storage-snapshot.js'
-import { sessionSource, snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, directoryRevision, recoveryDirectorySource, watchRecoveryPaths, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
+import { sessionSource, snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, directoryRevision, recoveryDirectorySource, watchRecoveryPaths, recoveryDigest, recoveryFileRevision, recoverySourceCapture, stamp, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
 
 /** Exact file contribution from its composing owner, without a second business parser. */
 export function recoveryFileSource(id: string, path: string, format: 'file' | 'sqlite' = 'file'): RecoverySource {
@@ -113,31 +113,35 @@ function sessionSidecars(path: string): string[] {
   return (canonical ? [path, canonical] : [path]).flatMap(database => [database + '-wal', database + '-journal'])
 }
 
-/** Only a physical version observed across the whole cut can describe an online export. */
+/** A main file and its journals can signal a later write without certifying a reusable version. */
 async function sessionRecoveryRevision(store: AgentMuxFileAgentSessionStore, sidecars: readonly string[]) {
   const path = store.path
   try {
     const logical = await lstat(path, { bigint: true }), database = await sessionDatabaseFile(path)
     const alias = database === path ? null : [logical.dev, logical.ino, logical.ctimeNs].join(':')
     if (alias === null ? !logical.isFile() : !logical.isSymbolicLink()) return
+    const physical = alias === null ? logical : await lstat(database, { bigint: true })
+    if (!physical.isFile()) return
     const primary = path + '.sqlite-identity', original = primary + '.original'
     const companions = await Promise.all(sidecars.map(async target => {
-      try { await lstat(target); return true }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error }
+      try { return stamp(await lstat(target, { bigint: true })) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
     }))
-    // The Store normally uses DELETE mode. A live rollback journal or WAL
-    // means the physical database alone cannot certify the SQLite snapshot.
-    if (companions.some(Boolean)) return
     const [databaseVersion, primaryVersion, originalVersion, incarnation, custody] = await Promise.all([
-      store.recoveryDatabaseRevision(), recoveryFileRevision(primary), recoveryFileRevision(original),
+      companions.some(Boolean) ? undefined : store.recoveryDatabaseRevision().catch(error => {
+        if (error?.code !== 'AGENT_SESSION_STORE_BUSY') throw error
+        return undefined
+      }),
+      recoveryFileRevision(primary), recoveryFileRevision(original),
       readProtectedIdentityFile(primary, 256), readProtectedIdentityFile(original, 256)
     ])
-    if (!databaseVersion || !primaryVersion || !originalVersion || !incarnation ||
-      incarnation !== custody || !/^[A-Za-z0-9_-]+$/u.test(incarnation)) return
-    return { incarnation, version: recoveryDigest(JSON.stringify([database, alias, databaseVersion, primaryVersion, originalVersion, incarnation])) }
+    if (!incarnation || incarnation !== custody || !/^[A-Za-z0-9_-]+$/u.test(incarnation)) return
+    const owner = { database, alias, dev: physical.dev, ino: physical.ino, primaryVersion, originalVersion, incarnation }
+    const version = databaseVersion && primaryVersion && originalVersion
+      ? recoveryDigest(JSON.stringify([database, alias, databaseVersion, primaryVersion, originalVersion, incarnation])) : undefined
+    return { owner, version, observed: [stamp(physical), ...companions] }
   } catch {
-    // An unavailable version is only a reuse miss. The normal capture still
-    // checks the original SQLite identity and reports its own coverage.
+    // Still let the Store take and verify the original SQLite snapshot.
     return undefined
   }
 }
@@ -161,24 +165,29 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
     if (!input) throw new AgentMuxError('The selected original input evidence is unavailable.', 'STORAGE_RECOVERY_INVALID')
     return await store.previewRecoveryPromptAdmission(input)
   }
-  return { id: sessionSource, ownedPaths: targets, async capture(directory, automatic) {
+  return { id: sessionSource, ownedPaths: targets, async capture(directory) {
     const before = await sessionRecoveryRevision(store, sidecars)
     const cut = await store.captureRecovery(directory)
-    if (before) {
-      const after = await sessionRecoveryRevision(store, sidecars)
-      // Preserve the verified snapshot. A racing commit may be newer, so let
-      // recovery schedule a new cut even when the notification was lost.
-      if (after?.version === before.version && before.incarnation === cut.revision) {
-        for (const member of cut.members) member.revision = before.version
-      } else if (automatic) {
-        cut.gaps.push({ sourceId: sessionSource, code: 'RECOVERY_SOURCE_CHANGED' })
+    const after = await sessionRecoveryRevision(store, sidecars)
+    if (before && after && before.owner.incarnation === cut.revision && isDeepStrictEqual(before.owner, after.owner)) {
+      if (before.version === after.version && isDeepStrictEqual(before.observed, after.observed)) {
+        if (before.version) for (const member of cut.members) member.revision = before.version
+        return cut
       }
+      // A verified cut remains complete at its own instant. Check the live
+      // SQLite identity too: an in-place replacement may keep the same inode.
+      const current = await readCurrentSessionDatabase(store.path, { readOnly: true }).catch(() => null)
+      try {
+        if (current?.prepare('SELECT incarnation FROM identity').get()?.incarnation === cut.revision)
+          return { ...cut, recapture: true }
+      } finally { current?.close() }
     }
+    cut.gaps.push({ sourceId: sessionSource, code: 'RECOVERY_SOURCE_CHANGED' })
     return cut
   }, async captureIncremental(directory, reuseFile, automatic) {
     if (automatic) {
       const before = await sessionRecoveryRevision(store, sidecars)
-      if (before) {
+      if (before?.version) {
         try {
           const reused: RecoveryCaptureMember[] = []
           for (const member of members) {
@@ -187,7 +196,7 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
             reused.push({ ...member, ...retained, revision: before.version })
           }
           if (reused.length === members.length && before.version === (await sessionRecoveryRevision(store, sidecars))?.version)
-            return { revision: before.incarnation, members: reused, gaps: [] }
+            return { revision: before.owner.incarnation, members: reused, gaps: [] }
         } catch {
           // A missing or corrupt Recovery object cannot authorize reuse.
           // Reassess coverage through the original SQLite owner.
