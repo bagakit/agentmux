@@ -119,6 +119,29 @@ function verifyGate(module, snapshot, { update, benchmarks, run }) {
   return { missing, revision, reviewed, checks: gate.checks, coverage: gate.coverage, benchmarks: gate.benchmarks ?? {} }
 }
 
+// Consumers can name the same verification file under different check names.
+// Only its owner registers the benchmark. Never join metrics across workloads.
+function diskCoverage(gates) {
+  const samples = {}, unmeasuredChecks = [], measuredFiles = new Set()
+  const metrics = ['writeBytes', 'replayWriteBytes', 'retainedBytes']
+  for (const [module, gate] of Object.entries(gates)) {
+    for (const [name, benchmark] of Object.entries(gate.benchmarks)) {
+      const paired = Object.keys(benchmark.samples).filter(key => metrics.every(field => benchmark.samples[key].includes(field)))
+      if (!paired.length) continue
+      samples[module + ':' + name] = paired
+      measuredFiles.add(gate.checks[name])
+    }
+  }
+  for (const [module, gate] of Object.entries(gates)) {
+    const checks = gate.coverage.disk
+    if (!Array.isArray(checks)) continue
+    const missing = checks.filter(name => !measuredFiles.has(gate.checks[name]))
+    if (missing.length) gate.missing.push('disk')
+    for (const name of missing) unmeasuredChecks.push(module + ':' + name)
+  }
+  return { samples, unmeasuredChecks }
+}
+
 function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     update: { type: 'string' }, benchmarks: { type: 'boolean' }, run: { type: 'boolean' }
@@ -148,19 +171,26 @@ function main() {
         gate.benchmarkScripts = Object.keys(manifest.scripts ?? {}).filter(name => /^benchmark(?::|$)/.test(name))
       }
       gates[module] = gate
-      if (!values.benchmarks && !values.run && gate.missing.length) console.log(module + ': recorded coverage gaps in ' + gate.missing.join(', '))
     } catch (error) {
       console.error(module + ': ' + error.message)
       failed = true
     }
   }
-  if (failed) process.exitCode = 1
-  else if (values.benchmarks || values.run) {
-    const catalog = benchmarkCatalog(gates)
-    const report = values.run ? runBenchmarks(catalog, positionals) : catalog
-    console.log(JSON.stringify(report, null, 2))
+  if (failed) { process.exitCode = 1; return }
+  if (values.run) {
+    console.log(JSON.stringify(runBenchmarks(benchmarkCatalog(gates), positionals), null, 2))
+    return
   }
-  else console.log((values.update ? 'Updated ' : 'Verified ') + selected.length +
+  const disk = diskCoverage(gates)
+  if (values.benchmarks) {
+    const catalog = benchmarkCatalog(gates)
+    console.log(JSON.stringify({ ...catalog, disk }, null, 2))
+    return
+  }
+  if (!values.update) for (const [module, gate] of Object.entries(gates)) {
+    if (gate.missing.length) console.log(module + ': recorded coverage gaps in ' + gate.missing.join(', '))
+  }
+  console.log((values.update ? 'Updated ' : 'Verified ') + selected.length +
     (selected.length === 1 ? ' module quality gate' : ' module quality gates'))
 }
 

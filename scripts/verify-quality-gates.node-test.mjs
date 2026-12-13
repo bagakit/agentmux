@@ -216,6 +216,29 @@ const benchmark = {
   samples: { small: ['missing'], large: ['missing'] }
 }
 
+test('pairs disk costs within one sample and credits a shared entry only once', t => {
+  const f = fixture(t)
+  const coverage = { ...f.coverage, disk: ['growth'] }
+  f.write(benchmark.config, 'export default {}')
+  const declare = samples => f.write(f.gate, {
+    checks: { growth: f.checkPath }, coverage, benchmarks: { growth: { ...benchmark, samples } }
+  })
+  f.write(f.otherGate, { checks: { growth: f.checkPath, restart: f.sharedCheck }, coverage: { ...coverage, disk: ['growth', 'restart'] } })
+  const separate = { original: ['writeBytes', 'retainedBytes'], retry: ['replayWriteBytes'] }
+  declare(separate)
+  const catalog = () => JSON.parse(f.pass('--benchmarks'))
+  const partial = catalog()
+  assert.deepEqual(partial.disk.samples, {})
+  assert.deepEqual(partial.disk.unmeasuredChecks, ['apps/b:growth', 'apps/b:restart', 'packages/a:growth'])
+  assert.deepEqual(partial.modules['apps/b'].missing, ['disk'])
+  declare({ ...separate, complete: ['writeBytes', 'replayWriteBytes', 'retainedBytes'] })
+  const measured = catalog()
+  assert.deepEqual(measured.disk.samples, { 'packages/a:growth': ['complete'] })
+  assert.deepEqual(measured.disk.unmeasuredChecks, ['apps/b:restart'])
+  assert.deepEqual(measured.modules['packages/a'].missing, [])
+  assert.deepEqual(measured.modules['apps/b'].missing, ['disk'])
+})
+
 test('lists all verifications and gaps, but runs only declared measurements for the requested module', t => {
   const f = fixture(t)
   f.write('apps/b/package.json', { name: 'b', scripts: { test: 'vitest', 'benchmark:cutover': 'node scripts/verify-b.mjs' } })
