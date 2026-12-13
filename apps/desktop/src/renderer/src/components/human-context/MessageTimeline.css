@@ -57,7 +57,8 @@
 }
 .hi-message .log-turn__title { padding: 0; min-height: 18px; line-height: 18px; font-size: var(--fs-prose); font-weight: 600; }
 .hi-message .log-turn__sender { display: flex; min-width: 0; }
-.hi-message .log-turn__sender bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The profile popover shares the sender slot. Truncate only the inline name. */
+.hi-message :is(.log-turn__sender, .hi-profile-trigger) > bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hi-message time { line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hi-message .log-turn__body { margin-top: 0; font-size: var(--fs-prose); line-height: 1.54; white-space: normal; }
 .human-inbox .hi-message.log-turn[data-message-continuation='false'] > .log-turn__head[data-speech-heading] {
