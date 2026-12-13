@@ -160,6 +160,11 @@ it('distinguishes local and remote home directories at rail size without changin
 })
 
 it('distinguishes completion and disconnection at rest while honoring saved presence drawings', () => {
+  // The ordinary circle depends on the theme's line width, which can shrink below a pixel.
+  for (const id of ['status.presence-unknown', 'status.presence-running'] as const) {
+    expect(iconShapes(id)).toBe(ICON_GLYPHS['presence-ring'])
+    expect(iconShapes(id, { [id]: { kind: 'glyph', glyph: 'circle' } })).toBe(ICON_GLYPHS.circle)
+  }
   expect(iconShapes('status.presence-done')).not.toEqual(iconShapes('status.presence-working'))
   expect(iconShapes('status.presence-disconnected')).not.toEqual(iconShapes('status.presence-unknown'))
   const saved = {
