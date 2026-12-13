@@ -713,8 +713,8 @@ it.each([8, 128])('does not reread %i committed Collection members on an unrelat
   let reads = 0
   lanes[0]!.contextRefs = Array.from({ length: count }, (_, i) => ({ hostId: 'local', get id() { reads++; return i ? 'member-' + i : context.id } }))
   function Board({ revision }: { revision: number }) {
-    const rows = useRef<HTMLDivElement>(null), pressed = useRef(false)
-    const groups = useFocusCollectionLanes(lanes, catalog, content, rows, pressed, true)
+    const rows = useRef<HTMLDivElement>(null), pointer = useRef({})
+    const groups = useFocusCollectionLanes(lanes, catalog, content, rows, pointer, true)
     return <div ref={rows}>{revision}/{groups[0]!.name}/{groups[0]!.contextRefs.length}</div>
   }
   await act(async () => root.render(<Board revision={1} />))

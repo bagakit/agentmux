@@ -70,6 +70,25 @@ async function controllerWith(store: AgentMuxAgentSessionStore, client: ReturnTy
 }
 
 describe('Runtime snapshot saved Session names', () => {
+  it('passes a prior Run’s confirmed task time through the saved directory without opening its Timeline', async () => {
+    const session = storedSession('resumed')
+    const store = new AgentMuxMemoryAgentSessionStore()
+    const run = { ...session.run }
+    await store.compareAndSwap(null, { ...session, run: { runId: 'new-run' }, retiredRuns: [run], updatedAt: 9000,
+      activityCommit: { latestCommitted: true, latest: {
+        id: 'original-delivery', source: 'native-transcript', createdAt: 5000, activityState: { run, state: 'done', stateEnteredAt: 4000 }
+      } } })
+    const client = runtimeClient()
+    const controller = await controllerWith(store, client)
+    const saved = await controller.readSessionNames(config)
+    expect(saved.sessionNameMetadata).toEqual([expect.objectContaining({
+      hostId: 'local', agentSessionId: 'resumed', retainedTaskActivityAt: 4000
+    })])
+    expect(client.sessionTimeline).not.toHaveBeenCalled()
+    expect(client.startAgent).not.toHaveBeenCalled()
+    expect(client.resumeAgent).not.toHaveBeenCalled()
+  })
+
   it('reads durable active, stale, and retired names without inventing a Session or starting an Agent', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'agentmux-session-names-'))
     directories.push(directory)

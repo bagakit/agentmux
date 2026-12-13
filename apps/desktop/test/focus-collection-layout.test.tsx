@@ -485,7 +485,7 @@ async function arrange() {
 }
 
 function OriginalFocusRoute({ lanes, visible }: { lanes: readonly FocusScanLane[]; visible: boolean }) {
-  const rows = useRef<HTMLOListElement>(null), ordered = useFocusProjectOrder(lanes, visible, rows, useRef(false))
+  const rows = useRef<HTMLOListElement>(null), ordered = useFocusProjectOrder(lanes, visible, rows, useRef({}))
   return <ol ref={rows}>{ordered.map(lane => <li key={lane.id} data-original-route-key={focusScanOrderKey(lane)}>{lane.name}</li>)}</ol>
 }
 const renderedRouteKeys = () => [...new Set([...host.querySelectorAll<HTMLElement>('[data-original-route-key]')].map(element => element.dataset.originalRouteKey))]
@@ -562,6 +562,72 @@ it('preserves distinct unresolved lanes when their project cannot be confirmed',
   const lanes = ['one', 'two'].map(id => ({ ...project, id, name: id, locationUnconfirmed: true }))
   await act(async () => root.render(<OriginalFocusRoute lanes={lanes} visible />))
   expect(renderedRouteKeys()).toEqual(['one', 'two'])
+})
+
+it('recovers the project rank from its exact original task time when the resumed Run has no current activity', async () => {
+  const { at, firstProject, before } = await independentContainerScene()
+  const sessions = before.sessions.map(row => {
+    if (row.kind !== 'agent' || row.id !== 'hot-topic') return row
+    const { semanticStatus: _prior, ...rest } = row
+    return { ...rest, status: { state: 'running' as const, source: 'run-process' as const, observedAt: at + 9500 } }
+  })
+  const metadata = (hostId: string, agentSessionId: string, retainedTaskActivityAt: number) => ({
+    [JSON.stringify([hostId, agentSessionId])]: { hostId, agentSessionId, providerId: 'codex', executorId: 'codex',
+      workspacePath: topicBy('a').directoryPath, label: 'Task hot-topic', state: 'active' as const, retainedTaskActivityAt }
+  })
+  const sid = 'canonical-hot-topic'
+  await act(async () => useAppStore.setState({ sessions, timelines: {}, sessionNameMetadata: {
+    ...metadata('remote', sid, at + 9000), ...metadata('local', 'hot-topic', at + 9000),
+    ...metadata('local', sid, Date.now() + 60000) } }))
+  expect(containerOrder()[0]).toBe(firstProject.id)
+  const status = card('hot-topic').getAttribute('data-state')
+  const original = useAppStore.getState()
+  const stamp = () => laneFor('hot-topic').querySelector('time')!.dateTime
+  await act(async () => useAppStore.setState({ sessionNameMetadata: metadata('local', sid, at + 7000) }))
+  expect(containerOrder()[0]).toBe('Research')
+  expect(stamp()).toBe(new Date(at + 7000).toISOString())
+  expect(card('hot-topic').getAttribute('data-state')).toBe(status)
+  for (const field of ['sessions', 'timelines', 'agentComposerDrafts', 'agentFocus'] as const)
+    expect(useAppStore.getState()[field]).toBe(original[field])
+  await act(async () => useAppStore.setState({ sessions: before.sessions }))
+  expect(stamp()).toBe(new Date(at + 7000).toISOString())
+  await act(async () => useAppStore.setState({ sessionNameMetadata: metadata('local', sid, at + 1000) }))
+  expect(stamp()).toBe(new Date(at + 4000).toISOString())
+})
+
+it('releases pointer focus on a Derive checkbox and resumes holding it for the keyboard', async () => {
+  const { firstProject, at, before } = await independentContainerScene()
+  const box = host.querySelector<HTMLInputElement>('[aria-label="Select Task project for Derive"]')!
+  const pointer = (type: string) => box.dispatchEvent(new PointerEvent(type, { bubbles: true }))
+  const activity = (id: string, delta: number) => act(async () => useAppStore.setState({ sessions: before.sessions.map(row =>
+    row.id === id && row.kind === 'agent' ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + delta } } : row) }))
+  await act(async () => { pointer('pointerover'); pointer('pointerdown'); box.focus(); pointer('pointerup'); box.click() })
+  expect(box.checked).toBe(true)
+  await activity('project', 7000)
+  expect(containerOrder()[0]).toBe('Research')
+  await act(async () => { pointer('pointerout') })
+  expect(containerOrder()[0]).toBe(firstProject.id)
+  expect(document.activeElement).toBe(box)
+  await act(async () => box.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })))
+  await activity('hot-topic', 9000)
+  expect(containerOrder()[0]).toBe(firstProject.id)
+  await act(async () => later.focus())
+  expect(containerOrder()[0]).toBe('Research')
+})
+
+it('applies a confirmed Topic move after a mouse click leaves focus on the old project heading', async () => {
+  const { before } = await independentContainerScene()
+  const heading = laneFor('project').querySelector<HTMLButtonElement>('[data-focus-project-scope-control]')!
+  const pointer = (type: string) => heading.dispatchEvent(new PointerEvent(type, { bubbles: true }))
+  await act(async () => { pointer('pointerdown'); heading.focus(); pointer('pointerup'); pointer('pointerout') })
+  const { zoneId } = source(topicBy('a'))
+  await act(async () => useAppStore.setState({ spaceZoneBindings: {
+    ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [categories[1]!.spaceId]: true } }
+  } }))
+  expect(containerOrder()[0]).toBe('Engineering')
+  expect(laneFor('hot-topic')).toBe(laneFor('cold-topic'))
+  expect(document.activeElement).toBe(heading)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
 
 it('releases a clicked project when the pointer leaves without blurring its button', async () => {

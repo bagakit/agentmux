@@ -16,7 +16,9 @@ import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import * as sessionNames from '../src/renderer/src/lib/session-name-metadata'
 import * as metadata from '../src/renderer/src/lib/conversation-sender-details'
 import * as agentTime from '@agentmux/core/agent-time'
+import * as focusContext from '../src/renderer/src/lib/focus-context'
 import { createAgentDirectorySelector, filterAgentDirectory } from '../src/renderer/src/lib/agent-directory'
+import { readFocusAgents } from '../src/renderer/src/lib/focus-read-projection'
 import { focusSourceMembers, focusSourceReadingKey, mergeFocusSourceReadings } from '../src/renderer/src/lib/focus-source-model'
 import { spaceMountKey } from '../src/shared/space-mount'
 import { installFocusDirectorySource } from './helpers/focus-agent-directory-source'
@@ -80,6 +82,65 @@ it('shares pin, recent task activity, exact name and excerpt ordering with the a
     expect(history).not.toHaveBeenCalled()
   })
 }, 30000)
+
+function retained(agentSessionId: string, retainedTaskActivityAt: number, hostId = 'local') {
+  const { providerId, executorId, label, workspacePath } = composerSession(agentSessionId)
+  return { hostId, agentSessionId, providerId, executorId, label, workspacePath, state: 'active' as const, retainedTaskActivityAt }
+}
+
+it('reads retained task activity by original Host and SID and invalidates an old Focus page when only activity changes', () => {
+  const at = roster(), state = useAppStore.getState(), exact = composerSession('exact')
+  const sessions = state.sessions.map(row => row.id === exact.id ? { ...exact, control: { ...exact.control, agentSessionId: 'original' } } : row)
+  const source = { rendererId: 'r', clientId: 'c', documentGeneration: 1 }
+  const page = (time: number, cursor?: string) => readFocusAgents({ ...state, sessions,
+    sessionNameMetadata: sessionNames.sessionNameMetadataRecord([
+      retained('original', time), retained('original', at + 3000, 'remote'), retained('exact', at + 4000),
+      retained('older', at - 1000), retained('pinned', Number.MAX_SAFE_INTEGER)
+    ]) }, { limit: 2, ...(cursor ? { cursor } : {}) }, source)
+  const first = page(at - 2000)
+  expect(first.items.map(row => [row.agentSessionId, row.lastActivityAt])).toEqual([['pinned', null], ['older', at]])
+  expect(first.nextCursor).toBeTruthy()
+  const latest = page(at + 1000)
+  expect(latest.items[0]).toEqual(first.items[0])
+  expect(latest.items[1]).toMatchObject({ name: 'Read', presentationSessionId: 'exact', agentSessionId: 'original',
+    pinned: false, lastActivityAt: at + 1000, recap: null })
+  expect(page(at + 1000, first.nextCursor!)).toMatchObject({ status: 'changed', items: [] })
+})
+
+it('updates retained task activity without reading peer timelines, names or additional history', () => {
+  const at = roster(), state = useAppStore.getState(), select = createAgentDirectorySelector()
+  const history = vi.spyOn(api.sessions, 'historyPage')
+  const names = vi.spyOn(metadata, 'createConversationSpeakerMetadataReader')
+  const activity = vi.spyOn(agentTime, 'projectAgentTimelineTimes')
+  const readings = vi.spyOn(focusContext, 'focusTimelineReadingFacts')
+  const initial = select(state)
+  expect(readings).toHaveBeenCalled()
+  names.mockClear(); activity.mockClear(); readings.mockClear()
+  const read = (time: number) => select({ ...state, sessionNameMetadata: sessionNames.sessionNameMetadataRecord([retained('exact', time)]) })
+  const updated = read(at + 1000)
+  expect(updated[1]).toMatchObject({ agentSessionId: 'exact', lastActivityAt: at + 1000 })
+  expect(updated[0]).toBe(initial[0])
+  expect(updated[2]).toBe(initial[1])
+  expect(read(at + 1000)).toBe(updated)
+  expect(select(state)).toEqual(initial)
+  expect(names).not.toHaveBeenCalled()
+  expect(activity).not.toHaveBeenCalled()
+  expect(readings).not.toHaveBeenCalled()
+  expect(history).not.toHaveBeenCalled()
+})
+
+it('keeps live task updates while a later retained timestamp wins and falls back when it is withdrawn', () => {
+  const at = roster(), state = useAppStore.getState(), select = createAgentDirectorySelector()
+  const sessionNameMetadata = sessionNames.sessionNameMetadataRecord([retained('older', at + 3000)])
+  const live = (stateEnteredAt: number) => state.sessions.map(row => row.kind === 'agent' && row.id === 'older'
+    ? { ...row, semanticStatus: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now(), stateEnteredAt } } : row)
+  const first = select({ ...state, sessionNameMetadata })
+  expect(first[1]!.lastActivityAt).toBe(at + 3000)
+  const sessions = live(at + 2000)
+  expect(select({ ...state, sessions, sessionNameMetadata })).toBe(first)
+  expect(select({ ...state, sessions })[1]!.lastActivityAt).toBe(at + 2000)
+  expect(select({ ...state, sessions: live(at + 4000), sessionNameMetadata })[1]!.lastActivityAt).toBe(at + 4000)
+})
 
 it('preserves both Host owners of the same SID and scopes recap and recency to the exact loaded timeline', () => {
   const at = roster(), first = composerSession('local-view'), second = composerSession('remote-view')

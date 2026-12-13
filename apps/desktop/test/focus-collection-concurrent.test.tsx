@@ -26,8 +26,8 @@ it('keeps committed membership through an abandoned render and an active kind ch
   }
   const a = source('a'), b = source('b'), never = new Promise<never>(() => {}), attempts: string[] = []
   function Board({ data, suspend, unknown }: { data: typeof a; suspend: boolean; unknown: boolean }) {
-    const rows = useRef<HTMLDivElement>(null), pressed = useRef(false)
-    const result = useFocusCollectionLanes([unknown ? { ...lane, objectKind: 'unknown' } : lane], data.catalog, data.content, rows, pressed, true)
+    const rows = useRef<HTMLDivElement>(null), pointer = useRef({})
+    const result = useFocusCollectionLanes([unknown ? { ...lane, objectKind: 'unknown' } : lane], data.catalog, data.content, rows, pointer, true)
     attempts.push(data === b ? 'b' : 'a')
     if (suspend) throw never
     return <div ref={rows}>{result.map(group => <div key={group.id} data-collection={group.collection?.categories[0]?.spaceId}>

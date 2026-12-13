@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { beginCapturedStream, capturedHistorySchema, commitCapturedMutation, readyCapturedStream } from '../src/captured-history.js'
+import { readDirectoryRows } from '../src/session-directory-store.js'
 import type { AgentMuxStoredAgentSession, AgentTimelineItem } from '../src/types.js'
 import { capturedStorageSession } from './helpers/captured-history-fixture.js'
 
@@ -199,6 +200,112 @@ it.each(['missing', 'stale'] as const)('reads original FileStore heads with a %s
     expect(bytes()).toStrictEqual(before)
     expect((await reopened.readCapturedHistory(original.agentSessionId, { afterSequence: 0 })).records)
       .toMatchObject([{ item: first }, { item: updated }])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+function priorRunSession(root: string) {
+  const session = capturedStorageSession(root, 'resumed')
+  const at = session.createdAt + 100
+  const latest = { id: 'original-end', source: 'native-transcript', createdAt: at + 10,
+    activityState: { run: session.run, state: 'done', stateEnteredAt: at } } as const
+  return { session: { ...session, run: { runId: 'replacement' }, retiredRuns: [session.run], updatedAt: at + 100,
+    activityCommit: { latest, latestCommitted: true } } satisfies AgentMuxStoredAgentSession, at }
+}
+
+it.each(['File', 'Memory'] as const)('%s reopens with original task times from the same Session and its retired Run, without claiming a current result', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-directory-clock-'))
+  try {
+    const path = join(root, 'sessions.sqlite')
+    const store = kind === 'File' ? new AgentMuxFileAgentSessionStore(path) : new AgentMuxMemoryAgentSessionStore()
+    const { session, at } = priorRunSession(root)
+    const other = { ...capturedStorageSession(root, 'remote'), hostId: 'remote', updatedAt: at + 200,
+      semanticStatus: { source: 'acp', state: 'working', stateEnteredAt: at + 50, observedAt: at + 70 } } as const
+    await store.compareAndSwap(null, session)
+    await store.compareAndSwap(null, other)
+    const reopen = () => kind === 'File' ? new AgentMuxFileAgentSessionStore(path) : store
+    const local = () => reopen().readSessionDirectory(session.hostId)
+    const row = { ...directoryIdentity(session), state: 'active' }
+    expect(await local()).toStrictEqual([{ ...row, retainedTaskActivityAt: at }])
+    expect((await reopen().readMetadata(session.agentSessionId))?.semanticStatus).toBeUndefined()
+    expect(await reopen().readSessionDirectory(other.hostId)).toStrictEqual([
+      { ...directoryIdentity(other), state: 'active', retainedTaskActivityAt: at + 50 }
+    ])
+
+    const boundary = { id: 'restore', source: 'run-process', createdAt: at + 100,
+      activityState: { run: session.run, boundary: 'restored' } } as const
+    const retry = { ...session, activityCommit: { pending: session.activityCommit.latest, latest: boundary, latestCommitted: false } }
+    await store.compareAndSwap(session, retry)
+    expect(await local()).toStrictEqual([{ ...row, retainedTaskActivityAt: at }])
+    const live = { ...retry, semanticStatus: { source: 'native-hook', state: 'waiting', stateEnteredAt: at + 75, observedAt: at + 80 } } as const
+    await store.compareAndSwap(retry, live)
+    expect(await local()).toStrictEqual([{ ...row, retainedTaskActivityAt: at + 75 }])
+    const current = { ...live, activityCommit: { ...live.activityCommit, latest: {
+      id: 'new-task', source: 'native-rpc', createdAt: at + 95,
+      activityState: { run: session.run, state: 'working', stateEnteredAt: at + 90 }
+    } } } as const
+    await store.compareAndSwap(live, current)
+    expect(await local()).toStrictEqual([{ ...row, retainedTaskActivityAt: at + 90 }])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('keeps directory clocks independent of history size and rejects uncertain activity metadata', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-directory-activity-'))
+  try {
+    const path = join(root, 'sessions.sqlite')
+    const { session, at } = priorRunSession(root)
+    const store = new AgentMuxFileAgentSessionStore(path)
+    await store.compareAndSwap(null, session)
+    const db = new DatabaseSync(path)
+    try {
+      const { agentSessionId } = session
+      db.exec(capturedHistorySchema)
+      db.exec('BEGIN')
+      beginCapturedStream(db, agentSessionId, null)
+      const append = (item: AgentTimelineItem) => commitCapturedMutation(db, { type: 'append', agentSessionId, item }, true)
+      for (let i = 0; i < 64; i++) append({ ...message(session, 'other-' + i, '', i, 'lifecycle'),
+        activityState: { run: session.run, state: 'done', stateEnteredAt: at + i } })
+      const head = append(message(session, 'large-body', 'x'.repeat(64 * 1024), 100, 'assistant_message'))
+      readyCapturedStream(db, agentSessionId, null, head.revision, [])
+      db.exec('COMMIT')
+
+      // Intercept reads of the actual indexed records, including the large body.
+      const reads = new Set<string>()
+      db.function('observe_directory_body', (id, body) => { reads.add(String(id)); return body })
+      db.exec(`CREATE TEMP VIEW captured_record_versions AS SELECT session_id,epoch,sequence,record_id,
+        observe_directory_body(record_id,item_json) AS item_json FROM main.captured_record_versions`)
+      const row = { ...directoryIdentity(session), state: 'active' }
+      const read = () => readDirectoryRows(db, session.hostId)
+      expect(read()).toStrictEqual([{ ...row, retainedTaskActivityAt: at }])
+      const update = db.prepare('UPDATE sessions SET json=json_set(?, ?, json(?)) WHERE id=?')
+      const original = db.prepare('SELECT json FROM sessions WHERE id=?').get(agentSessionId)!.json
+      for (const [field, value] of [
+        ['$.agentSessionId', 'foreign'],
+        ['$.run', null],
+        ['$.retiredRuns', [{ runId: 'unrelated' }]],
+        ['$.retiredRuns', [{ ...session.retiredRuns[0], hostId: 'foreign' }]],
+        ['$.activityCommit.latest.id', ''],
+        ['$.activityCommit.latest.source', 'run-process'],
+        ['$.activityCommit.latest.source', 'constructor'],
+        ['$.activityCommit.pending', session.activityCommit.latest],
+        ['$.activityCommit.latest.activityState.run', { ...session.retiredRuns[0], agentSessionId: 'foreign' }],
+        ['$.activityCommit.latest.activityState.stateEnteredAt', Date.now() + 86_400_000],
+        ['$.activityCommit.latest.activityState.stateEnteredAt', null],
+        ['$.activityCommit.latest.activityState', { run: session.run, boundary: 'restored' }],
+        ['$.activityCommit.latest.activityState', { run: session.run, state: 'running', stateEnteredAt: at }],
+        ['$.activityCommit', 'damaged'],
+        ['$.nativeSourceObservation', { state: 'changed', run: session.run }]
+      ] as const) {
+        update.run(original!, field, JSON.stringify(value), agentSessionId)
+        expect(read(), field).toStrictEqual([row])
+      }
+      expect([...reads]).toEqual([])
+    } finally {
+      db.close()
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

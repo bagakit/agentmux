@@ -48,7 +48,7 @@ it('does not infer project membership from a detached retained Tab after its res
   expect(row.workspacePath).toBe(originalPath)
 })
 
-it('does not lend a retained unconfirmed checkout activity or priority to a confirmed project', () => {
+function checkoutScene() {
   const root: WorkspaceRecord = { id: 'root', name: 'Root', kind: 'folder', hostId: 'local', path: _hygiene_fixturePath('root') }
   const child: WorkspaceRecord = { id: 'child', name: 'Child', kind: 'worktree', hostId: 'local', path: _hygiene_fixturePath('child'),
     repoPath: root.path, branch: 'test' }
@@ -61,10 +61,33 @@ it('does not lend a retained unconfirmed checkout activity or priority to a conf
       display: { workspaceId: child.id, hostId: 'local', groupId: 'g', tabId: 't', regionId: 'r' }
     }] }
   }]])
-  const lanes = (status: 'confirmed' | 'unconfirmed') => deriveFocusProjectLanes(rows, { workspaces: [root, child] },
+  const lanes = (status: 'confirmed' | 'unconfirmed', contexts = rows) => deriveFocusProjectLanes(contexts, { workspaces: [root, child] },
     undefined, placement(status), 10000)
+  return { root, child, rows, lanes }
+}
+
+it('does not lend a retained unconfirmed checkout activity or priority to a confirmed project', () => {
+  const { root, child, lanes } = checkoutScene()
   const retained = lanes('unconfirmed')
   expect(retained.find(lane => lane.workspaceId === child.id)).toMatchObject({ locationUnconfirmed: true, lastActivityAt: 9000, orderPriority: 0 })
   expect(retained.find(lane => lane.workspaceId === root.id)).toMatchObject({ lastActivityAt: 1000, orderPriority: 1 })
   expect(lanes('confirmed').map(lane => [lane.lastActivityAt, lane.orderPriority])).toEqual([[9000, 0], [9000, 0]])
+})
+
+it.each(['confirmed', 'unconfirmed'])('keeps mixed placement facts on the same checkout separate with %s first', first => {
+  const { root, child, rows, lanes } = checkoutScene()
+  const peer: FocusContext = { ...rows[1]!, id: 'peer', lastActivityAt: 4000, bucket: 'working' }
+  const contexts = [rows[0]!, ...(first === 'confirmed' ? [peer, rows[1]!] : [rows[1]!, peer])]
+  const original = lanes('confirmed', contexts)
+  const checkout = original.find(lane => lane.workspaceId === child.id)!
+  expect(original).toHaveLength(2)
+  expect(checkout.contextRefs.map(ref => ref.id)).toEqual(contexts.slice(1).map(row => row.id))
+  const mixed = lanes('unconfirmed', contexts)
+  expect(mixed.find(lane => lane.workspaceId === root.id)).toMatchObject({ lastActivityAt: 4000, orderPriority: 1 })
+  expect(new Set(mixed.map(lane => lane.id)).size).toBe(3)
+  expect(mixed.find(lane => lane.id === checkout.id)).toMatchObject({ workspaceId: child.id, projectId: root.id,
+    lastActivityAt: 4000, orderPriority: 1, contextRefs: [{ hostId: 'local', id: peer.id }] })
+  expect(mixed.find(lane => lane.locationUnconfirmed)).toMatchObject({ workspaceId: child.id, path: child.path,
+    lastActivityAt: 9000, orderPriority: 0, contextRefs: [{ hostId: 'local', id: rows[1]!.id }] })
+  expect(lanes('confirmed', contexts)).toEqual(original)
 })
