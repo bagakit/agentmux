@@ -215,6 +215,15 @@
       "followsAppIcon": false
     },
     {
+      "id": "illustration.concept.human-source-map",
+      "kind": "illustration",
+      "file": "illustrations/concepts/human-source-map.avif",
+      "title": "Human Context · 来源路线图",
+      "realm": "commons",
+      "origin": "generated",
+      "followsAppIcon": false
+    },
+    {
       "id": "illustration.concept.promotion-identity",
       "kind": "illustration",
       "file": "illustrations/concepts/promotion-identity.png",

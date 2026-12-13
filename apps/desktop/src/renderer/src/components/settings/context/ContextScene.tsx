@@ -19,11 +19,6 @@ const scenes = {
     description: 'Choose one or more sources. Saving grants no Mote access.',
     art: [routeReader]
   },
-  sources: {
-    title: 'Choose what to collect',
-    description: 'Collect on demand or, where supported, in the background. Saving a source grants no Mote access.',
-    art: [routeReader]
-  },
   access: {
     title: 'Sending as you',
     description: 'Read access alone never allows sending. You approve the exact message and destination each time.',

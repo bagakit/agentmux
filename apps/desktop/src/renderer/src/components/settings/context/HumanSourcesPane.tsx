@@ -9,11 +9,12 @@ import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { grantSelection } from './grantReview'
-import { ContextScene } from './ContextScene'
+import { SourceGuide } from './SourceGuide'
+import { SourceAction, SourceHint } from './SourceHint'
 import { ConversationTitle, sourceKey } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
-import { humanConnectorName, humanConnectorPage, larkDocument } from './HumanConnectorCatalog'
+import { humanConnectorName, humanConnectorPage, larkCli, larkDocument } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 import { AddSource, PolicyFields, SourcePolicies, retentionTitles, type Policy, type SavedSource, type VerifiedAccount } from './SourceSetup'
@@ -26,7 +27,8 @@ function selections(rows: readonly Selection[] = []) {
 type Check = UserContextResultMap['context.collect']
 
 function PageResult({ received, written }: NonNullable<Check['page']>) {
-  return <strong data-collection-page>{!received ? 'No records returned'
+  return <strong data-collection-page>{!received ? <SourceHint label="No records returned"
+    detail="This page was empty. The source may have older records. Check earlier dates where supported." />
     : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')}</strong>
 }
 
@@ -129,6 +131,14 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
   }
   const page = check?.revision === item.revision && !issue ? check.page : undefined
   const pendingRange = range && item.coverage === 'partial'
+  const timing = !enabled ? 'Off' : continuous ? 'Background' : 'On demand'
+  const keepHint = document ? 'Only the latest edit time and editor are collected. Document contents are not saved.'
+    : retention === 'metadata' ? 'Keep sender, time, ID and type. To keep text, choose Full message in Edit source before collecting.'
+    : 'Keep the text of newly collected messages. Use Backfill dates to collect earlier messages again.'
+  const checkHint = pendingRange ? 'Read one page of the pending date range. Regular collection keeps its place.'
+    : document ? 'Check the most recent edit. No document text is read.'
+    : more ? 'Read the next page for the same period. A page can be empty even when more are available.'
+    : 'Read one page. The first regular check starts 24 hours back. Later checks resume from saved progress.'
   return <li data-personal-source={source.channelId} data-just-saved={!!receipt || undefined}>
     {receipt && <p role="status" className="source-receipt">
       {receipt.existing ? 'Already saved' : 'Saved source'}
@@ -141,9 +151,13 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
           checked={selected} onChange={event => onSelect(item, event.target.checked)} />
         <ConversationTitle source={source} displayName={item.displayName} />
       </div>
-      <strong className="context-source-state" data-enabled={enabled}>{!enabled ? 'Off' : continuous ? 'Background' : 'On demand'}</strong>
+      <strong className="context-source-state" data-enabled={enabled}>
+        <SourceHint label={timing} detail={!enabled ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
+          : continuous ? 'This Host checks automatically. Grant access and configure a Hook separately for Mote work.'
+          : 'This source reads only when requested. Saving it does not start background checks.'} />
+      </strong>
     </div>
-    <p>Account <code>{source.accountId}</code> · {retentionTitles[retention]}</p>
+    <p>Account <code>{source.accountId}</code> · <SourceHint label={retentionTitles[retention]} detail={keepHint} /></p>
     <p data-collection-status role="status">
       {page && <><PageResult {...page} /> · </>}
       {item.collectedAt === null ? 'No successful check yet' : 'Last successful check ' + new Date(item.collectedAt).toLocaleString()}
@@ -157,17 +171,28 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
     </p>}
     <fieldset disabled={action.saving || changed}>
       <div className="context-actions">
-        {enabled && <Button variant="primary" onClick={() => collect()}>
+        {enabled && <SourceAction detail={issue ? 'Retry the original check. ' + checkHint : checkHint}
+          variant="primary" onClick={() => collect()}>
           {issue ? 'Retry page' : more ? 'Collect next page' : pendingRange ? 'Resume backfill' : 'Collect now'}
-        </Button>}
-        {issue && accountPage && <Button aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</Button>}
-        {enabled && issue && more && <Button onClick={() => collect({ restartWindow: true })}>Restart this window</Button>}
-        {pendingRange ? <Button aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</Button> :
-          !document && enabled && item.coverage !== 'partial' && <Button aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</Button>}
-        <Button aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</Button>
-        <Button aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</Button>
-        {target && <Button aria-expanded={tool === 'background'} onClick={() => choose('background')}>Set up background checks</Button>}
-        <Button onClick={() => onGrant(item)}>Grant this source to a Mote</Button>
+        </SourceAction>}
+        {issue && accountPage && <SourceAction detail="Verify the original account without changing this source."
+          aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</SourceAction>}
+        {enabled && issue && more && <SourceAction detail="Read the same period again from its first page. Keep saved records."
+          onClick={() => collect({ restartWindow: true })}>Restart this window</SourceAction>}
+        {pendingRange ? <SourceAction detail="Review before stopping this date range. Saved records and regular progress stay in place."
+          aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</SourceAction> :
+          !document && enabled && item.coverage !== 'partial' && <SourceAction detail="Read one page between two dates, including dates older than 24 hours. Regular progress is unchanged."
+          aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
+        <SourceAction detail={tool === 'history' ? 'Close the local history viewer.' : 'Read saved records on this Host without contacting the platform.'}
+          aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</SourceAction>
+        <SourceAction detail="Change the name, collection timing or what gets saved. Existing records stay in place."
+          aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</SourceAction>
+        {target && <SourceAction detail="Verify a separate OpenAPI source for this chat. New sources keep details only. History, grants and Hooks stay here."
+          aria-expanded={tool === 'background'} onClick={() => choose('background')}>Set up background checks</SourceAction>}
+        <SourceAction detail={source.adapterId === larkCli.id
+          ? 'Share saved history for chosen dates. Lark CLI cannot run live Hooks.'
+          : 'Review the Mote, reading level and dates before granting access. Hooks are configured separately.'}
+          onClick={() => onGrant(item)}>Grant this source to a Mote</SourceAction>
       </div>
       {tool === 'background' && target && <div className="context-detail">
         <h3>Check this chat in the background</h3>
@@ -356,12 +381,13 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       onSaved={(values, done, verified) => {
         if (done) { session.closeEditor(); remember(verified); add(false) }
         created(values, true)
-      }} /> : <ContextScene scene="sources" />}
+      }} /> : <SourceGuide />}
     <section hidden={adding} className="personal-sources">
       <div className="context-line">
         <h3>Personal sources</h3>
         <div className="context-actions">
-          <Button onClick={() => { setSaved(new Map()); reload() }}>Refresh</Button>
+          <SourceAction detail="Reload saved sources and check times from this Host without collecting new messages."
+            onClick={() => { setSaved(new Map()); reload() }}>Refresh</SourceAction>
           <Button variant="primary" onClick={() => { filter(''); setSaved(new Map()); session.openEditor(); add(true) }}>{draft?.adding ? 'Resume adding sources' : 'Add source'}</Button>
         </div>
       </div>
@@ -399,7 +425,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         !visible.size && !adding && <p>{query.trim() ? 'No matching sources on this page.' : after ? 'No more sources.' : 'Add a source from a personal account to get started.'}</p>}
       {!!visible.size && <details className="context-home">
         <summary>What does a check cover?</summary>
-        <p>Each check reads one page. A successful check can return no records. Counts apply to that page only.
+        <p>The first regular chat check looks back 24 hours to limit the initial import. Later checks resume at the saved position. Each check reads one page. A successful check can return no records. Counts apply to that page only.
           Changes include withdrawals. Platform history can have gaps. For older chats, check earlier dates where supported.</p>
       </details>}
       <ul>{[...rows].map(([key, item]) =>

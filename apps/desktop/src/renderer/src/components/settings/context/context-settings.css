@@ -43,15 +43,15 @@
 .context-scene__art img { position: absolute; object-fit: contain; }
 .context-scene__art img:first-child { width: 66%; height: 100%; left: 0; bottom: 0; }
 .context-scene__art img:last-child { width: 47%; height: 72%; right: 0; bottom: 0; }
-/* The navigator rests on the lower edge. The reader enters from the right. */
-.context-scene:is([data-scene=account], [data-scene=sources]) {
+/* The navigator rests on the lower edge. */
+.context-scene[data-scene=account] {
   grid-template-columns: minmax(0, 1fr) clamp(76px, 23%, 124px);
   overflow: hidden;
   padding: 0;
   gap: 12px;
   background: radial-gradient(ellipse at 86% 68%, color-mix(in srgb, #bf9154 16%, transparent), transparent 56%), var(--surface-1);
 }
-.context-scene:is([data-scene=account], [data-scene=sources]) .settings-concept-intro__copy {
+.context-scene[data-scene=account] .settings-concept-intro__copy {
   padding: 14px 0 14px clamp(14px, 4%, 20px);
 }
 .context-scene[data-scene=account] .context-scene__art {
@@ -59,7 +59,6 @@
   aspect-ratio: 1;
   margin: 8px 12px -3px 0;
 }
-.context-scene[data-scene=sources] .context-scene__art { aspect-ratio: 1; }
 .context-scene__art img:only-child { inset: 0; width: 100%; height: 100%; }
 .context-scene[data-scene=access] img:last-child { bottom: 22%; width: 48%; height: 51%; transform: rotate(-18deg); }
 .context-scene[data-scene=subscriptions] img:first-child { left: 16%; }
@@ -93,3 +92,6 @@
 .hook-activity .context-grant-target { margin: 0; }
 .hook-activity summary { margin-top: var(--sp-2); color: var(--text); cursor: pointer; }
 .hook-activity + .context-actions { margin-top: var(--sp-2); }
+
+.source-hint { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+.source-hint:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
