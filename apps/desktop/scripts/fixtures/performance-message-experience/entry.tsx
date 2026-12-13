@@ -103,8 +103,7 @@ function renderMessages() {
     queued={[{ id: 'hierarchy-pass', text: 'Tighten the visual hierarchy once more, then keep this exact input available for review.', enqueuedAt: 3000,
       status: 'queued', deliverable: true, editable: true, awaitingExplicitSend: true }]}
     onSendQueued={id => actions.push(`send:${id}`)} onCopyQueued={async text => { actions.push(`copy:${text.length}`); return true }}
-    timeline={{ agentSessionId: 'Design review', revision: 1, items: [] }}
-    progressUnavailable={{ message: 'Automation metadata is not confirmed.', onRefresh: () => actions.push('refresh-automation') }} /></div></DesktopClientUiProvider>))
+    timeline={{ agentSessionId: 'Design review', revision: 1, items: [] }} /></div></DesktopClientUiProvider>))
 }
 Object.assign(window, { experienceReview: { ready: true, actions, performance: restorePerformance, publishPerformance, missingPerformance, messages: renderMessages,
   theme: (appAppearance: 'light' | 'dark') => updateThemeSelection({ ...config.appearance, appAppearance }) } })

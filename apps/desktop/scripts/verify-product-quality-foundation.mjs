@@ -23,7 +23,8 @@ const own = (headerOnly ? [
   'components/ServiceWindowNotice.tsx', 'components/TerminalServiceNotices.tsx', 'components/TerminalView.tsx',
   'components/ContinuousProgressControl.tsx', 'styles/agent.css', 'styles/terminal.css', 'styles/agent-region-header.css',
   'components/AgentLifecycleFeedback.tsx', 'components/SessionPane.tsx',
-  'components/SessionMailbox.tsx', 'components/AgentSessionComposer.tsx', 'styles/composer.css'
+  'components/SessionMailbox.tsx', 'components/AgentSessionComposer.tsx', 'styles/automation.css',
+  'components/AgentRegionHeader.tsx', 'components/automation/AutomationEntry.tsx', 'components/automation/AutomationWindow.tsx'
 ]).map(name => 'apps/desktop/src/renderer/src/' + name)
 const focused = headerOnly ? ['agent-region-identity-menu.test.tsx', 'region-context-menu.test.tsx', 'hover-dropdown-menu.test.tsx',
   'session-pane-composer.test.tsx', 'product-quality-foundation.test.tsx', 'focus-preview-header.test.tsx', 'sliced-scan-surface-not-empty.test.ts', 'vacuous-on-empty-predicate.test.ts'] : ['product-quality-foundation.test.tsx', 'service-window-notice-component.test.tsx', 'agent-region-identity-menu.test.tsx',
@@ -53,7 +54,9 @@ async function callers() {
     ['ServiceWindowNotice', 'components/ServiceWindowNotice.tsx'],
     ['TerminalServiceNotices', 'components/TerminalServiceNotices.tsx'],
     ['ContinuousProgressControl', 'components/ContinuousProgressControl.tsx'],
-    ['SessionMailbox', 'components/SessionMailbox.tsx']
+    ['SessionMailbox', 'components/SessionMailbox.tsx'],
+    ['AutomationEntry', 'components/automation/AutomationEntry.tsx'],
+    ['AutomationWindow', 'components/automation/AutomationWindow.tsx']
   ]), found = Object.fromEntries([...symbols.keys()].map(symbol => [symbol, []]))
   async function scan(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -81,7 +84,9 @@ async function callers() {
     assert.ok(found.RegionMenuEntryView.some(hit => hit.file.endsWith('/AgentRegionHeader.tsx')))
   } else {
     assert.ok(found.TerminalServiceNotices.some(hit => hit.file.endsWith('/TerminalView.tsx')))
-    assert.ok(found.ContinuousProgressControl.some(hit => hit.file.endsWith('/SessionMailbox.tsx')))
+    assert.ok(found.AutomationEntry.some(hit => hit.file.endsWith('/AgentRegionHeader.tsx')))
+    assert.ok(found.AutomationWindow.some(hit => hit.file.endsWith('/automation/AutomationEntry.tsx')))
+    assert.ok(found.ContinuousProgressControl.some(hit => hit.file.endsWith('/automation/AutomationWindow.tsx')))
     assert.ok(found.SessionMailbox.some(hit => hit.file.endsWith('/AgentSessionComposer.tsx')))
   }
   return found
@@ -150,8 +155,8 @@ try {
     ] : [
       { name: 'persistent-owned-summary', file: own[0], before: 'const visible = summary ?? notice.notice', after: 'const visible = notice.notice' },
       { name: 'complete-original-last-line', file: own[0], before: '<span>{notice.notice.restore}</span>', after: '<span>{null}</span>' },
-      { name: 'closed-error-unknown-status', file: own[3], before: "error || displayed?.lastOutcome === 'unknown'", after: 'false' },
-      { name: 'progress-page-retains-form', file: own[9], before: '{progressSession ? <div id={`${id}-progress`}', after: '{progressSession && open && folder === \'progress\' ? <div id={`${id}-progress`}' }
+      { name: 'unconfirmed-observation', file: own[3], before: " || observationError || displayed?.lastOutcome === 'unknown'", after: '' },
+      { name: 'progress-page-retains-form', file: own[3], before: 'setProgressDraft(draftKey, { interval, prompt, ...patch, expectedLoop: editBasis.current })', after: 'setProgressDraft(draftKey, undefined)' }
     ]
     result.cases = []
     async function narrowGeometry(label, flag = '--narrow-only') {

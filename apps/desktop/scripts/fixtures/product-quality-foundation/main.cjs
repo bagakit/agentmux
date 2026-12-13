@@ -49,29 +49,35 @@ const pane = `document.querySelector('[data-workbench-region-id="quality-target"
 const terminal = `(${pane}).querySelector('.terminal-view__xterm')`
 const details = `(${pane}).querySelector('.service-window__details')`
 const summary = `${details}?.querySelector('summary')`
-const mailbox = `(${pane}).querySelector('.composer-mailbox')`
-const mailboxTrigger = `(${pane}).querySelector('.composer__mailbox')`
-const progressControl = `(${pane}).querySelector('.continuous-progress-control')`
-async function openProgress() {
-  await click(mailboxTrigger)
-  await waitFor(`${mailbox}.matches(':popover-open') && ${mailbox}.dataset.state==='open'`); await painted()
-  const tab = `${mailbox}.querySelector('[id$="-progress-tab"]')`
-  assert.ok(await evaluate(`Boolean(${tab})`), 'Actual shared Mailbox must expose its Progress page')
-  await click(tab); await waitFor(`${tab}.getAttribute('aria-selected')==='true'`); await painted()
+const automationEntry = `(${pane}).querySelector('button.agent-automation-entry[aria-label^="Automation for "]')`
+const automationWindow = `document.querySelector('.automation-window[data-mode="session"]')`
+const progressControl = `${automationWindow}?.querySelector('.continuous-progress-control')`
+async function controlClick(target) {
+  await waitFor(`Boolean(${target})`)
+  await evaluate(`${target}.scrollIntoView({block:'nearest'})`); await painted()
+  await click(target); await painted()
+}
+async function openProgress(expected) {
+  await controlClick(automationEntry)
+  await waitFor(`${progressControl}?.dataset.progressState===${JSON.stringify(expected)}`)
+}
+async function startProgress() {
+  await openProgress('not-configured')
+  await controlClick(`${progressControl}.querySelector('.calendar-schedules__heading button')`)
+  await controlClick(`${progressControl}.querySelector('input[value="progress"]').closest('label')`)
 }
 async function closeProgress() {
-  await key('Escape', 'Escape', 27)
-  await waitFor(`!${mailbox}.matches(':popover-open') && ${mailbox}.dataset.state==='closed'`); await painted()
-  assert.equal(await evaluate(`document.activeElement===${mailboxTrigger}`), true, 'Escape returns to the original Mailbox trigger')
+  await controlClick(`${automationWindow}.querySelector('[aria-label="Close Automation"]')`)
+  await waitFor(`!${automationWindow} && document.activeElement===${automationEntry}`)
 }
 const measure = `(()=>{
   const pane=${pane};if(!pane)throw new Error('Actual SessionPane missing');
   const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}};
-  const trigger=pane.querySelector('.composer__mailbox'), mailbox=pane.querySelector('.composer-mailbox');
+  const trigger=${automationEntry}, control=${progressControl};
   const detail=pane.querySelector('.service-window__details');
   return {pane:rect(pane),terminal:rect(pane.querySelector('.terminal-view__xterm')),composer:rect(pane.querySelector('[data-agent-composer="true"]')),
-    progress:trigger?{status:trigger.dataset.progressState,label:trigger.getAttribute('aria-label'),rect:rect(trigger),
-      open:mailbox.matches(':popover-open'),page:mailbox.querySelector('[aria-selected="true"]')?.id}:null,
+    progress:trigger?{status:control?.dataset.progressState,label:trigger.getAttribute('aria-label'),rect:rect(trigger),
+      open:trigger.getAttribute('aria-expanded')==='true'}:null,
     header:{name:pane.querySelector('.agent-region-header').getAttribute('aria-label'),more:rect(pane.querySelector('.agent-region-header__more')),readonly:!!pane.querySelector('.agent-region-header__mode')},
     notices:[...pane.querySelectorAll('.service-window')].map(n=>({step:n.querySelector('.service-window__step').innerText,mode:n.querySelector('.service-window__mode').innerText,
       restore:n.querySelector('.service-window__restore').innerText,rect:rect(n),aria:n.getAttribute('aria-live'),kind:n.dataset.kind,detail:!!n.querySelector('details')})),
@@ -87,7 +93,6 @@ async function seed(mode, width, height, windowMode = false, appearance = 'dark'
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] })
   await evaluate(`document.documentElement.dataset.appearance=${JSON.stringify(appearance)};qualityProbe.mode(${JSON.stringify(mode)},${windowMode})`)
   await waitFor(`Boolean(qualityProbe.terminal()) && !(${terminal}).classList.contains('terminal-view__xterm--hydrating')`)
-  if (mode === 'list-rejected') await waitFor(`${progressControl}.textContent.includes('FINAL LIST CAUSE') && ${mailboxTrigger}.dataset.progressState==='unconfirmed'`)
   await painted()
 }
 async function keyboardReach(expression, backwards = false) {
@@ -479,16 +484,19 @@ app.whenReady().then(async () => {
     if (process.argv.includes('--aux-only')) { await auxiliaryDetails(); result.passed = true; return }
     if (process.argv.includes('--narrow-only')) {
       await seed('normal', 320, 400)
-      await openProgress()
-      await evaluate(`window.progressProofForm=${progressControl}.querySelector('form'); void 0`)
-      const textarea = `${progressControl}.querySelector('textarea')`
-      await click(textarea)
+      await startProgress()
+      const form = `${progressControl}.querySelector('form[aria-label="Continuous progress setup"]')`
+      const textarea = `${form}.querySelector('textarea')`
+      await evaluate(`window.progressProofForm=${form}; void 0`)
+      await controlClick(textarea)
+      await evaluate(`${textarea}.select()`)
       await win.webContents.debugger.sendCommand('Input.insertText', { text: 'Kept continuation draft' })
       await waitFor(`${textarea}.value==='Kept continuation draft'`)
-      await click(`${mailbox}.querySelector('[id$="-inbox-tab"]')`)
-      await closeProgress(); await openProgress()
-      assert.equal(await evaluate(`${progressControl}.querySelector('form')===window.progressProofForm`), true,
-        'Progress page must retain its original form through page and close transitions')
+      await key('Escape', 'Escape', 27)
+      await controlClick(`${progressControl}.querySelector('.calendar-schedules__heading button')`)
+      assert.equal(await evaluate(`${form}===window.progressProofForm`), true,
+        'Progress page must retain its original form through overview transitions')
+      await closeProgress(); await startProgress()
       assert.equal(await evaluate(`${textarea}.value`), 'Kept continuation draft', 'Progress continuation draft must survive page and close transitions')
       const facts = await evaluate(measure)
       await capture('320x400-narrow-owning', facts)
@@ -501,13 +509,17 @@ app.whenReady().then(async () => {
     for (const [width, height] of [[320, 400], [420, 600], [640, 600]]) {
       for (const mode of ['normal', 'single', 'concurrent', 'unknown', 'lifecycle', 'readonly', 'list-rejected', 'progress-unknown', 'progress-action', 'progress-busy', 'history']) {
         await seed(mode === 'history' ? 'normal' : mode, width, height)
+        const observesProgress = mode === 'list-rejected' || mode.startsWith('progress-')
+        if (observesProgress) {
+          await openProgress('unconfirmed')
+          if (mode === 'list-rejected') await waitFor(`${progressControl}.innerText.includes('FINAL LIST CAUSE')`)
+          else await controlClick(`${progressControl}.querySelector('[data-progress-details="interval"] > summary')`)
+        }
         if (mode === 'progress-action' || mode === 'progress-busy') {
           const control = progressControl
-          await openProgress()
-          await click(`${control}.querySelector('[aria-label="Pause continuous progress"]')`)
+          await controlClick(`${control}.querySelector('[aria-label="Pause continuous progress"]')`)
           if (mode === 'progress-action') {
             await waitFor(`${control}.innerText.includes('FINAL ACTION CAUSE')`)
-            await closeProgress()
           } else {
             await waitFor(`${control}.querySelector('[aria-label="Pause continuous progress"]').disabled`)
             assert.ok(await evaluate(`${control}.querySelector('[aria-label="Pause continuous progress"]').disabled`))
@@ -528,7 +540,7 @@ app.whenReady().then(async () => {
         assert.equal(facts.pane.width, width, 'The actual constrained Region must match its requested width')
         assert.equal(facts.pane.height, height)
         if (mode !== 'history') assert.ok(facts.header.more.width === 22 && facts.header.more.height === 22)
-        if (mode === 'normal') { assert.equal(facts.notices.length, 0); assert.equal(facts.progress.status, 'inactive') }
+        if (mode === 'normal') { assert.equal(facts.notices.length, 0); assert.equal(facts.progress.open, false); assert.equal(facts.progress.status, undefined) }
         if (mode === 'single') assert.equal(facts.notices.length, 1)
         if (mode === 'concurrent') assert.equal(facts.notices.length, 2)
         if (mode === 'unknown') { assert.ok(facts.notices.length >= 2); assert.ok(facts.notices.some(notice => notice.kind === 'indeterminate')); assert.ok(facts.notices.every(notice => notice.step && notice.mode && notice.restore)) }
@@ -536,6 +548,7 @@ app.whenReady().then(async () => {
         if (mode === 'readonly') { assert.equal(facts.composer, null); assert.equal(facts.header.readonly, true) }
         if (mode === 'history') assert.equal(facts.history, true)
         await capture(`${width}x${height}-${mode}`, facts)
+        if (observesProgress) await closeProgress()
       }
       await detailsAndReadback(width, height)
     }

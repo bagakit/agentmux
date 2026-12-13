@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { listProbeProcesses, runProbeProcess, stopProbeProcesses } from './probe-process.mjs'
+import { menuRendererSources } from './lib/menu-renderer-sources.mjs'
 import { mutations } from './fixtures/message-tool-workspace/mutations.mjs'
 
 const root = resolve(import.meta.dirname, '../../..'), desktop = join(root, 'apps/desktop')
@@ -15,16 +16,7 @@ const evidence = join(root, '.tmp/message-tool-workspace', 'attempt-' + globalTh
 const privateRoot = await mkdtemp(join(tmpdir(), 'amx-message-workspace-'))
 const require = createRequire(import.meta.url), exec = promisify(execFile)
 // Compile the same public Core exports from source; never rewrite a concurrent shared dist.
-const coreExports = JSON.parse(await readFile(join(root, 'packages/core/package.json'), 'utf8')).exports
-const coreAliases = Object.entries(coreExports).map(([key, target]) => ({
-  find: new RegExp('^@agentmux/core' + (key === '.' ? '' : key.slice(1)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'),
-  replacement: join(root, 'packages/core', target.import.replace('./dist/', './src/').replace(/\.js$/, '.ts'))
-}))
-const hostExports = JSON.parse(await readFile(join(root, 'apps/host/package.json'), 'utf8')).exports
-const hostAliases = Object.entries(hostExports).map(([key, target]) => ({
-  find: new RegExp('^@agentmux/host' + key.slice(1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'),
-  replacement: join(root, 'apps/host', target.import.replace('./dist/', './src/').replace(/\.js$/, '.ts'))
-}))
+const rendererAliases = await menuRendererSources(root)
 const hash = value => createHash('sha256').update(value).digest('hex')
 const densityMutation = process.argv.includes('--density-mutation')
 const interactionStates = process.argv.includes('--interaction-states'), recovery = process.argv.includes('--notification-recovery'), resumed = process.argv.includes('--notification-resumed'), manualNotify = process.argv.includes('--manual-notify') || recovery || resumed
@@ -91,7 +83,7 @@ async function renderer({ label = 'full', density = false, mutate = false, inter
     declaration.value = mutatedValue
   } }
   await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' },
-    resolve: { dedupe: ['react', 'react-dom'], alias: [{ find: /^@xterm\/xterm$/, replacement: wrapper }, { find: /^@agentmux\/identity$/, replacement: join(root, 'packages/identity/src/index.ts') }, ...coreAliases, ...hostAliases] },
+    resolve: { dedupe: ['react', 'react-dom'], alias: [{ find: /^@xterm\/xterm$/, replacement: wrapper }, { find: /^@agentmux\/identity$/, replacement: join(root, 'packages/identity/src/index.ts') }, ...rendererAliases] },
     css: { postcss: { plugins: [cssMutation] } },
     plugins: [{ name: 'record-message-workspace-inputs', enforce: 'pre', transform(source, id) {
       if ((id.startsWith(join(desktop, 'src') + '/') || id.startsWith(join(root, 'packages/client-ui/src') + '/') || id.startsWith(join(root, 'packages/core/src') + '/') || id.startsWith(fixture + '/')) && !id.includes('?')) loaded[relative(root, id)] = hash(source)
@@ -101,6 +93,8 @@ async function renderer({ label = 'full', density = false, mutate = false, inter
     build: { outDir, emptyOutDir: true, commonjsOptions: { include: [/node_modules/, /xterm-locked-925/] } } })
   for (const file of ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'apps/desktop/src/renderer/src/components/SessionPane.tsx',
     'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
+    'apps/desktop/src/renderer/src/components/AgentRegionHeader.tsx', 'apps/desktop/src/renderer/src/components/automation/AutomationEntry.tsx',
+    'apps/desktop/src/renderer/src/components/automation/AutomationWindow.tsx', 'apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx',
     'packages/client-ui/src/components/InputMailboxRecords.tsx', 'packages/client-ui/src/components/InputHistoryList.tsx']) assert.ok(loaded[file], 'The actual production source is compiled: ' + file)
   assert.ok(styles[owner], 'The actual owner stylesheet is compiled')
   if (empty) assert.ok(loaded['apps/desktop/src/renderer/src/components/MailboxReading.tsx'], 'The original empty-state component is compiled')
@@ -167,6 +161,7 @@ async function renderer({ label = 'full', density = false, mutate = false, inter
     assert.equal(result.render.short.coarseAgents.pointer, 'coarse')
   }
   await writeFile(join(directory, 'review.md'), ['# Message workspace visual review', '',
+    'Session Automation opens from AgentRegionHeader → AutomationEntry → AutomationWindow.',
     'Actual isolated Electron Renderer: WorkspaceWorkbench → SessionPane → AgentSessionComposer → SessionMailbox.',
     'The original API ports receive bounded fixture records. This does not certify a live Host, CLI, installed app or Session recovery.',
     'User Sessions were not operated. Capture success does not certify aesthetic quality; open every complete image independently.', '',

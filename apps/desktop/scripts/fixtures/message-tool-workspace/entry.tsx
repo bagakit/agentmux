@@ -1,5 +1,6 @@
 import { flushSync } from 'react-dom'
 import { fixtureEpoch } from '../../../../../test/fixture-values.mjs'
+import { continuousProgressRequestDigest } from '@agentmux/core/continuous-progress-scheduler'
 import type { AgentMuxMessageNotification, AgentSessionHistoryObservation } from '@agentmux/core'
 import '../agent-region-identity-menu/entry'
 import { api } from '../../../src/renderer/src/lib/api'
@@ -49,10 +50,12 @@ let progressActionsScene = false
 let inputsRedesign = false
 let pendingProgressAction: { held: import('@agentmux/core').ContinuousProgressLoop; resolve(loop: import('@agentmux/core').ContinuousProgressLoop): void; reject(error: Error): void } | undefined
 let automationUpdated: import('@agentmux/core').ContinuousProgressLoop | undefined
+let recoveredAction: import('@agentmux/core').ContinuousProgressLoop | undefined
 const originalProgressList = api.continuousProgress.list
-api.continuousProgress.list = async target => {
-  const records = await originalProgressList(target)
-  return automationScene && automationUpdated ? records.map(record => record.loopId === automationUpdated!.loopId ? automationUpdated! : record) : records
+api.continuousProgress.list = async (target, operationId) => {
+  const { loops: records } = await originalProgressList(target)
+  const saved = operationId && recoveredAction?.lastMutation?.operationId === operationId ? recoveredAction : automationUpdated
+  return { loops: automationScene && saved ? records.map(record => record.loopId === saved.loopId ? saved : record) : records }
 }
 const originalScheduleList = api.schedule.list
 api.schedule.list = async query => {
@@ -158,21 +161,25 @@ api.sessions.submitPrompt = async () => { calls.push({ action: 'dispatch' }); th
 api.continuousProgress.create = async () => { calls.push({ action: 'automation-create' }); throw new Error('Reading cannot create automation') }
 api.continuousProgress.action = async (target, loopId, action, expectedLoop, operationId) => {
   if (!progressActionsScene) { calls.push({ action: 'automation-action' }); throw new Error('Reading cannot operate automation') }
-  const [held] = await api.continuousProgress.list(target)
+  const { loops: [held] } = await api.continuousProgress.list(target)
   if (!held || held.loopId !== loopId || pendingProgressAction || JSON.stringify(held) !== JSON.stringify(expectedLoop) ||
     JSON.stringify(target) !== JSON.stringify({ hostId: held.hostId, agentSessionId: held.agentSessionId, providerId: held.providerId, workspacePath: held.workspacePath }) ||
     !operationId || action !== 'resume' && action !== 'check') throw new Error('The private action must use the exact original loop, target and request.')
   calls.push({ action: 'fixture-progress-action', reference: target, query: { loopId, action, operationId, expectedLoop } })
-  return await new Promise<import('@agentmux/core').ContinuousProgressLoop>((resolve, reject) => { pendingProgressAction = { held: structuredClone(held), resolve, reject } })
+  const pending = structuredClone(held)
+  pending.lastMutation = { action, operationId, expectedRevision: expectedLoop.revision ?? 0, phase: 'settled',
+    requestDigest: continuousProgressRequestDigest({ target, loopId, action, expectedLoop, operationId }) }
+  const loop = await new Promise<import('@agentmux/core').ContinuousProgressLoop>((resolve, reject) => { pendingProgressAction = { held: pending, resolve, reject } })
+  return { loop, diskDurability: 'confirmed' }
 }
 api.continuousProgress.update = async request => {
   if (!automationScene) throw new Error('This private reading scene cannot update automation.')
-  const [held] = await api.continuousProgress.list(request.target)
+  const { loops: [held] } = await api.continuousProgress.list(request.target)
   if (!held || held.loopId !== request.loopId || held.status !== 'paused' || JSON.stringify(held) !== JSON.stringify(request.expectedLoop))
     throw new Error('The private update must retain the exact original paused loop.')
   calls.push({ action: 'fixture-progress-update', reference: request.target, query: { loopId: request.loopId, operationId: request.operationId, intervalMs: request.intervalMs, prompt: request.prompt } })
   automationUpdated = { ...held, intervalMs: request.intervalMs, prompt: request.prompt }
-  return structuredClone(automationUpdated)
+  return { loop: structuredClone(automationUpdated), diskDurability: 'confirmed' }
 }
 Object.assign(window, { messageWorkspace: {
   seed(theme: 'dark' | 'light', tag: string, empty = false, retainNotificationIntents = false) {
@@ -181,6 +188,7 @@ Object.assign(window, { messageWorkspace: {
     progressActionsScene = false
     inputsRedesign = false
     automationUpdated = undefined
+    recoveredAction = undefined
     emptyViews = empty
     base.appearance(theme)
     const generation = base.mode('terminal')
@@ -238,7 +246,11 @@ Object.assign(window, { messageWorkspace: {
     const pending = pendingProgressAction
     if (!pending) throw new Error('There is no original private progress action to settle.')
     pendingProgressAction = undefined
-    if (outcome === 'failure') { pending.reject(new Error('The original check could not be confirmed. The Agent and manual input remain available.')); return }
+    if (outcome === 'failure') {
+      recoveredAction = pending.held
+      pending.reject(new Error('The original check could not be confirmed. The Agent and manual input remain available.'))
+      return
+    }
     automationUpdated = { ...pending.held, status: 'active', lastOutcome: 'skipped', lastDecision: 'working', lastTickAt: fixtureEpoch(0, 0, 10000) }
     pending.resolve(structuredClone(automationUpdated))
   },

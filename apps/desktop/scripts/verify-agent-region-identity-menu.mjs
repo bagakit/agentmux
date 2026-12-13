@@ -34,7 +34,7 @@ const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
 const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
 const mailboxRadiusOwning=process.argv.includes('--mailbox-radius-owning')
-const previewSourceAliases=(composerStream||agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning)
+const previewSourceAliases=(composerStream||progressLayoutOwning||agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning)
   ? await menuRendererSources(repository) : []
 assert.ok(!mailboxLayoutOwning||visualOnly,'Mailbox layout uses only the private visual fixture')
 assert.ok(!mailboxRadiusOwning||visualOnly,'Mailbox corners use only the private visual fixture')
@@ -128,7 +128,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
     export class Terminal extends xterm.Terminal { constructor(...args){super(...args);const entries=globalThis.identityTerminals??=[];this.probeIdentity={id:entries.length,terminal:this,disposed:false};entries.push(this.probeIdentity)}
       dispose(){this.probeIdentity.disposed=true;return super.dispose()} }
   `)
-  const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):(composerToolbarOwning||composerDeliveryOwning||mailboxRadiusOwning)?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':'agent.css'),cssBefore=await readFile(cssPath)
+  const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):(composerToolbarOwning||composerDeliveryOwning||mailboxRadiusOwning)?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':progressLayoutOwning?'automation.css':'agent.css'),cssBefore=await readFile(cssPath)
   const readingBaselineInputs={},loadedSourceInputs={},importedStyleInputs={},progressCssMutations=[],sourceMutations=[],isolatedSourceInputs=[],positioningImports={}
   await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}, {find:/^@agentmux\/client-ui\/styles\/(.+)$/, replacement:join(repository,'packages/client-ui/src/styles/$1')}, ...previewSourceAliases]},
     plugins:[{name:'record-private-renderer-inputs',enforce:'pre',async transform(source,id){
@@ -291,7 +291,8 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   await writeFile(join(directory,'compiled.json'),JSON.stringify({compiledFiles,...(readingBaseline?{readingBaselineInputs}:{}),terminalWrapperSha256,loadedSourceInputs,importedStyleInputs,progressCssMutations,sourceMutations,isolatedSourceInputs,positioningImports,harnessInputs,ownerCss:{path:cssKey,before:hash(cssBefore),after:hash(cssAfter)}},null,2))
   const env={...process.env};delete env.ELECTRON_RUN_AS_NODE
   const log=[]
-  const outcome=await runProbeProcess(require('electron'),[join(fixture,'main.cjs'),join(outDir,'index.html'),privateRoot,directory,probe],{
+  // Each renderer gets fresh Electron storage. A restored run must not inherit read receipts from a previous phase.
+  const outcome=await runProbeProcess(require('electron'),[join(fixture,'main.cjs'),join(outDir,'index.html'),outDir,directory,probe],{
     temporaryRoot:privateRoot,cwd:repository,env,timeoutMs:90000,onLine:line=>log.push(line)})
   await writeFile(join(directory,'process.log'),log.join('\n'))
   const rendered=JSON.parse(await readFile(join(directory,'render.json'),'utf8'))

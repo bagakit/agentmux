@@ -151,6 +151,9 @@ try {
   for (const file of [
     'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
     'apps/desktop/src/renderer/src/components/ServiceNoticeRow.tsx',
+    'apps/desktop/src/renderer/src/components/AgentRegionHeader.tsx',
+    'apps/desktop/src/renderer/src/components/automation/AutomationEntry.tsx',
+    'apps/desktop/src/renderer/src/components/automation/AutomationWindow.tsx',
     'apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx',
     'apps/desktop/src/renderer/src/components/CalendarScheduleControl.tsx',
     'apps/desktop/src/renderer/src/styles/automation.css',

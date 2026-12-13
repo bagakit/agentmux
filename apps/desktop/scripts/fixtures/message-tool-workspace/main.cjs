@@ -11,6 +11,8 @@ const result = { passed: false, mode, captureOnly: true, aestheticReview: 'not-p
 let win
 const surface = `document.querySelector('[data-workbench-region-id="region-actions-target"]')`
 const panel = `${surface}.querySelector('.composer-mailbox')`
+const automationEntry = `${surface}.querySelector('button.agent-automation-entry[aria-label^="Automation for "]')`
+const automation = `document.querySelector('.automation-window[data-mode="session"]')`
 const editor = `${surface}.querySelector('.composer [role="textbox"]')`
 const visiblePanel = `${panel}.querySelector('[role="tabpanel"]:not([hidden]), [role="region"][aria-label="Collaboration"]:not([hidden])')`
 const collaborationBack = `${panel}.querySelector('[aria-label="Back to Agent messages"]')`
@@ -51,6 +53,20 @@ async function choose(name) {
   await click(tab(name))
   await waitFor(`${tab(name)}.getAttribute('aria-selected')==='true'`)
 }
+async function openAutomation() {
+  await click(automationEntry)
+  await waitFor(`${automation}?.querySelector('.continuous-progress-control')`)
+  assert.equal(await evaluate(`${panel}.matches(':popover-open')`), false)
+}
+async function closeAutomation() {
+  await key('Escape', 'Escape', 27)
+  await waitFor(`!${automation}&&document.activeElement===${automationEntry}`)
+}
+async function closeMailbox() {
+  await key('Escape', 'Escape', 27)
+  await waitFor(`!${panel}.matches(':popover-open')`)
+  assert.equal(await evaluate(`document.activeElement===${surface}.querySelector('.composer__mailbox')`), true)
+}
 async function frame(width, theme, state) {
   await painted()
   const file = `${theme}-${width}-${state}.png`, png = (await win.webContents.capturePage()).toPNG()
@@ -71,7 +87,7 @@ async function densityOracle({ secondary = false, search = false, coarse = false
     const records=[...p.querySelectorAll('.composer-mailbox__record')].filter(displayed).filter(n=>{const r=n.getBoundingClientRect();return r.top>=bounds.top&&r.bottom<=bounds.bottom&&r.left>=bounds.left&&r.right<=bounds.right&&n.querySelector('[data-record-key]')?.textContent.trim()});
     return{pointer:matchMedia('(pointer: coarse)').matches?'coarse':matchMedia('(pointer: fine)').matches?'fine':'none',
       primary:sizes('.composer-mailbox__folders > button'),secondary:sizes('.composer-mailbox__direction-bar :is([role=tab], .composer-tool)'),
-      search:sizes('.input-history__search > input, .input-history__search > button'),automation:sizes('.composer-mailbox__automation'),actions:sizes('.composer-mailbox__record-actions > button'),
+      search:sizes('.input-history__search > input, .input-history__search > button'),automation:sizes('[aria-label*="Automation"], .continuous-progress-control'),actions:sizes('.composer-mailbox__record-actions > button'),
       bodyToken:parseFloat(tokens.getPropertyValue('--fs-body')),bodySizes:fontSizes('.log-turn__body'),
       previewToken:parseFloat(tokens.getPropertyValue('--fs-meta')),previewSizes:fontSizes('.composer-mailbox__preview'),
       fullyVisibleRecords:records.map(n=>n.querySelector('[data-record-key]').dataset.recordKey)}
@@ -80,7 +96,7 @@ async function densityOracle({ secondary = false, search = false, coarse = false
   assert.equal(actual.primary.length, 3, 'The density check consumes all primary navigation controls')
   if (secondary) assert.ok(actual.secondary.length >= 2, 'The secondary navigation is actually mounted')
   if (search) assert.equal(actual.search.length, 3, 'The original query input, submit and refresh controls are mounted')
-  assert.equal(actual.automation.length, 1, 'The original Automation entry remains mounted')
+  assert.equal(actual.automation.length, 0, 'Mailbox navigation does not embed Automation')
   if (coarse) {
     densityCheck([...actual.primary, ...actual.secondary].every(size => size.height >= 44), 'COARSE_NAV_TARGET', [...actual.primary, ...actual.secondary], 'height >= 44px')
     assert.ok(actual.actions.length > 0, 'The coarse check consumes real record actions')
@@ -89,7 +105,6 @@ async function densityOracle({ secondary = false, search = false, coarse = false
     densityCheck(actual.primary.every(size => size.height <= 28), 'PRIMARY_NAV_HEIGHT', actual.primary.map(size => size.height), '<= 28px')
     densityCheck(actual.secondary.every(size => size.height <= 32), 'SECONDARY_NAV_HEIGHT', actual.secondary.map(size => size.height), '<= 32px')
     densityCheck(actual.search.every(size => size.height >= 24 && size.height <= 28), 'SEARCH_HEIGHT', actual.search.map(size => size.height), '24–28px')
-    densityCheck(actual.automation[0].height === 36, 'AUTOMATION_HEIGHT', actual.automation[0].height, '36px')
   }
   assert.equal(actual.bodyToken, 12, 'The shared body text token remains unchanged')
   assert.ok(actual.bodySizes.length + actual.previewSizes.length > 0, 'Visible original content supplies the font measurements')
@@ -177,11 +192,11 @@ async function emptyStates(width, theme, original, before, geometry) {
   await choose('Notices')
   await waitFor(`${visiblePanel}.querySelector('.composer-mailbox__empty strong')?.textContent==='No current notices'`)
   const notices = await emptyOracle(false)
-  const automation = await evaluate(`(()=>{const n=${buttons('Automation')},icon=n.querySelector('svg'),r=icon.getBoundingClientRect(),href=icon.querySelector('use').getAttribute('href'),symbol=document.getElementById(href.slice(1)),box=icon.getBBox();return{semantic:icon.dataset.semanticIcon,width:r.width,height:r.height,entryHeight:n.getBoundingClientRect().height,hidden:icon.getAttribute('aria-hidden'),status:document.getElementById(n.getAttribute('aria-describedby')).textContent,shapes:symbol?.querySelectorAll('path,rect').length??0,drawing:{width:box.width,height:box.height},animation:getComputedStyle(icon).animationName,motion:Boolean(n.querySelector('[data-icon-animation]'))}})()`)
-  assert.equal(automation.semantic, 'object.automation'); assert.equal(automation.width, 14); assert.equal(automation.height, 14)
-  assert.equal(automation.entryHeight, 36); assert.equal(automation.hidden, 'true'); assert.ok(automation.status)
-  assert.ok(automation.shapes > 0 && automation.drawing.width > 0 && automation.drawing.height > 0, 'The original theme sprite supplies actual Automation geometry')
-  assert.equal(automation.animation, 'none'); assert.equal(automation.motion, false)
+  const entry = await evaluate(`(()=>{const n=${automationEntry},icon=n.querySelector('svg'),r=icon.getBoundingClientRect(),href=icon.querySelector('use').getAttribute('href'),symbol=document.getElementById(href.slice(1)),box=icon.getBBox();return{semantic:icon.dataset.semanticIcon,width:r.width,height:r.height,entryHeight:n.getBoundingClientRect().height,hidden:icon.getAttribute('aria-hidden'),title:n.title,shapes:symbol?.querySelectorAll('path,rect').length??0,drawing:{width:box.width,height:box.height},animation:getComputedStyle(icon).animationName,motion:Boolean(n.querySelector('[data-icon-animation]'))}})()`)
+  assert.equal(entry.semantic, 'object.automation'); assert.equal(entry.width, 14); assert.equal(entry.height, 14)
+  assert.ok(entry.entryHeight >= 14); assert.equal(entry.hidden, 'true'); assert.match(entry.title, /^Automation for .+/)
+  assert.ok(entry.shapes > 0 && entry.drawing.width > 0 && entry.drawing.height > 0, 'The theme sprite supplies actual Automation geometry')
+  assert.equal(entry.animation, 'none'); assert.equal(entry.motion, false)
   await frame(width, theme, 'empty-notices')
   result.stage.action = 'empty-collaboration'
   await choose('Agent messages'); await choose('Collaboration')
@@ -191,25 +206,23 @@ async function emptyStates(width, theme, original, before, geometry) {
   assert.ok((await evaluate('messageWorkspace.facts().calls')).some(call => call.action === 'collaboration-page' &&
     call.reference.hostId === original.hostId && call.reference.agentSessionId === original.agentSessionId), 'The original collaboration reader consumed the exact empty page')
   await frame(width, theme, 'empty-collaboration')
-  await click(buttons('Automation'))
-  assert.equal(await evaluate(`document.activeElement===${buttons('Back to messages')}`), true)
-  await click(buttons('Back to messages'))
-  assert.equal(await evaluate(`${visiblePanel}.getAttribute('aria-label')`), 'Collaboration')
-  assert.equal(await evaluate(`document.activeElement===${buttons('Automation')}`), true)
+  await click(collaborationBack)
+  await choose('Collaboration')
+  await waitFor(`${visiblePanel}.querySelector('.composer-mailbox__empty p')`)
   assert.deepEqual(await emptyOracle(true), collaboration)
-  await key('Escape', 'Escape', 27)
-  await waitFor(`!${panel}.matches(':popover-open')`)
-  assert.equal(await evaluate(`document.activeElement===${surface}.querySelector('.composer__mailbox')`), true)
+  await closeMailbox()
+  assert.deepEqual(await evaluate('messageWorkspace.facts().progress'), before.facts.progress, 'Mailbox does not observe Automation')
+  await openAutomation()
+  await closeAutomation()
   await originalSurfacePreserved(original, before)
-  result.scenes.push({ width, theme, geometry, notices, collaboration, automation, automationReturn: true, keyboardClose: true, originalSurfacePreserved: true })
+  result.scenes.push({ width, theme, geometry, notices, collaboration, automation: entry, automationReturn: true, keyboardClose: true, originalSurfacePreserved: true })
 }
 async function progressActionsScene(width, theme, short, original, before) {
   const suffix = short ? '-short' : ''
-  const automation = `${panel}.querySelector('[aria-label="Automation settings"]')`
   const progress = `${automation}.querySelector('.continuous-progress-panel')`
   const resume = `${progress}.querySelector('[aria-label="Resume and check continuous progress"]')`
   const check = `${progress}.querySelector('[aria-label="Check continuous progress now"]')`
-  await click(buttons('Automation'))
+  await openAutomation()
   await waitFor(`${automation}.querySelector('[data-progress-details="interval"]')`)
   await click(`${automation}.querySelector('[data-progress-details="interval"] > summary')`)
   await waitFor(visible(resume))
@@ -237,19 +250,21 @@ async function progressActionsScene(width, theme, short, original, before) {
   const finalCalls = await evaluate(`messageWorkspace.facts().calls.filter(call=>call.action==='fixture-progress-action')`)
   assert.equal(finalCalls.length, 2); assert.equal(finalCalls[1].query.action, 'check'); assert.notEqual(finalCalls[0].query.operationId, finalCalls[1].query.operationId)
   await frame(width, theme, 'progress-error' + suffix)
-  const bounds = await evaluate(`(()=>{const r=${panel}.getBoundingClientRect();return{top:r.top,bottom:r.bottom,width:${panel}.clientWidth,scroll:${panel}.scrollWidth}})()`)
+  await click(buttons('Check original request', automation))
+  await waitFor(`!${automation}.querySelector('[aria-label="Original progress request"]')`)
+  assert.equal(await evaluate(`messageWorkspace.facts().calls.filter(call=>call.action==='fixture-progress-action').length`), 2, 'Recovering the original receipt must not replay the action')
+  const bounds = await evaluate(`(()=>{const r=${automation}.getBoundingClientRect();return{top:r.top,bottom:r.bottom,width:${automation}.clientWidth,scroll:${automation}.scrollWidth}})()`)
   assert.ok(bounds.top>=0&&bounds.bottom<=await evaluate('innerHeight')&&bounds.scroll<=bounds.width+1)
-  await key('Escape', 'Escape', 27)
+  await closeAutomation()
   await originalSurfacePreserved(original, before)
   result.scenes.push({ width, theme, short, originalSurfacePreserved: true, pausedAction: true, pendingFeedback: true, skippedFeedback: true, retainedActionError: true, exactOriginalActions: finalCalls })
 }
 
 async function automationScene(width, theme, short, original, before) {
   const suffix = short ? '-short' : ''
-  const automation = `${panel}.querySelector('[aria-label="Automation settings"]')`
-  await click(buttons('Automation'))
+  await openAutomation()
   await waitFor(`${automation} && !${automation}.hidden && ${automation}.querySelector('[data-schedule-id="private-minute-arrangement"]') && ${automation}.querySelector('[data-progress-details="interval"]')`)
-  const bounds = await evaluate(`(()=>{const p=${panel},r=p.getBoundingClientRect();return {top:r.top,bottom:r.bottom,width:p.clientWidth,scroll:p.scrollWidth}})()`)
+  const bounds = await evaluate(`(()=>{const p=${automation},r=p.getBoundingClientRect();return {top:r.top,bottom:r.bottom,width:p.clientWidth,scroll:p.scrollWidth}})()`)
   assert.ok(bounds.top >= 0 && bounds.bottom <= await evaluate('innerHeight') && bounds.scroll <= bounds.width + 1, 'The real Automation popover remains within its workface')
   assert.equal(await evaluate(`${automation}.textContent.includes('Personal calendar')`), false, 'Automation lists arrangements directly')
   await frame(width, theme, 'automation-list' + suffix)
@@ -257,7 +272,7 @@ async function automationScene(width, theme, short, original, before) {
   const resume = `${automation}.querySelector('[aria-label="Resume and check continuous progress"]')`
   await waitFor(visible(resume))
   await evaluate(`${resume}.scrollIntoView({block:'nearest'})`); await painted()
-  const control = await evaluate(`(()=>{const n=${resume},p=${panel},r=n.getBoundingClientRect(),b=p.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {enabled:!n.disabled,inside:r.top>=b.top&&r.bottom<=b.bottom&&r.left>=b.left&&r.right<=b.right,hit:n===hit||n.contains(hit)}})()`)
+  const control = await evaluate(`(()=>{const n=${resume},p=${automation},r=n.getBoundingClientRect(),b=p.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {enabled:!n.disabled,inside:r.top>=b.top&&r.bottom<=b.bottom&&r.left>=b.left&&r.right<=b.right,hit:n===hit||n.contains(hit)}})()`)
   assert.deepEqual(control, { enabled: true, inside: true, hit: true }, 'The original paused-loop action is visible and hit-testable without activating it')
   await frame(width, theme, 'automation-controls' + suffix)
   const overview = `${automation}.querySelector('[data-automation-view="overview"]')`
@@ -300,7 +315,7 @@ async function automationScene(width, theme, short, original, before) {
   await frame(width, theme, 'automation-minute-form' + suffix)
   const save = `${automation}.querySelector('.schedule-create[data-embedded] button[type="submit"]')`
   await waitFor(visible(save)); await evaluate(`${save}.scrollIntoView({block:'nearest'})`); await painted()
-  const saveControl = await evaluate(`(()=>{const n=${save},p=${panel},r=n.getBoundingClientRect(),b=p.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {enabled:!n.disabled,inside:r.top>=b.top&&r.bottom<=b.bottom&&r.left>=b.left&&r.right<=b.right,hit:n===hit||n.contains(hit)}})()`)
+  const saveControl = await evaluate(`(()=>{const n=${save},p=${automation},r=n.getBoundingClientRect(),b=p.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {enabled:!n.disabled,inside:r.top>=b.top&&r.bottom<=b.bottom&&r.left>=b.left&&r.right<=b.right,hit:n===hit||n.contains(hit)}})()`)
   assert.deepEqual(saveControl, { enabled: true, inside: true, hit: true }, 'The unsent minute-form save is visible and hit-testable without activating it')
   await frame(width, theme, 'automation-save' + suffix)
   // Native radio keys choose the time model without a select popup or direct value mutation.
@@ -323,14 +338,18 @@ async function automationScene(width, theme, short, original, before) {
   await click(buttons('New automation', automation))
   assert.equal(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches&&window.automationMotion.length===0&&${message}===window.automationMessage`), true, 'Reduced motion keeps the same editor and draft without replaying entrance animation')
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
-  await click(buttons('Back to messages')); await click(buttons('Automation'))
+  await click(buttons('All automations', automation))
+  await waitFor(`document.querySelector('.aw-board')`)
+  await click(buttons('Back to session', `document.querySelector('.aw-header')`))
+  await waitFor(`${automation} && !${editView}.hidden`)
   assert.equal(await evaluate(`window.automationInterval===${interval}&&${interval}.value==='7'&&window.automationMessage===${message}&&${message}.value==='请检查当前任务，保留原会话。'`), true, 'Navigation retains the exact form nodes and unsent automation draft')
   await click(buttons('Back to automations', automation))
   assert.equal(await evaluate(`document.activeElement===${buttons('New automation', automation)}&&!${overview}.hidden&&${editView}.hidden`), true, 'Reopening Automation returns to the current entry, not a disconnected prior DOM node')
   await click(buttons('New automation', automation))
   assert.equal(await evaluate(`${message}===window.automationMessage&&${message}.value==='请检查当前任务，保留原会话。'`), true)
-  await key('Escape', 'Escape', 27); await waitFor(`!${panel}.matches(':popover-open')`)
-  assert.equal(await evaluate(`document.activeElement===${surface}.querySelector('.composer__mailbox')`), true)
+  await key('Escape', 'Escape', 27)
+  await waitFor(`${editView}.hidden`)
+  await closeAutomation()
   await originalSurfacePreserved(original, before)
   result.scenes.push({ width, theme, short, controlsReachable: true, retainedAutomation: true, isolatedEditor: true, returnFocus: true, timingChoices: ['everyMs', 'calendar', 'afterMs'], motion, reducedMotion: true, originalSurfacePreserved: true })
 }
@@ -615,10 +634,10 @@ async function scenario(width, theme, short = false) {
   await painted()
   await evaluate(`window.workspaceEditor=${editor}`)
   const before = await evaluate('({terminal:messageWorkspace.terminal(),facts:messageWorkspace.facts()})')
-  await click(`${surface}.querySelector('.composer__mailbox')`)
-  await waitFor(`${panel}.matches(':popover-open')`)
   if (mode === 'automation') { await automationScene(width, theme, short, original, before); return }
   if (mode === 'progress-actions') { await progressActionsScene(width, theme, short, original, before); return }
+  await click(`${surface}.querySelector('.composer__mailbox')`)
+  await waitFor(`${panel}.matches(':popover-open')`)
   if (mode === 'notification-resumed') { await resumedNotification(width, theme, original, before); return }
   if (mode === 'notification-recovery') { await notificationRecovery(width, theme, original, before); return }
   if (mode === 'manual-notify') { await manualNotification(width, theme, original, before); return }
@@ -695,12 +714,9 @@ async function scenario(width, theme, short = false) {
   await click(buttons('Copy message'))
   await waitFor(`messageWorkspace.facts().clipboard.at(-1)===${JSON.stringify(original.journalWire)}`)
   const scroll = await evaluate(`(()=>{const n=${panel}.querySelector('.composer-mailbox__content');n.scrollTop=37;return n.scrollTop})()`)
-  await click(buttons('Automation'))
-  assert.equal(await evaluate(`document.activeElement===${buttons('Back to messages')}`), true, 'Automation entry transfers focus to its Back action')
-  await click(buttons('Back to messages'))
-  assert.equal(await evaluate(`${panel}.querySelector('.composer-mailbox__detail[data-record-key]')?.dataset.recordKey`), journalKey, 'Automation returns to the original journal detail')
+  await choose('Notices'); await choose('Inputs')
+  assert.equal(await evaluate(`${panel}.querySelector('.composer-mailbox__detail[data-record-key]')?.dataset.recordKey`), journalKey, 'Tab navigation returns to the original journal detail')
   assert.equal(await evaluate(`${panel}.querySelector('.composer-mailbox__content').scrollTop`), scroll)
-  assert.equal(await evaluate(`document.activeElement===${buttons('Automation')}`), true)
   if (width === 380 && theme === 'dark') await frame(width, theme, 'journal-detail')
   await click(`${panel}.querySelector('.composer-mailbox__back button')`)
   assert.equal(await evaluate('document.activeElement.dataset.recordKey'), journalKey)
@@ -734,32 +750,28 @@ async function scenario(width, theme, short = false) {
   await waitFor(`${visiblePanel}.querySelector('.composer-notice')`)
   if (width === 380 && theme === 'dark') await frame(width, theme, 'notices')
 
-  result.stage.action = 'automation'
-  const automation = `([...${panel}.querySelectorAll('button')].find(n=>!n.closest('[hidden]')&&n.textContent.includes('Automation')))`
-  await click(automation)
-  const editProgress = `${panel}.querySelector('[aria-label="Edit continuous progress"]')`
-  if (await evaluate(visible(editProgress))) await click(editProgress)
-  else {
-    await click(buttons('New automation'))
-    await click(`${panel}.querySelector('input[type="radio"][value="progress"]').closest('label')`)
-  }
-  const interval = `${panel}.querySelector('[aria-label="Continuous progress setup"] input[type="number"]')`
-  await waitFor(visible(interval)); await replace(interval, '23')
-  await evaluate(`window.workspaceInterval=${interval}`)
-  const subscriptions = await evaluate('messageWorkspace.facts().progress.subscribers')
-  if (width === 380 || width === 320) await frame(width, theme, 'automation')
-  await click(buttons('Back to messages'))
-  await choose('Inputs'); await click(automation)
-  assert.equal(await evaluate(`window.workspaceInterval===${interval}&&${interval}.value==='23'`), true, 'Automation keeps the original field and unsaved value')
-  assert.equal(await evaluate('messageWorkspace.facts().progress.subscribers'), subscriptions, 'Navigation does not duplicate Automation observers')
-  await click(buttons('Back to messages'))
-
+  assert.deepEqual(await evaluate('messageWorkspace.facts().progress'), before.facts.progress, 'Reading all mailbox paths never queries or subscribes to progress')
+  await choose('Inputs')
   result.stage.action = 'keyboard-close'
   await evaluate(`${tab('Inputs')}.focus()`); await key('ArrowRight', 'ArrowRight', 39)
   assert.equal(await evaluate(`${tab('Agent messages')}.getAttribute('aria-selected')`), 'true')
   await key('Escape', 'Escape', 27)
   await waitFor(`!${panel}.matches(':popover-open')`)
   assert.equal(await evaluate(`document.activeElement===${surface}.querySelector('.composer__mailbox')`), true)
+  result.stage.action = 'automation'
+  await openAutomation()
+  await click(buttons('New automation', automation))
+  await click(`${automation}.querySelector('input[type="radio"][value="progress"]').closest('label')`)
+  const interval = `${automation}.querySelector('[aria-label="Continuous progress setup"] input[type="number"]')`
+  await waitFor(visible(interval)); await replace(interval, '23')
+  await evaluate(`window.workspaceInterval=${interval}`)
+  if (width === 380 || width === 320) await frame(width, theme, 'automation')
+  await click(buttons('Back to automations', automation))
+  await click(buttons('New automation', automation))
+  assert.equal(await evaluate(`window.workspaceInterval===${interval}&&${interval}.value==='23'`), true, 'Automation keeps the original field and unsaved value')
+  assert.equal(await evaluate('identityMenu.progressReadsOnVisible()'), 1, 'Navigation does not duplicate Automation refreshes')
+  await click(buttons('Back to automations', automation))
+  await closeAutomation()
   await originalSurfacePreserved(original, before)
   result.scenes.push({ width, theme, geometry, agentGeometry, detailDensity, affordances, queryAndRefresh: true, journalDetailAndCopy: true, retainedAutomation: true, originalSurfacePreserved: true })
 }

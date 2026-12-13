@@ -7,6 +7,7 @@ import { WorkspaceWorkbench } from '../../../src/renderer/src/components/Workspa
 import { SessionPane } from '../../../src/renderer/src/components/SessionPane'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
+import { useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
 import { createWorkbenchTab, addWorkbenchRegion } from '../../../src/renderer/src/lib/workbench-tabs'
 import { formatRegionAddress } from '../../../src/renderer/src/lib/agent-address'
 import '../../../src/renderer/src/styles/index.css'
@@ -35,7 +36,7 @@ api.sessions.onEvent = (listener, control) => {
   terminalEvents.add(registration)
   return () => { terminalEvents.delete(registration); dispose() }
 }
-const writes: unknown[] = [], refreshes: unknown[] = [], attachmentRefreshes: unknown[] = [], recoveries: unknown[] = [], actions: unknown[] = [], events: unknown[] = [], clipboard: string[] = []
+const writes: unknown[] = [], refreshes: unknown[] = [], attachmentRefreshes: unknown[] = [], recoveries: unknown[] = [], actions: Parameters<typeof api.continuousProgress.action>[] = [], events: unknown[] = [], clipboard: string[] = []
 const loops = originals.map(session => ({ loopId: 'loop-' + session.id, hostId: session.hostId, agentSessionId: session.id,
   providerId: session.providerId, workspacePath: session.workspacePath, intervalMs: 60_000, prompt: 'Continue the original task',
   nextCheckAt: 60_000, status: 'active' as const, lastOutcome: 'unknown' as const, lastDecision: 'Original automatic progress cause FINAL PROGRESS CAUSE' }))
@@ -44,10 +45,9 @@ api.ui.chooseFiles = async () => []
 api.ui.writeClipboardText = async text => { clipboard.push(text) }
 api.continuousProgress.list = async target => {
   if (mode === 'list-rejected') throw new Error('Original list cause FINAL LIST CAUSE')
-  return ['progress-unknown', 'progress-action', 'progress-busy'].includes(mode) ? loops.filter(loop => loop.agentSessionId === target.agentSessionId) : []
+  return { loops: ['progress-unknown', 'progress-action', 'progress-busy'].includes(mode) ? loops.filter(loop => loop.agentSessionId === target.agentSessionId) : [] }
 }
 api.continuousProgress.action = async (...args) => { actions.push(args); if (mode === 'progress-busy') return new Promise(() => {}); throw new Error('Original action cause FINAL ACTION CAUSE') }
-api.continuousProgress.onChanged = () => () => {}
 api.sessions.attach = async (...args) => {
   const attached = await originalAttach(...args), runId = attached.session.control.run.runId
   const session = { ...attached.session, workspacePath: directories.get(attached.session.workspacePath) ?? attached.session.workspacePath, latestOutputBytes: bytes.byteLength }
@@ -89,6 +89,15 @@ for (const type of ['click', 'keydown', 'wheel']) document.addEventListener(type
   target: event.target instanceof Element ? event.target.className : '' }), true)
 const probe = {
   mode(next: string, windowMode = false) {
+    // Independent scenes reuse one preview target. Leave the previous capture intact,
+    // then retire only the unresolved operation owned by that private scene.
+    const operationId = actions.at(-1)?.[4]
+    if (operationId) {
+      const launcher = useLauncherState.getState()
+      for (const [key, draft] of Object.entries(launcher.drafts)) {
+        if (draft.progressRequest?.input.operationId === operationId) launcher.clearProgressRequest(key, operationId)
+      }
+    }
     mode = next
     observationFailures = mode === 'observation' ? 1 : 0
     const sessions = structuredClone(originals).map(session => ({ ...session, pendingInteraction: undefined,

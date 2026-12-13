@@ -113,16 +113,11 @@ api.sessions.dispatch = async (reference, sourceMessageId) => {
 mountThemeRuntime(window, useAppStore.getState().config?.appearance ?? {})
 // Controlled API facts for the real UI: no timer, delivery or second loop manager.
 let progressLoops: ContinuousProgressLoop[] = []
-const progressListeners = new Set<(loop: ContinuousProgressLoop) => void>()
 const progressReads: unknown[] = []
 api.continuousProgress.list = async target => {
   progressReads.push(target)
-  return progressLoops.filter(loop => loop.hostId === target.hostId && loop.agentSessionId === target.agentSessionId &&
-    loop.providerId === target.providerId && loop.workspacePath === target.workspacePath)
-}
-api.continuousProgress.onChanged = listener => {
-  progressListeners.add(listener)
-  return () => { progressListeners.delete(listener) }
+  return { loops: progressLoops.filter(loop => loop.hostId === target.hostId && loop.agentSessionId === target.agentSessionId &&
+    loop.providerId === target.providerId && loop.workspacePath === target.workspacePath) }
 }
 const third = (await api.sessions.launchAgent({ executorId: first.executorId!, hostId: 'local', workspacePath: first.workspacePath })).session
 const clipboard: string[] = [], resizes: unknown[] = [], selections: unknown[] = []
@@ -142,12 +137,31 @@ for (const type of ['pointerenter', 'pointerdown', 'click', 'keydown', 'input', 
       mailbox: Boolean(target.closest('.composer-mailbox, .composer__mailbox')) })
   }, true)
 let mailboxTag: string | undefined
+const nativeMailboxEntries = (cursor?: string) => cursor ? [['native-earlier', 5]] as const
+  : [['native-new', 30], ['native-old', 15], ['native-without-time', undefined]] as const
+const originalReadHistory = api.sessions.readHistory
+api.sessions.readHistory = async (reference, input, options) => {
+  if (!mailboxTag || mailboxTag.startsWith('layout-') || reference.hostId !== first.hostId ||
+      reference.agentSessionId !== first.id || input.kind !== 'user-message') return originalReadHistory(reference, input, options)
+  // Captured inputs come from the mounted timeline. Native search and paging use the same records as historyPage.
+  const native = input.source === 'native'
+  const entries = native ? nativeMailboxEntries(input.cursor) : []
+  const nextCursor = native && !input.cursor ? 'visual-earlier' : null
+  return { ...reference, source: input.source, revision: mailboxTag, availability: 'available', order: 'newest-first',
+    items: [], nextCursor, budgetBytes: 128 * 1024, kind: 'user-message', scan: { examined: entries.length, complete: !nextCursor },
+    userMessages: entries.filter(([text]) => !input.query || text.includes(input.query)).map(([content, minute]) => {
+      const rawId = `${mailboxTag}-${content}`
+      return { id: 'native:' + rawId, rawId, agentSessionId: first.id, author: { kind: 'unknown' as const },
+        content, contentParts: [{ kind: 'text' as const, text: content }], deliveryStatus: 'unverified' as const,
+        ...(minute === undefined ? {} : { recordedAt: Date.parse(_hygiene_fixtureIso(23796000000, "second")) + minute * 60_000 }),
+        source: { kind: 'native' as const, providerId: first.providerId, nativeSessionId: `visual-native-${mailboxTag}`, recordId: rawId } }
+    }) }
+}
 const originalHistoryPage = api.sessions.historyPage
 api.sessions.historyPage = async (control, options) => {
   if (!mailboxTag || control.agentSessionId !== first.id) return originalHistoryPage(control, options)
   const base = Date.parse(_hygiene_fixtureIso(23796000000, "second"))
-  const entries = options?.cursor ? [['native-earlier', 5]] as const
-    : [['native-old', 15], ['native-new', 30], ['native-without-time', undefined]] as const
+  const entries = nativeMailboxEntries(options?.cursor)
   const page: AgentSessionHistoryPage = { agentSessionId: first.id,
     source: { providerId: first.providerId, nativeSessionId: `visual-native-${mailboxTag}` },
     items: entries.map(([name, minute]) => ({ id: `${mailboxTag}-${name}`, kind: 'user-message',
@@ -300,9 +314,13 @@ const probe = {
         lastTickAt: Date.parse(_hygiene_fixtureIso(23801400000, "second")),
         lastDecision: Array.from({ length: 14 }, (_, index) => `Original decision line ${index + 1}: the input owner is unchanged and the complete reason remains readable.`).join('\n') } : {}) }
     progressLoops = state === 'inactive' ? [] : [loop]
-    flushSync(() => { for (const listener of progressListeners) listener(loop) })
   },
-  progressFacts() { return { reads: [...progressReads], subscribers: progressListeners.size } },
+  progressFacts() { return { reads: [...progressReads] } },
+  progressReadsOnVisible() {
+    const before = progressReads.length
+    document.dispatchEvent(new Event('visibilitychange'))
+    return progressReads.length - before
+  },
   mailboxLayout(tag: string) {
     const state = useAppStore.getState(), session = state.sessions.find(item => item.id === first.id)!
     if (session.kind !== 'agent') throw new Error('Layout journal needs the exact original Agent')

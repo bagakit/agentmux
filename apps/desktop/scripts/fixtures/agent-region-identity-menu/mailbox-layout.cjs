@@ -24,9 +24,9 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
   }
   async function choose(name) {
     if (['inbox', 'outbox'].includes(name) && !await evaluate(`${tab(name)} !== null`)) await click(tab('agents'))
-    const target = name === 'progress' ? control('Automation') : name === 'collaboration' ? collaboration : tab(name)
+    const target = name === 'collaboration' ? collaboration : tab(name)
     await click(target)
-    await waitFor(name === 'progress' || name === 'collaboration' ? `!${folder(name)}.hidden` : `${tab(name)}.getAttribute('aria-selected')==='true'`)
+    await waitFor(name === 'collaboration' ? `!${folder(name)}.hidden` : `${tab(name)}.getAttribute('aria-selected')==='true'`)
     await painted()
   }
   async function frame(width, theme, state) {
@@ -50,6 +50,7 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await win.webContents.debugger.sendCommand('Input.insertText', { text: draft }); await waitFor(`${editor}.textContent===${JSON.stringify(draft)}`)
     await painted(); await evaluate(`window.mailboxLayoutEditor=${editor}`)
     const before = await evaluate(`({sessionId:${JSON.stringify(original.agentSessionId)},terminal:identityMenu.terminal(),queues:identityMenu.facts().queues})`)
+    const initialProgress = await evaluate('identityMenu.progressFacts()')
     await evaluate(`${trigger}.focus()`); await enter(); await waitFor(opened); await painted(); await choose('inbox')
     await waitFor(`${rows('inbox')}.length===25`)
     const nav = await evaluate(`(() => {
@@ -216,29 +217,16 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       const dispatch = `${folder('collaboration')}.querySelector('[data-dispatch-source]')`
       await waitFor(visible(dispatch))
       const dispatchId = await evaluate(`${dispatch}.dataset.dispatchSource`)
-      await choose('progress')
-      assert.equal(await evaluate(`${folder('collaboration')}.hidden`), true)
-      await click(control('Back to messages'))
+      await click(collaborationBack)
+      await choose('collaboration')
       await waitFor(visible(dispatch))
-      assert.equal(await evaluate(`${dispatch}.dataset.dispatchSource`), dispatchId, 'Automation returns to the original collaboration detail')
+      assert.equal(await evaluate(`${dispatch}.dataset.dispatchSource`), dispatchId, 'Reopening collaboration returns to the original detail')
       await click(`([...${folder('collaboration')}.querySelectorAll('button')].find(item=>item.textContent==='Back to records'))`)
       await waitFor(visible(filter))
-      assert.equal(await evaluate(`${filter}.value`), 'layout-', 'Automation retains the original collaboration query')
+      assert.equal(await evaluate(`${filter}.value`), 'layout-', 'Reopening collaboration retains the original query')
       await click(collaborationBack)
     }
-    result.stage.phase = 'automation'
-    // The automation manager retains its form across mailbox navigation.
-    await choose('progress')
-    const newAutomation = `${folder('progress')}.querySelector('.calendar-schedules__heading button')`
-    await waitFor(visible(newAutomation)); await reveal(newAutomation); await click(newAutomation)
-    const continueWork = `${folder('progress')}.querySelector('input[type="radio"][value="progress"]').closest('label')`
-    await waitFor(visible(continueWork)); await reveal(continueWork); await click(continueWork)
-    const minutes = `${folder('progress')}.querySelector('[aria-label="Continuous progress setup"] input[type="number"]')`
-    await waitFor(visible(minutes)); await reveal(minutes); await click(minutes); win.webContents.selectAll(); await key('Backspace', 'Backspace', 8); await win.webContents.insertText('23')
-    await waitFor(`${minutes}.value==='23'`); await evaluate(`window.mailboxLayoutProgress=${minutes}`)
-    const subscribers = await evaluate('identityMenu.progressFacts().subscribers')
-    await click(control('Back to messages'))
-    for (const name of ['user', 'system', 'progress']) {
+    for (const name of ['user', 'system']) {
       result.stage = { width, theme, phase: name }; await choose(name)
       if (name === 'user') {
         await waitFor(`${folder(name)}.querySelectorAll('[data-input-mailbox-key]').length===2`)
@@ -248,9 +236,8 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       assert.equal(await evaluate(`${folder(name)}.hidden`), false)
       if (width === 380 && theme === 'dark') await frame(width, theme, name)
     }
-    assert.equal(await evaluate(`window.mailboxLayoutProgress===${minutes} && ${minutes}.value==='23'`), true, 'Progress retains its original input node and unsaved value across all pages')
-    assert.equal(await evaluate('identityMenu.progressFacts().subscribers'), subscribers, 'Page changes do not duplicate Progress observers')
-    await click(control('Back to messages'))
+    assert.deepEqual(await evaluate('identityMenu.progressFacts()'), initialProgress, 'Mailbox navigation does not query or observe Automation')
+    assert.equal(await evaluate(`Boolean(${control('Automation')})`), false)
     await evaluate(`${tab('system')}.focus()`); await key('Home', 'Home', 36); await waitFor(`document.activeElement===${tab('user')}`)
     await key('End', 'End', 35); await waitFor(`document.activeElement===${tab('system')}`)
     await preserve(before)
@@ -307,6 +294,24 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     // Explicit Fill hands focus back to the editor; Escape belongs to the mailbox only inside it.
     await evaluate(`${panel}.querySelector('[aria-label="Close mailbox"]').focus()`)
     await key('Escape', 'Escape', 27); await waitFor(`!${panel}.matches(':popover-open')`)
+    result.stage.phase = 'automation'
+    const entry = `${surface}.querySelector('button.agent-automation-entry[aria-label^="Automation for "]')`
+    const manager = `document.querySelector('.automation-window[data-mode="session"]')`
+    await click(entry)
+    const create = `${manager}?.querySelector('.calendar-schedules__heading button')`
+    await waitFor(visible(create)); await reveal(create); await click(create)
+    const continueWork = `${manager}.querySelector('input[type="radio"][value="progress"]').closest('label')`
+    await waitFor(visible(continueWork)); await reveal(continueWork); await click(continueWork)
+    const minutes = `${manager}.querySelector('[aria-label="Continuous progress setup"] input[type="number"]')`
+    await waitFor(visible(minutes)); await reveal(minutes); await click(minutes); win.webContents.selectAll(); await key('Backspace', 'Backspace', 8); await win.webContents.insertText('23')
+    await waitFor(`${minutes}.value==='23'`); await evaluate(`window.mailboxLayoutProgress=${minutes}`)
+    await key('Escape', 'Escape', 27); await waitFor(visible(create)); await click(create)
+    assert.equal(await evaluate(`window.mailboxLayoutProgress===${minutes} && ${minutes}.value==='23'`), true, 'The independent editor retains the original draft on Back')
+    assert.equal(await evaluate('identityMenu.progressReadsOnVisible()'), 1, 'Navigation does not duplicate progress refreshes')
+    if (width === 380 && theme === 'dark') await frame(width, theme, 'progress')
+    await click(`${manager}.querySelector('[aria-label="Close Automation"]')`)
+    await waitFor(`!${manager} && document.activeElement===${entry}`)
+    assert.equal(await evaluate('identityMenu.progressReadsOnVisible()'), 0, 'Closing Automation releases progress observation')
     result.mailboxLayout.push({ width, theme, nav, card, original: { hostId: original.hostId, agentSessionId: original.agentSessionId, messageId: original.incoming }, calls: await evaluate('identityMenu.mailboxLayoutFacts().calls') })
   }
   assert.equal(result.mailboxLayout.length, 6)

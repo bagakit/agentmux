@@ -24,8 +24,7 @@ if (new URLSearchParams(location.search).has('checkin')) schedule = { ...schedul
 if (new URLSearchParams(location.search).has('skipped')) schedule = { ...schedule, nextCheckAt: Date.now() + 60_000, lastOutcome: 'skipped', lastDecision: 'stale-working' }
 const listeners = new Set<(loop: ContinuousProgressLoop) => void>(), operations: unknown[] = []
 const receipt = () => ({ schedule, diskDurability: 'confirmed' as const, executionScope: 'connected-host' as const })
-api.continuousProgress.list = async () => []
-api.continuousProgress.onChanged = () => () => {}
+api.continuousProgress.list = async () => ({ loops: [] })
 api.schedule.list = async () => ({ schedules: [schedule], executionScope: 'connected-host' })
 api.schedule.onChanged = listener => { listeners.add(listener); return () => { listeners.delete(listener) } }
 api.schedule.create = async params => {

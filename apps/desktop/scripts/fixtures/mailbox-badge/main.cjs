@@ -297,30 +297,29 @@ async function cssMutation({ name, selector, property = 'inset-inline', value, f
     sharedSourceWritten: false
   })
 }
+const automationReads = 'mailboxBadge.facts().reads.filter(x => ["progress", "schedules"].includes(x.kind))'
 async function readAutomation(expected, s) {
+  const before = await evaluate(`${automationReads}.length`)
   if (!(await evaluate(`Boolean(${popover})`))) await click(trigger)
-  const entry = `${popover}.querySelector('[aria-label="Automation"]')`
-  await waitFor(`${entry}?.querySelector('.composer-mailbox__automation-status').dataset.status === ${JSON.stringify(expected)}`)
-  if (s) {
-    assert.equal(await evaluate(`${entry}.querySelector('.composer-mailbox__automation-status').textContent`), 'Not set up')
-    const reads = await evaluate('mailboxBadge.facts().reads.filter(x => ["progress", "schedules"].includes(x.kind))')
-    assert.ok(reads.some(x => x.kind === 'progress') && reads.some(x => x.kind === 'schedules'))
-    const ownerId = await evaluate('mailboxBadge.sessionId')
-    assert.ok(reads.every(x => x.target.agentSessionId === ownerId), 'Automation reads stay scoped to the visible original Session')
-    if (!s.touch) await frame(s, 'automation-entry-empty')
-  }
+  await waitFor(`${popover}?.dataset.state === 'open'`)
+  assert.equal(await evaluate(`${trigger}.title.includes('Automation') || !!${popover}.querySelector('[aria-label*="Automation"], .continuous-progress-control')`), false)
+  await click(`${popover}.querySelector('[aria-label="Close mailbox"]')`)
+  await waitFor(`!${popover}`)
+  assert.equal(await evaluate(`${automationReads}.length`), before, 'Reading the mailbox never observes Automation')
+  const entry = `${surface}.querySelector('button.agent-automation-entry[aria-label^="Automation for "]')`
+  const page = `document.querySelector('.automation-window[data-mode="session"]')`
+  if (s && !s.touch) await frame(s, 'automation-entry-empty')
   await click(entry)
-  const page = `${popover}.querySelector('.composer-mailbox__automation-page')`
-  await waitFor(`${page} && !${page}.hidden`)
+  await waitFor(`${page}?.querySelector('.automation-overview')`)
   if (s && !s.touch) {
     const sampled = await evaluate(`
       ;(() => {
-        const animation = ${page}.getAnimations().find(item => item.animationName === 'composer-automation-reveal')
+        const animation = ${page}.getAnimations({ subtree: true }).find(item => item.animationName === 'automation-reveal')
         if (!animation) return false
         animation.pause()
         animation.currentTime = animation.effect.getComputedTiming().duration * 0.22
         globalThis.automationOpeningFrame = animation
-        const opacity = Number(getComputedStyle(${page}).opacity)
+        const opacity = Number(getComputedStyle(animation.effect.target).opacity)
         return opacity > 0 && opacity < 1
       })()
     `)
@@ -328,19 +327,27 @@ async function readAutomation(expected, s) {
     if (sampled) {
       await frame(s, 'automation-opening')
       await evaluate('automationOpeningFrame.play(); delete globalThis.automationOpeningFrame')
-      await evaluate(`Promise.all(${page}.getAnimations().map(item => item.finished.catch(() => {})))`)
+      await evaluate(`Promise.all(${page}.getAnimations({ subtree: true }).filter(item=>item.animationName==='automation-reveal').map(item => item.finished.catch(() => {})))`)
     }
+  }
+  await waitFor(`${page}.querySelector('.continuous-progress-control')?.dataset.progressState === ${JSON.stringify(expected)}`)
+  await waitFor(`${automationReads}.slice(${before}).some(x=>x.kind==='schedules')`)
+  const reads = await evaluate(`${automationReads}.slice(${before})`)
+  assert.ok(reads.some(x => x.kind === 'progress'))
+  const ownerId = await evaluate('mailboxBadge.sessionId')
+  assert.ok(reads.every(x => x.target.agentSessionId === ownerId), 'Automation reads stay scoped to the visible original Session')
+  if (expected === 'unconfirmed') await waitFor(`${page}.textContent.includes('Original progress observation failed')`)
+  if (s && !s.touch) {
+    await waitFor(`${page}.innerText.includes('No automations yet')`)
     await frame(s, 'automation-open')
     if (s.width === 640) {
       await click(`${page}.querySelector('.automation-button--primary')`)
       await waitFor(`${page}.querySelector('[data-automation-view="editor"]:not([hidden])')`)
       await click(`${page}.querySelector('[aria-label="Back to automations"]')`)
     }
-    await click(`${popover}.querySelector('[aria-label="Back to messages"]')`)
-    await waitFor(`${popover}.dataset.view === 'messages'`)
   }
-  await click(`${popover}.querySelector('[aria-label="Close mailbox"]')`)
-  await waitFor(`!${popover}`)
+  await click(`${page}.querySelector('[aria-label="Close Automation"]')`)
+  await waitFor(`!${page} && document.activeElement===${entry}`)
 }
 async function press(key, code, nativeVirtualKeyCode) {
   for (const type of ['keyDown', 'keyUp']) {
@@ -490,7 +497,8 @@ async function verifyPrimaryAction(s) {
 }
 async function previewNotices(s) {
   await evaluate('mailboxBadge.unread(0); mailboxBadge.notices(true)')
-  await waitFor(`${trigger}.title.includes('Notices 1') && ${trigger}.title.includes('Automation: Checking')`)
+  await waitFor(`${trigger}.title.includes('Notices 1')`)
+  const reads = await evaluate(`${automationReads}.length`)
   const { trigger: button, editor: draft } = await verify(0, true, false)
   const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 }
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
@@ -522,7 +530,7 @@ async function previewNotices(s) {
     .map(animation => animation.finished.catch(() => {})))`)
   await painted()
   await verifyNoticeReading()
-  await waitFor(`${trigger}.title.includes('Automation: Not set up')`)
+  assert.equal(await evaluate(`${automationReads}.length`), reads, 'Hovering notices never observes Automation')
   const bottom = await evaluate(`${popover}.getBoundingClientRect().bottom`)
   assert.ok(bottom <= button.y, 'Open Notices leave the entire Messages button visible')
   assert.ok(await evaluate(`${trigger}.contains(document.elementFromPoint(${point.x}, ${point.y}))`),
@@ -693,11 +701,7 @@ async function scene(s) {
   }
   if (s.width === 640) {
     await evaluate('mailboxBadge.progress("failed")')
-    await click(trigger)
-    await waitFor(`${trigger}.title.includes('Automation: Status unknown')`)
-    assert.equal(await evaluate(`${popover}.querySelector('.composer-mailbox__automation-status').textContent`), 'Status unknown')
-    await click(`${popover}.querySelector('[aria-label="Close mailbox"]')`)
-    await waitFor(`!${popover}`)
+    await readAutomation('unconfirmed')
     await evaluate('mailboxBadge.progress("active")')
     await readAutomation('active')
   }

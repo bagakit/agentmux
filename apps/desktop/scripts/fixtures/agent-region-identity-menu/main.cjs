@@ -146,20 +146,21 @@ async function nativeGoalVisual() {
 async function composerVisual(layoutOwning=false) {
   result.captureOnly=true;result.aestheticReview='not-performed'
   const composer=`${surface}.querySelector('.composer')`,editor=`${composer}.querySelector('[role="textbox"]')`
-  const toggle=`${composer}.querySelector('.composer-tool--mode')`,control=`${composer}.querySelector('.continuous-progress-control')`
+  const toggle=`${composer}.querySelector('.composer-tool--mode')`
+  const entry=`${surface}.querySelector('button.agent-automation-entry[aria-label^="Automation for "]')`
+  const manager=`document.querySelector('.automation-window[data-mode="session"]')`
+  const control=`${manager}?.querySelector('.continuous-progress-control')`
   const trigger=`${composer}.querySelector('.composer__mailbox')`,mailbox=`${composer}.querySelector('.composer-mailbox')`
-  const progressTab=`${mailbox}.querySelector('[role="tab"][id$="-progress-tab"]')`
-  const form=`${control}.querySelector('form')`
+  const form=`${control}?.querySelector('form[aria-label="Continuous progress setup"]')`
   async function frame(width,state){
     result.stage={width,state};await waitFor(visible(editor));await waitFor(visible(trigger));await painted()
-    if(layoutOwning&&state.startsWith('progress-')&&!state.endsWith('-closed'))assert.equal(await evaluate(`${progressTab}.getAttribute('aria-selected')`),'true','The captured Progress scene is the actual selected page')
+    if(layoutOwning&&state.startsWith('progress-')&&!state.endsWith('-closed'))assert.equal(await evaluate(`${entry}.getAttribute('aria-expanded')`),'true','The session header opened this Automation window')
     if(layoutOwning&&/^progress-(active|paused|unconfirmed)-open$/.test(state)){
       const actions=await evaluate(`Array.from(${control}.querySelectorAll('.continuous-progress-panel__actions button')).map(button=>{
         const text=Array.from(button.childNodes).find(node=>node.nodeType===Node.TEXT_NODE&&node.textContent.trim()),range=document.createRange();range.selectNodeContents(text)
         return{label:button.textContent.trim(),fontSize:parseFloat(getComputedStyle(button).fontSize),textHeight:range.getBoundingClientRect().height,disabled:button.disabled}
       })`)
-      assert.equal(actions.length,3,'Actual Progress control observations are nonempty')
-      assert.deepEqual(actions.map(action=>action.label),[state==='progress-active-open'?'Pause':'Resume','Check now','Stop loop'])
+      assert.deepEqual(actions.map(action=>action.label),state==='progress-active-open'?['Check now','Pause','Stop loop']:['Resume and check','Stop loop'])
       for(const action of actions){assert.ok(action.fontSize>=12&&action.textHeight>=12,'Progress action text is readable at the current body font')}
       result.progressActions??=[];result.progressActions.push({width,state,actions})
     }
@@ -167,7 +168,7 @@ async function composerVisual(layoutOwning=false) {
     result.frames.push({width,state,file,png})
     if(layoutOwning&&state==='progress-open'){
       const observed=await evaluate(`(()=>{
-        const composer=${composer},form=composer.querySelector('.continuous-progress-control form')
+        const composer=${composer},form=${form}
         const checkbox=form.querySelector('input[type="checkbox"]'),label=checkbox.closest('label')
         const text=Array.from(label.childNodes).find(node=>node.nodeType===Node.TEXT_NODE&&node.textContent.trim())
         const range=document.createRange();range.selectNodeContents(text)
@@ -202,17 +203,22 @@ async function composerVisual(layoutOwning=false) {
     await waitFor(`${expression}.value===''`);await win.webContents.insertText(text)
     await waitFor(`${expression}.value===${JSON.stringify(text)}`)
   }
-  async function openProgress(width){
-    await click(trigger);await waitFor(`${mailbox}.matches(':popover-open') && ${mailbox}.dataset.state==='open'`);await painted()
-    if(width!==undefined)await frame(width,'mailbox-open')
-    assert.equal(await evaluate(`Boolean(${progressTab})`),true,'Actual shared Mailbox must expose its Progress tab')
-    await click(progressTab);await waitFor(`${progressTab}.getAttribute('aria-selected')==='true'`)
-    await waitFor(visible(control))
+  async function openProgress(state='not-configured'){
+    await click(entry)
+    await waitFor(`${control}?.dataset.progressState===${JSON.stringify(state)}`)
+    if(state==='not-configured'){
+      await click(`${control}.querySelector('.calendar-schedules__heading button')`)
+      await click(`${control}.querySelector('input[value="progress"]').closest('label')`)
+      await waitFor(visible(form))
+    }else{
+      await click(`${control}.querySelector('[data-progress-details="interval"] > summary')`)
+      await waitFor(visible(`${control}.querySelector('.continuous-progress-panel__actions')`))
+    }
   }
   async function dismiss(){
-    await key('Escape','Escape',27);await waitFor(`!${mailbox}.matches(':popover-open')`)
-    result.progressDismissals??=[];result.progressDismissals.push(await evaluate(`({activeTag:document.activeElement?.tagName,activeClass:document.activeElement?.className,activeLabel:document.activeElement?.getAttribute('aria-label'),sameTrigger:document.activeElement===${trigger}})`))
-    assert.equal(await evaluate(`document.activeElement===${trigger}`),true,'Native Escape returns focus to the same Mailbox trigger')
+    await click(`${manager}.querySelector('[aria-label="Close Automation"]')`)
+    await waitFor(`!${manager} && document.activeElement===${entry}`)
+    result.progressDismissals??=[];result.progressDismissals.push(await evaluate(`({activeTag:document.activeElement?.tagName,activeClass:document.activeElement?.className,activeLabel:document.activeElement?.getAttribute('aria-label'),sameTrigger:document.activeElement===${entry}})`))
   }
   const readForm=()=>evaluate(`Array.from(${form}.elements).filter(node=>node.matches('input,textarea')).map(node=>node.type==='checkbox'?node.checked:node.value)`)
   async function phase(expected){
@@ -221,15 +227,24 @@ async function composerVisual(layoutOwning=false) {
   }
   for(const width of [640,320]){
     if(layoutOwning)await evaluate(`identityMenu.appearance(${JSON.stringify(width===640?'dark':'light')})`)
-    result.stage={width,state:'one-line-short'};await evaluate("identityMenu.progress('inactive')");await seed(width);await waitFor(visible(editor));await waitFor(`${trigger}?.dataset.progressState==='inactive'`)
+    result.stage={width,state:'one-line-short'};await evaluate("identityMenu.progress('inactive')");await seed(width);await waitFor(visible(editor));await waitFor(visible(entry))
     await draft('Review this workspace and keep the current draft.');await frame(width,'one-line-short')
     await phase('current');await frame(width,'tools-short')
     await phase('expanded');await draft('Review the current workspace.\nExplain the finding and its impact.\nKeep the original working surface.\nSuggest a focused next step.\nThis draft remains unsent.');await frame(width,'expanded-long')
     const terminalBefore=await evaluate('identityMenu.terminal()'),observationsBefore=await evaluate('identityMenu.progressFacts()')
-    await openProgress(width);await waitFor(visible(form));await frame(width,'progress-open')
+    await click(trigger);await waitFor(`${mailbox}.matches(':popover-open') && ${mailbox}.dataset.state==='open'`);await painted()
+    await frame(width,'mailbox-open')
+    await key('Escape','Escape',27);await waitFor(`!${mailbox}.matches(':popover-open') && document.activeElement===${trigger}`)
+    assert.deepEqual(await evaluate('identityMenu.progressFacts()'),observationsBefore,'Mailbox navigation must not observe progress')
+    await openProgress()
+    const source=`${form}.querySelector('[aria-label="Optional task source"] > summary')`
+    await evaluate(`${source}.scrollIntoView({block:'nearest'})`);await click(source)
+    const checkbox=`${form}.querySelector('input[type="checkbox"]')`
+    if(await evaluate(`${checkbox}.checked`))await click(checkbox)
+    await frame(width,'progress-open')
     await fill(`${form}.querySelector('input[type="number"]')`,'17')
     await fill(`${form}.querySelector('textarea')`,'继续当前任务，保留用户输入。')
-    await click(`${form}.querySelector('input[type="checkbox"]')`)
+    await evaluate(`${checkbox}.scrollIntoView({block:'nearest'})`);await click(checkbox)
     for(const [label,text] of [['Tracker root',_hygiene_fixturePath("private/visual-task-source")],['Feature ID','visual-task'],['Public Tracker script',_hygiene_fixturePath("private/visual-task-source/feature-tracker.sh")]])
       await fill(`${form}.querySelector('[aria-label="${label}"]')`,text)
     const settings=await readForm();assert.deepEqual(settings,['17','继续当前任务，保留用户输入。',true,_hygiene_fixturePath("private/visual-task-source"),'visual-task',_hygiene_fixturePath("private/visual-task-source/feature-tracker.sh")])
@@ -237,32 +252,34 @@ async function composerVisual(layoutOwning=false) {
     if(layoutOwning){
       const target=`${control}.querySelector('[data-progress-details="target"]')`
       await evaluate(`${target}.querySelector('summary').scrollIntoView({block:'nearest',container:'nearest'})`);await painted()
-      const gesture=await evaluate(`(()=>{const summary=${target}.querySelector('summary'),r=summary.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{selected:${progressTab}.getAttribute('aria-selected'),open:${target}.open,rect:{x:r.x,y:r.y,width:r.width,height:r.height},hit:hit?.outerHTML,sameTarget:summary.contains(hit),scroll:${mailbox}.querySelector('.composer-mailbox__content').scrollTop}})()`)
+      const gesture=await evaluate(`(()=>{const summary=${target}.querySelector('summary'),r=summary.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{selected:${entry}.getAttribute('aria-expanded'),open:${target}.open,rect:{x:r.x,y:r.y,width:r.width,height:r.height},hit:hit?.outerHTML,sameTarget:summary.contains(hit),scroll:${manager}.querySelector('.automation-window__body').scrollTop}})()`)
       result.progressTargetGestures??=[];result.progressTargetGestures.push(gesture)
       assert.equal(gesture.sameTarget,true,'The actual Target summary is hit before native disclosure')
       await click(`${target}.querySelector('summary')`)
       assert.equal(await evaluate(`${target}.open`),true)
       const expected=await evaluate(`identityMenu.progressFacts().reads.find(target=>target.agentSessionId==='session-codex')`)
       assert.ok(expected,'The actual target read is nonempty')
-      assert.deepEqual(await evaluate(`Array.from(${target}.querySelectorAll('dd')).map(node=>node.textContent)`),['Codex (codex)',expected.hostId,expected.agentSessionId,expected.workspacePath])
+      assert.deepEqual(await evaluate(`Array.from(${target}.querySelectorAll('dd')).map(node=>node.textContent)`),[await evaluate(`${manager}.querySelector('.automation-window__target strong').title`),'Codex (codex)',expected.hostId,expected.agentSessionId,expected.workspacePath])
       await evaluate(`${target}.querySelector('dd:last-child').scrollIntoView({block:'nearest',container:'nearest'})`);await frame(width,'progress-target-details')
       await evaluate(`${target}.querySelector('summary').scrollIntoView({block:'nearest',container:'nearest'})`);await painted();await click(`${target}.querySelector('summary')`);assert.deepEqual(await readForm(),settings)
     }
-    await click(`${mailbox}.querySelector('[role="tab"][id$="-inbox-tab"]')`)
-    await waitFor(`${progressTab}.getAttribute('aria-selected')==='false'`);await click(progressTab)
-    assert.deepEqual(await readForm(),settings,'Switching message/Progress pages preserves the actual unsent settings')
+    await key('Escape','Escape',27)
+    const create=`${control}.querySelector('.calendar-schedules__heading button')`
+    await waitFor(visible(create));await click(create)
+    assert.deepEqual(await readForm(),settings,'Returning from the overview preserves the unsent settings')
     await dismiss();await openProgress()
     assert.deepEqual(await readForm(),settings,'Native close/reopen preserves the actual unsent settings')
-    assert.deepEqual(await evaluate('identityMenu.progressFacts()'),observationsBefore,'Disclosure does not relist or recreate loop observers')
+    assert.equal(await evaluate('identityMenu.progressReadsOnVisible()'),1,'One progress refresh per open manager on return to visibility')
     await dismiss();assert.deepEqual(await evaluate('identityMenu.terminal()'),terminalBefore,'Progress disclosure retains the original terminal instance and layout')
     await frame(width,'progress-closed')
     await phase('collapsed');await frame(width,'one-line-return')
     for(const state of ['active','paused','unconfirmed']){
-      await evaluate(`identityMenu.progress(${JSON.stringify(state)})`);await waitFor(`${trigger}.dataset.progressState===${JSON.stringify(state)}`)
-      await frame(width,`progress-${state}-closed`);await openProgress();await frame(width,`progress-${state}-open`);await dismiss()
+      await evaluate(`identityMenu.progress(${JSON.stringify(state)})`)
+      assert.equal(await evaluate('identityMenu.progressReadsOnVisible()'),0,'Closed Automation must not query progress')
+      await frame(width,`progress-${state}-closed`);await openProgress(state);await frame(width,`progress-${state}-open`);await dismiss()
     }
     if(layoutOwning){
-      await evaluate("identityMenu.progress('active',true)");await openProgress()
+      await evaluate("identityMenu.progress('active',true)");await openProgress('active')
       const decision=`${control}.querySelector('.continuous-progress-panel__decision p')`
       await evaluate(`${decision}.scrollIntoView({block:'end',container:'nearest'})`)
       assert.match(await evaluate(`${decision}.textContent`),/Original decision line 14:/)
@@ -272,7 +289,7 @@ async function composerVisual(layoutOwning=false) {
       assert.equal(await evaluate(`${configuration}.open`),true)
       assert.equal(await evaluate(`${configuration}.querySelector('.continuous-progress-control__prompt').textContent`),Array.from({length:12},(_,index)=>`Saved continuation line ${index+1}: keep the original user input and finish the assigned task.`).join('\n'))
       await evaluate(`${configuration}.querySelector('.continuous-progress-control__prompt').scrollIntoView({block:'end',container:'nearest'})`);await painted()
-      const tail=await evaluate(`(()=>{const prompt=${configuration}.querySelector('.continuous-progress-control__prompt'),text=prompt.firstChild,range=document.createRange(),start=text.textContent.lastIndexOf('\\n')+1;range.setStart(text,start);range.setEnd(text,text.textContent.length);const content=range.toString(),clip=${mailbox}.querySelector('.composer-mailbox__content').getBoundingClientRect(),r=range.getBoundingClientRect(),words=[];for(const match of content.matchAll(/\\S+/g)){const word=document.createRange();word.setStart(text,start+match.index);word.setEnd(text,start+match.index+match[0].length);const bounds=word.getBoundingClientRect();words.push({text:match[0],top:bounds.top,bottom:bounds.bottom,left:bounds.left,right:bounds.right})}return{text:content,words,rect:{top:r.top,bottom:r.bottom,left:r.left,right:r.right},clip:{top:clip.top,bottom:clip.bottom,left:clip.left,right:clip.right},source:Array.from(${configuration}.querySelectorAll('dd')).at(-1).textContent}})()`)
+      const tail=await evaluate(`(()=>{const prompt=${configuration}.querySelector('.continuous-progress-control__prompt'),text=prompt.firstChild,range=document.createRange(),start=text.textContent.lastIndexOf('\\n')+1;range.setStart(text,start);range.setEnd(text,text.textContent.length);const content=range.toString(),clip=${manager}.querySelector('.automation-window__body').getBoundingClientRect(),r=range.getBoundingClientRect(),words=[];for(const match of content.matchAll(/\\S+/g)){const word=document.createRange();word.setStart(text,start+match.index);word.setEnd(text,start+match.index+match[0].length);const bounds=word.getBoundingClientRect();words.push({text:match[0],top:bounds.top,bottom:bounds.bottom,left:bounds.left,right:bounds.right})}return{text:content,words,rect:{top:r.top,bottom:r.bottom,left:r.left,right:r.right},clip:{top:clip.top,bottom:clip.bottom,left:clip.left,right:clip.right},source:Array.from(${configuration}.querySelectorAll('dd')).at(-1).textContent}})()`)
       result.progressSavedTails??=[];result.progressSavedTails.push({width,...tail})
       assert.equal(tail.text,'Saved continuation line 12: keep the original user input and finish the assigned task.')
       assert.ok(tail.words.length>0,'The complete saved final line has nonempty original words')
@@ -281,7 +298,7 @@ async function composerVisual(layoutOwning=false) {
       assert.equal(tail.source,_hygiene_fixturePath("private/visual-task-source/feature-tracker.sh"))
       await frame(width,'progress-saved-prompt-tail')
       await evaluate(`Array.from(${configuration}.querySelectorAll('dd')).at(-1).scrollIntoView({block:'end',container:'nearest'})`);await painted()
-      assert.equal(await evaluate(`(()=>{const source=Array.from(${configuration}.querySelectorAll('dd')).at(-1),r=source.getBoundingClientRect(),clip=${mailbox}.querySelector('.composer-mailbox__content').getBoundingClientRect();return r.top>=clip.top&&r.bottom<=clip.bottom})()`),true,'The complete saved source is readable in the actual scroll clip')
+      assert.equal(await evaluate(`(()=>{const source=Array.from(${configuration}.querySelectorAll('dd')).at(-1),r=source.getBoundingClientRect(),clip=${manager}.querySelector('.automation-window__body').getBoundingClientRect();return r.top>=clip.top&&r.bottom<=clip.bottom})()`),true,'The complete saved source is readable in the actual scroll clip')
       await frame(width,'progress-saved-configuration-tail');await dismiss()
     }
     result.progressBehavior??=[];result.progressBehavior.push({width,settings,observationsBefore,observationsAfter:await evaluate('identityMenu.progressFacts()'),terminalBefore,terminalAfter:await evaluate('identityMenu.terminal()')})
@@ -291,12 +308,12 @@ async function composerVisual(layoutOwning=false) {
   if(layoutOwning){
     await evaluate("identityMenu.appearance('dark');identityMenu.progress('paused')");await seed(320)
     await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width:641,height:430,deviceScaleFactor:1,mobile:false})
-    await waitFor(visible(editor));await painted();await openProgress()
+    await waitFor(visible(editor));await painted();await openProgress('paused')
     const before=await evaluate('identityMenu.terminal()')
     const controls=`${control}.querySelector('.continuous-progress-panel__actions')`
     await evaluate(`${controls}.scrollIntoView({block:'nearest',container:'nearest'})`);await frame(320,'progress-short-controls')
     assert.equal(await evaluate(visible(`${controls}.querySelector('button')`)),true)
-    assert.equal(await evaluate(visible(`${mailbox}.querySelector('[aria-label="Close mailbox"]')`)),true)
+    assert.equal(await evaluate(visible(`${manager}.querySelector('[aria-label="Close Automation"]')`)),true)
     await dismiss();assert.deepEqual(await evaluate('identityMenu.terminal()'),before,'Short Progress retains the same terminal and rows')
     await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width:641,height:740,deviceScaleFactor:1,mobile:false})
   }

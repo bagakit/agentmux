@@ -46,9 +46,9 @@ let journal: DurableAgentMuxMessage[] = [],
 api.continuousProgress.list = async (target) => {
   reads.push({ kind: 'progress', target })
   if (progressMode === 'failed' && target.agentSessionId === base.sessionId) throw Error('Original progress observation failed')
-  return progressMode !== 'empty' && loop && target.hostId === loop.hostId && target.agentSessionId === loop.agentSessionId
+  return { loops: progressMode !== 'empty' && loop && target.hostId === loop.hostId && target.agentSessionId === loop.agentSessionId
     ? [{ ...loop, status: progressMode === 'inactive' ? 'stopped' as const : 'active' as const }]
-    : []
+    : [] }
 }
 api.schedule.list = async (query) => {
   reads.push({ kind: 'schedules', target: query.target })
