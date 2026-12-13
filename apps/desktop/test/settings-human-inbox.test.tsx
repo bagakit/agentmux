@@ -18,6 +18,8 @@ const rows = [{ ...base, source: second }, { ...base, source: first, latest }]
 const calls: string[] = []
 const history = vi.fn<(input: UserContextParamsMap['context.history']) => Promise<UserContextResultMap['context.history']>>()
 const collect = vi.fn<(input: UserContextParamsMap['context.collect']) => Promise<UserContextResultMap['context.collect']>>()
+const configure = vi.fn<(input: UserContextParamsMap['context.source']) => Promise<UserContextResultMap['context.source']>>()
+let sources: UserContextResultMap['context.sources']['sources']
 const rail = () => dom.container.querySelectorAll<HTMLButtonElement>('.hi-row')
 const log = () => dom.container.querySelector('.hi-room')!.textContent!
 async function click(text: string) {
@@ -28,13 +30,16 @@ async function click(text: string) {
 
 beforeEach(() => {
   calls.length = 0
+  sources = rows
+  configure.mockReset()
   history.mockReset().mockImplementation(async ({ source }) => ({ source, next: null, events: [] }))
   collect.mockReset()
   vi.spyOn(api.userContext, 'call').mockImplementation(async <M extends DesktopContextMethod,>(method: M, input: UserContextParamsMap[M]) => {
     calls.push(method)
     if (method === 'context.sources' && 'previews' in input && input.previews)
-      return { sources: input.source ? [] : rows, next: null } as UserContextResultMap[M]
+      return { sources: input.source ? [] : sources, next: null } as UserContextResultMap[M]
     if (method === 'context.history') return await history(input as UserContextParamsMap['context.history']) as UserContextResultMap[M]
+    if (method === 'context.source') return await configure(input as UserContextParamsMap['context.source']) as UserContextResultMap[M]
     if (method === 'context.collect') return await collect(input as UserContextParamsMap['context.collect']) as UserContextResultMap[M]
     if (method === 'context.item') {
       const { sequence, truncated: _, ...event } = latest
@@ -139,5 +144,70 @@ it('retries only the read and ignores a superseded response for the same convers
   await click('Retry')
   await act(async () => finish({ source: first, next: null, events: [] }))
   expect(log()).toContain(latest.text)
+  expect(collect).not.toHaveBeenCalled()
+})
+
+const limited = { ...base, source: first, retention: 'metadata', continuous: true, collectedAt: 123456,
+  latest: { ...latest, retained: 'metadata', text: '' }, savedSpan: { earliestAt: 0, latestAt: 86400000 } } as const
+
+it('restores message text only on explicit review of the exact source, dates and new policy revision', async () => {
+  sources = [limited, { ...base, source: { ...second, adapterId: 'slack' } }]
+  history.mockResolvedValueOnce({ source: first, next: null, events: [limited.latest] })
+    .mockResolvedValueOnce({ source: first, next: null, events: [latest] })
+  configure.mockResolvedValueOnce({ ...base, source: first, continuous: true, revision: 'policy' })
+  collect.mockResolvedValueOnce({ ...base, source: first, continuous: true, revision: 'after-import', page: { received: 1, written: 1 } })
+  await dom.render(<HumanInbox />)
+  const filter = dom.container.querySelector<HTMLSelectElement>('select[aria-label="Filter by connector"]')!
+  function select(id: string) {
+    filter.value = id
+    filter.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  await act(async () => select('slack'))
+  expect(rail()).toHaveLength(1)
+  await act(async () => select(''))
+  await act(async () => rail()[0]!.click())
+  expect(log()).toContain('1d · Earliest')
+  expect(log()).toContain('Metadata only')
+  await click('Import text…')
+  await click('Last 30 days')
+  await click('Back to chat')
+  expect(configure).not.toHaveBeenCalled()
+  expect(collect).not.toHaveBeenCalled()
+  await click('Import text…')
+  const now = new Date(2026, 11, 12, 11, 24, 30).getTime()
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+  await click('Last 7 days')
+  await click('Enable full messages and import')
+  expect(configure.mock.calls).toEqual([[{ source: first, enabled: true, expectedRevision: 'r1', retention: 'full' }]])
+  expect(collect.mock.calls).toEqual([[{ source: first, expectedRevision: 'policy', range: { from: now - 604800000, to: now } }]])
+  expect(log()).toContain(latest.text)
+  expect(log()).toContain('Background')
+  expect(calls).not.toContain('context.subscribe')
+})
+
+it('keeps an accepted retention update after the date request fails and never repeats it on retry', async () => {
+  sources = [limited]
+  configure.mockResolvedValue({ ...base, source: first, revision: 'new' })
+  collect.mockRejectedValueOnce(Error('Connection lost')).mockResolvedValueOnce({ ...base, source: first })
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Import text…')
+  await click('Enable full messages and import')
+  expect(log()).toContain('Full messages enabled. Import unconfirmed.')
+  await click('Choose dates')
+  await click('Collect date range')
+  expect(collect).toHaveBeenLastCalledWith({ source: first, expectedRevision: 'new', range: expect.any(Object) })
+  expect(configure).toHaveBeenCalledTimes(1)
+})
+
+it('respects a pending page and stops before requesting a collection if the retention update conflicts', async () => {
+  sources = [{ ...limited, coverage: 'partial', more: true }]
+  configure.mockRejectedValueOnce(Error('Source changed'))
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Import text…')
+  expect(log()).not.toContain('Last 7 days')
+  await click('Enable full messages and continue')
+  expect(log()).toContain('Source changed')
   expect(collect).not.toHaveBeenCalled()
 })
