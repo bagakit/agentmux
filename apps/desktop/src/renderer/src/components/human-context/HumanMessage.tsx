@@ -1,22 +1,20 @@
 import { useState } from 'react'
-import type { ContextSignal, ContextSource } from '@agentmux/core'
+import './HumanMessage.css'
+import type { ContextSource } from '@agentmux/core'
 import '@agentmux/client-ui/styles/avatar-group.css'
 import { AvatarGroup } from '@agentmux/client-ui/components/AvatarGroup'
+import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationMessageBody, ConversationMessageSurface, ConversationMessageText,
-  ConversationSpeechCard } from '@agentmux/client-ui/components/ConversationMessageCard'
+  ConversationSpeechCard, ConversationQuote } from '@agentmux/client-ui/components/ConversationMessageCard'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { hookLabels, hookStatus } from '../../lib/mote-automation'
 import { useContextRead } from '../settings/context/useContextRead'
 import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
-import { MatchText, MessageContent } from './MessageContent'
+import { MatchText, MessageContent, projectedText, structured } from './MessageContent'
 
 const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-
-function structured(event: ContextSignal) {
-  return event.kind !== 'text' && !event.deleted && !event.retained && /^(?:\{\s*["}]|\[\s*["{\[])/u.test(event.text.trimStart())
-}
 
 export function missingBody(row: Message) {
   return row.retained === 'metadata' && !row.deleted && row.kind !== 'document'
@@ -28,8 +26,8 @@ export function hasSavedText(row: Message) {
 }
 
 export function messageLabel(event: Message) {
-  if (missingBody(event)) return preview(event)
-  if (event.parts?.length) return event.parts.map(part => 'text' in part ? part.text : part.name || '[' + part.kind + ']').join('')
+  if (event.deleted || event.retained || event.kind === 'document') return preview(event)
+  if (event.parts?.length) return projectedText(event.parts)
   return structured(event) ? event.kind : preview(event)
 }
 
@@ -46,12 +44,16 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
   const parts = full ? full.parts : event.parts
   const references = item.resources?.filter(id => !parts?.some(part => 'resourceId' in part && part.resourceId === id))
   const original = structured(item)
+  const copy = !shortened && !item.deleted && !item.retained && item.kind !== 'document'
+    ? parts?.length ? projectedText(parts) : !original && item.text
+    : undefined
   return <>
     {!original || parts?.length ? <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
       {item.deleted || item.retained || item.kind === 'document' ? preview(item)
         : shortened ? <MatchText text={item.text + '…'} />
-        : <MessageContent key={revision} source={source} sequence={event.sequence} text={preview(item)} parts={parts} />}
+        : <MessageContent key={JSON.stringify([revision, event.sequence])} source={source} sequence={event.sequence} text={preview(item)} parts={parts} />}
     </ConversationMessageText> : null}
+    {copy && <ContentCopyButton className="hi-copy-text" label="Copy message" title="Copy message" text={copy} identity={item} />}
     {original && <div className="hi-structured" data-projected={!!parts?.length}>
       {!parts?.length && <strong>{item.kind}</strong>}
       {!shortened && <details open={!!full && !parts?.length}><summary>Original content</summary><pre>{item.text}</pre></details>}
@@ -106,12 +108,10 @@ function ThreadLink({ thread, event, account, parent, selected, open }: OpenThre
   event: Message; account: string | undefined; parent: Message | undefined
 }) {
   const title = 'View thread · ' + threadCount(thread) + ' loaded'
-  if (event.parentId) return <button className="hi-open-thread hi-quote" aria-expanded={selected} title={title}
-    onClick={e => open(e.currentTarget)}>
-    <SemanticIcon name="action.reply" size={13} aria-hidden="true" />
-    <span>{parent ? <><bdi>{senderLabel(parent, account)}</bdi> · {messageLabel(parent).slice(0, 200)}</>
-      : 'Reply · Parent not loaded'}</span>
-  </button>
+  if (event.parentId) return <ConversationQuote className="hi-open-thread hi-quote" selected={selected} title={title} onOpen={open}>
+    {parent ? <><bdi>{senderLabel(parent, account)}</bdi> · {messageLabel(parent).slice(0, 200)}</>
+      : 'Reply · Parent not loaded'}
+  </ConversationQuote>
 
   const lead = (thread.root ?? thread.rows[0]) === event
   const authors = new Map<string, Message>()

@@ -1,0 +1,13 @@
+.hi-message.log-turn { position: relative; }
+.hi-message .hi-copy-text {
+  position: absolute; inset-inline-end: 6px; top: 1px; padding-inline: 6px; min-height: 21px;
+  font-size: 11px; color: var(--hi-muted); background: var(--surface-2);
+}
+.hi-message .hi-copy-text:hover { color: var(--text); background: var(--surface-1); }
+.hi-message .hi-copy-text > span { position: absolute; clip-path: inset(50%); }
+.hi-message .hi-copy-text[data-copy-state='copied'] { color: var(--green); }
+.hi-message .hi-copy-text[data-copy-state='failed'] { color: var(--red-text); }
+.hi-message:has(.hi-copy-text) .hi-show-chat { margin-inline-end: 28px; }
+@media (hover: hover) {
+  .hi-message:not(:hover, :focus-within) .hi-copy-text[data-copy-state='idle'] { opacity: 0; pointer-events: none; }
+}
