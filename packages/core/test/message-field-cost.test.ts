@@ -54,7 +54,7 @@ it.each([32, 256])('encodes a %i KiB original once and only converts delivered f
     const base64 = vi.spyOn(Buffer.prototype, 'toString').mockImplementation(function (this: Buffer, encoding, start, end) {
       if (encoding === 'base64url') cursors++
       if (encoding === 'base64') {
-        const length = (end ?? this.length) - (start ?? 0)
+        const length = Number(end ?? this.length) - Number(start ?? 0)
         inputBytes += length
         largest = Math.max(largest, length)
       }
