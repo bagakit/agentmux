@@ -736,6 +736,167 @@ it.each([false, true])('continues the original committed gate after a lost ACK w
   } finally { vi.useRealTimers() }
 })
 
+it.each([true, false])('scopes a stop to its original observation after a same-gate rejoin, duplicate=%s', async duplicate => {
+  const { h, key, submit, written } = await disconnectedNativeQueue()
+  const input = key('original')
+  await submit(input)
+  await h.settled()
+  const { ref } = (await h.client.inspectAgentInput({ key: input }))!
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const authorize = queue.authorizeInputDispatch.bind(queue)
+  const gate = vi.spyOn(queue, 'authorizeInputDispatch').mockImplementationOnce(async (...args) => {
+    await authorize(...args)
+    throw new AgentMuxError('Lost ACK after durable gate', 'MESSAGE_QUEUE_UNAVAILABLE')
+  })
+  const stop = { ref, cancelOperationId: 'original-stop' }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  let first
+  try {
+    await restoreRuntime(h)
+    first = await h.client.stopAgentInputWaiting(stop)
+    expect(first.outcome).toBe('observation-stopped')
+    await h.settled()
+  } finally { vi.useRealTimers() }
+  const saved = (await h.client.inspectAgentInput({ key: input }))!
+  expect(saved.control.gateId).toBeTruthy()
+  expect(written()).toEqual([])
+
+  let entered!: () => void, release!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  const held = new Promise<void>(resolve => { release = resolve })
+  gate.mockImplementationOnce(async (...args) => {
+    entered()
+    await held
+    return authorize(...args)
+  })
+  try {
+    await h.client.rejoinAgentInputWaiting({ ref })
+    await started
+    const reply = await h.client.stopAgentInputWaiting(duplicate ? stop : { ref, cancelOperationId: 'fresh-stop' })
+    if (duplicate) expect(reply).toEqual(first)
+    else expect(reply).toMatchObject({ outcome: 'observation-stopped', cancelOperationId: 'fresh-stop' })
+  } finally { release() }
+  await h.settled()
+  expect(written()).toEqual(duplicate ? [input] : [])
+  expect(await h.client.inspectAgentInput({ key: input })).toMatchObject({ ref,
+    control: { gateId: saved.control.gateId }, ...(duplicate ? { status: 'admitted' } : {}) })
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
+it.each(['during', 'after', 'stopped', 'held'] as const)('coalesces rejoin on the original unclaimed native handoff (%s)', async when => {
+  const h = await fixture('queue')
+  h.setMode('accept')
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const authorize = queue.authorizeInputDispatch.bind(queue)
+  vi.spyOn(queue, 'authorizeInputDispatch').mockImplementationOnce(async (...args) => {
+    await authorize(...args)
+    throw new AgentMuxError('Interrupted between gate commit and Session claim', 'CTXMUX_UNAVAILABLE')
+  })
+  const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId: 'original-gated' }
+  await h.client.submitAgentPrompt({ agentSessionId: 'recipient', expectedRun: h.old.run, operationId: key.submissionId,
+    prompt: key.submissionId, authorHuman: true, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+  await h.settled()
+  const read = async () => (await h.client.inspectAgentInput({ key }))!
+  const original = await read()
+  expect(original).toMatchObject({ control: { state: 'dispatch-authorized', gateId: expect.any(String) },
+    admission: null, continuation: 'continue-handoff' })
+  expect(h.nativeWrites).not.toHaveBeenCalled()
+  if (when === 'held') await queue['holdRestoredInputs']('restore-handoff', 'a'.repeat(64), 'b'.repeat(64))
+  await h.reopen()
+
+  const reopened = await read()
+  if (when === 'held') {
+    expect(reopened.controlPosition).toEqual(original.controlPosition)
+    expect(reopened.observationPosition).toBeUndefined()
+    expect(originalInputCanRejoin(reopened)).toBe(false)
+    expect(originalInputCanRejoin(projectInputReceipt(original, reopened))).toBe(false)
+    return
+  }
+  const rejoin = () => h.rpc.call('agent.input.rejoin', { ref: original.ref, scope: 'wake-only' })
+  const provider = h.client.providers.get('codex')
+  let active: AgentInputSubmissionReceipt | undefined, released: AgentInputSubmissionReceipt | undefined
+  let wake: AgentInputSubmissionReceipt | undefined, stop: string | undefined
+  const prepare = vi.fn(provider.prepareNativeInput!).mockImplementationOnce(async () => {
+    if (when === 'after') active = (await h.rpc.call('agent.input.inspect', { key })).input!
+    else wake = await rejoin()
+    if (when === 'stopped') stop = (await h.client.stopAgentInputWaiting({ ref: original.ref, cancelOperationId: 'stop-handoff' })).outcome
+    throw new AgentMuxError('Temporary listener gap', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
+  })
+  provider.prepareNativeInput = prepare
+  await rejoin()
+  await h.settled()
+  if (when === 'after') {
+    released = (await h.rpc.call('agent.input.inspect', { key })).input!
+    expect(active?.controlPosition).toEqual(released.controlPosition)
+    expect(originalInputCanRejoin(active!)).toBe(false)
+    expect(originalInputCanRejoin(released)).toBe(true)
+    // The old RPC reply can arrive after the unchanged gate was released.
+    expect(originalInputCanRejoin(projectInputReceipt(released, active!))).toBe(true)
+    expect(originalInputCanRejoin(projectInputReceipt(active!, released))).toBe(true)
+    expect(originalInputCanRejoin(projectInputReceipt(reopened, active!))).toBe(false)
+    // An observer from another process cannot retire an earlier continuation.
+    expect(originalInputCanRejoin(projectInputReceipt(original, active!))).toBe(true)
+    wake = await rejoin()
+    await h.settled()
+  }
+  expect(wake?.ref).toEqual(original.ref)
+  const result = await read()
+  expect(result.ref).toEqual(original.ref)
+  expect(result.control).toEqual(original.control)
+  if (when === 'stopped') {
+    expect(stop).toBe('observation-stopped')
+    expect(result.admission).toBeNull()
+  } else {
+    expect(result.status).toBe('admitted')
+    if (released) expect(originalInputCanRejoin(projectInputReceipt(released, result))).toBe(false)
+    // A later wake after the real claim can only return the original receipt.
+    expect(await rejoin()).toMatchObject({ status: 'admitted', ref: original.ref })
+    await h.settled()
+  }
+  expect(prepare).toHaveBeenCalledTimes(when === 'stopped' ? 1 : 2)
+  expect(h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))).toEqual(when === 'stopped' ? [] : [key])
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
+it.each(['manual', 'wake-only', 'after-stop', 'concurrent'] as const)('resumes only a wait already stopped when the author rejoined (%s)', async when => {
+  const h = await fixture('queue')
+  h.setMode('accept')
+  h.disconnect()
+  h.inner.kernel.isConnected = () => false
+  const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId: 'stop-race' }
+  await h.client.submitAgentPrompt({ agentSessionId: 'recipient', expectedRun: h.old.run, operationId: key.submissionId,
+    prompt: key.submissionId, authorHuman: true, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+  await h.settled()
+  const read = async () => (await h.client.inspectAgentInput({ key }))!
+  const original = await read()
+  expect(original.status).toBe('waiting')
+  const stop = () => h.client.stopAgentInputWaiting({ ref: original.ref, cancelOperationId: 'chosen-stop' })
+  const alreadyStopped = when === 'after-stop' || when === 'concurrent'
+  let stopped = alreadyStopped ? await stop() : undefined
+  let winner: AgentInputSubmissionReceipt | undefined
+  if (when !== 'after-stop') {
+    // The first rejoin has read the journal. Commit a competing action during its claim read.
+    const inspect = h.client.inspectAgentPromptSubmission.bind(h.client)
+    vi.spyOn(h.client, 'inspectAgentPromptSubmission').mockImplementationOnce(async (...args) => {
+      const claim = await inspect(...args)
+      if (when === 'concurrent') winner = await h.rpc.call('agent.input.rejoin', { ref: original.ref })
+      else stopped = await stop()
+      return claim
+    })
+  }
+  const reply = await h.client.rejoinAgentInputWaiting({ ref: original.ref, ...(when === 'wake-only' ? { scope: 'wake-only' as const } : {}) })
+  await h.settled()
+  expect(stopped?.outcome).toBe('stopped-before-dispatch')
+  if (when === 'concurrent') expect(winner?.ref).toEqual(reply.ref)
+  expect(reply.status).toBe(alreadyStopped ? 'waiting' : 'stopped')
+  const expected = { key, waitGeneration: original.ref.waitGeneration + (alreadyStopped ? 1 : 0) }
+  expect(reply.ref).toEqual(expected)
+  await restoreRuntime(h)
+  expect(await read()).toMatchObject({ ref: expected, status: alreadyStopped ? 'admitted' : 'stopped' })
+  expect(h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))).toEqual(alreadyStopped ? [key] : [])
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
 it('rechecks an uncommitted input immediately on wake without spending the first automatic retry', async () => {
   const { h, key, submit, written } = await disconnectedNativeQueue()
   const first = key('first'), peer = key('peer')

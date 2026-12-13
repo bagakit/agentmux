@@ -1111,6 +1111,55 @@ it('replaces a stale local observer after a peer stops and reopens the same inpu
   expect(h.writes).toHaveBeenCalledTimes(2)
 })
 
+it.each([
+  'same generation', 'peer reopens', 'changed journal', 'changed gate', 'unavailable'
+])('reconciles a claim read after the original control snapshot (%s)', async scenario => {
+  const h = await fixture(), id = 'claim-during-inspection'
+  const { control: { ref } } = await h.save(id)
+  const captured = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const observe = h.queue.observeInput.bind(h.queue)
+  const lookup = vi.spyOn(h.queue, 'observeInput').mockImplementationOnce(async (...args) => {
+    const saved = await observe(...args)
+    captured.resolve()
+    await release.promise
+    return saved
+  })
+  const delayed = h.client.inspectAgentInput({ key: ref.key })
+  await captured.promise
+  let next = ref
+  try {
+    if (scenario === 'peer reopens') {
+      const peer = new DurableAgentMuxMessageQueue(h.queue.path)
+      await peer.stopInputWaiting(ref, 'stop-before-claim', false)
+      next = await peer.reenableInputWaiting(ref)
+      await h.rpc.call('agent.input.rejoin', { ref: next, scope: 'wake-only' })
+    }
+    await h.wake('connection')
+    if (scenario === 'changed journal' || scenario === 'changed gate' || scenario === 'unavailable') {
+      lookup.mockImplementationOnce(async (...args) => {
+        if (scenario === 'unavailable') throw new Error('Journal read failed')
+        const current = (await observe(...args))!
+        if (scenario === 'changed journal') current.entry.controlPosition!.incarnation = 'other'
+        else current.entry.control.gateId = 'other'
+        return current
+      })
+    }
+  } finally { release.resolve() }
+  const late = (await delayed)!
+  lookup.mockRestore()
+  const current = await h.read(id)
+  expect(current).toMatchObject({ ref: next, status: 'terminal-confirmed' })
+  expect(projectInputReceipt(late, current)).toEqual(current)
+  if (scenario === 'same generation' || scenario === 'peer reopens') {
+    expect(late).toMatchObject({ ref: next, control: current.control, controlPosition: current.controlPosition,
+      status: 'terminal-confirmed', admission: { admission: { inputDispatch: { ref: next, gateId: current.control.gateId } } } })
+  } else {
+    expect(late).toMatchObject({ ref, status: 'unknown', admission: null, admissionFailure: expect.any(Object) })
+    expect(late.continuation).toBeUndefined()
+  }
+  expect(h.writes).toHaveBeenCalledTimes(2)
+})
+
 it('does not return a cached stop receipt to a colliding producer after reopen', async () => {
   const h = await fixture(), id = 'producer-collision'
   const { control: { ref } } = await h.save(id)

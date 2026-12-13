@@ -68,6 +68,68 @@ describe('Core-owned durable A2A global message queue', () => {
     expect(await reopened.resolveInputOwnerKey(final!.control.deliveryKey!)).toEqual(saved!.intent.key)
   })
 
+  it.each([false, true])('reserves a pending retry across stops and a second SQLite owner, rebuild=%s', async rebuild => {
+    const original = await queue(), peer = new DurableAgentMuxMessageQueue(original.path)
+    const expectedRun = { runId: 'run-recipient' }
+    const save = (owner: DurableAgentMuxMessageQueue, submissionId: string) => owner.savePromptInput({
+      key: { kind: 'prompt', agentSessionId: 'recipient', expectedRun, submissionId },
+      execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun },
+      environment: { providerId: 'fixture', executorId: 'local' },
+      source: { kind: 'prompt', prompt: 'pending attempt', authorHuman: true, recoveryAuthorization: 'local-human' }
+    })
+    const saved = (await save(original, 'original'))!, { ref } = saved.control
+    const gate = await original.authorizeInputDispatch(ref)
+    const next = (await original.retryInputWaiting(ref, async (_, id) => gate!.gateId === id))!
+    const pending = (await peer.inspectInput({ key: ref.key }))!.control
+    const physical = { ...ref.key, attemptId: pending.retry!.attemptId }
+    expect(pending.ref).toEqual(next)
+    await peer.stopInputWaiting(next, 'pause', false)
+    if (rebuild) {
+      const db = new DatabaseSync(original.path)
+      try { db.exec('DROP TABLE IF EXISTS input_retry_slots') } finally { db.close() }
+    }
+    await expect(save(peer, physical.attemptId)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+    const reopened = new DurableAgentMuxMessageQueue(original.path)
+    const resumed = await reopened.reenableInputWaiting(next)
+    await expect(save(peer, physical.attemptId)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+    const link = await reopened.authorizeInputDispatch(resumed, undefined, {
+      key: physical, claimsAbsent: async () => true, assertTarget: async () => {}
+    })
+    expect(link).toMatchObject({ ref: resumed, deliveryKey: physical })
+    expect(await peer.resolveInputOwnerKey(physical)).toEqual(ref.key)
+    await expect(save(peer, physical.attemptId)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  })
+
+  it('retains independent inputs when importing a historical conflict with a pending retry', async () => {
+    const original = await queue(), expectedRun = { runId: 'original-run' }
+    const saved = (await original.savePromptInput({
+      key: { kind: 'prompt', agentSessionId: 'recipient', expectedRun, submissionId: 'original' },
+      execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun },
+      environment: { providerId: 'fixture', executorId: 'local' },
+      source: { kind: 'prompt', prompt: 'historical retry', authorHuman: true, recoveryAuthorization: 'local-human' }
+    }))!
+    const { ref } = saved.control, gate = await original.authorizeInputDispatch(ref)
+    const next = (await original.retryInputWaiting(ref, async (_, id) => gate!.gateId === id))!
+    const pending = (await original.inspectInput({ key: ref.key }))!.control
+    const records = await original.readJournal()
+    // Before reservations, another original could use the retry ID between issuance and dispatch.
+    if (ref.key.kind !== 'prompt') throw new Error('Expected the original prompt')
+    const other = { ...ref.key, submissionId: pending.retry!.attemptId }
+    const conflict = { kind: 'input-intent', sequence: records.length + 1, at: saved.recordedAt,
+      intent: { ...saved.intent, key: other } }
+    const legacy = new DurableAgentMuxMessageQueue(join(dirname(original.path), 'prior.ndjson'))
+    await writeFile(legacy.path, [...records, conflict].map(record => JSON.stringify(record)).join('\n') + '\n')
+    expect(await legacy.readJournal()).toEqual([...records, conflict])
+    expect((await legacy.inspectInput({ key: other }))?.intent.key).toEqual(other)
+    expect((await legacy.inspectInput({ key: ref.key }))?.control).toEqual(pending)
+    await expect(legacy.authorizeInputDispatch(next, undefined, {
+      key: { ...ref.key, attemptId: other.submissionId }, claimsAbsent: async () => true, assertTarget: async () => {}
+    })).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+    expect(await legacy.readJournal()).toEqual([...records, conflict])
+    const independent = await legacy.savePromptInput({ ...saved.intent, key: { ...ref.key, submissionId: 'independent' } })
+    expect(await legacy.authorizeInputDispatch(independent!.control.ref)).toBeTruthy()
+  })
+
   it('seeks past isolated history on a cold waiting page and retries the same cut after a failed read', async () => {
     const original = await queue()
     const save = (submissionId: string, agentSessionId = 'recipient') => {
