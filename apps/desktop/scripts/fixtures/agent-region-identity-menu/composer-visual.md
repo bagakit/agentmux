@@ -6,7 +6,7 @@
 
 [entry.tsx](./entry.tsx) 复用 [agent-region-actions 的入口](../agent-region-actions/entry.tsx)，初始化真实 store 与分割布局，挂载 `WorkspaceWorkbench → SessionPane → AgentSessionComposer`。使用产品 `styles/index.css`；HTML 仅设置宿主根容器的尺寸与布局，不改组件样式。驱动在私有 Vite/Electron Renderer 中通过可信鼠标、触摸、键盘、组字与文本输入操作左侧 Composer，右侧 Region 留在完整画面中。
 
-每轮建立左右双 Region，分别以每格约 640 和 320 的宽度采集；对应 Renderer 视口为 1281×740 和 641×740。场景随 [持续推进与邮箱共享入口](../../../../../docs/design/behavior/conversation-input.md#持续推进与邮箱共享入口) 更新，两种宽度各执行以下操作并采完整 PNG：
+每轮建立左右双 Region，分别以每格约 640 和 320 的宽度采集；对应 Renderer 视口为 1281×740 和 641×740。场景随 [会话 Automation 的入口与状态](../../../../../docs/design/behavior/conversation-input.md#会话-automation-的入口与状态) 更新，两种宽度各执行以下操作并采完整 PNG：
 
 | 状态 / 文件名后缀 | 实际操作 | 观察对象 |
 | --- | --- | --- |
@@ -14,13 +14,13 @@
 | `tools-short` | 点击三态入口切到工具行 | 工具、短草稿和主动作的关系 |
 | `expanded-long` | 再点击入口展开，输入五行长草稿 | 大输入区、工具行与周围工作面 |
 | `mailbox-open` | 打开同一 Mailbox 入口 | 原邮件页的打开优先级、四页标签与关闭入口 |
-| `progress-open` | 点击 Mailbox，选择 Progress 页 | 四页入口、未启用设置表单与原长草稿 |
+| `progress-open` | 关闭 Mailbox 后从会话标题打开 Automation，新建连续推进 | 未启用设置表单与原长草稿 |
 | `progress-filled` | 输入分钟、中文续行提示，勾选来源并填写三字段 | 标签、编辑字段与浮层内的滚动内容 |
-| `progress-closed` | 切到 Inbox 再回 Progress，Escape 关闭、重开再关闭 | 设置仍为原值、原观察订阅与终端实例保持、焦点回同一 Mailbox 入口 |
+| `progress-closed` | Escape 返回列表，重新进入表单，关闭并从标题重开 | 草稿仍在，终端实例保持，关闭后停止刷新并回焦原 Automation 入口 |
 | `one-line-return` | 点击三态入口收回一行 | 保留长草稿时的一行态与工具 |
-| `progress-active-closed/open` | API 边界提供 active 事实，先收起再打开 Progress | 入口独立状态标识、执行/循环状态与原操作 |
-| `progress-paused-closed/open` | API 边界提供 paused 事实，先收起再打开 Progress | 暂停状态与原因，不伪造下次检查 |
-| `progress-unconfirmed-closed/open` | API 边界提供 unknown 回执事实，先收起再打开 Progress | 入口未确认标识与完整未知原因 |
+| `progress-active-closed/open` | API 边界提供 active 事实，从标题打开 Automation | 关闭时静态入口、展开后执行状态与原操作 |
+| `progress-paused-closed/open` | API 边界提供 paused 事实，从标题打开 Automation | 暂停状态与原因，不伪造下次检查 |
+| `progress-unconfirmed-closed/open` | API 边界提供 unknown 回执事实，从标题打开 Automation | 窗口未确认标识与完整未知原因 |
 
 在同一产品入口继续由 [mailbox.cjs](./mailbox.cjs) 执行：
 
@@ -39,7 +39,7 @@ Session、输出、Host 与连续推进接口来自 [preview API](../../../src/r
 
 Mailbox 数据同样只在已有 store/API 边界提供：两条来信、四条捕获记录、三条 Native 记录及一页更早记录；其中两条捕获记录同时间、一条 Native 无时间。两条待发示例保留实际队列顺序。System 使用当前 Session 的 capability/delivery `observedAt` 与无阻塞发生时间的 queue；queue 的 enqueuedAt 故意更晚，以辨别来源。文字复制不发送，组字操作只编辑未发送草稿。这些控制事实不证明真实提供方历史或实际交付。
 
-本入口仅在既有 `api.continuousProgress.list/onChanged` 边界提供空列表与 active/paused/unknown loop 记录，并记录读取/订阅数量；没有另写调度器或 UI timer。来源路径是未提交的私有示例文字，不执行公开脚本。创建和操作仍需要 Desktop host；本场景不启用、提交或改变真实循环。它不验证真实 CLI/PTY、Native Hook、自动推进、实际恢复、重启持久化或整个产品外壳，也未操作用户 Session/Run。真实组件与产品 CSS 的 Renderer 证据仍受这些数据边界限制。
+本入口仅在既有 `api.continuousProgress.list` 边界提供空列表与 active/paused/unknown loop 记录，并通过可见性变更检查打开和关闭时的读取次数；没有另写调度器或 UI timer。来源路径是未提交的私有示例文字，不执行公开脚本。创建和操作仍需要 Desktop host；本场景不启用、提交或改变真实循环。它不验证真实 CLI/PTY、Native Hook、自动推进、实际恢复、重启持久化或整个产品外壳，也未操作用户 Session/Run。真实组件与产品 CSS 的 Renderer 证据仍受这些数据边界限制。
 
 ## 采集与维护
 
