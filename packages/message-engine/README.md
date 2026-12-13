@@ -96,6 +96,8 @@ Continue a prepared, unclaimed handoff with `dispatch(ref, { gateId, key, confir
 
 The adapter indexes stable, live job objects by recipient. Mark a job requested before scheduling. A blocked storage retry fences later jobs. Priority moves only within an unprotected segment. A parked target can stay unrequested without blocking peers. A second schedule joins the running drain. Equal sequence numbers use the initial enumeration order, then the order of registration.
 
+When both classes are runnable before the earliest fence, at most eight consecutive priority advances precede a turn for the oldest ordinary job. This count belongs to one recipient drain and survives snapshot rebuilds. Repeated requests for one priority job also count. An ordinary advance, a fence or a priority advance without competition resets the count. The bound is in calls to `advance`. It gives no wall-clock or delivery deadline. A blocked job or an unsettled callback can still delay progress. Jobs within a class keep their sequence order. An ordinary head that repeatedly rejoins can delay later ordinary jobs.
+
 - Use `schedule(recipient)` to read the current list. Repeated calls during a drain coalesce into one reconciliation when the current batch empties or reaches a barrier.
 - Use `schedule(recipient, job)` for each change that must affect the **next** selection. This includes insertion, removal, reordering, changes to a barrier and wakes of sleeping jobs. Mark a removed job cancelled before notifying. The scheduler rechecks the active job after it finishes. A changed object unknown to a basic adapter requires a snapshot to establish membership.
 - For a fully tracked host provide `incremental.has(recipient, job)`, a synchronous check against the exact live object. Start empty or seed existing work once with `schedule(recipient)`. Notify all changes, including cancellations while idle. A targeted wake then updates only the affected jobs, even across idle periods. A blocked queue retains the barrier and pending work. A failed index read rejects the drain and requires a new snapshot on the next wake.
@@ -114,7 +116,7 @@ await scheduler.schedule(recipient, job)
 
 The scheduler maintains three indexed min-heaps for ordinary work, priority work and fences. With constant-time host checks, one targeted update or selection costs O(log n) for n eligible jobs. Scheduling a whole batch costs O(n log n) plus the initial list read. A targeted wake does not enumerate unrelated sleepers in tracked mode. The [cost tests](test/scheduler-cost.test.mjs) count membership visits and host probes separately from delivery work.
 
-Measure the work inside the host too. For example, `live.get(recipient)?.has(job)` on a map of sets checks one object. An array search inside `incremental.has` can still visit every sleeper on each wake, even with zero calls to `jobs()`. In the basic mode, repeated independent wakes or new unknown job objects can require a snapshot each time. To test a tracked adapter, hold the number of targeted wakes fixed, grow only the unrelated sleepers, and count actual membership visits as well as completed jobs. Repeat behind a blocked job, then release it and check that queued jobs advance once. The conformance fixture checks callback behavior and ordering. It cannot certify the cost of a host lookup or that an adapter rejects a foreign object it was never given.
+A tracked host must check the recipient and the exact object in an authoritative index with bounded work per query. A key match alone can accept a replaced object. An array search inside `incremental.has` can visit every sleeper even with zero calls to `jobs()`. The engine cannot infer either property from a boolean or independently reconstruct ownership. Use basic mode when complete change notifications or indexed checks are unavailable. That mode may need snapshots on independent wakes and new admissions.
 
 Use `requestRejoin(job)` during an active observation. When the probe fails, check `hasRejoin(job)` before retiring the observer or parking a timer. Preserve the request for one fresh pass. Cancel on explicit stop, revoked authority or replacement. Use `clearRejoin` when changing generations. The scheduler never persists credentials or transfers requests to replacement jobs. A failure handler must park, cancel or release its job. Diagnostic failures do not drop joined work. A failed diagnostic sink rejects the drain after eligible work completes. Parked timers are outside `waitForIdle()`.
 
@@ -125,8 +127,24 @@ Order receipts only for validated snapshots of one original. Different explicit 
 Import the checks from `@agentmux/message-engine/conformance`. Each returns a promise and throws on a failed invariant. Use **disposable fixtures only**. The suite writes controls, forces rollback, races writers and simulates a lost authorization.
 
 - `verifyPersistence({ keys, ref, waiting, sameWaiting, open })` needs a fresh enabled intake. Each open returns independent access to the same store. The check covers rollback of both records, read-after-commit, duplicate stop after reopen, stale generation, competing gates, racing retries and recovery of a retry binding.
-- `verifyScheduler(adapter, recipient)` needs two live requested jobs in order. Fail and release the first, allow the second to succeed and record diagnostics. The check injects another failure after the wake joins.
+- `verifyScheduler(adapter, recipient)` needs two live requested jobs in order. Fail and release the first, allow the second to succeed and record diagnostics. The check injects another failure after the wake joins and verifies the final reconciliation. Tracked adapters require the third argument below.
 - `verifyTransport({ keys, ref, key, open })` needs a fresh adapter and physical write counter per case. The check exercises declined, uncertain and authorized submissions. Use a simulated sink.
+
+### Checking a tracked scheduler
+
+Pass a `SchedulerIndexProbe<J>` from the conformance entry point. Include at least one unrequested live member on the tested recipient. Put a storage barrier after the two requested jobs if the host supports one. Keep the foreign job live on another recipient. Replace an old object with the second job under the same application key. Both negative controls must still look runnable so that cancellation cannot mask an incorrect membership check. Use a disposable index and a simulated writer.
+
+```ts
+await verifyScheduler(adapter, recipient, {
+  otherRecipient, foreign, replaced,
+  visits: () => membershipVisits,
+  maxVisitsPerLookup: 1
+})
+```
+
+Increment the cumulative counter at each actual index access or record examined inside `has`, including a miss. Count a scan of 100 rows as 100 visits. A hit must record work. A wrong recipient can be rejected before touching the index. The default limit is one visit. Set a fixed larger budget if the adapter uses multiple indexes. The suite checks all live members, including sleeping jobs, and both negative cases, then sends targeted wakes and checks that neither nonmember was consumed. It measures every lookup during the drain as well.
+
+Run the same fixture with increasing numbers of unrelated sleepers, keeping the wake count and budget fixed. Check completed work and `jobs()` enumeration separately. Repeat behind a storage barrier and on release. Include a deliberately scanning adapter and check that it fails. The host supplies the business key, workload and instrumentation. A passing sample cannot detect an unreported scan or prove worst-case behavior. Production scheduling performs no diagnostic scan or budget check.
 
 See [executable fixtures](test/adapters.test.mjs) and the [independent TypeScript consumer](test/standalone.test.mjs). Also test actual process death, storage durability, permission changes and writer idempotency in the host.
 
