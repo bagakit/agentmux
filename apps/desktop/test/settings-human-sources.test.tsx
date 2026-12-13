@@ -4,7 +4,9 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { DesktopContextMethod } from '../src/shared/contracts'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
-import { parseRange } from '../src/renderer/src/components/settings/context/ContextRange'
+import { savedSpanLabel } from '../src/renderer/src/components/settings/context/CollectionRange'
+import { GrantLimits } from '../src/renderer/src/components/settings/context/BatchGrantPolicy'
+import { formatEndpoint, parseRange } from '../src/renderer/src/components/settings/context/ContextRange'
 import { contextSourcesSettingsModule } from '../src/renderer/src/components/settings/modules/context'
 import { api } from '../src/renderer/src/lib/api'
 import { checkpointSourceSetupDrafts } from '../src/renderer/src/lib/source-setup-draft'
@@ -126,6 +128,7 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(dom.container.textContent).toContain('No successful check yet')
   expect(dom.container.textContent).not.toContain('Coverage unconfirmed')
   expect(dom.container.querySelector('[data-just-saved]')?.textContent).toContain('Details only')
+  expect(dom.container.querySelector('[data-just-saved] .source-receipt')?.textContent).toContain('last 7 days')
 })
 
 it('browses only the verified account on request, follows an empty page and saves background collection for the selected chat', async () => {
@@ -321,7 +324,7 @@ it('collects one page per click and recovers the exact unfinished window on a fa
   await click('Review account')
   expect(navigate).not.toHaveBeenCalled()
   expect(dom.container.querySelector('[data-account-editor=slack]')).not.toBeNull()
-  expect(dom.container.textContent).not.toContain('Backfill dates')
+  expect([...dom.container.querySelectorAll('button')].map(button => button.textContent)).not.toContain('Backfill dates')
   next = row()
   await click('Restart this window')
   expect(calls.at(-1)).toEqual(['context.collect', { source, restartWindow: true, expectedRevision: 'failed' }])
@@ -399,7 +402,7 @@ it('recovers a backfill interrupted before the first receipt and keeps an extern
   items = [row({ range, coverage: 'partial' })]
   await render()
   expect(dom.container.textContent).toContain('Resume backfill')
-  expect(dom.container.textContent).not.toContain('Backfill dates')
+  expect([...dom.container.querySelectorAll('button')].map(button => button.textContent)).not.toContain('Backfill dates')
   await click('Stop backfill…')
   vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Refresh the original source.'))
   await click('Stop backfill')
@@ -1294,7 +1297,7 @@ it('keeps document tokens separate from chat IDs, saves only edit details and of
   expect(calls.filter(([name]) => name === 'context.source')).toEqual(['DocFirst','DocSecond'].map(channelId =>
     ['context.source',{ source:{adapterId:'feishu-docx',accountId:groupsAccount.accountId,channelId},
       enabled:true,createOnly:true,continuous:false,retention:'metadata' }]))
-  expect(dom.container.textContent).not.toContain('Backfill dates')
+  expect([...dom.container.querySelectorAll('button')].map(button => button.textContent)).not.toContain('Backfill dates')
   expect(dom.container.textContent).toContain('Latest edit only')
   expect(calls.some(([name])=> name === 'context.subscribe' || name === 'context.collect')).toBe(false)
 })
@@ -1474,7 +1477,9 @@ it('restores only the verified file draft while listing is stalled and ignores a
 it('explains both routes without collecting, granting or switching away from the selected source', async () => {
   await render()
   const guide = dom.container.querySelector('[aria-label="Source guide"]')!
-  expect(guide.textContent).toContain('24 hours')
+  expect(guide.textContent).toContain('7 days')
+  expect(guide.textContent).toContain('Backfill dates')
+  expect(dom.container.querySelector('details.context-home')?.textContent).toContain('7 days')
   const selection = dom.container.querySelector<HTMLInputElement>('[data-personal-source] input[type=checkbox]')!
   await act(async () => selection.click())
   for (const [label, detail] of [
@@ -1485,6 +1490,7 @@ it('explains both routes without collecting, granting or switching away from the
     await act(async () => step.click())
     expect(step.getAttribute('aria-pressed')).toBe('true')
     expect(guide.querySelector('[role=status]')?.textContent).toContain(detail)
+    if (label === 'Collect') expect(guide.querySelector('[role=status]')?.textContent).toContain('7 days')
   }
   expect(selection.checked).toBe(true)
   expect(calls).toEqual([['context.sources', {}]])
@@ -1512,7 +1518,7 @@ it('explains the regular chat window, retention and date backfill without fetchi
   const button = dom.container.querySelector<HTMLButtonElement>('[data-personal-source] .primary-button')!
   const check = await hoverHint(button)
   expect(check).toContain('Collect now · ' + source.channelId)
-  expect(check).toContain('24 hours')
+  expect(check).toContain('7 days')
   expect(check).toContain('resume')
   expect(await hoverHint(dom.container.querySelector('[data-personal-source] p .source-hint')!)).toContain('Full message')
   const backfill = [...dom.container.querySelectorAll('button')].find(item => item.textContent === 'Backfill dates')!
@@ -1527,4 +1533,91 @@ it('keeps document and dated checks distinct from the initial chat window', asyn
   expect(await hoverHint(doc!)).toContain('most recent edit')
   expect(await hoverHint(dated!)).toContain('pending date range')
   expect(calls).toEqual([['context.sources', {}]])
+})
+
+it('keeps the seven-day start specific to live chat grants', async () => {
+  const limits = (history: boolean, documents: boolean) => dom.render(
+    <GrantLimits available read="full" history={history} documents={documents} />)
+  await limits(false, false)
+  expect(dom.container.textContent).toContain('7 days')
+  expect(dom.container.textContent).toContain('resume')
+  await limits(true, false)
+  expect(dom.container.textContent).not.toContain('7 days')
+  await limits(false, true)
+  expect(dom.container.textContent).not.toContain('7 days')
+  expect(calls).toEqual([])
+})
+
+it('distinguishes an unknown span, an empty archive and a single saved timestamp', async () => {
+  const point = { earliestAt: range.from, latestAt: range.from }
+  items = [row(), row({ source: { ...source, channelId: 'CEMPTY' }, savedSpan: null, collectedAt: range.to }),
+    row({ source: { ...source, channelId: 'CONE' }, savedSpan: point })]
+  await render()
+  const [unknown, empty, one] = dom.container.querySelectorAll('[data-personal-source]')
+  expect(unknown?.textContent).toContain('Saved span unavailable')
+  expect(unknown?.textContent).not.toContain('No saved records')
+  expect(empty?.textContent).toContain('No saved records')
+  expect(empty?.textContent).toContain('Last successful check')
+  expect(one?.textContent).toContain('Earliest and latest')
+  expect(one?.querySelectorAll('time')).toHaveLength(1)
+  expect(one?.querySelector('time')?.textContent).toBe(formatEndpoint(range.from))
+  expect(savedSpanLabel(undefined)).toBe('Saved span unavailable')
+  expect(savedSpanLabel(null)).toBe('No saved records')
+  expect(savedSpanLabel(point)).toBe('One timestamp · ' + formatEndpoint(range.from))
+  expect(calls).toEqual([['context.sources', {}]])
+})
+
+it('shows the observed saved endpoints independently of the backfill window and last check', async () => {
+  const span = { earliestAt: range.from - 2 * 86400000, latestAt: range.to }
+  items = [row({ range, collectedAt: range.to + 90000, savedSpan: span })]
+  await render()
+  const saved = () => dom.container.querySelector('[aria-label="Saved records"]')!
+  expect(saved().textContent).toContain('Saved span · 2d 1h')
+  expect(saved().textContent).toContain('Gaps possible')
+  expect([...saved().querySelectorAll('time')].map(t => t.textContent)).toEqual([
+    formatEndpoint(span.earliestAt), formatEndpoint(span.latestAt)
+  ])
+  expect(savedSpanLabel(span)).toBe('2d 1h · Earliest ' + formatEndpoint(span.earliestAt))
+  expect(dom.container.textContent).toContain('Last backfill')
+  expect(dom.container.textContent).toContain('(exclusive)')
+  expect(saved().textContent).not.toContain('exclusive')
+  const updated = { earliestAt: range.from, latestAt: range.from + 250 }
+  next = row({ savedSpan: updated, revision: 'new', collectedAt: range.to })
+  await click('Collect now')
+  expect(saved().textContent).toContain('250ms')
+  expect(saved().textContent).toContain(formatEndpoint(updated.latestAt))
+  expect(calls).toEqual([['context.sources', {}], ['context.collect', { source, expectedRevision: 'initial' }]])
+})
+
+it.each([7, 30])('prefills exactly the last %i days on demand, then continues without resending the dates', async days => {
+  await render()
+  await click('Backfill dates')
+  const end = Date.UTC(new Date().getUTCFullYear(), 0, 31, 12, 34, 56, 789)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(end)
+  try { await click('Last ' + days + ' days') } finally { clock.mockRestore() }
+  const expected = { from: end - days * 86400000, to: end }
+  const inputs = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
+  expect([...inputs].map(input => Date.parse(input.value))).toEqual([expected.from, expected.to])
+  expect(calls).toEqual([['context.sources', {}]])
+  next = row({ range: expected, revision: 'pending', more: true, coverage: 'partial' })
+  await click('Collect date range')
+  expect(calls.at(-1)).toEqual(['context.collect', { source, range: expected, expectedRevision: 'initial' }])
+  expect(dom.container.textContent).not.toContain('Last 30 days')
+  await click('Collect next page')
+  expect(calls.at(-1)).toEqual(['context.collect', { source, expectedRevision: 'pending' }])
+})
+
+it('uses both edited local endpoints down to the second instead of a previous preset', async () => {
+  await render()
+  await click('Backfill dates')
+  await click('Last 30 days')
+  const [from, to] = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
+  await change(from!, draft.from + ':17')
+  await change(to!, draft.from + ':16')
+  await click('Collect date range')
+  expect(calls).toHaveLength(1)
+  await change(to!, draft.to + ':43')
+  await click('Collect date range')
+  expect(calls.at(-1)).toEqual(['context.collect', { source, expectedRevision: 'initial',
+    range: { from: range.from + 17000, to: range.to + 43000 } }])
 })

@@ -33,10 +33,14 @@ app.whenReady().then(async () => {
     win.showInactive(); win.focus(); win.webContents.focus()
     await until('document.hasFocus()')
     if (process.argv[5] === 'source-guide') {
+      await read('window.conversationChannelsProof.showSavedSpans()')
+      const row = '[data-personal-source="oc_design_history"]'
+      const rowButton = text => 'js:[...document.querySelectorAll(' + JSON.stringify(row + ' button') + ')].find(b => b.textContent === ' + JSON.stringify(text) + ')'
       await navigate('context-sources', false)
       const collect = '[data-personal-source="oc_design_history"] .primary-button'
       const step = '.source-guide [aria-label="About Grant access"]'
       await until('document.querySelector(".source-guide img")?.naturalWidth > 0 && document.querySelector(' + JSON.stringify(collect) + ')')
+      assert.ok(await read('document.querySelector(' + JSON.stringify(row) + ').textContent.includes("9d 3h")'))
       const baseline = await read('window.conversationChannelsProof.calls.length')
       for (const width of [1380, 520]) {
         win.setContentSize(width, 940)
@@ -55,7 +59,7 @@ app.whenReady().then(async () => {
           const { x, y, cssHit } = await read(factsOf(collect))
           assert.ok(cssHit)
           win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(x), y: Math.round(y) })
-          await until('document.querySelector("[role=tooltip]")?.textContent.includes("24 hours")')
+          await until('document.querySelector("[role=tooltip]")?.textContent.includes("7 days")')
           assert.ok(await read('document.querySelector("[role=tooltip] strong").textContent.includes("Design history")'))
           await capture('hint' + suffix)
           await press('Escape')
@@ -73,6 +77,14 @@ app.whenReady().then(async () => {
           await capture('retention' + suffix)
           await press('Escape')
           await until('!document.querySelector("[role=tooltip]") && document.querySelector(".source-guide")')
+          await click(rowButton('Backfill dates'))
+          await click(rowButton('Last 30 days'))
+          const editor = 'document.querySelector(' + JSON.stringify(row + ' .context-detail') + ')'
+          const dates = await read('[...' + editor + '.querySelectorAll("input[type=datetime-local]")].map(field => Date.parse(field.value))')
+          assert.equal(dates[1] - dates[0], 30 * 86400000)
+          await read(editor + '.scrollIntoView({block:"center"})')
+          await capture('range' + suffix)
+          await click(rowButton('Cancel'))
         }
       }
       assert.equal(await read('window.conversationChannelsProof.calls.length'), baseline)

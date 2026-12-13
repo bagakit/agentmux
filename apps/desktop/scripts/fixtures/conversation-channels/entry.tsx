@@ -46,6 +46,7 @@ api.ui.writeSourceSetupDraft = async (expected, next) => {
 const conversation = { ...account, channelId: 'oc_22222222222222222222222222222222' }
 const slack = { adapterId: 'slack', accountId: 'T2G6K170S:U8R752A01', channelId: 'C0821RTL6W' }
 const note = { id: 'memo-516', senderId: 'U95384', kind: 'text' as const, text: 'Please keep the release notes in the project folder. I’ll review the screenshots this afternoon.', at: Date.now() - 5400000 }
+let sourceGuide = false
 const range = { from: note.at - 86400000, to: note.at + 3600000 }
 const archive = { subscriptionId: 'archive-preview', userId: 'local' as const, active: true, source: { ...slack, channelId: 'C0821ARCHIVE' },
   more: false, issue: null, collectedAt: null, reviewed: 0, pending: true, scope: { read: 'full' as const, range } }
@@ -130,6 +131,12 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
       { source: { ...account, adapterId: 'feishu-docx', channelId: 'D2f9Proposal1' }, displayName: 'Proposal', revision: 'demo-doc', enabled: true, retention: 'metadata', more: false, issue: null, collectedAt: note.at, coverage: 'unknown', range: null },
       { source: pausedSource, displayName: 'Research reviews', revision: 'demo-backfill', enabled: true, retention: 'metadata', more: true, issue: 'Page unavailable. Check the account and retry this page.', collectedAt: note.at, coverage: 'partial', range }
     ]
+    if (sourceGuide) {
+      const latestAt = Math.floor(note.at / 60000) * 60000
+      sources[0]!.savedSpan = null
+      sources[1]!.savedSpan = { earliestAt: latestAt - 9 * 86400000 - 3 * 3600000, latestAt }
+      sources[2]!.savedSpan = { earliestAt: latestAt, latestAt }
+    }
     const exact = (input as UserContextParamsMap['context.sources']).source
     if (!exact) return { sources, next: null } as UserContextResultMap[M]
     const row = sources.find(({ source }) => source.adapterId === exact.adapterId &&
@@ -261,6 +268,7 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
   return structuredClone(value) as ConnectionResultMap[M]
 }
 const proof = { ready: false, calls, errors: [] as string[],
+  showSavedSpans() { sourceGuide = true },
   requireCliSetup() { missingCli = true },
   requireAccountSetup(location: 'default' | 'custom' = 'default') { missingToken = location },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) }
