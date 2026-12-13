@@ -9,10 +9,12 @@ const elements = (node: Node) => localized(node.i18n_elements ?? node.i18nElemen
 
 function label(value: unknown, depth = 0): string {
   if (typeof value === 'string') return value
-  if (!object(value) || depth > 12) return ''
+  if (depth > 12) return ''
+  if (Array.isArray(value)) return value.map(item => label(item, depth + 1)).join('')
+  if (!object(value)) return ''
   const node = fields(value)
   const current = content(node)
-  return label((current === '' ? undefined : current) ?? node.text ?? localized(node, nonblank), depth + 1)
+  return label((current === '' ? undefined : current) ?? node.text ?? elements(node) ?? localized(node, nonblank), depth + 1)
 }
 
 function cell(value: unknown, depth = 0): string {
@@ -50,8 +52,11 @@ function styleOf(node: Node, parent?: FeishuStyle): FeishuStyle | undefined {
 function destination(node: Node) {
   const target = node.href ?? node.url ?? node.multi_url ?? node.link ?? node.anchor
   if (target != null) return object(target) ? target.url ?? target.href : target
-  if (node.tag !== 'button' || !Array.isArray(node.actions)) return
-  for (const entry of node.actions) {
+  if (node.tag !== 'button') return
+  if (array(node.behaviors)) for (const entry of node.behaviors) {
+    if (object(entry) && entry.type === 'open_url') return entry.default_url
+  }
+  if (array(node.actions)) for (const entry of node.actions) {
     if (object(entry) && entry.type === 'open_url' && object(entry.action)) return entry.action.url
   }
 }
@@ -115,12 +120,12 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
         const key = line(node.user_id ?? node.userID ?? (node.property ? undefined : node.id))
         const name = line(node.user_name ?? node.name) || line(label(node)) || out.labels.get(key) ||
           (tag === 'at_all' ? 'all' : key)
-        if (name) out.text(tag.startsWith('at') && !name.startsWith('@') ? '@' + name : name, style)
+        if (name) out.text(tag.startsWith('at') && !name.startsWith('@') ? '@' + name : name, { ...style, role:'mention' })
         return
       }
       case 'emotion': case 'emoji': {
-        const name = line(node.emoji_type ?? node.token)
-        out.text(name ? '[' + name + ']' : label(node), style)
+        const name = line(node.emoji_type ?? node.key)
+        out.text(label(node) || (name ? '[' + name + ']' : line(node.token)), style)
         return
       }
       case 'local_datetime': out.text(label(node.fallbackText), style); return
@@ -152,7 +157,7 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
         return
       }
       case 'markdown_v1': case 'markdown': case 'lark_md': case 'md': {
-        if (tag === 'markdown_v1' && object(node.fallback) && !hasInlinePeople(children))
+        if (tag === 'markdown_v1' && object(node.fallback) && nonblank(label(node.fallback)) && !hasNamedPeople(children))
           next(node.fallback)
         else if (array(children)) next(children, style, true, true)
         else if (!out.collecting) projectFeishuMarkdown(label(node), out, style)
@@ -170,13 +175,22 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
 
     block(node.header)
     block(node.title, 'title')
+    const tags = node.textTagList ?? node.text_tag_list
+    if (array(tags)) {
+      let space = !!node.title
+      for (const item of tags) if (object(item) && item.tag === 'text_tag' && nonblank(label(item))) {
+        if (space) out.text(' ')
+        next(item, style, true)
+        space = true
+      }
+    }
     block(node.subtitle, 'subtitle')
     const text = content(node) ?? node.text
     if (text !== undefined) {
       if (node.title || node.subtitle || node.header) block(text)
       else next(text)
     }
-    const main = node.newBody ?? node.body ?? children
+    const main = bodyBranch(node.newBody) ?? bodyBranch(node.body) ?? children ?? node.newBody ?? node.body
     if (main !== undefined) {
       if (inline) next(main)
       else block(main)
@@ -185,17 +199,35 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
     block(node.fields)
     block(node.description)
     block(node.extra)
-    if (Array.isArray(node.imgList)) next(node.imgList)
+    const images = node.imgList ?? node.img_list
+    if (tag === 'img_combination' && array(images))
+      next(images.filter(item => object(item) && (item.tag === 'img' || item.tag === 'image')))
   }
   visit(localized(body, (value): value is Node | string | unknown[] => object(value) || array(value) || nonblank(value)) ?? body, 0)
+}
+
+// An empty newer body can accompany the complete older representation.
+function bodyBranch(value: unknown) {
+  if (object(value)) {
+    const node = fields(value)
+    if (array(elements(node)) || node.content || node.text || (node.tag && node.tag !== 'body')) return value
+  } else if (array(value) || nonblank(value)) return value
 }
 
 const inlineTags = new Set(['text','plain_text','at','at_all','br','code_span','emoji','link','local_datetime',
   'markdown_emphasis','number_tag','person','person_v1','text_tag'])
 
-// The flattened fallback carries readable text for unknown runs, but removes
-// inline people. Keep the latter when the whole run list is supported.
-function hasInlinePeople(children: unknown) {
-  return array(children) && children.every(child => object(child) && typeof child.tag === 'string' && inlineTags.has(child.tag))
-    && children.some(child => object(child) && (child.tag === 'person' || child.tag === 'person_v1'))
+// A flattened fallback can be the only copy of a person's name. Keep the
+// richer version if its people have labels and every run can be displayed.
+function hasNamedPeople(children: unknown) {
+  if (!array(children)) return false
+  let named = false
+  for (const child of children) {
+    if (!object(child) || typeof child.tag !== 'string' || !inlineTags.has(child.tag)) return false
+    if (child.tag !== 'person' && child.tag !== 'person_v1') continue
+    const node = fields(child)
+    if (!nonblank(node.user_name ?? node.name) && !nonblank(label(node))) return false
+    named = true
+  }
+  return named
 }

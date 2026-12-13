@@ -35,7 +35,7 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
     else out.text(value, style)
     return
   }
-  const source = out.rich && !run
+  let source = out.rich && !run
   let markdown = ''
   function emit(text: string, rich = text) {
     if (source) markdown += rich
@@ -61,10 +61,11 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
       const label = cardEntities(inner!)
       if (node.tagName === 'at') {
         const id = attr('id') ?? ''
-        if (!/^[\w-]{1,128}$/u.test(id)) { prose(raw); continue }
+        if (!/^(?:[\w-]{1,128}|@_(?:user_\d{1,56}|all))$/u.test(id)) { prose(raw); continue }
         const name = line(label) || out.labels.get(id) || id
         const display = name.startsWith('@') ? name : '@' + name
-        emit(display, escape(display))
+        if (source) markdown += escape(display)
+        else out.text(display, { ...style, role:'mention' })
       } else if (node.tagName === 'a') {
         const href = attr('href')
         if (!href) { prose(raw); continue }
@@ -74,7 +75,7 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
       } else {
         const tone = cardTone(attr('color'))
         if (!source && tone) out.text(label, { ...style, tone })
-        else emit(label, escape(label))
+        else emit(label, inner!)
       }
     }
     prose(text.slice(cursor))
@@ -83,7 +84,8 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
   // Use parser positions to protect spans, fenced and indented code and
   // Markdown destinations without splitting emphasis around a native tag.
   let cursor = 0
-  if (/[`~]|^(?: {4}|\t)|\]\(/mu.test(value)) {
+  const styledTags = out.rich === 'styled' && !run && /<(?:at|font)\s/iu.test(value)
+  if (styledTags || /[`~]|^(?: {4}|\t)|\]\(/mu.test(value)) {
     const visit = (node: Nodes) => {
       if (node.type === 'inlineCode' || node.type === 'code' || node.type === 'link' || node.type === 'image') {
         const start = node.position!.start.offset!, end = node.position!.end.offset!
@@ -101,6 +103,12 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
       out.text(value, style)
       return
     }
+    // A single line of native runs can carry individual tones and mentions.
+    // Preserve the entire Markdown document when it owns any formatting.
+    const first = tree.children[0]
+    if (styledTags && tree.children.length === 1 && first?.type === 'paragraph' && !/[\\~\r\n]/u.test(value) &&
+        first.children.every(child => child.type === 'text' ||
+          child.type === 'html' && /^<\/?(?:font|at|a|br)\b/iu.test(child.value))) source = false
     visit(tree)
   }
   extensions(value.slice(cursor))
