@@ -50,6 +50,10 @@ function decode(input: AgentSessionHistoryReadInput): Cursor {
 export async function readAgentSessionHistory(client: Reader, input: AgentSessionHistoryReadInput, options: AgentSessionHistoryReadContext = {}): Promise<AgentSessionHistoryReadPage> {
   validateSessionHistoryReadInput(input)
   options.signal?.throwIfAborted()
+  // A directly supplied SDK owner can observe usage without processing delivery receipts.
+  if (input.kind === 'model-usage' && !options.resolveSource && !options.readPinnedNativeHistory && client.readAgentSessionHistory) {
+    return await client.readAgentSessionHistory(input, options.signal ? { signal: options.signal } : {})
+  }
   if (input.source === 'captured' && !options.readCapturedHistory) {
     if (client.readAgentSessionHistory) return await client.readAgentSessionHistory(input, options.signal ? { signal: options.signal } : {})
     return fail('The original captured history reader is unavailable; its recent display window cannot certify full history.', 'AGENT_SESSION_HISTORY_CAPTURE_UNCONFIRMED')
@@ -68,11 +72,17 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
     items=capturedPage.records.map(record=>record.item)
     revision=digest(JSON.stringify([capturedPage.stream.epoch,capturedPage.stream.sequence]))
   } else {
-    const page = await client.sessionHistoryPage(input.agentSessionId, {
+    const query = {
       limit: cursor.nativeLimit ?? limit, ...(cursor.nativeCursor === undefined ? {} : { cursor: cursor.nativeCursor }), ...(options.signal ? { signal: options.signal } : {})
-    })
-    if (page.agentSessionId !== input.agentSessionId || !descriptor.history?.nativeHandle ||
-      page.source.providerId !== descriptor.history.providerId || page.source.nativeSessionId !== descriptor.history.nativeHandle.sessionId) {
+    }
+    const handle = descriptor.history?.nativeHandle
+    let page: AgentSessionHistoryPage
+    if (input.kind === 'model-usage' && options.readPinnedNativeHistory) {
+      if (handle?.kind !== 'provider') return fail('The original native usage source is unconfirmed.', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE')
+      page = await options.readPinnedNativeHistory(input.agentSessionId, query, { providerId: handle.providerId, nativeSessionId: handle.sessionId })
+    } else page = await client.sessionHistoryPage(input.agentSessionId, query)
+    if (page.agentSessionId !== input.agentSessionId || !handle ||
+      page.source.providerId !== descriptor.history?.providerId || page.source.nativeSessionId !== handle.sessionId) {
       return fail('Native history belongs to another Session source.', 'CONTROL_PROTOCOL_ERROR')
     }
     if (input.kind === 'model-usage') {

@@ -3842,7 +3842,9 @@ export class AgentMuxClient {
       // is distinct from the execution Host retained in its own durable descriptor.
       const descriptor = input.hostId === 'local' ? await this.historyDescriptor(input.agentSessionId) : undefined
       const page = await readAgentSessionHistory(this, descriptor ? { ...input, hostId: descriptor.hostId } : input,
-        { ...options, resolveSource: id => this.historyDescriptor(id), readPinnedNativeHistory: (id, query, source) => this.readSessionHistoryPage(id, query, source),
+        { ...options, resolveSource: id => this.historyDescriptor(id, options.signal),
+          readPinnedNativeHistory: (id, query, source) =>
+            this.readSessionHistoryPage(id, query, source, input.kind === 'model-usage' ? 'model-usage' : 'history'),
           readMoteInputSource: key => this.moteInputs.readPromptSource(key, options.signal), readCapturedHistory: async (id, query) => {
           if (!isUserMessageHistoryRead(input) || input.cursor || query?.throughSequence !== undefined) return this.store.readCapturedHistory(id, query)
           const { inputJournal, failure } = await this.readInputConversationCut(id, options.signal)
@@ -5079,7 +5081,7 @@ export class AgentMuxClient {
   }
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
-    originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' | { cursor: string; messageIds: readonly string[] } = 'history',
+    originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' | 'model-usage' | { cursor: string; messageIds: readonly string[] } = 'history',
     conversationRead?: ConversationNativeRead, priority: ProviderReadPriority = 'ordinary', deferIfBusy = false): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
@@ -5135,6 +5137,9 @@ export class AgentMuxClient {
       controller.signal.throwIfAborted()
       await read(binding.assertCurrent())
       const normalized = normalizeSessionHistoryPage(source, page, limit)
+      // Usage needs the verified native counts and tool boundaries only. Input adoption,
+      // notification delivery and queue settlement belong to ordinary history consumers.
+      if (purpose === 'model-usage') return { agentSessionId, sourceHostId: binding.sourceHostId, ...normalized }
       const nativeInputCoverage = page.items.length === normalized.items.length && page.items.every((item, index) =>
         isDeepStrictEqual(item.conversation?.nativeInput, normalized.items[index]?.conversation?.nativeInput))
       const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source,
