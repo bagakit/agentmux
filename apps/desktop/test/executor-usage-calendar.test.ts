@@ -2,11 +2,14 @@ import { DateTime } from 'luxon'
 import { expect, it } from 'vitest'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { usageCalendar } from '../src/renderer/src/components/settings/executor-usage-calendar'
+import { calendarDayWindow, calendarHourWindows } from '../src/renderer/src/lib/calendar-windows'
 
 const zone = 'America/New_York'
 const anchor = fixtureEpoch(21983, 43200)
 const local = DateTime.fromMillis(anchor, { zone })
 const response = (date: DateTime, outputTokens: number) => ({ at: date.toMillis(), outputTokens })
+const skippedMidnight = DateTime.fromMillis(fixtureEpoch(19631, 43200), { zone: 'America/Asuncion' })
+const repeatedMidnight = DateTime.fromMillis(fixtureEpoch(20758, 43200), { zone: 'America/Havana' })
 
 it('keeps missing and repeated civil hours distinct from a reported zero', () => {
   const spring = usageCalendar([response(local.set({ hour: 3 }), 0)], 'day', anchor, anchor, zone)
@@ -25,9 +28,20 @@ it('keeps missing and repeated civil hours distinct from a reported zero', () =>
   expect(folded.peak).toBe(3)
 })
 
+it.each([[skippedMidnight, 23], [repeatedMidnight, 25]] as const)(
+  'partitions the entire local day at a midnight transition in %s', (date, hours) => {
+    const day = calendarDayWindow(date)
+    const windows = [...calendarHourWindows(date).values()]
+    expect(windows[0]?.from).toBe(day.from)
+    expect(windows.at(-1)?.to).toBe(day.to)
+    expect(windows.slice(1).map(w => w.from)).toEqual(windows.slice(0, -1).map(w => w.to))
+    expect(day.to - day.from).toBe(hours * 3_600_000)
+    expect(calendarDayWindow(date.minus({ days: 1 })).to).toBe(day.from)
+    expect(calendarDayWindow(date.plus({ days: 1 })).from).toBe(day.to)
+  })
+
 it('ends a day and month at their own next midnight after a clock skips the first hour', () => {
-  const zone = 'America/Asuncion'
-  const first = DateTime.fromMillis(fixtureEpoch(19631, 43200), { zone })
+  const first = skippedMidnight, zone = first.zoneName!
   const tomorrow = first.plus({ days: 1 }).startOf('day').plus({ minutes: 15 })
   const nextMonth = first.plus({ months: 1 }).startOf('month').plus({ minutes: 15 })
   const rows = [response(first, 25), response(tomorrow, 33), response(nextMonth, 44)]
@@ -43,8 +57,7 @@ it('ends a day and month at their own next midnight after a clock skips the firs
 })
 
 it('keeps both occurrences of midnight in one day and month regardless of the anchor offset', () => {
-  const zone = 'America/Havana'
-  const first = DateTime.fromMillis(fixtureEpoch(20758, 43200), { zone })
+  const first = repeatedMidnight, zone = first.zoneName!
   const twice = first.set({ hour: 0, minute: 15 }).getPossibleOffsets()
   expect(twice).toHaveLength(2)
   const rows = twice.map((time, i) => response(time, i + 1))
