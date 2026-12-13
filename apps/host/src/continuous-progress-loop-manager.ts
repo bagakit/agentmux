@@ -242,7 +242,10 @@ export class ContinuousProgressLoopManager {
           revision: (loop.revision ?? 0) + 1 }
       })
       for (const loop of owned) {
-        if (loop.pendingCompletion || loop.lastOutcome === 'unknown' ||
+        // A batch can still be writing under the saved Session after the Agent
+        // has a successor. Its handoff must also wait for that original writer.
+        if (!isAgentSchedule(loop) && this.mutations.has(this.progressMutationKey(loop)) ||
+            loop.pendingCompletion || loop.lastOutcome === 'unknown' ||
             this.checks.has(loop.loopId) || this.mutations.has(loop.loopId) ||
             loop.creationOperationId && this.mutations.has(this.scheduleCreationKey(loop.creationOperationId)) ||
             this.unconfirmedArrangementWrites.has(loop.loopId) ||
@@ -1253,7 +1256,7 @@ export class ContinuousProgressLoopManager {
       if (!this.futureInputs) throw new AgentMuxError('The connected Host cannot save future-message admission. The Agent and manual input remain available.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
       if (p.checkIn && this.list().some(loop => loop.checkIn && loop.status !== 'stopped' && ['hostId','agentSessionId','providerId','workspacePath'].every(key => loop[key as keyof ContinuousProgressTarget] === p.target[key as keyof ContinuousProgressTarget]))) throw new AgentMuxError('This Agent already has a saved quiet follow-up. Inspect, pause or cancel that original arrangement.', 'SCHEDULE_CHECK_IN_EXISTS')
       const nextDue = p.calendar ? nextCalendarOccurrence(p.calendar, this.now()) : this.now() + (p.afterMs ?? p.everyMs!)
-      if (nextDue !== null && !isAutomationTime(nextDue)) throw new AgentMuxError('The requested delay exceeds the safe absolute schedule clock. Choose a representable delay; the Agent and manual input remain available.', 'INVALID_CONTROL_REQUEST')
+      if (nextDue !== null && !isAutomationTime(nextDue)) throw new AgentMuxError('The requested delay exceeds the safe absolute schedule clock. Choose a representable delay; the Agent and manual input remain available.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
       if (nextDue === null) throw new AgentMuxError('This one-time civil occurrence is past or falls in a skipped DST gap. Choose a valid future time.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
       const threadSpace = p.managedSource || p.checkIn || context?.moteWork || p.target.hostId !== 'local'
         ? undefined : await this.resolveThreadSpace?.(p.target)
@@ -1333,7 +1336,7 @@ export class ContinuousProgressLoopManager {
     }
     const mutation = { operationId: p.operationId, action, expectedRevision: p.expectedRevision } as const
     this.patch(loop.loopId, { revision: p.expectedRevision + 1, lastMutation: { ...mutation, phase: 'prepared' } })
-    if (action === 'resume') await this.resume(loop.loopId, context)
+    if (action === 'resume') await this.resume(loop.loopId, context, context?.batch ? loop : undefined)
     else if (action === 'pause') await this.pause(loop.loopId, schedulePauseDecision(pauseReason), context, undefined, pauseReason)
     else await this.stopLoop(loop.loopId, context)
     this.patch(loop.loopId, { lastMutation: { ...mutation, phase: 'settled' } })
@@ -1923,7 +1926,8 @@ export class ContinuousProgressLoopManager {
       return result
     })
   }
-  async resume(loopId: string, context?: AgentMuxRpcCallContext & BatchContext): Promise<ContinuousProgressLoop> {
+  async resume(loopId: string, context?: AgentMuxRpcCallContext & BatchContext,
+    originalPause?: ContinuousProgressLoop): Promise<ContinuousProgressLoop> {
     return this.activation(loopId, async assertCurrent => {
     await this.start(); assertCurrent()
     const before = this.require(loopId)
@@ -1938,13 +1942,19 @@ export class ContinuousProgressLoopManager {
     const activating = isAgentSchedule(before) && (before.status !== 'active' || unconfirmedDefinition)
     if (activating) await this.saveFutureIntent(before, true, context)
     try {
-      context?.signal?.throwIfAborted(); await context?.assertCurrent?.()
+      context?.signal?.throwIfAborted()
+      await context?.assertCurrent?.()
+      context?.signal?.throwIfAborted()
       assertCurrent()
       if (context?.batch && before.nextCheckAt <= this.now())
         throw new AgentMuxError('The schedule is due. Inspect it before explicitly resuming.', 'SCHEDULE_REVISION_CONFLICT')
     } catch (error) {
-      if (activating && before.status !== 'active' && isDeepStrictEqual(actionBasis(this.require(loopId)), actionBasis(before)))
+      if (activating && before.status !== 'active' && isDeepStrictEqual(actionBasis(this.require(loopId)), actionBasis(before))) {
         await this.saveFutureIntent(before, false, context)
+        // Discard only our in-memory preparation after a confirmed reversal.
+        // A failed reversal or an intervening change still needs reconciliation.
+        if (originalPause && isDeepStrictEqual(this.require(loopId), before)) this.scheduler.replace(loopId, originalPause)
+      }
       throw error
     }
     if (!isDeepStrictEqual(actionBasis(this.require(loopId)), actionBasis(before)) || this.require(loopId).revision !== before.revision) {
