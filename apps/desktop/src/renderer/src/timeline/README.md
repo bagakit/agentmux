@@ -48,7 +48,7 @@ Build once per snapshot. Accessors run once per item. Start must be finite. End 
 
 Marker `fraction` uses **0 to 1**, and track width uses CSS pixels. Render targets at the returned `fraction`. Draw connectors at `anchorFraction`, the original position of the group's first screen anchor. The `members` array keeps input order. Invalid widths or non-finite positions leave markers ungrouped. Widths below two target sizes produce one group. The exported constants describe target size, height and maximum offset in pixels.
 
-For three or more intervals, a linear row can move as one CSS box. Pass unclipped endpoints. Position the row and its children absolutely inside a clipped viewport. Supply custom accessors as the third and fourth arguments for other record shapes.
+For three or more intervals, a linear row can move as one CSS box. Pass unclipped endpoints. The row can extend past either edge and spans at most twice the viewport duration. `place()` clips each visible interval to the current view. Position the row and its children absolutely inside a clipped viewport. Supply custom accessors as the third and fourth arguments for other record shapes.
 
 ```ts
 import { timelineRowBounds } from '@agentmux/timeline'
