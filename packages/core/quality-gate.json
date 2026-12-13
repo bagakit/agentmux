@@ -119,8 +119,18 @@
       "config": "packages/core/test/storage-recovery-coverage.config.mts",
       "scenario": "Retain missing native history while newer captures cover unrelated sessions.",
       "invariant": "Replace a complete file group only at the same targets after verifying current and previous bindings. Retrying publication reproduces the original selection.",
-      "adversary": "Grow the covered population, split a group across cuts, change a binding or target, race a Session capture and pin a partially superseded supplement during restore.",
+      "adversary": "Grow the covered population with and without a Session snapshot. Race a rebind between sources, split a group across cuts, change a target and pin a partially superseded supplement during restore.",
       "samples": {
+        "gap-16": [
+          "coveredSessions",
+          "retainedFiles",
+          "proofBytes"
+        ],
+        "gap-1024": [
+          "coveredSessions",
+          "retainedFiles",
+          "proofBytes"
+        ],
         "covered-16": [
           "coveredSessions",
           "retainedFiles",
@@ -593,5 +603,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "fb7d2fa123952cd3495bd92a39e1fb87e0c1336e2a7454741ad1f7866c49899c"
+  "revision": "503fef6dd36fb77dbc2e9f559bed635b97acbc47d392f5b7add85033c52a71d9"
 }
