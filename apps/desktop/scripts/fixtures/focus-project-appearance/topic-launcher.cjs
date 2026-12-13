@@ -9,7 +9,7 @@ module.exports = async function topicLauncher({ read, until, result, initial, cr
   const prepared = await read(tasks), [launcher] = prepared
   assert.equal(facts.topicCreations.length, initial.topicCreations.length + (create ? 1 : 0))
   if (create) {
-    assert.equal(facts.topicCreations[0].categoryId, initial.category.categoryId)
+    assert.equal(facts.topicCreations[0].spaceId, initial.category.spaceId)
     assert.equal(facts.topicCreations[0].title, 'New Topic')
     assert.equal(launcher.topicId, facts.topicCreations[0].topicId)
     assert.ok(initial.memberTopics.every(topic => topic.id !== launcher.topicId))

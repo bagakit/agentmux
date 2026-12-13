@@ -151,7 +151,7 @@ try {
   inputs.set(join(desktop, 'src/main/project-appearance.ts'), hash(await readFile(join(desktop, 'src/main/project-appearance.ts'))))
   await build({ entryPoints: [join(desktop, 'src/main/project-appearance.ts')], outfile: join(privateRoot, 'project-appearance.cjs'), bundle: true, platform: 'node', format: 'cjs', plugins: [workspaceSource], logLevel: 'silent' })
   const iconRoot = 'packages/client-ui/src/assets/agent-icons'
-  const icons = groupDiscussion ? (await readdir(join(root, iconRoot))).filter(file => file.endsWith('.png')).sort()
+  const icons = groupDiscussion || topicLauncher ? (await readdir(join(root, iconRoot))).filter(file => file.endsWith('.png')).sort()
     : takeoverRecipients ? ['gemini.png'] : []
   const out = icons.length ? join(privateRoot, 'renderer', 'out') : join(privateRoot, 'out')
   await mkdir(out, { recursive: true })
@@ -179,14 +179,15 @@ try {
     receipt.scope = 'fixed-launcher-target'
     for (const file of ['dark-fixed-launcher-target-1440.png', 'light-fixed-launcher-target-420.png'])
       assert.ok(receipt.frames.some(frame => frame.file === file), 'Actual fixed destination frame: ' + file)
-  } else assert.ok(receipt.frames.length >= (topicLauncher ? 3 : savedInputs ? 8 : takeoverRecipients ? 14 : savedInProject ? 11 : combinedPreferences ? 14 : selectionSettings || groupOrganization ? 7 : neutralSurfaces ? process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT === 'selected-frame' ? 1 : 4 : compactDiscussion ? 6 : groupDiscussion ? 8 : containerOrder ? 8 : 10), 'Actual complete App frames cover the selected bounded scenario')
+  } else assert.ok(receipt.frames.length >= (topicLauncher ? 16 : savedInputs ? 8 : takeoverRecipients ? 14 : savedInProject ? 11 : combinedPreferences ? 14 : selectionSettings || groupOrganization ? 7 : neutralSurfaces ? process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT === 'selected-frame' ? 1 : 4 : compactDiscussion ? 6 : groupDiscussion ? 8 : containerOrder ? 8 : 10), 'Actual complete App frames cover the selected bounded scenario')
   receipt.sourceAfter = Object.fromEntries(await Promise.all([...inputs.keys()].map(async path => {
     try { return [relative(root, path), hash(await readFile(path))] }
     catch (error) { if (error.code === 'ENOENT') return [relative(root, path), null]; throw error }
   })))
   receipt.affectedInputs = [...productInputs, ...captureInputs, ...icons.map(file => join(iconRoot, file))]
   if (topicLauncher) receipt.affectedInputs.push(...[
-    'lib/focus-project-launcher.ts', 'components/FocusProjectLauncher.tsx', 'components/NewTabSurface.tsx',
+    'lib/focus-project-launcher.ts', 'lib/focus-workfaces.ts', 'components/FocusWorkfaces.tsx',
+    'hooks/useProjectTopicCreation.ts', 'components/FocusProjectLauncher.tsx', 'components/NewTabSurface.tsx',
     'components/LauncherEnvironment.tsx', 'components/LauncherAgentDevice.tsx', 'components/agent-work-mode.css', 'styles/launcher.css',
   ].map(file => 'apps/desktop/src/renderer/src/' + file))
   if (compactDiscussion) receipt.affectedInputs.push(
