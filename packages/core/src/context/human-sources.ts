@@ -61,7 +61,7 @@ export type HumanSourceResultMap = {
   'context.accounts': { adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
-  'context.sources': { sources: (HumanSource & { latest?: Preview })[]; next: ContextSource | null }
+  'context.sources': { sources: (HumanSource & { latest?: Preview; avatarDataUrl?: string })[]; next: ContextSource | null }
   'context.source': HumanSource & { existing?: true }
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
@@ -251,9 +251,13 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if (source && (p.sources.length > 1 || p.next !== null)) invalid()
     const seen = new Set<string>()
     let last: ContextSource | undefined
+    let avatarBytes = 0
     for (const row of p.sources) {
       const entry = rpcRecord(row, undefined, protocol)
-      const { latest, ...metadata } = entry
+      const { latest, avatarDataUrl, ...metadata } = entry
+      if ('avatarDataUrl' in entry && (!previews || typeof avatarDataUrl !== 'string' || avatarDataUrl.length > 16_384 ||
+        !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u.test(avatarDataUrl))) invalid()
+      if (typeof avatarDataUrl === 'string' && (avatarBytes += avatarDataUrl.length) > 256 * 1024) invalid()
       if ('latest' in entry) {
         if (!previews) invalid()
         checkContextPreviews([latest], null, 0)

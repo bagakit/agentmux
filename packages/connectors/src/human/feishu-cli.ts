@@ -1,3 +1,4 @@
+import { feishuConversationAvatar } from './feishu-avatar.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
@@ -84,7 +85,7 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
   }
   const asUser = ['--as', 'user', '--profile', self.profile, '--json', '--jq', '.']
   // --jq . requires JSON instead of letting the CLI save a binary response.
-  function get(path: typeof identityPath | typeof chats | typeof messages) {
+  function get(path: typeof identityPath | typeof chats | typeof messages | `/im/v1/chats/${string}`) {
     return ['api', 'GET', '/open-apis' + path, ...asUser, '--params', '-']
   }
   async function read(args: string[], params: Record<string, string> | undefined, assertCurrent?: () => Promise<void>, limit?: number) {
@@ -103,6 +104,9 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
     accountId: self.accountId,
     read(path: typeof chats | typeof messages, params: Record<string, string>, assertCurrent: () => Promise<void>) {
       return read(get(path), params, assertCurrent, path === messages ? messagePageBytes : undefined)
+    },
+    chat(channelId: string, assertCurrent: () => Promise<void>) {
+      return read(get(`/im/v1/chats/${encodeURIComponent(channelId)}`), {}, assertCurrent)
     },
     searchDirect(query: string, assertCurrent: () => Promise<void>) {
       return read(['contact', '+search-user', ...asUser, '--query', query, '--has-chatted',
@@ -147,6 +151,12 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     async searchGroups(accountId, query, after, assertCurrent, signal) {
       const user = await verify(selection(accountId), signal)
       return groupSearchPage(await user.searchGroups(query, after, assertCurrent), after, 'cli')
+    },
+    async conversationAvatar(source, assertCurrent, signal) {
+      if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
+      const user = await verify(selection(source.accountId), signal)
+      const chat = await user.chat(source.channelId, assertCurrent)
+      return feishuConversationAvatar(chat, source.channelId, assertCurrent, signal)
     },
     async discover(accountId, after, assertCurrent, signal) {
       const user = await verify(selection(accountId), signal)

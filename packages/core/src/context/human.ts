@@ -33,6 +33,8 @@ export type UserContextChannel = {
   /** Pure suggestion for a separately verified background source on the same native account and conversation.
    * A suggestion never grants access or transfers data. */
   backgroundSource?(source: ContextSource): ContextSource | undefined
+  /** Optional local thumbnail for the exact user conversation. Return static raster data only, never a URL to fetch. */
+  conversationAvatar?(source: ContextSource, assertCurrent: () => Promise<void>, signal: AbortSignal): Promise<string | undefined>
   /** Local account metadata only. No credentials or network requests. */
   accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }>
   /** Verify the original user without accessing a conversation. Return the exact connector account ID. */

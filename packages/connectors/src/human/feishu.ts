@@ -1,3 +1,4 @@
+import { feishuConversationAvatar } from './feishu-avatar.js'
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
@@ -99,6 +100,12 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     accounts() { return listAccounts(directory, 'feishu') },
     async account(signal, expected?: string) {
       return (await userIdentity(directory, signal, expected)).accountId
+    },
+    async conversationAvatar(source, assertCurrent, signal) {
+      const token = await authenticate(source, directory, signal)
+      await assertCurrent()
+      const chat = await request(chats + '/' + encodeURIComponent(source.channelId), token, signal)
+      return feishuConversationAvatar(chat, source.channelId, assertCurrent, signal)
     },
     async discover(accountId, after, assertCurrent, signal) {
       if (!isOpenId(accountId)) throw new AgentMuxError('Select a Feishu user open ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')

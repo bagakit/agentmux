@@ -9,6 +9,7 @@ import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { hitVersionIndex } from '../automation-rules.js'
 import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
+import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
 import { appendSignals, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
 
@@ -94,6 +95,8 @@ function writeIdentity(path: string, value: string) {
 export class ContextStore {
   private database?: DatabaseSync
   private closed = false
+  private thumbnails?: ConversationAvatars
+  get avatars() { return this.thumbnails ??= new ConversationAvatars(this.db, this.sources, this.quotaBytes) }
   private personal?: PersonalSources
   get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this)) }
   private journal?: AutomationJournal

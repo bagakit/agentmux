@@ -131,19 +131,29 @@ export class ContextMux implements UserContextPort {
       }
       case 'context.sources': {
         const { source, after, previews } = input as UserContextParamsMap['context.sources']
+        let budget = 256 * 1024
+        const preview = (row: HumanSource) => {
+          const avatarDataUrl = previews && this.store.avatars.read(row.source, budget)
+          if (avatarDataUrl) budget -= avatarDataUrl.length
+          return { ...this.describeSource(row), ...(avatarDataUrl && { avatarDataUrl }) }
+        }
         if (!source) {
           const page = this.store.sources.list(after, previews)
-          return { sources: page.sources.map(row => this.describeSource(row)), next: page.next }
+          return { sources: page.sources.map(preview), next: page.next }
         }
         const saved = this.store.sources.find(source, previews)
-        return { sources: saved ? [this.describeSource(saved)] : [], next: null }
+        return { sources: saved ? [preview(saved)] : [], next: null }
       }
       case 'context.source':
         return this.saveSource(input as UserContextParamsMap['context.source'])
       case 'context.background-source':
         return this.createBackgroundSource(input as UserContextParamsMap['context.background-source'], caller)
-      case 'context.collect':
-        return this.describeSource(await this.human.personal(input as UserContextParamsMap['context.collect'], caller))
+      case 'context.collect': {
+        const saved = await this.human.personal(input as UserContextParamsMap['context.collect'], caller)
+        // Only an explicit personal check may refresh a conversation image.
+        await this.store.avatars.refresh(saved, this.adapters.channel(saved.source.adapterId), caller)
+        return this.describeSource(saved)
+      }
       case 'context.history': return this.store.history(input as UserContextParamsMap['context.history'])
       case 'context.item': return this.store.item(input as UserContextParamsMap['context.item'])
     }
