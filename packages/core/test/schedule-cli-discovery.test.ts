@@ -37,7 +37,8 @@ describe('compiled schedule discovery and invocation', () => {
       }
       const syntax = 'amux ' + command.method.replaceAll('.', ' ') +
         (command.method === 'schedule.catalog' ? '' : command.method === 'schedule.list'
-          ? ' [--self | --data <FILE|->]' : command.method === 'schedule.update' ? ' --data <FILE|-> [--scope single|future|all]' : acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
+          ? ' [--self | --data <FILE|->]' : command.method === 'schedule.create' ? ' --data <FILE|-> [--display-title <TITLE>]'
+          : command.method === 'schedule.update' ? ' --data <FILE|-> [--scope single|future|all]' : acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
       const parent = command.method.startsWith('schedule.result.') ? resultSurface : command.method.startsWith('schedule.occurrence.') ? occurrence : surface
       const lines = parent.stdout.split('\n').map(line => line.trim())
       const prefix = 'amux ' + command.method.replaceAll('.', ' ')
@@ -46,6 +47,10 @@ describe('compiled schedule discovery and invocation', () => {
       expect(leaf.code, leaf.stderr).toBe(0)
       expect(leaf.stdout.split('\n').find(line => line.startsWith('Usage: '))).toBe('Usage: ' + syntax)
       expect(leaf.stdout).toContain(command.details)
+      if (command.method === 'schedule.create') {
+        expect(leaf.stdout).toContain('displayTitle')
+        expect(leaf.stdout).toContain('public')
+      }
       if (['schedule.catalog', 'schedule.list', 'schedule.inspect', 'schedule.history'].includes(command.method))
         expect(leaf.stdout).not.toContain('Mutations require')
       if (command.method === 'schedule.history') {
@@ -57,6 +62,8 @@ describe('compiled schedule discovery and invocation', () => {
     expect(guide.code, guide.stderr).toBe(0)
     expect(guide.stdout).toContain('The scheduler owns schedule identity')
     expect(guide.stdout).toContain('amux schedule list --self')
+    expect(guide.stdout).toContain('--display-title')
+    expect(guide.stdout).toContain('displayTitle')
     expect(guide.stdout).toContain('amux schedule --help')
     expect(guide.stdout).toContain('recorded-publications')
     expect(guide.stdout).toContain('threadId')
@@ -91,6 +98,35 @@ describe('compiled schedule discovery and invocation', () => {
       expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_CONTROL_REQUEST' } })
     }
     expect(await readdir(root)).toEqual([])
+  })
+
+  it('accepts a public title once and keeps the original private prompt separate at the RPC boundary', async () => {
+    const owner = new AgentMuxControlServer({ socketPath: join(root, 'title.sock'), schedules: {
+      call: async () => { throw new AgentMuxError('Stop at the private owner.', 'CONTROL_UNAVAILABLE') }
+    } })
+    const calls = vi.spyOn(AgentMuxRpcService.prototype, 'call')
+    try {
+      await owner.start()
+      const base = ['--endpoint', 'unix:' + owner.path, 'schedule', 'create']
+      const target = { hostId: 'local', agentSessionId: 'original', providerId: 'generic', workspacePath: root }
+      const request = { target, prompt: 'Private input for the exact Agent.', afterMs: 60000, operationId: 'by-flag' }
+      const title = '🪐'.repeat(80)
+      const flag = await run([...base, '--display-title', '  ' + title + '  ', '--data', '-'], JSON.stringify(request))
+      expect(JSON.parse(flag.stderr)).toMatchObject({ error: { code: 'CONTROL_UNAVAILABLE' } })
+      const json = { ...request, operationId: 'by-json', displayTitle: '每周复盘' }
+      const direct = await run([...base, '--data', '-'], JSON.stringify(json))
+      expect(JSON.parse(direct.stderr)).toMatchObject({ error: { code: 'CONTROL_UNAVAILABLE' } })
+      expect(calls.mock.calls.map(([method, input]) => [method, input])).toEqual([
+        ['schedule.create', { ...request, displayTitle: title }], ['schedule.create', json]
+      ])
+      const duplicate = await run([...base, '--data', '-', '--display-title=Other'], JSON.stringify(json))
+      expect(JSON.parse(duplicate.stderr)).toMatchObject({ error: { code: 'INVALID_CLI_ARGUMENT' } })
+      for (const invalid of ['  ', 'two\nlines', title + 'x']) {
+        const rejected = await run([...base, '--data', '-', '--display-title', invalid], JSON.stringify(request))
+        expect(JSON.parse(rejected.stderr)).toMatchObject({ error: { code: 'INVALID_CONTROL_REQUEST' } })
+      }
+      expect(calls).toHaveBeenCalledTimes(2)
+    } finally { calls.mockRestore(); await owner.stop() }
   })
 
   it('continues the exact bounded arrangement list through the compiled CLI', async () => {
@@ -138,6 +174,10 @@ describe('compiled schedule discovery and invocation', () => {
       const cli = await run(['--endpoint', 'unix:' + owner.path, 'schedule', 'update', '--data', '-'], JSON.stringify(request))
       expect(JSON.parse(cli.stderr)).toMatchObject({ error: { code: 'CONTROL_UNAVAILABLE' } })
       expect(calls).toHaveBeenNthCalledWith(2, 'schedule.update', { ...request, scope: 'single' }, expect.anything())
+      const future = { ...request, operationId: 'edit-future' }
+      const scoped = await run(['--endpoint', 'unix:' + owner.path, 'schedule', 'update', '--data', '-', '--scope=future'], JSON.stringify(future))
+      expect(JSON.parse(scoped.stderr)).toMatchObject({ error: { code: 'CONTROL_UNAVAILABLE' } })
+      expect(calls).toHaveBeenNthCalledWith(3, 'schedule.update', { ...future, scope: 'future' }, expect.anything())
     } finally { calls.mockRestore(); await rpc.dispose(); await owner.stop() }
   })
 
