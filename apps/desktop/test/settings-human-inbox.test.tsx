@@ -502,3 +502,22 @@ it('keeps a collection completed during an older directory refresh, including a 
   expect(log()).toContain('Unconfirmed collection')
   expect(collect).toHaveBeenCalledTimes(1)
 })
+
+it.each(['success', 'failure'])('keeps a pending selected chat lookup through unrelated directory pages (%s)', async outcome => {
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[1]!.click())
+  const other = { ...first, channelId: 'other' }
+  let finish!: () => void
+  directory.mockResolvedValueOnce({ sources: [{ ...base, source: first }], next: first })
+    .mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = () => outcome === 'failure' ? reject(Error('Unavailable')) :
+        resolve({ sources: [{ ...base, source: second, displayName: 'Fresh name' }], next: null })
+    }))
+    .mockResolvedValueOnce({ sources: [{ ...base, source: other }], next: other })
+  await dom.click('[aria-label="Refresh conversations"]')
+  await click('Load more conversations')
+  await act(async () => finish())
+  expect(log()).toContain(outcome === 'failure' ? 'Could not refresh' : 'Fresh name')
+  expect(directory.mock.calls.filter(([input]) => input.source)).toHaveLength(1)
+  expect(collect).not.toHaveBeenCalled()
+})

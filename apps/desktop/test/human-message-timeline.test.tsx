@@ -792,3 +792,15 @@ it('shows only available text, preserving link targets and metadata-only Hook re
   expect(dom.container.querySelectorAll('.hi-log [role=article]')).toHaveLength(1)
   expect(methods).toEqual(['context.history'])
 })
+
+it('locates a newly read match even when a legacy Host paginates by change time', async () => {
+  history.mockRejectedValueOnce(Object.assign(Error('Unsupported order'), { code: 'INVALID_CONTROL_REQUEST' }))
+    .mockResolvedValueOnce({ source, events: [row('old-hit', 10, { at: 1000 })], next: 10 })
+    .mockResolvedValueOnce({ source, events: [row('new-hit', 5, { at: 2000 })], next: null })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await write('hit')
+  await searchKey('Enter')
+  expect(messages()).toEqual(['message old-hit', 'message new-hit'])
+  expect(dom.container.querySelector('.hi-log [data-selected=true]')?.getAttribute('data-message-id')).toBe('new-hit')
+  expect(history).toHaveBeenLastCalledWith({ source, recent: true, limit: 20, after: 10 })
+})
