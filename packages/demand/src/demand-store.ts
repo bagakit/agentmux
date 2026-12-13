@@ -513,8 +513,7 @@ export class DemandStore {
     const read = await this.readConfirmedSnapshot(), demand = read.demandsById.get(id)
     if (!demand) return null
     if (options?.activity === 'latest') return projectLatestDemand(demand, read)
-    const { activities, ...content } = demand
-    return { ...clone(content), activities: projectActivities(activities, read.namesById) }
+    return projectDemand(demand, read.namesById)
   }
 
   async readActivePlans(target: { goalId?: string; agentSessionId?: string }): Promise<GoalActivePlan[]> {
@@ -1780,7 +1779,8 @@ export class DemandStore {
       const previous = demand.participations.find(item => item.operationId === options.operationId && item.kind === parsed.kind && item.agentSessionId === parsed.agentSessionId)
       if (!previous && options.expectedUpdatedAt !== undefined && options.expectedUpdatedAt !== demand.updatedAt) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Goal changed. Inspect the original Goal before recording its source.')
       appendParticipation(demand, parsed, options.operationId, Date.now())
-      if (!previous) demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      if (previous) return { unchanged: demand }
+      demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       validateNewDemand(demand, this.storePath)
       return demand
     }, undefined, options.operationId)
@@ -1801,6 +1801,7 @@ export class DemandStore {
       if (!previous && demand.updatedAt !== options.expectedUpdatedAt)
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Goal changed before its original requester was confirmed. Inspect the same creation operation.')
       appendParticipation(demand, source, input.sourceOperationId, Date.now())
+      if (previous && !demand.creationOrigin.supervisorDefaultPending) return { unchanged: demand }
       resolveCreationRequester(demand, source, input.sourceOperationId, options.allowSupervisorDefault)
       if (!previous) demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       validateNewDemand(demand, this.storePath)
@@ -2164,7 +2165,8 @@ export class DemandStore {
           const updated = fn(snapshot)
           if ('unchanged' in updated) {
             await this.confirmSnapshot()
-            return { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: snapshot.revision, demand: clone(updated.unchanged), replayed: true }
+            return { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: snapshot.revision,
+              demand: projectDemand(updated.unchanged, prior.namesById), replayed: true }
           }
           demand = updated
         }
@@ -2346,6 +2348,10 @@ function projectActivities(activities: readonly DemandActivity[], names: Readonl
     ...(activity.nameChangeId === undefined ? {} : { nameChange: clone(names.get(activity.nameChangeId)!) }) }))
 }
 
+function projectDemand({ activities, ...content }: Demand, names: ReadonlyMap<string, DemandNameChangeRecord>): Demand {
+  return { ...clone(content), activities: projectActivities(activities, names) }
+}
+
 function projectLatestDemand(demand: Demand, read: DemandSnapshotRead): Demand {
   const { activities, decisions, ...fields } = demand
   const latest = read.latestDecisions.get(demand.id)
@@ -2355,8 +2361,7 @@ function projectLatestDemand(demand: Demand, read: DemandSnapshotRead): Demand {
 
 function projectNameHistory(snapshot: DemandStoreSnapshot): DemandStoreSnapshot {
   const names = new Map(snapshot.nameHistory.map(change => [change.id, change]))
-  return { ...clone(snapshot), demands: snapshot.demands.map(demand => ({ ...clone(demand),
-    activities: projectActivities(demand.activities, names) })) }
+  return { ...clone(snapshot), demands: snapshot.demands.map(demand => projectDemand(demand, names)) }
 }
 
 function findDemand(snapshot: DemandStoreSnapshot, id: string, storePath: string): Demand {
