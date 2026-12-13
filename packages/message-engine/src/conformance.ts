@@ -25,7 +25,7 @@ export async function verifyPersistence<K, W, H, E extends { control: Control<K,
       calls++
       const entry = await tx.read(ref.key)
       check(entry && sameWait(keys, entry.control.ref, ref) && entry.control.state === 'enabled', 'fresh intake')
-      check(await tx.occupied(ref.key), 'intake must reserve the physical slot')
+      check((await tx.occupied(ref.key)) === true, 'intake must reserve the physical slot')
       const at = first.now()
       const proposal = decide(keys, entry.control, { kind: 'stop', ref, at, settled: false, claimed: false })
       check(proposal.kind === 'stop' && proposal.control, 'stop proposal')
@@ -75,7 +75,7 @@ export async function verifyPersistence<K, W, H, E extends { control: Control<K,
   await (await fixture.open()).transaction(async tx => {
     const saved = await tx.read(ref.key)
     check(saved && sameWait(keys, saved.control.ref, retry.ref) && saved.control.gateId === dispatch.link.gateId &&
-      sameInputKey(keys, deliveryKey(keys, saved.control), target) && await tx.occupied(target), 'atomic gate and binding after reopen')
+      sameInputKey(keys, deliveryKey(keys, saved.control), target) && (await tx.occupied(target)) === true, 'atomic gate and binding after reopen')
   })
 }
 

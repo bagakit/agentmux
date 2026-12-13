@@ -35,7 +35,10 @@ export class RecipientScheduler<J extends ScheduledJob> {
   // the pending diagnostics visible to waitForIdle and shutdown observers.
   private readonly reporting = new Set<Drain>()
   private readonly rejoins = new WeakSet<J>()
-  // A failed read discards every heap. Retain only the tie position of an
+  // A storage error can hide a committed handoff. Hold its position through
+  // the first recheck, including across drains without an incremental index.
+  private readonly interrupted = new WeakSet<J>()
+  // A failed read discards every index. Retain only the tie position of an
   // object still held by the host, never the failed snapshot or a strong key.
   private readonly ordinals = new WeakMap<J, number>()
   private ordinal = 0
@@ -88,10 +91,10 @@ export class RecipientScheduler<J extends ScheduledJob> {
     state.pending = Promise.resolve().then(async () => {
       const reportFailures: unknown[] = []
       try {
-        // A new admission can rebuild the heaps on every advance. Keep the
+        // A new admission can rebuild the indices on every advance. Keep the
         // fairness count across those snapshots, local to this recipient.
         const turn = { priorities: 0 }
-        const ready = this.parked.get(recipient) ?? new ReadyJobs(this.host, recipient, this.register)
+        const ready = this.parked.get(recipient) ?? new ReadyJobs(this.host, recipient, this.register, this.interrupted)
         this.parked.delete(recipient)
         const snapshot = () => {
           // A synchronous adapter read can notify a change itself. Consume
@@ -124,6 +127,7 @@ export class RecipientScheduler<J extends ScheduledJob> {
             if (this.host.incremental && ready.pending) this.parked.set(recipient, ready)
             break
           }
+          this.interrupted.delete(job)
           job.requested = false
           job.active = true
           try {
@@ -137,6 +141,7 @@ export class RecipientScheduler<J extends ScheduledJob> {
                 try { await this.host.report(recipient, failure) }
                 catch (reportError) { reportFailures.push(reportError) }
               }
+              if (!this.host.cancelled(job) && this.host.blocked(job)) this.interrupted.add(job)
             }
           } finally {
             job.active = false

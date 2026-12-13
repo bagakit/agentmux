@@ -1,3 +1,4 @@
+import { RoundIndex } from './round-index.js'
 import type { ScheduledJob, SchedulerAdapter } from './scheduler.js'
 
 // Bound contention in advances, independent of queue depth and wall time.
@@ -8,73 +9,42 @@ type Entry<J> = {
   sequence: number
   ordinal: number
   snapshot: number
-  round: Entry<J>[]
-  heap: Entry<J>[]
-  index: number
+  blocked: boolean
+  round: number
+  priority: boolean
+  index: RoundIndex<Entry<J>> | undefined
 }
 
-function earlier<J>(a: Entry<J>, b: Entry<J>): boolean {
-  return a.sequence < b.sequence || a.sequence === b.sequence && a.ordinal < b.ordinal
-}
-
-function place<J>(heap: Entry<J>[], index: number, entry: Entry<J>): void {
-  entry.index = index
-  heap[index] = entry
-}
-
-// Indexed heaps allow cancellation and reprioritization without searching for
-// the old entry or retaining stale copies under long bursts of updates.
-function insertAt<J>(heap: Entry<J>[], index: number, entry: Entry<J>): void {
-  while (index > 0) {
-    const parent = (index - 1) >>> 1
-    if (!earlier(entry, heap[parent]!)) break
-    place(heap, index, heap[parent]!)
-    index = parent
-  }
-  place(heap, index, entry)
-}
-
-function remove<J>(entry: Entry<J>): void {
-  const heap = entry.heap, last = heap.pop()!
-  let index = entry.index
-  entry.index = -1
-  if (last === entry) return
-  while (2 * index + 1 < heap.length) {
-    let child = 2 * index + 1
-    if (child + 1 < heap.length && earlier(heap[child + 1]!, heap[child]!)) child++
-    if (!earlier(heap[child]!, last)) break
-    place(heap, index, heap[child]!)
-    index = child
-  }
-  insertAt(heap, index, last)
+type Turn<J> = {
+  priorities: number
+  cutoff?: { fence: J; ordinary: number; priority: number } | undefined
 }
 
 /** One recipient. A priority job can jump ordinary jobs only before the
  * earliest fence. Comparing priorities pairwise would be non-transitive. */
 export class ReadyJobs<J extends ScheduledJob> {
-  // Close each ordinary round on its first selection. New requests and
-  // reentries cannot displace a peer still waiting in the current round.
-  private ordinary: Entry<J>[] = []
-  private next: Entry<J>[] = []
-  private readonly priority: Entry<J>[] = []
-  private readonly fences: Entry<J>[] = []
+  private readonly ordinary = new RoundIndex<Entry<J>>()
+  private readonly priority = new RoundIndex<Entry<J>>()
+  private readonly fences = new RoundIndex<Entry<J>>()
   private readonly entries = new WeakMap<J, Entry<J>>()
   private snapshot = 0
 
   constructor(private readonly host: SchedulerAdapter<J>, private readonly recipient: string,
-    private readonly register: (job: J) => number) {}
+    private readonly register: (job: J) => number, private readonly interrupted: WeakSet<J>) {}
 
   rebuild(jobs: Iterable<J>): void {
     // Re-enumeration proves membership, but must not change tie order or
     // move a waiting job into another round. Old indices are now invalid.
     const prior = this.snapshot++
-    this.ordinary.length = this.next.length = this.priority.length = this.fences.length = 0
+    this.ordinary.clear()
+    this.priority.clear()
+    this.fences.clear()
     for (const job of jobs) this.update(job, prior)
   }
 
   knows(job: J): boolean { return this.entries.get(job)?.snapshot === this.snapshot }
 
-  get pending(): boolean { return !!(this.ordinary.length || this.next.length || this.priority.length || this.fences.length) }
+  get pending(): boolean { return this.ordinary.pending || this.priority.pending || this.fences.pending }
 
   private removed(job: J): boolean {
     if (this.host.cancelled(job)) return true
@@ -86,52 +56,56 @@ export class ReadyJobs<J extends ScheduledJob> {
 
   update(job: J, prior = this.snapshot): void {
     let entry = this.entries.get(job)
-    const waiting = entry && entry.index >= 0 && entry.snapshot >= prior && entry.heap !== this.priority
-    if (entry && entry.snapshot === this.snapshot && entry.index >= 0) remove(entry)
-    if (this.removed(job)) return
+    const waiting = entry?.index && entry.snapshot >= prior
+    if (entry?.index && entry.snapshot === this.snapshot) entry.index.remove(entry)
+    if (entry) entry.index = undefined
+    if (this.removed(job)) { this.interrupted.delete(job); return }
+    const blocked = this.host.blocked(job), priority = job.backgroundOrder === 'priority'
+    const lane = priority ? this.priority : this.ordinary
     if (!entry) {
       // Equal sequences follow registration order, even for a sleeping job
       // that will only become a barrier after another job starts.
       entry = { job, ordinal: this.register(job), sequence: job.sequence, snapshot: this.snapshot,
-        heap: this.next, round: this.next, index: -1 }
+        blocked, priority, round: lane.next, index: undefined }
       this.entries.set(job, entry)
     } else {
+      // Storage interrupts the original turn. Even if the prefix runs many
+      // more rounds, the interrupted job and older tail keep their rank.
+      if ((!waiting && !blocked) || priority !== entry.priority) entry.round = lane.next
+      entry.priority = priority
+      entry.blocked = blocked
       entry.sequence = job.sequence
       entry.snapshot = this.snapshot
-      entry.index = -1
     }
-    const blocked = this.host.blocked(job)
-    if (!job.requested && !blocked) return
-    // A storage failure interrupts the original turn. Releasing the fence
-    // must restore its place relative to peers, unlike a fresh reentry.
-    if (blocked || job.continueGate || job.backgroundOrder === 'protected') entry.heap = this.fences
-    else if (job.backgroundOrder === 'priority') entry.heap = this.priority
-    else {
-      if (!waiting) entry.round = this.next
-      entry.heap = entry.round
-    }
-    insertAt(entry.heap, entry.heap.length, entry)
+    if (!job.requested && !blocked) { this.interrupted.delete(job); return }
+    entry.index = blocked || this.interrupted.has(job) || job.continueGate || job.backgroundOrder === 'protected'
+      ? this.fences : lane
+    entry.index.add(entry)
   }
 
-  take(turn: { priorities: number }, changed: ReadonlySet<J>): J | undefined {
+  take(turn: Turn<J>, changed: ReadonlySet<J>): J | undefined {
     for (;;) {
-      const fence = this.fences[0], priority = this.priority[0]
-      const current = this.ordinary[0], next = this.next[0]
-      const ordinary = current && (!fence || earlier(current, fence)) ? current :
-        next && (!fence || earlier(next, fence)) ? next : undefined
-      const head = priority && (!fence || earlier(priority, fence)) &&
-        (!ordinary || turn.priorities < maxPriorityBurst) ? priority : ordinary ?? fence
+      const fence = this.fences.first
+      const runnable = fence && !fence.blocked && fence.job.requested ? fence.job : undefined
+      // Close both admission rounds when the earliest fence becomes runnable.
+      // Its existing prefix can finish once. A rejoin cannot extend the prefix.
+      // While storage is blocked, keep serving earlier work without a cutoff.
+      if (turn.cutoff?.fence !== runnable) {
+        turn.cutoff = runnable ? { fence: runnable, ordinary: this.ordinary.next++, priority: this.priority.next++ } : undefined
+      }
+      const ordinary = this.ordinary.before(fence, turn.cutoff?.ordinary)
+      const priority = this.priority.before(fence, turn.cutoff?.priority)
+      const head = priority && (!ordinary || turn.priorities < maxPriorityBurst) ? priority : ordinary ?? fence
       if (!head) return
       const { job } = head
-      if (this.removed(job)) { remove(head); continue }
-      if (this.host.blocked(job) || changed.size) return
-      remove(head)
-      if (!job.requested) continue
-      if (head.heap === this.next) {
-        const prior = this.ordinary
-        this.ordinary = this.next
-        this.next = prior
-      }
+      const removed = this.removed(job)
+      if (!removed && (this.host.blocked(job) || changed.size)) return
+      const lane = head.index!
+      lane.remove(head)
+      head.index = undefined
+      if (removed || !job.requested) continue
+      if (head === fence) turn.cutoff = undefined
+      else if (head.round === lane.next) lane.next++
       turn.priorities = head === priority && ordinary ? turn.priorities + 1 : 0
       return job
     }
