@@ -1,26 +1,38 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { collaborationSubjectKey, createCollaborationProjector } from '../lib/agent-collaboration'
 import { api } from '../lib/api'
 import type { FocusContext } from '../lib/focus-context'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { useCollaborationReading } from '../lib/use-collaboration-reading'
-import { FocusCardConnections, type FocusMessageConnection } from './FocusCardConnections'
+import { FocusCardConnections } from './FocusCardConnections'
+import type { FocusCardConnection, FocusMessageConnection } from './FocusConnectionDrawing'
 import type { focusSelectedCreations } from '../lib/focus-agent-creations'
 import { useAppStore } from '../store'
 
 const noActivity = { current: new Set<string>() }
 
-/** The same scoped message evidence as Map, read only for the selected Focus card. */
-export const FocusCardRelations = memo(function FocusCardRelations({ creations, contexts, selected, list, runtimeByHost }: {
+export const FocusRelations = createContext<{
+  edges: readonly FocusCardConnection[]
+  notice: ReactNode
+  cards: boolean
+  setTracks(active: boolean): void
+} | null>(null)
+
+/** One participant window for the board and timeline, even with both open.
+ * Only the two SVG consumers subscribe to changes in this projection. */
+export function FocusRelationScope({ creations, contexts, selected, cards, runtimeByHost, children }: {
   creations?: ReturnType<typeof focusSelectedCreations> | undefined
   contexts: readonly FocusContext[]
   selected?: FocusContext | undefined
-  list: boolean
+  cards: boolean
+  children: ReactNode
   runtimeByHost: ReadonlyMap<string, string>
 }) {
+  const [tracks, setTracks] = useState(false)
+  const active = cards || tracks
   const control = selected?.kind === 'agent' ? selected.control : undefined
-  const subject = useMemo(() => control && !list ? { hostId: control.hostId, agentSessionId: control.agentSessionId } : undefined,
-    [control?.hostId, control?.agentSessionId, list])
+  const subject = useMemo(() => control && active ? { hostId: control.hostId, agentSessionId: control.agentSessionId } : undefined,
+    [control?.hostId, control?.agentSessionId, active])
   const reading = useCollaborationReading(subject ? [subject] : [], Boolean(subject), noActivity, 'recent-messages')
   const source = reading.sources[0]
   const fact = subject ? reading.facts.find(item => item.subject.hostId === subject.hostId && item.subject.agentSessionId === subject.agentSessionId) : undefined
@@ -98,10 +110,18 @@ export const FocusCardRelations = memo(function FocusCardRelations({ creations, 
     return result
   }, [subject, selected, source?.history, source?.issues.events, source?.observationIssue, relations, originalCards, confirmedRuntimes])
   const edges = useMemo(() => [...creations?.edges ?? [], ...messages], [creations, messages])
+  const notice = subject && source?.issues.events ? <div className="focus-message-connection-notice" role="status" title={source.issues.events}>
+    <span>Message links could not refresh.</span><button type="button" onClick={() => reading.act(subject, 'refresh')}>Retry</button>
+  </div> : null
+  return <FocusRelations.Provider value={{ edges, cards, notice, setTracks }}>{children}</FocusRelations.Provider>
+}
+
+export function FocusCardRelations({ list }: { list: boolean }) {
+  const scope = useContext(FocusRelations)
+  if (!scope) return null
+  const edges = list ? scope.edges.filter(edge => edge.kind !== 'communication') : scope.edges
   return <>
     {edges.length ? <FocusCardConnections edges={edges} requirePinnedEndpoint={list} /> : null}
-    {subject && source?.issues.events ? <div className="focus-message-connection-notice" role="status" title={source.issues.events}>
-      <span>Message links could not refresh.</span><button type="button" onClick={() => reading.act(subject, 'refresh')}>Retry</button>
-    </div> : null}
+    {scope.cards && scope.notice}
   </>
-})
+}

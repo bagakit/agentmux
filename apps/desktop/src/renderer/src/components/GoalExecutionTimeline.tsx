@@ -19,7 +19,9 @@ import type { TimelineFrame } from '../lib/timeline-film'
 import * as Menu from './HoverDropdownMenu'
 import { TimelineFilmStrip } from './TimelineFilm'
 import { moveReadingHost } from '../lib/move-reading-host'
-import { timePosition, type TimeWindow } from '../lib/timeline-scale'
+import { TimelineScaleControl, useTimelineCompression } from './TimelineScaleControl'
+import { FocusRelationKey } from './FocusRelationMark'
+import { timeAtPosition, timePosition, type TimeWindow } from '../lib/timeline-scale'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import type { GoalPlanNodeView, GoalPlanReadingTarget, GoalPlanReveal } from './GoalPlanGraph'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
@@ -38,6 +40,7 @@ type TimelineEvent = {
   frames?: TimelineFrame[]
   report?: { author: TimelineAssignee; checks: readonly DemandGroundingCheck[] }
   request?: string
+  route?: { from: string; to: string }
 }
 type ApprovalObservation = NonNullable<DemandRecord['approvalObservations']>[number]
 type TimeSpan = { from: number; to: number }
@@ -153,22 +156,32 @@ export function goalExecutionRows(demand: TimelineSource, keyframes: readonly Ke
   const rows = new Map<string, Row>()
   for (const attempt of demand.delegations ?? []) {
     const nodeId = attempt.planNodeId && nodes.has(attempt.planNodeId) ? attempt.planNodeId : undefined
+    // A linked dispatch identifies a route, not delivery, creation or the
+    // author of the linking action. Task dependencies never imply messages.
+    const owner = attempt.ownerAgentSessionId + ' · ' + attempt.hostId
+    const workerHost = delegationWorkerHostId(attempt)
+    const worker = attempt.workerAgentSessionId + ' · ' + workerHost
+    const directed = attempt.linkedAt !== undefined && attempt.sourceMessageId &&
+      (attempt.ownerAgentSessionId !== attempt.workerAgentSessionId || attempt.hostId !== workerHost)
     const row: Row = { id: attempt.operationId, title: nodeId ? nodes.get(nodeId)! : 'Delegated work',
       original: { kind: 'delegation', operationId: attempt.operationId },
-      assignee: { agentSessionId: attempt.workerAgentSessionId, hostId: delegationWorkerHostId(attempt),
+      assignee: { agentSessionId: attempt.workerAgentSessionId, hostId: workerHost,
         ...(attempt.linkedAt === undefined ? { role: 'Target' as const } : {}) },
       events: [{ id: 'prepare', at: attempt.preparedAt, label: 'Delegation prepared', compact: 'Prepared', result: 'Preparation recorded',
-        ...(attempt.requestText && { request: attempt.requestText }), actor: attempt.ownerAgentSessionId + ' · ' + attempt.hostId, reference: attempt.operationId }] }
+        ...(attempt.requestText && { request: attempt.requestText }), actor: owner, reference: attempt.operationId }] }
     if (nodeId) {
       row.number = (counts.get(nodeId) ?? 0) + 1
       counts.set(nodeId, row.number)
       row.target = { nodeId, attemptId: attempt.operationId }
     }
     if (attempt.linkedAt !== undefined) row.events.push({ id: 'link', at: attempt.linkedAt, label: 'Original dispatch linked', compact: 'Linked',
+      ...(directed && { route: { from: owner, to: worker } }),
       result: 'Original dispatch association verified', ...(attempt.requestText && { request: attempt.requestText }), reference: attempt.sourceMessageId })
     if (attempt.report) row.events.push({ id: 'report', at: attempt.report.submittedAt, label: 'Report recorded', compact: 'Report', kind: 'report',
-      result: 'Worker report saved', actor: attempt.report.authorAgentSessionId + ' · ' + delegationWorkerHostId(attempt),
-      report: { author: { agentSessionId: attempt.report.authorAgentSessionId, hostId: delegationWorkerHostId(attempt) }, checks: attempt.report.grounding.checks },
+      ...(directed && attempt.report.replyMessageId && attempt.report.authorAgentSessionId === attempt.workerAgentSessionId &&
+        { route: { from: worker, to: owner } }),
+      result: 'Worker report saved', actor: attempt.report.authorAgentSessionId + ' · ' + workerHost,
+      report: { author: { agentSessionId: attempt.report.authorAgentSessionId, hostId: workerHost }, checks: attempt.report.grounding.checks },
       reference: attempt.report.replyMessageId, note: attempt.report.grounding.summary, frames: goalReportFrames(demand.id, attempt, keyframes) })
     if (attempt.collection) {
       const { operationId, collector, collectedAt } = attempt.collection
@@ -179,7 +192,7 @@ export function goalExecutionRows(demand: TimelineSource, keyframes: readonly Ke
     const fact = live.get(attempt.operationId), observation = fact?.observation, from = fact?.stateSince, execution = fact?.execution
     if (!attempt.report && attempt.linkedAt !== undefined && from !== undefined && from >= attempt.linkedAt && fact?.binding === 'confirmed' &&
       fact.phase === 'executing' && observation?.semantic === 'active' && !observation.stale && observation.observedAt > from &&
-      execution && !('target' in execution) && execution.hostId === delegationWorkerHostId(attempt) &&
+      execution && !('target' in execution) && execution.hostId === workerHost &&
       execution.runId === attempt.workerRunId && execution.agentSessionId === attempt.workerAgentSessionId) {
       row.active = { from, to: observation.observedAt, request: timelineExcerpt(attempt.requestText ?? attempt.text) }
     }
@@ -282,6 +295,14 @@ function shortPlanState(item: GoalPlanNodeView, full: string) {
   return full
 }
 
+function MessageRoute({ event }: { event: TimelineEvent }) {
+  const route = event.route
+  if (!route) return null
+  return <span className="goal-time-route">
+    <bdi>{route.from}</bdi><FocusRelationKey kind="communication" /><span className="goals-visually-hidden"> to </span><bdi>{route.to}</bdi>
+  </span>
+}
+
 type Milestone = { side: 'left' | 'right'; width: number; text: string; latest: boolean }
 
 // Mounted only in an open tooltip or film popup. Never scan grounding checks
@@ -301,7 +322,7 @@ function TimelineEventReading({ row, event }: { row: Row; event: TimelineEvent }
     <span className="goal-time-reading__byline">
       {event.actor && (event.participant ? <Participant size={13} aria-hidden="true" /> : <Agent size={13} aria-hidden="true" />)}
       {report && <TimelineAssigneeName assignee={report.author} namedOnly />}
-      <bdi>{event.actor || unknownActor}</bdi>
+      {event.route ? <MessageRoute event={event} /> : <bdi>{event.actor || unknownActor}</bdi>}
       {row.number && <span>Attempt {row.number}</span>}
     </span>
     <span className="goal-time-reading__facts">
@@ -320,6 +341,9 @@ function TimelineEventButton({ row, event, open, detailsId, style, caption, besi
 }) {
   const recap = style && event.kind === 'report' && event.note ? timelineExcerpt(event.note) : undefined
   const frames = caption && event.frames?.length ? event.frames : undefined
+  const description = [recap, ...(frames ? ['Report images', ...frames.map(frame => frame.label)] : []),
+    event.route && `${event.route.from} to ${event.route.to}`].filter(Boolean).join(' · ')
+  const routeFits = event.route && caption && caption.width >= (frames ? Math.min(frames.length, 3) * 42 + 92 : 86)
   const detail = useMemo(() => <TimelineEventReading row={row} event={event} />, [row, event])
   const preview = useWorkbenchNameTooltip(row.title, detail, open || !!frames,
     { placement: 'top', pointerPassThrough: true, className: 'goal-execution-time__preview' })
@@ -327,13 +351,14 @@ function TimelineEventButton({ row, event, open, detailsId, style, caption, besi
     {...preview.props} data-timeline-at={event.at} data-goal-time-event={event.label} data-goal-time-event-id={event.id}
     data-goal-time-kind={event.kind ?? 'receipt'} data-beside-group={besideGroup || undefined}
     data-goal-time-participant={event.participant} style={style}
-    aria-label={style ? event.label : undefined} aria-description={frames ? [recap, 'Report images', ...frames.map(frame => frame.label)].join(' · ') : recap} aria-expanded={open} aria-controls={open ? detailsId : undefined}
+    aria-label={style ? event.label : undefined} aria-description={description || undefined} aria-expanded={open} aria-controls={open ? detailsId : undefined}
     onKeyDown={e => { if (e.key === 'Escape' && wasWindowOverlayDismissed(e.nativeEvent)) e.stopPropagation() }}
     onClick={e => { preview.cancelHover(); onOpen(e.currentTarget) }}>
     {caption && <span aria-hidden="true" className={`goal-execution-time__milestone${caption.latest ? ' goal-execution-time__tag' : ''}${frames ? ' goal-execution-time__film' : ''}`}
       data-goal-time-side={caption.side} data-goal-time-kind={event.kind ?? 'receipt'}
       style={{ maxWidth: caption.width, '--goal-frame-count': frames?.length } as CSSProperties}
       data-short-film={frames && caption.width < Math.min(frames.length, 3) * 42 + 52 || undefined}>
+      {routeFits && <span className="goal-time-transfer" data-direction={event.report ? 'reply' : 'dispatch'}><FocusRelationKey kind="communication" /></span>}
       {recap ? <bdi className="goal-execution-time__recap">{recap}</bdi> : !frames && caption.text}
       {frames && <TimelineFilmStrip frames={frames} popup={!open}
         popupContent={<span className="goal-time-film-reading"><strong>{row.title}</strong>{detail}</span>} />}
@@ -380,7 +405,7 @@ function TimelineEventGroup({ row, point, onOpen }: { row: Row; point: EventPoin
           <time dateTime={new Date(item.at).toISOString()} title={eventTime.format(item.at)}>{seconds.format(item.at)}</time>
           <span><strong className="goal-time-reading__kind">{item.label}</strong>
             <small dir="auto">{timelineExcerpt(item.note || item.request || item.result)}</small>
-            {item.actor && <bdi>{item.actor}</bdi>}
+            {item.route ? <MessageRoute event={item} /> : item.actor && <bdi>{item.actor}</bdi>}
           </span>
         </Menu.Item>)}
       </Menu.Content>
@@ -456,7 +481,7 @@ function milestoneCaptions(points: EventPoint[], plotWidth: number, activityStar
     const index = side === 'right' ? i + 1 : i
     const space = Math.floor(gaps[index]!)
     const text = event.compact && (!latest || space < event.label.length * 6 + 10) ? event.compact : event.label
-    const width = Math.min(report ? 340 : text.length * 7 + 12, space)
+    const width = Math.min(report ? 340 : text.length * 7 + 12 + (event.route ? 34 : 0), space)
     if (width < (report ? 16 : Math.min(text.length * 6 + 6, latest ? 86 : 110))) return
     captions.set(event, { side, width, text, latest })
     gaps[index] = space - width - 3
@@ -511,7 +536,7 @@ function goalTimelineTicks(window: TimeWindow, zoom: number, plotWidth: number, 
   const endLabel = label.format(end)
   let previousLabel = label.format(start)
   for (let index = 1; index < count; index++) {
-    const instant = Math.round(start + span * index / count)
+    const instant = Math.round(timeAtPosition(100 * index / count, window))
     const text = label.format(instant)
     if (text !== previousLabel && text !== endLabel) {
       ticks.push({ instant, tier: 'major' })
@@ -559,6 +584,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   const [openEvent, setOpenEvent] = useState<OpenEvent | null>(null)
   const [sourceUnavailable, setSourceUnavailable] = useState(false)
   const [zoom, setZoom] = useState(0)
+  const [compression, setCompression] = useTimelineCompression('goal')
   const [fullscreen, setFullscreen] = useState(false)
   const [inlineHeight, setInlineHeight] = useState(0)
   const [plotWidth, setPlotWidth] = useState(0)
@@ -583,7 +609,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  useLayoutEffect(restoreScroll, [restoreScroll, zoom])
+  useLayoutEffect(restoreScroll, [restoreScroll, zoom, compression])
   useLayoutEffect(() => {
     const history = scroller.current?.querySelector<HTMLDetailsElement>('.goal-execution-time__history:has([data-selected])')
     if (history) history.open = true
@@ -603,6 +629,19 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     const viewport = timeViewportWidth(element)
     const width = element.scrollWidth - element.clientWidth + viewport
     scrollReading.current = { center: (element.scrollLeft + viewport / 2) / width, top: element.scrollTop }
+  }
+  function changeCompression(next: number) {
+    // Keep the same time in the centre of a zoomed viewport. Exclude the
+    // fixed insets on the two ends of the measured time ruler.
+    rememberScroll()
+    const element = scroller.current, reading = scrollReading.current
+    if (element && reading && plotWidth) {
+      const width = element.scrollWidth - element.clientWidth + timeViewportWidth(element)
+      const inset = (width - plotWidth) / 2
+      const at = timeAtPosition((reading.center * width - inset) * 100 / plotWidth, window)
+      reading.center = (inset + timePosition(at, { ...window, compression: next }) * plotWidth / 100) / width
+    }
+    setCompression(next)
   }
   function changeZoom(next: number) {
     rememberScroll()
@@ -665,6 +704,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   function toolbar(zoomable: boolean) {
     return <div className="goal-execution-time__tools" role="group" aria-label="Timeline view">
       {zoomable ? <>
+        <TimelineScaleControl value={compression} onChange={changeCompression} />
         <TimelineKeyframeSettings />
         <IconButton type="button" aria-label="Zoom out timeline" title="Zoom out" disabled={zoom === 0} onClick={() => changeZoom(zoom - 1)}><ZoomOut size={14} /></IconButton>
         <Button type="button" aria-label="Fit timeline to window" title="Fit timeline to window" onClick={() => changeZoom(0)}>Fit</Button>
@@ -753,6 +793,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         <Button type="button" onClick={closeEvent}>Close</Button></div>
       <dl><div><dt>Time</dt><dd><time dateTime={new Date(reading.at).toISOString()}>{eventTime.format(reading.at)}</time></dd></div>
         <div><dt>Author</dt><dd>{reading.actor || unknownActor}</dd></div>
+        {reading.route && <div><dt>Route</dt><dd><MessageRoute event={reading} /></dd></div>}
         <div><dt>Result</dt><dd>{reading.result}</dd></div>
         {reading.reference ? <div><dt>Reference</dt><dd><code>{reading.reference}</code></dd></div> : null}</dl>
       {reading.note ? <p>{reading.note}</p> : null}
@@ -812,10 +853,10 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       </div>
     </>, 'receipts')
   }
-  const window = { start, end }
+  const window = { start, end, compression: span >= 1000 ? compression : 1 }
   const scale = TIME_ZOOM_LEVELS[zoom]!
   const progress = demand.planState
-  const clockDetail = span / scale < (plotWidth >= 400 ? 300_000 : 60_000) ? seconds : clock
+  const clockDetail = span / scale / window.compression < (plotWidth >= 400 ? 300_000 : 60_000) ? seconds : clock
   const tickFormat = hasTimes && new Date(start).toDateString() === new Date(end).toDateString() ? clockDetail : format
   const measuredWidth = plotWidth || 260 * scale
   const ticks = hasTimes ? goalTimelineTicks(window, scale, measuredWidth, tickFormat) : []

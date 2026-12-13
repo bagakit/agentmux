@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, type ReactNode, type Ref, type RefObject } from 'react'
-import { timePosition, type TimeWindow } from '../lib/timeline-scale'
+import { timeAtPosition, timePosition, type TimeWindow } from '../lib/timeline-scale'
 
 const tiers = ['major', 'short', 'shorter', 'fine'] as const
 export type TimelineTick = { instant: number; tier: typeof tiers[number]; edge?: 'start' | 'end' }
@@ -27,7 +27,7 @@ export function TimelineRuler<Tick extends TimelineTick>({ window, ticks, label,
       </span>
     })}
     {children}
-    <TimelineGuide viewport={viewport} start={window.start} end={window.end} readTime={readTime} />
+    <TimelineGuide viewport={viewport} {...window} readTime={readTime} />
   </div>
 }
 
@@ -47,7 +47,7 @@ export const TimelineGrid = memo(function TimelineGrid({ window, ticks, classNam
 })
 
 /** A single transient guide for the viewport. Moving it never renders a track. */
-function TimelineGuide({ viewport, start, end, readTime }: TimeWindow & {
+function TimelineGuide({ viewport, start, end, anchor, compression, readTime }: TimeWindow & {
   viewport: RefObject<HTMLDivElement | null>
   readTime: (at: number) => string
 }) {
@@ -55,6 +55,7 @@ function TimelineGuide({ viewport, start, end, readTime }: TimeWindow & {
   useEffect(() => {
     const view = viewport.current, guide = ref.current, ruler = guide?.parentElement
     if (!view || !guide || !ruler || end <= start) return
+    const window = { start, end, ...(anchor !== undefined && { anchor }), ...(compression !== undefined && { compression }) }
     const host = view.ownerDocument.defaultView!
     let frame = 0
     let labels: { node: HTMLElement; box: DOMRect }[] | undefined
@@ -76,7 +77,7 @@ function TimelineGuide({ viewport, start, end, readTime }: TimeWindow & {
         const scale = ruler.getBoundingClientRect(), bounds = view.getBoundingClientRect()
         const left = Math.max(scale.left, ruler.previousElementSibling?.getBoundingClientRect().right ?? bounds.left)
         const right = Math.min(scale.right, bounds.right)
-        const fraction = at === undefined ? (x! - scale.left) / scale.width : (Number(at) - start) / (end - start)
+        const fraction = at === undefined ? (x! - scale.left) / scale.width : timePosition(Number(at), window) / 100
         const point = scale.left + fraction * scale.width
         if (!scale.width || point < left || point > right) return hide()
         // Measure the bounded ruler labels once per inspection, never the
@@ -86,18 +87,19 @@ function TimelineGuide({ viewport, start, end, readTime }: TimeWindow & {
           labels = Array.from(ruler.querySelectorAll<HTMLElement>('[data-tick-at] time'),
             node => ({ node, box: node.getBoundingClientRect() }))
         }
-        const badgeWidth = Math.min(80, right - left)
+        const instant = at === undefined ? Math.round(timeAtPosition(fraction * 100, window)) : Number(at)
+        const clock = readTime(instant)
+        const badgeWidth = Math.min(clock.length > 12 ? 148 : 80, right - left)
         const badgeLeft = Math.max(left, Math.min(right - badgeWidth, point - badgeWidth / 2))
         for (const { node, box } of labels) {
           const overlaps = box.right > badgeLeft - 3 && box.left < badgeLeft + badgeWidth + 3
           node.style.opacity = overlaps ? '0' : ''
         }
-        const instant = Math.round(start + fraction * (end - start))
         guide.style.left = `${fraction * 100}%`
         guide.style.height = `${view.clientHeight}px`
         guide.style.setProperty('--guide-left', `${badgeLeft - point}px`)
         guide.style.setProperty('--guide-width', `${badgeWidth}px`)
-        guide.dataset.clock = readTime(instant)
+        guide.dataset.clock = clock
         guide.hidden = false
       })
     }
@@ -114,7 +116,7 @@ function TimelineGuide({ viewport, start, end, readTime }: TimeWindow & {
       view.removeEventListener('pointerleave', hide)
       view.removeEventListener('scroll', hide)
     }
-  }, [viewport, start, end, readTime])
+  }, [viewport, start, end, anchor, compression, readTime])
   return <span className="timeline-guide" ref={ref} aria-hidden="true" hidden />
 }
 

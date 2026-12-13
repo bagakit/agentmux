@@ -1,4 +1,5 @@
 import { DateTime, IANAZone } from 'luxon'
+import { timePosition, timeAtPosition } from './timeline-scale'
 import type { FocusTimeWindow } from './focus-time-window'
 
 export type FocusRulerMode = 'daily' | 'uniform' | 'free'
@@ -58,7 +59,7 @@ export function focusDateCandidates(value: string, zone: string): Array<{ instan
 export function focusRulerTicks(window: FocusTimeWindow, preferences: FocusRulerPreferences, maxLines = 512): FocusRulerTick[] {
   const zone = resolvedFocusTimeZone(preferences.timeZone)
   if (preferences.mode === 'free') return Array.from({ length: 5 }, (_, index) => {
-    const instant = window.start + (window.end - window.start) * index / 4
+    const instant = Math.round(timeAtPosition(index * 25, window))
     return { instant, tier: 'major', offset: DateTime.fromMillis(instant, { zone }).offset, repeated: false }
   })
   const first = DateTime.fromMillis(window.start, { zone }), last = DateTime.fromMillis(window.end, { zone })
@@ -89,7 +90,7 @@ export function focusRulerLabels(ticks: readonly FocusRulerTick[], window: Focus
   const accepted: Array<{ instant: number; x: number }> = []
   const margin = Math.min(36, width / 2)
   for (const tick of [...ticks].sort((a, b) => order[a.tier] - order[b.tier] || a.instant - b.instant)) {
-    const x = Math.max(margin, Math.min(width - margin, (tick.instant - window.start) / (window.end - window.start) * width))
+    const x = Math.max(margin, Math.min(width - margin, timePosition(tick.instant, window) / 100 * width))
     if (accepted.every(label => Math.abs(label.x - x) >= 72)) accepted.push({ instant: tick.instant, x })
   }
   return new Set(accepted.map(label => label.instant))

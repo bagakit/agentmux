@@ -60,6 +60,8 @@ import { focusLanesByContext, uniqueFocusLane, type FocusHierarchyFacts, type Fo
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { FOCUS_WINDOW_HOURS, HOUR_MS, focusTimeSegments, focusTimeWindow, focusWheelTimeDelta, focusWindowLabel, focusWorkSegment, type FocusTimeSegment, type FocusTimeWindow } from '../lib/focus-time-window'
 import { timePosition as focusTimePosition } from '../lib/timeline-scale'
+import { FocusTimelineConnections } from './FocusTimelineConnections'
+import { TimelineScaleControl, useTimelineCompression } from './TimelineScaleControl'
 import { TimelineBand, TimelineGrid, TimelineRuler } from './TimelineRuler'
 
 const voiceIcon = {
@@ -571,7 +573,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     onFocus: (event: React.FocusEvent<HTMLElement>) => onEvent(track.key, key, facts(), event.currentTarget, true),
     onBlur: () => onDismiss(key)
   })
-  return <div className="recent-focus__track" data-focus-timeline-id={sessionId} data-focus-current={selected || undefined} data-history-only={!context ? 'true' : undefined}>
+  return <div className="recent-focus__track" data-focus-timeline-id={sessionId} data-focus-timeline-key={context ? focusContextIdentityKey(context.hostId, sessionId) : undefined} data-focus-current={selected || undefined} data-history-only={!context ? 'true' : undefined}>
     <TimelineBand>
       {workingBand && <path data-band="working" d={workingBand} />}
       {segments.length > 0 && <path data-band="visits" d={segments.map(({ left, width }) =>
@@ -818,6 +820,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const windowChoice = useAppStore(state => state.focusTimelineWindow)
   const saveWindow = useAppStore(state => state.setFocusTimelineWindow)
   const hours = windowChoice.hours
+  const [compression, setCompression] = useTimelineCompression('focus')
+  const pageHours = hours * (3 * compression + 1) / 4
   // Pan locally and persist only the settled window. An explicit choice always
   // wins over a pending wheel burst, including a return to a live Now.
   const [pan, setPan] = useState<number | null>(null)
@@ -946,7 +950,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const viewportRef = useRef<HTMLDivElement>(null)
   const [scaleWidth, setScaleWidth] = useState(0)
   const headerRef = useRef<HTMLElement>(null)
-  const viewportIntent = useRef({ hours, now, anchor }); viewportIntent.current = { hours, now, anchor }
+  const viewportIntent = useRef({ hours, now, anchor, pageHours })
+  viewportIntent.current = { hours, now, anchor, pageHours }
   useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
@@ -959,7 +964,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         && timeRect && event.clientX >= timeRect.left && event.clientX <= timeRect.right
       if (!namedTimeTarget && !blankTimeTarget) return
       const width = timeRect?.width ?? 0
-      const movement = focusWheelTimeDelta(event, width, viewportIntent.current.hours)
+      const movement = focusWheelTimeDelta(event, width, event.deltaMode === 2 ? viewportIntent.current.pageHours : viewportIntent.current.hours)
       if (!movement) return
       event.preventDefault()
       const at = (pendingPan.current?.at ?? viewportIntent.current.anchor ?? viewportIntent.current.now) + movement
@@ -1194,7 +1199,9 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     return () => { cancel(); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); window.removeEventListener('pointercancel', cancel); window.removeEventListener('blur', stop) }
   }, [visible, maximum, minimum, saveHeight])
   const effectiveAnchor = anchor ?? now
-  const range = useMemo(() => focusTimeWindow(effectiveAnchor, hours), [effectiveAnchor, hours])
+  const range = useMemo(() => focusTimeWindow(effectiveAnchor, hours, compression), [effectiveAnchor, hours, compression])
+  const multiDay = compression > 1 && time.calendarDate(range.start) !== time.calendarDate(range.end)
+  const guideTime = useCallback((at: number) => multiDay ? `${time.shortDate(at)} ${time.clock(at)}` : time.clock(at), [multiDay, time])
   const tracks = useMemo(() => focusTimeSegments(entries, range, now), [entries, range, now])
   const workByReference = useMemo(() => {
     const result = new Map<string, FocusWorkFacts>()
@@ -1387,7 +1394,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     : historical ? null : latest.windowFrozen
     ? 'Automatic updates are paused. The current reading window is kept. Read latest records to open a new window.'
     : latest.observationError ? `Automatic updates unavailable: ${presentError(latest.observationError)} Existing records are kept.` : null
-  return <section ref={timelineRef} style={{ height: mode === 'collapsed' ? 28 : height, '--focus-name-width': `${nameWidth}px`, '--focus-track-height': `${TRACK_HEIGHT}px` } as CSSProperties} className="recent-focus" aria-label="Recent Focus" data-focus-project-scope={JSON.stringify(projectScope?.projects.map(project => project.id) ?? [])} data-mode={mode} data-ruler-mode={ruler.mode} data-time-zone={time.zone} data-read-source-count={nativeWindow.window.sourceCount} data-mounted-reader-count={nativeWindow.window.readerCount} data-native-record-count={nativeWindow.window.nativeCount} data-captured-record-count={nativeWindow.window.capturedCount} data-work-record-count={nativeWindow.window.workCount} data-read-bytes={nativeWindow.window.bytes} data-reading-trimmed={nativeWindow.window.trimmed || undefined} data-window-start={range.start} data-window-end={range.end}>
+  return <section ref={timelineRef} style={{ height: mode === 'collapsed' ? 28 : height, '--focus-name-width': `${nameWidth}px`, '--focus-track-height': `${TRACK_HEIGHT}px` } as CSSProperties} className="recent-focus" aria-label="Recent Focus" data-focus-project-scope={JSON.stringify(projectScope?.projects.map(project => project.id) ?? [])} data-mode={mode} data-compression={compression} data-ruler-mode={ruler.mode} data-time-zone={time.zone} data-read-source-count={nativeWindow.window.sourceCount} data-mounted-reader-count={nativeWindow.window.readerCount} data-native-record-count={nativeWindow.window.nativeCount} data-captured-record-count={nativeWindow.window.capturedCount} data-work-record-count={nativeWindow.window.workCount} data-read-bytes={nativeWindow.window.bytes} data-reading-trimmed={nativeWindow.window.trimmed || undefined} data-window-start={range.start} data-window-end={range.end}>
     {nativeWindow.readers}
     {mode !== 'collapsed' ? <div ref={nameResize.containerRef} className="recent-focus__name-column-resize" data-resizing={nameResize.isResizing} style={{ top: headerHeight + 8 }}>
       <div ref={nameHandleRef} className="recent-focus__name-separator" role="separator" tabIndex={0} aria-label="Resize timeline names" aria-orientation="vertical" aria-valuemin={FOCUS_TIMELINE_NAME_WIDTH_MIN} aria-valuemax={nameMaximum} aria-valuenow={nameWidth}
@@ -1418,11 +1425,11 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
       }}>
         {sourceStatus}
         {mode !== 'collapsed' ? <><FocusTimelineLegend active={documentVisible} reading={nativeWindow.window} sources={sources.size} serviceNotice={inputObservationNotice} latestIncomplete={!historical && latest.windowIncomplete} onRead={openInputRecords} /><IconButton data-focus-window-control type="button" aria-label="Locate current Context track" title="Scroll to the current Context without changing the time window" disabled={!currentContext || !currentTrackPresent} onClick={locateCurrentTrack}><ThemeActionLocateIcon size={12} /></IconButton><IconButton type="button" aria-label="View conversation records" aria-expanded={readerOpen} title={`Conversation records${inputName ? ` · ${inputName}` : ''}, including speech without a recorded time${inputObservationNotice ? ` · ${inputObservationNotice}` : ''}`} onClick={event => openInputRecords(event.currentTarget)}><ThemeObjectConversationIcon size={12} /></IconButton><TextInput data-focus-window-control type="datetime-local" className="recent-focus__date" aria-label="Focus history date and time" aria-invalid={dateError !== null} title={`Clock time in ${time.zone}`} value={dateDraft ?? time.dateInput(anchor ?? now)} onChange={event => inspectDate(event.target.value)} />
-        <button data-focus-window-control type="button" className="icon-button" aria-label="Previous focus window" onClick={() => inspectWindow((anchor ?? now) - hours * HOUR_MS)}><ThemeNavigationPreviousIcon size={12} /></button>
+        <button data-focus-window-control type="button" className="icon-button" aria-label="Previous focus window" onClick={() => inspectWindow((anchor ?? now) - pageHours * HOUR_MS)}><ThemeNavigationPreviousIcon size={12} /></button>
         <IconButton data-focus-window-control type="button" aria-label="Zoom out Focus timeline" title="Zoom out · wider time window" disabled={zoomIndex === FOCUS_WINDOW_HOURS.length - 1} onClick={() => setHours(FOCUS_WINDOW_HOURS[zoomIndex + 1]!)}><ThemeActionZoomOutIcon size={12} /></IconButton>
-        <select data-focus-window-control aria-label="Focus window size" value={hours} onChange={event => setHours(Number(event.target.value))}>{FOCUS_WINDOW_HOURS.map(size => <option key={size} value={size}>{focusWindowLabel(size)}</option>)}</select>
+        <select data-focus-window-control aria-label="Focus window size" value={hours} onChange={event => setHours(Number(event.target.value))}>{FOCUS_WINDOW_HOURS.map(size => <option key={size} value={size}>{focusWindowLabel(size * (3 * compression + 1) / 4)}</option>)}</select>
         <IconButton data-focus-window-control type="button" aria-label="Zoom in Focus timeline" title="Zoom in · narrower time window" disabled={zoomIndex === 0} onClick={() => setHours(FOCUS_WINDOW_HOURS[zoomIndex - 1]!)}><ThemeActionZoomInIcon size={12} /></IconButton>
-        <button data-focus-window-control type="button" className="icon-button" aria-label="Next focus window" onClick={() => inspectWindow((anchor ?? now) + hours * HOUR_MS)}><ThemeNavigationNextIcon size={12} /></button>
+        <button data-focus-window-control type="button" className="icon-button" aria-label="Next focus window" onClick={() => inspectWindow((anchor ?? now) + pageHours * HOUR_MS)}><ThemeNavigationNextIcon size={12} /></button>
         <button data-focus-window-control type="button" className="recent-focus__now" aria-label="Return to current focus window" aria-pressed={anchor === null} onClick={() => { setNow(Date.now()); inspectWindow(null) }}>Now</button></> : null}
         {mode !== 'collapsed' && <TimelineKeyframeSettings />}
         {mode !== 'collapsed' ? <FocusTimelineRulerSettings active={documentVisible} preferences={ruler} onChange={saveRuler} dateChoice={dateChoice} onSelectDate={inspectWindow} onCancelDate={() => setDateChoice(null)} /> : null}
@@ -1438,14 +1445,19 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         </div>}
         <TimelineGrid window={range} ticks={ticks} className="recent-focus__grid" />
         <div className="recent-focus__ruler" aria-label="Focus time ruler">
-          <span className="recent-focus__gutter" title={time.zone}>Context <small>{focusWindowLabel(hours)}</small></span>
-          <TimelineRuler viewport={viewportRef} readTime={time.clock} window={range} ticks={ticks} className="recent-focus__time-scale" tickClassName="recent-focus__tick"
+          <span className="recent-focus__gutter" title={time.zone}>
+            <span className="recent-focus__axis-title">Context</span>
+            <small>{focusWindowLabel(pageHours)}</small>
+            <TimelineScaleControl value={compression} onChange={setCompression} historyHours={hours * .75} />
+          </span>
+          <TimelineRuler viewport={viewportRef} readTime={guideTime} window={range} ticks={ticks} className="recent-focus__time-scale" tickClassName="recent-focus__tick"
             title={`Scroll horizontally or Shift+scroll to browse time · ${time.zone}`} describe={tick => time.detailed(tick.instant)}
-            label={tick => tickLabels.has(tick.instant) ? <>{time.minuteClock(tick.instant)}{tick.repeated ? <small>{focusUtcOffset(tick.offset)}</small> : null}</> : null}>
+            label={tick => tickLabels.has(tick.instant) ? <>{multiDay && (tick.tier === 'major' || tick === ticks[0]) && <small>{time.shortDate(tick.instant)} </small>}{time.minuteClock(tick.instant)}{tick.repeated ? <small>{focusUtcOffset(tick.offset)}</small> : null}</> : null}>
             {position >= 0 && position <= 100 ? <span className="recent-focus__playhead recent-focus__playhead--ruler" data-now={now} style={{ left: `${position}%` }} aria-label={`Current time ${clock(now)}`} /> : null}
           </TimelineRuler>
         </div>
         <div className="recent-focus__tracks">
+          {documentVisible && <FocusTimelineConnections />}
           {projects.map(project => <FocusTimeProject key={project.key} project={project} registered={registeredProjects.has(project.key)} currentContext={currentContext} onCurrentPresence={onCurrentPresence} onEvent={inspectEvent} onEventChanged={eventChanged} messagesByTrack={messagesByTrack} messagesByReference={messagesByReference} recordedMessageTracks={recordedMessageTracks} workByReference={workByReference} observeWork={observeWork} observing={documentVisible} window={range} now={now} scaleWidth={scaleWidth} lanesByContext={lanesByContext} time={time} onSelect={selectContext} onPreview={inspectMessage} onDismiss={dismissMessage} onInspect={inspectObservation} onInspectWork={inspectWorkObservation} />)}
         </div>
         <p className="recent-focus__empty">{projectScope?.projects.length ? 'No visible records for this project scope in this window.' : 'No visible records in this window.'} Use meaning and coverage to see what has been read.</p>

@@ -1,0 +1,26 @@
+/* The name column carries entity relationships; empty tracks keep the
+   entire name width. No coordinate or input area on the time scale moves. */
+.recent-focus__tracks { position: relative; isolation: isolate; }
+.recent-focus__connections {
+  position: absolute;
+  top: 0;
+  left: calc(var(--focus-name-width, 180px) - 32px);
+  z-index: 3;
+  width: 28px;
+  height: 100%;
+  overflow: visible;
+  color: var(--text-2);
+  pointer-events: none;
+}
+.recent-focus__tracks:has(> .recent-focus__connections .focus-creation-edge) .recent-focus__gutter {
+  padding-inline-end: 32px;
+}
+.recent-focus__connection-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5px;
+}
+.recent-focus__connections[data-preview] .focus-creation-edge:not([data-preview]) { opacity: .38; }
+.focus-creation-edge[data-preview] .recent-focus__connection-line { stroke-width: 2px; }

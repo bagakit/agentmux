@@ -1,5 +1,5 @@
 import type { AgentFocusHistoryEntry } from './agent-focus'
-import { timePosition, type TimeWindow } from './timeline-scale'
+import { timelineCompression, timePosition, type TimeWindow } from './timeline-scale'
 
 export const FOCUS_WINDOW_HOURS = [0.5, 1, 2, 4, 6, 8, 12, 18, 24, 36, 48] as const
 export type FocusTimelineWindow = Readonly<{ hours: number; anchor: number | null }>
@@ -16,14 +16,21 @@ export function restoreFocusTimelineWindow(value: unknown): FocusTimelineWindow 
 }
 
 export function focusWindowLabel(hours: number): string {
-  return hours < 1 ? `${hours * 60}m` : hours > 24 ? `${hours / 24}d` : `${hours}h`
+  if (hours * 60 % 1 !== 0) return `${hours * 60}m`
+  if (hours >= 1 && hours * 4 % 1 !== 0) return `${Math.floor(hours)}h${(hours % 1) * 60}m`
+  return hours < 1 ? `${hours * 60}m` : hours > 24 && hours % 12 === 0 ? `${hours / 24}d` : `${hours}h`
 }
 export type FocusTimeWindow = TimeWindow
 export type FocusTimeSegment = AgentFocusHistoryEntry & { end: number | undefined; left: number; width: number | undefined }
 export type FocusWorkSegment = { enteredAt: number; left: number; width: number }
 export const HOUR_MS = 60 * 60 * 1000
 
-export function focusTimeWindow(anchor: number, hours: number): FocusTimeWindow {
+export function focusTimeWindow(anchor: number, hours: number, scale = 1): FocusTimeWindow {
+  const compression = timelineCompression(scale)
+  if (compression > 1) return {
+    start: Math.max(-8.64e15, anchor - hours * HOUR_MS * 3 / 4 * compression),
+    end: anchor + hours * HOUR_MS / 4, anchor, compression
+  }
   return { start: anchor - hours * HOUR_MS * 3 / 4, end: anchor + hours * HOUR_MS / 4 }
 }
 

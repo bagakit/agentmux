@@ -44,6 +44,8 @@
   .recent-focus__controls .recent-focus__coverage-button span { display: none; }
   .recent-focus__controls .recent-focus__date { width: 150px; }
   .recent-focus__controls { gap: 1px; }
+  .recent-focus__controls select { field-sizing: content; min-width: 41px; max-width: 55px; padding-inline: 1px; }
+  .recent-focus__controls .icon-button { width: 21px; }
 }
 .recent-focus__now { cursor: pointer; }
 .recent-focus__now[aria-pressed='true'] { color: var(--green); }
@@ -447,4 +449,16 @@
 @media (max-height: 680px) {
   .recent-focus__event-preview[data-story] .timeline-film-screen { height: clamp(72px, 17vh, 115px); }
   .recent-focus__story-line .recent-focus__event-excerpt { -webkit-line-clamp: 2; }
+}
+
+.recent-focus__ruler > .recent-focus__gutter { container: focus-scale / inline-size; }
+.recent-focus__ruler .recent-focus__axis-title { margin-inline-end: auto; }
+.recent-focus__ruler .timeline-scale { height: 19px; }
+@container focus-scale (width < 144px) {
+  .recent-focus__axis-title { display: none; }
+}
+@container focus-scale (width < 108px) {
+  .timeline-scale > svg:first-child { display: none; }
+  .recent-focus__ruler small { display: none; }
+  .recent-focus__ruler .timeline-scale { width: 100%; }
 }

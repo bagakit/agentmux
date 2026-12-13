@@ -1,5 +1,6 @@
 import { conversationA2ANotificationId } from '@agentmux/core/conversation'
 import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { timePosition } from './timeline-scale'
 import type { FocusTimeWindow } from './focus-time-window'
 import { layoutTimelineMarkers, TIMELINE_MARKER_SIZE } from './timeline-marker-layout'
 
@@ -26,7 +27,7 @@ export type FocusMessageMarker = {
 export function focusMessageMarkers(records: readonly ConversationRecord[], window: FocusTimeWindow, scaleWidth: number): FocusMessageMarker[] {
   const span = window.end - window.start
   const timed = records.filter(record => record.recordedAt !== undefined && Number.isFinite(record.recordedAt))
-  return layoutTimelineMarkers(timed.map(record => ({ fraction: span > 0 ? (record.recordedAt! - window.start) / span : .5, member: record })), scaleWidth)
+  return layoutTimelineMarkers(timed.map(record => ({ fraction: span > 0 ? timePosition(record.recordedAt!, window) / 100 : .5, member: record })), scaleWidth)
     .map(group => ({ records: group.members, fraction: group.fraction, anchorFraction: group.anchorFraction,
       startAt: Math.min(...group.members.map(record => record.recordedAt!)), endAt: Math.max(...group.members.map(record => record.recordedAt!)) }))
 }

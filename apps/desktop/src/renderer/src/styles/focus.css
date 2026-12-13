@@ -1,6 +1,7 @@
 @import './focus-context.css';
 @import './focus-task-list.css';
 @import './recent-focus.css';
+@import './focus-timeline-connections.css';
 @import './focus-toolbar.css';
 .focus-search-segments { flex: none; display: flex; align-items: center; gap: 3px; min-height: 32px; padding: 3px 8px; border-bottom: 1px solid var(--line-soft); background: var(--surface-0); overflow-x: auto; scrollbar-width: none; }
 .focus-search-segments::-webkit-scrollbar { display: none; }

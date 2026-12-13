@@ -224,6 +224,7 @@ import { observeMoteContextOperation } from './lib/mote-context-observation'
 import { sessionPresentationById, uniqueSessionPresentation, selectedAgentSession, agentSessionPresentationIndex, replaceSessionPresentation, sessionPresentationReplacementPosition } from './lib/session-presentation'
 import { SessionTimelineGaps } from './lib/session-timeline-gaps'
 import { observeFocusHistoryIdentity } from './lib/focus-history-identity'
+import { restoreTimelineScales, timelineCompression, type TimelineSurface } from './lib/timeline-scale'
 import { DEFAULT_FOCUS_WINDOW, restoreFocusTimelineWindow, type FocusTimelineWindow } from './lib/focus-time-window'
 import { clampFocusTimelineHeight, FOCUS_TIMELINE_HEIGHT_DEFAULT } from './lib/focus-timeline-height'
 import { clampFocusTimelineNameWidth, FOCUS_TIMELINE_NAME_WIDTH_DEFAULT } from './lib/focus-timeline-name-width'
@@ -1737,6 +1738,8 @@ export type AppState = GitReadingActions & {
   setFocusTimelineNameWidth(width: number): void
   focusTimelineHeight: number
   setFocusTimelineHeight(height: number): void
+  timelineScales: Record<TimelineSurface, number>
+  setTimelineScale(surface: TimelineSurface, value: number): void
   focusTimelineWindow: FocusTimelineWindow
   setFocusTimelineWindow(window: FocusTimelineWindow): void
   focusTimelineRuler: FocusRulerPreferences
@@ -5553,6 +5556,7 @@ type PersistedAppState = {
   surveySidebarCollapsed?: boolean
   surveySidebarWidth?: number
   focusTimelineHeight?: number
+  timelineScales?: Record<TimelineSurface, number>
   focusTimelineWindow?: FocusTimelineWindow
   focusTimelineRuler?: FocusRulerPreferences
   inputHistoryBlockedPhrases?: Readonly<Record<string, true>>
@@ -5627,6 +5631,7 @@ export type RestoredUiState = Pick<
   | 'focusTaskLayout'
   | 'focusTimelineNameWidth'
   | 'focusTimelineHeight'
+  | 'timelineScales'
   | 'focusTimelineWindow'
   | 'focusTimelineRuler'
   | 'inputHistoryBlockedPhrases'
@@ -5736,6 +5741,7 @@ export function restorePersistedUiState(
   | 'focusTaskLayout'
   | 'focusTimelineNameWidth'
   | 'focusTimelineHeight'
+  | 'timelineScales'
   | 'focusTimelineWindow'
   | 'focusTimelineRuler'
     | 'inputHistoryBlockedPhrases'
@@ -5769,6 +5775,7 @@ export function restorePersistedUiState(
     focusTaskLayout: openingView === 'list' || openingView !== 'cards' && persisted.focusTaskLayout === 'list' ? 'list' : 'cards',
     focusTimelineNameWidth: clampFocusTimelineNameWidth(persisted.focusTimelineNameWidth),
     focusTimelineHeight: clampFocusTimelineHeight(persisted.focusTimelineHeight),
+    timelineScales: restoreTimelineScales(persisted.timelineScales),
     focusTimelineWindow: restoreFocusTimelineWindow(persisted.focusTimelineWindow),
     focusTimelineRuler: restoreFocusRuler(persisted.focusTimelineRuler),
     inputHistoryBlockedPhrases: restoreInputHistoryBlockedPhrases(persisted.inputHistoryBlockedPhrases),
@@ -5924,6 +5931,7 @@ function workbenchSaveSources(state: AppState) {
     focusTaskLayout: state.focusTaskLayout,
     focusTimelineNameWidth: state.focusTimelineNameWidth,
     focusTimelineHeight: state.focusTimelineHeight,
+    timelineScales: state.timelineScales,
     focusTimelineWindow: state.focusTimelineWindow,
     focusTimelineRuler: state.focusTimelineRuler,
     inputHistoryBlockedPhrases: state.inputHistoryBlockedPhrases,
@@ -8817,6 +8825,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   focusTimelineHeight: FOCUS_TIMELINE_HEIGHT_DEFAULT,
   setFocusTimelineHeight(height) { set({ focusTimelineHeight: clampFocusTimelineHeight(height) }) },
+  timelineScales: restoreTimelineScales(null),
+  setTimelineScale(surface, value) {
+    const prior = get().timelineScales
+    if (value !== timelineCompression(value) || prior[surface] === value) return
+    set({ timelineScales: { ...prior, [surface]: value } })
+  },
   focusTimelineWindow: DEFAULT_FOCUS_WINDOW,
   setFocusTimelineWindow(window) {
     const prior = get().focusTimelineWindow

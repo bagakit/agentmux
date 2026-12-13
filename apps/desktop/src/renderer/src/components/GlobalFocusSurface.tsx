@@ -26,7 +26,7 @@ import { focusAgentCreations, focusCreationDirectory, focusSelectedCreations } f
 import { collaborationSubjectKey } from '../lib/agent-collaboration'
 import { AgentCollaborationMap } from './AgentCollaborationMapEntry'
 import { rememberFocusCardPlacement } from './FocusCardConnections'
-import { FocusCardRelations } from './FocusCardRelations'
+import { FocusCardRelations, FocusRelationScope } from './FocusCardRelations'
 import { createFocusCardViewport, FocusContextCards } from './FocusContextCards'
 import { useFocusHierarchy } from '../lib/use-focus-hierarchy'
 import { deriveFocusProjectLanes, deriveRetainedFocusProjects, focusProjectMembers, retainedFocusProjectVisits, isRecentFocusProject, focusWorkspaceProject, focusProjectKey, focusLanesByContext, type FocusProjectLane } from '../lib/focus-project-lanes'
@@ -666,8 +666,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const filteredIds = useShallow((rows: readonly FocusContext[]) => new Set(rows.map(row => focusTopicContextKey(row.hostId, row.id))))(filtered)
   const selectedCreationKey = mapContext ? focusTopicContextKey(mapContext.hostId, mapContext.id) : undefined
   const showCardRelations = !list || Object.values(groupPinPreferences).some(pins => pins.length > 0)
-  const cardRelations = useMemo(() => showCardRelations && selectedCreationKey ? focusSelectedCreations(creation, selectedCreationKey, filteredIds) : undefined,
-    [showCardRelations, creation, selectedCreationKey, filteredIds])
+  const relationSubject = mapContext ?? currentContext
+  const relationKey = relationSubject && focusContextIdentityKey(relationSubject.hostId, relationSubject.id)
+  const relations = useMemo(() => relationKey && visible ? focusSelectedCreations(creation, relationKey, filteredIds) : undefined,
+    [creation, relationKey, filteredIds, visible])
+  const cardRelations = showCardRelations && selectedCreationKey ? relations : undefined
   const selectedContextKey = agentReveal && revealedContext ? focusContextIdentityKey(revealedContext.context.hostId, revealedContext.context.id)
     : addressedContext ? focusContextIdentityKey(addressedContext.hostId, addressedContext.id)
     : sourceSelection ? focusContextIdentityKey(sourceSelection.context.hostId, sourceSelection.context.id) : undefined
@@ -1151,6 +1154,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       </div>
     </FocusToolbar>
     {workspaceVisible ? <SourceCloseFeedback active placement="focus-toolbar" /> : null}
+    <FocusRelationScope creations={relations} contexts={executionRows} runtimeByHost={sourceFacts.runtimeByHost}
+      selected={visible && documentActive && relationKey && filteredIds.has(relationKey) ? relationSubject ?? undefined : undefined}
+      cards={boardActive && !list && !!selectedCreationKey}>
     <div ref={focusLayoutRef} className="global-focus-layout" data-addressing-map={mapMode || undefined}>
       <div className="global-board-main global-focus-main" data-agent-reveal={!mapMode && !workfaceScan && agentReveal ? true : undefined}>
       {sourceFacts.readers}
@@ -1223,7 +1229,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCardPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
             {hasBoardLanes || leadingResults ? <FocusProjectLanes resourceMenus onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} selection={deriveSelection} origin={slot.origin} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
               rowsOverlay={boardActive && (cardRelations?.edges.length || !list && selectedCreationKey && filteredIds.has(selectedCreationKey))
-                ? <FocusCardRelations creations={cardRelations} contexts={executionRows} selected={selectedCreationKey && filteredIds.has(selectedCreationKey) ? mapContext : undefined} list={list} runtimeByHost={sourceFacts.runtimeByHost} /> : null} /> : null}
+                ? <FocusCardRelations list={list} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && sortedCoordination.length === 0 ? <p className="focus-project-lanes__empty">
               <span>No contexts match these local filters.</span>
               {trimmedQuery && locationsMatchCount > 0 ? <button type="button" className="focus-project-lanes__switch" onClick={() => setManualSegment('locations')}>View {locationsMatchCount} {locationsMatchCount === 1 ? 'location' : 'locations'}</button> : null}
@@ -1303,6 +1309,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     <div ref={setMapReading} className="focus-map-reading" hidden={!mapMode || !showingContexts} />
     <div className="focus-addressing-history" hidden={mapMode}><RecentFocusTimeline projectScope={timelineProjectScope} onToggleProjectScope={!filters.projects.length && timelineProject ? toggleTimelineProjects : undefined} entries={executionHistory} currentSessionId={selectedId} currentContext={currentContext} contexts={executionRows} orderSubjects={orderSubjects} lanes={timelineLanes} hierarchy={facts} onSelect={focusExecutionSession} onSelectContext={selectTimelineContext} onReveal={revealFocusRecord} historyWindowRequest={historyWindowRequest} catalogue={catalogue} visible={visible}
       sourceStatus={sourceStatus} /></div>
+    </FocusRelationScope>
     {visible && requestId ? <AttentionRequestPanel sessionId={requestId} onClose={() => setRequestId(null)} onReturnFocus={() => {
       if (useAppStore.getState().mainSurface === 'agents') searchRef.current?.focus()
     }} onSessionChange={focusExecutionSession} /> : null}
