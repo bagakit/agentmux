@@ -194,15 +194,15 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   const unconfirmedUsage = () => ({ metricsDiagnostic: { code: 'NATIVE_HISTORY_METRICS_SOURCE_UNCONFIRMED',
     message: 'The native usage source or history boundary is unconfirmed. The original record remains readable.' } })
 
-  function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, rollout: SavedRollout): object {
+  function usageOrigin(record: Record<string, unknown>, payload: Record<string, unknown>, rollout: SavedRollout) {
     const { nativeSessionId, usage: scope } = rollout
-    if (!scope) return unconfirmedUsage()
+    if (!scope) return 'unconfirmed'
     const { sessionId, firstOrdinal } = scope
     // A child can inherit records already stamped with its own thread/session pair.
     // Its first ordinal is inclusive. Never substitute a file offset or a page index.
     if (firstOrdinal !== undefined || record.ordinal !== undefined) {
-      if (!ordinal(record.ordinal)) return unconfirmedUsage()
-      if (firstOrdinal !== undefined && record.ordinal < firstOrdinal) return {}
+      if (!ordinal(record.ordinal)) return 'unconfirmed'
+      if (firstOrdinal !== undefined && record.ordinal < firstOrdinal) return 'inherited'
     }
     // SessionMeta.id is a ThreadId. A spawned thread may share SessionMeta.session_id
     // with its parent, so neither identifier alone can qualify a split-ID counter.
@@ -210,9 +210,16 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     if ((payload.thread_id !== undefined && payload.thread_id !== nativeSessionId) ||
       (payload.session_id !== undefined && payload.session_id !== sessionId) ||
       (counter && sessionId !== nativeSessionId && (payload.thread_id === undefined || payload.session_id === undefined))) {
-      return unconfirmedUsage()
+      return 'unconfirmed'
     }
-    if (!counter) {
+    return 'own'
+  }
+
+  function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, rollout: SavedRollout): object {
+    const origin = usageOrigin(record, payload, rollout)
+    if (origin === 'unconfirmed') return unconfirmedUsage()
+    if (origin === 'inherited') return {}
+    if (record.type !== 'token_usage_record') {
       if (payload.type === 'task_started') return payload.turn_id
         ? normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn', turnStart: true } }) : {}
       return payload.duration_ms === undefined ? {} : normalizeSessionHistoryMetrics({
@@ -351,6 +358,28 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       nativeItem.type === 'UserMessage' && typeof nativeItem.id === 'string' && nativeItem.id.length > 0 && Array.isArray(nativeItem.content)
   }
 
+  // These ResponseItems carry the full native envelope in history. Keep its
+  // eligibility unconfirmed, even when the client-side invocation is explicit.
+  function clientTool(payload: Record<string, unknown>): NativeHistoryPart<Text> | undefined {
+    const { type, call_id: callId } = payload
+    if (typeof callId !== 'string' || !callId.trim()) return
+    if (type === 'local_shell_call') {
+      const action = object(payload.action)
+      // A local shell invocation returns an ordinary function_call_output.
+      if ((payload.execution === undefined || payload.execution === 'client') && action.type === 'exec' &&
+        Array.isArray(action.command) && action.command.every(isNativeText)) {
+        return { kind: 'tool-call', callId, name: 'local_shell', input: nativeJsonStringify(payload) }
+      }
+    }
+    if (payload.execution !== 'client') return
+    if (type === 'tool_search_call' && isNativeText(object(payload.arguments).query)) {
+      return { kind: 'tool-call', callId, name: 'tool_search', input: nativeJsonStringify(payload) }
+    }
+    if (type === 'tool_search_output' && payload.status === 'completed' && Array.isArray(payload.tools)) {
+      return { kind: 'tool-result', callId, name: 'tool_search', output: nativeJsonStringify(payload) }
+    }
+  }
+
   function item(record: Record<string, unknown>, start: number, rollout: SavedRollout, projectQuestion = true, final?: FinalSpeech<Text>, retainedContext = false): SavedNativeItem<Text> | null {
     const { nativeSessionId, paginated } = rollout
     const payload = object(record.payload), type = payload.type
@@ -451,7 +480,10 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       parts = [{ kind: 'text', text: text(payload.message) }]
     } else if (record.type === 'event_msg' && type === 'token_count') return null
     else if (record.type === 'compacted' && isNativeText(payload.message)) { parts = [{ kind: 'text', text: payload.message }]; contentEligibility = 'private' }
-    else parts = [{ kind: 'text', text: nativeJsonStringify(payload) }]
+    else {
+      const tool = record.type === 'response_item' ? clientTool(payload) : undefined
+      parts = [tool ?? { kind: 'text', text: nativeJsonStringify(payload) }]
+    }
     // The saved rollout spells the native text part input_text. Reuse the same
     // complete-reply protocol as indexed history without changing original parts.
     const userContent = canonicalUser ? nativeItem.content : payload.content
@@ -462,10 +494,16 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     const id = final?.nativeItemId ?? codexTurnRecordId(record, start)
     const turnOutcome = codexTurnOutcome(record, nativeSessionId)
     const directTurnId = typeof payload.turn_id === 'string' && payload.turn_id.length > 0 ? payload.turn_id : undefined
-    const metadata = record.type === 'response_item' && (type === 'message' || type === 'agent_message') ? object(payload.internal_chat_message_metadata_passthrough) : {}
-    const messageTurnId = typeof metadata.turn_id === 'string' && metadata.turn_id.length > 0 ? metadata.turn_id : undefined
+    const tool = !!mcpParts || parts[0]?.kind === 'tool-call' || parts[0]?.kind === 'tool-result'
+    const metadata = record.type === 'response_item' && (tool || type === 'message' || type === 'agent_message')
+      ? object(payload.internal_chat_message_metadata_passthrough) : {}
+    const metadataTurnId = typeof metadata.turn_id === 'string' && metadata.turn_id.length > 0 ? metadata.turn_id : undefined
     // Conflicting native facts cannot assign this original record to either turn.
-    const turnId = directTurnId && messageTurnId && directTurnId !== messageTurnId ? undefined : directTurnId ?? messageTurnId
+    const conflict = directTurnId && metadataTurnId && directTurnId !== metadataTurnId
+    const turnId = conflict ? undefined : directTurnId ?? metadataTurnId
+    // A conflicting tool is not an untagged timing boundary for the active turn.
+    const unconfirmedTool = tool && (conflict || payload.turn_id != null && !directTurnId ||
+      metadata.turn_id != null && !metadataTurnId || usageOrigin(record, payload, rollout) !== 'own')
     const input = canonicalUser && typeof nativeItem.client_id === 'string' && nativeItem.client_id.length > 0
       ? { source: { providerId: 'codex', nativeSessionId }, semanticItemId: nativeItem.id as string, turnId: payload.turn_id as string, clientCorrelation: nativeItem.client_id } : undefined
     const invocation = nativeConversationProvenance(parts, { providerId: 'codex', nativeSessionId })
@@ -476,6 +514,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ...(record.type === 'token_usage_record' || record.type === 'event_msg' &&
         (type === 'task_started' || type === 'task_complete' || type === 'turn_aborted')
         ? { recordPurpose: 'system-event' as const, ...metrics(record, payload, rollout) } : {}),
+      ...(unconfirmedTool ? unconfirmedUsage() : {}),
       ...(conversation ? { conversation } : {}),
       ...(collaboration === undefined ? {} : { collaboration }),
       ...(conversationDiagnostic === undefined ? {} : { conversationDiagnostic }),
