@@ -9,6 +9,8 @@
   border-radius: var(--radius);
   background: var(--surface-0);
 }
+/* Resolve cqw at the scroller, before each clip sets its own query container. */
+@property --goal-time-gutter { syntax: '<length>'; inherits: true; initial-value: 0px; }
 .goal-execution-time__rows {
   --goal-time-gutter: clamp(154px, 32cqw, 286px);
   --goal-time-inset: 16px;
@@ -173,15 +175,19 @@ button.goal-execution-time__task {
 .goal-execution-time__task:focus-visible .goal-execution-time__metadata:has(+ .goal-execution-time__activity-focus) { display: none; }
 .goal-execution-time__short-request {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
+  bottom: 4px;
   right: 0;
-  padding-inline-start: 5px;
+  padding-left: 5px;
   overflow: hidden;
   color: var(--text-2);
-  font-size: var(--fs-meta);
+  font: 500 var(--fs-micro)/14px var(--font-sans);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.goal-execution-time__short-request[data-before] {
+  left: 0;
+  padding: 0 5px 0 0;
+  text-align: right;
 }
 @container (width < 1040px) {
   .goal-execution-time__open,

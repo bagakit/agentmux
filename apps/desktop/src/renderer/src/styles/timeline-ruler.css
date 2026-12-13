@@ -1,35 +1,9 @@
-.timeline-band {
-  position: absolute;
-  height: 16px;
-  pointer-events: none;
-  overflow: visible;
-}
-.timeline-band path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
-}
+@import '../timeline/styles.css';
+
 .timeline-guide {
-  position: absolute;
-  top: 0;
-  width: 0;
-  z-index: 2;
-  pointer-events: none;
-  border-inline-start: 1px dashed color-mix(in srgb, var(--text) 60%, transparent);
-}
-.timeline-guide::before {
-  position: absolute;
-  top: 0;
-  left: -1px;
-  transform: translateX(var(--guide-left));
-  width: var(--guide-width);
-  text-align: center;
-  border-radius: var(--radius-sm);
-  background: var(--text);
-  color: var(--surface-0);
-  font: 600 var(--fs-micro)/18px var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  content: attr(data-clock);
+  --timeline-ink: var(--text);
+  --timeline-paper: var(--surface-0);
+  --timeline-radius: var(--radius-sm);
+  --timeline-size: var(--fs-micro);
+  --timeline-font: var(--font-sans);
 }

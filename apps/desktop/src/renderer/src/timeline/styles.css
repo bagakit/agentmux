@@ -1,0 +1,57 @@
+.timeline-ruler {
+  position: relative;
+  height: 24px;
+  font: 500 var(--timeline-size, 11px)/20px var(--timeline-font, system-ui);
+  font-variant-numeric: tabular-nums;
+}
+.timeline-tick {
+  position: absolute;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.timeline-tick[data-tick-edge='start'] { transform: none; }
+.timeline-tick[data-tick-edge='end'] { transform: translateX(-100%); }
+.timeline-grid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke: currentColor;
+  opacity: .15;
+  pointer-events: none;
+}
+.timeline-band {
+  position: absolute;
+  height: 16px;
+  pointer-events: none;
+  overflow: visible;
+}
+.timeline-band path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.timeline-guide {
+  position: absolute;
+  top: 0;
+  width: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-inline-start: 1px dashed color-mix(in srgb, var(--timeline-ink, CanvasText) 60%, transparent);
+}
+.timeline-guide::before {
+  position: absolute;
+  top: 0;
+  left: -1px;
+  transform: translateX(var(--guide-left));
+  width: var(--guide-width);
+  text-align: center;
+  border-radius: var(--timeline-radius, 4px);
+  background: var(--timeline-ink, CanvasText);
+  color: var(--timeline-paper, Canvas);
+  font: 600 var(--timeline-size, 11px)/18px var(--timeline-font, system-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  content: attr(data-clock);
+}

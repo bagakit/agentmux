@@ -1,6 +1,6 @@
 import { useKeyframes, type Keyframe } from '../lib/timeline-keyframes'
 import { TimelineKeyframeSettings } from './TimelineKeyframeSettings'
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
@@ -69,7 +69,7 @@ const TIME_ZOOM_LEVELS = [1, 2, 4, 8, 16] as const
 
 function timelineExcerpt(text: string) {
   const line = text.slice(0, 512).replace(/\s+/gu, ' ').trim()
-  return text.length > 512 ? line + '…' : line
+  return line && text.length > 512 ? line + '…' : line
 }
 
 function participantIdentity(author: Pick<GoalPlanReviewer, 'kind' | 'id'> | undefined) {
@@ -192,7 +192,8 @@ export function goalExecutionRows(demand: TimelineSource, keyframes: readonly Ke
       fact.phase === 'executing' && observation?.semantic === 'active' && !observation.stale && observation.observedAt > from &&
       execution && !('target' in execution) && execution.hostId === workerHost &&
       execution.runId === attempt.workerRunId && execution.agentSessionId === attempt.workerAgentSessionId) {
-      row.active = { from, to: observation.observedAt, request: timelineExcerpt(attempt.requestText ?? attempt.text) }
+      const request = timelineExcerpt(attempt.requestText ?? '') || timelineExcerpt(attempt.text) || (nodeId ? timelineExcerpt(row.title) : '')
+      row.active = { from, to: observation.observedAt, request }
     }
     rows.set(timelineRowKey(row), row)
   }
@@ -433,11 +434,51 @@ function formatTimelineSpan(ms: number): string {
   return formatDuration(ms)
 }
 
+/** Bounds and event order depend on the records, never on zoom or text fit.
+ * Preserve receipt order and make a separate plotting order only when needed. */
+function timelineTracks(recorded: Row[], wholeGoal: GoalPlanNodeView | undefined, plannedStartAt: DemandRecord['plannedStartAt'], targetAt: DemandRecord['targetAt']) {
+  const rows: Row[] = wholeGoal && !recorded.length ? [{ id: `node:${wholeGoal.node.id}`, title: wholeGoal.node.title,
+    target: { nodeId: wholeGoal.node.id, wholeGoal: true }, events: [] }] : [...recorded]
+  if (plannedStartAt != null || targetAt != null) {
+    const schedule: Row = { id: 'goal-schedule', title: 'Goal schedule', events: [] }
+    if (plannedStartAt != null && targetAt != null && plannedStartAt <= targetAt) schedule.planned = { from: plannedStartAt, to: targetAt }
+    else {
+      if (plannedStartAt != null) schedule.events.push({ id: 'planned-start', at: plannedStartAt, label: 'Planned start', result: 'Saved planned start' })
+      if (targetAt != null) schedule.events.push({ id: 'planned-finish', at: targetAt, label: 'Target date', result: 'Saved target date' })
+    }
+    rows.unshift(schedule)
+  }
+  const ordered = new Map<Row, TimelineEvent[]>()
+  let start = Infinity, end = -Infinity, eventCount = 0, hasParticipant = false
+  for (const row of rows) {
+    eventCount += row.events.length
+    let previous = -Infinity, chronological = true
+    for (const event of row.events) {
+      if (event.at < previous) chronological = false
+      previous = event.at
+      start = Math.min(start, event.at)
+      end = Math.max(end, event.at)
+      if (event.participant) hasParticipant = true
+    }
+    if (!chronological) ordered.set(row, [...row.events].sort((left, right) => left.at - right.at))
+    const interval = row.active ?? row.planned
+    if (interval) { start = Math.min(start, interval.from); end = Math.max(end, interval.to) }
+  }
+  const hasTimes = Number.isFinite(start), span = end - start
+  const hasObserved = rows.some(row => Boolean(row.active))
+  const hasPlanned = rows.some(row => Boolean(row.planned))
+  const receiptOnly = Boolean(
+    wholeGoal && rows.length > 0 && rows.every(row => row.events.length > 0 && !row.target && !row.active && !row.planned) && (
+      (rows.length === 1 && rows[0]!.id !== 'goal-participation') || !hasTimes || span === 0
+    )
+  )
+  return { rows, ordered, start, end, hasTimes, span, eventCount, hasParticipant, hasObserved, hasPlanned, receiptOnly }
+}
+
 /** Merge hit areas, never timestamps. A report owns its actual time coordinate
  * and gets first choice of the free space beside it. No work span is extended. */
-function timelinePoints(events: TimelineEvent[], offset: (at: number) => number, plotWidth: number) {
+function timelinePoints(sorted: readonly TimelineEvent[], offset: (at: number) => number, plotWidth: number) {
   const points: EventPoint[] = []
-  const sorted = [...events].sort((left, right) => left.at - right.at)
   const film = sorted.find(event => event.frames?.length)
   const filmX = film && offset(film.at) * plotWidth / 100
   for (const event of sorted) {
@@ -512,7 +553,7 @@ function attemptGroups(rows: Row[], byId: ReadonlyMap<string, GoalPlanNodeView>)
 
 /** Only observed work makes a continuous stroke. Even a long chain of
  * acknowledgements stays discrete, with review outcomes on their own level. */
-function GoalOverview({ rows, offset }: { rows: readonly Row[]; offset: (at: number) => number }) {
+const GoalOverview = memo(function GoalOverview({ rows, offset }: { rows: readonly Row[]; offset: (at: number) => number }) {
   const marks = { receipt: '', report: '', pass: '', changes: '', confirmation: '', observed: '' }
   for (const row of rows) {
     if (row.active) marks.observed += `M${offset(row.active.from)} 13H${offset(row.active.to)}`
@@ -523,7 +564,7 @@ function GoalOverview({ rows, offset }: { rows: readonly Row[]; offset: (at: num
   }
   return <TimelineBand>{Object.entries(marks).map(([kind, path]) =>
     path && <path key={kind} data-band={kind} d={path} />)}</TimelineBand>
-}
+})
 
 function goalTimelineTicks(window: TimeWindow, zoom: number, plotWidth: number, label: Intl.DateTimeFormat): TimelineTick[] {
   const { start, end } = window, span = end - start
@@ -623,18 +664,17 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
 
   function rememberScroll() {
     const element = scroller.current
-    if (!element) return
+    if (!element) return 0
     const viewport = timeViewportWidth(element)
     const width = element.scrollWidth - element.clientWidth + viewport
     scrollReading.current = { center: (element.scrollLeft + viewport / 2) / width, top: element.scrollTop }
+    return width
   }
   function changeCompression(next: number) {
     // Keep the same time in the centre of a zoomed viewport. Exclude the
     // fixed insets on the two ends of the measured time ruler.
-    rememberScroll()
-    const element = scroller.current, reading = scrollReading.current
-    if (element && reading && plotWidth) {
-      const width = element.scrollWidth - element.clientWidth + timeViewportWidth(element)
+    const width = rememberScroll(), reading = scrollReading.current
+    if (width && reading && plotWidth) {
       const inset = (width - plotWidth) / 2
       const at = timeAtPosition((reading.center * width - inset) * 100 / plotWidth, window)
       reading.center = (inset + timePosition(at, { ...window, compression: next }) * plotWidth / 100) / width
@@ -750,18 +790,13 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   const keyframes = useKeyframes(goalKeyframeOwner(demand))
   const recorded = useMemo(() => goalExecutionRows(demand, keyframes), [keyframes, demand.id, demand.alignment, demand.plan, demand.delegations, demand.dispatches, demand.patrols, demand.responsibility, demand.approvalObservations])
   const wholeGoal = nodes.find(item => item.wholeGoal)
-  const rows: Row[] = wholeGoal && !recorded.length ? [{ id: `node:${wholeGoal.node.id}`, title: wholeGoal.node.title,
-    target: { nodeId: wholeGoal.node.id, wholeGoal: true }, events: [] }] : [...recorded]
   const { plannedStartAt, targetAt } = demand
-  if (plannedStartAt != null || targetAt != null) {
-    const schedule: Row = { id: 'goal-schedule', title: 'Goal schedule', events: [] }
-    if (plannedStartAt != null && targetAt != null && plannedStartAt <= targetAt) schedule.planned = { from: plannedStartAt, to: targetAt }
-    else {
-      if (plannedStartAt != null) schedule.events.push({ id: 'planned-start', at: plannedStartAt, label: 'Planned start', result: 'Saved planned start' })
-      if (targetAt != null) schedule.events.push({ id: 'planned-finish', at: targetAt, label: 'Target date', result: 'Saved target date' })
-    }
-    rows.unshift(schedule)
-  }
+  const { rows, ordered, start, end, hasTimes, span, eventCount, hasParticipant, hasObserved, hasPlanned, receiptOnly } = useMemo(
+    () => timelineTracks(recorded, wholeGoal, plannedStartAt, targetAt), [recorded, wholeGoal, plannedStartAt, targetAt])
+  const byId = useMemo(() => new Map(nodes.map(item => [item.node.id, item])), [nodes])
+  const groups = useMemo(() => attemptGroups(rows, byId), [rows, byId])
+  const window = useMemo(() => ({ start, end, compression: span >= 1000 ? compression : 1 }), [start, end, span, compression])
+  const offset = useCallback((at: number) => timePosition(at, window), [window])
   const currentRow = openEvent ? rows.find(row => timelineRowKey(row) === timelineRowKey(openEvent.row)) : undefined
   const currentEvent = currentRow?.events.find(event => event.id === openEvent?.event.id)
   const eventDetail = openEvent && (() => {
@@ -818,23 +853,6 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       </div>
     </>, 'empty', onlyRow)
   }
-  const byId = new Map(nodes.map(item => [item.node.id, item]))
-  let start = Infinity, end = -Infinity
-  for (const row of rows) {
-    for (const event of row.events) { start = Math.min(start, event.at); end = Math.max(end, event.at) }
-    const interval = row.active ?? row.planned
-    if (interval) { start = Math.min(start, interval.from); end = Math.max(end, interval.to) }
-  }
-  const hasTimes = Number.isFinite(start), span = end - start
-  const eventCount = rows.reduce((count, row) => count + row.events.length, 0)
-  const hasParticipant = rows.some(row => row.events.some(event => event.participant))
-  const hasObserved = rows.some(row => Boolean(row.active))
-  const hasPlanned = rows.some(row => Boolean(row.planned))
-  const receiptOnly = Boolean(
-    wholeGoal && rows.length > 0 && rows.every(row => row.events.length > 0 && !row.target && !row.active && !row.planned) && (
-      (rows.length === 1 && rows[0]!.id !== 'goal-participation') || !hasTimes || span === 0
-    )
-  )
   if (receiptOnly) {
     return present(<>
       <header className="goal-execution-time__header">
@@ -851,14 +869,12 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       </div>
     </>, 'receipts')
   }
-  const window = { start, end, compression: span >= 1000 ? compression : 1 }
   const scale = TIME_ZOOM_LEVELS[zoom]!
   const progress = demand.planState
   const clockDetail = span / scale / window.compression < (plotWidth >= 400 ? 300_000 : 60_000) ? seconds : clock
   const tickFormat = hasTimes && new Date(start).toDateString() === new Date(end).toDateString() ? clockDetail : format
   const measuredWidth = plotWidth || 260 * scale
   const ticks = hasTimes ? goalTimelineTicks(window, scale, measuredWidth, tickFormat) : []
-  const offset = (at: number) => timePosition(at, window)
   return present(<>
     <header className="goal-execution-time__header">
       {timelineHeading(hasTimes ? span : 0)}
@@ -886,7 +902,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         </TimelineRuler>
           : <span className="goal-execution-time__unrecorded">No schedule or execution times</span>}
       </div>
-      {attemptGroups(rows, byId).map(group => {
+      {groups.map(group => {
         const first = group[0]!
         if (group.length === 1) return renderTrack(first)
         const label = `${group.length} earlier attempts`
@@ -910,24 +926,30 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     const compactState = previous ? 'Earlier' : item && state && !row.ticket ? shortPlanState(item, state) : state
     const attempt = row.number && (previous || row.number > 1) ? `Attempt ${row.number}` : undefined
     const duration = activity && formatDuration(activity.to - activity.from)
-    const activityDetails = activity && `Observed activity · ${duration} · ${eventTime.format(activity.from)} – ${eventTime.format(activity.to)} · ${activity.request}`
-    const points = timelinePoints(row.events, offset, measuredWidth)
-    const last = points.at(-1)?.events.at(-1)
     const interval = activity ?? row.planned
+    const clipText = interval && (activity?.request || timelineExcerpt(demand.title))
+    const activityDetails = activity && `Observed activity · ${duration} · ${eventTime.format(activity.from)} – ${eventTime.format(activity.to)} · ${clipText}`
+    const points = timelinePoints(ordered.get(row) ?? row.events, offset, measuredWidth)
+    const last = points.at(-1)?.events.at(-1)
     const clipStart = interval ? offset(interval.from) : 0
     const clipWidth = interval ? offset(interval.to) - clipStart : 0
     const captions = milestoneCaptions(points, measuredWidth, activity && clipStart)
     const inset = activity && last ? Math.max(0, 13 - (clipStart - offset(last.at)) * measuredWidth / 100) : 0
     const clipTitle = activityDetails ?? (row.planned && `Planned · ${formatTimelineSpan(row.planned.to - row.planned.from)} · ${eventTime.format(row.planned.from)} – ${eventTime.format(row.planned.to)} · ${demand.title}`)
-    // A short observation can borrow empty space beyond its true end. Keep
-    // the request inside when there is no room to the right.
-    const outside = activity && clipWidth * measuredWidth / 100 < 86 && (100 - clipStart - clipWidth) * measuredWidth / 100 >= 64
+    // Short spans can borrow blank space without extending their true end.
+    // Only a schedule has no preceding receipts to obscure on the left.
+    const short = clipText && clipWidth * measuredWidth / 100 < 86
+    const after = short && (100 - clipStart - clipWidth) * measuredWidth / 100 >= 64
+    const before = short && !after && row.planned && clipStart * measuredWidth / 100 >= 64
+    const outside = before || after
     const clip = interval && <span className={`goal-execution-time__clip goal-execution-time__${activity ? 'live' : 'planned'}`}
       data-goal-observed-activity={activity ? true : undefined} data-goal-planned-period={row.planned ? true : undefined}
-      data-outside={outside || undefined} tabIndex={row.planned ? 0 : undefined}
+      data-timeline-clip={clipText ? 'text' : 'empty'} data-outside={outside || undefined} tabIndex={row.planned ? 0 : undefined}
       style={{ left: `${clipStart}%`, width: `${clipWidth}%`, '--clip-inset': `${inset}px` } as CSSProperties} role="img" aria-label={clipTitle} title={clipTitle}>
-      <span className="goal-execution-time__clip-copy" dir="auto">{activity?.request ?? timelineExcerpt(demand.title)}</span>
+      <span className="goal-execution-time__clip-copy" dir="auto">{clipText}</span>
     </span>
+    const caption = outside && <span className="goal-execution-time__short-request" aria-hidden="true" data-before={before || undefined}
+      style={before ? { right: `${100 - clipStart}%` } : { left: `${clipStart + clipWidth}%` }} dir="auto" title={clipTitle}>{clipText}</span>
     // Historical attempts have their own worker. Never relabel one with the
     // current Ticket's executor, even when its original Session is gone.
     const assignee: TimelineAssignee | undefined = row.assignee ?? (item?.node.executor && !row.ticket
@@ -972,10 +994,8 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
             const rowButton = e.currentTarget.parentElement?.parentElement?.querySelector<HTMLButtonElement>('[data-goal-time-open]')
             if (rowButton) selectRow(rowButton)
           }}>
-          {clip}
-          {outside && <span className="goal-execution-time__short-request" aria-hidden="true"
-            style={{ left: `${clipStart + clipWidth}%` }} dir="auto" title={activityDetails}>{activity.request}</span>}
-        </button> : clip}
+          {clip}{caption}
+        </button> : <>{clip}{caption}</>}
         {points.map(point => {
           const { event, events, position } = point
           const caption = captions.get(event)

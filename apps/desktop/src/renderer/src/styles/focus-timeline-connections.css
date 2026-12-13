@@ -1,19 +1,24 @@
-/* The name column carries entity relationships; empty tracks keep the
-   entire name width. No coordinate or input area on the time scale moves. */
+/* The shared SVG starts in the identity rail and extends over the work
+   clips. All clicks, hover and scrubbing continue to reach the track. */
 .recent-focus__tracks { position: relative; isolation: isolate; }
 .recent-focus__connections {
   position: absolute;
   top: 0;
   left: calc(var(--focus-name-width, 180px) - 32px);
   z-index: 3;
-  width: 28px;
+  width: calc(100% - var(--focus-name-width, 180px) + 32px);
   height: 100%;
   overflow: visible;
   color: var(--text-2);
   pointer-events: none;
 }
-.recent-focus__connections:has(> .focus-creation-edge) ~ .recent-focus__project .recent-focus__gutter {
+.recent-focus__connections:has(> .focus-creation-edge:not([data-clip-link])) ~ .recent-focus__project .recent-focus__gutter {
   padding-inline-end: 32px;
+}
+.recent-focus__connection-source {
+  fill: currentColor;
+  stroke: var(--surface-1);
+  stroke-width: 1px;
 }
 .recent-focus__connection-line {
   fill: none;

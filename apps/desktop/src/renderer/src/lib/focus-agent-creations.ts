@@ -10,6 +10,7 @@ const contextKey = (context: FocusContext) => focusContextIdentityKey(context.ho
 type Creation = {
   creator: string | null
   creatorContext: FocusContext | null
+  createdAt?: number
   incoming: FocusCreationPort
   kind: AgentMuxAgentParent['kind']
   parent: AgentMuxAgentParent
@@ -51,7 +52,7 @@ export type FocusAgentCreations = {
 }
 
 export type FocusCreationEdge = { from: string; to: string; creator: string; child: string } & (
-  | { kind: DirectKind; via?: never }
+  | { kind: DirectKind; via?: never; origin?: { at: number; parentRunId: string } }
   | { kind: 'path'; via: FocusCreationPath }
 )
 
@@ -61,7 +62,13 @@ export function focusSelectedCreations(creation: FocusAgentCreations, selected: 
   const incomingPaths = new Map<string, FocusCreationPort>()
   const edges: FocusCreationEdge[] = [...(parent ? [parent] : []), ...(children.get(selected) ?? [])].map(({ child, creator, path }) => {
     const edge = { from: contextKey(creator), to: contextKey(child), creator: creator.name, child: child.name }
-    if (path.kind !== 'path') return { ...edge, kind: path.kind }
+    if (path.kind !== 'path') {
+      const direct = creation.parents.get(edge.to)
+      const parentRunId = direct?.parent.run?.runId
+      const origin = direct?.creator === edge.from && direct.createdAt !== undefined && parentRunId
+        ? { at: direct.createdAt, parentRunId } : undefined
+      return { ...edge, kind: path.kind, ...(origin && { origin }) }
+    }
     // The path ends on the same port. Keep the direct source available even
     // when the nearest visible ancestor is several steps away.
     const original = creation.parents.get(edge.to)!.incoming
@@ -73,7 +80,7 @@ export function focusSelectedCreations(creation: FocusAgentCreations, selected: 
 }
 
 /** A projection of the same durable metadata used by the collaboration map. */
-export function focusCreationDirectory(sources: readonly AgentCreationSource[],
+export function focusCreationDirectory(sources: readonly (AgentCreationSource & { history?: { createdAt?: number } | undefined })[],
   hosts: readonly HostConfig[] = [], originalRuntimes?: ReadonlyMap<string, string>, sourceGraph?: AgentMuxSpatialGraph | null) {
   const runtimeByHost = new Map(hosts.flatMap(host => host.kind === 'ssh' && host.runtimeId ? [[host.id, host.runtimeId] as const] : []))
   const runtimeFor = (host: string) => originalRuntimes?.get(host) ?? runtimeByHost.get(host)
@@ -82,11 +89,22 @@ export function focusCreationDirectory(sources: readonly AgentCreationSource[],
   for (const edge of index.direct.values()) { endpoints.add(edge.child); endpoints.add(edge.parent) }
 
   const originalKey = (subject: { hostId: string; agentSessionId: string }) => agentRelationKey(subject, runtimeFor(subject.hostId))
-  return { index, endpoints, originalKey }
+  // Keep the child's recorded creation instant only for a unique, accepted
+  // operation. A current Session or the first visible work cannot date an edge.
+  const created = new Map<string, number | null>()
+  if (index.direct.size) for (const source of sources) {
+    if (!source.history?.creation) continue
+    const key = originalKey(source), edge = index.direct.get(key)
+    if (!edge) continue
+    const { creation, createdAt } = source.history
+    created.set(key, !created.has(key) && creation.createOperationId === edge.relation.createOperationId &&
+      createdAt !== undefined && Number.isFinite(createdAt) ? createdAt : null)
+  }
+  return { index, endpoints, originalKey, created }
 }
 
 /** Bind current cards only after resolving the durable graph, including ambiguous aliases. */
-export function focusAgentCreations({ index, endpoints, originalKey }: ReturnType<typeof focusCreationDirectory>,
+export function focusAgentCreations({ index, endpoints, originalKey, created }: ReturnType<typeof focusCreationDirectory>,
   contexts: readonly FocusContext[]): FocusAgentCreations {
   const direct = new Map<string, FocusContext | null>(), aliases = new Map<string, FocusContext | null>()
   function identity(context: FocusContext) {
@@ -149,7 +167,9 @@ export function focusAgentCreations({ index, endpoints, originalKey }: ReturnTyp
     if (child) {
       const kind = directKind(edge.relation.kind)
       const incoming = { kind, title: `${kind === 'creation' ? 'Created by' : 'Derived from'} ${label(edge.parent)}` }
-      parents.set(contextKey(child), { creator, creatorContext, incoming, child, kind: edge.relation.kind, parent: edge.relation })
+      const createdAt = created.get(edge.child)
+      parents.set(contextKey(child), { creator, creatorContext, incoming, child, kind: edge.relation.kind, parent: edge.relation,
+        ...(createdAt != null && { createdAt }) })
     }
     if (creator) {
       const entries = children.get(creator) ?? []

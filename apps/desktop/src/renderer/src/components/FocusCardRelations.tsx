@@ -81,7 +81,8 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
     const ownCard = focusContextIdentityKey(selected.hostId, selected.id)
     const ownRuntime = confirmedRuntimes.get(subject.hostId)
     const isOwn = (id: string, runtimeId: string | undefined) => id === subject.agentSessionId && (runtimeId === undefined || runtimeId === ownRuntime)
-    const peers = new Map<FocusContext, { outgoing: number; incoming: number }>()
+    type Counts = { outgoing: number; incoming: number; origin?: { at: number } }
+    const peers = new Map<FocusContext, Counts>()
     for (const relation of relations) {
       if (relation.kind !== 'communication') continue
       for (const evidence of relation.evidence) {
@@ -93,7 +94,19 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
         const peer = runtimeId === undefined ? originalCards.hosts.get(collaborationSubjectKey({ hostId: subject.hostId, agentSessionId: id }))
           : originalCards.runtimes.get(JSON.stringify([runtimeId, id]))
         if (!peer) continue
-        const counts = peers.get(peer) ?? { incoming: 0, outgoing: 0 }
+        const counts: Counts = peers.get(peer) ?? { incoming: 0, outgoing: 0 }
+        // One Journal message can have many delivery or notification events.
+        // Only its original event dates it. Never anchor a summary at one of
+        // several messages or borrow the time of the last acknowledgement.
+        if (counts.outgoing || counts.incoming) delete counts.origin
+        else {
+          const originals = evidence.events.filter(event => event.kind === 'message')
+          const event = originals.length === 1 ? originals[0] : undefined
+          const ref = event?.messages.length === 1 ? event.messages[0] : undefined
+          if (event?.at != null && Number.isFinite(event.at) && ref?.messageId === evidence.message.messageId &&
+              ref.senderSessionId === senderSessionId && ref.recipientSessionId === recipientSessionId &&
+              ref.senderRuntimeId === senderRuntimeId && ref.recipientRuntimeId === recipientRuntimeId) counts.origin = { at: event.at }
+        }
         counts[outgoing ? 'outgoing' : 'incoming']++
         peers.set(peer, counts)
       }
@@ -104,8 +117,9 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
     const result: FocusMessageConnection[] = []
     for (const [card, counts] of peers) {
       const peerCard = focusContextIdentityKey(card.hostId, card.id)
-      if (counts.outgoing) result.push({ kind: 'communication', from: ownCard, to: peerCard, sender: selected.name, recipient: card.name, sent: counts.outgoing, received: counts.incoming, coverage })
-      else result.push({ kind: 'communication', from: peerCard, to: ownCard, sender: card.name, recipient: selected.name, sent: counts.incoming, received: 0, coverage })
+      const origin = counts.origin
+      if (counts.outgoing) result.push({ kind: 'communication', from: ownCard, to: peerCard, sender: selected.name, recipient: card.name, sent: counts.outgoing, received: counts.incoming, coverage, ...(origin && { origin }) })
+      else result.push({ kind: 'communication', from: peerCard, to: ownCard, sender: card.name, recipient: selected.name, sent: counts.incoming, received: 0, coverage, ...(origin && { origin }) })
     }
     return result
   }, [subject, selected, source?.history, source?.issues.events, source?.observationIssue, relations, originalCards, confirmedRuntimes])

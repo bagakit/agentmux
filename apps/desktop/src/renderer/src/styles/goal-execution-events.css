@@ -326,16 +326,15 @@
   --clip-tint: color-mix(in srgb, var(--green) 82%, var(--blue));
   position: absolute;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   inset-block-start: 0;
   height: var(--goal-clip-height);
   container: goal-clip / inline-size;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: clip;
   border-radius: 5px;
-  background: color-mix(in srgb, var(--clip-tint) 20%, var(--goal-time-row-surface));
+  background-color: color-mix(in srgb, var(--clip-tint) 20%, var(--goal-time-row-surface));
   color: var(--text);
-  font: 480 var(--fs-meta)/17px var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 .goal-execution-time__track-open .goal-execution-time__clip {
@@ -343,16 +342,18 @@
 }
 .goal-execution-time__track-open:is(:hover, :focus-visible) .goal-execution-time__clip,
 .goal-execution-time__row:has(.goal-execution-time__task:is(:hover, :focus-visible)) .goal-execution-time__clip {
-  background: color-mix(in srgb, var(--clip-tint) 30%, var(--goal-time-row-surface));
+  background-color: color-mix(in srgb, var(--clip-tint) 30%, var(--goal-time-row-surface));
 }
 .goal-execution-time__planned {
   --clip-tint: color-mix(in srgb, var(--blue) 66%, var(--text-3));
-  background: color-mix(in srgb, var(--clip-tint) 12%, var(--goal-time-row-surface));
+  background-color: color-mix(in srgb, var(--clip-tint) 12%, var(--goal-time-row-surface));
   border-top: 1px dashed color-mix(in srgb, var(--clip-tint) 72%, transparent);
 }
 .goal-execution-time__clip:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .goal-execution-time__clip-copy {
   display: block;
+  position: sticky;
+  left: var(--goal-time-gutter);
   overflow: hidden;
   padding-inline: calc(var(--clip-inset) + 7px) 7px;
   text-overflow: ellipsis;
@@ -363,6 +364,9 @@
   .goal-execution-time__clip-copy { padding-inline: calc(var(--clip-inset) + 3px) 3px; }
 }
 @container goal-clip (width < 32px) {
+  .goal-execution-time__clip-copy { text-overflow: clip; }
+}
+@container goal-clip (width < 18px) {
   .goal-execution-time__clip-copy { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

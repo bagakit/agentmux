@@ -173,11 +173,35 @@
 .recent-focus__working[data-clip-source='Reply'] { --clip-tint: color-mix(in srgb, var(--green) 38%, var(--blue)); }
 .recent-focus__working[data-clip-source='Keyframe'] { --clip-tint: var(--blue); }
 .recent-focus__working.is-current { background-color: color-mix(in srgb, var(--clip-tint) 26%, var(--surface-1)); }
-.recent-focus__working:empty {
-  border-block: 8px solid transparent;
-  border-radius: 4px / 11px;
-  background-color: color-mix(in srgb, var(--clip-tint) 23%, var(--surface-1));
+/* A linear pan moves this local origin, leaving the individual edit points
+   at stable offsets. Only the actual clips are mouse targets. */
+.recent-focus__work-row { position: absolute; inset: 0; pointer-events: none; content-visibility: auto; overflow-clip-margin: 6px; }
+.recent-focus__work-row > button { pointer-events: auto; }
+.recent-focus__working[data-timeline-clip] {
+  font: 500 var(--fs-micro)/14px var(--font-sans);
+  padding-block-end: 4px;
+  text-align: left;
 }
+.recent-focus__working > .recent-focus__clip-body[data-plain] {
+  inset: auto 0 4px;
+  display: block;
+  padding-inline: clamp(3px, 7%, 7px);
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Show one line of complete glyphs. An ellipsis can consume the only
+   available character in a narrow interval. */
+.recent-focus__working > .recent-focus__clip-body[data-plain='short'] {
+  padding-inline: 1.5px;
+  white-space: normal;
+  word-break: break-all;
+  max-height: 14px;
+  text-overflow: clip;
+}
+.recent-focus__working > .recent-focus__clip-body[data-plain='hidden'] { display: none; }
+.recent-focus__working > .recent-focus__clip-body[data-plain][data-caption-below] { bottom: 0; }
+.recent-focus__working > .recent-focus__clip-body[data-plain] svg { vertical-align: -1px; margin-right: 3px; }
 .recent-focus__work-label {
   position: absolute;
   inset: 0;
@@ -185,7 +209,7 @@
   align-items: center;
   container: focus-work / inline-size;
   white-space: nowrap;
-  font: 500 var(--fs-meta)/16px var(--font-sans);
+  font: 500 var(--fs-micro)/14px var(--font-sans);
   text-align: left;
   pointer-events: none;
   overflow: hidden;
@@ -200,6 +224,7 @@
 }
 .recent-focus__clip-body svg { flex: none; }
 .recent-focus__clip-body span { overflow: hidden; text-overflow: ellipsis; }
+.recent-focus__work-label > .recent-focus__clip-body { align-self: flex-end; margin-bottom: 4px; }
 .recent-focus__work-label .timeline-film-strip {
   flex: none;
   width: min(34%, 130px);
@@ -212,7 +237,7 @@
   .recent-focus__work-label .timeline-film-strip[data-count] { width: 44px; }
 }
 @container focus-work (width < 128px) {
-  .recent-focus__clip-body { padding-inline: 5px; font-size: var(--fs-micro); }
+  .recent-focus__clip-body { padding-inline: 5px; }
 }
 @container focus-work (width < 96px) {
   .recent-focus__work-label .timeline-film-strip[data-count] { width: 38px; }
