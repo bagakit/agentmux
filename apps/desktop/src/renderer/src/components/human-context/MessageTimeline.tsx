@@ -4,6 +4,7 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { SearchInput } from '@agentmux/client-ui/input'
+import routeReader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
 import { HumanMessage, threadCount } from './HumanMessage'
 import { type Message, preview, readMessages, useInboxPages } from './inboxPages'
 import { messageTimeline } from './messageThreads'
@@ -15,7 +16,31 @@ function dateBreak(event: Message, previous: Message | undefined) {
   return (!previous || day.format(previous.at) !== day.format(event.at)) && <div className="hi-day">{day.format(event.at)}</div>
 }
 
-export function MessageTimeline({ item, collected }: { item: HumanSource; collected: boolean }) {
+function DetailsOverview({ rows, onImport, pending, collecting, expanded, toggle }: {
+  rows: Message[]; onImport(): void; pending: boolean; collecting: boolean; expanded: boolean; toggle(): void
+}) {
+  const hits = rows.reduce((count, row) => count + (row.hooks?.length ? 1 : 0), 0)
+  return <div className="hi-details" data-expanded={expanded}>
+    {!expanded && <>
+      <img src={routeReader} alt="" draggable={false} />
+      <h3>Message text wasn’t saved</h3>
+      <p>This source saves details like senders and times. {pending
+        ? 'Finish the current check before choosing other dates.' : 'Choose a date range to import available text.'}</p>
+      <Button variant="primary" disabled={collecting} onClick={onImport}>
+        {pending ? 'Review pending import' : 'Choose dates to import'}
+      </Button>
+    </>}
+    <p>Metadata only · {rows.length} {rows.length === 1 ? 'message' : 'messages'} loaded{hits > 0 && ' · ' + hits + ' with Hook activity'}</p>
+    <button className="hi-link" aria-expanded={expanded} onClick={toggle}>
+      {expanded ? 'Hide details' : 'Show details'}
+      <SemanticIcon name={expanded ? 'navigation.up' : 'navigation.down'} size={13} aria-hidden="true" />
+    </button>
+  </div>
+}
+
+export function MessageTimeline({ item, collected, onImport, collecting = false }: {
+  item: HumanSource; collected: boolean; onImport?: (() => void) | undefined; collecting?: boolean | undefined
+}) {
   const { adapterId, accountId, channelId } = item.source
   // Only the connector can map a composite account to its native sender.
   const self = item.selfSenderId ?? accountId
@@ -30,6 +55,7 @@ export function MessageTimeline({ item, collected }: { item: HumanSource; collec
   }, [collected, refresh])
   const [query, search] = useState('')
   const [hooks, onlyHooks] = useState(false)
+  const [expanded, expand] = useState(false)
   const [selected, select] = useState<string>()
   const [aboveLatest, showLatest] = useState(false)
   const log = useRef<HTMLDivElement>(null)
@@ -40,15 +66,20 @@ export function MessageTimeline({ item, collected }: { item: HumanSource; collec
   const messages = rows.filter(row => (!hooks || row.hooks?.length) &&
     (!term || [preview(row), row.senderId, row.id].some(text => text.toLowerCase().includes(term))))
   const active = selected && byId.has(selected) ? byMessage.get(selected) : undefined
+  // A policy change can leave a mix of earlier saved text and later details.
+  // Never hide an explicit search, a Hook match, or an open thread behind the summary.
+  const overview = onImport && !term && !hooks && rows.length > 0 &&
+    rows.every(row => row.retained === 'metadata' && !row.deleted && row.kind !== 'document')
+  const folded = !!overview && !expanded && !active
   const parent = (event: Message) => event.parentId ? byId.get(event.parentId) : undefined
 
   function latest() {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight
+    if (log.current) log.current.scrollTop = folded ? 0 : log.current.scrollHeight
     showLatest(false)
   }
   // Loading an older change can insert an edited message anywhere by send
   // time. Let the browser anchor the visible card instead of adding total height.
-  useLayoutEffect(latest, [page.items[0], term, hooks])
+  useLayoutEffect(latest, [page.items[0], term, hooks, folded])
   useLayoutEffect(() => {
     if (selected) back.current?.focus({ preventScroll: true })
     else if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
@@ -72,13 +103,16 @@ export function MessageTimeline({ item, collected }: { item: HumanSource; collec
           <SemanticIcon name="action.refresh" size={15} />
         </button>
       </div>
-      <div className="hi-log" ref={log} tabIndex={0} aria-label="Saved messages" role="region" onScroll={({ currentTarget: view }) => {
-        showLatest(view.scrollHeight - view.clientHeight - view.scrollTop > 160)
+      <div className="hi-log" data-folded={folded} ref={log} tabIndex={0} aria-label="Saved messages" role="region" onScroll={({ currentTarget: view }) => {
+        showLatest(!folded && view.scrollHeight - view.clientHeight - view.scrollTop > 160)
       }}>
         {earlier}
         {!messages.length && !page.error && !page.busy && <p className="hi-info">{hooks ? 'No matching Hook receipts on the loaded versions.'
           : term ? 'No matches in the loaded message previews.' : 'No saved messages yet.'}</p>}
-        {messages.map((event, index) => {
+        {overview && <DetailsOverview rows={rows} onImport={onImport} pending={item.coverage === 'partial'}
+          collecting={collecting} expanded={!folded}
+          toggle={() => { select(undefined); expand(folded) }} />}
+        {!folded && messages.map((event, index) => {
           const thread = byMessage.get(event.id)
           return <div key={event.sequence} data-selected={event.id === selected}>
             {dateBreak(event, messages[index - 1])}

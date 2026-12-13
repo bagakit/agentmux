@@ -82,3 +82,16 @@
   .hi-toolbar { padding-inline: 12px; gap: 7px; }
   .hi-log, .hi-thread-log { padding-inline: 4px; }
 }
+
+.hi-log[data-folded='true'] { display: flex; flex-direction: column; }
+.hi-details {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 12px;
+  color: var(--hi-muted); font-size: 12px; text-align: center; justify-content: center; flex-wrap: wrap;
+}
+.hi-details[data-expanded='false'] { margin: auto; flex-direction: column; gap: 10px; padding-block: 24px; }
+.hi-details img { width: clamp(92px, 16vh, 145px); aspect-ratio: 1; object-fit: contain; margin-bottom: 5px; }
+.human-inbox .hi-details h3 { color: var(--text); font-size: 18px; letter-spacing: -.02em; }
+.hi-details h3 + p { font-size: 13px; line-height: 1.6; max-width: 40ch; text-wrap: balance; }
+.hi-details h3 + p + button { margin: 6px 0 12px; }
+.hi-details .hi-link { display: inline-flex; align-items: center; gap: 4px; }
+.hi-details[data-expanded='true'] { border-bottom: 1px solid var(--line-soft); }
