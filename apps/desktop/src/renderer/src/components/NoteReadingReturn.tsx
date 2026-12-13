@@ -1,7 +1,7 @@
 import { detachedFileSurface } from '../lib/knowledge-surface-navigation'
 import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
 import { useState } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
 import { clearNoteReadingReturn, noteReadingReferenceIsSelected, useNoteReadingReturn } from '../lib/note-reading-return'
 import { useAppStore } from '../store'
@@ -33,5 +33,5 @@ export function NoteReadingReturn() {
       requestDesktopFocusWorkfaceReveal(selected.workbenchSpaceSelection)
     clearNoteReadingReturn(journey); setIssue(null)
   }
-  return <div className="note-reading-return"><button type="button" className="note-text-button" onClick={back}><ArrowLeft size={13} />Return to {journey.title}</button>{issue && <span role="status">{issue}</span>}</div>
+  return <div className="note-reading-return"><button type="button" className="note-text-button" onClick={back}><SemanticIcon name="navigation.back" size={13} />Return to {journey.title}</button>{issue && <span role="status">{issue}</span>}</div>
 }

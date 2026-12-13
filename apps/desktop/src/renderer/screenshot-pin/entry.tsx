@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Copy, Download, GripVertical, MousePointerClick, PointerOff, X } from 'lucide-react'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mountThemeRuntime } from '@agentmux/client-ui/theme'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { ScreenshotPinApi, ScreenshotPinInput } from '../../shared/screenshot-pin'
@@ -69,19 +69,19 @@ function PinView({ input }: { input: ScreenshotPinInput }) {
   return <main className="screenshot-pin" data-click-through={clickThrough || undefined}>
     <img src={input.image.dataUrl} alt="Pinned screenshot" draggable onDragStart={event => { event.preventDefault(); void api.drag(id).catch(report) }} />
     <nav className="screenshot-pin__controls" aria-label="Pinned image actions">
-      <button className="screenshot-pin__grip" aria-label="Move pinned image" title="Move" onPointerDown={move}><GripVertical aria-hidden /></button>
-      <button className="screenshot-pin__primary" aria-label="Copy" title="Copy PNG  ⌘C" disabled={busy} onClick={() => void output('copy')}><Copy aria-hidden /></button>
-      <button aria-label="Save PNG" title="Save PNG  ⌘S" disabled={busy} onClick={() => void output('save')}><Download aria-hidden /></button>
+      <button className="screenshot-pin__grip" aria-label="Move pinned image" title="Move" onPointerDown={move}><SemanticIcon name="action.drag" /></button>
+      <button className="screenshot-pin__primary" aria-label="Copy" title="Copy PNG  ⌘C" disabled={busy} onClick={() => void output('copy')}><SemanticIcon name="action.copy" /></button>
+      <button aria-label="Save PNG" title="Save PNG  ⌘S" disabled={busy} onClick={() => void output('save')}><SemanticIcon name="action.download" /></button>
       {logical && <button className="screenshot-pin__text" aria-label="Save PNG at 1×" title="Save PNG at 1×  ⇧⌘S" disabled={busy} onClick={() => void output('save-1x')}>1×</button>}
       <button className="screenshot-pin__text" aria-label="Opacity" title="Opacity" onClick={() => void cycleOpacity()}>{Math.round(opacity * 100)}%</button>
-      <button aria-label="Click-through" title="Let clicks pass through" onClick={() => void setPassThrough(true)}><PointerOff aria-hidden /></button>
-      <button aria-label="Close" title="Close  Esc" onClick={close}><X aria-hidden /></button>
+      <button aria-label="Click-through" title="Let clicks pass through" onClick={() => void setPassThrough(true)}><SemanticIcon name="action.enable-click-through" /></button>
+      <button aria-label="Close" title="Close  Esc" onClick={close}><SemanticIcon name="action.close" /></button>
     </nav>
     {clickThrough && <button className="screenshot-pin__restore" aria-label="Stop click-through" title="Click to stop click-through"
       // While the pointer is on this handle the window takes clicks again, so the handle stays reachable.
       onPointerEnter={() => void api.clickThrough(id, false).catch(report)}
       onPointerLeave={() => { if (passThrough.current) void api.clickThrough(id, true).catch(report) }}
-      onClick={() => void setPassThrough(false)}><MousePointerClick aria-hidden /></button>}
+      onClick={() => void setPassThrough(false)}><SemanticIcon name="action.disable-click-through" /></button>}
     {notice && <output className="screenshot-pin__notice" role={notice.failed ? 'alert' : 'status'} data-failed={notice.failed || undefined}
       onClick={() => setNotice(null)}>{notice.text}</output>}
   </main>

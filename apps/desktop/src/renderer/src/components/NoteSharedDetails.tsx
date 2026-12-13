@@ -1,6 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Link2, SquareDot, X } from 'lucide-react'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { noteInlineLinkContent, noteWikiQueryForLabel } from '@agentmux/client-ui/note/note-wikilinks'
@@ -78,7 +78,7 @@ export function NoteSharedDetails({ origin, note, target, host, include, graph, 
   return <Dialog.Root modal={false} open={open && active} onOpenChange={value => { if (!value) close(); else setOpen(true) }}>
     <button ref={setAnchor} type="button" className="note-shared-block__marker" aria-label={`${source ? 'Shared source' : 'Shared reference'} · show details`} aria-haspopup="dialog" aria-expanded={open && active} aria-controls={id}
       onPointerEnter={enter} onPointerLeave={leave} onFocus={() => { if (suppressFocus.current) { suppressFocus.current = false; return } clear(); setOpen(true) }}
-      onClick={() => { clear(); explicit.current = true; setOpen(true); content?.focus({ preventScroll: true }) }}>{source ? <SquareDot size={13} /> : <Link2 size={13} />}</button>
+      onClick={() => { clear(); explicit.current = true; setOpen(true); content?.focus({ preventScroll: true }) }}>{source ? <SemanticIcon name="object.shared-block" size={13} /> : <SemanticIcon name="object.link" size={13} />}</button>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Content ref={setContent} id={id} className="note-shared-details" style={{ visibility: 'hidden' }} tabIndex={-1}
         onPointerEnter={clear} onPointerLeave={leave} onPointerDown={() => { explicit.current = true }}
@@ -86,7 +86,7 @@ export function NoteSharedDetails({ origin, note, target, host, include, graph, 
         onFocusOutside={event => { if (!explicit.current) event.preventDefault() }}
         onEscapeKeyDown={() => { restoreFocus.current = true }}
         onCloseAutoFocus={event => { event.preventDefault(); if (!currentlyOpen.current && restoreFocus.current && anchor?.isConnected) { suppressFocus.current = true; anchor.focus({ preventScroll: true }) } restoreFocus.current = false }}>
-        <div className="note-shared-details__heading"><Dialog.Title>{note.title ?? 'Shared content'}</Dialog.Title><button type="button" className="icon-button" aria-label="Close shared details" onClick={() => { restoreFocus.current = true; close() }}><X size={14} /></button></div>
+        <div className="note-shared-details__heading"><Dialog.Title>{note.title ?? 'Shared content'}</Dialog.Title><button type="button" className="icon-button" aria-label="Close shared details" onClick={() => { restoreFocus.current = true; close() }}><SemanticIcon name="action.close" size={14} /></button></div>
         <Dialog.Description>{source ? 'This is the source position.' : 'This position uses the same original content.'} Edits update every use.</Dialog.Description>
         <div className="note-shared-details__origin"><span>Originally extracted at</span>{relations?.source ? <button type="button" onClick={() => void navigate({ ...relations.source!.reference.sourceResource, noteId: relations.source!.reference.source.noteId }, relations.source!.reference.source.blockId)}>{relations.source.title}</button>
           : <p>{note.origin ? 'The original position is not confirmed in this observation. Shared content remains available.' : 'No original extraction position is recorded.'}</p>}</div>
