@@ -4,7 +4,6 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { FocusFilters } from '../src/renderer/src/components/FocusFilters'
 import { EMPTY_FOCUS_FILTERS, focusMatchesState, type FocusFilters as Selection } from '../src/renderer/src/lib/focus-filters'
-import type { FocusContext } from '../src/renderer/src/lib/focus-context'
 
 it('keeps an unavailable selected project visible with its original identity and an explicit removal', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -38,7 +37,7 @@ it('refines activity unknown and confirmed recovery without turning an unobserve
     { id:'idle',bucket:'idle',processState:'running',activitySemantic:'idle' },
     { id:'unknown',bucket:'idle',processState:'running',activitySemantic:'unknown' },
     { id:'working',bucket:'working',processState:'running',activitySemantic:'active' }
-  ] as FocusContext[]
+  ] as const
   expect(rows.filter(row=>focusMatchesState(row,['recovery'])).map(row=>row.id)).toEqual(['interrupted'])
   expect(rows.filter(row=>focusMatchesState(row,['unknown'])).map(row=>row.id)).toEqual(['unobserved','unknown'])
   expect(rows.filter(row=>focusMatchesState(row,['idle'])).map(row=>row.id)).toEqual(['unobserved','interrupted','no-plan','idle','unknown'])
