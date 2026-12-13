@@ -13,7 +13,7 @@ app.whenReady().then(async () => {
   try {
     win = new BrowserWindow({ width: 1380, height: 940, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
     await win.loadFile(html)
-    const { read, until, settle, click, type } = nativeRendererInput(win, result.interactions, '')
+    const { read, until, settle, click, type, press, factsOf } = nativeRendererInput(win, result.interactions, '')
     await until('window.conversationChannelsProof?.ready && document.querySelector("[data-settings-overview]")')
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     async function capture(name) {
@@ -32,6 +32,45 @@ app.whenReady().then(async () => {
     }
     win.showInactive(); win.focus(); win.webContents.focus()
     await until('document.hasFocus()')
+    if (process.argv[5] === 'source-guide') {
+      await navigate('context-sources', false)
+      const collect = '[data-personal-source="oc_design_history"] .primary-button'
+      const step = '.source-guide [aria-label="About Grant access"]'
+      await until('document.querySelector(".source-guide img")?.naturalWidth > 0 && document.querySelector(' + JSON.stringify(collect) + ')')
+      const baseline = await read('window.conversationChannelsProof.calls.length')
+      for (const width of [1380, 520]) {
+        win.setContentSize(width, 940)
+        await until('innerWidth===' + width)
+        for (const mode of ['dark', 'light']) {
+          const suffix = '-' + mode + '-' + width
+          await read('window.conversationChannelsProof.theme("' + mode + '")')
+          await read('document.querySelector(".source-guide").scrollIntoView({block:"center"})')
+          await capture('route' + suffix)
+          await click(step)
+          await until('document.querySelector(".source-guide__note").textContent.includes("OpenAPI")')
+          await capture('detail' + suffix)
+          await click(step)
+          await read('document.querySelector(' + JSON.stringify(collect) + ').scrollIntoView({block:"nearest"})')
+          await settle()
+          const { x, y, cssHit } = await read(factsOf(collect))
+          assert.ok(cssHit)
+          win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(x), y: Math.round(y) })
+          await until('document.querySelector("[role=tooltip]")?.textContent.includes("24 hours")')
+          await capture('hint' + suffix)
+          await press('Escape')
+          await until('!document.querySelector("[role=tooltip]") && document.querySelector(".source-guide")')
+          win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 })
+          await read('document.querySelector(\'[data-personal-source="oc_design_history"] p .source-hint\').focus()')
+          await press('Tab')
+          await until('document.activeElement === document.querySelector(' + JSON.stringify(collect) + ') && document.querySelector("[role=tooltip]")?.id === document.activeElement.getAttribute("aria-describedby")')
+          await press('Escape')
+          await until('!document.querySelector("[role=tooltip]") && document.querySelector(".source-guide")')
+        }
+      }
+      assert.equal(await read('window.conversationChannelsProof.calls.length'), baseline)
+      result.passed = true
+      return
+    }
     await capture('overview-wide')
     await read('document.querySelector("[data-settings-overview] [data-settings-group=connectors]").scrollIntoView({block:"center"})')
     await capture('overview-connectors')
