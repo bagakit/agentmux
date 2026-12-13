@@ -10,7 +10,7 @@ import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from
 import { type Message, autoImages, readMessages, useInboxPages } from './inboxPages'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
 import { createReadingMemory, useReadingPosition } from './readingPosition'
-import { ArchiveBrowser } from './ArchiveBrowser'
+import { ArchiveBrowser, type ArchiveSearch } from './ArchiveBrowser'
 import { ThreadHistory } from './ThreadHistory'
 import { useSavedTopic } from './savedTopic'
 import './MessageTimeline.css'
@@ -75,7 +75,7 @@ type TimelineProps = {
 }
 
 export function MessageTimeline(props: TimelineProps) {
-  const [archive, browse] = useState<{ query:string; hooks:boolean }>()
+  const [archive, browse] = useState<ArchiveSearch>()
   const [target, jump] = useState<Message>()
   const [latest, restart] = useState(0)
   // A fresh local read retires old result cards (including any open viewer)
@@ -115,7 +115,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   anchor?: Message
   fromLatest?: boolean
   archiveButton?: React.RefObject<HTMLButtonElement | null>
-  browse?(value:{query:string;hooks:boolean}):void
+  browse?(value: ArchiveSearch): void
 }) {
   const { adapterId, accountId, channelId } = item.source
   const key = sourceKey(item.source)
@@ -157,6 +157,10 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const scan = useEarlierPages(page, active
     ? { scope: 'thread:' + selected, count: active.rows.length, limit: threadPageLimit }
     : search.earlier)
+  const findSender = browse && ((id: string, label: string) => {
+    scan.stop()
+    browse({ query: '', hooks: false, author: { id, label } })
+  })
   function filter(value: string, only: boolean) {
     scan.stop()
     select(undefined)
@@ -265,7 +269,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
             const prior = messages[index - 1]
             return <div key={event.sequence} {...layout} data-selected={event.id === (selected ?? landing?.id ?? anchor?.id)} data-message-id={event.id}>
               {dateBreak(event, prior)}
-              <HumanMessage source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={parent(event)}
+              <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={parent(event)}
                 showInChat={inResults ? button => {
                   scan.stop()
                   select(undefined)
@@ -300,7 +304,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
           <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
             data-selected={event.id === selected} data-message-id={event.id}>
             {dateBreak(event, active.rows[index - 1])}
-            <HumanMessage source={item.source} revision={mediaRevision(item)} self={self} event={event}
+            <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event}
               continuation={active.rows[index - 1] !== active.root && continues(event, active.rows[index - 1])} />
           </div>)}</div>
           </MessageMediaScope>

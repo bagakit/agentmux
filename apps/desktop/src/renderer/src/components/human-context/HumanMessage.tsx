@@ -99,7 +99,9 @@ function Avatar({ event, self }: { event: Message; self: string | undefined }) {
   </span>
 }
 
-function Sender({ event, self, source }: { event: Message; self: string | undefined; source: ContextSource }) {
+type SenderSearch = { findSender?: ((id: string, label: string) => void) | undefined }
+
+function Sender({ event, self, source, findSender }: SenderSearch & { event: Message; self: string | undefined; source: ContextSource }) {
   const label = senderLabel(event, self)
   const recorded = event.senderName?.trim() || event.person?.name
   const caption = <bdi title={recorded && recorded !== event.senderId ? recorded + ' · ' + event.senderId : event.senderId}>
@@ -108,11 +110,12 @@ function Sender({ event, self, source }: { event: Message; self: string | undefi
   if (!event.person) return caption
   const { name, observedAt } = event.person
   return <ConversationProfileTrigger className="hi-profile-trigger" label={'View profile · ' + label} title="Sender profile"
-    profile={<div className="hi-profile-card">
+    profile={close => <div className="hi-profile-card">
       <div><Avatar event={event} self={self} /><strong><bdi>{name ?? event.senderName ?? label}</bdi></strong></div>
       {name && event.senderName && name !== event.senderName && <span>On this message · <bdi>{event.senderName}</bdi></span>}
       <span>{source.adapterId} · <code>{event.senderId}</code></span>
       <span>Last observed · {new Date(observedAt).toLocaleString()}</span>
+      {findSender && <Button onClick={() => { close(); findSender(event.senderId, label) }}>Messages from this person</Button>}
     </div>}>
     {caption}
   </ConversationProfileTrigger>
@@ -151,7 +154,7 @@ function ThreadLink({ thread, event, account, parent, selected, open }: OpenThre
   </button>
 }
 
-export function HumanMessage({ event, source, revision, self, parent, topic, continuation, showInChat, children }: {
+export function HumanMessage({ event, source, revision, self, parent, topic, continuation, showInChat, findSender, children }: SenderSearch & {
   children?: React.ReactNode
   showInChat?: ((button: HTMLButtonElement) => void) | undefined
   revision: string
@@ -163,7 +166,7 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
     data-missing={missing} data-kind={event.kind} className="hi-message" role="article">
     <ConversationSpeechCard
       avatar={<Avatar event={event} self={self} />}
-      sender={continuation ? <bdi>{senderLabel(event, self)}</bdi> : <Sender event={event} self={self} source={source} />}
+      sender={continuation ? <bdi>{senderLabel(event, self)}</bdi> : <Sender event={event} self={self} source={source} findSender={findSender} />}
       time={<time title={new Date(event.at).toLocaleString()}>{continuation ? minute.format(event.at) : timeLabel(event.at)}</time>}
       badges={<>
         {editedMessage(event) && <small title={event.updatedAt ? new Date(event.updatedAt).toLocaleString() : undefined}>Edited</small>}

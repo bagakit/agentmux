@@ -14,7 +14,8 @@ import './ArchiveBrowser.css'
 
 const sections = ['Messages','Media','Files','Links','Threads','Hooks'] as const
 type Section = typeof sections[number]
-type Filter = { text: string; sender: string; from: string; until: string; section: Section }
+export type ArchiveSearch = { query: string; hooks: boolean; author?: { id: string; label: string } }
+type Filter = { text: string; sender: string; author?: ArchiveSearch['author']; from: string; until: string; section: Section }
 type Cursor = { after: number; beforeAt: number }
 type Results = { matches: Message[]; checked: number; missing: number; cursor?: Cursor | undefined }
 
@@ -37,13 +38,23 @@ function resources(row: Message, section: Section) {
   }
 }
 
-function matches(message: Message, filter: Filter) {
-  const { section, sender, text } = filter
-  if (sender && ![message.senderId,message.senderName,message.person?.name].some(value => value?.toLowerCase().includes(sender))) return false
+// These fields belong to the saved envelope. Ignore unrelated messages before
+// reading truncated bodies, but count the entire page for progress and paging.
+function matchesEnvelope(message: Message, filter: Filter, self: string | undefined) {
+  const { section, sender } = filter
+  if (filter.author) {
+    if (message.senderId !== filter.author.id) return false
+  } else if (sender === 'you' || sender === '我') {
+    if (message.senderId !== self) return false
+  } else if (sender && ![message.senderId, message.senderName, message.person?.name].some(value => value?.toLowerCase().includes(sender))) return false
   if (section === 'Threads' && !message.threadId && !message.parentId) return false
+  return section !== 'Hooks' || !!message.hooks?.length
+}
+
+function matchesBody(message: Message, { section, text }: Filter) {
   const parts = resources(message,section)
   if (parts && !parts.length) return false
-  return matchesMessage(parts ? {...message,parts} : message,text,section === 'Hooks')
+  return matchesMessage(parts ? {...message,parts} : message, text, false)
 }
 
 const empty: Results = { matches:[],checked:0,missing:0 }
@@ -81,6 +92,7 @@ function ResultsList({ item, filter, open, visible }: {
         if (!current) return
         const rows: Message[] = []
         for (const event of events) {
+          if (!matchesEnvelope(event, filter, item.selfSenderId)) continue
           if (!event.truncated) rows.push(event)
           else {
             // A preview is not negative evidence. Fetch that exact version
@@ -94,9 +106,9 @@ function ResultsList({ item, filter, open, visible }: {
         const cursor = next !== null && tail ? { after:next, beforeAt:tail.at } : undefined
         if (next !== null && (!cursor || next === prior.cursor?.after)) throw Error('The local reading position did not advance.')
         last.current = {
-          matches: prior.matches.concat(rows.filter(row => matches(row,filter))),
-          checked: prior.checked + rows.length,
-          missing: prior.missing + rows.filter(row => row.retained === 'metadata').length,
+          matches: prior.matches.concat(rows.filter(row => matchesBody(row, filter))),
+          checked: prior.checked + events.length,
+          missing: prior.missing + events.filter(row => row.retained === 'metadata').length,
           cursor
         }
         publish(last.current)
@@ -108,7 +120,7 @@ function ResultsList({ item, filter, open, visible }: {
       if (current) { fail(presentError(error) || 'Could not read saved messages.'); run(false) }
     })
     return () => { current = false }
-  }, [busy, visible, invalid, item.canReadRichHistory, filter, adapterId, accountId, channelId])
+  }, [busy, visible, invalid, item.canReadRichHistory, item.selfSenderId, filter, adapterId, accountId, channelId])
   if (invalid) return <p role="alert" className="hi-info">Choose an end date on or after the start date.</p>
   function resultBody(row: Message) {
     const parts = resources(row,filter.section)
@@ -142,9 +154,9 @@ function ResultsList({ item, filter, open, visible }: {
 
 export function ArchiveBrowser({ item, initial, open, close, visible, snapshot }: {
   snapshot: string
-  item: HumanSource; initial: { query:string;hooks:boolean }; open(row: Message):void; close():void; visible:boolean
+  item: HumanSource; initial: ArchiveSearch; open(row: Message):void; close():void; visible:boolean
 }) {
-  const [draft, edit] = useState<Filter>({ text:initial.query, section:initial.hooks ? 'Hooks' : 'Messages',sender:'',from:'',until:'' })
+  const [draft, edit] = useState<Filter>({ text:initial.query, section:initial.hooks ? 'Hooks' : 'Messages',sender:'',author:initial.author,from:'',until:'' })
   const [filter, apply] = useState(() => ({...draft,text:draft.text.toLowerCase().trim()}))
   const [run, next] = useState(0)
   function submit(nextFilter: Filter) {
@@ -167,7 +179,11 @@ export function ArchiveBrowser({ item, initial, open, close, visible, snapshot }
       <div className="hi-archive-search">
         <SearchInput aria-label="Search saved messages" placeholder="Message, link or file" value={draft.text} autoFocus
           spellCheck={false} clearLabel="Clear keywords" onValueChange={text=>edit({...draft,text})}/>
-        <TextInput aria-label="From sender" placeholder="Sender or ID" value={draft.sender} onChange={e=>edit({...draft,sender:e.currentTarget.value})}/>
+        {draft.author ? <Button type="button" aria-label={'Clear sender · ' + draft.author.label}
+          title={'Exact sender · ' + draft.author.id} onClick={() => submit({ ...draft, author: undefined })}>
+          <bdi style={{overflow:'hidden',textOverflow:'ellipsis'}}>From {draft.author.label}</bdi> ×
+        </Button> : <TextInput aria-label="From sender" placeholder="Sender or ID" value={draft.sender}
+          onChange={e => edit({ ...draft, sender:e.currentTarget.value })} />}
         <label>From <input type="date" value={draft.from} onChange={e=>edit({...draft,from:e.currentTarget.value})}/></label>
         <label>To <input type="date" value={draft.until} onChange={e=>edit({...draft,until:e.currentTarget.value})}/></label>
         <Button type="submit" variant="primary">Search</Button>

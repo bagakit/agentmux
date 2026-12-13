@@ -25,7 +25,7 @@ function ProfileCopy({ value, label }: { value: string; label: string }) {
 /** Speaker details share the same keyboard, dismissal and positioning behavior.
  * The host supplies presentation only, including the scope of the identity. */
 export function ConversationProfileTrigger({ className, label, title, children, profile }: {
-  className: string; label: string; title: string; children: ReactNode; profile: ReactNode
+  className: string; label: string; title: string; children: ReactNode; profile: ReactNode | ((close: () => void) => ReactNode)
 }) {
   const id = useId()
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
@@ -34,7 +34,7 @@ export function ConversationProfileTrigger({ className, label, title, children, 
       aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>{children}</button>
     {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title={title} onClose={() => setAnchor(null)}>
-      {profile}
+      {typeof profile === 'function' ? profile(() => setAnchor(null)) : profile}
     </ConversationDetailPopover> : null}
   </>
 }
