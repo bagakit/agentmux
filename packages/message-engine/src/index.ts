@@ -1,3 +1,6 @@
 export { canAppend, decide, deliveryKey, isDeliveryBinding, sameInputKey, sameWait } from './control.js'
 export type { Command, Control, Decision, InputKey, Retry, StopOutcome, WaitRef } from './control.js'
 export { isSettled, orderReceipts, type ReceiptFacts } from './receipt.js'
+export { DeliveryJournal, type DispatchLink, type JournalTransaction, type PersistenceAdapter, type StopReceipt } from './journal.js'
+export { RecipientScheduler, type ScheduledJob, type SchedulerAdapter } from './scheduler.js'
+export { canClaim, matchesClaim, TransportAttempt, type Authorize, type Claim, type ClaimAdapter, type TransportAdapter } from './transport.js'

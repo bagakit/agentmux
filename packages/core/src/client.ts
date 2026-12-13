@@ -172,7 +172,8 @@ import {
 } from './agent-global-message-queue.js'
 import { sessionSemanticResumeSourceRuns, originalInputResumeEnvironment } from './agent-session-resume-sources.js'
 import { renderAgentMuxMessageEnvelope, renderHumanMessage, renderHumanQuestionReply } from './agent-message-render.js'
-import { isSettled, sameInputKey } from '@agentmux/message-engine'
+import { isSettled, RecipientScheduler, sameInputKey, type ScheduledJob } from '@agentmux/message-engine'
+import { agentInputTransport } from './agent-input-transport.js'
 import { agentInputSubmissionStatus, agentInputJournalKey, agentInputDeliveryKey, validateAgentInputWaitRef, isHumanPromptAdmission, isRestorableLocalPromptInput,
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputSubmissionReceipt,
   type AgentInputWaitRef, type AgentInputWaitStopReceipt, type AgentInputSavedEnvironment, type AgentInputCallContext, type AgentRawInputCallContext } from './agent-input-wait.js'
@@ -541,7 +542,7 @@ type InputStartupRead = {
 
 const INPUT_TARGET_RECHECK_DELAYS = [500, 1_000, 2_000, 4_000, 8_000] as const
 
-type InputWaitingContext = {
+type InputWaitingContext = ScheduledJob & {
   ref: AgentInputWaitRef
   input: AgentMuxAgentPromptInput
   authorAgentSessionId?: string
@@ -553,12 +554,9 @@ type InputWaitingContext = {
   runtimeWake: boolean
   sessionWake: boolean
   observedTarget?: string
-  requested: boolean
-  active: boolean
-  rejoinRequested?: true
-  sequence: number
-  backgroundOrder: 'ordinary' | 'priority' | 'protected'
   confirmPersistence?: true
+  /** Only the launch writer can finish automatic cleanup while it owns this grant. */
+  launchClaim?: { releaseRequested: boolean }
   storageRetries?: number
   storageRetry?: ReturnType<typeof setTimeout> | undefined
   nativeWakeRun?: string
@@ -1417,7 +1415,18 @@ export class AgentMuxClient {
   private inputWaitingRestoreAfter = 0
   private inputWaitingRestoreRetries = 0
   private inputWaitingRestoreRetry: ReturnType<typeof setTimeout> | undefined
-  private readonly inputWaitingRecipients = new Map<string, { pending: Promise<void>; again: boolean }>()
+  private readonly inputWaitingRecipients = new RecipientScheduler<InputWaitingContext>({
+    jobs: recipient => this.inputWaitingJobs(recipient),
+    cancelled: context => this.inputWaitingDisposed || context.controller.signal.aborted,
+    blocked: context => context.storageRetry !== undefined,
+    advance: async context => {
+      await this.advanceInputWaiting(context)
+      context.storageRetries = 0
+    },
+    failed: (context, error) => this.inputWaitingFailed(context, error),
+    report: (recipient, error) => this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
+      message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now() } })
+  })
   private readonly inputStartupReads = new Map<string, InputStartupRead>()
   private readonly inputConversationTails = new Map<string, Promise<import('./agent-input-conversation.js').AgentInputJournalCut>>()
   private readonly inputConversationRecovered = new Map<string, IncompleteInputScan | null>()
@@ -8245,10 +8254,18 @@ export class AgentMuxClient {
       const prior = await this.inspectAgentPromptSubmission(key)
       // A durable claim may have reached Start already. Only lifecycle reconciliation can observe it.
       if (prior) throw new AgentMuxError('The original launch claim is already present; inspect its original Start.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+      const saved = await this.messageQueue.inspectInput({ key: ref.key })
+      if (!saved || !isDeepStrictEqual(saved.control.ref, ref)) throw new AgentMuxError(
+        'The original waiting generation changed before Start.', 'AGENT_INPUT_WAIT_GENERATION_STALE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
       const context = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
-      if (!context || !isDeepStrictEqual(context.ref, ref) || context.controller.signal.aborted) throw new AgentMuxError(
-        'The original message requires its current author owner before recovery dispatch.', 'EXTERNAL_AUTHOR_REQUIRED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-      const saved = (await this.messageQueue.inspectInput({ key: ref.key }))!
+      if (!context || !isDeepStrictEqual(context.ref, ref) || context.controller.signal.aborted) {
+        // The same-generation observer may have persisted a refusal and released
+        // its grant before Start reaches the lease. Retain that diagnostic only.
+        const waiting = saved.control.waiting
+        const failure = waiting?.phase === 'authorization' ? waiting.failure : undefined
+        throw new AgentMuxError(failure?.message ?? 'The original message requires its current author owner before recovery dispatch.',
+          failure?.code ?? 'EXTERNAL_AUTHOR_REQUIRED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+      }
       const reservation = await this.store.loadResumeCorrelation(key.agentSessionId, recipe.lifecycleOperationId)
       if (!reservation?.preparedSession || !reservation.preparedDispatch ||
           !isDeepStrictEqual(reservation.preparedSession.continuity?.messageInput, { ...recipe, plan })) throw new AgentMuxError(
@@ -8277,29 +8294,41 @@ export class AgentMuxClient {
         }
       }
       await beforeClaim()
-      const inputDispatch = await this.messageQueue.authorizeInputDispatch(ref, context.controller.signal, { key,
-        claimsAbsent: async () => !await this.inspectAgentPromptSubmission(key),
-        assertTarget: async () => { assertTarget(await this.currentStoredAgentSession(key.agentSessionId)) } },
-        { lease, carrier, ...(saved.control.state === 'dispatch-authorized' ? { continueOriginalGate: true as const } : {}) })
-      if (!inputDispatch) throw new AgentMuxError('The original waiting generation stopped before dispatch.', 'AGENT_INPUT_WAIT_STOPPED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-      await this.updateExactAgentSession(key.agentSessionId, key.expectedRun, current => {
-        assertTarget(current)
-        const { terminalPromptSubmission: _terminal, ...original } = current
-        return { ...original, promptCompletionAdmission: {
-          inputKey: key, inputDispatch, submissionId: agentPromptInputId(key), operationId: agentPromptInputId(key),
-          intent, transport: 'launch', acknowledged: false, launch: { plan, outcome: 'claimed' }
-        }, updatedAt: Math.max(current.updatedAt, Date.now()) }
-      }, undefined, context.authority?.binding)
-      await this.recordAcceptedInput(key, Date.now())
-      try { await observePromptInput(context.controller.signal, async () => { await context.authority?.assertCurrent() }) }
-      catch (error) {
-        // This invocation owns the newly persisted claim and has not returned to
-        // the lifecycle Start caller. There cannot yet be a process side effect.
-        await this.settleContinuityMessage({ ...recipe, plan }, { outcome: 'not-applied' })
-        throw new AgentMuxError(error instanceof Error ? error.message : String(error), 'AGENT_PROMPT_INPUT_NOT_APPLIED',
-          undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+      // A Session event can wake the observer between dispatch and Start.
+      // Seeing our own claim ends background work, not the writer's authority
+      // check. Explicit Stop, disposal and signal cancellation still abort it.
+      const launchClaim = { releaseRequested: false }
+      context.launchClaim = launchClaim
+      try {
+        const inputDispatch = await agentInputTransport({
+          queue: this.messageQueue, ref, key, signal: context.controller.signal,
+          ...(saved.control.state === 'dispatch-authorized' ? { retainedGate: saved.control.gateId! } : {}),
+          assertTarget: async () => { assertTarget(await this.currentStoredAgentSession(key.agentSessionId)) },
+          inspect: key => this.inspectAgentPromptSubmission(key)
+        }).run(authorize => authorize(lease, carrier))
+        if (!inputDispatch) throw new AgentMuxError('The original waiting generation stopped before dispatch.', 'AGENT_INPUT_WAIT_STOPPED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+        await this.updateExactAgentSession(key.agentSessionId, key.expectedRun, current => {
+          assertTarget(current)
+          const { terminalPromptSubmission: _terminal, ...original } = current
+          return { ...original, promptCompletionAdmission: {
+            inputKey: key, inputDispatch, submissionId: agentPromptInputId(key), operationId: agentPromptInputId(key),
+            intent, transport: 'launch', acknowledged: false, launch: { plan, outcome: 'claimed' }
+          }, updatedAt: Math.max(current.updatedAt, Date.now()) }
+        }, undefined, context.authority?.binding)
+        launchClaim.releaseRequested = true
+        await this.recordAcceptedInput(key, Date.now())
+        try { await observePromptInput(context.controller.signal, async () => { await context.authority?.assertCurrent() }) }
+        catch (error) {
+          // This invocation owns the newly persisted claim and has not returned to
+          // the lifecycle Start caller. There cannot yet be a process side effect.
+          await this.settleContinuityMessage({ ...recipe, plan }, { outcome: 'not-applied' })
+          throw new AgentMuxError(error instanceof Error ? error.message : String(error), 'AGENT_PROMPT_INPUT_NOT_APPLIED',
+            undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+        }
+      } finally {
+        delete context.launchClaim
+        if (launchClaim.releaseRequested) context.controller.abort()
       }
-      context.controller.abort()
     })
   }
 
@@ -9323,7 +9352,7 @@ export class AgentMuxClient {
     const active = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     // A definitive refusal can be visible before the old observer releases.
     // The journal CAS, not that observer's cleanup, owns the successor.
-    if (!refused && active?.active && isDeepStrictEqual(active.ref, ref)) {
+    if (!refused && (active?.active || active?.launchClaim) && isDeepStrictEqual(active.ref, ref)) {
       // The running probe may already have read stale facts. Coalesce clicks
       // into one fresh pass on this exact wait, never interrupt an active write.
       if (saved.control.state === 'enabled' && !active.controller.signal.aborted) active.rejoinRequested = true
@@ -9761,86 +9790,49 @@ export class AgentMuxClient {
     } finally { retainedAuthority?.release() }
   }
 
+  private *inputWaitingJobs(recipient: string): Iterable<InputWaitingContext> {
+    for (const id of this.inputWaitingByRecipient.get(recipient) ?? []) {
+      const context = this.inputWaitingContexts.get(id)
+      if (context) yield context
+    }
+  }
+
   private scheduleInputWaiting(recipient: string): Promise<void> {
-    const running = this.inputWaitingRecipients.get(recipient)
-    if (running) { running.again = true; return running.pending }
-    const state = { again: false, pending: Promise.resolve() }
-    state.pending = Promise.resolve().then(async () => {
-      try {
-        do {
-          state.again = false
-          const relevant = [...(this.inputWaitingByRecipient.get(recipient) ?? [])].flatMap(id => {
-            const value = this.inputWaitingContexts.get(id)
-            return value && (value.requested || value.storageRetry) ? [value] : []
-          })
-            .sort((a, b) => a.sequence - b.sequence)
-          const ordered: InputWaitingContext[] = [], ordinary: InputWaitingContext[] = []
-          for (const context of relevant) {
-            if (context.continueGate || context.storageRetry || context.backgroundOrder === 'protected') {
-              ordered.push(...ordinary.splice(0), context)
-            } else if (context.backgroundOrder === 'priority') ordered.push(context)
-            else ordinary.push(context)
-          }
-          ordered.push(...ordinary)
-          for (const context of ordered) {
-            if (context.controller.signal.aborted) continue
-            if (context.storageRetry) break
-            context.requested = false
-            context.active = true
-            try {
-              await this.advanceInputWaiting(context)
-              context.storageRetries = 0
-            } catch (error) {
-              if (context.controller.signal.aborted) continue
-              const retries = context.storageRetries ?? 0, delay = inputStorageRetryDelay(error, retries)
-              if (!retries || delay === undefined) this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
-                message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error),
-                evidence: { source: 'agentmux', observedAt: Date.now(), run: context.ref.key.expectedRun } })
-              if (delay !== undefined) {
-                context.storageRetries = retries + 1
-                context.storageRetry = setTimeout(() => {
-                  context.storageRetry = undefined
-                  context.requested = true
-                  void this.scheduleInputWaiting(recipient)
-                }, delay).unref()
-                break
-              }
-              context.controller.abort()
-              // Keep the durable ref. An explicit rejoin can rebuild its
-              // observation without holding a stalled live grant.
-              const receipt = await this.inspectAgentInput({ key: context.ref.key }).catch(() => null)
-              if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
-            } finally {
-              context.active = false
-              if (context.rejoinRequested) {
-                delete context.rejoinRequested
-                if (!context.controller.signal.aborted && !context.storageRetry) {
-                  context.requested = true
-                  state.again = true
-                }
-              }
-            }
-            if (state.again) break
-          }
-        } while (state.again && !this.inputWaitingDisposed)
-      } finally {
-        // Release in the same microtask as the last check of `again`. A later
-        // registration must start a new drain, even before this promise settles.
-        this.inputWaitingRecipients.delete(recipient)
-      }
-    }).catch(error => {
-      this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
-        message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now() } })
-    })
-    this.inputWaitingRecipients.set(recipient, state)
-    return state.pending
+    return this.inputWaitingRecipients.schedule(recipient)
+  }
+
+  private releaseWaitingObserver(context: InputWaitingContext): void {
+    if (context.launchClaim) context.launchClaim.releaseRequested = true
+    else context.controller.abort()
+  }
+
+  private async inputWaitingFailed(context: InputWaitingContext, error: unknown): Promise<void> {
+    const recipient = context.ref.key.agentSessionId
+    const retries = context.storageRetries ?? 0, delay = inputStorageRetryDelay(error, retries)
+    if (!retries || delay === undefined) this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
+      message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error),
+      evidence: { source: 'agentmux', observedAt: Date.now(), run: context.ref.key.expectedRun } })
+    if (delay !== undefined) {
+      context.storageRetries = retries + 1
+      context.storageRetry = setTimeout(() => {
+        context.storageRetry = undefined
+        context.requested = true
+        void this.scheduleInputWaiting(recipient)
+      }, delay).unref()
+      return
+    }
+    this.releaseWaitingObserver(context)
+    // Keep the durable ref. An explicit rejoin can rebuild its
+    // observation without holding a stalled live grant.
+    const receipt = await this.inspectAgentInput({ key: context.ref.key }).catch(() => null)
+    if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
   }
 
   private async advanceInputWaiting(context: InputWaitingContext): Promise<void> {
     clearTimeout(context.targetRetry)
     context.targetRetry = undefined
     const key = context.ref.key
-    const release = () => { context.controller.abort() }
+    const release = () => this.releaseWaitingObserver(context)
     const saved = context.confirmPersistence
       ? (await this.messageQueue.observeInput({ key }, true))?.entry
       : await this.messageQueue.inspectInput({ key })
@@ -9886,16 +9878,15 @@ export class AgentMuxClient {
         return expected.providerId === value.providerId && expected.executorId === value.executorId &&
           (sameRun(value.run, key.expectedRun) || this.canResumeInput(saved.intent, value, context.messageContinuation, context.scheduledThreadContinuation))
       }
-      let dispatchDeclined = false
+      let attempt: ReturnType<typeof agentInputTransport> | undefined
       let authorizationFailed = false
-      let dispatchAuthorized = false
       const authority = context.authority && { ...context.authority, assertCurrent: async () => {
         try {
           // This is a restrict-only read, not a grant or a side effect. Once the
           // original waiting generation stops, abandon its observer even when
           // a foreign authority reader does not settle. Its late result cannot
           // revive the old gate or authorize the next input.
-          if (dispatchAuthorized && !context.continueGate) await context.authority!.assertCurrent()
+          if (attempt?.authorized && !context.continueGate) await context.authority!.assertCurrent()
           else await observePromptInput(context.controller.signal, () => context.authority!.assertCurrent())
         } catch (error) { authorizationFailed = true; throw error }
       } }
@@ -9935,30 +9926,19 @@ export class AgentMuxClient {
         context.sessionWake = true
         const frozen = saved.control.retry ? (await this.inspectAgentPromptSubmission(saved.control.retry.previousKey))?.admission?.intent : undefined
         if (saved.control.retry && !frozen) throw new AgentMuxError('The exact previous input recipe is unavailable. Its successor remains waiting.', 'AGENT_INPUT_READ_UNCONFIRMED')
-        await this.submitPromptInternal({ ...context.input, operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun, signal: context.controller.signal }, context.authorAgentSessionId, assertTarget, undefined, authority, key.kind,
+        attempt = agentInputTransport({
+          queue: this.messageQueue, ref: context.ref, key: deliveryKey, signal: context.controller.signal,
+          ...(context.continueGate ? { retainedGate: saved.control.gateId! } : {}),
+          assertTarget: assertCurrentTarget, inspect: key => this.inspectAgentPromptSubmission(key)
+        })
+        await attempt.run(authorizeDispatch => this.submitPromptInternal({ ...context.input, operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun, signal: context.controller.signal }, context.authorAgentSessionId, assertTarget, undefined, authority, key.kind,
           { identity: agentInputIdentity(deliveryKey, context), targetReadFailed, ...(context.scheduledThreadContinuation ? { scheduledThreadContinuation: true as const } : {}),
             ...(frozen ? { frozen } : {}), ...(context.continueGate ? { handoff: saved.control.handoff! } : {}),
             assertTerminalStartup: session => {
               if (this.nativeSessionStarting(session, saved.intent.admissionIntent)) throw new TerminalStartupPending()
             },
-            ...(saved.intent.source.kind === 'prompt' && saved.intent.source.backgroundPriority ? { nativeIdleOnly: true } : {}), authorizeDispatch: async (lease, carrier) => {
-            const link = await this.messageQueue.authorizeInputDispatch(context.ref, context.controller.signal, { key: deliveryKey,
-              claimsAbsent: async () => {
-                if (await this.inspectAgentPromptSubmission(deliveryKey)) return false
-                const retry = saved.control.retry
-                // Only this claim lease and journal lock cover the absence just observed.
-                // A resumed delivery still has to exclude a claim on its original Run.
-                if (!retry) return isDeepStrictEqual(deliveryKey, key) || !await this.inspectAgentPromptSubmission(key)
-                const prior = await this.inspectAgentPromptSubmission(retry.previousKey)
-                return prior?.admission?.inputDispatch?.gateId === retry.previousGateId &&
-                  prior.admission.inputDispatch.ref.waitGeneration === retry.previousWaitGeneration &&
-                  Boolean(agentPromptNotApplied({ run: prior.run, promptCompletionAdmission: prior.admission, ...(prior.terminalPromptSubmission ? { terminalPromptSubmission: prior.terminalPromptSubmission } : {}) }))
-              },
-              assertTarget: assertCurrentTarget }, { lease, carrier, ...(context.continueGate ? { continueOriginalGate: true as const } : {}) })
-            dispatchDeclined = link === null
-            dispatchAuthorized = link !== null
-            return link
-          } })
+            ...(saved.intent.source.kind === 'prompt' && saved.intent.source.backgroundPriority ? { nativeIdleOnly: true } : {}),
+            authorizeDispatch }))
         if (key.kind === 'message') await this.messageQueue.recordDelivery(key.messageId, 'delivered')
         release()
       } catch (error) {
@@ -9999,7 +9979,7 @@ export class AgentMuxClient {
         // The first whole PTY refusal ends this physical write, not the human's send.
         // Keep the live author and queue position. The durable predecessor prevents
         // another automatic attempt, including after a restart or a manual rejoin.
-        if (dispatchAuthorized && !authorizationFailed && !context.controller.signal.aborted &&
+        if (attempt?.authorized && !authorizationFailed && !context.controller.signal.aborted &&
             saved.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === true &&
             isHumanPromptAdmission(saved.intent.admissionIntent.kind) && !saved.control.retry && !context.continueGate &&
             controlled?.control.handoff?.carrier.kind === 'pty' && isDeepStrictEqual(controlled.control.ref, context.ref) &&
@@ -10022,7 +10002,7 @@ export class AgentMuxClient {
           // The original stop/gate/Native outcome remains unchanged. An
           // additional preparation/cleanup failure is still observable; only
           // this exact caller's expected abort reason is already accounted for.
-          if (!dispatchDeclined && (!context.controller.signal.aborted || error !== context.controller.signal.reason)) this.publisher.publish({
+          if (!attempt?.declined && (!context.controller.signal.aborted || error !== context.controller.signal.reason)) this.publisher.publish({
             type: 'agent-error', agentSessionId: key.agentSessionId, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
             message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error),
             evidence: { source: 'agentmux', observedAt: Date.now(), run: key.expectedRun } })
@@ -10047,12 +10027,12 @@ export class AgentMuxClient {
                 failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now(), run: attemptRun } })
             }
           }
-          if (continuation && !targetChanged && !dispatchAuthorized && !context.continueGate &&
+          if (continuation && !targetChanged && !attempt?.authorized && !context.continueGate &&
               !authorizationFailed && !context.controller.signal.aborted) targetReadFailure ??= firstTargetFailure
           // Only a typed gap before dispatch can retain this human wait. A
           // listener can recover silently, or later with the original Session.
           const nativeGap = this.isRetainedHumanInput(saved.intent) && !context.controller.signal.aborted &&
-            !authorizationFailed && !dispatchAuthorized && !context.continueGate && !targetChanged && !targetReadFailure &&
+            !authorizationFailed && !attempt?.authorized && !context.continueGate && !targetChanged && !targetReadFailure &&
             this.connected && this.kernel.isConnected() && isUnclaimedNativeInputObservation(error)
           if (nativeGap) context.nativeWakeRun = attemptRun.runId
           const transientTarget = nativeGap || targetReadFailure !== undefined ||
