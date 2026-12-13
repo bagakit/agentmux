@@ -59,11 +59,21 @@
 .focus-unplaced-agent summary { cursor: pointer; }
 .focus-location-choices { display: flex; flex-direction: column; min-width: 0; gap: var(--sp-1); }
 .focus-project-launcher-button { flex: 0 0 auto; }
-.focus-project-launcher { display: flex; flex: 1; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
+.focus-project-launcher { container: launch-panel / inline-size; display: flex; flex: 1; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
 .focus-project-launcher__heading { display: flex; align-items: center; min-width: 0; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
-.focus-project-launcher__heading > strong { flex: none; margin-inline-end: auto; font-size: var(--fs-meta); }
+.focus-project-launcher__heading > strong { flex: none; font-size: var(--fs-meta); }
 .focus-project-launcher__heading > button:last-child { flex: none; }
-.focus-project-launcher__location { display: flex; align-items: center; min-width: 0; max-width: 24rem; gap: var(--sp-2); }
+.focus-project-launcher__project {
+  flex: 1 1 auto; min-width: 2ch; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: var(--text-2); font-size: var(--fs-meta);
+}
+.focus-launch-new-topic { flex: none; white-space: nowrap; }
+@container launch-panel (max-width: 460px) {
+  .focus-project-launcher__heading { flex-wrap: wrap; }
+  .focus-project-launcher__heading .focus-project-launcher__location { order: 1; flex: 1 1 100%; max-width: none; }
+  .focus-project-launcher__location .selection-field { flex: 1; }
+}
+.focus-project-launcher__location { display: flex; align-items: center; min-width: 0; max-width: min(24rem, 45%); gap: var(--sp-2); }
 .focus-project-launcher__location > span { flex: none; color: var(--text-3); font-size: var(--fs-micro); }
 .focus-project-launcher__location .selection-field { min-width: 0; min-height: 28px; }
 .focus-launch-location-menu.selection-field__menu { width: min(max(var(--choice-anchor-width), 18rem), 24rem, var(--choice-available-width)); }
