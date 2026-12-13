@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import { appendFile, link, mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMachineOutputReader } from '../src/machine-output.js'
 import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
@@ -148,6 +149,44 @@ it('discovers a resumed older directory through the live lease without rescannin
     await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 6 })
   }, { timeout: 3000 })
   expect(reads).toHaveBeenCalledTimes(1)
+})
+
+it('finds resumed threads through the native activity index when an open writer sends no notification', async () => {
+  const db = new DatabaseSync(join(root, 'state_5.sqlite'))
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  try {
+    db.exec('CREATE TABLE threads (rollout_path TEXT, updated_at_ms INTEGER)')
+    const index = db.prepare('INSERT INTO threads VALUES (?, ?)')
+    const watchers = vi.mocked(fs.watch).mockClear()
+    await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, partial: true })
+    for (const watcher of watchers.mock.results) {
+      if (watcher.type === 'return') watcher.value.removeAllListeners('change')
+    }
+
+    const path = join(codex, 'rollout-resumed.jsonl')
+    const outside = join(root, 'rollout-outside.jsonl')
+    await writeFile(outside, jsonl(header('outside'), response(0, 'foreign', 300)))
+    await writeFile(path, jsonl(header('own'), response(-100, 'measured', 7)))
+    index.run(outside, now)
+    index.run(path, now - 100)
+    // Without the index, never scan the entire threads table. Retry on the same lease.
+    await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, partial: true })
+    expect(reads).not.toHaveBeenCalled()
+    db.exec('CREATE INDEX idx_threads_updated_at_ms ON threads(updated_at_ms DESC)')
+    await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 7, sources: 1, partial: false })
+    await sample(lease.signal)
+    expect(reads).toHaveBeenCalledTimes(1)
+    await appendFile(path, jsonl(response(0, 'next', 11)))
+    await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 18, sources: 1 })
+    expect(reads).toHaveBeenCalledTimes(2)
+    expect(reads.mock.calls[1]![1]!.bytesRead).toBeLessThan(4096)
+  } finally { db.close() }
+})
+
+it('keeps reading original files when the activity index is unusable', async () => {
+  await writeFile(join(root, 'state_5.sqlite'), 'unavailable')
+  await writeFile(join(codex, 'rollout-local.jsonl'), jsonl(header('local'), response(0, 'a', 11)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 11, partial: true })
 })
 
 it('shares the read budget fairly with a quieter provider despite discovery overflow', async () => {
