@@ -22,7 +22,7 @@ export const DEFAULT_LAUNCHER_SECTIONS: Record<LauncherSection, LauncherSectionM
 export type MoteIdeaDraft = { direction: string; includeDiscussion: boolean; feedback: Record<string, { vote: '' | 'useful' | 'less-useful'; comment: string }>; arrangement?: MoteIdeaSchedulePreparation }
 export type MoteProfileDraft = { source: import('@agentmux/core').FileDocument; name: string; body: string }
 export type QueuedDraftMove = { operationId: string; sessionId: string; runId: string; text: string; body: string }
-export type LauncherDraft = { browser: string; note: string; noteCreation?: NoteCreationReceipt; moteIdea?: MoteIdeaDraft; schedule?: ScheduleDraft;
+export type LauncherDraft = { topicRequest?: string | undefined; browser: string; note: string; noteCreation?: NoteCreationReceipt; moteIdea?: MoteIdeaDraft; schedule?: ScheduleDraft;
   moteProfile?: MoteProfileDraft | undefined;
   moteQuick?: MoteQuickDraft | undefined;
   moteChat?: MoteChatDraft | undefined;
@@ -50,6 +50,11 @@ export type LauncherDraft = { browser: string; note: string; noteCreation?: Note
   /** A Mote message sent while its Main was read. It stays on this device until delivered; a reopened view returns it to the prompt. */
   heldPrompt?: (PreparedAgentTask & { operationId: string; holder: string }) | undefined }
 export const EMPTY_LAUNCHER_DRAFT: LauncherDraft = { browser: '', note: '' }
+
+export function hasProjectDraft(draft: LauncherDraft | undefined): boolean {
+  return Boolean(draft && (draft.prompt || draft.names?.agentName || draft.names?.tabName ||
+    draft.focusProject?.executorId || Object.keys(draft.optionsByProvider ?? {}).length))
+}
 
 type LauncherState = {
   persistenceIssue: string | null
@@ -86,6 +91,8 @@ type LauncherState = {
   setSourceExecution(launcherId: string, value: import('./launcher-source').LauncherSourceExecution | undefined): boolean
   setFocusProject(launcherId: string, value: NonNullable<LauncherDraft['focusProject']>): boolean
   setAgentOption(launcherId: string, providerId: string, optionId: string, choiceId: string | null): boolean
+  setTopicRequest(launcherId: string, topicId: string | undefined): void
+  placeProjectDraft(from: string, to: string): 'placed' | 'empty' | 'occupied' | 'unread'
   copyUtilityDraft(fromLauncherId: string, toLauncherId: string): boolean
   clearAgentInputsIfUnchanged(launcherId: string, submitted: Pick<LauncherDraft, 'prompt' | 'focusTask' | 'names' | 'optionsByProvider'>): boolean
   setNoteCreation(launcherId: string, receipt: NoteCreationReceipt): boolean
@@ -98,7 +105,7 @@ type LauncherState = {
 let storageReadConfirmed = false
 let reportStorageIssue: (message: string) => void = () => {}
 const unreadUpdates: ((state: LauncherState) => Partial<LauncherState>)[] = []
-export const useLauncherState = create<LauncherState>()(persist((save) => {
+export const useLauncherState = create<LauncherState>()(persist((save, get) => {
   const set: typeof save = (update, replace) => {
     if (!storageReadConfirmed) unreadUpdates.push(typeof update === 'function' ? update : () => update)
     return save(update, replace as false)
@@ -334,6 +341,29 @@ export const useLauncherState = create<LauncherState>()(persist((save) => {
         [launcherId]: { ...draft, optionsByProvider: next } } }
     }); return true }
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }
+  },
+  setTopicRequest(launcherId, topicRequest) {
+    set(state => ({ drafts: { ...state.drafts, [launcherId]: {
+      ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), topicRequest
+    } } }))
+  },
+  placeProjectDraft(from, to) {
+    const { drafts } = get()
+    const draft = drafts[from], target = drafts[to]
+    if (!draft || !hasProjectDraft(draft)) return 'empty'
+    if (!storageReadConfirmed) return 'unread'
+    if (hasProjectDraft(target) || target?.focusProject || target?.focusTask || target?.sourceExecution !== undefined) return 'occupied'
+    // A location-free draft only owns Agent fields. Carry no routing, tool or
+    // execution state into the chosen Zone, and preserve its utility drafts.
+    const { prompt, names, optionsByProvider, focusProject } = draft
+    const next = { ...drafts, [to]: { ...(target ?? EMPTY_LAUNCHER_DRAFT),
+      ...(prompt && { prompt }), ...(names && { names }), ...(optionsByProvider && { optionsByProvider }),
+      ...(focusProject?.executorId && { focusProject: { executorId: focusProject.executorId } }) } }
+    if (draft.topicRequest) next[from] = { ...EMPTY_LAUNCHER_DRAFT, topicRequest: draft.topicRequest }
+    else delete next[from]
+    try { set({ drafts: next, persistenceIssue: null }) }
+    catch { reportStorageIssue('The project draft moved in memory. Its saved location is unconfirmed.') }
+    return 'placed'
   },
   copyUtilityDraft(fromLauncherId, toLauncherId) {
     try { set(state => {
