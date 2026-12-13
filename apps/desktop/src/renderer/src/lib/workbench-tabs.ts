@@ -93,6 +93,8 @@ export type LauncherWorkbenchSurface = {
   regionId: string
   kind: 'launcher'
   workspaceId: string
+  /** The original resource survives retries even when another Launcher replaces the Focus shortcut. */
+  focusOrigin?: import('./focus-launch-origin').FocusLaunchOrigin
   /** Retained Inbox creation intent, consumed with this Launcher. The Tab owns the confirmed Topic. */
   inboxTopicId?: string
   /** Explicit split execution; workspaceId remains the project/tools resource. */

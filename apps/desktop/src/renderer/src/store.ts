@@ -212,6 +212,8 @@ import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, rea
 import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, type NotebookRecovery } from './lib/notebook-library'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { confirmsDirectoryTopic } from './lib/directory-topic-location'
+import { confirmsFocusLaunchOrigin, parseFocusLaunchOrigin, type FocusLaunchLocation, type FocusLaunchOrigin } from './lib/focus-launch-origin'
+import { earlierTopicInputId, focusLauncherId } from './lib/focus-launch-input'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
 import { directoryIdentity, observedProjectTopic, originalTopicAddress, spaceZoneMembership, topicSpatialAddress, workspaceZoneId, homeZoneId } from '../../shared/space-addresses'
 import type { DemandAlignmentProposal, DemandGroundingProposal } from '@agentmux/demand/goals'
@@ -1936,7 +1938,7 @@ export type AppState = GitReadingActions & {
     initialExecution?: LauncherExecutionSelection
     initialTask?: { prompt: string; focusTask?: AgentMuxFocusTaskReference | undefined; executorId?: string | undefined; allowedExecutorIds?: string[] | undefined }
     /** Claim an empty Group's original input in its new real Region, without navigating another surface. */
-    initialInputs?: { prompt: string; names: LauncherNames; optionsByProvider: LauncherProviderOptions; sourceLauncherId?: string; retainSource?: boolean }
+    initialInputs?: { prompt: string; names: LauncherNames; optionsByProvider: LauncherProviderOptions; sourceLauncherId?: string; focusOrigin?: FocusLaunchOrigin }
   }): string | undefined
   prepareWorkbenchClose(input: Omit<SpaceClosePrepare, 'operationId'> & { operationId?: string }): Promise<SpaceCloseReceipt>
   applyWorkbenchClose(record: SpaceCloseReceipt): Promise<boolean>
@@ -5401,6 +5403,17 @@ function newTabGroupId(): string {
 
 function newRegionId(): string {
   return mintObjectId()
+}
+
+// Older Regions only had a shortcut. An exact match still warrants a pre-dispatch
+// checkpoint, but the address alone cannot prove the original Topic or authorize it.
+function previousFocusLauncherId(location: FocusLaunchLocation, tabId: string, regionId: string) {
+  const { drafts } = useLauncherState.getState()
+  return [focusLauncherId(location), earlierTopicInputId(location)].find(id => {
+    const placement = id ? drafts[id]?.focusProject?.placement : undefined
+    return placement?.tabId === tabId && placement.regionId === regionId &&
+      placement.displayWorkspaceId === location.displayWorkspaceId && placement.groupId === location.groupId
+  })
 }
 
 function newLauncherTab(workspaceId: string, topicId?: string, tabId = mintObjectId()): WorkbenchTab {
@@ -11288,9 +11301,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         event: { source: 'spatial', key: mintObjectId(), object: { kind: 'zone', id: zoneId, workspaceId } } })
       return
     }
+    const focusOrigin = initialInputs?.focusOrigin
     let created = newLauncherTab(workspaceId, topicId)
-    if (initialExecution) created = updateWorkbenchRegion(created, created.layout.activeRegionId,
-      surface => launcherWithExecution(state.config, surface as LauncherWorkbenchSurface, initialExecution))
+    if (initialExecution || focusOrigin) created = updateWorkbenchRegion(created, created.layout.activeRegionId, surface => {
+      const launcher = initialExecution ? launcherWithExecution(state.config, surface as LauncherWorkbenchSurface, initialExecution) : surface
+      return focusOrigin ? { ...launcher, focusOrigin } : launcher
+    })
     const taskNote = initialTask?.focusTask ? focusTaskHandoffNote(parseFocusTaskReference(initialTask.focusTask)) : undefined
     if (initialTask?.executorId || initialTask?.allowedExecutorIds) {
       created = updateWorkbenchRegion(created, created.layout.activeRegionId, surface => ({
@@ -11332,12 +11348,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         launcherNameDrafts: { ...state.launcherNameDrafts, [tab.layout.activeRegionId]: initialInputs.names },
         launcherOptionDrafts: { ...state.launcherOptionDrafts, [tab.layout.activeRegionId]: initialInputs.optionsByProvider }
       } : {}),
-      layouts: { ...state.layouts, [displayId]: reveal || initialInputs && !initialInputs.retainSource ? nextLayout : retainLayoutSelection(layout, nextLayout) }
+      layouts: { ...state.layouts, [displayId]: reveal || initialInputs && !focusOrigin ? nextLayout : retainLayoutSelection(layout, nextLayout) }
     }))
     if (reveal && selectedObject) requestDesktopFocusWorkfaceReveal(selectedObject)
     // Publish the durable Region owner before releasing only its unchanged Group inputs.
     // Utility drafts and Note receipts retain the original Group record.
-    if (initialInputs && !initialInputs.retainSource) useLauncherState.getState().clearAgentInputsIfUnchanged(
+    if (initialInputs && !focusOrigin) useLauncherState.getState().clearAgentInputsIfUnchanged(
       initialInputs.sourceLauncherId ?? warmLauncherId({ tabGroupId: targetTabGroupId, regionId: undefined }), initialInputs)
     return tab.id
   },
@@ -14344,8 +14360,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     const directoryZone = targetTab.space?.zoneId
     const directoryTopic = directoryZone && state.spaceZoneBindings[directoryZone]?.resource?.projectTopic
+    const savedOrigin = launcherSurface?.kind === 'launcher' ? launcherSurface.focusOrigin : undefined
+    const focusOrigin = parseFocusLaunchOrigin(savedOrigin)
     const assertLaunchTopicStillConfirmed = () => {
-      if (directoryZone && directoryTopic) {
+      if (savedOrigin !== undefined) {
+        const current = get(), tab = current.tabs[tabId]
+        if (!focusOrigin || focusOrigin.workspaceId !== resourceWorkspace.id || tab?.workspaceId !== focusOrigin.workspaceId ||
+            tab.space?.zoneId !== focusOrigin.zoneId || tab.topicId !== focusOrigin.topicId ||
+            focusOrigin.directoryTopic && tab.space.spaceId !== focusOrigin.directoryTopic.spaceId ||
+            !confirmsFocusLaunchOrigin(current, focusOrigin, currentCoreSpatialGraph(), 'materialized')) {
+          throw new Error('The original Topic directory or project could not be confirmed. Restore its original location and retry from this Launcher. Your draft is kept.')
+        }
+      } else if (directoryZone && directoryTopic) {
         const current = get()
         const resource = current.config?.workspaces.find(item => item.id === resourceWorkspace.id)
         if (!resource || resource.closeout || resource.hostId !== resourceWorkspace.hostId || resource.path !== resourceWorkspace.path ||
@@ -14425,14 +14451,21 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       agentSessionId: sessionId,
       createOperationId
     }
-    // A retry from the materialized Region has no virtual draft argument.
-    const drafts = useLauncherState.getState().drafts
-    const projectLauncherId = launcher && !sourceStart && !pmo
-      ? virtualLauncherDraft?.launcherId ?? Object.keys(drafts).find(id => {
-        const reference = drafts[id]?.focusProject?.placement
-        return reference?.tabId === tabId && reference.regionId === regionId
-      }) : undefined
-    const placementAtLaunch = projectLauncherId ? drafts[projectLauncherId]?.focusProject?.placement : undefined
+    // The Region owns retries. A later request can take the shortcut without
+    // removing this Region's obligation to retain its own original invocation.
+    let projectLauncherId: string | undefined
+    if (launcher && !sourceStart && !pmo) {
+      projectLauncherId = focusOrigin ? focusLauncherId(focusOrigin) : virtualLauncherDraft?.launcherId
+      if (!projectLauncherId && directoryZone && displayWorkspaceId) {
+        projectLauncherId = previousFocusLauncherId({
+          hostId: resourceWorkspace.hostId, workspaceId: resourceWorkspace.id, path: expectedTopicPath ?? resourceWorkspace.path,
+          zoneId: directoryZone, displayWorkspaceId, groupId: tabGroupId,
+          ...(scratchTopicId ? { topicId: scratchTopicId } : {}),
+          ...(directoryTopic && targetTab.space ? { directoryTopic: { spaceId: targetTab.space.spaceId, topicId: directoryTopic.topicId } } : {})
+        }, tabId, regionId)
+      }
+    }
+    const placementAtLaunch = projectLauncherId ? useLauncherState.getState().drafts[projectLauncherId]?.focusProject?.placement : undefined
     const retainLauncherRequest = projectLauncherId !== undefined
     if (virtualLauncherDraft || retainLauncherRequest) {
       try {
