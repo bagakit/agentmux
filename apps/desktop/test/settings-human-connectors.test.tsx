@@ -3,7 +3,7 @@ import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { UserContextResultMap } from '@agentmux/core'
 import navigatorArt from '@agentmux/client-ui/brand/illustrations/concepts/human-navigator.webp'
-import routeReader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
+import sourceMap from '@agentmux/client-ui/brand/illustrations/concepts/human-source-map.avif'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { AccountPicker } from '../src/renderer/src/components/settings/context/HumanConnectors'
 import { api } from '../src/renderer/src/lib/api'
@@ -65,7 +65,7 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect(pane.querySelector('.human-token-setup')).toBeNull()
     await click('Open Sources')
     const sources = dom.container.querySelector('[data-settings-pane="context-sources"]:not([hidden])')!
-    expect(sources.querySelector('.context-scene [aria-hidden=true] img[alt=""]')?.getAttribute('src')).toBe(routeReader)
+    expect(sources.querySelector('[role="group"][aria-label="Source guide"] img[alt=""]')?.getAttribute('src')).toBe(sourceMap)
     await click('Add source')
     expect(sources.querySelector('[data-account-editor]')?.getAttribute('data-account-editor')).toBe(adapterId)
     expect(sources.textContent).toContain(account.accountId)

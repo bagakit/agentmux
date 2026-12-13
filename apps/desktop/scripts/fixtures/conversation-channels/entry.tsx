@@ -195,9 +195,11 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   if (method === 'context.disclose' && 'origin' in input && input.origin?.subscriptionId === archive.subscriptionId &&
     input.origin.sequence === 8 && input.subscriptionId === 'preview-subscription' && input.source.channelId === conversation.channelId)
     return { ...(input as UserContextParamsMap['context.disclose']), status: 'disclosed', messageId: null } as UserContextResultMap[M]
-  if (method === 'context.inspect' && 'operationId' in input) {
+  if (method === 'context.inspect' && 'operationId' in input && 'subscriptionId' in input) {
     const status = input.operationId === 'unknown-op' ? 'unknown' as const : 'revoked' as const
-    return { ...input, source: conversation, text: 'Controlled receipt lookup for the original operation.', status, messageId: null } as UserContextResultMap[M]
+    const receipt: UserContextResultMap['context.inspect'] = { operationId: input.operationId, subscriptionId: input.subscriptionId, source: conversation,
+      text: 'Controlled receipt lookup for the original operation.', status, messageId: null }
+    return receipt as UserContextResultMap[M]
   }
   throw new Error('This preview never grants access or sends messages.')
 }
@@ -220,8 +222,11 @@ api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M
     const events = [activity, { ...activity, id: 4, submissionId: 'design-direct', through: 7, at: note.at - 60000,
       execution: { event: 'direct', status: 'accepted', count: 1, revision: 1, agentSessionId: 'private-member', threadId: 'internal-design',
         destination: { kind: 'thread', threadId: 'internal-design' } } } as const]
-    return { events: events.filter(event => !input.subscriptionId || event.subscriptionId === input.subscriptionId),
-      next: null, buckets: [] } as AutomationHookResultMap[M]
+    const history: AutomationHookResultMap['automation.history'] = {
+      events: events.filter(event => !input.subscriptionId || event.subscriptionId === input.subscriptionId),
+      next: null, buckets: []
+    }
+    return history as AutomationHookResultMap[M]
   }
   if (method === 'automation.hooks') {
     if (watch && 'subscriptionId' in input && input.subscriptionId === watch.subscriptionId) {
