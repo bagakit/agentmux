@@ -4,6 +4,10 @@
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1);
   padding: var(--sp-3) var(--sp-5);
 }
+.hi-message [data-part-role='mention'] {
+  color: var(--blue); background: color-mix(in srgb, currentColor 10%, transparent);
+  padding-inline: var(--sp-1); border-radius: var(--radius-sm); font-weight: 550;
+}
 .hi-message [data-part-role='title'] { font-size: var(--fs-title); font-weight: 650; }
 .hi-message [data-part-role='subtitle'] { color: var(--hi-muted); font-size: var(--fs-body); }
 .hi-message [data-part-role='note'] { color: var(--hi-muted); font-size: var(--fs-meta); }

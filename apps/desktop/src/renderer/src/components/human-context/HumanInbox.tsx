@@ -120,7 +120,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       loaded.set(key, {
         ...item,
         ...(!receipt.refreshed && previous?.canPreviewImages && { canPreviewImages:true as const }),
-        ...(!receipt.refreshed && previous?.canReadRichHistory && { canReadRichHistory:true as const }),
+        ...(!receipt.refreshed && previous?.canReadRichHistory && { canReadRichHistory:previous.canReadRichHistory }),
         ...(!receipt.refreshed && !item.latest && previous?.latest && previous.retention === item.retention && { latest: previous.latest }),
         ...(!item.avatarDataUrl && previous?.avatarDataUrl && { avatarDataUrl: previous.avatarDataUrl })
       })

@@ -1,48 +1,48 @@
 import { useCallback, useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import type { ContextHistoryFormat, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
 type History = UserContextResultMap['context.history']
-export type Message = History['events'][number] & { rich?: true; person?: NonNullable<History['people']>[number] | undefined }
+export type Message = History['events'][number] & { rich?: ContextHistoryFormat; person?: NonNullable<History['people']>[number] | undefined }
 
 export function autoImages(item: Conversation) {
   return item.enabled && item.retention === 'full' && item.canPreviewImages === true
 }
 
-export async function readHistory(request: UserContextParamsMap['context.history'], rich = false): Promise<{ events: Message[]; next: number | null }> {
-  const page = await api.userContext.call('context.history', { ...request, ...(rich && { rich: true as const }) })
+export async function readHistory(request: UserContextParamsMap['context.history'], rich?: ContextHistoryFormat): Promise<{ events: Message[]; next: number | null }> {
+  const page = await api.userContext.call('context.history', { ...request, ...(rich && { rich }) })
   if (!rich) return page
   const people = new Map(page.people?.map(person => [person.senderId, person]))
-  const events: Message[] = page.events.map(event => ({ ...event, rich: true,
+  const events: Message[] = page.events.map(event => ({ ...event, rich,
     ...(!event.retained && !event.deleted && event.kind !== 'document' && event.senderId !== 'system' && { person: people.get(event.senderId) }) }))
   return { ...page, events }
 }
 
-type CursorOptions = { beforeAt?: number; legacy?: boolean }
+type DirectoryFormat = ContextHistoryFormat | false
+type CursorOptions = { beforeAt?: number; legacy?: boolean; directoryFormat?: DirectoryFormat }
 type Page<T, Cursor> = CursorOptions & { items: T[]; next: Cursor | null }
 
 function unsupportedRead(error: unknown) {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'INVALID_CONTROL_REQUEST'
 }
 
-async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich = !legacy): Promise<Page<Conversation, ContextSource>> {
+async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich: DirectoryFormat = legacy ? false : 'styled'): Promise<Page<Conversation, ContextSource>> {
   try {
     const { sources, next } = await api.userContext.call('context.sources', {
-      ...filter, previews: true, ...(rich && {rich: true as const}), ...(!legacy && { order: 'sent' as const })
+      ...filter, previews: true, ...(rich && {rich}), ...(!legacy && { order: 'sent' as const })
     })
-    return { items: sources, next, legacy }
+    return { items: sources, next, legacy, directoryFormat: rich }
   } catch (error) {
-    if (legacy || !unsupportedRead(error)) throw error
-    if (rich) return conversations(filter, false, false)
-    if (filter.after) throw error
+    if (legacy || filter.after || !unsupportedRead(error)) throw error
+    if (rich) return conversations(filter, false, rich === 'styled')
     return conversations(filter, true)
   }
 }
 
-export function readSources(after?: ContextSource, _beforeAt?: number, legacy?: boolean) {
-  return conversations(after ? { after } : {}, legacy)
+export function readSources(after?: ContextSource, _beforeAt?: number, legacy?: boolean, format?: DirectoryFormat) {
+  return conversations(after ? { after } : {}, legacy, format)
 }
 
 export async function readConversation(source: ContextSource) {
@@ -52,7 +52,7 @@ export async function readConversation(source: ContextSource) {
 
 // A rolling upgrade can leave the local Host one protocol behind. Negotiate only
 // the first read. A continuation always uses the order and cursor of that page.
-export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number, rich = false): Promise<Page<Message, number>> {
+export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number, rich?: ContextHistoryFormat): Promise<Page<Message, number>> {
   try {
     const { events, next } = await readHistory({
       source, recent: true, limit: 20, ...(anchor !== undefined && after === undefined && {anchor}), ...(!legacy && { bodies: true as const, order: 'sent' as const }),
@@ -68,7 +68,7 @@ export async function readMessages(source: ContextSource, after?: number, before
 
 // Each instance belongs to a single list. Switching conversations remounts its reader.
 // Retrying a page never appends it twice or discards a successfully loaded prefix.
-export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean) => Promise<Page<T, Cursor>>) {
+export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat) => Promise<Page<T, Cursor>>) {
   type Request = CursorOptions & { after?: Cursor }
   const [request, setRequest] = useState<Request>({})
   const [page, show] = useState<Page<T, Cursor>>({ items: [], next: null })
@@ -83,7 +83,7 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
   }, [])
   useEffect(() => {
     let current = true
-    void load(request.after, request.beforeAt, request.legacy).then(result => {
+    void load(request.after, request.beforeAt, request.legacy, request.directoryFormat).then(result => {
       if (current) show(last => request.after === undefined ? result : { ...result, items: last.items.concat(result.items) })
     }, cause => {
       if (current) fail(presentError(cause) || 'Could not read this page.')
@@ -92,7 +92,8 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
   }, [request, load])
   const refresh = useCallback(() => start({}), [start])
   return { ...page, busy, error, more: () => { if (!busy && page.next !== null) start({
-      after: page.next, ...(page.beforeAt !== undefined && { beforeAt: page.beforeAt }), ...(page.legacy && { legacy: true })
+      after: page.next, ...(page.directoryFormat !== undefined && { directoryFormat: page.directoryFormat }),
+      ...(page.beforeAt !== undefined && { beforeAt: page.beforeAt }), ...(page.legacy && { legacy: true })
     }) },
     retry: () => start({ ...request }), refresh }
 }

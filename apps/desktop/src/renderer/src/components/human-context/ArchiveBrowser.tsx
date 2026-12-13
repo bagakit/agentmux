@@ -97,7 +97,7 @@ function ResultsList({ item, filter, open, visible }: {
           else {
             // A preview is not negative evidence. Fetch that exact version
             // before advancing, never fetch an attachment or a remote page.
-            const full = await api.userContext.call('context.item',{source,sequence:event.sequence,...(event.rich && {rich:true as const})})
+            const full = await api.userContext.call('context.item',{source,sequence:event.sequence,...(event.rich && {rich:event.rich})})
             if (!current) return
             rows.push({...event,...full.event,...(full.parts && {parts:full.parts}),truncated:false})
           }

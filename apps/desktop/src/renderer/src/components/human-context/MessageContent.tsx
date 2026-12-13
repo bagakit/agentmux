@@ -111,7 +111,10 @@ function MessageWords({ part }: { part: Words }) {
 /** Parts are a connector projection, never provider HTML or an executable card. */
 export function MessageContent({ source, sequence, text, parts }: MessageRef & { text: string; parts: ContextMessagePart[] | undefined }) {
   if (!parts?.length && !/https?:\/\//iu.test(text)) return <MatchText text={text} />
-  return contentParts(text, parts).map((part, index) => {
+  return contentParts(text, parts).map((part, index, all) => {
+    // A table already separates adjacent blocks. Keep the authored line break for copy and search.
+    if (part.kind === 'text' && part.text === '\n' &&
+        (all[index - 1]?.kind === 'table' || all[index + 1]?.kind === 'table')) return null
     if (part.kind === 'table')
       return <ConversationFormattedText key={index} part={part} decorateText={decorateText} openLink={openLink} />
     if ('text' in part) return <MessageWords key={index} part={part} />
