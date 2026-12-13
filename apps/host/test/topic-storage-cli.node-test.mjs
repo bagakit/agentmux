@@ -10,6 +10,10 @@ import { directoryIdentity, homeZoneId } from '@agentmux/core/space-identity'
 import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/core/spatial-layout'
 import { INBOX_CATEGORY_ID, registerProjectDescription } from '@agentmux/core/spatial-graph'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { OrdinaryWorkspaceFiles } from '@agentmux/host/ordinary-files'
+import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
+import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 
 test('a fresh process resumes a confirmed ownership commit without replacing original files or another project', async t => {
@@ -70,7 +74,7 @@ test('a fresh process resumes a confirmed ownership commit without replacing ori
   }
 })
 
-test('Inbox resumes an interrupted title update and attaches exact existing tabs without moving the Agent', async t => {
+async function inboxFixture(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'inbox-resume-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const state = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
@@ -97,17 +101,47 @@ test('Inbox resumes an interrupted title update and attaches exact existing tabs
   registerProjectDescription(graph, { categoryId: INBOX_CATEGORY_ID, title: '未分类', spaceId, hostId, directoryPath: folder, revision: null })
   graph.spaces.find(s => s.spaceId === spaceId).name = '未分类'
   const original = await state.commit({ expectedRevision: 0, graph })
+  return { root, state, path, hostId, workspaceId, zoneId, file, before, spaceId, original }
+}
+
+test('Desktop rechecks the saved Survey collection when a concurrent startup wins the spatial revision', async t => {
+  const { state, path, hostId, workspaceId, zoneId, file, before, original } = await inboxFixture(t)
+  const workspace = () => ({ id: workspaceId, hostId, path })
+  const topics = new TopicKnowledgeOwner(new ScratchTopics(), new OrdinaryWorkspaceFiles(), workspace)
+  const owner = new TopicSpatialOwner({ state, workspace, inbox: topics,
+    topics: () => topics.listTopicSnapshots(), categories: () => topics.listCategories(),
+    ensureDefaultCategory: () => topics.ensureDefaultCategoryContent() })
+  topics.setSpatialPort(owner)
+  let winner
+  const deferred = await owner.upgradeInboxWorkfaces(async () => {
+    if (winner) return new Set([zoneId])
+    winner = await state.commit({ graph: original.graph, expectedRevision: original.revision })
+    return new Set()
+  })
+  assert.deepEqual(deferred, { upgraded: [], pending: [], issues: [] })
+  assert.deepEqual(await state.read(), winner)
+  assert.equal(await readFile(file, 'utf8'), before)
+  const confirmed = await owner.upgradeInboxWorkfaces(async () => new Set())
+  assert.deepEqual(confirmed.inbox.zoneIds, [zoneId])
+  assert.equal(confirmed.inbox.status, 'updated')
+})
+
+test('Inbox resumes an interrupted title update and attaches exact existing tabs without moving the Agent', async t => {
+  const { root, state, path, zoneId, file, before, spaceId, original } = await inboxFixture(t)
   const script = resolve(import.meta.dirname, '../scripts/upgrade-topic-storage.mjs')
   const run = async (...args) => JSON.parse((await promisify(execFile)(process.execPath,
     [script, '--scratch-root', path, '--state', state.path, ...args])).stdout)
-  const preview = await run()
+  assert.deepEqual((await run()).inbox.zoneIds, [])
+  assert.deepEqual((await run('--survey-zone-ids', JSON.stringify([zoneId]))).inbox.zoneIds, [])
+  const confirmed = (...args) => run('--survey-zone-ids', '[]', ...args)
+  const preview = await confirmed()
   assert.deepEqual(preview.inbox, { status: 'planned', spaceId, zoneIds: [zoneId], create: false, rename: true })
   assert.equal(await readFile(file, 'utf8'), before)
   assert.deepEqual(await state.read(), original)
   const divergent = structuredClone(original.graph)
   divergent.spaces.find(s => s.spaceId === spaceId).name = 'Personal queue'
   const changed = await state.commit({ graph: divergent, expectedRevision: original.revision })
-  await assert.rejects(run('--execute', '--revision', String(changed.revision)), error => {
+  await assert.rejects(confirmed('--execute', '--revision', String(changed.revision)), error => {
     const conflict = JSON.parse(error.stdout)
     assert.equal(conflict.issues.length, 1)
     assert.deepEqual(conflict.indexes, [])
@@ -119,7 +153,7 @@ test('Inbox resumes an interrupted title update and attaches exact existing tabs
   // Prior process saved the file but terminated before committing the graph.
   await writeFile(file, '# Inbox\n')
   const inode = (await stat(file)).ino
-  const apply = await run('--execute', '--revision', String(restoredName.revision))
+  const apply = await confirmed('--execute', '--revision', String(restoredName.revision))
   assert.equal(apply.inbox.rename, false)
   assert.equal(apply.inbox.status, 'updated')
   assert.deepEqual(JSON.parse(await readFile(apply.backupPath, 'utf8')), restoredName)
@@ -133,12 +167,12 @@ test('Inbox resumes an interrupted title update and attaches exact existing tabs
   expected.bindings.push({ zoneId, spaceId })
   expected.resources['zone:' + zoneId].inboxMigrated = true
   assert.deepEqual(restored.graph, expected)
-  const repeat = await run('--execute', '--revision', String(restored.revision))
+  const repeat = await confirmed('--execute', '--revision', String(restored.revision))
   assert.equal(repeat.inbox, undefined)
   assert.equal(repeat.revision, restored.revision)
   const unbound = await state.bind({ kind: 'zone-space', zoneId, spaceId }, true)
   assert.ok(!unbound.graph.bindings.some(binding => binding.spaceId === spaceId))
-  const restart = await run('--execute', '--revision', String(unbound.revision))
+  const restart = await confirmed('--execute', '--revision', String(unbound.revision))
   assert.equal(restart.inbox, undefined)
   assert.deepEqual(await state.read(), unbound)
   assert.equal((await stat(file)).ino, inode)
