@@ -1,4 +1,7 @@
-import { canClaim, TransportAttempt, type InputKey, type WaitRef } from '@agentmux/message-engine'
+import { inputKeys } from './agent-input-engine.js'
+import type { AgentPromptInputKey as InputKey } from './agent-prompt-condition.js'
+import type { AgentInputWaitRef as WaitRef } from './agent-input-wait.js'
+import { canClaim, TransportAttempt } from '@agentmux/message-engine'
 import type { DurableAgentMuxMessageQueue } from './agent-global-message-queue.js'
 import { agentPromptNotApplied } from './agent-prompt-condition.js'
 import type { AgentPromptInputControl } from './prompt-submission.js'
@@ -18,7 +21,7 @@ export function agentInputTransport(options: {
   inspect(key: InputKey): Promise<AgentPromptSubmissionRecord | null>
 }) {
   const { queue, ref, key, signal, retainedGate, assertTarget, inspect } = options
-  const attempt = new TransportAttempt(ref, key, retainedGate)
+  const attempt = new TransportAttempt(inputKeys, ref, key, retainedGate)
   return {
     get authorized() { return attempt.authorized },
     get declined() { return attempt.declined },
@@ -26,14 +29,14 @@ export function agentInputTransport(options: {
       return attempt.run<Parameters<Gate>, T>({
         authorize: ([lease, carrier]) => queue.authorizeInputDispatch(ref, signal, {
           key, assertTarget,
-          claimsAbsent: control => canClaim<AgentPromptSubmissionRecord>(control, key, {
+          claimsAbsent: control => canClaim<InputKey, AgentPromptSubmissionRecord>(inputKeys, control, key, {
             inspect, claim: record => record.admission,
             whollyRefused: prior => Boolean(prior.admission && agentPromptNotApplied({
               run: prior.run, promptCompletionAdmission: prior.admission,
               ...(prior.terminalPromptSubmission ? { terminalPromptSubmission: prior.terminalPromptSubmission } : {})
             }))
           })
-        }, { lease, carrier, ...(retainedGate ? { continueOriginalGate: true as const } : {}) }),
+        }, { lease, carrier, ...(retainedGate ? { continueOriginalGate: retainedGate } : {}) }),
         submit: authorize => submit((lease, carrier) => authorize([lease, carrier]))
       })
     }

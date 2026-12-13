@@ -5,7 +5,6 @@ export type ScheduledJob = {
   continueGate?: boolean
   requested: boolean
   active: boolean
-  rejoinRequested?: boolean
 }
 
 export interface SchedulerAdapter<J extends ScheduledJob> {
@@ -14,7 +13,7 @@ export interface SchedulerAdapter<J extends ScheduledJob> {
   blocked(job: J): boolean
   advance(job: J): Promise<void>
   failed(job: J, error: unknown): Promise<void>
-  report(recipient: string, error: unknown): void
+  report(recipient: string, error: unknown): void | Promise<void>
 }
 
 type Drain = { again: boolean; pending: Promise<void> }
@@ -23,7 +22,16 @@ type Drain = { again: boolean; pending: Promise<void> }
  * timer is parked. Priority can only move within an unprotected segment. */
 export class RecipientScheduler<J extends ScheduledJob> {
   private readonly running = new Map<string, Drain>()
+  private readonly rejoins = new WeakSet<J>()
   constructor(private readonly host: SchedulerAdapter<J>) {}
+
+  /** A click belongs to this active job only. Never transfer it to a
+   * replacement job or re-enable a cancelled one. */
+  requestRejoin(job: J): void {
+    if (job.active && !this.host.cancelled(job)) this.rejoins.add(job)
+  }
+  hasRejoin(job: J): boolean { return this.rejoins.has(job) }
+  clearRejoin(job: J): void { this.rejoins.delete(job) }
 
   get(recipient: string): Readonly<Drain> | undefined { return this.running.get(recipient) }
   values(): IterableIterator<Readonly<Drain>> { return this.running.values() }
@@ -60,6 +68,7 @@ export class RecipientScheduler<J extends ScheduledJob> {
     if (running) { running.again = true; return running.pending }
     const state = { again: false, pending: Promise.resolve() }
     state.pending = Promise.resolve().then(async () => {
+      const reportFailures: unknown[] = []
       try {
         do {
           state.again = false
@@ -71,25 +80,39 @@ export class RecipientScheduler<J extends ScheduledJob> {
             try {
               await this.host.advance(job)
             } catch (error) {
-              if (!this.host.cancelled(job)) await this.host.failed(job, error)
+              if (!this.host.cancelled(job)) {
+                try { await this.host.failed(job, error) }
+                catch (failure) {
+                  // The host may already have cancelled or parked this job before
+                  // a diagnostic failed. Keep the joined drain and its barriers.
+                  try { await this.host.report(recipient, failure) }
+                  catch (reportError) { reportFailures.push(reportError) }
+                }
+              }
             } finally {
               job.active = false
-              if (job.rejoinRequested) {
-                delete job.rejoinRequested
+              if (this.rejoins.delete(job)) {
                 if (!this.host.cancelled(job) && !this.host.blocked(job)) {
                   job.requested = true
                   state.again = true
                 }
               }
             }
-            if (state.again || this.host.blocked(job)) break
+            if (state.again || !this.host.cancelled(job) && this.host.blocked(job)) break
           }
         } while (state.again)
+      } catch (error) {
+        // An unreadable index cannot be drained safely. Surface it to the
+        // caller as well as the host, even if the diagnostic is successful.
+        try { await this.host.report(recipient, error) }
+        catch (reportError) { reportFailures.push(reportError) }
+        throw reportFailures.length ? new AggregateError([error, ...reportFailures], 'Scheduler drain failed') : error
       } finally {
         // No asynchronous gap between the final wake check and releasing ownership.
         this.running.delete(recipient)
       }
-    }).catch(error => this.host.report(recipient, error))
+      if (reportFailures.length) throw new AggregateError(reportFailures, 'Scheduler diagnostics failed')
+    })
     this.running.set(recipient, state)
     return state.pending
   }

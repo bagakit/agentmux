@@ -1,4 +1,5 @@
-import { isSettled, orderReceipts } from '@agentmux/message-engine'
+import { inputKeys, isSettled, receiptFacts } from './agent-input-engine.js'
+import { orderReceipts } from '@agentmux/message-engine'
 import type { AgentInputSubmissionReceipt } from './agent-input-wait.js'
 
 /** Author display resources belong to the original Core record, not this input-control projection. */
@@ -90,11 +91,25 @@ export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefin
   prior = prior && inputControlReceipt(prior)
   next = inputControlReceipt(next)
   if (!prior) return next
-  const order = orderReceipts(prior, next)
+  const order = orderReceipts(inputKeys, receiptFacts(prior), receiptFacts(next))
   if (order === 'conflict') throw Object.assign(new Error('Core observations disagree on the original input, gate or outcome. The original receipt is retained.'),
     { code: 'CONTROL_REQUEST_CONFLICT' })
   if (order === 'advance') return next
   if (order === 'stale') return prior
+  // Observers may release and reacquire the same unchanged journal row.
+  // Neither this process clock nor its owner can order a different journal or an ACK.
+  if (prior.status === 'waiting' && next.status === 'waiting' && !prior.admission && !next.admission &&
+      prior.observation !== 'closed' && next.observation !== 'closed' &&
+      next.nativeAdoption?.state !== 'observed' &&
+      (!prior.controlPosition || !next.controlPosition || prior.controlPosition.sequence === next.controlPosition.sequence)) {
+    const a = prior.observationPosition, b = next.observationPosition
+    const comparable = a && b && a.ownerId === b.ownerId
+    const older = comparable ? b.sequence < a.sequence : prior.observation === 'rejoin-needed' && next.observation === 'owned'
+    if (older && prior.persistence === 'confirmed') {
+      // Preserve the observation only. An explicit native inspection still carries independent facts.
+      next = { ...prior, ...(next.nativeAdoption ? { nativeAdoption: next.nativeAdoption } : {}) }
+    }
+  }
   // Ordinary receipt refreshes carry no native-source inspection. Preserve the last
   // explicit observation for this same generation; a new explicit read supersedes it.
   if (prior.nativeAdoption && !next.nativeAdoption) next = { ...next, nativeAdoption: prior.nativeAdoption }

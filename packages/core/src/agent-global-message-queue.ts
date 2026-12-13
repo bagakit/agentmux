@@ -1,4 +1,5 @@
-import { canAppend, DeliveryJournal } from '@agentmux/message-engine'
+import { inputKeys } from './agent-input-engine.js'
+import { canAppend, DeliveryJournal, type PersistenceAdapter } from '@agentmux/message-engine'
 import { parseSignedMessage, parseMessageProvenance, parseSignedDispatchEvent, assertSignedDispatchLineage, parseRecipientInboxReceipt,
   type AgentMuxRecipientInboxReceipt, type AgentMuxSignedDispatchEvent, type AgentMuxMessageProvenance, type AgentMuxMessageTransport } from './agent-message-federation.js'
 import { verifyAgentMessageInboxReceipt } from './agent-creation-authority.js'
@@ -1317,7 +1318,7 @@ export class DurableAgentMuxMessageQueue {
     const next = record.control, prior = current.control
     if (next.retry) validateAgentInputRetry(ref.key, next.retry)
     finiteTimestamp(next.at, 'Input control time')
-    if (!canAppend(prior, next)) throw new AgentMuxError(
+    if (!canAppend(inputKeys, prior, next)) throw new AgentMuxError(
       'Original input control generation or state changed.', 'AGENT_INPUT_WAIT_GENERATION_STALE')
     if (next.handoff !== undefined) {
       if (next.state !== 'dispatch-authorized') throw new AgentMuxError('Only an original gate can own carrier preparation.', 'INVALID_AGENT_INPUT_CONTROL')
@@ -1605,11 +1606,13 @@ export class DurableAgentMuxMessageQueue {
 
   /** The adapter owns SQLite, the shared mutex, sequence allocation and fsync.
    * All writes in one engine command share the original transaction. */
-  private inputJournal(signal?: AbortSignal) {
-    return new DeliveryJournal<AgentInputWaitReason, AgentInputHandoff, AgentInputJournalEntry>({
+  private inputPersistence(signal?: AbortSignal): PersistenceAdapter<AgentPromptInputKey, AgentInputWaitReason, AgentInputHandoff, AgentInputJournalEntry> {
+    return {
       now: Date.now, newId: mintObjectId,
       transaction: body => this.withLock(() => body({
         read: key => this.input(key),
+        occupied: key => Boolean(this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=? UNION ALL SELECT 1 FROM input_delivery_bindings WHERE delivery_id=? LIMIT 1')
+          .get(agentInputJournalKey(key), agentInputJournalKey(key))),
         readStop: (ref, operationId) => {
           const prior = this.db.prepare('SELECT r.json FROM input_stops s JOIN records r ON r.sequence=s.sequence WHERE s.input_id=? AND s.generation=? AND s.cancel_operation_id=?')
             .get(agentInputJournalKey(ref.key), ref.waitGeneration, operationId)
@@ -1619,7 +1622,11 @@ export class DurableAgentMuxMessageQueue {
         appendControl: control => this.appendInputControl(control),
         appendStop: receipt => this.appendRecord({ kind: 'input-stop', sequence: this.nextSequence, receipt })
       }), true, signal ? { signal } : {})
-    })
+    }
+  }
+
+  private inputJournal(signal?: AbortSignal) {
+    return new DeliveryJournal(inputKeys, this.inputPersistence(signal))
   }
 
   private async appendInputControl(control: AgentInputWaitControl): Promise<void> {
@@ -1657,40 +1664,40 @@ export class DurableAgentMuxMessageQueue {
   /** Stop and this short gate share one original journal transaction; no Native await. */
   async authorizeInputDispatch(refValue: AgentInputWaitRef, signal?: AbortSignal,
     delivery?: { key: AgentPromptInputKey; claimsAbsent: (control: AgentInputWaitControl) => Promise<boolean>; assertTarget: () => Promise<void> },
-    owner?: { lease: AgentInputClaimLease; carrier: AgentInputCarrier; continueOriginalGate?: true }): Promise<AgentInputDispatchLink | null> {
+    owner?: { lease: AgentInputClaimLease; carrier: AgentInputCarrier; continueOriginalGate?: string }): Promise<AgentInputDispatchLink | null> {
     const ref = validateAgentInputWaitRef(refValue)
     const physicalKey = delivery?.key ?? ref.key
     const scope = owner && assertAgentInputClaimLease(owner.lease, this, this.queueId, physicalKey)
-    const result = await this.inputJournal(signal).dispatch(ref, {
-      continueGate: owner?.continueOriginalGate === true,
-      prepare: async (current, continuing) => {
-        if (this.inputRestorationHeld(ref.key)) this.refuseRestoredInput()
-        if (owner) assertAgentInputClaimLease(owner.lease, this, this.queueId, physicalKey, continuing ? current.control.handoff!.storeScope : undefined)
-        if (continuing && (!isDeepStrictEqual(physicalKey, agentInputDeliveryKey(current.control)) ||
-            !isDeepStrictEqual(current.control.handoff!.carrier, owner!.carrier))) throw new AgentMuxError(
-          'The original gate carrier or delivery target changed. Its input is retained.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-        const deliveryKey = continuing ? current.control.deliveryKey : delivery && !isDeepStrictEqual(delivery.key, ref.key) ? validateAgentInputDeliveryKey(ref.key, delivery.key) : undefined
-        if (physicalKey.attemptId !== current.control.retry?.attemptId ||
-            deliveryKey && deliveryKey.expectedRun.runId !== ref.key.expectedRun.runId && !this.canBindResumedInput(current.intent)) throw new AgentMuxError(
-          'This original input cannot first deliver after its Session resumes.', 'INVALID_AGENT_INPUT_CONTROL')
-        if (delivery) {
-          await delivery.assertTarget()
-          signal?.throwIfAborted()
-          if (!await delivery.claimsAbsent(current.control)) throw new AgentMuxError(
-            'The original input or resumed delivery already has an admission. Retain its exact result.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
-          signal?.throwIfAborted()
-        }
-        if (owner) assertAgentInputClaimLease(owner.lease, this, this.queueId, physicalKey, scope)
-        if (continuing) return {}
-        if (deliveryKey && (!isDeepStrictEqual(this.inputOwnerKey(deliveryKey), deliveryKey) ||
-            this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=?').get(agentInputJournalKey(deliveryKey)))) throw new AgentMuxError(
-          'This resumed delivery already belongs to another original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-        await this.assertNewInputRun?.(physicalKey.agentSessionId, physicalKey.expectedRun.runId)
+    const prepare = async (current: AgentInputJournalEntry, continuing: boolean) => {
+      if (this.inputRestorationHeld(ref.key)) this.refuseRestoredInput()
+      if (owner) assertAgentInputClaimLease(owner.lease, this, this.queueId, physicalKey, continuing ? current.control.handoff!.storeScope : undefined)
+      if (continuing && (!isDeepStrictEqual(physicalKey, agentInputDeliveryKey(current.control)) ||
+          !isDeepStrictEqual(current.control.handoff!.carrier, owner!.carrier))) throw new AgentMuxError(
+        'The original gate carrier or delivery target changed. Its input is retained.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+      const deliveryKey = continuing ? current.control.deliveryKey : delivery && !isDeepStrictEqual(delivery.key, ref.key) ? validateAgentInputDeliveryKey(ref.key, delivery.key) : undefined
+      if (physicalKey.attemptId !== current.control.retry?.attemptId ||
+          deliveryKey && deliveryKey.expectedRun.runId !== ref.key.expectedRun.runId && !this.canBindResumedInput(current.intent)) throw new AgentMuxError(
+        'This original input cannot first deliver after its Session resumes.', 'INVALID_AGENT_INPUT_CONTROL')
+      if (delivery) {
+        await delivery.assertTarget()
         signal?.throwIfAborted()
-        return { ...(deliveryKey ? { deliveryKey } : {}),
-          ...(owner ? { handoff: parseAgentInputHandoff({ version: 1, storeScope: scope, carrier: owner.carrier }) } : {}) }
+        if (!await delivery.claimsAbsent(current.control)) throw new AgentMuxError(
+          'The original input or resumed delivery already has an admission. Retain its exact result.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+        signal?.throwIfAborted()
       }
-    })
+      if (owner) assertAgentInputClaimLease(owner.lease, this, this.queueId, physicalKey, scope)
+      if (continuing) return {}
+      await this.assertNewInputRun?.(physicalKey.agentSessionId, physicalKey.expectedRun.runId)
+      signal?.throwIfAborted()
+      return { ...(deliveryKey ? { deliveryKey } : {}),
+        ...(owner ? { handoff: parseAgentInputHandoff({ version: 1, storeScope: scope, carrier: owner.carrier }) } : {}) }
+    }
+    const gateId = owner?.continueOriginalGate
+    const result = await this.inputJournal(signal).dispatch(ref, gateId !== undefined
+      ? { gateId, key: physicalKey, confirm: async current => { await prepare(current, true); return true } }
+      : { prepare: current => prepare(current, false) })
+    if (result.kind === 'occupied') throw new AgentMuxError(
+      'This resumed delivery already belongs to another original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     if (result.kind === 'rejected' && result.reason === 'invalid') throw new AgentMuxError('Invalid original input dispatch.', 'INVALID_AGENT_INPUT_CONTROL')
     return result.kind === 'authorized' ? result.link : null
   }

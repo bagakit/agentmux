@@ -172,7 +172,8 @@ import {
 } from './agent-global-message-queue.js'
 import { sessionSemanticResumeSourceRuns, originalInputResumeEnvironment } from './agent-session-resume-sources.js'
 import { renderAgentMuxMessageEnvelope, renderHumanMessage, renderHumanQuestionReply } from './agent-message-render.js'
-import { isSettled, RecipientScheduler, sameInputKey, type ScheduledJob } from '@agentmux/message-engine'
+import { isSettled, sameAgentInputKey } from './agent-input-engine.js'
+import { RecipientScheduler, type ScheduledJob } from '@agentmux/message-engine'
 import { agentInputTransport } from './agent-input-transport.js'
 import { agentInputSubmissionStatus, agentInputJournalKey, agentInputDeliveryKey, validateAgentInputWaitRef, isHumanPromptAdmission, isRestorableLocalPromptInput,
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputSubmissionReceipt,
@@ -562,6 +563,31 @@ type InputWaitingContext = ScheduledJob & {
   nativeWakeRun?: string
   targetRetries?: number
   targetRetry?: ReturnType<typeof setTimeout> | undefined
+}
+
+/** Only the process-local owner can order acquisition and release between
+ * two reads of the same durable control. Never persist the live grants. */
+class InputObserverIndex extends Map<string, InputWaitingContext> {
+  private readonly ownerId = mintObjectId()
+  private sequence = 1
+
+  position() { return { ownerId: this.ownerId, sequence: this.sequence } }
+
+  override set(id: string, context: InputWaitingContext): this {
+    if (this.get(id) !== context) this.sequence++
+    return super.set(id, context)
+  }
+
+  override delete(id: string): boolean {
+    if (!super.delete(id)) return false
+    this.sequence++
+    return true
+  }
+
+  override clear(): void {
+    if (this.size) this.sequence++
+    super.clear()
+  }
 }
 
 type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'authority' | 'messageContinuation' | 'scheduledThreadContinuation'> & {
@@ -1408,7 +1434,7 @@ export class AgentMuxClient {
   private readonly nativeSessionCatalogReads = new WeakMap<AgentProvider, Map<string, Promise<Omit<AgentNativeSessionCatalog, 'capabilities'>>>>()
   private readonly messageQueue: DurableAgentMuxMessageQueue
   /** Only the original live caller context; credentials are never journaled. */
-  private readonly inputWaitingContexts = new Map<string, InputWaitingContext>()
+  private readonly inputWaitingContexts = new InputObserverIndex()
   private readonly inputWaitingByRecipient = new Map<string, Set<string>>()
   private inputWaitingRestore: Promise<void> | undefined
   private inputWaitingRestored = false
@@ -9023,6 +9049,7 @@ export class AgentMuxClient {
       ? observation === 'rejoin-needed' ? 'rejoin-wait' : saved.control.handoff ? 'continue-handoff' : undefined
       : undefined
     return { key: saved.intent.key, ref: saved.control.ref, control: saved.control, persistence, status, admission, observation,
+      ...(observation !== 'closed' ? { observationPosition: this.inputWaitingContexts.position() } : {}),
       ...(saved.controlPosition ? { controlPosition: saved.controlPosition } : {}),
       ...(admissionFailure ? { admissionFailure } : {}), ...(continuation ? { continuation } : {}),
       ...(saved.intent.source.kind === 'message' ? { originalControlOperationId: saved.intent.source.originalControlOperationId } : {}) }
@@ -9360,7 +9387,7 @@ export class AgentMuxClient {
     if (!refused && (active?.active || active?.launchClaim) && isDeepStrictEqual(active.ref, ref)) {
       // The running probe may already have read stale facts. Coalesce clicks
       // into one fresh pass on this exact wait, never interrupt an active write.
-      if (saved.control.state === 'enabled' && !active.controller.signal.aborted) active.rejoinRequested = true
+      if (saved.control.state === 'enabled' && !active.controller.signal.aborted) this.inputWaitingRecipients.requestRejoin(active)
       return (await this.inspectAgentInput({ key: ref.key }))!
     }
     // A wake can only attach to the original generation. retainOriginalInputWait
@@ -9746,7 +9773,7 @@ export class AgentMuxClient {
           previous.storageRetry = undefined
           previous.requested = true
         }
-        const supersedes = (other: InputWaitingContext) => sameInputKey(other.ref.key, ref.key) && other.ref.waitGeneration < ref.waitGeneration
+        const supersedes = (other: InputWaitingContext) => sameAgentInputKey(other.ref.key, ref.key) && other.ref.waitGeneration < ref.waitGeneration
         if (!previous || supersedes(previous)) {
           // Only this original durable input can receive the live restrictions.
           // Completed RPC readers and persisted attribution are not grant owners.
@@ -9817,6 +9844,10 @@ export class AgentMuxClient {
     if (!retries || delay === undefined) this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
       message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error),
       evidence: { source: 'agentmux', observedAt: Date.now(), run: context.ref.key.expectedRun } })
+    // A click accepted during this failed probe is a new request, not part of
+    // the automatic storage budget. Let the drain re-read this exact wait once
+    // before parking or retiring it. Stop/abort still wins in the scheduler.
+    if (this.inputWaitingRecipients.hasRejoin(context)) return
     if (delay !== undefined) {
       context.storageRetries = retries + 1
       context.storageRetry = setTimeout(() => {
@@ -9870,7 +9901,7 @@ export class AgentMuxClient {
         evidence: { source: 'agentmux', observedAt: Date.now(), run: key.expectedRun } })
       // No event can advance this observation. Keep the durable waiting ref,
       // and release its credentials until an explicitly authorized rejoin.
-      const rechecking = recorded && context.rejoinRequested && reason.phase !== 'authorization' && reason.phase !== 'observer'
+      const rechecking = recorded && this.inputWaitingRecipients.hasRejoin(context) && reason.phase !== 'authorization' && reason.phase !== 'observer'
       if (!context.runtimeWake && !context.sessionWake && !rechecking) release()
     }
     if (!this.connected || !this.kernel.isConnected()) {
@@ -9997,7 +10028,7 @@ export class AgentMuxClient {
           }, context.controller.signal)
           if (!next || context.controller.signal.aborted) { release(); return }
           context.ref = next
-          delete context.rejoinRequested
+          this.inputWaitingRecipients.clearRejoin(context)
           context.requested = true
           void this.scheduleInputWaiting(key.agentSessionId)
           return
@@ -10065,7 +10096,7 @@ export class AgentMuxClient {
     // this wait out of the recipient queue until a fact changes or its timer
     // expires. A known original human wait can stay parked for a real
     // Session change after the bounded probes, without polling or replay.
-    if (recheckTarget && !context.controller.signal.aborted && !context.requested && !context.rejoinRequested) {
+    if (recheckTarget && !context.controller.signal.aborted && !context.requested && !this.inputWaitingRecipients.hasRejoin(context)) {
       const retries = context.targetRetries ?? 0, delay = INPUT_TARGET_RECHECK_DELAYS[retries]
       if (delay === undefined) {
         if (!context.nativeWakeRun) release()

@@ -1,4 +1,5 @@
-import { deliveryKey as agentInputDeliveryKey, isDeliveryBinding, type Control, type Retry, matchesClaim, type DispatchLink, type StopReceipt, type WaitRef } from '@agentmux/message-engine'
+import { inputKeys, agentInputDeliveryKey } from './agent-input-engine.js'
+import { isDeliveryBinding, type Control, type Retry, matchesClaim, type DispatchLink, type StopReceipt, type WaitRef } from '@agentmux/message-engine'
 import { rpcRecord } from './rpc-data.js'
 import { AgentMuxError } from './errors.js'
 import { agentPromptNotApplied, agentPromptInputId, agentPromptLogicalInputId, validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-prompt-condition.js'
@@ -49,7 +50,7 @@ export type AgentRawInputCallContext = Pick<AgentInputCallContext, 'requestSigna
 }
 
 /** Original input identity, waiting generation and stop action are distinct. */
-export type AgentInputWaitRef = WaitRef
+export type AgentInputWaitRef = WaitRef<AgentPromptInputKey>
 export type AgentInputSelector = { key: AgentPromptInputKey; inspectNativeAdoption?: true } | { kind: 'message-control'; originalControlOperationId: string }
 export type AgentInputWaitReason =
   | { phase: 'runtime'; reason: 'runtime-unavailable'; wake: 'runtime-restored'; failure?: import('./delivery-attempt.js').DeliveryFailure }
@@ -99,17 +100,17 @@ export function isRestorableLocalPromptInput(intent: AgentInputJournalIntent): b
     intent.source.recoveryAuthorization === 'local-human' && intent.source.inputContext === undefined &&
     isHumanPromptAdmission(intent.admissionIntent.kind)
 }
-export type AgentInputDispatchLink = DispatchLink
+export type AgentInputDispatchLink = DispatchLink<AgentPromptInputKey>
 /** A confirmed whole-input refusal remains at previousKey; this successor has its own transport identity. */
-export type AgentInputRetry = Retry
+export type AgentInputRetry = Retry<AgentPromptInputKey>
 export type AgentInputJournalEntry = { sequence: number; controlPosition?: import('./agent-input-conversation.js').AgentInputJournalCut; recordedAt: number; intent: AgentInputJournalIntent; control: AgentInputWaitControl }
-export type AgentInputWaitControl = Control<AgentInputWaitReason, import('./agent-input-handoff.js').AgentInputHandoff>
+export type AgentInputWaitControl = Control<AgentPromptInputKey, AgentInputWaitReason, import('./agent-input-handoff.js').AgentInputHandoff>
 export { agentInputDeliveryKey }
 
 /** A delivery binding changes only the executing Run, never the original producer or logical input. */
 export function validateAgentInputDeliveryKey(originalValue: AgentPromptInputKey, value: unknown): AgentPromptInputKey {
   const original = validateAgentPromptInputKey(originalValue), key = validateAgentPromptInputKey(value)
-  if (!isDeliveryBinding(original, key)) throw new AgentMuxError(
+  if (!isDeliveryBinding(inputKeys, original, key)) throw new AgentMuxError(
     'A resumed input delivery must retain its original Session, producer and logical identity.', 'INVALID_AGENT_INPUT_CONTROL')
   return key
 }
@@ -123,7 +124,7 @@ export function validateAgentInputRetry(key: AgentPromptInputKey, value: unknown
       !Number.isSafeInteger(retry.previousWaitGeneration) || retry.previousWaitGeneration < 1) throw new AgentMuxError('Retry must retain its exact original input predecessor.', 'INVALID_AGENT_INPUT_CONTROL')
   return { ...retry, previousKey, previousGateId: validateAgentInputControlId(retry.previousGateId) }
 }
-export type AgentInputWaitStopReceipt = StopReceipt
+export type AgentInputWaitStopReceipt = StopReceipt<AgentPromptInputKey>
 /** Admission is a projection of the original Session owner, never journal outcome. */
 export type AgentInputNativeAdoption =
   | { state: 'observed'; recordId: string; turnId?: string; refresh?: 'unavailable' }
@@ -155,6 +156,8 @@ export type AgentInputSubmissionReceipt = {
   /** The saved input is readable but original Admission could not be observed. */
   admissionFailure?: import('./delivery-attempt.js').DeliveryFailure
   status: 'waiting' | 'stopped' | 'terminal-confirmed' | 'admitted' | 'launch-carried' | 'not-applied' | 'unknown'
+  /** Process-local observer ordering. This is neither a journal position nor a grant. */
+  observationPosition?: { ownerId: string; sequence: number }
   observation: 'owned' | 'rejoin-needed' | 'closed'
   /** Explicitly continue this original reference through Core. It grants no new authority. */
   continuation?: 'rejoin-wait' | 'continue-handoff'
@@ -165,7 +168,7 @@ export function agentInputSubmissionStatus(control: AgentInputWaitControl, admis
   admissionUnconfirmed = false): AgentInputSubmissionReceipt['status'] {
   const claim = admission?.admission
   const deliveryKey = agentInputDeliveryKey(control)
-  const linked = control.state === 'dispatch-authorized' && control.gateId && matchesClaim(control.ref, control.gateId, deliveryKey, claim)
+  const linked = control.state === 'dispatch-authorized' && control.gateId && matchesClaim(inputKeys, control.ref, control.gateId, deliveryKey, claim)
   if (linked && claim) return agentPromptSubmissionOutcome(admission)
   return admission || control.state === 'dispatch-authorized' ? 'unknown'
     : control.state === 'stopped-before-dispatch' ? 'stopped' : admissionUnconfirmed ? 'unknown' : 'waiting'

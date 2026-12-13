@@ -14,4 +14,4 @@ export function agentInputIdentity(delivery: AgentPromptInputKey, dispatch?: Pic
   return { original: dispatch?.ref.key ?? delivery, delivery }
 }
 
-export { sameInputKey as sameAgentInputKey } from '@agentmux/message-engine'
+export { sameAgentInputKey } from './agent-input-engine.js'

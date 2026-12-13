@@ -16,10 +16,15 @@ function wireString(value: unknown): void { if (typeof value !== 'string' || !va
 function wireTimestamp(value: unknown): void { if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) wireFail() }
 function wireMember(value: unknown, fields: readonly unknown[]): void { if (!fields.includes(value)) wireFail() }
 export function parseAgentInputSubmissionReceipt(value: unknown): AgentInputSubmissionReceipt {
-  const p = wireRecord(value, ['key', 'ref', 'originalControlOperationId', 'controlPosition', 'persistence', 'control', 'admission', 'admissionFailure', 'status', 'observation', 'moteObservationId', 'continuation', 'nativeAdoption'])
+  const p = wireRecord(value, ['key', 'ref', 'originalControlOperationId', 'controlPosition', 'persistence', 'control', 'admission', 'admissionFailure', 'status', 'observation', 'observationPosition', 'moteObservationId', 'continuation', 'nativeAdoption'])
   if (p.controlPosition !== undefined) {
     try { if (parseAgentInputJournalCut(p.controlPosition).sequence < 1) wireFail() }
     catch { wireFail() }
+  }
+  if (p.observationPosition !== undefined) {
+    const position = wireRecord(p.observationPosition, ['ownerId', 'sequence'])
+    wireString(position.ownerId)
+    if (typeof position.sequence !== 'number' || !Number.isSafeInteger(position.sequence) || position.sequence < 1) wireFail()
   }
   if (p.nativeAdoption !== undefined) parseAgentInputNativeAdoption(p.nativeAdoption)
   if (p.moteObservationId !== undefined) wireString(p.moteObservationId)
