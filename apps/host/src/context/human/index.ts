@@ -51,7 +51,9 @@ export class HumanContext {
     const { cursor, more, issue } = state
     if (restart && (!channel.openWindow || !more || !issue))
       throw new AgentMuxError('Only a failed continuation on a windowed channel may be reopened. Inspect the original source.', 'INVALID_CONTROL_REQUEST')
-    if (range && (!channel.openWindow || !channel.capabilities?.includes('range') || more || issue)) sourceConflict()
+    // A failed regular check can be left at its exact cursor. Never replace
+    // a continuation or an existing backfill, even if its last read failed.
+    if (range && (!channel.openWindow || !channel.capabilities?.includes('range') || more || state.range)) sourceConflict()
     const start = channel.openWindow && (cursor === null || restart || range)
       ? channel.openWindow(source,range ? null : cursor,range) : cursor
     if ((cursor === null || range) && start !== null) {

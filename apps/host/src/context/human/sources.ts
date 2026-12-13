@@ -195,8 +195,8 @@ export class PersonalSources {
   begin(source: ContextSource, start: string, range?: ContextRange) {
     const key = sourceKey(source)
     if (range) {
-      if (!this.db.prepare(`UPDATE personal_sources SET range_start=?,range_end=?,replay_cursor=?
-        WHERE source=? AND enabled=1 AND replay_cursor IS NULL AND more=0 AND issue IS NULL`)
+      if (!this.db.prepare(`UPDATE personal_sources SET range_start=?,range_end=?,replay_cursor=?,issue=NULL
+        WHERE source=? AND enabled=1 AND replay_cursor IS NULL AND more=0`)
         .run(range.from,range.to,start,key).changes) sourceConflict()
     } else if (!this.db.prepare(`UPDATE personal_sources SET cursor=?,range_start=NULL,range_end=NULL
       WHERE source=? AND enabled=1 AND cursor IS NULL AND replay_cursor IS NULL`).run(start,key).changes) sourceConflict()
