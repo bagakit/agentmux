@@ -1036,3 +1036,23 @@ it.each([1, 1024])('keeps terminal selection reads and writes on one row beside 
   } finally { observer.close() }
   expect(await readDocument(owner)).toEqual(decoded(draft))
 })
+
+it('reads only confirmed Survey collection IDs for Inbox migration and rejects an unknown collection', async () => {
+  const { path } = await fixture()
+  const storage = new WorkbenchUserStateStore(path)
+  await expect(storage.readSurveyZoneIds()).rejects.toThrow()
+  const document = JSON.parse(value('Keep this draft'))
+  document.state.surveyCollectedZones = { research: true }
+  const saving = storage.write(JSON.stringify(document))
+  const collected = storage.readSurveyZoneIds()
+  await saving
+  expect(await collected).toEqual(new Set(['research']))
+  expect((await readDocument(storage)).state.agentComposerDrafts).toEqual(document.state.agentComposerDrafts)
+  const stale = new WorkbenchUserStateStore(path)
+  await stale.read()
+  await storage.write(value('New version'))
+  await expect(stale.readSurveyZoneIds()).rejects.toThrow()
+  document.state.surveyCollectedZones = { research: 'unconfirmed' }
+  await storage.write(JSON.stringify(document))
+  await expect(storage.readSurveyZoneIds()).rejects.toThrow()
+})
