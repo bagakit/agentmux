@@ -1,3 +1,4 @@
+import { canWakeOwnedInput } from '../lib/owned-input-wait'
 import type { PromptPreparationRetryProgress } from '../lib/prompt-preparation-retry'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt } from '@agentmux/core'
 import { isOriginalInputWaitStopped, presentMessageDeliveryFailure, type MessageDeliveryDiagnostic } from '@agentmux/client-ui/message-delivery-presentation'
@@ -74,7 +75,7 @@ export function queuedInputAccepted(entry: ComposerQueuedMessage): boolean {
 export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): string | undefined {
   if (entry.recoveryNotSent) return '核对原对话的接续'
   if (originalInputIsInspectionOnly(entry.inputReceipt)) return '核对原投递'
-  if (!entry.inputReceipt || !originalInputCanRejoin(entry.inputReceipt)) return undefined
+  if (!entry.inputReceipt || !originalInputCanRejoin(entry.inputReceipt) && !canWakeOwnedInput(entry.inputReceipt)) return undefined
   if (entry.inputReceipt.status === 'not-applied') return '重试原消息'
   if (entry.inputReceipt.continuation === 'continue-handoff') return '继续原投递'
   return '接回原等待'
@@ -114,6 +115,10 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
     }
     if (input.status === 'waiting') {
       const wait = input.control.waiting
+      if (input.observation === 'owned' && (!wait || wait.phase === 'service' && wait.wake === 'session-restored')) {
+        const { title, state } = presentMessageDeliveryFailure({ inputReceipt: input, error: null })
+        return { label: title, detail: state, busy: Boolean(entry.preparing || entry.sending) }
+      }
       return { label: wait?.phase === 'runtime' ? '已保存 · 等待连接' : '已保存 · 等待确认',
         detail: wait?.wake === 'runtime-restored' ? '原消息已由 Core 保存；原 Runtime 连接恢复后继续确认这条消息。可停止等待。'
           : wait?.phase === 'authorization' ? '原消息已保存；需要原作者的当前授权才能继续确认。不会自动派发，可停止等待。'

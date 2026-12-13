@@ -46,6 +46,7 @@ import { renderAgentMuxMessageEnvelope } from './agent-message-render.js'
 import { prepareMessageInputRepresentation, messageInputWireMatches } from './agent-message-input.js'
 import { browserInputContextFields } from './browser-input-context.js'
 import { normalizeOperationDevice } from './operation-device.js'
+import type { AgentInputJournalCut } from './agent-input-conversation.js'
 import { configureMessageJournal, initializeRestorationHoldIndex, initializeInputDeliveryIndex, initializeInputWaitingIndex, inputControlJournalSchema, messageRouteJournalSchema, mainInputRouteJournalSchema, messageObservationJournalSchema, messageObservationQuery, dispatchDiscoveryJournalSchema, messageReplyJournalSchema, initializeMessageEventIndex, messageBroadcastJournalSchema, openMessageJournal, openMessageJournalSnapshot, syncMessageJournal } from './agent-message-journal.js'
 import { initializeDeliveryParticipants, selectDeliveryParticipants } from './agent-takeover-route-index.js'
 import type { AgentTakeoverQuery } from './agent-takeover.js'
@@ -331,6 +332,7 @@ export class DurableAgentMuxMessageQueue {
 
   readonly queueId: string
   private database: DatabaseSync | undefined
+  private readonly retiredHandoffs = new Map<string, { generation: number; gateId: string }>()
 
   private get db(): DatabaseSync {
     if (!this.database) throw new Error('Message journal transaction is not open.')
@@ -452,6 +454,7 @@ export class DurableAgentMuxMessageQueue {
     let failure: unknown
     let ownsFailure = false
     let result!: T
+    let retiring: Array<[string, { generation: number; gateId: string }]> | undefined
     let stage = 'journal-directory'
     let outcome: AgentMuxStorageFailure['transactionOutcome'] = 'not_started'
     try {
@@ -518,6 +521,11 @@ export class DurableAgentMuxMessageQueue {
         initializeNotificationEpochIndex(this.db)
         this.initializeMoteInputIndex()
         initializeMessageNotificationReferenceIndex(this.db)
+        if (this.retiredHandoffs.size) {
+          retiring = [...this.retiredHandoffs]
+          const remove = this.db.prepare('DELETE FROM input_pending_handoffs WHERE input_id=? AND generation=? AND gate_id=?')
+          for (const [id, item] of retiring) remove.run(id, item.generation, item.gateId)
+        }
       }
       transaction.signal?.throwIfAborted()
       stage = 'operation'
@@ -535,6 +543,9 @@ export class DurableAgentMuxMessageQueue {
         }
       }
       if (!transaction.snapshot) outcome = 'committed'
+      if (retiring) for (const [id, item] of retiring) {
+        if (this.retiredHandoffs.get(id) === item) this.retiredHandoffs.delete(id)
+      }
       // An idempotent return also confirms a previous lost durability ACK. Reading a row
       // alone cannot establish that the prior file or directory sync succeeded.
       if (durableReceipt) { stage = 'journal-confirm'; await syncMessageJournal(this.path) }
@@ -1266,22 +1277,56 @@ export class DurableAgentMuxMessageQueue {
     return await this.withLock(async () => structuredClone(this.inputOwnerKey(key)))
   }
 
+  /** A confirmed Store claim retires only a discovery hint. Batch it with
+   * the next writer. After a crash a leftover hint still needs a fresh claim check. */
+  retireInputHandoff(ref: AgentInputWaitRef, gateId: string): void {
+    const id = agentInputJournalKey(ref.key)
+    if (this.retiredHandoffs.size < 256 || this.retiredHandoffs.has(id)) {
+      this.retiredHandoffs.set(id, { generation: ref.waitGeneration, gateId })
+    }
+  }
+
   /** Only this recipient's restorable local inputs, or a bounded cold-start page across recipients. */
-  async readRestorablePromptInputs(afterSequence = 0, limit = 100, agentSessionId?: string): Promise<AgentInputJournalEntry[]> {
+  async readRestorablePromptInputs(afterSequence = 0, limit = 100, agentSessionId?: string, includeHandoffs = false):
+    Promise<Array<AgentInputJournalEntry & { handoffFrom?: AgentInputJournalCut }>> {
     if (!Number.isSafeInteger(afterSequence) || afterSequence < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new AgentMuxError(
       'Input recovery requires a finite original sequence and a page of at most 100 waiting inputs.', 'INVALID_AGENT_INPUT_CONTROL')
     if (agentSessionId !== undefined) nonEmpty(agentSessionId, 'Input recipient')
     return await this.withLock(async () => {
-      // A single lower bound lets both waiting indexes seek directly past
-      // the restored cut, even when the cold reader has no cursor yet.
-      const rows = this.db.prepare(`SELECT json_extract(original.json, '$.intent.key') AS key FROM input_waiting w
-        JOIN records original ON original.sequence=w.intent_sequence
-        WHERE w.intent_sequence>max(?, (SELECT COALESCE(MAX(frontier),0) FROM restoration_holds)) ${agentSessionId === undefined ? '' : 'AND w.recipient_id=?'}
-        ORDER BY w.intent_sequence LIMIT ?`).all(afterSequence, ...(agentSessionId === undefined ? [] : [agentSessionId]), limit)
-      return rows.flatMap(row => {
-        const current = this.input(validateAgentPromptInputKey(JSON.parse(String(row.key))))
-        return current?.control.state === 'enabled' ? [current] : []
-      })
+      // Seek both lists past the same original cut before reading any payloads.
+      // A stale hint must agree with the original input and its current gate.
+      const candidates = (gate: boolean) => `SELECT w.intent_sequence AS position, w.input_id, w.recipient_id,
+        ${gate ? 'w.gate_sequence, w.generation, w.gate_id' : 'NULL AS gate_sequence, NULL AS generation, NULL AS gate_id'},
+        json_extract(original.json, '$.intent.key') AS key
+        FROM ${gate ? 'input_pending_handoffs' : 'input_waiting'} w
+        CROSS JOIN records original ON original.sequence=w.intent_sequence
+        WHERE w.intent_sequence>max(?, (SELECT COALESCE(MAX(frontier),0) FROM restoration_holds)) ${agentSessionId === undefined ? '' : 'AND w.recipient_id=?'}`
+      const page = this.db.prepare(`${candidates(false)}${includeHandoffs ? ' UNION ALL ' + candidates(true) : ''}
+        ORDER BY position LIMIT ?`)
+      const entries: Array<AgentInputJournalEntry & { handoffFrom?: AgentInputJournalCut }> = []
+      while (entries.length < limit) {
+        const bounds = agentSessionId === undefined ? [afterSequence] : [afterSequence, agentSessionId]
+        const remaining = limit - entries.length
+        const rows = page.all(...bounds, ...(includeHandoffs ? bounds : []), remaining)
+        for (const row of rows) {
+          afterSequence = Number(row.position)
+          const key = validateAgentPromptInputKey(JSON.parse(String(row.key)))
+          if (row.input_id !== agentInputJournalKey(key) || row.recipient_id !== key.agentSessionId) continue
+          const current = this.input(key)
+          if (!current || current.sequence !== afterSequence || !isRestorableLocalPromptInput(current.intent)) continue
+          const { control, controlPosition } = current
+          if (!isDeepStrictEqual(control.ref.key, key)) continue
+          if (row.gate_sequence === null) {
+            if (control.state === 'enabled') entries.push(current)
+          } else if (controlPosition && controlPosition.sequence === row.gate_sequence &&
+              control.ref.waitGeneration === row.generation && control.gateId === row.gate_id &&
+              control.handoff?.carrier.kind !== 'launch' && this.handoffCurrent(current, controlPosition)) {
+            entries.push({ ...current, handoffFrom: controlPosition })
+          }
+        }
+        if (rows.length < remaining) break
+      }
+      return entries
     })
   }
 
@@ -1395,6 +1440,11 @@ export class DurableAgentMuxMessageQueue {
     // This writer already maintained the reservation in the same transaction.
     this.db.prepare('DELETE FROM input_retry_changes WHERE input_id=?').run(inputId)
     this.updateInputWaitingIndex(current.intent, current.sequence, next.state)
+    if (origin === 'append' && next.state === 'dispatch-authorized' && next.handoff &&
+        next.handoff.carrier.kind !== 'launch' && isRestorableLocalPromptInput(current.intent)) {
+      this.db.prepare('INSERT INTO input_pending_handoffs VALUES (?, ?, ?, ?, ?, ?)')
+        .run(inputId, ref.key.agentSessionId, current.sequence, ref.waitGeneration, record.sequence, next.gateId!)
+    }
     return encoded
   }
 
@@ -1599,12 +1649,29 @@ export class DurableAgentMuxMessageQueue {
     return this.readInputSnapshot(async () => this.selectedInput(selector))
   }
 
+  /** A stop after dispatch leaves the gate itself unchanged. Both speculative
+   * preparation and the serialized claim must respect the original observer cut. */
+  private handoffCurrent(entry: AgentInputJournalEntry, since: AgentInputJournalCut): boolean {
+    const { control, controlPosition } = entry
+    if (!controlPosition || control.state !== 'dispatch-authorized' || !control.handoff ||
+        since.queueId !== controlPosition.queueId || since.incarnation !== controlPosition.incarnation ||
+        !Number.isSafeInteger(since.sequence) || since.sequence < controlPosition.sequence || since.sequence >= this.nextSequence) return false
+    return this.lastInputStop(control.ref) <= since.sequence
+  }
+
+  private lastInputStop(ref: AgentInputWaitRef): number {
+    return Number(this.db.prepare('SELECT sequence FROM input_stops WHERE input_id=? AND generation=? ORDER BY sequence DESC LIMIT 1')
+      .get(agentInputJournalKey(ref.key), ref.waitGeneration)?.sequence ?? 0)
+  }
+
   /** A gate can be reobserved without changing its generation or control row.
    * Remember which earlier observer stops this particular snapshot includes. */
-  async inspectInputForHandoff(key: AgentPromptInputKey) {
+  async inspectInputForHandoff(key: AgentPromptInputKey, since?: AgentInputJournalCut) {
     return this.readInputSnapshot(async () => {
       const entry = this.selectedInput({ key })
-      return entry?.controlPosition && { entry, through: { ...entry.controlPosition, sequence: this.nextSequence - 1 } }
+      if (since && (!entry || !this.handoffCurrent(entry, since))) return undefined
+      const lastStop = !since && entry?.control.state === 'dispatch-authorized' ? this.lastInputStop(entry.control.ref) : 0
+      return entry?.controlPosition && { entry, through: { ...entry.controlPosition, sequence: this.nextSequence - 1 }, lastStop }
     })
   }
 
@@ -1739,7 +1806,7 @@ export class DurableAgentMuxMessageQueue {
   /** Stop and this short gate share one original journal transaction; no Native await. */
   async authorizeInputDispatch(refValue: AgentInputWaitRef, signal?: AbortSignal,
     delivery?: { key: AgentPromptInputKey; claimsAbsent: (control: AgentInputWaitControl) => Promise<boolean>; assertTarget: () => Promise<void> },
-    owner?: { lease: AgentInputClaimLease; carrier: AgentInputCarrier; continueOriginalGate?: string }): Promise<AgentInputDispatchLink | null> {
+    owner?: { lease: AgentInputClaimLease; carrier: AgentInputCarrier; continueOriginalGate?: string; handoffThrough?: AgentInputJournalCut }): Promise<AgentInputDispatchLink | null> {
     const ref = validateAgentInputWaitRef(refValue)
     const physicalKey = delivery?.key ?? ref.key
     const scope = owner && assertAgentInputClaimLease(owner.lease, this, this.queueId, physicalKey)
@@ -1769,7 +1836,12 @@ export class DurableAgentMuxMessageQueue {
     }
     const gateId = owner?.continueOriginalGate
     const result = await this.inputJournal(signal).dispatch(ref, gateId !== undefined
-      ? { gateId, key: physicalKey, confirm: async current => { await prepare(current, true); return true } }
+      ? { gateId, key: physicalKey, confirm: async current => {
+        const through = owner?.handoffThrough ?? current.controlPosition
+        if (!through || !this.handoffCurrent(current, through)) return false
+        await prepare(current, true)
+        return true
+      } }
       : { prepare: current => prepare(current, false) })
     if (result.kind === 'occupied') throw new AgentMuxError(
       'This resumed delivery already belongs to another original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')

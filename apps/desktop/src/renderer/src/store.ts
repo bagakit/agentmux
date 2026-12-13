@@ -108,6 +108,7 @@ import { restoredMoteConnectionSaveIntents, type MoteConnectionSaveIntent } from
 import { moteChatHostingKey, restoredMoteChatHosting, restoredMoteChatIntents, type MoteChatIntent } from './lib/mote-chat-intent'
 import { defaultNoteCanvasLayout, mergeNoteCanvasLayout, noteCanvasScopeKey, restoreNoteCanvasLayouts, type NoteCanvasLayout, type NoteCanvasScope } from './lib/note-canvas-state'
 import { moteThreadLaunchReceipt } from '@agentmux/core/mote-dialogue'
+import { canWakeOwnedInput, needsInputReceipt, noteRecipientAdmission, observeInputReceipts } from './lib/owned-input-wait'
 import { originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, originalInputUnavailableImage, projectInputReceipt as retainInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { restoredCapsuleQuestionEditors, type CapsuleQuestionEditor } from './lib/capsule-question-editors'
 import { rejectedQuestionReply, restoredQuestionReplies, type DesktopQuestionReplies, type DesktopQuestionReplyAttempt, type DesktopQuestionDrafts } from './lib/conversation-question-intent'
@@ -1010,7 +1011,7 @@ function clearAgentInputIntakeRetry(sessionId: string, operationId: string): boo
   return true
 }
 
-type SteerDeliveryAttempt = { seed: DeliveryAttemptSeed; selectedInput?: AgentInputSubmissionReceipt | null; selectedStop?: boolean; stage: string; diagnostic?: { logId: string; notice: string } }
+type SteerDeliveryAttempt = { seed: DeliveryAttemptSeed; wakeRequested?: boolean; selectedInput?: AgentInputSubmissionReceipt | null; selectedStop?: boolean; stage: string; diagnostic?: { logId: string; notice: string } }
 // A click's diagnostic follows its one ordered consumer; it never grants input.
 const configurationAttempts = new Map<string, Promise<import('@agentmux/core').AgentConfigurationReceipt>>()
 const postureInFlight = new Map<string, Promise<void>>()
@@ -1330,6 +1331,37 @@ export function consumeInputReceipt(sessionId: string, receipt: AgentInputSubmis
     const subject = position === undefined ? undefined : queue?.[position]?.directInputControl
     useAppStore.getState().reportError(failure, { kind: 'indeterminate', ...(subject ? { subject } : {}) })
   }
+}
+
+/** A missed agent-input event must not leave a saved original pending forever.
+ * Query only unresolved original keys. The normal receipt projection orders
+ * the response against later events, including a concurrent admission. */
+export function observeVisibleInputReceipts(owner: string, hostId: string, sessionId: string): () => void {
+  const pending = new Set<string>()
+  let offset = 0
+  return observeInputReceipts(owner, hostId, sessionId, signal => {
+    const queue = useAppStore.getState().agentSteerQueues[owner] ?? []
+    // A slow read only owns its original key. Rotate a bounded batch so one
+    // unresolved RPC cannot hide another message's acknowledgement.
+    for (let visits = 0, budget = 8; visits < queue.length && budget; visits++) {
+      if (signal.aborted) return
+      offset %= queue.length
+      const entry = queue[offset++]!
+      const target = entry.directInputControl
+      if (entry.archived || entry.originalMember || target?.hostId !== hostId || target.agentSessionId !== sessionId ||
+          !needsInputReceipt(entry.inputReceipt) || pending.has(entry.operationId)) continue
+      const key = directSteerInputKey(owner, entry)
+      if (!key || !dequal(key, entry.inputReceipt?.key)) continue
+      budget--
+      pending.add(entry.operationId)
+      void api.sessions.inspectInput(target, key).then(current => {
+        if (!signal.aborted && current && dequal(key, current.key) && dequal(key, current.ref.key))
+          consumeInputReceipt(owner, current, { hostId })
+      }, () => {
+        // An unavailable observation leaves the existing receipt for the next read.
+      }).finally(() => pending.delete(key.submissionId))
+    }
+  })
 }
 
 /** The exact member reader supplies provenance; a raw SID never selects a foreign queue. */
@@ -15962,6 +15994,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (entry && originalInputDeliveryConfirmed(entry.inputReceipt) &&
         (entry.mainThread || dequal(directSteerInputKey(sessionId, entry), entry.inputReceipt?.key))) return 'submitted'
     if (entry && get().agentSteerInFlight[sessionId] === operationId) {
+      // A click racing the first save may wake that same original once its
+      // typed receipt is available. Never dispatch a second intake.
+      const current = manualSteerAttempts.get(JSON.stringify([sessionId, operationId]))
+      if (current && entry.directInputBinding && !entry.archived && !entry.inputReceipt) current.wakeRequested = true
       return confirmedResumeInputDelivery(entry.resumeInputReceipt) ? 'submitted' : 'unconfirmed'
     }
     if (entry) {
@@ -16297,7 +16333,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               const selectedWait = manualSteerAttempts.get(JSON.stringify([sessionId, entry.operationId]))?.selectedInput ?? entry.inputReceipt
               if (!carried && !retryRecovery && entry.inputIntakeStarted && !entry.movedToDraft &&
                   drain.explicitSteers.has(entry.operationId) && selectedWait && !originalInputIsInspectionOnly(selectedWait) &&
-                  receipt && result?.route && originalInputCanRejoin(receipt) &&
+                  receipt && result?.route && (originalInputCanRejoin(receipt) || canWakeOwnedInput(receipt)) &&
                   (receipt.status !== 'not-applied' || selectedWait.status === 'not-applied') &&
                   dequal(receipt.ref, selectedWait.ref)) {
                 const { agentSessionId, expectedRun: run } = receipt.key
@@ -16452,7 +16488,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 (!selectedInput || dequal(selectedInput.ref, observed.ref)) &&
                 (!restart || explicitlySelected && (selectedInput?.status === observed.status ||
                   observed.status === 'stopped' && deliveryAttempt.selectedStop)) &&
-                (originalInputCanRejoin(observed) || observed.status === 'stopped' && observed.persistence === 'confirmed')
+                (originalInputCanRejoin(observed) || observed.status === 'stopped' && observed.persistence === 'confirmed' ||
+                  explicitlySelected && canWakeOwnedInput(selectedInput ?? undefined) && canWakeOwnedInput(observed))
               dispatchStarted = savingOriginalInput || Boolean(rejoin)
               if (dispatchStarted) deliveryAttempt.stage = 'core-submit'
               let receipt: Awaited<ReturnType<typeof api.sessions.submitPrompt>> = observed ?? saved
@@ -16470,6 +16507,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               assertOriginal(receipt)
               clearAgentInputIntakeRetry(sessionId, entry.operationId)
               consumeInputReceipt(sessionId, receipt)
+              if (!rejoin && deliveryAttempt.wakeRequested && receipt.ref.waitGeneration === 1 && canWakeOwnedInput(receipt)) {
+                const current = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
+                if (current && !current.archived && canWakeOwnedInput(current.inputReceipt) &&
+                    dequal(current.inputReceipt?.ref, receipt.ref) && dequal(originalInputRoute(current), route)) {
+                  receipt = await api.sessions.rejoinInputWaiting(route, receipt.ref, 'wake-only')
+                  assertOriginal(receipt)
+                  consumeInputReceipt(sessionId, receipt)
+                }
+              }
               drain.received.add(entry.operationId)
               if (originalInputDeliveryConfirmed(receipt)) drain.submitted.add(entry.operationId)
               if (!get().agentSteerQueues[sessionId]?.some(item => drain.explicitSteers.has(item.operationId))) return
@@ -17580,6 +17626,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (core.type === 'agent-input') {
       const key = core.receipt.key
+      if (originalInputDeliveryConfirmed(core.receipt)) noteRecipientAdmission(event.hostId, key.agentSessionId)
       if (key.kind !== 'prompt') return
       if (originalInputDeliveryConfirmed(core.receipt)) {
         for (const location of pendingThreadOperations.get(key.submissionId) ?? [])

@@ -174,7 +174,7 @@ import { sessionSemanticResumeSourceRuns, originalInputResumeEnvironment } from 
 import { renderAgentMuxMessageEnvelope, renderHumanMessage, renderHumanQuestionReply } from './agent-message-render.js'
 import { isSettled, sameAgentInputKey } from './agent-input-engine.js'
 import { RecipientScheduler, type ScheduledJob } from '@agentmux/message-engine'
-import { agentInputTransport } from './agent-input-transport.js'
+import { agentInputTransport, type RetainedInputGate } from './agent-input-transport.js'
 import { agentInputSubmissionStatus, agentInputJournalKey, agentInputDeliveryKey, validateAgentInputWaitRef, isHumanPromptAdmission, isRestorableLocalPromptInput,
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputSubmissionReceipt,
   type AgentInputWaitRef, type AgentInputWaitStopReceipt, type AgentInputSavedEnvironment, type AgentInputCallContext, type AgentRawInputCallContext } from './agent-input-wait.js'
@@ -548,8 +548,7 @@ type InputWaitingContext = ScheduledJob & {
   authority?: import('./prompt-submission.js').AgentPromptInputAuthority
   messageContinuation?: boolean
   scheduledThreadContinuation?: boolean
-  retainedGate?: string
-  handoffThrough?: InputJournalCut
+  handoff?: RetainedInputGate
   controller: AbortController
   runtimeWake: boolean
   sessionWake: boolean
@@ -645,11 +644,22 @@ class InputObserverIndex extends Map<string, InputWaitingContext> {
 }
 
 type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'authority' | 'messageContinuation' | 'scheduledThreadContinuation'> & {
-  continueGate?: boolean
+  /** Manual observers start at the user's snapshot, automatic ones at the gate.
+   * Neither can skip a stop accepted after that point. */
+  handoff?: RetainedInputGate & { lastStop?: number }
   /** A row returned by the original journal; dispatch still rechecks the current record. */
   committed?: AgentInputJournalEntry
   confirmPersistence?: true
   retainedAuthority?: Awaited<ReturnType<NonNullable<AgentInputCallContext['retainAcceptedInputAuthority']>>>
+}
+
+/** Stop after a gate changes neither its id nor its generation. A new manual
+ * observation may replace a stopped probe, never an active original writer. */
+function replacesStoppedProbe(handoff: InputWaitAdmission['handoff'], other: InputWaitingContext): boolean {
+  const cut = other.handoff?.through
+  return !!handoff?.lastStop && !!cut && handoff.gateId === other.handoff?.gateId &&
+    handoff.through.queueId === cut.queueId && handoff.through.incarnation === cut.incarnation &&
+    cut.sequence < handoff.lastStop
 }
 
 type WaitingPromptControls = Pick<AgentPromptProtocolInputBoundary, 'targetReadFailed'> &
@@ -8387,7 +8397,7 @@ export class AgentMuxClient {
       try {
         const inputDispatch = await agentInputTransport({
           queue: this.messageQueue, ref, key, signal: context.controller.signal,
-          ...(saved.control.state === 'dispatch-authorized' ? { retainedGate: saved.control.gateId! } : {}),
+          ...(context.handoff && { handoff: context.handoff }),
           assertTarget: async () => { assertTarget(await this.currentStoredAgentSession(key.agentSessionId)) },
           inspect: key => this.inspectAgentPromptSubmission(key)
         }).run(authorize => authorize(lease, carrier))
@@ -9292,6 +9302,9 @@ export class AgentMuxClient {
   }
 
   private async publishInputReceipt(receipt: AgentInputSubmissionReceipt, humanPrompt = false): Promise<void> {
+    const link = receipt.admission?.admission?.inputDispatch
+    if (link && receipt.key.kind === 'prompt' && receipt.control.gateId === link.gateId &&
+        isDeepStrictEqual(link.ref, receipt.ref)) this.messageQueue.retireInputHandoff(receipt.ref, link.gateId)
     this.publisher.publish({ type: 'agent-input', receipt })
     this.moteInputs.changed(receipt.key.agentSessionId)
     if (humanPrompt && receipt.key.kind === 'prompt') {
@@ -9398,7 +9411,7 @@ export class AgentMuxClient {
     if (waiting && isDeepStrictEqual(waiting.ref, ref) && receipt.outcome !== 'stale-generation') {
       // A replay still returns its original receipt. Only a stop recorded
       // after this same-gate observer joined can release that observer.
-      const through = waiting.handoffThrough
+      const through = waiting.handoff?.through
       if (!through || position && position.queueId === through.queueId && position.incarnation === through.incarnation &&
           position.sequence > through.sequence) waiting.controller.abort()
     }
@@ -9444,8 +9457,10 @@ export class AgentMuxClient {
     const { scope } = input
     if (scope !== undefined && scope !== 'wake-only') throw new AgentMuxError('Unknown original input continuation scope.', 'INVALID_AGENT_INPUT_CONTROL')
     const caller = input.caller && { ...input.caller }
-    const ref = validateAgentInputWaitRef(input.ref), saved = await this.messageQueue.inspectInput({ key: ref.key })
-    if (!saved) throw new AgentMuxError('The original input has no controlled waiting contract.', 'AGENT_INPUT_NOT_FOUND')
+    const ref = validateAgentInputWaitRef(input.ref)
+    const snapshot = await this.messageQueue.inspectInputForHandoff(ref.key)
+    if (!snapshot) throw new AgentMuxError('The original input has no controlled waiting contract.', 'AGENT_INPUT_NOT_FOUND')
+    const { entry: saved } = snapshot
     const original = await this.inputWaitingMessage(saved.intent)
     const recipientContinuation = await this.inputRecipientContinuation(saved.intent, original, caller)
     if (!recipientContinuation) await this.assertInputWaitingAuthor(original, caller)
@@ -9464,10 +9479,12 @@ export class AgentMuxClient {
     const prepare = () => this.inputWaitingPrompt(saved.intent, original, caller, context)
     const prompt = context?.requestSignal ? await observePromptInput(context.requestSignal, prepare) : await prepare()
     context?.requestSignal?.throwIfAborted()
+    const handoff = continueGate ? { gateId: saved.control.gateId!, through: snapshot.through, lastStop: snapshot.lastStop } : undefined
     const active = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     // A definitive refusal can be visible before the old observer releases.
     // The journal CAS, not that observer's cleanup, owns the successor.
-    if (!refused && (active?.active || active?.launchClaim) && isDeepStrictEqual(active.ref, ref)) {
+    if (!refused && (active?.active || active?.launchClaim) && isDeepStrictEqual(active.ref, ref) &&
+        !replacesStoppedProbe(handoff, active)) {
       // The running probe may already have read stale facts. Coalesce clicks
       // into one fresh pass on this exact wait, never interrupt an active write.
       if ((saved.control.state === 'enabled' || continueGate && active.continueGate) &&
@@ -9489,7 +9506,14 @@ export class AgentMuxClient {
         })
     if (!next) return (await this.inspectAgentInput({ key: ref.key }))!
     const previous = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
-    if (previous && isDeepStrictEqual(previous.ref, ref)) previous.controller.abort()
+    if (previous && isDeepStrictEqual(previous.ref, ref)) {
+      // A delayed request must not eject a newer observer while its own
+      // snapshot is being revalidated against a concurrent Stop.
+      const cut = previous.handoff?.through
+      if (!refused && cut && (!handoff || cut.queueId !== handoff.through.queueId || cut.incarnation !== handoff.through.incarnation ||
+          cut.sequence > handoff.through.sequence)) return (await this.inspectAgentInput({ key: ref.key }))!
+      previous.controller.abort()
+    }
     // Retaining the route replaces the RPC reader, never the recipient's live restriction.
     const authority = this.inputCallAuthority(recipientContinuation ? { ...prompt.authority, assertCurrent: async () => {
       await recipientContinuation()
@@ -9502,7 +9526,7 @@ export class AgentMuxClient {
       scheduledThreadContinuation: !caller && context?.scheduledThreadContinuation === true && context.assertCurrent !== undefined &&
         saved.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === false && saved.intent.source.inputContext === undefined &&
         saved.intent.admissionIntent.kind === 'session-conversation',
-      continueGate
+      ...(handoff && { handoff })
     })
   }
 
@@ -9575,15 +9599,23 @@ export class AgentMuxClient {
     const work = Promise.resolve().then(async () => {
       let complete = true
       for (;;) {
-        const page = await this.messageQueue.readRestorablePromptInputs(this.inputWaitingRestoreAfter)
+        const page = await this.messageQueue.readRestorablePromptInputs(this.inputWaitingRestoreAfter, 100, undefined, true)
         for (const saved of page) {
           if (this.inputWaitingDisposed) return
           this.inputWaitingRestoreAfter = saved.sequence
           if (!isRestorableLocalPromptInput(saved.intent)) continue
+          const { control, handoffFrom } = saved
+          // A historical gate by itself proves neither consent to restore
+          // nor absence of a claim. The journal supplies an eligible cut.
+          const handoff = handoffFrom && control.state === 'dispatch-authorized' && control.gateId &&
+            control.handoff && control.handoff.carrier.kind !== 'launch' && isDeepStrictEqual(handoffFrom, saved.controlPosition)
+              ? { gateId: control.gateId, through: handoffFrom } : undefined
+          if (control.state !== 'enabled' && !handoff) continue
           try {
             const prompt = await this.inputWaitingPrompt(saved.intent)
-            await this.retainOriginalInputWait(saved.control.ref, prompt.input,
-              { ...(prompt.authority ? { authority: prompt.authority } : {}), committed: saved })
+            await this.retainOriginalInputWait(control.ref, prompt.input, {
+              ...(prompt.authority ? { authority: prompt.authority } : {}), committed: saved, ...(handoff && { handoff })
+            })
           } catch (error) {
             complete = false
             this.publisher.publish({ type: 'agent-error', agentSessionId: saved.intent.key.agentSessionId, code: 'AGENT_INPUT_WAIT_RECOVERY_UNCONFIRMED',
@@ -9857,12 +9889,16 @@ export class AgentMuxClient {
   }
 
   private async retainOriginalInputWait(ref: AgentInputWaitRef, input: AgentMuxAgentPromptInput,
-    { authorAgentSessionId, authority, messageContinuation = false, scheduledThreadContinuation = false, continueGate = false, committed, confirmPersistence, retainedAuthority }: InputWaitAdmission): Promise<void> {
+    { authorAgentSessionId, authority, messageContinuation = false, scheduledThreadContinuation = false, handoff, committed, confirmPersistence, retainedAuthority }: InputWaitAdmission): Promise<void> {
     try {
-      const handoff = continueGate && !committed ? await this.messageQueue.inspectInputForHandoff(ref.key) : undefined
-      const saved = committed ?? (continueGate ? handoff?.entry : await this.messageQueue.inspectInput({ key: ref.key }))
+      const saved = committed ?? (handoff
+        ? (await this.messageQueue.inspectInputForHandoff(ref.key, handoff.through))?.entry
+        : await this.messageQueue.inspectInput({ key: ref.key }))
+      if (!saved && handoff) return
       if (!saved) throw new AgentMuxError('Original input persistence is unconfirmed.', 'AGENT_INPUT_NOT_FOUND')
-      if (isDeepStrictEqual(saved.control.ref, ref) && (saved.control.state === 'enabled' || continueGate && saved.control.state === 'dispatch-authorized' && saved.control.handoff) &&
+      if (isDeepStrictEqual(saved.control.ref, ref) && (handoff
+          ? saved.control.state === 'dispatch-authorized' && saved.control.gateId === handoff.gateId && saved.control.handoff
+          : saved.control.state === 'enabled') &&
           (committed || !await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control))) && !this.inputWaitingDisposed) {
         const id = agentInputJournalKey(ref.key)
         const previous = this.inputWaitingContexts.get(id)
@@ -9871,7 +9907,8 @@ export class AgentMuxClient {
           previous.storageRetry = undefined
           previous.requested = true
         }
-        const supersedes = (other: InputWaitingContext) => sameAgentInputKey(other.ref.key, ref.key) && other.ref.waitGeneration < ref.waitGeneration
+        const supersedes = (other: InputWaitingContext) => sameAgentInputKey(other.ref.key, ref.key) &&
+          (other.ref.waitGeneration < ref.waitGeneration || other.ref.waitGeneration === ref.waitGeneration && replacesStoppedProbe(handoff, other))
         if (!previous || supersedes(previous)) {
           // Only this original durable input can receive the live restrictions.
           // Completed RPC readers and persisted attribution are not grant owners.
@@ -9887,9 +9924,9 @@ export class AgentMuxClient {
             if (ownedAuthority) delete ownedAuthority.retainForAcceptedInput
             const order = saved.intent.source.kind !== 'prompt' || saved.intent.source.authorHuman !== false
               ? 'protected' : saved.intent.source.backgroundPriority ? 'priority' : 'ordinary'
-            const controller = new AbortController(), context: InputWaitingContext = { ref, input, messageContinuation, scheduledThreadContinuation, ...(continueGate ? { retainedGate: saved.control.gateId! } : {}),
-              get continueGate() { return this.retainedGate !== undefined },
-              ...(handoff ? { handoffThrough: handoff.through } : {}),
+            const controller = new AbortController(), context: InputWaitingContext = { ref, input, messageContinuation, scheduledThreadContinuation,
+              get continueGate() { return this.handoff !== undefined },
+              ...(handoff && { handoff }),
               controller, runtimeWake: true, sessionWake: this.isRetainedHumanInput(saved.intent) || messageContinuation || scheduledThreadContinuation, requested: true, active: false, sequence: saved.sequence,
               ...(confirmPersistence ? { confirmPersistence } : {}),
               get backgroundOrder(): ScheduledJob['backgroundOrder'] { return this.storageRecheck ? 'protected' : order },
@@ -9989,18 +10026,24 @@ export class AgentMuxClient {
     const release = () => this.releaseWaitingObserver(context)
     const saved = context.confirmPersistence
       ? (await this.messageQueue.observeInput({ key }, true))?.entry
-      : await this.messageQueue.inspectInput({ key })
+      : context.handoff
+        ? (await this.messageQueue.inspectInputForHandoff(key, context.handoff.through))?.entry
+        : await this.messageQueue.inspectInput({ key })
     delete context.confirmPersistence
     const sameWait = saved && isDeepStrictEqual(saved.control.ref, context.ref)
     const claim = sameWait ? await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control)) : null
     if (sameWait && !claim && context.storageRecheck && !context.continueGate && saved.control.state === 'dispatch-authorized' && saved.control.handoff) {
       // The existing handoff rechecks the frozen plan, store lease and claim
       // absence under the original gate before continuing.
-      context.retainedGate = saved.control.gateId!
+      if (saved.controlPosition) context.handoff = { gateId: saved.control.gateId!, through: saved.controlPosition }
     }
-    if (!sameWait || claim || saved.control.state !== 'enabled' && !(context.continueGate && context.retainedGate === saved.control.gateId && saved.control.state === 'dispatch-authorized' && saved.control.handoff)) {
+    if (!sameWait || claim || (context.continueGate
+      ? saved.control.state !== 'dispatch-authorized' || context.handoff?.gateId !== saved.control.gateId || !saved.control.handoff
+      : saved.control.state !== 'enabled')) {
       release()
-      const receipt = context.storageRecheck && saved ? await this.inspectAgentInput({ key }).catch(() => null) : null
+      // A concurrent owner may have admitted it while this observer was
+      // parked. Publish the exact receipt, even if its live event was lost.
+      const receipt = (context.storageRecheck || claim) && saved ? await this.inspectAgentInput({ key }).catch(() => null) : null
       if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
       return
     }
@@ -10088,7 +10131,7 @@ export class AgentMuxClient {
         if (saved.control.retry && !frozen) throw new AgentMuxError('The exact previous input recipe is unavailable. Its successor remains waiting.', 'AGENT_INPUT_READ_UNCONFIRMED')
         attempt = agentInputTransport({
           queue: this.messageQueue, ref: context.ref, key: deliveryKey, signal: context.controller.signal,
-          ...(context.retainedGate ? { retainedGate: context.retainedGate } : {}),
+          ...(context.handoff && { handoff: context.handoff }),
           assertTarget: assertCurrentTarget, inspect: key => this.inspectAgentPromptSubmission(key)
         })
         await attempt.run(authorizeDispatch => this.submitPromptInternal({ ...context.input, operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun, signal: context.controller.signal }, context.authorAgentSessionId, assertTarget, undefined, authority, key.kind,
@@ -10174,15 +10217,16 @@ export class AgentMuxClient {
         const staleTarget = !targetChanged && error instanceof AgentMuxError && error.code === 'STALE_AGENT_SESSION'
         const unclaimedNative = isUnclaimedNativeInputObservation(error)
         const channelGap = transportGap || unclaimedNative && isNativeTransportGap(error)
+        const leaseBusy = context.continueGate === true && error instanceof AgentMuxError && error.code === 'AGENT_PROMPT_SUBMISSION_BUSY'
         if (beforeClaim && controlled?.control.state === 'dispatch-authorized' && controlled.control.handoff &&
             controlled.control.handoff.carrier.kind !== 'launch' &&
-            (context.continueGate ? context.retainedGate === controlled.control.gateId :
+            (context.handoff ? context.handoff.gateId === controlled.control.gateId :
               isDeepStrictEqual(attempt?.requestedCarrier, controlled.control.handoff.carrier)) &&
-            (channelGap || context.continueGate && (staleTarget || firstTargetFailure))) {
-          context.retainedGate = controlled.control.gateId!
+            (channelGap || leaseBusy || context.continueGate && (staleTarget || firstTargetFailure))) {
+          if (controlled.controlPosition) context.handoff ??= { gateId: controlled.control.gateId!, through: controlled.controlPosition }
           context.runtimeWake = context.sessionWake = true
           if (unclaimedNative) recipient?.watchNative(context, attemptRun.runId)
-          sustained = channelGap
+          sustained = channelGap || leaseBusy
           recheckTarget = true
         } else if (admission || controlled?.control.state !== 'enabled') {
           release()

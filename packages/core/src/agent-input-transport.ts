@@ -9,6 +9,8 @@ import type { AgentPromptSubmissionRecord } from './types.js'
 
 type Gate = NonNullable<AgentPromptInputControl['authorizeDispatch']>
 
+export type RetainedInputGate = { gateId: string; through: import('./agent-input-conversation.js').AgentInputJournalCut }
+
 /** PTY, Native and launch writers all enter through the same durable claim boundary.
  * The caller keeps the real Store lease until its exact Session claim settles. */
 export function agentInputTransport(options: {
@@ -16,13 +18,13 @@ export function agentInputTransport(options: {
   ref: WaitRef
   key: InputKey
   signal: AbortSignal
-  retainedGate?: string
+  handoff?: RetainedInputGate
   assertTarget(): Promise<void>
   inspect(key: InputKey): Promise<AgentPromptSubmissionRecord | null>
 }) {
-  const { queue, ref, key, signal, retainedGate, assertTarget, inspect } = options
+  const { queue, ref, key, signal, handoff, assertTarget, inspect } = options
   let requestedCarrier: Parameters<Gate>[1] | undefined
-  const attempt = new TransportAttempt(inputKeys, ref, key, retainedGate)
+  const attempt = new TransportAttempt(inputKeys, ref, key, handoff?.gateId)
   return {
     get requestedCarrier() { return requestedCarrier },
     get authorized() { return attempt.authorized },
@@ -40,7 +42,7 @@ export function agentInputTransport(options: {
                 ...(prior.terminalPromptSubmission ? { terminalPromptSubmission: prior.terminalPromptSubmission } : {})
               }))
             })
-          }, { lease, carrier, ...(retainedGate ? { continueOriginalGate: retainedGate } : {}) })
+          }, { lease, carrier, ...(handoff && { continueOriginalGate: handoff.gateId, handoffThrough: handoff.through }) })
         },
         submit: authorize => submit((lease, carrier) => authorize([lease, carrier]))
       })

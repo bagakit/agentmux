@@ -133,6 +133,14 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
     if (receipt.status === 'waiting' && receipt.control.state === 'enabled' && receipt.admission === null) {
       const wait = receipt.control.waiting
       const owned = receipt.observation === 'owned'
+      // First save may precede all observations. Ownership alone provides
+      // no failure reason and does not imply that a diagnostic exists.
+      if (!wait && owned) return { kind: 'saved-waiting', title: '已保存 · 等待确认',
+        state: '原消息已保存，正在等待投递回执。', action: '可核对原消息的最新状态，或停止这一代等待。' }
+      if (wait?.phase === 'service' && wait.wake === 'session-restored' && owned) return {
+        kind: 'saved-waiting', title: '已保存 · 等待确认',
+        state: '暂时无法核对原消息的投递条件。连接或会话恢复后，Core 会继续核对。',
+        action: '可核对原消息的最新状态，或停止这一代等待。' }
       const starting = wait?.reason === 'native-session-starting'
       return { kind: 'saved-waiting', title: !owned && (wait?.phase === 'runtime' || wait?.phase === 'session') ? '已保存 · 等待确认' : wait?.phase === 'runtime' ? '已保存 · 等待连接' : starting ? '已保存 · 等待启动' : wait?.phase === 'session' ? '已保存 · 等待恢复' : '已保存 · 等待确认',
         state: !owned && (wait?.phase === 'runtime' || wait?.phase === 'session') ? '原消息由 Core 保存；当前等待尚未接回，需要继续确认原输入。'

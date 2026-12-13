@@ -1,3 +1,4 @@
+import { canWakeOwnedInput } from '../lib/owned-input-wait'
 import { useEffect, useRef, useState } from 'react'
 import type { AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt, AgentPromptInputKey } from '@agentmux/core'
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
@@ -38,7 +39,7 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
   const changed = referenceKey(observed.ref) !== referenceKey(ref)
   const accepted = originalInputAcceptance(observed, nativeAdmitted)
   const enabled = !accepted && !changed && observed.status === 'waiting' && observed.control.state === 'enabled'
-  const needsRejoin = !accepted && !changed && originalInputCanRejoin(observed)
+  const needsRejoin = !accepted && !changed && (originalInputCanRejoin(observed) || canWakeOwnedInput(observed))
   const handoff = observed.continuation === 'continue-handoff'
   const retry = observed.status === 'not-applied'
   const actionLabel = retry ? (showReceipt ? 'Retry original message' : '重试原消息')

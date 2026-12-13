@@ -84,6 +84,19 @@ export const inputControlJournalSchema = `
     cancel_operation_id TEXT NOT NULL, sequence INTEGER NOT NULL UNIQUE,
     PRIMARY KEY(input_id, generation, cancel_operation_id)
   );
+  CREATE INDEX IF NOT EXISTS input_stops_by_position ON input_stops(input_id, generation, sequence);
+  -- Only new, explicitly recoverable gates enter this work list. Older
+  -- journals lack that decision. A downgrade can still supersede or stop
+  -- a gate, so those two invalidations also run under an older writer.
+  CREATE TABLE IF NOT EXISTS input_pending_handoffs (
+    input_id TEXT PRIMARY KEY, recipient_id TEXT NOT NULL, intent_sequence INTEGER NOT NULL UNIQUE,
+    generation INTEGER NOT NULL, gate_sequence INTEGER NOT NULL, gate_id TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS input_pending_recipient ON input_pending_handoffs(recipient_id, intent_sequence);
+  CREATE TRIGGER IF NOT EXISTS input_pending_superseded AFTER UPDATE OF control_sequence ON input_intents
+    BEGIN DELETE FROM input_pending_handoffs WHERE input_id=NEW.input_id AND gate_sequence<>NEW.control_sequence; END;
+  CREATE TRIGGER IF NOT EXISTS input_pending_stopped AFTER INSERT ON input_stops
+    BEGIN DELETE FROM input_pending_handoffs WHERE input_id=NEW.input_id AND generation=NEW.generation AND gate_sequence<NEW.sequence; END;
 `
 
 /** Rebuildable positions over immutable original restoration records. */
