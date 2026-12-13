@@ -12,6 +12,10 @@
     "node": ">=24.0.0"
   },
   "exports": {
+    "./machine-output": {
+      "types": "./dist/machine-output.d.ts",
+      "import": "./dist/machine-output.js"
+    },
     "./jsonl-history-services": {
       "types": "./dist/jsonl-history-services.d.ts",
       "import": "./dist/jsonl-history-services.js"

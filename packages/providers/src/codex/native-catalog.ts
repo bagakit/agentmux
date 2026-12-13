@@ -3,14 +3,20 @@ import { realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import type { CatalogCandidate, CatalogContext, CatalogIssue, NativeCatalogServices, RecoveryContext, ResumeContext } from '../native-catalog-services.js'
 
+export function codexHome(env: Readonly<NodeJS.ProcessEnv>): string {
+  const configured = env.CODEX_HOME ?? process.env.CODEX_HOME
+  return configured ? resolve(configured) : join(env.HOME ?? homedir(), '.codex')
+}
+
+export function codexTranscriptRoots(env: Readonly<NodeJS.ProcessEnv>): string[] {
+  const home = codexHome(env)
+  return [join(home, 'sessions'), join(home, 'archived_sessions')]
+}
+
+export const isCodexRollout = (name: string) => /^rollout-.*\.jsonl$/u.test(name)
+
 export function createCodexNativeCatalog({ AgentMuxError, normalizeNativeSessionId, assertNativeCatalogPath,
   nativeCatalogFiles, nativeCatalogIssue, readNativeCatalogFile }: NativeCatalogServices) {
-  function home(context: CatalogContext): string {
-    const configured = context.env.CODEX_HOME ?? process.env.CODEX_HOME
-    return configured ? resolve(configured) : join(context.env.HOME ?? homedir(), '.codex')
-  }
-  const roots = (context: CatalogContext): string[] => [join(home(context), 'sessions'), join(home(context), 'archived_sessions')]
-
   async function candidate(path: string, context: CatalogContext): Promise<CatalogCandidate<'codex'> | null> {
     path = await realpath(path)
     const metadata = await readNativeCatalogFile('codex', path, context, async reader => {
@@ -41,7 +47,7 @@ export function createCodexNativeCatalog({ AgentMuxError, normalizeNativeSession
     const catalog = { providerId: 'codex' as const, availability: 'available' as const, sessions: [] as CatalogCandidate<'codex'>[], issues: [] as CatalogIssue[] }
     const titles = new Map<string, string>()
     try {
-      await readNativeCatalogFile('codex', join(home(context), 'session_index.jsonl'), context, async reader => {
+      await readNativeCatalogFile('codex', join(codexHome(context.env), 'session_index.jsonl'), context, async reader => {
         for (let next = await reader.readNext(); next; next = await reader.readNext()) {
           const row = next.value, id = normalizeNativeSessionId(row.id)
           if (id && typeof row.thread_name === 'string' && row.thread_name.trim()) titles.set(id, row.thread_name.slice(0, 240))
@@ -49,7 +55,7 @@ export function createCodexNativeCatalog({ AgentMuxError, normalizeNativeSession
         return null // Titles never supply a transcript identity.
       })
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') catalog.issues.push(nativeCatalogIssue(error)) }
-    for (const root of roots(context)) for await (const path of nativeCatalogFiles(root, context, catalog.issues, name => /^rollout-.*\.jsonl$/u.test(name))) {
+    for (const root of codexTranscriptRoots(context.env)) for await (const path of nativeCatalogFiles(root, context, catalog.issues, isCodexRollout)) {
       try {
         const entry = await candidate(path, context)
         if (entry) catalog.sessions.push({ ...entry, ...(titles.has(entry.source.nativeHandle.sessionId) ? { title: titles.get(entry.source.nativeHandle.sessionId)! } : {}) })
@@ -61,10 +67,10 @@ export function createCodexNativeCatalog({ AgentMuxError, normalizeNativeSession
 
   async function assertCodexNativeResumeSource(context: ResumeContext): Promise<void> {
     const source = context.source, path = source.nativeHandle.transcriptPath
-    if (source.nativeHandle.providerId !== 'codex' || !path || !/^rollout-.*\.jsonl$/u.test(basename(path))) {
+    if (source.nativeHandle.providerId !== 'codex' || !path || !isCodexRollout(basename(path))) {
       throw new AgentMuxError('This exact source does not belong to Codex.', 'INVALID_AGENT_NATIVE_RESUME_SOURCE')
     }
-    await assertNativeCatalogPath(path, roots(context))
+    await assertNativeCatalogPath(path, codexTranscriptRoots(context.env))
     const { workspacePath: _filter, ...original } = context
     const actual = await candidate(path, original)
     if (!actual || actual.source.nativeHandle.sessionId !== source.nativeHandle.sessionId ||
@@ -76,7 +82,7 @@ export function createCodexNativeCatalog({ AgentMuxError, normalizeNativeSession
   async function codexRecoveryFiles(context: RecoveryContext) {
     const path = context.transcriptPath
     if (!path || context.source.providerId !== 'codex') throw new AgentMuxError('The exact original Codex transcript is unavailable.', 'RECOVERY_NATIVE_LOCATOR_UNAVAILABLE')
-    await assertNativeCatalogPath(path, roots(context))
+    await assertNativeCatalogPath(path, codexTranscriptRoots(context.env))
     const original = await candidate(path, context)
     if (!original || original.source.nativeHandle.sessionId !== context.source.nativeSessionId || original.source.workspacePath !== context.workspacePath)
       throw new AgentMuxError('The retained native locator answers for another original Codex Session.', 'RECOVERY_NATIVE_SOURCE_CHANGED')
