@@ -20,7 +20,8 @@ export type RecoveryRestoreMember = RecoverySourceMember & { sha256: string; ope
 export type RecoveryCaptureIdentity = Pick<RecoverySourceMember, 'id' | 'target' | 'kind'>
 type RecoveryFileReuse = (member: RecoveryCaptureIdentity, revision: string) => Promise<Pick<RecoveryMember, 'sha256' | 'bytes' | 'capturedAt'> | undefined>
 export type RecoveryCaptureMember = RecoverySourceMember | RecoveryMember
-type RecoverySourceCapture<Member = RecoverySourceMember> = { revision: string; members: Member[]; gaps: RecoveryGap[] }
+export type ProviderBindingEvidence<T = string> = { database?: T; bindingDigests?: Record<string, string> }
+type RecoverySourceCapture<Member = RecoverySourceMember> = { revision: string; members: Member[]; gaps: RecoveryGap[]; bindingDigests?: Record<string, string> }
 /** Private composition port. Neither source paths nor bytes are accepted as an RPC snapshot. */
 export type RecoverySource = {
   id: string
@@ -35,7 +36,7 @@ export type RecoverySource = {
   previewInput?(file: string, selector: RecoveryInputSelector): Promise<{ baselineHash: string; resultHash: string }>
   restoreInput?(file: string, selector: RecoveryInputSelector, baselineHash: string, resultHash: string): Promise<void>
   /** The original Session Store confirms Provider reading identity across committed cuts. */
-  confirmProviderCoverage?(originalDatabase: string, retainedDatabase: string, sessionIds: readonly string[]): Promise<boolean>
+  confirmProviderCoverage?(original: ProviderBindingEvidence, retainedDatabase: string, sessionIds: readonly string[]): Promise<boolean>
   subscribe?(changed: () => void, unavailable?: (issue: RecoveryGap) => void): RecoverySubscription
 }
 export type RecoveryRestoreContext = { original(memberId: string): Promise<RecoveryRestoreMember | null>; inputCutSourceSHA256: string }

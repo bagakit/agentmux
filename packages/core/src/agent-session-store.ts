@@ -58,7 +58,7 @@ import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmiss
 import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-address.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
-import { backupRecoverySqlite, dataGeneration, issueCode, recoveryFileRevision, requireRecoverySpace, stamp, syncFile, verifyRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-snapshot.js'
+import { backupRecoverySqlite, dataGeneration, issueCode, providerSource, recoveryFileRevision, requireRecoverySpace, stamp, syncFile, verifyRecoverySqlite, restoreMissingRecoveryFile, type ProviderBindingEvidence, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-snapshot.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
 import { canonicalHookLifecycleEvent, isAgentHookLifecycleEvent } from './agent-hook-event.js'
 import { parseAgentRestartInput, type AgentMuxAgentRestartInput } from './agent-session-recovery/restart-contract.js'
@@ -1200,15 +1200,20 @@ export function sessionHistoryMetadata(session: AgentMuxStoredAgentSession): Age
 // escapes and types. A duplicate selected key needs the original JSON.parse
 // last-value semantics: SQLite's path lookup would otherwise select its first.
 // The outer query preserves a missing row.
-const activeHistorySourceSql = `SELECT (
-  SELECT CASE WHEN COUNT(*)=COUNT(DISTINCT key)
-    THEN json_group_object(key, json(sessions.json -> fullkey))
-    ELSE sessions.json END
-  FROM json_each(sessions.json)
-  WHERE key IN ('kind','agentSessionId','hostId','providerId','executorId','workspacePath',
-    'toolExecution','createdAt','updatedAt','creation','forkedFrom','nativeHandle',
-    'observedNativeHandle','nativeConfirmation')
-) AS json FROM sessions WHERE id=?`
+function historyRowsSql(table: 'sessions' | 'retired_sessions', keys: string) {
+  // Keep an invalid row attributable to its ID instead of aborting the whole json_each scan.
+  return `SELECT id, CASE WHEN json_valid(${table}.json) THEN (
+    SELECT CASE WHEN COUNT(*)=COUNT(DISTINCT key)
+      THEN json_group_object(key, json(${table}.json -> fullkey))
+      ELSE ${table}.json END
+    FROM json_each(${table}.json)
+    WHERE key IN (${keys})
+  ) END AS json FROM ${table}`
+}
+const activeHistoryRowsSql = historyRowsSql('sessions', `'kind','agentSessionId','hostId','providerId','executorId','workspacePath',
+  'toolExecution','createdAt','updatedAt','creation','forkedFrom','nativeHandle','observedNativeHandle','nativeConfirmation'`)
+const activeHistorySourceSql = activeHistoryRowsSql + ' WHERE id=?'
+const retiredHistoryRowsSql = historyRowsSql('retired_sessions', `'source','agentSessionId','hostId','run','observedAt','recordDeletion','history'`)
 
 /** Exact read identity does not consume the Session's cumulative recovery bodies. */
 function activeSessionHistorySource(value: unknown, id: string): AgentSessionHistoryDescriptor {
@@ -1225,6 +1230,48 @@ function activeSessionHistorySource(value: unknown, id: string): AgentSessionHis
     history: normalizeSessionHistoryMetadata({ ...source,
       // The preceding source comes only from its original confirmation receipt.
       previousNativeHandle: confirmation?.previousNativeHandle }) }
+}
+
+/** Read only the original native locators, never pending reopen operations or cumulative bodies. */
+function providerRecoverySources(db: DatabaseSync, originalPath: string, selected?: readonly string[]) {
+  const incarnation = db.prepare('SELECT incarnation FROM identity').get()?.incarnation
+  const ids = selected ? JSON.stringify(selected) : undefined
+  const rows = (sql: string) => ids === undefined ? db.prepare(sql + ' ORDER BY rowid').iterate()
+    : db.prepare(sql + ' WHERE id IN (SELECT value FROM json_each(?))').iterate(ids)
+  const sources: AgentSessionHistoryDescriptor[] = [], gaps: RecoveryGap[] = []
+  const active = new Set<string>()
+  for (const sql of [activeHistoryRowsSql, retiredHistoryRowsSql]) {
+    for (const row of rows(sql)) {
+      const id = string(row.id, 'agentSessionId')
+      // Even an unreadable active row owns its ID. An older retirement cannot replace it.
+      if (sql === activeHistoryRowsSql) active.add(id)
+      else if (active.has(id)) continue
+      try {
+        const value = JSON.parse(String(row.json))
+        if (sql === activeHistoryRowsSql) sources.push(activeSessionHistorySource(value, id))
+        else {
+          const retired = retiredAgentSession(value)
+          if (retired.agentSessionId !== id) throw new AgentMuxError('History source belongs to another Session.', 'INVALID_AGENT_SESSION_STORE')
+          sources.push(sessionHistorySources([], [retired], [])[0]!)
+        }
+      } catch (error) {
+        gaps.push({ sourceId: providerSource, memberId: id, code: issueCode(error) })
+      }
+    }
+  }
+  // Each Session can be covered independently, even when other cohorts have gaps.
+  const bindings = new Map<string, string>()
+  if (typeof incarnation !== 'string' || !incarnation) return { sources, bindings, gaps }
+  for (const source of sources) {
+    const history = source.history
+    if (source.state === 'deleted' || source.hostId !== 'local' || history?.nativeHandle?.kind !== 'provider') continue
+    bindings.set(source.agentSessionId, createHash('sha256').update(JSON.stringify({
+      schema: 'agentmux.provider-binding.v1', originalPath, incarnation,
+      id: source.agentSessionId, createdAt: history.createdAt, providerId: history.providerId,
+      workspacePath: history.workspacePath, handle: history.nativeHandle, previous: history.previousNativeHandle
+    })).digest('hex'))
+  }
+  return { sources, bindings, gaps }
 }
 
 function retiredAgentSessions(value: unknown): AgentMuxRetiredAgentSession[] {
@@ -4000,26 +4047,37 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     )[0] ?? null, signal, true)
   }
 
+  /** A rescued document remains readable, but cannot attest a committed database identity. */
+  async readProviderRecoverySources() {
+    await this.tail
+    return await this.withReadDatabase<ReturnType<typeof providerRecoverySources>>(db => providerRecoverySources(db, this.path), document => ({
+      sources: sessionHistorySources(document.sessions, document.retiredAgentSessions, []), bindings: new Map(), gaps: []
+    }), undefined, true)
+  }
+
   /** Inspect exact reading bindings in committed SQLite cuts without opening a writer or initializing storage. */
-  async confirmProviderRecoveryBindings(originalFile: string, retainedFile: string, sessionIds: readonly string[]): Promise<boolean> {
+  async confirmProviderRecoveryBindings(original: ProviderBindingEvidence, retainedFile: string, sessionIds: readonly string[]): Promise<boolean> {
+    if (!sessionIds.length || new Set(sessionIds).size !== sessionIds.length) return false
     const read = async (path: string) => {
       const db = await readCurrentSessionDatabase(path, { readOnly: true })
-      if (!db) return null
+      if (!db) return
       try {
         db.exec('BEGIN')
-        const incarnation = db.prepare('SELECT incarnation FROM identity').get()?.incarnation
-        const bindings = sessionIds.map(id => {
-          const source = this.historySource(db, id), history = source?.history
-          if (source?.state === 'deleted' || source?.hostId !== 'local' || history?.nativeHandle?.kind !== 'provider') return null
-          return { id: source.agentSessionId, createdAt: history.createdAt, providerId: history.providerId,
-            workspacePath: history.workspacePath, handle: history.nativeHandle, previous: history.previousNativeHandle }
-        })
-        return typeof incarnation === 'string' && incarnation && bindings.every(binding => binding !== null)
-          ? { incarnation, bindings } : null
+        const { bindings, gaps } = providerRecoverySources(db, this.path, sessionIds)
+        return gaps.length || bindings.size !== sessionIds.length ? undefined : bindings
       } finally { db.close() }
     }
-    const original = await read(originalFile)
-    return original !== null && isDeepStrictEqual(original, await read(retainedFile)) && isDeepStrictEqual(original, await read(this.path))
+    // The database and the native files can be sampled on opposite sides of a rebind.
+    // When both observations exist, neither can substitute for the other.
+    const database = original.database === undefined ? undefined : await read(original.database)
+    const native = original.bindingDigests
+    if (!database && (original.database !== undefined || !native)) return false
+    const matches = (bindings: Map<string, string> | undefined) => !!bindings && sessionIds.every(id => {
+      const digest = bindings.get(id)
+      return digest !== undefined && (!database || database.get(id) === digest) &&
+        (native === undefined || Object.hasOwn(native, id) && native[id] === digest)
+    })
+    return matches(await read(retainedFile)) && matches(await read(this.path))
   }
 
   private historySource(db: DatabaseSync, agentSessionId: string): AgentSessionHistoryDescriptor | null {

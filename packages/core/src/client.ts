@@ -4334,7 +4334,10 @@ export class AgentMuxClient {
           if (event.type === 'agent-session' || event.type === 'agent-session-record-deleted' || event.type === 'run-removed') changed()
         }), ...recoverySourceCapture(async (directory, reuseFile) => {
         const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
-        for (const descriptor of await this.sessionHistorySources()) {
+        const cut = this.store instanceof AgentMuxFileAgentSessionStore ? await this.store.readProviderRecoverySources() : undefined
+        if (cut) gaps.push(...cut.gaps)
+        const bindings = new Map<string, string>()
+        for (const descriptor of cut?.sources ?? await this.sessionHistorySources()) {
           if (descriptor.state === 'deleted') continue
           const id = descriptor.agentSessionId, history = descriptor.history, handle = history?.nativeHandle
           if (descriptor.hostId !== 'local') { gaps.push({ sourceId: providerSource, memberId: id, code: 'RECOVERY_REMOTE_SOURCE_UNAVAILABLE' }); continue }
@@ -4360,9 +4363,11 @@ export class AgentMuxClient {
               members.length = cohortStart
               throw error
             }
+            const binding = cut?.bindings.get(id)
+            if (binding && members.length > cohortStart) bindings.set(id, binding)
           } catch (error) { gaps.push({ sourceId: providerSource, memberId: id, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
         }
-        return { revision: directoryRevision(members), members, gaps }
+        return { revision: directoryRevision(members), members, gaps, ...(bindings.size && { bindingDigests: Object.fromEntries(bindings) }) }
       }) }]
   }
 

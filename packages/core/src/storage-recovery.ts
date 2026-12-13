@@ -25,7 +25,7 @@ export { recoveryDigest, hashRecoveryFile, confirmRecoveryDirectory, snapshotRec
 type RecoveryObjectCheck = { stamp: string; bytes: number; published?: true }
 export type RecoveryManifest = {
   schema: 'agentmux.recovery-generation.v1'; generationId: string; namespace: string; createdAt: number
-  sources: { id: string; revision: string; capturedAt: number; members: RecoveryMember[] }[]
+  sources: { id: string; revision: string; capturedAt: number; members: RecoveryMember[]; bindingDigests?: Record<string, string> }[]
   gaps: RecoveryGap[]
   retainedProviderCoverage?: RetainedProviderCoverageOrigin
 }
@@ -408,7 +408,7 @@ export class AgentMuxStorageRecovery {
         try {
           await requireRecoverySpace(output, 0n)
           await mkdir(sourceOutput, { mode: 0o700 })
-          let revision: string
+          let revision: string, bindingDigests: Record<string, string> | undefined
           const members: RecoveryMember[] = []
           const priorMembers = new Map(retainedSource?.members.map(member => [member.id, member]))
           const priorVersion = (member: RecoveryCaptureIdentity, revision: string | undefined) => {
@@ -425,6 +425,7 @@ export class AgentMuxStorageRecovery {
               } catch (error) { if (!absent(error)) throw error }
             }, automatic) : await source.capture(sourceOutput, automatic)
             revision = capture.revision
+            bindingDigests = capture.bindingDigests
             manifest.gaps.push(...capture.gaps)
             // A single staged image can cover several recovery targets, e.g.
             // the last readable topology when the primary file is absent.
@@ -466,8 +467,8 @@ export class AgentMuxStorageRecovery {
             await syncPath(objectDirectory)
             for (const [digest, checked] of sourceObjects) acknowledged.set(digest, checked)
           }
-          manifest.sources.push(automatic && retainedSource && sameSource(retainedSource, revision, members)
-            ? retainedSource : { id: source.id, revision, capturedAt: Date.now(), members })
+          manifest.sources.push(automatic && retainedSource && sameSource(retainedSource, revision, members) && isDeepStrictEqual(retainedSource.bindingDigests, bindingDigests)
+            ? retainedSource : { id: source.id, revision, capturedAt: Date.now(), members, ...(bindingDigests && { bindingDigests }) })
         } catch (error) { manifest.gaps.push({ sourceId: source.id, code: issueCode(error) }) }
         finally {
           cost.elapsedMs = performance.now() - started
@@ -701,8 +702,12 @@ export class AgentMuxStorageRecovery {
     const complete = fullCuts.find(entry => entry.manifest.gaps.length === 0)
     if (complete) retained.add(complete.generationId)
     const session = this.sources.get(sessionSource), confirm = session?.confirmProviderCoverage
-    const { publications, reasonsByGeneration, sourcesByGeneration } = await planRecoveryCoverage(entries, retained, compactProviderCoverage && confirm ? (original, newer, sessionIds) =>
-      original.target === session.ownedPaths?.[0] ? confirm(this.blobPath(original.sha256), this.blobPath(newer.sha256), sessionIds) : Promise.resolve(false) : undefined)
+    const { publications, reasonsByGeneration, sourcesByGeneration } = await planRecoveryCoverage(entries, retained, compactProviderCoverage && confirm ? async (original, newer, sessionIds) => {
+      if (newer.target !== session.ownedPaths?.[0]) return false
+      const { database, bindingDigests } = original
+      const evidence = { ...(database && { database: this.blobPath(database.sha256) }), ...(bindingDigests !== undefined && { bindingDigests }) }
+      return confirm(evidence, this.blobPath(newer.sha256), sessionIds)
+    } : undefined)
     for (const { generationId } of restoreReferences) {
       const reasons = reasonsByGeneration.get(generationId) ?? new Set<RecoveryRetentionReason>()
       reasons.add('restore-operation'); reasonsByGeneration.set(generationId, reasons)

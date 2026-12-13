@@ -1,6 +1,6 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId } from './object-id.js'
-import { pendingCapture, providerSource, recoveryDigest, sessionSource } from './storage-snapshot.js'
+import { pendingCapture, providerSource, recoveryDigest, sessionSource, type ProviderBindingEvidence } from './storage-snapshot.js'
 import { type RecoveryManifest, type RecoveryMember, type RecoveryRetentionSource, type RecoveryRetentionReason } from './storage-recovery.js'
 
 const partialCoverage = { sourceId: 'recovery.coverage', code: 'RECOVERY_RETAINED_PARTIAL_COVERAGE' }
@@ -38,6 +38,16 @@ function sessionDatabase(manifest: RecoveryManifest, role: 'original' | 'witness
   if (cuts.length === 1) return cuts[0]?.members.find(member => member.id === 'database' && member.kind === 'session-database')
 }
 
+function originalBindings(manifest: RecoveryManifest, bindingDigests?: Record<string, string>): ProviderBindingEvidence<RecoveryMember> | undefined {
+  // A capture proof cannot authorize discarding a database with unresolved gaps.
+  if (manifest.sources.some(source => source.id === sessionSource && source.members.length)) {
+    const database = sessionDatabase(manifest, 'original')
+    if (database) return { database, ...(bindingDigests !== undefined && { bindingDigests }) }
+    return
+  }
+  if (bindingDigests && manifest.gaps.some(gap => gap.sourceId === sessionSource && gap.code !== pendingCapture)) return { bindingDigests }
+}
+
 /** File IDs can recur across many manifests. Parse the original [Session, Provider file] once. */
 function providerFileGroups(members: RecoveryMember[], owners: Map<string, string>) {
   const groups = new Map<string, string[]>()
@@ -61,8 +71,10 @@ function providerFileGroups(members: RecoveryMember[], owners: Map<string, strin
   return groups
 }
 
+type ProviderGroup = { files: Set<string>; digest: string | undefined }
+
 /** Several partial captures cannot replace one coherent set of files. */
-function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, Set<string>[]>) {
+function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, ProviderGroup[]>, bindings?: Record<string, string>) {
   const sessions = new Set<string>()
   let memberCount = 0
   for (const [session, group] of groups) {
@@ -73,8 +85,10 @@ function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, Set<s
       const cuts = newer.get(id)
       if (!cuts || cuts.length < candidates.length) candidates = cuts
     }
-    if (candidates?.some(cut => group.every(id => cut.has(id)))) continue
-    const cut = new Set(group)
+    // A newer capture can observe a different native binding at the same path.
+    const digest = bindings?.[session]
+    if (candidates?.some(cut => (digest === undefined || digest === cut.digest) && group.every(id => cut.files.has(id)))) continue
+    const cut = { digest, files: new Set(group) }
     for (const id of group) {
       const cuts = newer.get(id)
       if (cuts) cuts.push(cut)
@@ -88,7 +102,7 @@ function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, Set<s
 
 /** Preserve complete file groups from the original cut without copying content objects. */
 export async function planRecoveryCoverage(entries: readonly Entry[], retained: Set<string>,
-  confirm?: (original: RecoveryMember, newer: RecoveryMember, sessionIds: readonly string[]) => Promise<boolean>) {
+  confirm?: (original: ProviderBindingEvidence<RecoveryMember>, newer: RecoveryMember, sessionIds: readonly string[]) => Promise<boolean>) {
   const ordinary = entries.filter(({ manifest }) => !manifest.retainedProviderCoverage)
   const latest = ordinary[0]?.manifest
   const incompleteSources = new Set(latest?.gaps.map(gap => gap.sourceId))
@@ -103,7 +117,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     if (parent && parent.hash === origin.manifestHash && parent.manifest.createdAt === manifest.createdAt) replacements.add(manifest)
     else dateCounts.set(manifest.createdAt, (dateCounts.get(manifest.createdAt) ?? 0) + 1)
   }
-  const owners = new Map<string, string>(), newerGroups = new Map<string, Set<string>[]>()
+  const owners = new Map<string, string>(), newerGroups = new Map<string, ProviderGroup[]>()
   const covered = new Set<string>(), coveredMembers = new Map<string, Set<string>>(), publications: RecoveryManifest[] = []
   const reasonsByGeneration = new Map<string, Set<RecoveryRetentionReason>>()
   const sourcesByGeneration = new Map<string, RecoveryRetentionSource[]>()
@@ -123,7 +137,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       if (source.id === providerSource && (incomplete || latestComplete)) groups = providerFileGroups(source.members, owners)
       let memberCount = 0
       if (incomplete && source.id === providerSource && groups) {
-        needed = uncoveredGroups(groups, newerGroups)
+        needed = uncoveredGroups(groups, newerGroups, source.bindingDigests)
         memberCount = needed.memberCount
       } else if (incomplete) {
         const seen = coveredMembers.get(source.id) ?? new Set<string>()
@@ -154,28 +168,31 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     if (retained.has(manifest.generationId) || !confirm || !provider || !groups?.size ||
         sources.length !== 1 || sources[0]!.sourceId !== providerSource ||
         dateCounts.get(manifest.createdAt) !== 1 || replacements.has(manifest)) { keep(); continue }
-    if (manifest.retainedProviderCoverage) {
-      // This cut owns no database. Only republish if whole groups can leave.
-      if (sources[0]!.latestComplete || !needed || needed.memberCount === provider.members.length) { keep(); continue }
-    } else {
-      // Releasing an original database requires all bindings, including superseded peers.
-      const originalDatabase = sessionDatabase(manifest, 'original')
+    // A Provider-only cut with no superseded group has nothing to release.
+    if (manifest.sources.length === 1 && (sources[0]!.latestComplete || !needed || needed.memberCount === provider.members.length)) {
+      keep(); continue
+    }
+    if (!manifest.retainedProviderCoverage) {
+      // Check every original binding, including superseded peers.
+      const original = originalBindings(manifest, provider.bindingDigests)
       const newerDatabase = sessionWitness && sessionWitness.createdAt > manifest.createdAt ? sessionWitness.database : undefined
       const ids = [...groups.keys()]
-      if (!originalDatabase || !newerDatabase || originalDatabase.target !== newerDatabase.target ||
-          !await confirm(originalDatabase, newerDatabase, ids)) { keep(); continue }
+      if (!original || !newerDatabase || (original.database && original.database.target !== newerDatabase.target) ||
+          !await confirm(original, newerDatabase, ids)) { keep(); continue }
     }
     const generationId = supplementalGenerationId(hash)
     const existing = byId.get(generationId)
     // A retry must reconstruct the already published selection even if newer cuts now fill more gaps.
-    let members = provider.members
+    let source = provider
     if (!sources[0]!.latestComplete && needed) {
       const { sessions } = needed
       for (const member of existing?.manifest.sources[0]?.members ?? []) sessions.add(owners.get(member.id)!)
-      members = members.filter(member => sessions.has(owners.get(member.id)!))
+      const members = provider.members.filter(member => sessions.has(owners.get(member.id)!))
+      const bindingDigests = provider.bindingDigests && Object.fromEntries(Object.entries(provider.bindingDigests).filter(([id]) => sessions.has(id)))
+      source = { ...provider, members, ...(bindingDigests && { bindingDigests }) }
     }
     const supplemental: RecoveryManifest = { schema: manifest.schema, namespace: manifest.namespace, generationId, createdAt: manifest.createdAt,
-      sources: [{ ...provider, members }], gaps: manifest.retainedProviderCoverage ? manifest.gaps : [...manifest.gaps, partialCoverage],
+      sources: [source], gaps: manifest.retainedProviderCoverage ? manifest.gaps : [...manifest.gaps, partialCoverage],
       retainedProviderCoverage: { generationId: manifest.generationId, manifestHash: hash } }
     if (existing) {
       if (existing.hash !== recoveryDigest(JSON.stringify(supplemental) + '\n')) {
