@@ -18,6 +18,13 @@ type SavedNativeItem<Text> = NativeHistoryItem<Text> & SavedQuestionFields & {
   conversation?: object
 }
 type MaterializedItem = NativeHistoryItem<never> & SavedQuestionFields
+// One validated file header shared by reverse, exact and changes reads. Only usage
+// attribution depends on the Session ID and on the subagent's own history boundary.
+type SavedRollout = {
+  nativeSessionId: string
+  paginated: boolean
+  usage: { sessionId: string; firstOrdinal: number | undefined } | undefined
+}
 type SavedRecord = { value: Record<string, unknown>; start: number; end: number }
 type FinalSpeech<Text> = { parts: NativeHistoryPart<Text>[]; end: number; nativeItemId?: string }
 type InputImage = { mimeType: string; byteLength: number; revision: string }
@@ -174,18 +181,44 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     return await reader.atClosedWriterEnd() ? finish() : 'waiting'
   }
 
-  function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string): object {
-    if (record.type === 'event_msg' && payload.type === 'task_started' && sameSource(payload, nativeSessionId) && payload.turn_id) {
-      return normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn', turnStart: true } })
+  const ordinal = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0
+
+  function usageScope(header: Record<string, unknown>): SavedRollout['usage'] {
+    const sessionId = header.session_id === undefined ? header.id : header.session_id
+    const firstOrdinal = header.subagent_history_start_ordinal
+    if (typeof sessionId !== 'string' || !sessionId.trim() ||
+      (firstOrdinal !== undefined && !ordinal(firstOrdinal))) return
+    return { sessionId, firstOrdinal }
+  }
+
+  const unconfirmedUsage = () => ({ metricsDiagnostic: { code: 'NATIVE_HISTORY_METRICS_SOURCE_UNCONFIRMED',
+    message: 'The native usage source or history boundary is unconfirmed. The original record remains readable.' } })
+
+  function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, rollout: SavedRollout): object {
+    const { nativeSessionId, usage: scope } = rollout
+    if (!scope) return unconfirmedUsage()
+    const { sessionId, firstOrdinal } = scope
+    // A child can inherit records already stamped with its own thread/session pair.
+    // Its first ordinal is inclusive. Never substitute a file offset or a page index.
+    if (firstOrdinal !== undefined || record.ordinal !== undefined) {
+      if (!ordinal(record.ordinal)) return unconfirmedUsage()
+      if (firstOrdinal !== undefined && record.ordinal < firstOrdinal) return {}
     }
-    if (record.type === 'event_msg' && (payload.type === 'task_complete' || payload.type === 'turn_aborted')) return payload.duration_ms === undefined ? {} : normalizeSessionHistoryMetrics({
-      turnId: payload.turn_id,
-      metrics: { scope: 'turn',
-        ...(payload.duration_ms === undefined ? {} : { durationMs: payload.duration_ms }) }
-    })
-    if (record.type !== 'token_usage_record') return {}
-    if (!sameSource(payload, nativeSessionId)) return { metricsDiagnostic: { code: 'NATIVE_HISTORY_METRICS_SOURCE_UNCONFIRMED',
-      message: 'Native usage identifies another source. Its original record remains readable; usage is unknown for this conversation.' } }
+    // SessionMeta.id is a ThreadId. A spawned thread may share SessionMeta.session_id
+    // with its parent, so neither identifier alone can qualify a split-ID counter.
+    const counter = record.type === 'token_usage_record'
+    if ((payload.thread_id !== undefined && payload.thread_id !== nativeSessionId) ||
+      (payload.session_id !== undefined && payload.session_id !== sessionId) ||
+      (counter && sessionId !== nativeSessionId && (payload.thread_id === undefined || payload.session_id === undefined))) {
+      return unconfirmedUsage()
+    }
+    if (!counter) {
+      if (payload.type === 'task_started') return payload.turn_id
+        ? normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn', turnStart: true } }) : {}
+      return payload.duration_ms === undefined ? {} : normalizeSessionHistoryMetrics({
+        turnId: payload.turn_id, metrics: { scope: 'turn', durationMs: payload.duration_ms }
+      })
+    }
     // This record reports a cumulative whole-turn snapshot. Keep each native snapshot,
     // never sum them or replace them with token_count.info.last_token_usage (one response).
     const usage = object(payload.turn_token_usage)
@@ -318,7 +351,8 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       nativeItem.type === 'UserMessage' && typeof nativeItem.id === 'string' && nativeItem.id.length > 0 && Array.isArray(nativeItem.content)
   }
 
-  function item(record: Record<string, unknown>, start: number, nativeSessionId: string, paginated: boolean, projectQuestion = true, final?: FinalSpeech<Text>, retainedContext = false): SavedNativeItem<Text> | null {
+  function item(record: Record<string, unknown>, start: number, rollout: SavedRollout, projectQuestion = true, final?: FinalSpeech<Text>, retainedContext = false): SavedNativeItem<Text> | null {
+    const { nativeSessionId, paginated } = rollout
     const payload = object(record.payload), type = payload.type
     if (record.type === 'session_meta' || record.type === 'turn_context') return null
     const nativeItem = object(payload.item)
@@ -441,11 +475,10 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
         : contentEligibility === 'public' ? part.contentEligibility ?? 'public' : contentEligibility })),
       ...(record.type === 'token_usage_record' || record.type === 'event_msg' &&
         (type === 'task_started' || type === 'task_complete' || type === 'turn_aborted')
-        ? { recordPurpose: 'system-event' as const } : {}),
+        ? { recordPurpose: 'system-event' as const, ...metrics(record, payload, rollout) } : {}),
       ...(conversation ? { conversation } : {}),
       ...(collaboration === undefined ? {} : { collaboration }),
       ...(conversationDiagnostic === undefined ? {} : { conversationDiagnostic }),
-      ...metrics(record, payload, nativeSessionId),
       ...(turnOutcome ? { turnOutcome } : {}),
       ...(final || kind === 'assistant-message' && phase === 'final_answer' ? { messagePhase: 'final' as const }
         : kind === 'assistant-message' && phase === 'commentary' ? { messagePhase: 'progress' as const } : {}),
@@ -539,11 +572,12 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     return images
   }
 
-  async function projectSavedRecord(reader: Reader, nativeSessionId: string, paginated: boolean, entry: SavedRecord) {
+  async function projectSavedRecord(reader: Reader, rollout: SavedRollout, entry: SavedRecord) {
+    const { nativeSessionId, paginated } = rollout
     const decision = await finalSpeech(reader, nativeSessionId, paginated, entry.value, entry.start, entry.end)
     const final = typeof decision === 'object' ? decision : undefined
     const modelContext = paginated && await retainedModelContext(reader, entry, nativeSessionId)
-    const original = item(entry.value, entry.start, nativeSessionId, paginated, true, final, modelContext)
+    const original = item(entry.value, entry.start, rollout, true, final, modelContext)
     const payload = object(entry.value.payload)
     const user = object(payload.item)
     const images = paginated && original?.kind === 'user-message' ? await paginatedInputImages(reader, entry, nativeSessionId) : undefined
@@ -631,7 +665,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
 
   /** One stable per-record decision keeps page, exact resource and changes parts identical. */
   async function materializeSavedItem(reader: Reader, context: NativeHistoryReaderContext<Context>,
-    record: Record<string, unknown>, start: number, converted: SavedNativeItem<Text>, paginated: boolean): Promise<MaterializedItem> {
+    record: Record<string, unknown>, start: number, converted: SavedNativeItem<Text>, rollout: SavedRollout): Promise<MaterializedItem> {
     const value = await reader.materializeItem(converted)
     if (!value.questionRequest) return value
     // Reuse the original changes envelope reserve; optional details must also fit
@@ -639,13 +673,13 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     const maximum = SESSION_HISTORY_MAX_PAGE_BYTES - NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES
     const bytes = (item: MaterializedItem) => Buffer.byteLength(JSON.stringify({ source: context.source, items: [item], nextCursor: null }))
     if (bytes(value) <= maximum) return value
-    const original = await reader.materializeItem(item(record, start, context.source.nativeSessionId, paginated, false)!)
+    const original = await reader.materializeItem(item(record, start, rollout, false)!)
     const diagnosed = { ...original, questionDiagnostic: { code: requestBudgetDiagnostic.code,
       message: 'Structured question details exceed this record’s reading budget. The complete original native record remains readable and copyable.' } }
     return bytes(diagnosed) <= maximum ? diagnosed : original
   }
 
-  async function open(context: NativeHistoryReaderContext<Context>): Promise<{ reader: Reader; paginated: boolean }> {
+  async function open(context: NativeHistoryReaderContext<Context>): Promise<{ reader: Reader; rollout: SavedRollout }> {
     const reader = await NativeJsonlHistoryReader.open({ ...context, recordProjection })
     try {
       const metadata = await reader.readFirst(), payload = object(metadata?.payload)
@@ -666,22 +700,24 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       }
       // The first metadata is canonical, including forks with copied later metadata.
       // Reuse the identity read; tail pages need no additional scan or format cache.
-      const paginated = payload.history_mode === 'paginated'
-      return { reader, paginated }
+      return { reader, rollout: {
+        nativeSessionId: context.source.nativeSessionId, paginated: payload.history_mode === 'paginated',
+        usage: usageScope(payload)
+      } }
     } catch (error) { await reader.close(); throw error }
   }
 
   /** Exact saved rollout is a native source, independent of the availability of an indexed CLI read helper. */
   async function readCodexSavedSessionHistoryPage(context: NativeHistoryReaderContext<Context>) {
-    const { reader, paginated } = await open(context)
+    const { reader, rollout } = await open(context)
     try {
       const page = questionPage()
       let entry = await reader.readPrevious()
       const changesCursor = await reader.historyChangesCursor(), replayCursor = await reader.historyReplayCursor()
       while (entry) {
-        const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
+        const { item: converted } = await projectSavedRecord(reader, rollout, entry)
         if (converted) {
-          const original = await materializeSavedItem(reader, context, entry.value, entry.start, converted, paginated)
+          const original = await materializeSavedItem(reader, context, entry.value, entry.start, converted, rollout)
           if (!page.add(original, body => reader.acceptHistoryItem(body, { changesCursor, replayCursor })) || page.length === context.limit) break
         }
         entry = await reader.readPrevious()
@@ -693,22 +729,22 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   }
 
   async function readCodexSavedSessionHistoryRecord(context: RecordContext): Promise<MaterializedItem> {
-    const { reader, paginated } = await open({ ...context, limit: 1 })
+    const { reader, rollout } = await open({ ...context, limit: 1 })
     try {
       const byteIdentity = /^codex-record:(0|[1-9]\d*)$/u.exec(context.recordId)
       if (byteIdentity) {
         const entry = await reader.readAt(Number(byteIdentity[1]))
-        const converted = entry && (await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)).item
+        const converted = entry && (await projectSavedRecord(reader, rollout, entry)).item
         if (!entry || !converted || converted.id !== context.recordId || context.turnId !== undefined && converted.turnId !== context.turnId) throw new AgentMuxError(
           'The original saved Codex record is unavailable.', 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD')
         await reader.verifyUnchanged()
-        return fitExactQuestionDetails(context.source, await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated))
+        return fitExactQuestionDetails(context.source, await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, rollout))
       }
       for (let entry = await reader.readPrevious(); entry; entry = await reader.readPrevious()) {
-        const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
+        const { item: converted } = await projectSavedRecord(reader, rollout, entry)
         if (converted?.id === context.recordId && (context.turnId === undefined || converted.turnId === context.turnId)) {
           await reader.verifyUnchanged()
-          return fitExactQuestionDetails(context.source, await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated))
+          return fitExactQuestionDetails(context.source, await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, rollout))
         }
       }
       throw new AgentMuxError('The original saved Codex record is unavailable.', 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD')
@@ -717,47 +753,47 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
 
   /** Resume the same saved rollout and original record converter after a durable cut. */
   async function readCodexSavedConversationChanges(context: Changes): Promise<ChangesPage> {
-    const { reader, paginated } = await open(context)
+    const { reader, rollout } = await open(context)
     try { return await readNativeConversationChanges(reader, context, async (record, start, end) => {
-      const projection = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, { value: record, start, end })
+      const projection = await projectSavedRecord(reader, rollout, { value: record, start, end })
       if (projection.pending && !('through' in context)) return undefined
       if (!projection.item) return null
-      const value = await materializeSavedItem(reader, context, record, start, projection.item, paginated)
+      const value = await materializeSavedItem(reader, context, record, start, projection.item, rollout)
       return projection.sourceRecordEnd === undefined ? value : { ...value, sourceRecordEnd: projection.sourceRecordEnd }
-    }, (record, start) => item(record, start, context.source.nativeSessionId, paginated, false)?.id ?? null, record =>
-      paginated && !!completedFinal(record, context.source.nativeSessionId) || record.type === 'response_item' &&
+    }, (record, start) => item(record, start, rollout, false)?.id ?? null, record =>
+      rollout.paginated && !!completedFinal(record, context.source.nativeSessionId) || record.type === 'response_item' &&
       object(record.payload).type === 'message' && typeof object(record.payload).id === 'string' && !!object(record.payload).id) }
     finally { await reader.close() }
   }
 
   async function readCodexMessageCandidates(context: Context & { messageIds: readonly string[]; cursor: string }) {
-    const { reader, paginated } = await open(context)
+    const { reader, rollout } = await open(context)
     return readMessageCandidates(reader, context, async entry => {
       // A model-context copy of the wire does not own the paginated utterance.
       const payload = object(entry.value.payload)
-      if (paginated && !isCanonicalUser(entry.value, payload, object(payload.item), context.source.nativeSessionId, true)) return null
-      const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
+      if (rollout.paginated && !isCanonicalUser(entry.value, payload, object(payload.item), context.source.nativeSessionId, true)) return null
+      const { item: converted } = await projectSavedRecord(reader, rollout, entry)
       return converted?.kind === 'user-message'
-        ? materializeSavedItem(reader, context, entry.value, entry.start, converted, paginated) : null
+        ? materializeSavedItem(reader, context, entry.value, entry.start, converted, rollout) : null
     })
   }
 
   async function readCodexInputCandidates(context: Context & { clientCorrelation: string }) {
-    const { reader, paginated } = await open(context)
+    const { reader, rollout } = await open(context)
     return readNativeInputCandidates(reader, context.clientCorrelation, async entry => {
       const payload = object(entry.value.payload), user = object(payload.item)
-      if (!paginated && entry.value.type === 'event_msg' && payload.type === 'user_message' && payload.client_id === context.clientCorrelation) {
+      if (!rollout.paginated && entry.value.type === 'event_msg' && payload.type === 'user_message' && payload.client_id === context.clientCorrelation) {
         const native = await legacyInputObservation(reader, entry, payload, context.source.nativeSessionId)
         if (native && 'userMessageRecordId' in native) {
-          const observed = item(entry.value, entry.start, context.source.nativeSessionId, false)
+          const observed = item(entry.value, entry.start, rollout)
           if (observed) {
             const candidate = { ...observed, turnId: native.turnId, conversation: { nativeInput: native } }
             return reader.materializeItem(candidate)
           }
         }
       }
-      if (user.client_id !== context.clientCorrelation || !isCanonicalUser(entry.value, payload, user, context.source.nativeSessionId, paginated)) return null
-      const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
+      if (user.client_id !== context.clientCorrelation || !isCanonicalUser(entry.value, payload, user, context.source.nativeSessionId, rollout.paginated)) return null
+      const { item: converted } = await projectSavedRecord(reader, rollout, entry)
       return converted?.kind === 'user-message' ? reader.materializeItem(converted) : null
     })
   }
