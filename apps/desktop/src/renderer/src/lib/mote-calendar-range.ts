@@ -1,7 +1,6 @@
 import type { ScheduleHistoryEntry, ScheduleHistoryGroup } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import { scheduleForecastCount, supportsScheduleOccurrenceOverrides, type ScheduleOccurrence } from '@agentmux/core/schedule-calendar'
-import { DateTime } from 'luxon'
 
 const deliveryLabels: Record<ScheduleHistoryEntry['delivery'], string> = {
   'terminal-confirmed': 'Sent to terminal', 'native-admitted': 'Input accepted', 'not-applied': 'Not sent', unconfirmed: 'Delivery unconfirmed',
