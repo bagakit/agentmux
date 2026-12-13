@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { AgentMuxSpaceCatalog, TopicCategory } from '@agentmux/core/control'
 import { homeZoneId, type SpaceZoneBindings } from '../../../shared/space-addresses'
 import type { FocusContext } from './focus-context'
-import { focusLaneProjectKey, focusProjectKey, type FocusProjectLane } from './focus-project-lanes'
+import { confirmedFocusProjectKey, focusLaneProjectKey, focusProjectKey, type FocusProjectLane } from './focus-project-lanes'
 import { focusContextIdentityKey } from './focus-context-identity'
 import { focusCollectionPreferenceKey } from '../../../shared/focus-project-preferences'
 
@@ -23,7 +23,7 @@ export const focusTopicContextKey = focusContextIdentityKey
 
 /** The same confirmed ordinary project owns its frame and any attached history. */
 export function focusScanProjectKey(lane: FocusScanLane): string | undefined {
-  return !lane.collection && !lane.topicId && !lane.locationUnconfirmed ? focusLaneProjectKey(lane) : undefined
+  return lane.collection ? undefined : confirmedFocusProjectKey(lane)
 }
 
 /** The heading owns its original Project scope even when search hides every directory card. */

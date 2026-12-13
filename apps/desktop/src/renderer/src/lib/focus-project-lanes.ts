@@ -55,8 +55,11 @@ export type FocusProjectLane = {
   /** Passive rank from the original task facts, shared by every checkout in this group. */
   orderPriority?: number
 }
-/** Topic containers stay independent; only ordinary project checkouts share a rank. */
-export const focusLaneOrderKey = (lane: FocusProjectLane) => lane.topicId ? lane.id : focusProjectKey(lane.hostId, lane.projectId)
+/** Only confirmed checkouts share a rank. Topics and retained unconfirmed placements keep their own activity. */
+export function confirmedFocusProjectKey(lane: FocusProjectLane): string | undefined {
+  return lane.topicId || lane.locationUnconfirmed ? undefined : focusLaneProjectKey(lane)
+}
+export const focusLaneOrderKey = (lane: FocusProjectLane) => confirmedFocusProjectKey(lane) ?? lane.id
 /** The existing rank formula also compares composed Collection facts at route entry. */
 export function compareFocusLaneActivity(a: FocusProjectLane, b: FocusProjectLane): number {
   return compareFocusWork({ priority: a.orderPriority ?? Infinity, lastActivityAt: a.lastActivityAt },
