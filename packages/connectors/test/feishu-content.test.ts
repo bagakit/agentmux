@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { ContextSignal } from '@agentmux/core'
-import { feishuMessageParts, feishuResourceType } from '../src/human/feishu-content.js'
+import { feishuMessageParts, feishuResources, feishuResourceType } from '../src/human/feishu-content.js'
 import { readMessageResource } from '../src/human/message-resource.js'
 
 const event: ContextSignal = { id:'om_1', senderId:'ou_1', at:1, kind:'post', text:'', resources:['img_1','file_1'] }
@@ -149,7 +149,7 @@ it('reads native post marks only on a styled read and keeps blank paragraphs and
     { kind: 'text', text: '标题', style: { role: 'title' } }, { kind: 'text', text: '\n' },
     { kind: 'text', text: 'A', style: { marks: ['bold','italic'] } },
     { kind: 'link', text: 'B', href: 'https://example.org/', style: { marks: ['underline','strike'] } },
-    { kind: 'text', text: '@Lin', style: { marks: ['bold'] } },
+    { kind: 'text', text: '@Lin', style: { marks: ['bold'], role: 'mention' } },
     { kind: 'text', text: '\n\n' }, { kind: 'text', format: 'code', text: 'x < 3\n@_user_1' }
   ])
   for (const rich of [false, true]) expect(feishuMessageParts(saved, rich)).toEqual([
@@ -203,4 +203,55 @@ it('preserves readable text when the original post fits but the style runs excee
   const text = JSON.stringify({content:[rows]})
   expect(text.length).toBeLessThan(65536)
   expect(feishuMessageParts({...event,text}, 'styled')).toEqual([{kind:'text', text:'a'.repeat(rows.length)}])
+})
+
+it('reads a legacy post text beside its attachments without duplicating the newer body', () => {
+  const post = { title:'Report', text:'original text', file_attachments:[{key:'file_old',name:'Report.pdf'}] }
+  const file = {kind:'file',resourceId:'file_old',name:'Report.pdf'}
+  const saved = (value:object) => ({...event, resources:['file_old'], text:JSON.stringify(value)})
+  expect(feishuMessageParts(saved(post), 'styled')).toEqual([
+    {kind:'text',text:'Report',style:{role:'title'}},{kind:'text',text:'\noriginal text'},file
+  ])
+  expect(feishuMessageParts(saved({zh_cn:{text:'中文',content:[]},en_us:post}))).toEqual([{kind:'text',text:'中文'}])
+  expect(feishuMessageParts(saved({...post,content:[[{tag:'text',text:'Latest'}]]}))).toEqual([
+    {kind:'text',text:'Report\nLatest'},file
+  ])
+})
+
+it('selects attachment-only posts and reads only their own and common files across saved envelopes', () => {
+  const common = {key:'file_common',name:'common.pdf'}
+  const chosen = {file_key:'file_zh',file_name:'中文.pdf'}
+  const other = {text:'Other',file_attachments:[{key:'file_en',name:'English.pdf'}]}
+  const variants = {zh_cn:{file_attachments:[chosen]},en_us:other}
+  for (const post of [
+    {...variants,file_attachments:[common]},
+    {post:{...variants,file_attachments:[common]}},
+    {post:variants,file_attachments:[common]},
+    {post:variants,file_attachments:[chosen,common]}
+  ]) {
+    expect([...feishuResources('post',post).keys()]).toEqual(['file_zh','file_common'])
+    const saved = {...event,text:JSON.stringify(post),resources:['file_zh','file_common','file_en']}
+    expect(feishuMessageParts(saved)).toEqual([
+      {kind:'file',resourceId:'file_zh',name:'中文.pdf'}, {kind:'file',resourceId:'file_common',name:'common.pdf'}
+    ])
+    expect(feishuResourceType(saved,'file_zh')).toBe('file')
+    expect(feishuResourceType(saved,'file_common')).toBe('file')
+    expect(() => feishuResourceType(saved,'file_en')).toThrow()
+  }
+})
+
+it('treats native inline_code runs as literal inline text only on styled reads', () => {
+  const value = '[literal](https://example.org/)'
+  const saved = {...event, text:JSON.stringify({content:[[{tag:'text',text:value,style:['inline_code','bold']}]]})}
+  expect(feishuMessageParts(saved,'styled')).toEqual([{kind:'text',text:value,style:{marks:['code','bold']}}])
+  expect(feishuMessageParts(saved,true)).toEqual([{kind:'text',text:value}])
+})
+
+it('annotates only native post mentions, keeping lookalike prose literal', () => {
+  const content = [[{tag:'text',text:'Ask @Lin or '},{tag:'at',user_name:'Lin'}]]
+  const saved = {...event, text:JSON.stringify({content})}
+  expect(feishuMessageParts(saved,'styled')).toEqual([
+    {kind:'text',text:'Ask @Lin or '},{kind:'text',text:'@Lin',style:{role:'mention'}}
+  ])
+  expect(feishuMessageParts(saved)).toEqual([{kind:'text',text:'Ask @Lin or @Lin'}])
 })
