@@ -57,15 +57,19 @@ export class AgentSessionRecoveryService {
       status: async session => { const run = await this.ports.runtime.kernel.status(session.run.runId); this.ports.runtime.assertAgentRun(session, run); return run },
       updateOperation: async (id, operationId, update) => {
         const current = this.ports.sessions.registry.get(id)
+        let changed = false
         const next = await this.ports.sessions.updateExactAgentSession(id, current.run, value => {
           const original = value.continuityOperations?.[operationId]
-          if (!original || original.recoveryDelivery) return value
-          const operation = structuredClone(original); update(operation)
+          changed = false
+          if (!original) return value
+          const operation = structuredClone(original); update(operation, value)
           if (isDeepStrictEqual(operation, original)) return value
+          changed = true
           return { ...value, updatedAt: Math.max(value.updatedAt + 1, Date.now()),
             continuityOperations: { ...value.continuityOperations, [operationId]: operation },
             ...(value.continuity?.operationId === operationId ? { continuity: operation } : {}) }
         })
+        if (!changed) return
         this.activity.receipt(next, operationId)
         this.ports.events.publishSession(next)
       },

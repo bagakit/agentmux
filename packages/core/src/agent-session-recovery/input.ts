@@ -25,6 +25,7 @@ import { observePromptInput } from '../prompt-submission.js'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('base64url')
 const terminal = (phase: AgentMuxContinuityInputDelivery['phase']) => ['accepted', 'not-applied', 'superseded'].includes(phase)
+const noCandidates: readonly string[] = []
 
 function recoveryReminder(operation: AgentMuxContinuityOperation): string {
   const text = operation.recoveryInputs?.reminder ?? ''
@@ -106,10 +107,20 @@ type Dependencies = {
   read(id: string): AgentMuxStoredAgentSession
   status(session: AgentMuxStoredAgentSession): Promise<CtxmuxAdapterRun>
   update(id: string, operationId: string, update: (delivery: AgentMuxContinuityInputDelivery) => void): Promise<void>
-  updateOperation?(id: string, operationId: string, update: (operation: AgentMuxContinuityOperation) => void): Promise<void>
+  updateOperation(id: string, operationId: string, update: (operation: AgentMuxContinuityOperation, current: AgentMuxStoredAgentSession) => void): Promise<void>
   inspect(key: AgentPromptInputKey): Promise<AgentPromptSubmissionRecord | null>
   submit(input: RecoveryPromptInput, context: AgentInputCallContext): Promise<unknown>
   failed(id: string, error: unknown): void
+}
+
+function setDeliveryPhase(value: AgentMuxContinuityInputDelivery, phase: AgentMuxContinuityInputDelivery['phase'], reason: string,
+  receipt?: AgentMuxContinuityInputDelivery['receipt']): void {
+  value.phase = phase; value.reason = reason; value.observedAt = Date.now()
+  if (receipt) value.receipt = receipt
+  for (const part of [value.reminder, value.continuation]) if (part.selected) {
+    part.status = phase
+    if (receipt) part.receiptRef = structuredClone(receipt.key)
+  }
 }
 
 function observedInputFacts(session: AgentMuxStoredAgentSession) {
@@ -143,7 +154,7 @@ export class AgentSessionContinuityInputs {
   private readonly owner = mintObjectId()
   private readonly saves = new Set<Promise<void>>()
   private readonly tracked = new Map<string, { operations: Set<string>; observed?: ReturnType<typeof observedInputFacts> }>()
-  private readonly boundaries = new WeakMap<NonNullable<AgentMuxStoredAgentSession['continuityOperations']>,
+  private readonly candidateCache = new WeakMap<NonNullable<AgentMuxStoredAgentSession['continuityOperations']>,
     { runId: string; ids: string[] }>()
   private readonly tails = new Map<string, { pending: Promise<void>; again: boolean }>()
   constructor(private readonly deps: Dependencies) {}
@@ -185,63 +196,60 @@ export class AgentSessionContinuityInputs {
 
   /** A registry commit replaces the operation set. Discover the exact Run's
    * candidates once on demand, including before restoration and for late ACKs. */
-  private boundaryIds(id: string, runId: string): readonly string[] {
+  private candidates(id: string, runId: string): readonly string[] {
     const operations = this.deps.read(id).continuityOperations
-    if (!operations) return []
-    const cached = this.boundaries.get(operations)
+    if (!operations) return noCandidates
+    const cached = this.candidateCache.get(operations)
     if (cached?.runId === runId) return cached.ids
     const ids: string[] = []
     for (const op of Object.values(operations)) {
-      if (op.newRun?.runId === runId && op.resumedInputBoundary && !op.resumedInputBoundary.superseded && !op.recoveryDelivery) ids.push(op.operationId)
+      if (op.recoveryDelivery?.phase === 'waiting' && op.recoveryDelivery.key.expectedRun.runId === runId) {
+        ids.push(op.operationId)
+      } else if (op.newRun?.runId === runId && !op.recoveryDelivery && op.resumedInputBoundary && !op.resumedInputBoundary.superseded) {
+        ids.push(op.operationId)
+      }
     }
-    this.boundaries.set(operations, { runId, ids })
+    this.candidateCache.set(operations, { runId, ids })
     return ids
   }
 
   /** Explicit new terminal input supersedes only not-yet-dispatched automatic work. */
   async userInput(id: string, runId: string): Promise<void> {
     if (this.controller.signal.aborted) return
-    for (const operationId of this.boundaryIds(id, runId)) {
-      await this.deps.updateOperation?.(id, operationId, value => {
-        if (value.newRun?.runId === runId && value.resumedInputBoundary && !value.recoveryDelivery) value.resumedInputBoundary.superseded = true
-      })
-    }
-    for (const operationId of this.tracked.get(id)?.operations ?? []) {
-      const operation = this.deps.read(id).continuityOperations?.[operationId]
-      const delivery = operation?.recoveryDelivery
-      if (delivery?.phase === 'waiting' && delivery.key.expectedRun.runId === runId) {
-        await this.phase(id, operationId, 'superseded', 'new-user-input-has-priority')
-      }
+    for (const operationId of this.candidates(id, runId)) {
+      // Another owner may have promoted the boundary or claimed delivery
+      // while this update waited. Only the original Store's current phase wins.
+      await this.save(() => this.deps.updateOperation(id, operationId, value => {
+        const delivery = value.recoveryDelivery
+        if (!delivery && value.newRun?.runId === runId && value.resumedInputBoundary) value.resumedInputBoundary.superseded = true
+        if (delivery?.phase === 'waiting' && delivery.key.expectedRun.runId === runId) {
+          setDeliveryPhase(delivery, 'superseded', 'new-user-input-has-priority')
+        }
+      }))
+      if (this.deps.read(id).continuityOperations?.[operationId]?.recoveryDelivery?.phase === 'superseded') this.untrack(id, operationId)
     }
   }
 
   /** Credit only a real protocol ACK which immediately follows this plan's known boundary. */
   async protocolAccepted(id: string, runId: string, protocolOperationId: string, range: { startByte: number; endByte: number }): Promise<void> {
     if (this.controller.signal.aborted) return
-    for (const operationId of this.boundaryIds(id, runId)) {
-      await this.deps.updateOperation?.(id, operationId, value => {
-        const boundary = value.resumedInputBoundary, handshake = this.deps.read(id).terminalHandshake
-        if (value.newRun?.runId !== runId || value.recoveryDelivery || !boundary || boundary.superseded) return
-        let end = boundary.protocolInput?.endByte ?? boundary.initialInputByte
-        if (handshake?.acknowledged && handshake.run.runId === runId && handshake.inputByteRange.startByte === end) end = handshake.inputByteRange.endByte
-        if (range.startByte === end) boundary.protocolInput = { operationId: protocolOperationId, ...range }
-      })
-    }
-    for (const operationId of this.tracked.get(id)?.operations ?? []) {
-      const operation = this.deps.read(id).continuityOperations?.[operationId]
-      const delivery = operation?.recoveryDelivery
-      if (!delivery || delivery.phase !== 'waiting' || delivery.key.expectedRun.runId !== runId ||
-        range.startByte !== this.inputByte(this.deps.read(id), delivery)) continue
-      await this.save(id, operationId, value => {
-        if (value.phase === 'waiting' && range.startByte === this.inputByte(this.deps.read(id), value)) value.protocolInput = { operationId: protocolOperationId, ...range }
-      })
+    for (const operationId of this.candidates(id, runId)) {
+      await this.save(() => this.deps.updateOperation(id, operationId, (value, current) => {
+        // A concurrent owner may have promoted the boundary before this CAS.
+        const delivery = value.recoveryDelivery
+        if (delivery && (delivery.phase !== 'waiting' || delivery.key.expectedRun.runId !== runId)) return
+        const boundary = delivery ?? value.resumedInputBoundary
+        if (value.newRun?.runId !== runId || !boundary || value.resumedInputBoundary?.superseded) return
+        if (range.startByte === this.inputByte(current, runId, boundary)) boundary.protocolInput = { operationId: protocolOperationId, ...range }
+      }))
     }
     this.wake(id)
   }
 
-  private inputByte(session: AgentMuxStoredAgentSession, delivery: AgentMuxContinuityInputDelivery): number | undefined {
-    const start = delivery.protocolInput?.endByte ?? delivery.initialInputByte, handshake = session.terminalHandshake
-    return handshake?.acknowledged && handshake.run.runId === delivery.key.expectedRun.runId && handshake.inputByteRange.startByte === start
+  private inputByte(session: AgentMuxStoredAgentSession, runId: string,
+    boundary: Pick<AgentMuxContinuityInputDelivery, 'protocolInput' | 'initialInputByte'>): number | undefined {
+    const start = boundary.protocolInput?.endByte ?? boundary.initialInputByte, handshake = session.terminalHandshake
+    return handshake?.acknowledged && handshake.run.runId === runId && handshake.inputByteRange.startByte === start
       ? handshake.inputByteRange.endByte : start
   }
 
@@ -251,9 +259,9 @@ export class AgentSessionContinuityInputs {
     await Promise.allSettled([...this.saves])
   }
 
-  private async save(id: string, operationId: string, update: (value: AgentMuxContinuityInputDelivery) => void): Promise<void> {
+  private async save(write: () => Promise<void>): Promise<void> {
     if (this.controller.signal.aborted) return
-    const saving = this.deps.update(id, operationId, update)
+    const saving = write()
     this.saves.add(saving)
     try { await saving } finally { this.saves.delete(saving) }
   }
@@ -281,20 +289,15 @@ export class AgentSessionContinuityInputs {
     const existing = this.deps.read(id).continuityOperations?.[operationId]?.recoveryDelivery
     if (phase !== 'dispatching' && existing?.phase === phase && existing.reason === reason && (!receipt || existing.receipt?.status === receipt.status)) return
     let changed = false
-    await this.save(id, operationId, value => {
+    await this.save(() => this.deps.update(id, operationId, value => {
       if (phase === 'dispatching') {
         if (value.phase !== 'waiting') throw new AgentMuxError('The original recovery input was already claimed. Inspect its exact key.', 'CONTINUITY_INPUT_ALREADY_DISPATCHED')
         value.dispatchOwner = this.owner
       }
       if (terminal(value.phase) && value.phase !== phase) return
       changed = value.phase !== phase || value.reason !== reason
-      value.phase = phase; value.reason = reason; value.observedAt = Date.now()
-      if (receipt) value.receipt = receipt
-      for (const part of [value.reminder, value.continuation]) if (part.selected) {
-        part.status = phase
-        if (receipt) part.receiptRef = structuredClone(receipt.key)
-      }
-    })
+      setDeliveryPhase(value, phase, reason, receipt)
+    }))
     if (changed && ['waiting', 'unknown', 'not-applied'].includes(phase)) this.deps.failed(id, new AgentMuxError(reason, 'CONTINUITY_INPUT_UNCONFIRMED'))
     if (terminal(phase)) this.untrack(id, operationId)
   }
@@ -360,7 +363,7 @@ export class AgentSessionContinuityInputs {
     if (run.state.type !== 'running') throw new AgentMuxError('The recovered Run is not confirmed running. Keep the original recovery input.', 'CONTINUITY_INPUT_UNCONFIRMED')
     let initialIdle = preparedIdle
     if (session.promptCompletionAdmission === undefined) {
-      const inputByte = this.inputByte(session, delivery)
+      const inputByte = this.inputByte(session, delivery.key.expectedRun.runId, delivery)
       if (inputByte === undefined || run.acceptedInputBytes === null) throw new AgentMuxError('The original input boundary is unknown.', 'CONTINUITY_INPUT_UNCONFIRMED')
       if (run.acceptedInputBytes !== inputByte) throw new AgentMuxError('The original input boundary changed; its source is unconfirmed.', 'CONTINUITY_INPUT_UNCONFIRMED')
       const provider = this.deps.providers.get(session.providerId)
