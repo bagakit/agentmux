@@ -1214,6 +1214,29 @@ function hasOriginalStopAck(entry: AgentSteerQueueEntry) {
     dequal(stop.ref, entry.inputStopIntent.ref) && dequal(stop.ref, entry.inputReceipt?.ref)
 }
 
+// A fresh Send can select a new Run of the original Agent. An already
+// controlled input or Main question owns its own route, independent of the pane.
+function steerOwnerMatches(item: AgentSteerQueueEntry, session: SessionSnapshot | null | undefined): boolean {
+  if (item.mainThread || item.directInputBinding) return true
+  const origin = item.resumeInputIntent?.control ?? item.directInputControl ?? item.browserRecipient
+  return session?.kind === 'agent' && session.hostId === session.control.hostId &&
+    (!origin || origin.hostId === session.hostId && origin.agentSessionId === session.control.agentSessionId)
+}
+
+/** The producer's immutable identity survives queue state changes. A Run and
+ * prompt condition may be selected later and are compared at their own boundary. */
+function sameSteerIntent(item: AgentSteerQueueEntry, original: AgentSteerQueueEntry): boolean {
+  return item === original || item.operationId === original.operationId && item.inputEpoch === original.inputEpoch &&
+    item.text === original.text && item.agentMuxNote === original.agentMuxNote && item.sourceChannel === original.sourceChannel &&
+    item.origin === original.origin && dequal(item.inputImages, original.inputImages) &&
+    dequal(item.directInputControl, original.directInputControl) && dequal(item.directInputBinding, original.directInputBinding) &&
+    dequal(item.originalMember, original.originalMember) && dequal(item.browserInput, original.browserInput) &&
+    dequal(item.browserRecipient, original.browserRecipient) && reactionIntentKey(item.reaction) === reactionIntentKey(original.reaction) &&
+    dequal(item.goalContinuation, original.goalContinuation) && dequal(item.goalPmo, original.goalPmo) &&
+    dequal(item.goalDispatch, original.goalDispatch) && dequal(item.focusTask, original.focusTask) &&
+    dequal(item.moteMain, original.moteMain) && dequal(item.moteSource, original.moteSource)
+}
+
 function originalInputRoute(entry: Pick<AgentSteerQueueEntry, 'originalMember' | 'directInputControl'>): AgentSessionControl | AgentInputTarget {
   const member = entry.originalMember
   if (!member) return entry.directInputControl!
@@ -1312,6 +1335,18 @@ function reconcileResumeInputReceipts(queues: AppState['agentSteerQueues'], sess
   })
   if (changed) indexSteers(projected)
   return changed ? { ...queues, [session.id]: projected } : queues
+}
+
+/** A point lookup is scoped to the exact producer and Host. Never treat an
+ * unexpected response as a push event for whichever row happens to match. */
+function observeOriginalInput(sessionId: string, original: AgentSteerQueueEntry,
+  key: AgentInputSubmissionReceipt['key'], receipt: AgentInputSubmissionReceipt) {
+  const queue = useAppStore.getState().agentSteerQueues[sessionId]
+  const current = queue?.find(item => item.operationId === original.operationId)
+  if (!current || !sameSteerIntent(current, original) || !dequal(receipt.key, key) || !dequal(receipt.ref.key, key)) return false
+  consumeInputReceipt(sessionId, receipt, original.originalMember
+    ? { member: original.originalMember } : { hostId: original.directInputControl!.hostId })
+  return true
 }
 
 type InputReceiptSource = { hostId: string } | { member: SpaceMountMemberTarget }
@@ -2471,9 +2506,11 @@ function normalizeHttpLinkUrl(rawUrl: string): string {
 }
 
 function sessionOwnsControl(session: SessionSnapshot, control: SessionControl): boolean {
-  return session.control.kind === control.kind &&
-    session.control.hostId === control.hostId &&
-    session.control.run.runId === control.run.runId
+  if (session.hostId !== control.hostId || session.control.hostId !== control.hostId ||
+      session.control.run.runId !== control.run.runId) return false
+  return control.kind === 'agent'
+    ? session.kind === 'agent' && session.control.agentSessionId === control.agentSessionId
+    : session.kind === 'terminal' && session.control.runId === control.runId
 }
 
 function createdAgentControl(created: AgentLaunchResult['created']): AgentSessionControl {
@@ -15890,19 +15927,36 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { entry, session }
     }
     const { entry: original } = readOriginal(get())
-    const verifyStopped = (entry: AgentSteerQueueEntry) => {
-      if (!imageWait || entry.archived) return
-      if (!dequal(entry.inputImages, original.inputImages) || !dequal(entry.directInputControl, original.directInputControl) ||
-          !(original.inputReceipt?.status === 'stopped' || hasOriginalStopAck(entry))) {
+    const move = { operationId, sessionId, runId: imageWait?.key.expectedRun.runId ?? original.runId ?? expectedRunId,
+      text: expectedText, body: restoreComposerInput(original.text, original.inputImages),
+      ...(original.inputEpoch ? { inputEpoch: original.inputEpoch } : {}),
+      ...(original.promptCondition?.afterSubmissionId ? { afterSubmissionId: original.promptCondition.afterSubmissionId } : {}),
+      ...(original.resumeInputReceipt ? { lifecycleOperationId: original.resumeInputReceipt.lifecycleOperationId } : {}),
+      ...(imageWait ? { waitGeneration: imageWait.waitGeneration } : {}) }
+    const conflict = () => controlFailure('CONTROL_REQUEST_CONFLICT', '原消息或接收草稿已更改，请核对原记录和已保留的草稿。')
+    const verifySource = (entry: AgentSteerQueueEntry) => {
+      if (!sameSteerIntent(entry, original) || entry.runId !== original.runId ||
+          !dequal(entry.promptCondition, original.promptCondition) || !dequal(entry.resumeInputIntent, original.resumeInputIntent) ||
+          !dequal(entry.resumeInputReceipt, original.resumeInputReceipt)) throw conflict()
+      if (imageWait && !entry.archived && !(entry.inputReceipt?.status === 'stopped' || hasOriginalStopAck(entry))) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', '未确认这条原消息已在派发前停止。原消息和草稿已保留，请查看投递详情。')
       }
     }
+    // Only an explicit transfer needs to look up outstanding receipts. A lost
+    // checkpoint ACK pins that operation to its first destination across restarts.
+    const verifyDestination = () => {
+      const drafts = useLauncherState.getState().drafts
+      for (const key in drafts) {
+        const receipt = drafts[key]?.queuedInputMoves?.[operationId]
+        if (receipt?.sessionId === sessionId && (key !== moteDraftKey || !dequal(receipt, move))) throw conflict()
+      }
+    }
+    if (!original.archived) verifyDestination()
     if (imageWait && !original.archived && original.inputReceipt?.status !== 'stopped' && !hasOriginalStopAck(original)) {
       await get().cancelAgentSteerPreparation(sessionId, operationId)
-      verifyStopped(readOriginal(get()).entry)
+      verifySource(readOriginal(get()).entry)
+      verifyDestination()
     }
-    // A saved Mote move must remain recognisable when its ACK is lost across a further restart.
-    const move = { operationId, sessionId, runId: original.resumeInputReceipt ? original.runId ?? expectedRunId : expectedRunId, text: expectedText, body: restoreComposerInput(original.text, original.inputImages) }
     if (moteDraftKey && !original.archived) {
       if (!replaceMoteComposerDraft(moteDraftKey, () => useLauncherState.getState().retainQueuedInputInDraft(moteDraftKey, move))) throw new Error('The original queued input remains available. Saving its destination draft is unconfirmed.')
       // The destination owns this body before its original queue can archive it. The exact OP receipt makes a lost ACK retry idempotent.
@@ -15911,11 +15965,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     setAuthoredWorkbench(state => {
       const { entry } = readOriginal(state)
       if (entry.archived) return state
-      verifyStopped(entry)
-      const draft = moteDraftKey ? useLauncherState.getState().drafts[moteDraftKey]?.prompt ?? '' : state.agentComposerDrafts[sessionId] ?? ''
+      verifySource(entry)
+      if (moteDraftKey && !dequal(useLauncherState.getState().drafts[moteDraftKey]?.queuedInputMoves?.[operationId], move)) throw conflict()
+      const draft = state.agentComposerDrafts[sessionId] ?? ''
       return {
         ...(!moteDraftKey ? { agentComposerHistoryNavigation: exitComposerHistory(state.agentComposerHistoryNavigation, sessionId),
-          agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, `${draft}${draft ? '\n\n' : ''}${restoreComposerInput(entry.text, entry.inputImages)}`) } : {}),
+          agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, `${draft}${draft ? '\n\n' : ''}${move.body}`) } : {}),
         agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: projectSteer(state.agentSteerQueues[sessionId]!, operationId, item => item === entry ? { ...item, archived: true as const, movedToDraft: true as const } : item) }
       }
     })
@@ -15929,14 +15984,24 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const archived = archive !== false
     const cancelOnly = archive === 'cancel'
     const original = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
-    if (archived && !cancelOnly && original?.directInputBinding && original.inputIntakeStarted) {
+    const conflict = () => controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message or wait changed. Review it before archiving.')
+    if (!original || original.text !== expectedText) throw conflict()
+    let selectedRef = original.inputReceipt?.ref
+    const selected = (item: AgentSteerQueueEntry) => sameSteerIntent(item, original) &&
+      dequal(item.inputReceipt?.ref, selectedRef)
+    if (archived && !cancelOnly && original.directInputBinding && original.inputIntakeStarted) {
       const inputKey = directSteerInputKey(sessionId, original)
       if (!inputKey) throw controlFailure(
         'STALE_AGENT_SESSION', 'The original Core waiting endpoint is unconfirmed; its input and archive intent are retained.')
       const receipt = await api.sessions.inspectInput(originalInputRoute(original), inputKey)
       if (receipt) {
-        consumeInputReceipt(sessionId, receipt)
-        await get().cancelAgentSteerPreparation(sessionId, operationId)
+        if (!observeOriginalInput(sessionId, original, inputKey, receipt)) throw conflict()
+        selectedRef ??= receipt.ref
+      }
+      const live = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
+      if (!live || !selected(live)) throw conflict()
+      if (!live.archived && live.inputReceipt?.status === 'waiting' && !hasOriginalStopAck(live)) {
+        if (!receipt || !await get().cancelAgentSteerPreparation(sessionId, operationId)) throw conflict()
       }
     }
     let changed = false
@@ -15945,7 +16010,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const queue = state.agentSteerQueues[sessionId]
       const entry = queue?.find(item => item.operationId === operationId)
       if (!entry) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original message is no longer available. No replacement was created.')
-      if (entry.text !== expectedText) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original message changed. Read its current text before archiving or restoring it.')
+      if (!selected(entry)) throw conflict()
       if (cancelOnly && !entry.archived && (!agentSteerCanCancel(entry, state.agentSteerInFlight[sessionId], sessionId) ||
           !entry.mainThread && confirmedSteerDelivery(state.timelines[sessionId], state.sessions.find((item): item is Extract<SessionSnapshot, { kind: 'agent' }> => item.kind === 'agent' && item.id === sessionId)?.control, operationId))) {
         throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', '这条消息可能已经提交。请查看原投递状态。')
@@ -16068,7 +16133,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async sendQueuedAgentSteer(sessionId, operationId) {
     let entry = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
-    const session = get().sessions.find(item => item.id === sessionId)
+    const session = uniqueSessionPresentation(get().sessions, sessionId)
     if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session?.kind === 'agent') {
       const delivery = originalResumeInputDelivery(originalResumeInputOperation(session.control, session.continuityOperations, entry))
       if (delivery) {
@@ -16099,6 +16164,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           }) } }))
       }
     }
+    if (entry && session !== undefined && !steerOwnerMatches(entry, session)) throw controlFailure(
+      'STALE_AGENT_SESSION', 'The selected message belongs to a different or ambiguous Agent Session. Check the original conversation.')
     const changedReactionRun = entry?.reaction && !entry.inputIntakeStarted && session?.kind === 'agent' &&
       !steerEntryTargetsRun(entry, session.control.run.runId)
     // Fresh Send may select a Run for an ordinary draft. A quick reply already has its selected Run.
@@ -16212,10 +16279,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const failure = describeError(error)
       // A drain failure already passed through matchesAttempt. Only a refusal
       // outside that path still needs a row, frozen before diagnostic IO.
-      const refused = attempt.diagnostic ? undefined : get().agentSteerQueues[sessionId]?.find(item =>
-        !item.archived && item.operationId === operationId && item.text === entry?.text &&
-        item.agentMuxNote === entry?.agentMuxNote && item.sourceChannel === entry?.sourceChannel &&
-        dequal(item.browserInput, entry?.browserInput) && dequal(item.browserRecipient, entry?.browserRecipient))
+      const refused = attempt.diagnostic || !entry ? undefined : get().agentSteerQueues[sessionId]?.find(item =>
+        !item.archived && sameSteerIntent(item, entry))
       const diagnostic = attempt.diagnostic ?? await recordMessageDeliveryFailure(attempt.seed, error, attempt.stage)
       const reason = attempt.stage === 'session-recovery' ? failure.message : `${failure.message}${failure.code ? ` [${failure.code}]` : ''}${failure.detail ? `\n${failure.detail}` : ''}`
       const message = `${reason}\nlogid: ${diagnostic.logId}`
@@ -16256,7 +16321,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const intent = previous && dequal(previous.ref, ref)
         ? previous : { ref: structuredClone(ref), cancelOperationId: mintObjectId() }
       set(current => ({ agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], operationId, item =>
-        item.operationId === operationId ? { ...item, inputStopIntent: intent } : item) } }))
+        item === entry ? { ...item, inputStopIntent: intent } : item) } }))
       const stopped = await api.sessions.stopInputWaiting(originalInputRoute(entry), intent.ref, intent.cancelOperationId)
       if (stopped.cancelOperationId !== intent.cancelOperationId || !dequal(stopped.ref, intent.ref)) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', '停止回执与原等待不匹配，请核对原消息。')
@@ -16264,11 +16329,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // The original stop ACK is already known. A later read failure must not
       // discard it or replace that original cancellation operation with a new identity.
       set(current => ({ agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], operationId, item =>
-        item.operationId === operationId && dequal(item.inputStopIntent, intent) && dequal(item.inputReceipt?.ref, intent.ref)
+        sameSteerIntent(item, entry) && dequal(item.inputStopIntent, intent) && dequal(item.inputReceipt?.ref, intent.ref)
           ? { ...item, inputStopReceipt: stopped } : item) } }))
       try {
         const projection = await api.sessions.inspectInput(originalInputRoute(entry), entry.inputReceipt.key)
-        if (projection) consumeInputReceipt(sessionId, projection)
+        if (projection) observeOriginalInput(sessionId, entry, entry.inputReceipt.key, projection)
       } catch (error) { get().reportError(error) }
       return stopped.outcome === 'stopped-before-dispatch' || stopped.outcome === 'observation-stopped'
     }
@@ -16283,10 +16348,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   flushAgentSteerQueue(sessionId, explicitOperationId) {
     set((state) => reconcileDeliveredSteers(state, sessionId))
     const current = get()
-    const target = current.sessions.find(item => item.id === sessionId)
+    const target = uniqueSessionPresentation(current.sessions, sessionId)
     const selected = current.agentSteerQueues[sessionId]?.find(entry => entry.operationId === explicitOperationId)
     // Controlled input keeps its original Core route even when its presentation is absent.
-    const requested = explicitOperationId !== undefined && selected && !selected.archived &&
+    const requested = explicitOperationId !== undefined && selected && !selected.archived && steerOwnerMatches(selected, target) &&
       (selected.mainThread || selected.directInputBinding || target?.kind === 'agent' && (selected.runId === undefined || steerEntryTargetsRun(selected, target.control.run.runId)))
       ? explicitOperationId : undefined
     if (requested !== undefined && selected?.promptCondition === null && selected.execution === undefined) {
@@ -16324,7 +16389,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           drain.wake = false
           // Every await can change the queue, Run, connection or interaction. Never retain a tail.
           const state = get()
-          let session = state.sessions.find((item) => item.id === sessionId)
+          let session = uniqueSessionPresentation(state.sessions, sessionId) ?? undefined
           const refuseSelections = (code: AgentMuxControlErrorCode, reason: string) => {
             for (const id of drain.explicitSteers) drain.failures.set(id, controlFailure(code, reason))
           }
@@ -16355,7 +16420,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           if (endpointIssue && drain.explicitSteers.size === 0) { refuseSelections('CONTROL_UNAVAILABLE', `Original Host ${sessionHostId} endpoint is ${endpointIssue.availability}: ${endpointIssue.message}`); return }
           const pendingEntries = state.agentSteerQueues[sessionId]?.filter(item =>
             (!item.directInputBinding || drain.explicitSteers.has(item.operationId) || item.freshComposerIntent && !item.inputIntakeStarted && !item.inputReceipt) &&
-            !item.archived && !item.awaitingExplicitSend &&
+            !item.archived && !item.awaitingExplicitSend && steerOwnerMatches(item, session) &&
             (!item.mainThread || drain.explicitSteers.has(item.operationId)) &&
             (!item.reaction || item.inputIntakeStarted || currentRunId !== undefined && steerEntryTargetsRun(item, currentRunId)) &&
             ((item.mainThread || item.directInputBinding) && drain.explicitSteers.has(item.operationId) || currentRunId !== undefined && (item.runId === undefined || steerEntryTargetsRun(item, currentRunId))))
@@ -16520,13 +16585,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               prompt: composeAgentPrompt(entry.text, entry.agentMuxNote).text }), stage: 'queue-preparation'
           } as SteerDeliveryAttempt
           const matchesAttempt = (item: AgentSteerQueueEntry) =>
-            !item.archived && item.operationId === entry.operationId && item.runId === attemptRunId &&
-            item.text === entry.text && JSON.stringify(item.inputImages) === JSON.stringify(entry.inputImages) && item.agentMuxNote === entry.agentMuxNote &&
-            item.sourceChannel === entry.sourceChannel && JSON.stringify(item.browserInput) === JSON.stringify(entry.browserInput) && JSON.stringify(item.browserRecipient) === JSON.stringify(entry.browserRecipient) && reactionIntentKey(item.reaction) === reactionIntentKey(entry.reaction) && JSON.stringify(item.goalContinuation) === JSON.stringify(entry.goalContinuation) && JSON.stringify(item.goalPmo) === JSON.stringify(entry.goalPmo) && JSON.stringify(item.goalDispatch) === JSON.stringify(entry.goalDispatch) &&
-            (!dispatchStarted || item.execution === attemptExecution) &&
-            (item.promptCondition === null) === (attemptCondition === null) &&
-            item.promptCondition?.expectedRun.runId === attemptCondition?.expectedRun.runId &&
-            item.promptCondition?.afterSubmissionId === attemptCondition?.afterSubmissionId
+            !item.archived && item.runId === attemptRunId && sameSteerIntent(item, entry) &&
+            item.execution === attemptExecution && dequal(item.promptCondition, attemptCondition)
+          const canPrepare = (item: AgentSteerQueueEntry, target: MembershipAgent) =>
+            (!item.awaitingExplicitSend || entry.awaitingExplicitSend) && !target.pendingInteraction &&
+            (explicitAttempt || steerQueueCanDrainNow(target) && target.status.state !== 'disconnected' && target.status.state !== 'working')
           set((current) => ({
             agentSteerInFlight: { ...current.agentSteerInFlight, [sessionId]: entry.operationId },
             agentSteerInFlightPhase: { ...current.agentSteerInFlightPhase, [sessionId]: 'preparing' }
@@ -16557,12 +16620,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               const observed = firstLocalIntake ? null : savedContinuation ?? (checkingOriginal
                 ? await api.sessions.inspectInput(route, inputKey, true) : await api.sessions.inspectInput(route, inputKey))
               if (observed) assertOriginal(observed)
+              const liveInput = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
+              if (!liveInput || !matchesAttempt(liveInput) || !dequal(liveInput.inputReceipt?.ref, saved?.ref)) return
               if (!observed && !saved && entry.recoveredSourceInput !== undefined && entry.inputIntakeStarted) throw controlFailure(
                 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original saved request may already have been submitted. Its receipt is still unconfirmed; no input was sent again. Keep this request and check its original Core.')
               // An observation attempt is not intake. Freeze effect custody only after
               // the read, immediately before the original submit/rejoin or known receipt.
               if (!entry.inputIntakeStarted) set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
-                [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], entry.operationId, item => item.operationId === entry.operationId
+                [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], entry.operationId, item => matchesAttempt(item)
                   ? { ...item, inputIntakeStarted: true as const } : item) } }))
               savingOriginalInput = !observed && !saved
               // Only Core's live dispatch may retry automatically. A restored row
@@ -16592,14 +16657,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               if (!receipt || 'inputKey' in receipt) throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original manual input has no typed receipt. Its text and identity are retained.')
               assertOriginal(receipt)
               clearAgentInputIntakeRetry(sessionId, entry.operationId)
-              consumeInputReceipt(sessionId, receipt)
+              observeOriginalInput(sessionId, entry, inputKey, receipt)
               if (!rejoin && deliveryAttempt.wakeRequested && receipt.ref.waitGeneration === 1 && canWakeOwnedInput(receipt)) {
                 const current = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
-                if (current && !current.archived && canWakeOwnedInput(current.inputReceipt) &&
+                if (current && matchesAttempt(current) && canWakeOwnedInput(current.inputReceipt) &&
                     dequal(current.inputReceipt?.ref, receipt.ref) && dequal(originalInputRoute(current), route)) {
                   receipt = await api.sessions.rejoinInputWaiting(route, receipt.ref, 'wake-only')
                   assertOriginal(receipt)
-                  consumeInputReceipt(sessionId, receipt)
+                  observeOriginalInput(sessionId, entry, inputKey, receipt)
                 }
               }
               drain.received.add(entry.operationId)
@@ -16611,7 +16676,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             if (entry.runId === undefined || entry.resumeInputIntent) {
               set((current) => ({ agentSteerQueues: { ...current.agentSteerQueues,
                 [sessionId]: projectSteer(current.agentSteerQueues[sessionId]!, entry.operationId, item => {
-                  if (item.operationId !== entry.operationId) return item
+                  if (!matchesAttempt(item)) return item
                   return { ...item, status: 'restoring' }
                 }) } }))
               deliveryAttempt.stage = 'session-recovery'
@@ -16621,7 +16686,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                     ...(entry.agentMuxNote === undefined ? {} : { agentMuxNote: entry.agentMuxNote }),
                     ...(entry.origin === 'manual' ? { authorHuman: true } : {}), sourceChannel: entry.sourceChannel ?? 'message-tool' } } : undefined)
               if (resumeInputIntent) set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
-                [sessionId]: projectSteer(current.agentSteerQueues[sessionId]!, entry.operationId, item => item.operationId === entry.operationId
+                [sessionId]: projectSteer(current.agentSteerQueues[sessionId]!, entry.operationId, item => matchesAttempt(item)
                   ? { ...item, resumeInputIntent, inputIntakeStarted: true as const } : item) } }))
               const originalControl = resumeInputIntent?.control ?? session.control
               deliveryAttempt.seed = Object.freeze({ ...deliveryAttempt.seed, expectedRunId: originalControl.run.runId,
@@ -16648,8 +16713,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 }
                 set(current => {
                   const queue = current.agentSteerQueues[sessionId]
-                  const live = current.sessions.find(item => item.id === sessionId)
-                  if (!queue || live?.kind !== 'agent' || live.control.hostId !== originalControl.hostId ||
+                  const live = uniqueSessionPresentation(current.sessions, sessionId)
+                  if (!queue || live?.kind !== 'agent' || live.hostId !== originalControl.hostId || live.control.hostId !== originalControl.hostId ||
                       live.control.agentSessionId !== originalControl.agentSessionId) return current
                   return { agentSteerQueues: { ...current.agentSteerQueues,
                     [sessionId]: projectSteer(queue, entry.operationId, item =>
@@ -16664,18 +16729,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 throw queuedRecoveryError(entry.operationId, originalControl.run.runId, outcome)
               }
               session = recovered
-              attemptRunId = recovered.control.run.runId
               set((current) => {
                 const entries = current.agentSteerQueues[sessionId]
                 if (!entries?.some(item => item.operationId === entry.operationId)) return current
                 return { agentSteerQueues: { ...current.agentSteerQueues,
                   [sessionId]: projectSteer(entries, entry.operationId, item =>
-                    item.operationId === entry.operationId && item.runId === undefined
+                    matchesAttempt(item) && item.runId === undefined
                       ? { ...item, runId: recovered.control.run.runId } : item) } }
               })
+              attemptRunId = recovered.control.run.runId
             }
             let pending = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
-            if (!pending) return
+            if (!pending || !matchesAttempt(pending)) return
             if (pending.status === 'restoring') {
               deliveryAttempt.stage = 'queue-persistence'
               await flushMessageWorkbench(explicitlyBound)
@@ -16685,14 +16750,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 if (!entries?.some(item => item.operationId === entry.operationId)) return current
                 return { agentSteerQueues: { ...current.agentSteerQueues,
                 [sessionId]: projectSteer(entries, entry.operationId, item => {
-                  if (item.operationId !== entry.operationId) return item
+                  if (!matchesAttempt(item)) return item
                   return { ...item, status: 'queued' }
                 }) } }
               })
             }
             pending = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
-            session = get().sessions.find(item => item.id === sessionId)
-            if (!pending || session?.kind !== 'agent') { if (explicitAttempt) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message or Agent Session changed during preparation.'); return }
+            session = uniqueSessionPresentation(get().sessions, sessionId) ?? undefined
+            if (!pending || !matchesAttempt(pending) || session?.kind !== 'agent') { if (explicitAttempt) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message or Agent Session changed during preparation.'); return }
             if (!steerEntryTargetsRun(pending, session.control.run.runId)) throw new Error(
               'The bound Run changed before dispatch. The delivery result is unknown; this message will not be sent to another Run.')
             if (!explicitAttempt && (!steerQueueCanDrainNow(session) || session.status.state === 'disconnected')) return
@@ -16706,31 +16771,42 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               if (fresh.kind !== 'agent' || fresh.hostId !== attemptHostId || fresh.control.hostId !== attemptHostId ||
                 fresh.control.agentSessionId !== attemptSessionId || fresh.control.run.runId !== pending.runId) throw new Error(
                 'The original Session binding changed before message preparation. Your message is kept without dispatch.')
-              if (pending.execution !== undefined && fresh.pendingInteraction) {
+              const latest = get()
+              const live = uniqueSessionPresentation(latest.sessions, sessionId)
+              const selected = latest.agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
+              if (live?.kind !== 'agent' || !sessionOwnsControl(live, fresh.control)) {
+                if (explicitAttempt) throw controlFailure('STALE_AGENT_SESSION', 'The original Session binding changed before dispatch. Your message is kept without dispatch.')
+                return
+              }
+              if (!selected || !matchesAttempt(selected)) {
+                if (explicitAttempt) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The original queue selection changed during readiness refresh.')
+                return
+              }
+              if (pending.execution !== undefined && (fresh.pendingInteraction || live.pendingInteraction)) {
                 if (drain.wake) continue
                 retainWaitingSelections(fresh.control.run.runId)
                 return
               }
               const condition = validateAgentPromptCondition({ expectedRun: fresh.control.run,
                 afterSubmissionId: fresh.promptSubmissionPredecessor, ...(pending.inputEpoch === undefined ? {} : { inputEpoch: pending.inputEpoch }) })
-              if (!explicitAttempt && (!steerQueueCanDrainNow(fresh) || fresh.status.state === 'disconnected')) return
-              if (!explicitAttempt && fresh.status.state === 'working') return
+              if (!canPrepare(selected, fresh) || !canPrepare(selected, live)) return
               const execution = explicitAttempt ? (pending.execution ?? 'default') : 'default'
               if (execution === 'immediate' && fresh.capabilities.promptExecution?.immediate !== 'terminal-submit' && fresh.capabilities.promptExecution?.immediate !== 'interrupt-before-input') {
                 throw new Error('The original immediate-send capability is unconfirmed for this Run. Your original message and execution choice are kept; retry Send or use the terminal.')
               }
               set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
                 [sessionId]: projectSteer(current.agentSteerQueues[sessionId]!, entry.operationId, item =>
-                  item.operationId === entry.operationId ? { ...item, promptCondition: condition,
+                  matchesAttempt(item) ? { ...item, promptCondition: condition,
                     ...(explicitAttempt ? { execution } : {}) } : item) } }))
               attemptCondition = condition
+              if (explicitAttempt) attemptExecution = execution
               preparedHere = true
             }
             deliveryAttempt.stage = 'queue-persistence'
             await flushMessageWorkbench(explicitlyBound)
             pending = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
-            session = get().sessions.find(item => item.id === sessionId)
-            if (!pending || session?.kind !== 'agent') { if (explicitAttempt) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message or Agent Session changed during preparation.'); return }
+            session = uniqueSessionPresentation(get().sessions, sessionId) ?? undefined
+            if (!pending || !matchesAttempt(pending) || session?.kind !== 'agent') { if (explicitAttempt) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message or Agent Session changed during preparation.'); return }
             const condition = validateAgentPromptCondition(pending.promptCondition)
             if (session.hostId !== attemptHostId || session.control.hostId !== attemptHostId ||
               session.control.agentSessionId !== attemptSessionId || !matchesAttempt(pending) ||
@@ -16739,9 +16815,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             set((current) => ({ agentSteerInFlightPhase: {
               ...current.agentSteerInFlightPhase, [sessionId]: 'submitting'
             } }))
+            // Both the checkpoint and synchronous phase subscribers may change
+            // eligibility. Only this call's never-submitted condition can be released.
+            const snapshot = get()
+            const target = uniqueSessionPresentation(snapshot.sessions, sessionId)
+            const selected = snapshot.agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
+            if (!selected || !matchesAttempt(selected) || target?.kind !== 'agent' || !sessionOwnsControl(target, session.control)) return
+            if (!canPrepare(selected, target)) {
+              if (preparedHere && explicitAttempt && !selected.awaitingExplicitSend && target.pendingInteraction)
+                drain.waitingForInteraction.add(entry.operationId)
+              if (drain.wake) continue
+              return
+            }
             // After this invocation, even a BUSY/error can belong to another client joining
             // this exact operation. Only Core receipts can settle it; never reconstruct input.
-            attemptExecution = pending.execution
             deliveryAttempt.seed = Object.freeze({ ...deliveryAttempt.seed, expectedRunId: condition.expectedRun.runId,
               afterSubmissionId: condition.afterSubmissionId, conditionAvailable: true, execution: pending.execution ?? 'default' })
             deliveryAttempt.stage = 'core-submit'
@@ -16750,11 +16837,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             preparationRetryCalls.set(retryKey, retryCall)
             const retryTarget = session, retryMessage = pending
             const currentRetryIntent = () => {
-              const current = get(), target = current.sessions.find(item => item.id === sessionId)
+              const current = get(), target = uniqueSessionPresentation(current.sessions, sessionId)
               const original = current.agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
               return target?.kind === 'agent' && target.processState === 'running' && !target.pendingInteraction &&
                 target.hostId === attemptHostId && target.control.hostId === attemptHostId && target.control.agentSessionId === attemptSessionId &&
-                target.control.run.runId === attemptRunId && Boolean(original && matchesAttempt(original)) &&
+                target.control.run.runId === attemptRunId && Boolean(original && matchesAttempt(original) && canPrepare(original, target)) &&
                 !confirmedSteerDelivery(current.timelines[sessionId], target?.kind === 'agent' ? target.control : undefined, entry.operationId)
             }
             try {
@@ -16782,8 +16869,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             if (pending.goalDispatch) await get().refreshDemand(pending.goalDispatch.goalId)
             drain.submitted.add(entry.operationId)
             set((current) => {
-              const target = current.sessions.find(item => item.id === sessionId)
-              if (target?.kind !== 'agent' || target.hostId !== attemptHostId ||
+              const target = uniqueSessionPresentation(current.sessions, sessionId)
+              if (target?.kind !== 'agent' || target.hostId !== attemptHostId || target.control.hostId !== attemptHostId ||
                 target.control.agentSessionId !== attemptSessionId) return current
               const next = filterSteers(current.agentSteerQueues[sessionId] ?? [], item => !matchesAttempt(item))
               const agentSteerQueues = { ...current.agentSteerQueues }
@@ -16844,8 +16931,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             // A delivery refusal is a retained local fact, not another global notification.
             set((current) => {
               const pending = current.agentSteerQueues[sessionId]
-              const target = current.sessions.find(item => item.id === sessionId)
-              if (!pending || !entry.directInputBinding && (target?.kind !== 'agent' || target.hostId !== attemptHostId ||
+              const target = uniqueSessionPresentation(current.sessions, sessionId)
+              if (!pending || !entry.directInputBinding && (target?.kind !== 'agent' || target.hostId !== attemptHostId || target.control.hostId !== attemptHostId ||
                 target.control.agentSessionId !== attemptSessionId)) return current
               return {
                 agentSteerQueues: {
@@ -16874,6 +16961,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               drain.explicitSteers.has(item.operationId) && !item.archived && !item.awaitingExplicitSend &&
               (item.directInputBinding || freshSession?.kind === 'agent' && (item.runId === undefined || steerEntryTargetsRun(item, freshSession.control.run.runId))))
             if (!explicitPending && (explicitAttempt || stillPending && !drain.wake)) return
+          } finally {
+            // A disappearing projection or new execution choice can end the attempt
+            // at any await. Only release the exact condition installed by this call.
+            if (preparedHere && !dispatchStarted) set(current => {
+              const entries = current.agentSteerQueues[sessionId]
+              const row = entries?.find(item => item.operationId === entry.operationId)
+              if (!entries || !row || row.promptCondition !== attemptCondition ||
+                  row.runId !== attemptRunId || !sameSteerIntent(row, entry)) return current
+              return { agentSteerQueues: { ...current.agentSteerQueues,
+                [sessionId]: projectSteer(entries, entry.operationId,
+                  item => item === row ? { ...item, promptCondition: null } : item) } }
+            })
           }
         }
       } finally {
@@ -17346,7 +17445,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const matchesTarget = (session: SessionSnapshot | null) => !target || session?.kind === 'agent' &&
       session.hostId === target.hostId && session.control.hostId === target.hostId &&
       session.control.agentSessionId === target.agentSessionId && session.workspacePath === target.workspacePath
-    let projected = target ? uniqueSessionPresentation(before.sessions, sessionId) : before.sessions.find(item => item.id === sessionId)
+    let projected = uniqueSessionPresentation(before.sessions, sessionId)
+    if (projected === null || projected && !sessionOwnsControl(projected, projected.control))
+      throw controlFailure('STALE_AGENT_SESSION', 'The selected Session is ambiguous or its Host changed. The original conversation is kept.')
     if (target && (target.agentSessionId !== sessionId || projected !== undefined && !matchesTarget(projected)))
       throw new Error('The current view cannot confirm the selected Session, Host and directory. Check the original project and retry. Existing work is kept.')
     if (!projected) {
@@ -17420,6 +17521,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         (recovery.agentSessionId !== current.control.agentSessionId || recovery.previousRun.runId !== recoveryControl.run.runId))
         throw new Error('Recovery response belongs to another Agent Session or Run. The original conversation is kept.')
       if ('agentSessionId' in recovery) options?.onInputOutcome?.(recovery)
+      // The exact operation can settle the original queue even after the view changed.
+      // Applying a presentation change requires a unique, still matching live owner.
+      const active = uniqueSessionPresentation(get().sessions, sessionId)
+      if (!('session' in recovery) && (!active || !sessionOwnsControl(active, recoveryControl))) return
+      if (active?.kind === 'agent' && (recovery.kind === 'pending' || recovery.kind === 'unavailable' || recovery.kind === 'conflict')) {
+        const incoming = recovery.continuity
+        const id = incoming?.operationId ?? recoveryOperationId
+        const known = active.continuityOperations?.[id] ?? (active.continuity?.operationId === id ? active.continuity : undefined)
+        if (known && known.agentSessionId === recovery.agentSessionId && known.previousRun.runId === recovery.previousRun.runId &&
+            (known.kind === 'reattachable' || known.kind === 'resumed' || incoming && known.observedAt > incoming.observedAt)) return
+      }
       if (recovery.kind === 'pending') {
         set(state => {
           const next = { sessions: state.sessions.map(session => session.id === sessionId && session.kind === 'agent' && sessionOwnsControl(session, recoveryControl)
@@ -17432,9 +17544,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return
       }
       if (recovery.kind === 'retired') {
-        const live = get().sessions.find(session => session.id === sessionId)
-        // A late receipt for the requested Run cannot retire a newer incarnation.
-        if (!live || !sessionOwnsControl(live, recoveryControl)) return
         if (options?.preserveView) {
           get().reportError(new Error('The original Session is retired. Its Mote conversation and history are kept; choose another default conversation in Profile.'), { kind: 'indeterminate', subject: current.control })
           return
@@ -17478,7 +17587,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
         return
       }
-      if (!matchesTarget(recovery.session) || current.kind === 'agent' && (recovery.session.kind !== 'agent' || recovery.session.control.hostId !== current.control.hostId || recovery.session.control.agentSessionId !== current.control.agentSessionId))
+      if (!matchesTarget(recovery.session) || recovery.session.hostId !== current.hostId || recovery.session.control.hostId !== current.control.hostId ||
+          recovery.session.kind !== current.kind || current.kind === 'agent' &&
+          (recovery.session.kind !== 'agent' || recovery.session.control.agentSessionId !== current.control.agentSessionId))
         throw new Error('Recovery response belongs to another Agent Session. The original conversation is kept.')
       options?.onInputOutcome?.(recovery)
       const session = options?.preserveView || current.kind === 'agent' ? { ...recovery.session, id: sessionId } : recovery.session
@@ -17488,14 +17599,22 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           interrupted: current.processState === 'interrupted' && current.interruptionReason === 'daemon_restart' && !current.runUnobserved }
       }
       const after = get()
-      const live = after.sessions.find((item) => item.id === sessionId)
-      const ownerStillCurrent = live !== undefined &&
+      const live = uniqueSessionPresentation(after.sessions, sessionId)
+      const ownerStillCurrent = live &&
         (sessionOwnsControl(live, recoveryControl) || sessionOwnsControl(live, session.control)) &&
         hasAttachedSessionView(after.tabs, sessionId)
       if (
         workbenchViewCloseAllowsSession(after.closingWorkbenchViews, sessionId) &&
         ownerStillCurrent
       ) {
+        // Session metadata and frontend observations have independent revisions.
+        // A late result can acknowledge the operation without rolling back the display.
+        if (live.kind === 'agent' && session.kind === 'agent' && sessionOwnsControl(live, session.control)) {
+          const front = live.terminalFrontend, incoming = session.terminalFrontend
+          if (live.agentSessionUpdatedAt > session.agentSessionUpdatedAt ||
+              front?.run.runId === live.control.run.runId && incoming?.run.runId === session.control.run.runId &&
+              front.observedAt > incoming.observedAt) return live
+        }
         set((state) => ({ ...projectRecoveredSession(state, sessionId, session), ...(options?.preserveView ? { agentFocus: state.agentFocus } : {}) }))
         reconcileRetainedQuestionReplies([sessionId])
         if (priorFailure && get().notificationEvents.includes(priorFailure)) {

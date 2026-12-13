@@ -1,3 +1,4 @@
+import { dequal } from 'dequal'
 import { editLauncherDraft } from './focus-launch-input'
 import type { NoteCreationReceipt } from './note-creation'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
@@ -23,7 +24,10 @@ export const DEFAULT_LAUNCHER_SECTIONS: Record<LauncherSection, LauncherSectionM
 }
 export type MoteIdeaDraft = { direction: string; includeDiscussion: boolean; feedback: Record<string, { vote: '' | 'useful' | 'less-useful'; comment: string }>; arrangement?: MoteIdeaSchedulePreparation }
 export type MoteProfileDraft = { source: import('@agentmux/core').FileDocument; name: string; body: string }
-export type QueuedDraftMove = { operationId: string; sessionId: string; runId: string; text: string; body: string }
+export type QueuedDraftMove = {
+  operationId: string; sessionId: string; runId: string; text: string; body: string
+  inputEpoch?: string; afterSubmissionId?: string; lifecycleOperationId?: string; waitGeneration?: number
+}
 export type LauncherDraft = { topicRequest?: string | undefined; browser: string; note: string; noteCreation?: NoteCreationReceipt; moteIdea?: MoteIdeaDraft; schedule?: ScheduleDraft;
   moteProfile?: MoteProfileDraft | undefined;
   moteQuick?: MoteQuickDraft | undefined;
@@ -278,7 +282,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     try { set(state => {
       const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT, previous = draft.queuedInputMoves?.[source.operationId]
       if (previous) {
-        if (JSON.stringify(previous) !== JSON.stringify(source)) throw new Error('The original queued input changed. Both original bodies are kept.')
+        if (!dequal(previous, source)) throw new Error('The original queued input changed. Both original bodies are kept.')
         return state
       }
       return { persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...draft,
@@ -290,7 +294,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
   clearQueuedInputMove(launcherId, source) {
     try { set(state => {
       const draft = state.drafts[launcherId]
-      if (!draft || JSON.stringify(draft.queuedInputMoves?.[source.operationId]) !== JSON.stringify(source)) return state
+      if (!draft || !dequal(draft.queuedInputMoves?.[source.operationId], source)) return state
       const { [source.operationId]: _confirmed, ...remaining } = draft.queuedInputMoves!
       return { drafts: { ...state.drafts, [launcherId]: { ...draft, queuedInputMoves: Object.keys(remaining).length ? remaining : undefined } } }
     }); return true }

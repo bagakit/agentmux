@@ -22,7 +22,7 @@ import { sameAgentControl } from '../lib/agent-menu-target'
 import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { sessionNameMetadataFor } from '../lib/session-name-metadata'
 import { useShallow } from 'zustand/react/shallow'
-import { createFirstPromptSelector, createSessionViewModeSelector, createSessionWorkfaceSelector, effectiveSessionViewMode, sessionPresentationById, sessionPresentationSettings, sessionProviderCatalogEntry } from '../lib/session-presentation'
+import { createFirstPromptSelector, createSessionViewModeSelector, createSessionWorkfaceSelector, effectiveSessionViewMode, selectedAgentSession, sessionPresentationById, sessionPresentationSettings, sessionProviderCatalogEntry } from '../lib/session-presentation'
 import type { AgentMuxRunExitReason, AgentProviderId, AgentSessionUserMessage } from '@agentmux/core'
 import { TERMINAL_FONT_SIZE_DEFAULT, type AgentSessionControl } from '../../../shared/contracts'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
@@ -987,12 +987,31 @@ export function SessionPane({
     setRecovering(true)
     let operationId: string | undefined
     try {
-      if (retryFrontend && session?.kind === 'agent') {
-        const scope = JSON.stringify([session.control.hostId, session.id, session.control.run.runId, session.terminalFrontend?.frontendId])
-        if (frontendRecoveryIntent.current?.scope !== scope) frontendRecoveryIntent.current = { scope, operationId: originalFrontendRecovery(session)?.operationId ?? mintObjectId() }
-        operationId = frontendRecoveryIntent.current.operationId
-        await recoverSession(sessionId, operationId)
-      } else await recoverSession(sessionId, undefined, { trigger, inspectTerminal })
+      if (session?.kind === 'agent') {
+        // A click can arrive between a Store replacement and the next paint.
+        // Only continue the operation shown on this button.
+        const live = selectedAgentSession(useAppStore.getState().sessions, {
+          presentationSessionId: sessionId, hostId: session.hostId, sessionId: session.control.agentSessionId
+        })
+        if (!live || !sameAgentControl(live.control, session.control) || live.processState !== session.processState) return
+        const shownResume = currentUnconfirmedResumeOperation(session)
+        const liveResume = currentUnconfirmedResumeOperation(live)
+        if (liveResume?.operationId !== shownResume?.operationId ||
+            liveResume?.resolution?.operationId !== shownResume?.resolution?.operationId ||
+            liveResume?.resolution?.outcome !== shownResume?.resolution?.outcome) return
+        if (retryFrontend) {
+          const shown = session.terminalFrontend, current = live.terminalFrontend
+          if (!shown || !current || current.run.runId !== live.control.run.runId || current.frontendId !== shown.frontendId ||
+              current.state !== shown.state || current.initialization?.lifecycleOperationId !== shown.initialization?.lifecycleOperationId) return
+          const scope = JSON.stringify([live.control.hostId, live.id, live.control.agentSessionId, live.control.run.runId,
+            current.frontendId, current.initialization?.lifecycleOperationId])
+          if (frontendRecoveryIntent.current?.scope !== scope) frontendRecoveryIntent.current = { scope, operationId: originalFrontendRecovery(live)?.operationId ?? mintObjectId() }
+          operationId = frontendRecoveryIntent.current.operationId
+          await recoverSession(sessionId, operationId)
+          return
+        }
+      }
+      await recoverSession(sessionId, undefined, { trigger, inspectTerminal })
     } catch (error) {
       useAppStore.getState().reportError(error, session?.kind === 'agent' ? { kind: 'indeterminate', subject: session.control,
         ...(frontendSurface ? { lifecycle: { step: 'resume', subject: session.control, lastProcessState: session.processState,
