@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { onTestFinished, vi } from 'vitest'
@@ -21,11 +21,20 @@ export function humanCliFixture() {
   write('config.json', {})
   writeFileSync(join(root, 'lark-cli'), `#!${process.execPath}
 const fs = require('node:fs')
+const local = name => require('node:path').join(process.env.HOME, name)
 const [command, method, route, ...args] = process.argv.slice(2)
 const reply = data => console.log(JSON.stringify({ ok: true, identity: 'user', data }))
 if (command === 'whoami') {
+  const openId = fs.existsSync(local('changed')) ? 'ou_other' : 'ou_self'
   console.log(JSON.stringify({ brand: 'feishu', profile: 'work', appId: 'cli_app', identity: 'user',
-    identitySource: 'flag', available: true, onBehalfOf: { openId: 'ou_self' } }))
+    identitySource: 'flag', available: true, onBehalfOf: { openId } }))
+} else if (command === 'im' && method === '+messages-resources-download') {
+  const data = JSON.parse(fs.readFileSync(local('response'), 'utf8'))
+  fs.appendFileSync(local('downloads'), JSON.stringify({ args: [route, ...args], cwd: process.cwd() }) + '\\n')
+  if (data.exit) { console.error('private-error'); process.exit(data.exit) }
+  if (data.bytes) fs.writeFileSync('resource.bin', Buffer.from(data.bytes, 'base64'))
+  if (data.change) fs.writeFileSync(local('changed'), '')
+  reply({ output: 'resource.bin' })
 } else if (command === 'api' && method === 'GET' && args[args.indexOf('--as')+1] === 'user') {
   const input = fs.readFileSync(0, 'utf8')
   if (route === '/open-apis/authen/v1/user_info') reply({ open_id: 'ou_self' })
@@ -45,6 +54,8 @@ if (command === 'whoami') {
   return {
     open,
     respond: (data: object) => write('response', data),
+    downloads: (): { args: string[]; cwd: string }[] => existsSync(join(root, 'downloads')) ?
+      readFileSync(join(root, 'downloads'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
     requests: () => readFileSync(join(root, 'requests'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
   }
 }

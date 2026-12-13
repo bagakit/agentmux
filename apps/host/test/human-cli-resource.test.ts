@@ -1,0 +1,62 @@
+import { existsSync } from 'node:fs'
+import { expect, it } from 'vitest'
+import { humanCliFixture } from './helpers/human-cli.js'
+
+const person = { assertCurrent: async () => {} }
+const source = { adapterId: 'feishu-cli', accountId: 'feishu:work:cli_app:ou_self', channelId: 'oc_room' }
+const bytes = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRwoAAAAASUVORK5CYII='
+
+async function conversation() {
+  const f = humanCliFixture()
+  const owner = f.open()
+  await owner.call('context.source', { source, enabled: true, retention: 'full' }, person)
+  const at = Date.now() - 5000
+  f.respond({ items: [{
+    chat_id: source.channelId, message_id: 'om_fake', create_time: String(at), msg_type: 'image',
+    sender: { sender_type: 'user', id_type: 'open_id', id: 'ou_peer', sender_name: 'Alex' },
+    body: { content: '{"image_key":"img_fake"}' }
+  }], has_more: false })
+  const receipt = await owner.call('context.collect', { source }, person)
+  expect(receipt.page).toEqual({ received: 1, written: 1 })
+  const page = await owner.call('context.history', { source, recent: true, bodies: true }, person)
+  const [event] = page.events
+  expect(event).toMatchObject({ id: 'om_fake', senderName: 'Alex', parts: [{ kind: 'image', resourceId: 'img_fake' }] })
+  expect(f.downloads()).toEqual([])
+  return { ...f, owner, input: { source, sequence: event!.sequence, resourceId: 'img_fake' } }
+}
+
+it('downloads only the selected retained message resource in a private CLI working directory', async () => {
+  const f = await conversation()
+  f.respond({ bytes })
+  await expect(f.owner.call('context.resource', { ...f.input, resourceId: 'img_other' }, person))
+    .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(f.downloads()).toEqual([])
+  expect(await f.owner.call('context.resource', f.input, person)).toEqual({
+    ...f.input, mimeType: 'image/png', base64: bytes
+  })
+  const downloads = f.downloads()
+  expect(downloads).toHaveLength(1)
+  expect(downloads[0]!.args).toEqual([
+    '--as', 'user', '--profile', 'work', '--json', '--message-id', 'om_fake',
+    '--file-key', 'img_fake', '--type', 'image', '--output', 'resource.bin'
+  ])
+  expect(existsSync(downloads[0]!.cwd)).toBe(false)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  { reason: 'account changed after download', data: { bytes, change: true }, code: 'FEISHU_CLI_ACCOUNT_MISMATCH' },
+  { reason: 'CLI denied access', data: { exit: 3 }, code: 'FEISHU_CLI_LOGIN_REQUIRED' },
+  { reason: 'success without a file', data: {}, code: 'CONTROL_UNAVAILABLE' }
+])('withholds attachment content, paths and CLI details on $reason', async ({ data, code }) => {
+  const f = await conversation()
+  f.respond(data)
+  const request = f.owner.call('context.resource', f.input, person)
+  await expect(request).rejects.toMatchObject({ code })
+  const failure = await request.catch((error: Error) => error)
+  expect(String(failure) + JSON.stringify(failure)).not.toMatch(/private-error|resource\.bin|amux-message-|iVBORw0|ou_other/)
+  const downloads = f.downloads()
+  expect(downloads).toHaveLength(1)
+  expect(existsSync(downloads[0]!.cwd)).toBe(false)
+  expect(fetch).not.toHaveBeenCalled()
+})
