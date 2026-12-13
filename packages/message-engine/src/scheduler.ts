@@ -1,4 +1,4 @@
-import { ReadyJobs } from './ready-jobs.js'
+import { ReadyJobs, type PendingCheck } from './ready-jobs.js'
 
 /** Mutable, process-local scheduling state. Only the host retains live authority. */
 export type ScheduledJob = {
@@ -35,11 +35,9 @@ export class RecipientScheduler<J extends ScheduledJob> {
   // the pending diagnostics visible to waitForIdle and shutdown observers.
   private readonly reporting = new Set<Drain>()
   private readonly rejoins = new WeakSet<J>()
-  // A storage error can hide a committed handoff. Hold its position through
-  // the first recheck, including across drains without an incremental index.
-  private readonly interrupted = new WeakSet<J>()
-  // A failed read discards every index. Retain only the tie position of an
-  // object still held by the host, never the failed snapshot or a strong key.
+  // Keep the original recipient's rechecks and tie positions even if a failed
+  // read discards the entire index. Neither map owns a live job.
+  private readonly checks = new WeakMap<J, PendingCheck>()
   private readonly ordinals = new WeakMap<J, number>()
   private ordinal = 0
   private readonly register = (job: J): number => {
@@ -56,8 +54,12 @@ export class RecipientScheduler<J extends ScheduledJob> {
   requestRejoin(job: J): void {
     if (job.active && !this.host.cancelled(job)) this.rejoins.add(job)
   }
-  hasRejoin(job: J): boolean { return this.rejoins.has(job) }
-  clearRejoin(job: J): void { this.rejoins.delete(job) }
+  hasRejoin(job: J): boolean { return this.rejoins.has(job) || this.checks.get(job)?.rejoin === true }
+  clearRejoin(job: J): void {
+    this.rejoins.delete(job)
+    const check = this.checks.get(job)
+    if (check) check.rejoin = false
+  }
 
   get(recipient: string): Readonly<Drain> | undefined { return this.running.get(recipient)?.drain }
   *values(): IterableIterator<Readonly<Drain>> {
@@ -94,7 +96,7 @@ export class RecipientScheduler<J extends ScheduledJob> {
         // A new admission can rebuild the indices on every advance. Keep the
         // fairness count across those snapshots, local to this recipient.
         const turn = { priorities: 0 }
-        const ready = this.parked.get(recipient) ?? new ReadyJobs(this.host, recipient, this.register, this.interrupted)
+        const ready = this.parked.get(recipient) ?? new ReadyJobs(this.host, recipient, this.register, this.checks)
         this.parked.delete(recipient)
         const snapshot = () => {
           // A synchronous adapter read can notify a change itself. Consume
@@ -127,7 +129,8 @@ export class RecipientScheduler<J extends ScheduledJob> {
             if (this.host.incremental && ready.pending) this.parked.set(recipient, ready)
             break
           }
-          this.interrupted.delete(job)
+          if (this.checks.get(job)?.recipient === recipient) this.checks.delete(job)
+          let interrupted = false
           job.requested = false
           job.active = true
           try {
@@ -136,16 +139,20 @@ export class RecipientScheduler<J extends ScheduledJob> {
             if (!this.host.cancelled(job)) {
               try { await this.host.failed(job, error) }
               catch (failure) {
-                // The host may already have cancelled or parked this job before
-                // a diagnostic failed. Keep the joined drain and its barriers.
-                try { await this.host.report(recipient, failure) }
-                catch (reportError) { reportFailures.push(reportError) }
+                // A timer can release the storage barrier while report awaits.
+                // Remember only an interruption the host actually confirmed.
+                try { interrupted = !this.host.cancelled(job) && this.host.blocked(job) }
+                finally {
+                  try { await this.host.report(recipient, failure) }
+                  catch (reportError) { reportFailures.push(reportError) }
+                }
               }
-              if (!this.host.cancelled(job) && this.host.blocked(job)) this.interrupted.add(job)
+              interrupted ||= !this.host.cancelled(job) && this.host.blocked(job)
             }
           } finally {
             job.active = false
-            if (this.rejoins.delete(job) && !this.host.cancelled(job) && !this.host.blocked(job)) job.requested = true
+            const rejoin = this.rejoins.delete(job)
+            if (interrupted || rejoin) this.checks.set(job, { recipient, interrupted, rejoin })
           }
           // The active job may have been parked, cancelled or requested
           // again, including while the failure handler was reporting.

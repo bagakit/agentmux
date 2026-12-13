@@ -68,6 +68,13 @@ export async function verifyPersistence<K, W, H, E extends { control: Control<K,
   const retry = retries.find(result => result.kind === 'updated')
   check(retry && proofs === 1 && retries.some(result => result.kind === 'rejected' && result.reason === 'stale'),
     'one successor for the exact predecessor')
+  await (await fixture.open()).transaction(async tx => {
+    const saved = await tx.read(ref.key)
+    check(saved && saved.control.state === 'enabled' && sameWait(keys, saved.control.ref, retry.ref), 'pending retry after reopen')
+    const pending = deliveryKey(keys, saved.control)
+    check((await tx.occupied(pending)) === true && (await tx.occupied(pending, next.ref)) === true &&
+      (await tx.occupied(pending, retry.ref)) === false, 'exclusive pending retry reservation')
+  })
   const dispatch = await b.dispatch(retry.ref, plan)
   check(dispatch.kind === 'authorized' && dispatch.link.gateId !== winner.link.gateId, 'fresh gate')
   const target = deliveryKey(keys, dispatch.link)
@@ -75,7 +82,8 @@ export async function verifyPersistence<K, W, H, E extends { control: Control<K,
   await (await fixture.open()).transaction(async tx => {
     const saved = await tx.read(ref.key)
     check(saved && sameWait(keys, saved.control.ref, retry.ref) && saved.control.gateId === dispatch.link.gateId &&
-      sameInputKey(keys, deliveryKey(keys, saved.control), target) && (await tx.occupied(target)) === true, 'atomic gate and binding after reopen')
+      sameInputKey(keys, deliveryKey(keys, saved.control), target) && (await tx.occupied(target)) === true &&
+      (await tx.occupied(target, retry.ref)) === true, 'atomic gate and binding after reopen')
   })
 }
 

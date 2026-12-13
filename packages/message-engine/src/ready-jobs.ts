@@ -4,6 +4,9 @@ import type { ScheduledJob, SchedulerAdapter } from './scheduler.js'
 // Bound contention in advances, independent of queue depth and wall time.
 const maxPriorityBurst = 8
 
+/** A storage interruption reserves order. Only an accepted wake requests work. */
+export type PendingCheck = { recipient: string; interrupted: boolean; rejoin: boolean }
+
 type Entry<J> = {
   job: J
   sequence: number
@@ -30,7 +33,7 @@ export class ReadyJobs<J extends ScheduledJob> {
   private snapshot = 0
 
   constructor(private readonly host: SchedulerAdapter<J>, private readonly recipient: string,
-    private readonly register: (job: J) => number, private readonly interrupted: WeakSet<J>) {}
+    private readonly register: (job: J) => number, private readonly checks: WeakMap<J, PendingCheck>) {}
 
   rebuild(jobs: Iterable<J>): void {
     // Re-enumeration proves membership, but must not change tie order or
@@ -59,7 +62,12 @@ export class ReadyJobs<J extends ScheduledJob> {
     const waiting = entry?.index && entry.snapshot >= prior
     if (entry?.index && entry.snapshot === this.snapshot) entry.index.remove(entry)
     if (entry) entry.index = undefined
-    if (this.removed(job)) { this.interrupted.delete(job); return }
+    const pending = this.checks.get(job)
+    const check = pending?.recipient === this.recipient ? pending : undefined
+    if (this.removed(job)) {
+      if (check) this.checks.delete(job)
+      return
+    }
     const blocked = this.host.blocked(job), priority = job.backgroundOrder === 'priority'
     const lane = priority ? this.priority : this.ordinary
     if (!entry) {
@@ -77,8 +85,16 @@ export class ReadyJobs<J extends ScheduledJob> {
       entry.sequence = job.sequence
       entry.snapshot = this.snapshot
     }
-    if (!job.requested && !blocked) { this.interrupted.delete(job); return }
-    entry.index = blocked || this.interrupted.has(job) || job.continueGate || job.backgroundOrder === 'protected'
+    // An unreadable index or a parked timer cannot consume an accepted click.
+    if (check?.rejoin && !blocked) {
+      job.requested = true
+      check.rejoin = false
+    }
+    if (!job.requested && !blocked) {
+      if (check) this.checks.delete(job)
+      return
+    }
+    entry.index = blocked || check?.interrupted || job.continueGate || job.backgroundOrder === 'protected'
       ? this.fences : lane
     entry.index.add(entry)
   }

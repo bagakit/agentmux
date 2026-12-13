@@ -36,7 +36,8 @@ export async function canClaim<K, Record>(keys: KeyCodec<K>, control: Control<K>
 
 export type Authorize<K, Plan> = (plan: Plan) => Promise<DispatchLink<K> | null>
 export interface TransportAdapter<K, Plan, Result> {
-  /** Prepare under the host lease. A new claim requires the returned exact link. */
+  /** Hold the host lease and await any authorization before settling submit.
+   * A new claim requires the returned exact link. */
   submit(authorize: Authorize<K, Plan>): Promise<Result>
   /** Resolve only after durable authorization. null denotes a lost gate. */
   authorize: Authorize<K, Plan>
@@ -55,20 +56,34 @@ export class TransportAttempt<K> {
     if (this.phase !== 'idle') throw new Error('Transport attempt already started')
     if (!belongsTo(this.keys, this.ref.key, this.key)) throw new Error('Transport target does not match the original producer')
     this.phase = 'preparing'
-    let closed = false
-    try {
-      return await adapter.submit(async plan => {
-        if (closed || this.phase !== 'preparing') throw new Error('Transport authorization is no longer available')
-        this.phase = 'authorizing'
+    let closed = false, pending = false
+    const authorize: Authorize<K, Plan> = async plan => {
+      if (closed || this.phase !== 'preparing') throw new Error('Transport authorization is no longer available')
+      this.phase = 'authorizing'
+      pending = true
+      try {
         const link = await adapter.authorize(plan)
+        if (closed) throw new Error('Transport authorization arrived after submission closed')
         if (link === null) { this.phase = 'declined'; return null }
-        if (closed || !link || typeof link.gateId !== 'string' || !link.gateId || !sameWait(this.keys, link.ref, this.ref) || !sameInputKey(this.keys, deliveryKey(this.keys, link), this.key) ||
+        if (!link || typeof link.gateId !== 'string' || !link.gateId || !sameWait(this.keys, link.ref, this.ref) ||
+            !sameInputKey(this.keys, deliveryKey(this.keys, link), this.key) ||
             this.retainedGate !== undefined && this.retainedGate !== link.gateId) {
           throw new Error('Transport authorization does not match the active attempt')
         }
         this.phase = 'authorized'
         return link
+      } finally { pending = false }
+    }
+    try {
+      const result = await adapter.submit(plan => {
+        const request = authorize(plan)
+        // An adapter can abandon the promise when its lease fails. Observe a
+        // late rejection here, but return the original rejection to its owner.
+        void request.catch(() => {})
+        return request
       })
+      if (pending) throw new Error('Transport submission finished before authorization settled')
+      return result
     } finally { closed = true }
   }
 }

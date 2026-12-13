@@ -8,8 +8,9 @@ type Entry<K, W, H> = { control: Control<K, W, H> }
 export interface JournalTransaction<K, W, H, E extends Entry<K, W, H> = Entry<K, W, H>> {
   read(key: K): Read<E | undefined>
   /** True for any original or physical writer occupying this storage slot.
-   * appendControl must reserve a new binding atomically with its gate. */
-  occupied(key: K): Read<boolean>
+   * appendControl reserves a retry slot when issuing the successor. Exclude
+   * only that pending reservation when the exact owner claims it at dispatch. */
+  occupied(key: K, pending?: WaitRef<K>): Read<boolean>
   readStop(ref: WaitRef<K>, cancelOperationId: string): Read<StopReceipt<K> | undefined>
   appendControl(control: Control<K, W, H>): Read<void>
   appendStop(receipt: StopReceipt<K>): Read<void>
@@ -90,6 +91,9 @@ export class DeliveryJournal<K, W, H, E extends Entry<K, W, H> = Entry<K, W, H>>
       const change = decide(this.keys, control, { kind: 'retry', ref, at: this.store.now(), attemptId: this.store.newId(),
         proof: { key, gateId, outcome: 'not-applied' } })
       if (change.kind !== 'append') return { kind: 'rejected', reason: 'invalid' }
+      const taken = await tx.occupied(deliveryKey(this.keys, change.control))
+      if (typeof taken !== 'boolean') throw new TypeError('Physical slot occupancy is unknown')
+      if (taken) return { kind: 'rejected', reason: 'invalid' }
       await tx.appendControl(change.control)
       return { kind: 'updated', ref: change.control.ref }
     })
@@ -127,7 +131,8 @@ export class DeliveryJournal<K, W, H, E extends Entry<K, W, H> = Entry<K, W, H>>
         ...(plan.handoff !== undefined ? { handoff: plan.handoff } : {}) })
       if (change.kind !== 'append') return { kind: 'rejected', reason: 'invalid' }
       if (physical !== undefined) {
-        const occupied = await tx.occupied(physical)
+        const pending = control.retry && sameInputKey(this.keys, physical, deliveryKey(this.keys, control))
+        const occupied = await tx.occupied(physical, pending ? ref : undefined)
         if (typeof occupied !== 'boolean') throw new TypeError('Physical slot occupancy is unknown')
         if (occupied) return { kind: 'occupied' }
       }
