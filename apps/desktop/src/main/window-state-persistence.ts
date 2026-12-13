@@ -1,4 +1,4 @@
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, WebContents } from 'electron'
 import { geometryFromWindowState } from './window-geometry.js'
 import type { WindowGeometryStore } from './window-geometry-store.js'
 
@@ -86,31 +86,56 @@ export async function persistWindowGeometryForQuit(window: BrowserWindow | null,
 /** One bounded checkpoint of this actual workbench; failure does not establish Renderer death. */
 export async function prepareWindowWorkbench(window: BrowserWindow, intent: 'reload' | 'quit'): Promise<void> {
   if (window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.isCrashed()) return
+  await checkpoint(window.webContents, intent)
+}
+
+/** A staged update needs a positive receipt from the serving document, even after a crash. */
+export async function prepareWindowWorkbenchForUpdate(window: BrowserWindow): Promise<void> {
+  if (window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.isCrashed()) {
+    throw new Error('The interface is unavailable. Recover the workbench before updating.')
+  }
   const contents = window.webContents
+  await checkpoint(contents, 'update')
+  contents.session.flushStorageData()
+}
+
+async function checkpoint(contents: WebContents, intent: 'reload' | 'quit' | 'update'): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   let onGone: () => void = () => {}
-  const rendererGone = new Promise<void>((resolve) => { onGone = resolve })
+  const rendererGone = new Promise<void>((resolve, reject) => {
+    onGone = intent === 'update' ? () => reject(new Error('The interface stopped during saving. Recover the workbench before updating.')) : resolve
+  })
+  let onReplaced: () => void = () => {}
+  const replaced = new Promise<never>((_resolve, reject) => {
+    onReplaced = () => reject(new Error('The interface document changed during saving. Retry saving the current workbench.'))
+  })
   contents.once('render-process-gone', onGone)
+  if (intent === 'update') contents.once('destroyed', onGone)
+  contents.once('did-navigate', onReplaced)
   try {
     // Electron's executeJavaScript rejection can omit the original Renderer error.
     // Return its message as a value; Main still treats it as a failed checkpoint.
-    const checkpoint = `Promise.resolve().then(() => window.agentmuxPrepareRendererUpdate(${JSON.stringify(intent)}))
+    const script = `Promise.resolve().then(() => window.agentmuxPrepareRendererUpdate(${JSON.stringify(intent === 'update' ? 'reload' : intent)}))
       .then(() => null, error => String(error?.message ?? error).slice(0, 2048))`
-    await Promise.race([
-      contents.executeJavaScript(checkpoint).then((failure: string | null) => {
+    const pending = [
+      contents.executeJavaScript(script).then((failure: string | null) => {
         if (failure !== null) throw new Error(failure || 'The workbench save failed.')
       }).catch((error: unknown) => {
-        if (contents.isDestroyed() || contents.isCrashed()) return
+        if (intent !== 'update' && (contents.isDestroyed() || contents.isCrashed())) return
         throw error
       }),
       rendererGone,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('The workbench save request did not respond within five seconds.')), 5_000)
-      })
-    ])
+      replaced
+    ]
+    if (intent !== 'update') pending.push(new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('The workbench save request did not respond within five seconds.')), 5_000)
+    }))
+    await Promise.race(pending)
   } finally {
     clearTimeout(timer)
     contents.removeListener('render-process-gone', onGone)
+    if (intent === 'update') contents.removeListener('destroyed', onGone)
+    contents.removeListener('did-navigate', onReplaced)
   }
 }
 
@@ -127,24 +152,60 @@ export function prepareWindowWorkbenchForQuit(window: BrowserWindow): Promise<vo
  * is part of quitting passes straight through.
  */
 export function registerWindowCloseCheckpoint(window: BrowserWindow, quitting: () => boolean): () => void {
+  const contents = window.webContents
+  let document = 0
   let state: 'open' | 'saving' | 'closing' = 'open'
+  let reportReplacement = false
+  const onReplaced = (): void => {
+    if (state === 'saving') reportReplacement = true
+    document++
+    state = 'open'
+  }
+  const onLoaded = (): void => {
+    if (!reportReplacement || quitting()) return
+    reportReplacement = false
+    reportCloseMessage(window, 'The window stayed open because the interface changed during saving. Close again to save the current workbench before closing.')
+  }
   const onClose = (event: { preventDefault(): void; readonly defaultPrevented: boolean }): void => {
     // Another owner that keeps the window (hiding it while detached windows remain) keeps its Renderer too.
     if (state === 'closing' || quitting() || event.defaultPrevented) return
     event.preventDefault()
     if (state === 'saving') return
+    reportReplacement = false
     state = 'saving'
+    const original = document
     void prepareWindowWorkbench(window, 'quit').then(
-      () => { state = 'closing'; if (!window.isDestroyed()) window.close() },
-      (error: unknown) => { state = 'closing'; reportWorkbenchCloseFailure(window, error) })
+      () => {
+        if (document !== original) return
+        state = 'closing'
+        if (!window.isDestroyed()) window.close()
+      },
+      (error: unknown) => {
+        if (document !== original) return
+        state = 'closing'
+        reportWorkbenchCloseFailure(window, error)
+      })
   }
   window.on('close', onClose)
-  return () => { window.removeListener('close', onClose) }
+  contents.on('did-navigate', onReplaced)
+  contents.on('did-finish-load', onLoaded)
+  const dispose = (): void => {
+    window.removeListener('close', onClose)
+    window.removeListener('closed', dispose)
+    contents.removeListener('did-navigate', onReplaced)
+    contents.removeListener('did-finish-load', onLoaded)
+  }
+  window.once('closed', dispose)
+  return dispose
 }
 
 function reportWorkbenchCloseFailure(window: BrowserWindow, error: unknown): void {
   const detail = error instanceof Error ? error.message : String(error)
   const message = `The window was kept open because saving the workbench is unconfirmed. Agent input was not disabled by this save request. Restore storage access or retry saving; closing the window again closes it without this save. ${detail}`
+  reportCloseMessage(window, message)
+}
+
+function reportCloseMessage(window: BrowserWindow, message: string): void {
   process.stderr.write(`${message}\n`)
   if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
     void window.webContents.executeJavaScript(

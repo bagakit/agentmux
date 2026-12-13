@@ -13,7 +13,7 @@ import { RendererUpdates } from './renderer-updates.js'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
-import { app, BrowserWindow, crashReporter, dialog, Menu, nativeTheme, shell, webContents } from 'electron'
+import { app, BrowserWindow, crashReporter, dialog, Menu, nativeTheme, shell, webContents, webFrameMain } from 'electron'
 import { resolveTheme } from '@agentmux/client-ui/theme'
 import { AgentMuxFileAgentSessionStore, defaultAgentMuxControlSocketPath, prepareProcessEnvironmentFromLoginShell, loginShellEnvironmentWarning } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
@@ -49,7 +49,7 @@ import { registerRendererCrashRecovery } from './renderer-crash-recovery.js'
 import { WindowGeometryStore } from './window-geometry-store.js'
 import { clampGeometryToVisibleArea, windowConstructorGeometry } from './window-geometry.js'
 import { liveVisibleAreas } from './window-visible-area.js'
-import { persistWindowGeometryForQuit, prepareWindowWorkbenchForQuit, registerWindowCloseCheckpoint, registerWindowStatePersistence, reportWorkbenchQuitFailure } from './window-state-persistence.js'
+import { persistWindowGeometryForQuit, prepareWindowWorkbenchForQuit, prepareWindowWorkbenchForUpdate, registerWindowCloseCheckpoint, registerWindowStatePersistence, reportWorkbenchQuitFailure } from './window-state-persistence.js'
 import { foregroundActionsForSecondInstance, instanceRoleFromLock } from './single-instance.js'
 import { singleFlight } from './single-flight.js'
 import { runOwnerDisposals } from './owner-disposal.js'
@@ -259,8 +259,7 @@ function startPrimaryInstance(): void {
       packagedRendererFilePath: packagedRendererPath
     })
     const appDocuments = new WorkbenchDocumentSources()
-    const commitAppDocument = (_event: unknown, url: string) => appDocuments.committed(url)
-    window.webContents.on('did-navigate', commitAppDocument)
+    appDocuments.observe(window.webContents, webFrameMain)
     const guardTopFrameNavigation = (event: TopFrameNavigationEvent): void => {
       if (event.isMainFrame && !appDocuments.allows(event.url)) event.preventDefault()
     }
@@ -349,10 +348,7 @@ function startPrimaryInstance(): void {
       rendererUpdates = new RendererUpdates({
         directory: join(app.getPath('userData'), 'renderer-updates'),
         bundled: join(import.meta.dirname, '../renderer'),
-        prepare: async () => {
-          await window.webContents.executeJavaScript('window.agentmuxPrepareRendererUpdate()')
-          window.webContents.session.flushStorageData()
-        },
+        prepare: () => prepareWindowWorkbenchForUpdate(window),
         load: loadPackagedRenderer,
         report: (error) => {
           const message = error instanceof Error ? error.message : String(error)

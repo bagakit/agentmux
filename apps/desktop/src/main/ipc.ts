@@ -1184,7 +1184,7 @@ export async function registerIpc(args: {
   handleWithEvent('mesh:openDevice', (event, target: unknown) => {
     const frame = event.senderFrame
     return openRemoteViewForDevices(args.runtime, target, undefined, link => {
-      if (frame && !frame.detached && isAppDocumentSender(event, contents, args.appDocumentSources())) frame.send('mesh:deviceConnected', link)
+      if (frame && isAppDocumentSender(event, contents, args.appDocumentSources())) frame.send('mesh:deviceConnected', link)
     })
   })
   handleWithEvent('mesh:resolveDeviceLink', (_event, url: string) => resolvePinnedMeshDeviceLink(url))
