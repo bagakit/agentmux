@@ -391,6 +391,12 @@ app.whenReady().then(async () => {
     await until('document.querySelector(".space-motes-heading [data-space-disclosure]")?.getAttribute("aria-expanded") === "true"')
     const savedDisclosure = await read('window.spaceTreeDisclosure()')
     const savedScroll = await read('document.querySelector(".space-tree").scrollTop')
+    const deviceStatus = () => read(`[...document.querySelectorAll('.space-devices-title button, .space-tree > .mesh-space-status summary')]
+      .filter(node => node.checkVisibility()).map(node => node.getAttribute('aria-label') ?? node.textContent)`)
+    const savedDeviceStatus = await deviceStatus()
+    assert.ok(savedDeviceStatus.includes('Refresh Mesh devices'))
+    const visibleMessages = () => read(`[...document.querySelectorAll('.space-tree-empty[role="status"]')]
+      .filter(node => node.getClientRects().length).map(node => node.textContent)`)
 
     await click('[aria-label="Find Spaces"]')
     await input('Input.insertText', { text: 'core' })
@@ -404,6 +410,11 @@ app.whenReady().then(async () => {
     }
     assert.equal(result.found.topicCount, 0)
     assert.ok(result.found.alpha && result.found.core, 'search reveals the original collapsed ancestor and its matching child')
+    assert.ok(result.found.core.box.y >= result.found.scroll.box.y && result.found.core.box.bottom <= result.found.scroll.box.bottom,
+      'the matching child is visible without scrolling the narrow rail')
+    assert.deepEqual(await deviceStatus(), savedDeviceStatus)
+    assert.deepEqual(await visibleMessages(), [], 'a Folder match suppresses all empty search notices')
+    assert.equal(await read('document.activeElement.matches(\'[aria-label="Find Spaces"]\')'), true)
     assert.deepEqual(await read('window.spaceTreeDisclosure()'), savedDisclosure)
     await capture('found.png')
     await click('[data-workspace-id="core"]')
@@ -425,6 +436,13 @@ app.whenReady().then(async () => {
     assert.deepEqual(await read('window.spaceTreeDisclosure()'), savedDisclosure)
     assert.equal(await read('document.querySelector(".space-tree").scrollTop'), savedScroll)
     assert.ok(!await read('!!document.querySelector(\'[data-workspace-id="alpha"]\')'))
+    await input('Input.insertText', { text: 'Release coordinator' })
+    await until('document.querySelector(".space-mote-row strong")?.textContent === "Release coordinator"')
+    assert.equal(await read('document.querySelectorAll(".space-device, .space-topic-row").length'), 0)
+    assert.deepEqual(await visibleMessages(), [], 'a Mote-only match suppresses the empty search notice')
+    await capture('found-mote.png')
+    await press('Escape')
+    await until('document.querySelector(\'[aria-label="Find Spaces"]\').value === ""')
     await input('Input.insertText', { text: 'Release planning' })
     await until('!!document.querySelector("[data-space-nav][data-project-entry-space]") && !document.querySelector("[data-workspace-id]")')
     result.topicSearch = await read('(() => { const row = document.querySelector("[data-space-nav][data-project-entry-space]"); return { title:row.querySelector("strong")?.textContent ?? "", count:row.closest(".project-rail-row-shell").querySelector(".project-topic-overview")?.textContent ?? "", label:row.getAttribute("aria-label"), topicRows:document.querySelectorAll(".space-topic-row").length, pinnedRows:document.querySelectorAll("[data-space-pin-owner=\\"__scratch__\\"]").length, pinnedParent:document.querySelector("[data-space-pin-owner=\\"__scratch__\\"]")?.dataset.spaceParent } })()')
@@ -432,6 +450,7 @@ app.whenReady().then(async () => {
     assert.equal(result.topicSearch.count, '13')
     assert.equal(result.topicSearch.label, 'Knowledge overview · 13 Topics')
     assert.equal(result.topicSearch.topicRows, 1)
+    assert.deepEqual(await visibleMessages(), [])
     assert.deepEqual(await read(`[...document.querySelectorAll('.space-topic-row')].map(row => ({
       title: row.querySelector('strong')?.textContent, id: row.dataset.spaceNav, parent: row.dataset.spaceParent
     }))`), [{ title: 'Release planning and decisions', id: 'topic-match:managed:view:0', parent: 'space:topics' }])
@@ -445,7 +464,9 @@ app.whenReady().then(async () => {
     await click('[aria-label="Clear Space search"]')
     await until('document.querySelector(\'[aria-label="Find Spaces"]\').value === ""')
     await input('Input.insertText', { text: 'nothing-available' })
-    await until('document.querySelectorAll(".space-tree-empty").length === 2')
+    await until('document.querySelectorAll(".space-device, .space-mote-row, .space-topic-row").length === 0')
+    assert.deepEqual(await visibleMessages(), ['No matches in loaded Spaces'])
+    assert.deepEqual(await deviceStatus(), savedDeviceStatus)
     assert.equal(await read('document.querySelectorAll(".space-topic-row, [data-workspace-id]").length'), 0)
     await capture('no-results.png')
     await click('[aria-label="Clear Space search"]')
