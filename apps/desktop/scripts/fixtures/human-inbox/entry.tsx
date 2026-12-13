@@ -27,16 +27,41 @@ const events = texts.map((text, i) => ({ id: 'message-' + i, at: now - (6 - i) *
 const details = { adapterId: 'feishu-cli', accountId: 'tenant:project-studio:research-team:desktop:ou_11111111111111111111111111111111',
   channelId: 'oc_design_123456789abcdef123456789abcdef' }
 const savedSpan = { earliestAt: now - 1800000, latestAt: now - 600000 }
-const design = { ...base, selfSenderId: 'ou_11111111111111111111111111111111', source: details, collectedAt: now, displayName: '设计共创 · Design studio',
+// Synthetic local images exercise the normal pixel and Content Security Policy paths.
+function sample(width: number, height: number, color: string, word: string) {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')!
+  const fill = ctx.createLinearGradient(0, 0, width, height)
+  fill.addColorStop(0, color)
+  fill.addColorStop(1, '#19384b')
+  ctx.fillStyle = fill
+  ctx.fillRect(0, 0, width, height)
+  ctx.textAlign = 'center'
+  ctx.fillStyle = 'white'
+  ctx.font = 'bold ' + (width === height ? 36 : 62) + 'px sans-serif'
+  ctx.fillText(word, width / 2, height / 2 + 10)
+  return canvas.toDataURL()
+}
+const art = sample(760, 310, '#7687f6', 'SPRING  /  26')
+const design = { ...base, avatarDataUrl: sample(64,64,'#ee9369','✦'), selfSenderId: 'ou_11111111111111111111111111111111', source: details, collectedAt: now, displayName: '设计共创 · Design studio',
   savedSpan: { earliestAt: events[0]!.at - 60000, latestAt: events[0]!.at } }
 const original = { ...events[0]!, senderId: design.selfSenderId, text: '上周讨论的海报已经定稿，今晚可以看成品。', sequence: 4 }
 const withheld = { ...original, retained: 'metadata' as const, text: '' }
 const previous = [1, 2].map(index => ({ ...withheld, id: 'design-' + index,
-  sequence: withheld.sequence - index, at: withheld.at - 30000 * index }))
+  ...(index === 1 && { senderId: 'ou_456' }), sequence: withheld.sequence - index, at: withheld.at - 30000 * index }))
 let full = false
+let pending: { from: number; to: number } | undefined
+const recovered = [original, { ...previous[0]!, retained: undefined, senderId: 'ou_456', senderName: 'Jane', kind: 'post',
+  text: '{"content":[]}', resources: ['img_poster', 'file_brief'], parts: [
+    { kind: 'text', text: '这是修订后的主视觉。' }, { kind: 'link', href: 'https://example.org/brief', text: '设计说明' },
+    { kind: 'image', resourceId: 'img_poster' }, { kind: 'file', resourceId: 'file_brief', name: 'Brief.pdf' }
+  ] }, { ...previous[1]!, retained: undefined, text: '今天可以同步一下新版本吗？' }]
+const failed = () => ({ ...design, revision: 'retry', range: pending, coverage: 'partial' as const, issue: 'Message page unavailable. Retry this page to resume your import.' })
 let imported = false
 const rows: UserContextResultMap['context.sources']['sources'] = [
-  { ...base, source, savedSpan, collectedAt: now, continuous: true, latest: events[0]!, displayName: 'Launch planning' },
+  { ...base, avatarDataUrl: sample(64,64,'#69c4af','↗'), selfSenderId: account.accountId, source, savedSpan, collectedAt: now, continuous: true, latest: events[0]!, displayName: 'Launch planning' },
   { ...base, source: { adapterId:'slack', accountId:'Workspace A', channelId:'C103' }, collectedAt: now, displayName: 'Research',
     latest: { ...events[0]!, text: 'Three interviews scheduled for Thursday', sequence: 5, at: now - 6200000 } },
   { ...design, retention: 'metadata', latest: withheld },
@@ -53,11 +78,11 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   if (method === 'context.sources') {
     const sources = collected ? [{ ...newlySaved, latest: second }, ...rows] : rows
     const list = sources.map(row => row.source.channelId === details.channelId && full ?
-      { ...design, latest: imported ? original : withheld, revision: imported ? 'v3' : 'v2' } : row)
+      pending ? { ...failed(), latest: withheld } : { ...design, latest: imported ? original : withheld, revision: imported ? 'v3' : 'v2' } : row)
     data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
   }
   else if (method === 'context.history' && 'source' in input && input.source) data = { source: input.source, next: null,
-    events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId ? [imported ? original : withheld, ...previous] : collected && input.source.channelId === 'oc_new' ? [second] : [] }
+    events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId ? imported ? recovered : [withheld, ...previous] : collected && input.source.channelId === 'oc_new' ? [second] : [] }
   else if (method === 'context.accounts' && 'adapterId' in input) {
     if (input.adapterId !== account.adapterId)
       return new Promise<UserContextResultMap[M]>(() => {})
@@ -71,10 +96,20 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     full = true
     data = { ...design, revision: 'v2' }
   } else if (method === 'context.collect' && 'source' in input && input.source?.channelId === details.channelId) {
-    if (!full || !('range' in input) || !input.range || input.range.to - input.range.from !== 604800000 ||
-      !('expectedRevision' in input) || input.expectedRevision !== 'v2') throw Error('Expected an explicit week using the new revision')
-    imported = true
-    data = { ...design, revision: 'v3', range: input.range, page: { received: 1, written: 1 } }
+    if (pending) {
+      if ('range' in input || !('expectedRevision' in input) || input.expectedRevision !== 'retry') throw Error('Expected original page')
+      imported = true
+      data = { ...design, revision: 'v3', range: pending, page: { received: 3, written: 3 } }
+      pending = undefined
+    } else {
+      if (!full || !('range' in input) || !input.range || input.range.to - input.range.from !== 604800000 ||
+        !('expectedRevision' in input) || input.expectedRevision !== 'v2') throw Error('Expected an explicit week using the new revision')
+      pending = input.range
+      data = failed()
+    }
+  } else if (method === 'context.resource' && 'resourceId' in input && input.resourceId === 'img_poster' &&
+    input.source.channelId === details.channelId && input.sequence === 3) {
+    data = { ...input, mimeType: 'image/png', base64: art.split(',')[1] }
   } else if (method === 'context.source') data = other
   else if (method === 'context.collect') {
     collected = true
@@ -82,7 +117,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   } else throw Error('Unexpected operation ' + method)
   return structuredClone(data) as UserContextResultMap[M]
 }
-const proof = { calls, errors: [] as string[], reset() { calls.length = 0; collected = false; full = false; imported = false; render(++generation) },
+const proof = { calls, errors: [] as string[], reset() { calls.length = 0; pending = undefined; collected = false; full = false; imported = false; render(++generation) },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) } }
 Object.assign(window, { inboxProof: proof })
 window.addEventListener('error', event => proof.errors.push(event.message))

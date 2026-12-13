@@ -21,8 +21,8 @@ app.whenReady().then(async () => {
     win.showInactive(); win.focus(); win.webContents.focus()
     await until('document.hasFocus()')
     assert.deepEqual(await read('window.inboxProof.calls'), [])
-    for (const width of [1360, 480]) {
-      win.setContentSize(width, 890)
+    for (const width of [1360, 1028, 480]) {
+      win.setContentSize(width, width === 1028 ? 664 : 890)
       await until('innerWidth===' + width)
       await read('window.inboxProof.reset()')
       async function capture(name) {
@@ -54,7 +54,7 @@ app.whenReady().then(async () => {
       await capture('matches')
       if (width < 720) await click('[aria-label="Back to conversations"]')
       await click('js:[...document.querySelectorAll(".hi-row")].find(b=>b.textContent.includes("Design studio"))')
-      await until('document.querySelector(".hi-log")?.textContent.includes("Details only")')
+      await until('document.querySelector(".hi-log")?.textContent.includes("Message text unavailable")')
       assert.equal(await read('document.querySelectorAll(".hi-log .hi-message").length'), 0)
       await capture('metadata')
       await click(button('Show details'))
@@ -82,8 +82,18 @@ app.whenReady().then(async () => {
       }
       assert.equal(await read('window.inboxProof.calls.includes("context.source")'), false)
       await click(button('Enable full messages and import'))
+      await until('document.querySelector(".hi-receipt[role=alert]")?.textContent.includes("Retry this page")')
+      assert.equal(await read('document.querySelectorAll(".hi-receipt").length'), 1)
+      await capture('retry')
+      await click(button('Retry page'))
       await until('document.querySelector(".hi-log")?.textContent.includes("海报已经定稿")')
       assert.ok(await read('document.querySelector(".hi-log")?.textContent.includes("You")'))
+      assert.ok(await read('document.querySelector(".hi-room .hi-avatar")?.naturalWidth > 0'))
+      assert.ok(await read('document.querySelector(".hi-log [role=link]")?.title.includes("example.org")'))
+      assert.ok(await read('document.querySelector(".hi-log")?.textContent.includes("Brief.pdf")'))
+      assert.ok(await read('!window.inboxProof.calls.includes("context.resource")'))
+      await click(button('View image'))
+      await until('document.querySelector(".hi-log img")?.naturalWidth === 760')
       await capture('restored')
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
@@ -114,7 +124,7 @@ app.whenReady().then(async () => {
       const calls = await read('window.inboxProof.calls')
       // Directories for browsing and changing accounts, plus the wide-screen draft round trip. One explicit account lookup.
       assert.equal(calls.filter(method => method === 'context.accounts').length, 3 + 1 + 3 + (width > 720 ? 3 : 0))
-      assert.deepEqual(calls.filter(method => /^(context\.collect|context\.source)$/.test(method)), ['context.source', 'context.collect', 'context.source', 'context.collect'])
+      assert.deepEqual(calls.filter(method => /^(context\.collect|context\.source)$/.test(method)), ['context.source', 'context.collect', 'context.collect', 'context.source', 'context.collect'])
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
     }
