@@ -6,9 +6,9 @@ import { goalPlanWorkRoles, type GoalPlanWorkRole } from './relations.js'
 import { delegationWorkerHostId, type GoalPlanPredecessor } from './delegations.js'
 import { goalTicketStep, type GoalTicketStep } from './goal-patrol.js'
 import { currentGoalWorkStatus, latestDemandProgress } from './responsibility.js'
-import { currentGoalGrounding, goalScopeReview, goalPlanNeedsResult } from './goal-grounding.js'
+import { currentGoalGrounding, goalResultScope, goalScopeReview, goalPlanNeedsResult } from './goal-grounding.js'
 import { goalCloseoutHandoff } from './discussion.js'
-import { goalPlanReviewState, pendingGoalDecision } from './goals.js'
+import { goalReviewFacts } from './goals.js'
 
 export type GoalActiveNode = {
   nodeId: string
@@ -24,7 +24,7 @@ export type GoalActiveNode = {
 export type GoalActivePlan = Pick<Demand, 'title' | 'projectId' | 'projectName'> & {
   done: number
   total: number
-  resultState?: Exclude<ReturnType<typeof goalPlanReviewState>, 'accepted' | undefined> | 'mote-verifying' | 'handoff-unconfirmed' | 'awaiting-decision'
+  resultState?: Exclude<ReturnType<typeof goalReviewFacts>['step'], 'accepted' | undefined>
   role?: GoalPlanWorkRole
   goalId: string
   goalUpdatedAt: number
@@ -52,12 +52,11 @@ function activePlan(goal: Demand): GoalActivePlan | null {
   let resultState: GoalActivePlan['resultState']
   if (goalPlanNeedsResult(goal, projection) && currentGoalWorkStatus(goal, projection) === 'in_review') {
     const result = currentGoalGrounding(goal, projection)
-    const review = goalPlanReviewState('in_review', goal.alignment, result)
-    const handoff = review === 'awaiting-acceptance' && !result?.checks.some(check => check.outcome === 'gap')
-      ? goalCloseoutHandoff(goal) : undefined
-    if (review !== 'accepted' && pendingGoalDecision(goal)) resultState = 'awaiting-decision'
-    else if (handoff) resultState = handoff.delivery === 'confirmed' ? 'mote-verifying' : 'handoff-unconfirmed'
-    else if (review !== 'accepted') resultState = review
+    const { step } = goalReviewFacts({
+      status: 'in_review', alignment: goal.alignment, grounding: result, resultScope: goalResultScope(goal, result),
+      closeoutHandoff: goalCloseoutHandoff(goal), ...(goal.decisionRequests ? { decisionRequests: goal.decisionRequests } : {})
+    })
+    if (step !== 'accepted') resultState = step
   }
   if (!nodes.length && !resultState) return null
   return { goalId: goal.id, goalUpdatedAt: goal.updatedAt, title: goal.title, projectId: goal.projectId,
@@ -65,7 +64,7 @@ function activePlan(goal: Demand): GoalActivePlan | null {
 }
 
 // The cache is disposable. A stale shape takes the existing index repair path, never a change to a Goal.
-const projectionKey = (generation: string) => 'ticket-review-decision:' + generation
+const projectionKey = (generation: string) => 'ticket-scope-review:' + generation
 
 /** Only a projection of the original snapshot. A generation is published in the same transaction as its rows. */
 export class GoalActiveIndex {

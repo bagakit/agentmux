@@ -203,6 +203,11 @@ type OperationKeys<T> = T extends object ? {
 type GoalWriteParams<M extends 'goal.create' | 'goal.update'> = GoalKeys<Omit<BusinessParams<M>, 'decision'>> & {
   decision?: Omit<import('./control.js').AgentMuxDemandDecision, 'recordedAt' | 'sourceSessionId'>
 }
+// Preserve the original operation identity for requests whose receipt is needed on retry.
+type DiscussionParams<T> = T extends { verificationTarget: unknown } | { mode: 'closeout' }
+  ? T & { operationId: string } : T
+type GoalAcceptanceParams = Omit<GoalKeys<BusinessParams<'goal.accept'>>, 'finish' | 'expectedWorkRound'> & (
+  { finish: true; operationId: string; expectedWorkRound: number } | { finish?: false; expectedWorkRound?: never })
 type ControlParams<M extends ControlMethod> = M extends 'space.inspect'
   ? import('./space-control.js').AgentMuxSpaceAppearanceSelection | { target: import('./space-control.js').AgentMuxSpaceSelector | { operationId: string }; presentation?: import('./space-control.js').AgentMuxSpacePresentationSelection }
   : M extends 'space.mote.preferences.save' ? import('./mote/preferences.js').MotePreferencesSaveParams
@@ -212,7 +217,9 @@ type ControlParams<M extends ControlMethod> = M extends 'space.inspect'
       confirmation?: import('./control.js').AgentMuxDemandDecision['confirmation']; wikiVersion?: string }
   : M extends 'goal.update' ? GoalWriteParams<M>
   : M extends 'goal.focus' ? { goalId: string; runtimeId?: string; namespace?: string; section?: 'plan'; nodeId?: string; bound?: true; input?: 'preserve' | 'target' }
-  : M extends 'goal.activity.append' | 'goal.activity.inspect' | 'goal.decision' | 'goal.close' ? GoalKeys<BusinessParams<M>> & { operationId: string }
+  : M extends 'goal.discuss' ? DiscussionParams<GoalKeys<BusinessParams<M>>>
+  : M extends 'goal.accept' ? GoalAcceptanceParams
+  : M extends 'goal.patrol.all' | 'goal.activity.append' | 'goal.activity.inspect' | 'goal.decision' | 'goal.close' ? GoalKeys<BusinessParams<M>> & { operationId: string }
   : M extends 'settings.browser-links.forget' ? { input: unknown }
   : M extends 'settings.prompts.inspect' ? { id: string; keyword?: never } | { keyword: string; id?: never }
   : M extends 'settings.executors.inspect' | 'settings.themes.inspect' | 'settings.derived-actions.inspect' ? { id: string }

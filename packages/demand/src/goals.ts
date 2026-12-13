@@ -1,7 +1,8 @@
 /** Pure Goal facts and validation. Safe to consume from a browser. */
 import { deriveObjectId } from '@agentmux/identity'
 import { parseDemandEvidence, type DemandEvidence } from './evidence.js'
-import type { DemandStatus } from './demand-types.js'
+import type { Demand, DemandStatus } from './demand-types.js'
+import { pendingGoalDecision } from './goal-decision.js'
 export { parseDemandEvidence, demandEvidenceText, demandEvidenceLabel, type DemandEvidence, type DemandFileEvidence } from './evidence.js'
 export * from './goal-decision.js'
 export type DemandCriterion = { id: string; text: string }
@@ -238,6 +239,45 @@ export function goalPlanReviewState(status: DemandStatus,
   if (isCurrentGroundingAccepted(alignment, grounding)) return 'accepted'
   if (!grounding) return 'awaiting-report'
   return groundingAcceptanceIssue(alignment, grounding, true) ? 'awaiting-evidence' : 'awaiting-acceptance'
+}
+
+type GoalReviewInput = Pick<Demand, 'decisionRequests'> & {
+  status: DemandStatus
+  alignment?: DemandAlignment | undefined
+  grounding?: DemandGrounding | undefined
+  resultScope?: import('./goal-grounding.js').GoalResultScope | undefined
+  closeoutHandoff?: GoalCloseoutHandoff | undefined
+}
+
+/** A person can decide these outstanding results. The owner validates the actual reasons on write. */
+export function goalUnknownResultsForClosure({ status, alignment, grounding }: GoalReviewInput) {
+  if (status !== 'in_review' || !grounding || isCurrentGroundingAccepted(alignment, grounding)) return []
+  const unknown = grounding.checks.filter(check => check.outcome === 'unknown')
+  return unknown.length && groundingAcceptanceIssue(alignment, grounding, true, unknown.map(({ criterionId }) => ({ criterionId, reason: '' }))) === null ? unknown : []
+}
+
+/** Provenance follows a single submission. Never infer coverage from the wording of a report. */
+function goalTicketOnlyChecks({ grounding, resultScope, alignment }: GoalReviewInput) {
+  return grounding && grounding.acceptedAt === null && grounding.alignmentRevision === alignment?.revision &&
+    resultScope?.submissionId === grounding.submissionId ? resultScope.ticketOnly : []
+}
+
+/** The report, not the delivery count, determines the review path in every view. */
+export function goalReviewFacts(goal: GoalReviewInput) {
+  const { alignment, grounding, status, closeoutHandoff } = goal
+  const gaps = grounding?.checks.reduce((count, check) => count + Number(check.outcome === 'gap'), 0) ?? 0
+  const unknown = goalUnknownResultsForClosure(goal)
+  const ticketOnly = goalTicketOnlyChecks(goal)
+  const planReview = goalPlanReviewState(status, alignment, grounding)
+  const ready = planReview ? planReview === 'awaiting-acceptance'
+    : Boolean(status !== 'done' && grounding && groundingAcceptanceIssue(alignment, grounding, true) === null)
+  // A pending decision or an existing handoff changes what to show, never what the owner may accept.
+  const step = !planReview || planReview === 'accepted' ? planReview
+    : pendingGoalDecision(goal) ? 'awaiting-decision'
+    : planReview !== 'awaiting-acceptance' || gaps ? planReview
+    : closeoutHandoff ? closeoutHandoff.delivery === 'confirmed' ? 'mote-verifying' : 'handoff-unconfirmed'
+    : ticketOnly.length ? 'verify-scope' : planReview
+  return { gaps, unknown, ticketOnly, planReview, ready, step, checkScope: step === 'verify-scope' } as const
 }
 
 function record(value: unknown, label: string, keys: readonly string[], optional: readonly string[] = []): Record<string, unknown> {

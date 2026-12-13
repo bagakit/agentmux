@@ -278,7 +278,7 @@ import type { AgentMuxDemand, AgentMuxDemandDecision } from '@agentmux/core/cont
 import type { AgentCapabilities, AgentCatalogEntry, AgentMuxInteractionResponse } from '@agentmux/core'
 import { EMPTY_LAUNCHER_OPTIONS, updateLauncherOption, type LauncherOptionDrafts, type LauncherProviderOptions } from './lib/launcher-option-draft'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
-import { primaryMoteExecutorChoice } from './lib/primary-mote-executor'
+import { newMoteExecutorChoice } from './lib/primary-mote-executor'
 import { requestMoteGroupFloatingOpen, requestPmoTeamsTopicFloatingOpen, readPmoTeamsTopicFloatingState, subscribePmoTeamsTopicFloatingState, initializeMoteFloatingPreferences, moteFloatingUnreadEditsPending, reconcileMoteRegionClose } from './lib/pmo-teams-topic-floating'
 import { validateAgentPromptCondition, type AgentPromptCondition } from '@agentmux/core/prompt-condition'
 import type {
@@ -7857,10 +7857,10 @@ async function openGoalPmo(demandId: string, mode: 'open' | GoalDiscussionTaskMo
     if (key !== null && held !== useAppStore.getState().goalDiscussionRequests[key])
       throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The original request changed. Check its status first.')
   }
-  // A launcher preference can bootstrap an empty Mote. It cannot override the
-  // Host's original conversation or its saved preference.
+  // Only suggest the launcher choice for an empty Mote. Its active Tab might be a
+  // one-off verifier. The Host resolves saved preferences and original bots first.
   const initialExecutorId = mode === 'plan' || options?.verificationTarget || held !== undefined
-    ? undefined : primaryMoteExecutorChoice(state).executorId
+    ? undefined : newMoteExecutorChoice(state).executorId
   const goal = state.demands[demandId], originalCloseout = mode === 'closeout' ? goal?.closeoutHandoff : undefined
   const expectedCloseoutBasis = mode === 'closeout' ? originalCloseout?.basis ?? goal?.closureBasis : undefined
   const request = held === undefined || options?.newRequest

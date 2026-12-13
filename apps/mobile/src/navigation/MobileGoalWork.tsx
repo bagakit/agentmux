@@ -5,7 +5,7 @@ import { TextInput } from '@agentmux/client-ui/input'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { MobileGoalEvidence } from '../goals/MobileGoalEvidence'
-import { mobileGoalConclusion, mobileGoalClosedUnverified, mobileGoalOutcome } from '../goals/presentation'
+import { mobileGoalConclusion, mobileGoalReport } from '../goals/presentation'
 import type { AgentMuxRpcGoal, ContinuousProgressLoop } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { getDeviceWorkface, type GoalWorkSelection, type MobileGoalOperation } from '../recovery/device-workface'
@@ -148,17 +148,18 @@ export function MobileGoalWork({ client, agentSessionId, connected, visible }: {
   }
 
   const conclusion = actual?.goal ? goalConclusion(actual.goal) : undefined
+  const report = actual?.goal && mobileGoalReport(actual.goal)
   const grounding = actual?.goal?.grounding
   const alignment = actual?.goal?.alignment
   const closingReasons = new Map(grounding?.unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
   const goalResults = actual?.goal ? (<section key="results" className="mobile-goal-section"><h2><SemanticIcon name="object.goal" size={16} />成果与验收</h2>
     {grounding ? <>
       <p className="mobile-goal-summary">{grounding.summary}</p>
-      <p className="mobile-goal-meta">{grounding.unknownDecision ? mobileGoalClosedUnverified : grounding.acceptedAt != null ? '已由人确认验收' : '成果已提交，等待人验收'}
+      <p className="mobile-goal-meta">{report?.status}
         {' · '}范围 v{grounding.alignmentRevision}{alignment?.revision !== grounding.alignmentRevision ? '（与当前范围不同）' : ''}</p>
       {grounding.checks.map(item => <div className="mobile-goal-result" key={item.criterionId}>
         <strong>{(alignment?.revision === grounding.alignmentRevision ? alignment.criteria.find(criterion => criterion.id === item.criterionId)?.text : undefined) ?? item.criterionId}</strong>
-        <small>{mobileGoalOutcome[item.outcome]}</small><p>{item.note}</p>
+        <small>{report?.outcome(item)}</small><p>{item.note}</p>
         {closingReasons.has(item.criterionId) && <p>结案原因 · {closingReasons.get(item.criterionId)}</p>}
         <MobileGoalEvidence evidence={item.evidence} client={client} />
       </div>)}

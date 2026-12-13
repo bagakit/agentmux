@@ -1,7 +1,8 @@
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { Demand } from '@agentmux/demand/types'
-import { currentGoalGrounding, goalScopeReview, goalPlanNeedsResult } from '@agentmux/demand/goal-grounding'
-import { goalPlanReviewState, goalWorkEnded, isDemandEvidenceReference, pendingGoalDecision } from '@agentmux/demand/goals'
+import { goalCloseoutHandoff } from '@agentmux/demand/discussion'
+import { currentGoalGrounding, goalResultScope, goalScopeReview, goalPlanNeedsResult } from '@agentmux/demand/goal-grounding'
+import { goalReviewFacts, goalWorkEnded, isDemandEvidenceReference, pendingGoalDecision } from '@agentmux/demand/goals'
 import { createHash } from 'node:crypto'
 import { goalTicketStep, type GoalTicketStep } from '@agentmux/demand/goal-patrol'
 import type { GoalResponsibilityObservation } from '@agentmux/core/goal-responsibility'
@@ -58,7 +59,7 @@ export async function readContinuousProgressTaskSource(source: ContinuousProgres
 }
 
 export type GoalProgressRecord = Pick<Demand, 'id' | 'title' | 'description' | 'status' | 'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId' |
-  'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'decisionRequests' | 'grounding' | 'acceptedGroundingSource'>
+  'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'decisionRequests' | 'grounding' | 'acceptedGroundingSource' | 'closures' | 'cancelledAt' | 'discussionInputs'> & Partial<Pick<Demand, 'projectId' | 'participations'>>
 export type GoalProgressReader = (goalId: string) => Promise<GoalProgressRecord | null>
 export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; goalResultCheck?: string; goalRecoveryCheck?: string; pauseReason?: 'goal-wait' }
 
@@ -105,10 +106,19 @@ type GoalSource = Extract<ContinuousProgressTaskSource, { kind: 'goal' }>
 /** A report rewrite does not make the same set of signed deliveries a new request. */
 function goalResultProgress(prefix: string, goal: GoalProgressRecord, source: GoalSource, lastCheck?: string, projection?: GoalPlanProjection): GoalProgressDecision {
   const result = currentGoalGrounding(goal, projection)
-  const state = goalPlanReviewState(currentGoalWorkStatus(goal, projection), goal.alignment, result)
+  const { projectId, participations } = goal
+  const closeoutHandoff = projectId !== undefined && participations && goal.discussionInputs?.length
+    ? goalCloseoutHandoff({ ...goal, projectId, participations }) : undefined
+  const { step: state } = goalReviewFacts({
+    status: currentGoalWorkStatus(goal, projection), alignment: goal.alignment, grounding: result,
+    resultScope: goalResultScope(goal, result), closeoutHandoff
+  })
   const wait = (reason: string): GoalProgressDecision => ({ action: 'pause', pauseReason: 'goal-wait', reason: prefix + reason })
   if (!state) return wait('Inspect the original Goal status before reviewing the delivery.')
   if (state === 'accepted') return wait('The current results have been accepted.')
+  if (state === 'mote-verifying') return wait('Waiting for Mote to verify the Goal results.')
+  if (state === 'handoff-unconfirmed') return wait('Check the original Mote handoff before sending again.')
+  if (state === 'verify-scope') return wait('Tickets passed. Check their coverage against the full Goal.')
   if (state === 'awaiting-acceptance') return wait('Waiting for a person to accept the Goal results.')
 
   // Scope is also fenced by the original Loop owner. Do not key on title, activity, plan revision

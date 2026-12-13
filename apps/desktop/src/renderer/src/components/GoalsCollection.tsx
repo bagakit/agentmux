@@ -33,7 +33,7 @@ const CopiedIcon = semanticIconComponent('status.copied')
 const AlertIcon = semanticIconComponent('status.warning')
 const UnknownIcon = semanticIconComponent('status.unknown')
 const COMPACT_STAGE_LABELS: Record<GoalStage, string> = {
-  define: 'Define', agents: 'Agents', you: 'You', finished: 'Done', attention: 'Attn', unknown: 'Unk'
+  define: 'Define', agents: 'Agents', you: 'You', finished: GOAL_GROUP_LABELS.finished, attention: 'Attn', unknown: 'Unk'
 }
 /** The four lifecycle reading positions and the two independent conditions all use the list's owner-derived grouping. */
 export function GoalBoardWorkflow({ groups, selected, compact = false, onSelect }: { groups: readonly GoalGroup[]; selected: GoalStage | null; compact?: boolean; onSelect(stage: GoalStage | null): void }) {

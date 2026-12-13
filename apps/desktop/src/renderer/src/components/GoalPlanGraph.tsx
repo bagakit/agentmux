@@ -4,7 +4,7 @@ import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import { goalPlanAttemptState, type GoalPlanAttemptState, type GoalPlanNodeProjection } from '@agentmux/demand/goal-plan'
-import { goalConclusion, goalPlanReviewState } from '@agentmux/demand/goals'
+import { goalConclusion, goalReviewFacts } from '@agentmux/demand/goals'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { demandAgentReferenceLabel, goalSupervisorHostWitnesses, type DemandAgentReference } from '@agentmux/demand/relations'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
@@ -54,11 +54,17 @@ const finishIcons = {
   Closed: semanticIconComponent('status.completed'),
   'Report needed': semanticIconComponent('status.queued'),
   'Evidence needed': semanticIconComponent('status.unknown'),
+  'Decision needed': semanticIconComponent('action.review-source'),
+  'Mote verifying': semanticIconComponent('status.queued'),
+  'Handoff unconfirmed': semanticIconComponent('status.unknown'),
+  'Check coverage': semanticIconComponent('action.review-source'),
   'Awaiting acceptance': semanticIconComponent('action.review-source'),
   Accepted: semanticIconComponent('action.review-source'),
   Pending: semanticIconComponent('status.queued')
 }
 const planFinishLabels = {
+  'awaiting-decision': 'Decision needed', 'verify-scope': 'Check coverage',
+  'mote-verifying': 'Mote verifying', 'handoff-unconfirmed': 'Handoff unconfirmed',
   'awaiting-report': 'Report needed', 'awaiting-evidence': 'Evidence needed', 'awaiting-acceptance': 'Awaiting acceptance', accepted: 'Accepted'
 } as const
 
@@ -557,7 +563,7 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
   const reviewNoticeKey = JSON.stringify([demand.id, reviewKey])
   const { progress } = projection
   const conclusion = goalConclusion(demand)
-  const review = goalPlanReviewState(demand.status, demand.alignment, demand.grounding)
+  const { step: review } = goalReviewFacts(demand)
   const finishState = conclusion.kind === 'closed' ? 'Closed' : conclusion.kind === 'cancelled' ? 'Cancelled'
     : conclusion.kind === 'marked-done' || conclusion.kind === 'finished-unverified' ? 'Unverified'
     : conclusion.kind === 'finished-with-gaps' ? 'Closed with gaps' : conclusion.kind === 'finished' ? 'Succeeded'

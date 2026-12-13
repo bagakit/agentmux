@@ -85,7 +85,21 @@ export function createHostGoalDiscussions(options: {
     if (!executorId) {
       const reference = defaults.conversation
       const tabs = new Set(state.graph.tabs.filter(tab => tab.zoneId === zones[0]!.zoneId).map(tab => tab.tabId))
-      const regions = state.graph.regions.filter(region => region.kind === 'agent' && region.agentSessionId && tabs.has(region.tabId))
+      const candidates = state.graph.regions.filter(region => region.kind === 'agent' && region.agentSessionId && tabs.has(region.tabId))
+      // Only infer a bot when there is no explicit preference. A one-off check occupies a
+      // real Region but does not contribute a default, even for a different Goal after restart.
+      const operations = reference ? [] : candidates.flatMap(region => region.creationOperationId ? [region.creationOperationId] : [])
+      const sources = operations.length ? await options.demands.discussionCreationSources(operations) : undefined
+      const regions = sources ? candidates.filter(region => {
+        const id = region.creationOperationId
+        if (!id) return true
+        const source = sources.get(id)
+        if (source?.kind !== 'verification') return true
+        const record = spatialAgentOpenRecord(state.graph, id)
+        return !record || record.agentSessionId !== region.agentSessionId || record.execution.hostId !== region.execution?.hostId ||
+          record.address.tabId !== region.tabId || record.address.regionId !== region.regionId || record.executorId !== source.intent.executorId ||
+          record.address.spaceId !== source.intent.spaceId || record.address.zoneId !== source.intent.zoneId
+      }) : candidates
       const exact = reference ? regions.filter(region => reference.hostId === 'local' && region.tabId === reference.tabId && region.regionId === reference.regionId && region.agentSessionId === reference.sessionId &&
         state.graph.layouts[reference.displayWorkspaceId]?.groups.some(group => group.id === reference.groupId && group.tabOrder.includes(reference.tabId))) : regions
       if (!regions.length && !reference && (choice || initial)) executorId = choice ?? initial!
@@ -189,13 +203,10 @@ export function createHostGoalDiscussions(options: {
       // public content fields cannot declare a Goal role or source.
       const check = request.requestId.startsWith('goal_verify_')
       if (!check && !request.requestId.startsWith('goal_pmo_create_')) return undefined
-      const goals = await options.demands.list()
-      const matches = check
-        ? goals.flatMap(goal => goal.verificationCreations?.filter(item => item.operationId === request.requestId).map(item => item.intent) ?? [])
-        : goals.flatMap(goal => goal.discussionOperationId === request.requestId && goal.discussionIntent ? [goal.discussionIntent] : [])
-      if (matches.length > 1) return unavailable('The original discussion operation has ambiguous Goal provenance.')
-      if (!matches.length) return undefined
-      const original = matches[0]!
+      const source = (await options.demands.discussionCreationSources([request.requestId])).get(request.requestId)
+      if (source === null) return unavailable('The original discussion operation has ambiguous Goal provenance.')
+      if (!source || source.kind !== (check ? 'verification' : 'discussion')) return undefined
+      const original = source.intent
       const frozenRequestMatches = !(request.content.kind !== 'new-agent' || request.content.executorId !== original.executorId || request.content.prompt !== original.prompt ||
           request.content.inputEpoch !== original.inputEpoch || request.content.inputRuntimeId !== original.inputRuntimeId || Object.keys(request.content).some(key => !['kind','executorId','prompt','inputEpoch','inputRuntimeId'].includes(key)) || request.destination.spaceId !== original.spaceId || request.destination.zoneId !== original.zoneId ||
           request.destination.newTab !== true || Object.keys(request.destination).some(key => !['spaceId','zoneId','newTab'].includes(key)) || request.focus !== false || request.caller?.agentSessionId !== original.callerAgentSessionId)

@@ -371,7 +371,7 @@ function parseGoalActivePlanResult(value: unknown, input: GoalActivePlanQuery): 
         done < 0 || done > total || !Array.isArray(summary.nodes) || summary.nodes.length > total - done ||
         (resultState === undefined ? !summary.nodes.length : input.view !== 'manage' || done !== total)) return invalid()
     if (resultState !== undefined &&
-          (resultState !== 'awaiting-acceptance' && resultState !== 'awaiting-report' && resultState !== 'awaiting-decision' && resultState !== 'awaiting-evidence' &&
+          (resultState !== 'verify-scope' && resultState !== 'awaiting-acceptance' && resultState !== 'awaiting-report' && resultState !== 'awaiting-decision' && resultState !== 'awaiting-evidence' &&
             resultState !== 'mote-verifying' && resultState !== 'handoff-unconfirmed')) return invalid()
     const goalId = id(summary.goalId), goalUpdatedAt = summary.goalUpdatedAt
     if (goalIds.has(goalId) || input.goalId !== undefined && goalId !== input.goalId ||

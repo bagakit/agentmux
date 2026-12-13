@@ -1,6 +1,6 @@
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
-import { pendingGoalDecision, alignmentConfirmationIssue, goalConclusion, goalPlanReviewState, groundingAcceptanceIssue, isDemandEvidenceReference, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
+import { pendingGoalDecision, alignmentConfirmationIssue, goalConclusion, goalReviewFacts, groundingAcceptanceIssue, isDemandEvidenceReference } from '@agentmux/demand/goals'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
 import type { DemandPatrol } from '@agentmux/demand/goal-patrol'
 import type { DemandRecord } from './global-demand-board'
@@ -53,25 +53,6 @@ export function goalReadingTarget(action: GoalNextStepFact['action']) {
 }
 
 export type GoalReadingTarget = NonNullable<ReturnType<typeof goalReadingTarget>>
-
-/** Provenance follows a single submission. Never infer coverage from the wording of a report. */
-function goalTicketOnlyChecks({ grounding, resultScope, alignment }: Pick<DemandRecord, 'grounding' | 'resultScope' | 'alignment'>) {
-  return grounding && grounding.acceptedAt === null && grounding.alignmentRevision === alignment?.revision &&
-    resultScope?.submissionId === grounding.submissionId ? resultScope.ticketOnly : []
-}
-
-/** The report, not the delivery count, determines the review path in every view. */
-export function goalReviewFacts(goal: Pick<GoalNextStepInput, 'alignment' | 'grounding' | 'status' | 'resultScope' | 'closeoutHandoff'>) {
-  const { alignment, grounding, status, closeoutHandoff } = goal
-  const gaps = grounding?.checks.reduce((count, check) => count + Number(check.outcome === 'gap'), 0) ?? 0
-  const unknown = goalUnknownResultsForClosure(goal)
-  const ticketOnly = goalTicketOnlyChecks(goal)
-  const planReview = goalPlanReviewState(status, alignment, grounding)
-  const ready = planReview ? planReview === 'awaiting-acceptance'
-    : Boolean(status !== 'done' && grounding && groundingAcceptanceIssue(alignment, grounding, true) === null)
-  const checkScope = planReview === 'awaiting-acceptance' && !gaps && ticketOnly.length > 0 && !closeoutHandoff
-  return { gaps, unknown, ticketOnly, planReview, ready, checkScope }
-}
 
 const DELEGATION_STAGE: Record<GoalDelegationRow['state'], GoalStage> = {
   // A worker report is collected and verified by the Supervisor Agent before a person reviews it.
@@ -127,7 +108,7 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   }
   const decision = pendingGoalDecision(demand)
   if (decision) return { stage: 'you', text: decision.question, action: 'answer', source: { kind: 'decision', decisionId: decision.id } }
-  const { gaps, unknown: unverified, planReview, ready: resultReady, checkScope } = goalReviewFacts(demand)
+  const { gaps, unknown: unverified, planReview, ready: resultReady, ticketOnly, checkScope } = goalReviewFacts(demand)
   const hasGaps = gaps > 0
   if (conclusion.kind === 'accepted-open') return { stage: 'agents',
     text: hasGaps ? 'Accepted with gaps · Goal open' : 'Accepted · Goal open', source: resultSource }
@@ -247,7 +228,8 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   }
   if (resultReady) {
     if (handoffVerification && (!hasGaps || demand.status !== 'in_review'))
-      return { ...handoffVerification, text: hasGaps ? 'Mote to check the reported gaps' : 'Mote to finish the verified result', source: resultSource }
+      return { ...handoffVerification, source: resultSource, text: hasGaps ? 'Mote to check the reported gaps'
+        : ticketOnly.length ? 'Mote to check coverage' : 'Mote to finish the verified result' }
     if (checkScope) return { stage: 'attention', text: 'Tickets passed · Check the full goal',
       source: resultSource, action: 'verify-scope' }
     return { stage: 'you', text: hasGaps ? 'Your turn · Review reported gaps' : 'Your turn · Review results', source: resultSource, action: 'review-results' }
@@ -257,13 +239,6 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
     source: resultSource, action: 'review-results' }
   return handoffVerification ?? { stage: 'attention', text: 'Results need checking', source: resultSource,
     ...(supervisorUnavailable && demand.status === 'in_review' ? { action: 'handoff' as const } : {}) }
-}
-
-/** A person can decide these outstanding results. The owner validates the actual reasons on write. */
-export function goalUnknownResultsForClosure({ status, alignment, grounding }: Pick<DemandRecord, 'status' | 'alignment' | 'grounding'>) {
-  if (status !== 'in_review' || !grounding || isCurrentGroundingAccepted(alignment, grounding)) return []
-  const unknown = grounding.checks.filter(check => check.outcome === 'unknown')
-  return unknown.length && groundingAcceptanceIssue(alignment, grounding, true, unknown.map(({ criterionId }) => ({ criterionId, reason: '' }))) === null ? unknown : []
 }
 
 /** Short reading feedback only. Acceptance authority remains in the domain validator. */

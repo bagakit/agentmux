@@ -32,8 +32,10 @@ function parseCloseoutGrant(value: unknown): GoalCloseoutGrant {
     confirmedRevision: p.confirmedRevision === null ? null : parseGoalWorkRound(p.confirmedRevision), ...(p.revoked ? { revoked: true } : {}) }
 }
 
+type CloseoutSource = Pick<Demand, 'status' | 'grounding' | 'alignment' | 'closures' | 'cancelledAt' | 'workRound' | 'discussionInputs' | 'projectId'>
+
 /** A grant follows the exact original work round established at handoff. */
-export function currentGoalCloseoutInput(goal: Demand) {
+export function currentGoalCloseoutInput(goal: CloseoutSource) {
   const input = latestGoalCloseoutInput(goal), scope = input?.closeout
   if (!input || !scope || scope.revoked || goalConclusion(goal).closed || (goal.workRound ?? 0) !== scope.workRound || goal.projectId !== scope.projectId ||
       (scope.confirmedRevision !== null && goal.alignment?.revision !== scope.confirmedRevision)) return undefined
@@ -46,7 +48,7 @@ export function nextGoalCloseoutWorkRound(goal: Demand): number | undefined {
   return (goal.workRound ?? 0) + (goal.status === 'done' ? 1 : 0)
 }
 
-function latestGoalCloseoutInput(goal: Demand) {
+function latestGoalCloseoutInput(goal: Pick<Demand, 'discussionInputs'>) {
   const inputs = goal.discussionInputs ?? []
   for (let index = inputs.length - 1; index >= 0; index--) {
     const candidate = inputs[index]!
@@ -64,7 +66,7 @@ function hasCloseoutGrant(input: DemandDiscussionInput): input is DemandDiscussi
   return input.closeout !== undefined
 }
 
-export function goalCloseoutHandoff(goal: Demand): GoalCloseoutHandoff | undefined {
+export function goalCloseoutHandoff(goal: CloseoutSource & Pick<Demand, 'participations'>): GoalCloseoutHandoff | undefined {
   const input = currentGoalCloseoutInput(goal)
   if (!input) return undefined
   const delivered = goal.participations.some(item => item.kind === 'discussion' && item.operationId === input.operationId &&

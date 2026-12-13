@@ -2,8 +2,6 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { DemandProjection } from './global-demand-board'
 import { GOAL_STAGES, goalNextStepFact, type GoalStage } from './goal-presentation'
 
-/** Reading order of the grouped list: what waits on a person first, then work owned by Agents. */
-export const GOAL_GROUP_ORDER: readonly GoalStage[] = ['you', 'attention', 'define', 'agents', 'unknown', 'finished']
 export const GOAL_GROUP_LABELS: Record<GoalStage, string> = {
   you: 'Needs you', attention: 'Needs attention', define: 'To define', agents: 'With agents', unknown: 'Observation unknown', finished: 'Finished'
 }
@@ -19,7 +17,6 @@ export const GOAL_STAGE_ICON_NAMES = {
 const STAGE_ICONS = Object.fromEntries(Object.entries(GOAL_STAGE_ICON_NAMES).map(([stage, name]) => [stage, semanticIconComponent(name)])) as
   Record<GoalStage, ReturnType<typeof semanticIconComponent>>
 const CancelledIcon = semanticIconComponent('status.disabled')
-if (GOAL_GROUP_ORDER.length !== GOAL_STAGES.length) throw new Error('Every Goal stage needs one reading position.')
 
 export type GoalGroup = { stage: GoalStage; goals: DemandProjection[] }
 
@@ -35,7 +32,7 @@ export function groupGoals(goals: readonly DemandProjection[], acknowledgementFa
     if (bucket) bucket.push(goal)
     else buckets.set(stage, [goal])
   }
-  return GOAL_GROUP_ORDER.flatMap(stage => buckets.get(stage)?.length ? [{ stage, goals: buckets.get(stage)! }] : [])
+  return GOAL_STAGES.flatMap(stage => buckets.get(stage)?.length ? [{ stage, goals: buckets.get(stage)! }] : [])
 }
 
 export function goalGroupSummary(stage: GoalStage, count: number): string { return SUMMARY[stage](count) }

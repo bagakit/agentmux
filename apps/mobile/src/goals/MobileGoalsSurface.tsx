@@ -2,7 +2,7 @@ import { goalConclusion } from '@agentmux/demand/goals'
 import { demandAgentReferenceLabel } from '@agentmux/demand/relations'
 import { MobileAvatarNoticeOutlet, MobileNotice, MobileNoticeScope } from '../notices/MobileNotice'
 import { formatMobileTime, withMobileTime } from '../presentation/time'
-import { mobileGoalStatus as statuses, mobileGoalConclusion, mobileGoalOutcome } from './presentation'
+import { mobileGoalStatus as statuses, mobileGoalConclusion, mobileGoalReport } from './presentation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -249,6 +249,7 @@ function GoalDetail({ goalId, goal, factScope, presented, decisions, client, con
   const { saving, save } = model
   const alignment = goal.alignment, grounding = goal.grounding
   const conclusion = goalConclusion(goal)
+  const report = mobileGoalReport(goal)
   const agentConfirmer = alignment?.confirmedAt != null && alignment.confirmedBy?.kind === 'agent' ? alignment.confirmedBy : null
   const currentReport = !!alignment && grounding?.alignmentRevision === alignment.revision
   const closingReasons = new Map(grounding?.unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
@@ -269,7 +270,7 @@ function GoalDetail({ goalId, goal, factScope, presented, decisions, client, con
       {grounding ? <><p className="mobile-goals-body">{grounding.summary}</p>
         {(!alignment || grounding.alignmentRevision !== alignment.revision) && <MobileNotice identity={[goal.id,grounding.alignmentRevision,alignment?.revision]} role="status">此报告尚不能对应当前目标标准，请核对目标版本。</MobileNotice>}
         {(currentReport ? alignment?.criteria : [])?.filter(criterion => !grounding.checks.some(check => check.criterionId === criterion.id)).map(criterion => <p key={criterion.id}>缺少结果检查：{criterion.text}</p>)}
-        <ul>{grounding.checks.map(check => <li key={check.criterionId}><strong>{currentReport ? alignment?.criteria.find(criterion => criterion.id === check.criterionId)?.text ?? check.criterionId : `旧报告标准 ${check.criterionId}`}</strong><p>{mobileGoalOutcome[check.outcome]}</p><p>{check.note}</p>
+        <ul>{grounding.checks.map(check => <li key={check.criterionId}><strong>{currentReport ? alignment?.criteria.find(criterion => criterion.id === check.criterionId)?.text ?? check.criterionId : `旧报告标准 ${check.criterionId}`}</strong><p>{report.outcome(check)}</p><p>{check.note}</p>
           {closingReasons.has(check.criterionId) && <p><strong>结案原因</strong> {closingReasons.get(check.criterionId)}</p>}
           <MobileGoalEvidence evidence={check.evidence} client={client} copyText={copyText} />{!check.evidence.length && <p>暂无定位证据。</p>}
         </li>)}</ul><p>{grounding.acceptedAt === null ? '尚未验收。' : withMobileTime(

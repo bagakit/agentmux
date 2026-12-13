@@ -58,6 +58,7 @@ export type GoalIntentScope = Pick<GoalWorkSelection, 'runtimeId' | 'deviceHostI
 type GoalCreationInput = { operationId: string; title: string; description: string; status: 'backlog'; risk: 'low'; confirmation: 'user'; projectId?: string }
 export type GoalIntent = GoalIntentScope & { operationId: string; phase: 'sending' | 'unknown' | 'saved' } & (
   | { kind: 'create'; input: GoalCreationInput & { goalId?: string }; goalId?: string }
+  | { kind: 'discuss'; goalId: string; mode: 'open' | 'grill' | 'grounding' }
   | { kind: 'confirm'; goalId: string; expectedRevision: number }
   | { kind: 'accept'; goalId: string; expectedAlignmentRevision: number; expectedSubmissionId: string; acceptGaps: boolean; finish?: boolean; expectedWorkRound?: number }
 )
@@ -70,6 +71,7 @@ function sameGoalIntent(a: GoalIntent, b: GoalIntent): boolean {
     const keys = Object.keys(a.input) as Array<keyof typeof a.input>
     return keys.length === Object.keys(b.input).length && keys.every(key => a.input[key] === b.input[key])
   }
+  if (a.kind === 'discuss' && b.kind === 'discuss') return a.mode === b.mode
   if (a.kind === 'confirm' && b.kind === 'confirm') return a.expectedRevision === b.expectedRevision
   return a.kind === 'accept' && b.kind === 'accept' && a.expectedAlignmentRevision === b.expectedAlignmentRevision && a.expectedSubmissionId === b.expectedSubmissionId && a.acceptGaps === b.acceptGaps && a.finish === b.finish && a.expectedWorkRound === b.expectedWorkRound
 }
@@ -363,12 +365,14 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
 function parseGoalIntent(value: unknown): GoalIntent {
   const kind = (value as GoalIntent)?.kind
   const goalKey = kind !== 'create' || Object.hasOwn(value ?? {}, 'goalId') ? ['goalId'] : []
-  const v = record(value, ['runtimeId', 'deviceHostId', ...goalKey, 'operationId', 'phase', 'kind', ...(kind === 'create' ? ['input'] : kind === 'confirm' ? ['expectedRevision'] : ['expectedAlignmentRevision', 'expectedSubmissionId', 'acceptGaps', ...(Object.hasOwn(value ?? {}, 'finish') ? ['finish'] : []), ...(Object.hasOwn(value ?? {}, 'expectedWorkRound') ? ['expectedWorkRound'] : [])])])
+  const v = record(value, ['runtimeId', 'deviceHostId', ...goalKey, 'operationId', 'phase', 'kind', ...(kind === 'create' ? ['input'] : kind === 'discuss' ? ['mode'] : kind === 'confirm' ? ['expectedRevision'] : ['expectedAlignmentRevision', 'expectedSubmissionId', 'acceptGaps', ...(Object.hasOwn(value ?? {}, 'finish') ? ['finish'] : []), ...(Object.hasOwn(value ?? {}, 'expectedWorkRound') ? ['expectedWorkRound'] : [])])])
   if (!id(v.runtimeId) || !(v.deviceHostId === null || id(v.deviceHostId)) || goalKey.length && !id(v.goalId) || !id(v.operationId) || !['sending', 'unknown', 'saved'].includes(String(v.phase))) throw invalid()
   if (kind === 'create') {
     // Previously frozen device requests may carry the old caller ID. Read them by operation.
     const input = record(v.input, [...goalKey, 'operationId', 'title', 'description', 'status', 'risk', 'confirmation', ...(Object.hasOwn(v.input ?? {}, 'projectId') ? ['projectId'] : [])])
     if (input.goalId !== v.goalId || input.operationId !== v.operationId || !body(input.title) || !input.title || !body(input.description) || input.status !== 'backlog' || input.risk !== 'low' || input.confirmation !== 'user' || input.projectId !== undefined && (typeof input.projectId !== 'string' || !input.projectId)) throw invalid()
+  } else if (kind === 'discuss') {
+    if ((v.mode !== 'open' && v.mode !== 'grill' && v.mode !== 'grounding') || v.phase === 'saved') throw invalid()
   } else if (kind === 'confirm') {
     if (!Number.isSafeInteger(v.expectedRevision) || Number(v.expectedRevision) < 1 || v.phase === 'saved') throw invalid()
   } else if (kind !== 'accept' || !Number.isSafeInteger(v.expectedAlignmentRevision) || Number(v.expectedAlignmentRevision) < 1 || !id(v.expectedSubmissionId) || typeof v.acceptGaps !== 'boolean' || v.finish !== undefined && typeof v.finish !== 'boolean' || v.expectedWorkRound !== undefined && (!Number.isSafeInteger(v.expectedWorkRound) || Number(v.expectedWorkRound) < 0 || v.finish !== true) || v.phase === 'saved') throw invalid()
@@ -1047,7 +1051,16 @@ export class DeviceWorkfaceStore {
     const work = this.update(record => {
       const value = parseGoalIntent(intent), current = record.goalIntents ?? []
       const existing = current.find(item => item.operationId === value.operationId)
-      if (existing || current.some(item => sameGoalIntentScope(item, value) && (value.kind === 'create' ? item.kind === 'create' : item.kind !== 'create' && item.goalId === value.goalId))) throw new Error('这个目标有一次操作还没确认，请先读取目标，不会重复提交。')
+      if (value.kind === 'discuss' && existing && sameGoalIntent(existing, value)) return record
+      const conflict = current.some(item => {
+        if (!sameGoalIntentScope(item, value)) return false
+        if (item.kind === 'create' || value.kind === 'create') return item.kind === value.kind
+        if (item.goalId !== value.goalId) return false
+        if (item.kind === 'discuss' || value.kind === 'discuss')
+          return item.kind === 'discuss' && value.kind === 'discuss' && item.mode === value.mode
+        return true
+      })
+      if (existing || conflict) throw new Error('这个目标有一次操作还没确认，请先读取目标，不会重复提交。')
       return { ...record, goalIntents: [...current, value] }
     }, expectedRecordId).catch(error => { if (error instanceof DeviceWorkfaceRecordChangedError || !this.issue) throw error }).finally(() => this.notifyGoalIntents())
     this.goalIntentFlights.set(intent.operationId, expectedRecordId)

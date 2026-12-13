@@ -32,7 +32,7 @@ const ticketStep: Record<Ticket['next'], string> = {
   rework: 'Executor to revise delivery', observe: 'Awaiting executor report', wait: 'Waiting for an update', reconcile: 'Check original delivery'
 }
 const resultStep: Record<NonNullable<Goal['resultState']>, string> = {
-  'awaiting-report': 'Awaiting result report', 'awaiting-evidence': 'Agent to verify evidence',
+  'verify-scope': 'Check coverage', 'awaiting-report': 'Awaiting result report', 'awaiting-evidence': 'Agent to verify evidence',
   'awaiting-decision': 'Decide', 'awaiting-acceptance': 'Review results', 'mote-verifying': 'Mote to verify results', 'handoff-unconfirmed': 'Mote handoff unconfirmed'
 }
 

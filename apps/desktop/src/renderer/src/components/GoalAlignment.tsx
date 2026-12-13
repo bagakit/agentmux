@@ -2,14 +2,14 @@ import companions from '@agentmux/client-ui/brand/illustrations/goals/goals-comp
 import type { GoalTicketFinding } from '@agentmux/demand/goal-grounding'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useRef, useState } from 'react'
-import { alignmentConfirmationIssue, goalConclusion, groundingAcceptanceIssue, isCurrentGroundingAccepted, type DemandGroundingCheck, type UnknownGoalResult } from '@agentmux/demand/goals'
+import { alignmentConfirmationIssue, goalConclusion, goalReviewFacts, groundingAcceptanceIssue, isCurrentGroundingAccepted, type DemandGroundingCheck, type UnknownGoalResult } from '@agentmux/demand/goals'
 import { currentGoalConfirmationNotice, type GoalConfirmationRecipient } from '@agentmux/demand/goal-patrol'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useAppStore } from '../store'
 import type { DemandProjection } from '../lib/global-demand-board'
 import { useIconFeedback } from '../lib/use-icon-feedback'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
-import { goalNextStepFact, goalReviewFacts, goalResultExplanation } from '../lib/goal-presentation'
+import { goalNextStepFact, goalResultExplanation } from '../lib/goal-presentation'
 import { GoalEvidence } from './GoalEvidence'
 import { GoalConfirmationSupervisorAvatar, useGoalConfirmationSupervisor } from './GoalAgentGroup'
 import { refreshGoalDelegations } from '../lib/goal-delegation-work'
@@ -69,7 +69,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
   const gapIssue = groundingAcceptanceIssue(alignment, grounding, true)
   const stale = Boolean(alignment && grounding && grounding.alignmentRevision !== alignment.revision)
   const accepted = isCurrentGroundingAccepted(alignment, grounding)
-  const { gaps, unknown, ticketOnly, checkScope } = goalReviewFacts(demand)
+  const { gaps, unknown, ticketOnly, checkScope, step } = goalReviewFacts(demand)
   const hasGaps = gaps > 0
   const canCloseWithUnknown = unknown.length > 0
   const [closing, setClosing] = useState(false)
@@ -126,20 +126,21 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
     busy={Boolean(motePending)} sending={motePending === 'grounding'} onRequest={onGrounding} /> : null
   const unknownDecision = grounding?.unknownDecision
   const closingReasons = new Map(unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
-  const needsDecision = demand.status === 'in_review' && gapIssue === null && !checkScope &&
-    (hasGaps || demand.closeoutHandoff?.delivery !== 'confirmed')
+  const needsDecision = step === 'awaiting-acceptance'
   const delegatedResult = accepted && demand.closures?.some(closure => closure.by.kind === 'agent' &&
     closure.result?.submissionId === grounding?.submissionId && closure.result?.acceptedAt === grounding?.acceptedAt)
   const reportCaption = accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' :
     delegatedResult ? 'Verified by Mote' : 'Accepted by you'
-    : stale ? 'Report needs updating' : canCloseWithUnknown ? 'Evidence needed' : checkScope ? 'Scope to check' : needsDecision ? 'Ready for your review' : 'Agent report · Not accepted yet'
+    : stale ? 'Report needs updating' : step === 'awaiting-decision' ? 'Decision needed'
+    : step === 'mote-verifying' ? 'Mote verifying' : step === 'handoff-unconfirmed' ? 'Handoff unconfirmed'
+    : canCloseWithUnknown ? 'Evidence needed' : checkScope ? 'Scope to check' : needsDecision ? 'Ready for your review' : 'Agent report · Not accepted yet'
   const reportState = accepted ? unknownDecision ? 'closed-unverified' : hasGaps ? 'accepted-with-gaps' : 'accepted' : stale ? 'stale' : 'reported'
   const reportActions = !grounding || canCloseWithUnknown ? null : <>
     {!accepted && !stale && resultExplanation ? <p className="goals-condition">{resultExplanation}</p> : null}
     {accepted && hasGaps ? <p className="goals-condition">You accepted this result with the reported gaps. Those gaps remain part of the record.</p> : null}
     {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? 'Goal finished · Results and original work are kept.' : 'Results accepted · Goal remains open.'}</p> : null}
     <div className="goals-inline-actions">
-      {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' && !checkScope ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true, workRound })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
+      {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' && (needsDecision || accepted || !step) ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true, workRound })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && !accepted && alignment && gapIssue === null ? <button type="button" className={!closeoutFirst && focus === 'results' && demand.status === 'done' ? 'primary-button' : 'small-button'} {...(hasGaps ? { 'data-goal-accept-gaps': true } : { 'data-goal-accept': true })} disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps })}>{pending ? 'Saving…' : hasGaps ? 'Accept results, keep gaps' : 'Accept results'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {checkScope ? null : resultRequest}
     </div>

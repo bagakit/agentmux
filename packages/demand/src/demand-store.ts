@@ -80,10 +80,12 @@ type TitleAttempt = Pick<DemandTitleMutationOptions, 'context' | 'operationId' |
 }
 type ActivityAttempt = { targetId: string; kind: string; message: string; actorId: string | null }
 type DecisionInput = Omit<DemandDecision, 'id' | 'createdAt'> & { id?: string; createdAt?: number }
+type DiscussionCreation = { kind: 'discussion' | 'verification'; intent: DemandDiscussionIntent }
 type DemandSnapshotRead = {
   identity: string | null
   snapshot: DemandStoreSnapshot
   demandsById: ReadonlyMap<string, Demand>
+  discussionCreations: ReadonlyMap<string, DiscussionCreation | null>
   namesById: ReadonlyMap<string, DemandNameChangeRecord>
   latestDecisions: ReadonlyMap<string, ReturnType<typeof latestGoalDecisionFacts>>
 }
@@ -502,8 +504,16 @@ export class DemandStore {
   private indexSnapshot(snapshot: DemandStoreSnapshot, identity: string | null): DemandSnapshotRead {
     // Filter historic decision notices once per confirmed file, never on each warm list read.
     const latestDecisions = new Map<string, ReturnType<typeof latestGoalDecisionFacts>>()
-    for (const goal of snapshot.demands) if (goal.decisionRequests) latestDecisions.set(goal.id, latestGoalDecisionFacts(goal))
-    return { identity, snapshot, latestDecisions, demandsById: new Map(snapshot.demands.map(demand => [demand.id, demand])),
+    const discussionCreations = new Map<string, DiscussionCreation | null>()
+    const register = (id: string, source: DiscussionCreation) => discussionCreations.set(id, discussionCreations.has(id) ? null : source)
+    for (const goal of snapshot.demands) {
+      if (goal.decisionRequests) latestDecisions.set(goal.id, latestGoalDecisionFacts(goal))
+      if (goal.discussionOperationId && goal.discussionIntent)
+        register(goal.discussionOperationId, { kind: 'discussion', intent: goal.discussionIntent })
+      for (const creation of goal.verificationCreations ?? [])
+        register(creation.operationId, { kind: 'verification', intent: creation.intent })
+    }
+    return { identity, snapshot, latestDecisions, discussionCreations, demandsById: new Map(snapshot.demands.map(demand => [demand.id, demand])),
       namesById: new Map(snapshot.nameHistory.map(change => [change.id, change])) }
   }
 
@@ -525,6 +535,18 @@ export class DemandStore {
     if (!demand) return null
     if (options?.activity === 'latest') return projectLatestDemand(demand, read)
     return projectDemand(demand, read.namesById)
+  }
+
+  /** Original creation operations only. A null entry has multiple owners and must not select one. */
+  async discussionCreationSources(operationIds: readonly string[]): Promise<ReadonlyMap<string, DiscussionCreation | null>> {
+    const sources = new Map<string, DiscussionCreation | null>()
+    if (!operationIds.length) return sources
+    const { discussionCreations } = await this.readConfirmedSnapshot()
+    for (const id of operationIds) {
+      const source = discussionCreations.get(id)
+      if (source !== undefined) sources.set(id, source && { kind: source.kind, intent: { ...source.intent } })
+    }
+    return sources
   }
 
   async readActivePlans(target: { goalId?: string; agentSessionId?: string }): Promise<GoalActivePlan[]> {
