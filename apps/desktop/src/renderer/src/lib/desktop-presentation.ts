@@ -214,7 +214,7 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
   const pageOwner = survey && 'kind' in survey ? surveyPageOwner(tabs, survey) : undefined
   const { tabId = null, regionId = null } = surface === 'space' ? selection.space ?? {}
     : survey ? 'kind' in survey ? survey.presentation ?? { tabId: pageOwner?.tab.id ?? null, regionId: survey.regionId } : survey.active ?? {} : {}
-  const windowTarget = surface === 'space' && regionId ? primaryRegion(selection.space, tabs) : null
+  const windowTarget = owner && surface === 'space' && regionId ? primaryRegion(selection.space, tabs) : null
   const windowIdentity = windowTarget && windowTarget.ownerDocument !== document ? workbenchDocumentIdentity(windowTarget.ownerDocument) : null
   if (windowIdentity || independent) blockers.length = 0
   const currentWindow = independent?.identity && workbenchDocumentIdentity(independent.doc) === independent.identity && workbenchSurfaceDocument(independent.surface) === independent.doc
@@ -228,7 +228,8 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
       const main = independent ? currentWindow && workbenchDocumentVisible(independent.doc)
         ? originalWorkbenchHost({ kind: 'surface', surface: independent.surface })?.host.querySelector<HTMLElement>(`[data-knowledge-surface="${independent.surface}"]`) ?? null : null
         : document.querySelector<HTMLElement>(`[data-desktop-surface="${surface}"]`)
-      const surfaceSelector = surface === 'goals' ? '[data-desktop-goals-view]'
+      const surfaceSelector = surface === 'human-context' ? '[data-human-context-view]'
+        : surface === 'goals' ? '[data-desktop-goals-view]'
         : surface === 'survey' || surface === 'recall' ? `[data-knowledge-surface="${surface}"]` : null
       const mountedSurface = surfaceSelector && main && !main.matches(surfaceSelector)
         ? main.querySelector<HTMLElement>(surfaceSelector) : main

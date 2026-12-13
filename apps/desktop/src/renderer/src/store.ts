@@ -602,7 +602,7 @@ export type EditorRegionDiffState = {
   diff: GitFileDiff | null
   error: string | null
 }
-export type MainSurface = 'recall' | 'survey' | 'agents' | 'workbench' | 'board'
+export type MainSurface = import('@agentmux/core').AgentMuxDesktopMainSurface
 /** One derived action for one exact Region, Session and Run; `actionId` names a resolved derived action. */
 type RegionDerivedActionTarget = { tabId: string; regionId: string; sessionId: string; control: AgentSessionControl } & (
   | { actionId: 'take-over' | 'mote-promotion' | 'pass-on-experience'; derived?: never; forkReview?: never }
@@ -7278,6 +7278,7 @@ async function ensurePersistHydrated(endpoints?: SessionMembershipEventBuffer['e
 }
 
 function restoredMainSurface(candidate: unknown): MainSurface {
+  if (candidate === 'human-context') return 'human-context'
   if (candidate === 'recall') return 'recall'
   if (candidate === 'survey') return 'survey'
   if (candidate === 'agents') return 'agents'

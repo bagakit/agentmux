@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { WorkspaceLayout, WorkbenchViewLayout } from '@agentmux/layout'
-import { desktopObservationSchema, surveySelectionSchema } from './desktop-focus-observation.ts'
+import { desktopMainSurfaceSchema, desktopObservationSchema, surveySelectionSchema } from './desktop-focus-observation.ts'
 import { parseSurveyOrganization, parseSurveyPinnedReferences } from '@agentmux/core/control'
 
 const id = z.string().min(1)
@@ -88,7 +88,7 @@ export const desktopWorkbenchObservationSchema = z.object({
   ]),
   startupAgentAvailability: z.object({ hostId: id, current: z.number().int().nonnegative(),
     total: z.number().int().nonnegative().nullable(), pending: z.boolean() }).strict().nullable().optional(),
-  activeWorkspaceId: nullableId, mainSurface: z.enum(['survey', 'agents', 'workbench', 'board', 'recall']),
+  activeWorkspaceId: nullableId, mainSurface: desktopMainSurfaceSchema,
   focus: z.object({ executionSessionId: nullableId, pmoSessionId: nullableId }).strict(),
   // Older producers do not observe these preferences. Absence remains unknown, never an empty list.
   survey: survey.optional(),

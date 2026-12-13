@@ -87,6 +87,7 @@ const WorkflowComponentGallery = lazy(() => import('./components/WorkflowCompone
 const loadFocus = () => import('./components/GlobalFocusSurface').then(module => module.GlobalFocusSurface)
 const loadRecall = () => import('./components/GlobalRecallSurface').then(module => module.GlobalRecallSurface)
 const loadSurvey = () => import('./components/GlobalSurveySurface').then(module => module.GlobalSurveySurface)
+const loadHumanContext = () => import('./components/human-context/HumanContextSurface').then(module => module.HumanContextSurface)
 const loadGoals = () => import('./components/GlobalBoardSurface').then(module => module.GlobalBoardSurface)
 const WorkspaceWorkbench = memo(WorkspaceWorkbenchView)
 
@@ -271,7 +272,7 @@ function DesktopApp() {
   const recallDocumentVisible = useWorkbenchDocumentVisibility(recallDocument)
   const observeSurvey = surveyVisible && surveyDocumentVisible
   const observeRecall = recallVisible && recallDocumentVisible
-  const previousWorkSurface = useRef<'agents' | 'workbench' | 'board'>('agents')
+  const previousWorkSurface = useRef<Exclude<typeof mainSurface, 'survey' | 'recall'>>('agents')
   const previousDetached = useRef({ survey: false, recall: false })
   useLayoutEffect(() => {
     const previous = previousDetached.current
@@ -304,12 +305,16 @@ function DesktopApp() {
     return () => { mounted = false }
   }, [])
   const surveyEntry = useDeferredSurface('survey', surveyRequestedAtStartup || !loading && surveyVisible, loadSurvey)
+  const humanContextVisible = mainSurface === 'human-context' && !settingsOpen
+  const humanContextEntry = useDeferredSurface('human-context', !loading && humanContextVisible, loadHumanContext)
+  const HumanContextSurface = humanContextEntry?.status === 'loaded' ? humanContextEntry.Component : null
   const goalsEntry = useDeferredSurface('goals', !loading && goalsVisible, loadGoals)
   const FocusSurface = focusEntry?.status === 'loaded' ? focusEntry.Component : null
   const RecallSurface = recallEntry?.status === 'loaded' ? recallEntry.Component : null
   const SurveySurface = surveyEntry?.status === 'loaded' ? surveyEntry.Component : null
   const GoalsSurface = goalsEntry?.status === 'loaded' ? goalsEntry.Component : null
-  const surfaceModuleReady = mainSurface === 'agents' ? Boolean(FocusSurface)
+  const surfaceModuleReady = mainSurface === 'human-context' ? Boolean(HumanContextSurface)
+    : mainSurface === 'agents' ? Boolean(FocusSurface)
     : mainSurface === 'recall' ? Boolean(RecallSurface) : mainSurface === 'survey' ? Boolean(SurveySurface)
       : mainSurface === 'board' ? Boolean(GoalsSurface) : true
   const surveyBindings = useAppStore(state => state.spaceZoneBindings)
@@ -690,7 +695,7 @@ function DesktopApp() {
   const compactSidebars = narrowWindow && mainSurface === 'workbench' && Boolean(config?.workspaces.some(item => item.id === activeWorkspaceId))
   const windowSidebars = useWindowSidebarLayout(compactSidebars, narrowWindow)
   const { projectRailOpen } = windowSidebars
-  const globalSurfaceOwnsProjectRail = mainSurface === 'board' || mainSurface === 'agents' || mainSurface === 'survey' || mainSurface === 'recall'
+  const globalSurfaceOwnsProjectRail = mainSurface !== 'workbench'
   const executorIdentity = useMemo(() => ({ config }), [config])
   const nativeOverlayWarning = useNativeOverlayChrome()
   const sourceInputs = useAppStore(state => state.mountedSpaceInputs)
@@ -775,7 +780,7 @@ function DesktopApp() {
   // MERGE：workbench + workspace 时顶行下沉进 pane（root tabbar / chromeline），
   // 主区不再占用独立 topbar 行；Board 与欢迎页仍走顶栏。
   const hasSpaceWorkface = Boolean(workspace || ordinaryLayout)
-  const mergedTopRow = mainSurface === 'agents' || mainSurface === 'survey' || mainSurface === 'recall' || (mainSurface === 'workbench' && hasSpaceWorkface)
+  const mergedTopRow = mainSurface === 'workbench' ? hasSpaceWorkface : mainSurface !== 'board'
   const workbenchVisible = mainSurface === 'workbench' && !settingsOpen
   const workfaceVisible = workbenchVisible && !spaceContent.expanded
   const terminalParkingMeasurement = typeof window !== 'undefined' &&
@@ -970,6 +975,8 @@ function DesktopApp() {
               {FocusSurface ? <FocusSurface visible={focusSurfaceVisible} workspaceRef={bindFocusWorkspace}
                 mapExpanded={mapExpanded} onMapExpandedChange={setMapExpanded} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectCard={selectFocusCard} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} onOpenWorkface={selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
                 : focusSurfaceVisible ? <SurfaceLoadNotice name="Focus" failure={focusEntry?.status === 'failed' ? focusEntry : undefined} /> : null}
+              {HumanContextSurface ? <HumanContextSurface /> : humanContextVisible ?
+                <SurfaceLoadNotice name="Human Context" failure={humanContextEntry?.status === 'failed' ? humanContextEntry : undefined} /> : null}
               {mainSurface === 'board' ? GoalsSurface ? <GoalsSurface />
                 : goalsVisible ? <SurfaceLoadNotice name="Goals" failure={goalsEntry?.status === 'failed' ? goalsEntry : undefined} /> : null : null}
               {config && mountedWorkspaceIds.length > 0 ? (

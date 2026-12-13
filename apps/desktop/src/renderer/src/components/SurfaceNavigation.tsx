@@ -13,7 +13,7 @@ const RecallIcon = semanticIconComponent('navigation.recall')
 
 export type SurfaceNavigationPlugin =
   | {
-      id: 'recall' | 'survey' | 'space' | 'focus' | 'goals'
+      id: 'recall' | 'survey' | 'space' | 'focus' | 'goals' | 'human-context'
       kind: 'surface'
       navigationContext: 'work' | 'survey'
       label: string
@@ -80,6 +80,17 @@ export const SURFACE_NAVIGATION_PLUGINS: readonly SurfaceNavigationPlugin[] = [
     tooltip: 'Organize goals and follow their progress',
     icon: GoalsIcon,
     surface: 'board'
+  },
+  {
+    id: 'human-context',
+    kind: 'surface',
+    navigationContext: 'work',
+    label: 'Human Context',
+    ariaLabel: 'Human Context',
+    title: 'Human Context — read saved conversations',
+    tooltip: 'Read saved conversations and review Hook activity',
+    icon: semanticIconComponent('object.human-context'),
+    surface: 'human-context'
   },
   {
     id: 'survey',

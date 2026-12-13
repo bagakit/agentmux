@@ -26,7 +26,8 @@ const desktopInputObservationSchema = z.object({ provenance,
   ...windowIdentity, scope: z.enum(['main', 'floating', 'window', 'overlay', 'none', 'unknown']), ownerKind: z.enum(['terminal', 'composer', 'editor', 'dialog', 'other']).nullable(),
   tabId: nullableId, regionId: nullableId, sessionId: nullableId,
   connected: z.boolean().nullable(), visible: z.boolean().nullable(), inert: z.boolean().nullable() }).strict().superRefine(exactWindowPair).transform(omitMissingWindow)
-const desktopSelectionSchema = z.object({ surface: z.enum(['space', 'focus', 'goals', 'survey', 'recall']), mainSurface: z.enum(['workbench', 'agents', 'board', 'survey', 'recall']),
+export const desktopMainSurfaceSchema = z.enum(['workbench', 'agents', 'board', 'survey', 'recall', 'human-context'])
+const desktopSelectionSchema = z.object({ surface: z.enum(['space', 'focus', 'goals', 'survey', 'recall', 'human-context']), mainSurface: desktopMainSurfaceSchema,
   focusView: z.enum(['list', 'map']).nullable(), space: desktopSpaceSelectionSchema.nullable(), goalId: nullableId,
   survey: surveySelectionSchema.optional() }).strict().superRefine((value, context) => {
   if ((value.surface === 'focus') !== (value.focusView !== null)) context.addIssue({ code: 'custom', message: 'Focus view belongs only to the Focus Surface.' })

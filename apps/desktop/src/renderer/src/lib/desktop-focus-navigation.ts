@@ -20,7 +20,7 @@ import { isOriginalSourceWorkspaceProjection, originalSourceEntryForSelection, o
 
 export const desktopMainSurface = { space: 'workbench', focus: 'agents', goals: 'board', survey: 'survey', recall: 'recall' } as const
 export const desktopSurface: Record<AgentMuxDesktopMainSurface, AgentMuxDesktopSurface> = {
-  workbench: 'space', agents: 'focus', board: 'goals', survey: 'survey', recall: 'recall'
+  workbench: 'space', agents: 'focus', board: 'goals', survey: 'survey', recall: 'recall', 'human-context': 'human-context'
 }
 
 export function agentWorkfaceLocationLabel(summary: AgentWorkLocationSummary): string {
