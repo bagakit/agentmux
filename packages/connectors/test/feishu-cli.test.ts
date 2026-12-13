@@ -263,7 +263,7 @@ it('projects one localized card from the verified CLI page without fetching link
   const parts = channel.messageParts!(events[0]!)!
   expect(parts).toEqual([
     { kind: 'text', text: '周报\n' },
-    { kind: 'link', href: 'https://example.org/report', text: '进展' },
+    { kind: 'text', format: 'markdown', text: '[进展](https://example.org/report)' },
     { kind: 'text', text: '\n' },
     { kind: 'image', resourceId: 'img_chart' }
   ])
@@ -388,4 +388,19 @@ it('rejects a topic page if the CLI account changes while verifying the original
   configure({ change: true, reply: { ok: true, identity: 'user', data: { items: [{ ...row, thread_id: anchor.threadId }] } } })
   await expect(channel.collectTopic!(source, anchor, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
   expect(requests().map(c => c.args[2])).toEqual([info, messages + '/' + anchor.id])
+})
+
+it('requests only the selected users in one contact page under the verified CLI profile', async () => {
+  configure({reply: {ok:true, identity:'user', data:{items:[
+    { open_id:'ou_first', name:'First', email:'unneeded', avatar:{avatar_72:'https://external.invalid/sender'} },
+    { open_id:'ou_other', name:'Unrelated' }
+  ]}}})
+  const rows = await channel.senderProfiles!(source,['ou_first','ou_second','ou_first','system','app_1'],current,new AbortController().signal)
+  expect(rows).toEqual([{senderId:'ou_first',name:'First'}])
+  const batches = requests().filter(q => q.args[2] === '/open-apis/contact/v3/users/batch')
+  expect(batches).toHaveLength(1)
+  expect(batches[0]?.params).toEqual({user_id_type:'open_id',user_ids:['ou_first','ou_second']})
+  expect(batches[0]?.args).toContain(self.profile)
+  configure({change:true,reply:{ok:true,identity:'user',data:{items:[{open_id:'ou_first',name:'After change'}]}}})
+  await expect(channel.senderProfiles!(source,['ou_first'],current,new AbortController().signal)).rejects.toThrow()
 })

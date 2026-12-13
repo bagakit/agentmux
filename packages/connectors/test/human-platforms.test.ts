@@ -461,3 +461,25 @@ it('resumes empty topic pages across adapter restarts and rejects token cycles b
   expect(url(8).searchParams.get('page_token')).toBe('third')
   expect(url(10).href).toBe(url(8).href)
 })
+
+it('batch reads only verified original Feishu users and returns bounded local raster data without directory fields or URLs',async () => {
+  const channel = createFeishuContextChannel(directory)
+  const signal = new AbortController().signal
+  const bytes = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const data = { items:[
+    {open_id:'ou_first',name:'First',email:'hidden',avatar:{avatar_72:'https://s1.feishucdn.com/static-resource/v1/profile?auth=discard'}},
+    {open_id:'ou_peer',name:'Peer',avatar:{avatar_72:'https://external.invalid/picture'}},
+    {open_id:'ou_foreign',name:'Not requested',avatar:{avatar_72:'https://s1.feishucdn.com/static-resource/v1/wrong'}}
+  ]}
+  ack({code:0,data:{open_id:feishu.accountId}})
+  ack({code:0,data})
+  transport.mockResolvedValueOnce(new Response(Buffer.from(bytes,'base64'),{headers:{'content-type':'image/png'}}))
+  const result = await channel.senderProfiles!(feishu,['ou_first','ou_peer','ou_first','ou_last','system'],current,signal)
+  expect(result).toEqual([{senderId:'ou_first',name:'First',avatarDataUrl:'data:image/png;base64,'+bytes},{senderId:'ou_peer',name:'Peer'}])
+  expect(transport).toHaveBeenCalledTimes(3)
+  expect(url(1).pathname).toBe('/open-apis/contact/v3/users/batch')
+  expect(url(1).searchParams.getAll('user_ids')).toEqual(['ou_first','ou_peer','ou_last'])
+  expect(url(2).searchParams.has('auth')).toBe(false)
+  expect(transport.mock.calls[2]?.[1]).toMatchObject({ credentials:'omit',redirect:'error' })
+  expect(transport.mock.calls[2]?.[1]?.headers).toBeUndefined()
+})
