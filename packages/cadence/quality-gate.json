@@ -1,21 +1,24 @@
 {
   "checks": {
     "schedule-clock": "packages/core/test/continuous-progress-scheduler.test.ts",
-    "queue-targets": "apps/host/test/automation-targets.test.ts"
+    "busy-conversation": "apps/host/test/automation-execution.test.ts",
+    "queue-targets": "apps/host/test/automation-targets.test.ts",
+    "isolated-queue": "packages/cadence/test/automation-queue.test.ts"
   },
   "coverage": {
-    "performance": {
-      "gap": "缺少放大无关负载的定向成本断言。"
-    },
+    "performance": [
+      "isolated-queue",
+      "schedule-clock"
+    ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
     },
-    "memory": {
-      "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
-    }
+    "memory": [
+      "isolated-queue"
+    ]
   },
-  "revision": "070d242ceb6d041219f0bd02628492bf6ab5a4675d2f292553bb2be9be302e89"
+  "revision": "2ad779acc8f1095dea0c067b38f744db7d1a4c1439a48889bf3469ddce184625"
 }
