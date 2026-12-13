@@ -28,6 +28,11 @@ const mutations: Record<string, { path: string; before: string; after: string }>
     before: "page.nativeSource.nativeSessionId !== nativeSessionId",
     after: "false"
   },
+  startup: {
+    path: 'packages/core/src/model-usage.ts',
+    before: 'resetTiming()\n      lastTime = at',
+    after: 'resetTiming()\n      if (starts) baseline = 0\n      lastTime = at'
+  },
   waits: {
     path: 'packages/core/src/model-usage.ts',
     before: 'else if (!pending.size) activeMs += at - lastTime',

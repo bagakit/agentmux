@@ -49,6 +49,7 @@ if (scope === 'agent') {
   const timing = ['packages/core/test/model-usage.test.ts']
   run(timing)
   run(timing, 'overlapping waits', 'waits')
+  run(timing, 'first positive report', 'startup')
   run(timing)
   const result = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout', '45000', 'packages/core/test/native-turn-summary.test.ts',
     '-t', 'preserves exact native turn snapshots'], { cwd: root, stdio: 'inherit' })
