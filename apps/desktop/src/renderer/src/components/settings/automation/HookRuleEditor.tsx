@@ -4,6 +4,7 @@ import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
 import type { AutomationHook, AutomationHookParamsMap, AutomationConversationChoice, AutomationConversationTarget } from '@agentmux/core'
 import { hookLabels, hookTiming, threadLabels, type HookRule } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
+import type { useSettingsSave } from '../SettingsSaveBar'
 import { HookDestinationPicker } from './HookDestinationPicker'
 
 type RuleInput = NonNullable<AutomationHookParamsMap['automation.hook']['rule']>
@@ -34,12 +35,13 @@ function milliseconds(seconds: string) {
   return /^\d+(?:\.\d{1,3})?$/.test(seconds) ? Math.round(Number(seconds) * 1000) : NaN
 }
 
-export function HookRuleEditor({ event, rule, available, executable, saving, onSave, receiving, drafts, draftKey, moteName, source, subscriptionId, target, active, hooks }: {
+export function HookRuleEditor({ event, rule, available, executable, saving, writeState, onSave, receiving, drafts, draftKey, moteName, source, subscriptionId, target, active, hooks }: {
   drafts: HookDrafts; draftKey: string
   target: AutomationHookParamsMap['automation.hooks']['target']; active: boolean; hooks: readonly AutomationHook[]
   event: HookRule['event']; receiving: boolean | undefined; rule: HookRule | undefined; available: boolean; executable: boolean; saving: boolean
+  writeState: ReturnType<typeof useSettingsSave>['state']
   moteName: string; source: AutomationHook['source']; subscriptionId: string
-  onSave(enabled: boolean, input: RuleInput): Promise<boolean>
+  onSave(enabled: boolean, input: RuleInput, submittedDraft?: string): Promise<boolean>
 }) {
   const [draft, edit] = useState(() => drafts.get(draftKey))
   function setDraft(value: Draft | undefined) {
@@ -65,7 +67,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
   const submit = async () => {
     if (draft && await onSave(rule?.enabled ?? true, {
       event, ...choice(draft.place,draft.id), ...(draft.access && { access: draft.access }), prompt: draft.prompt, debounceMs, maxWaitMs, revision: draft.revision
-    })) setDraft(undefined)
+    }, draftKey)) setDraft(undefined)
   }
   const accessLabels = event === 'document' ? documentAccess : chatAccess
   return <section className="hook-rule" aria-label={title}>
@@ -83,6 +85,7 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
         {!draft && <Button disabled={saving} aria-label={(rule ? 'Edit ' : 'Set up ') + title} onClick={open}>{rule ? 'Edit' : 'Set up'}</Button>}
       </div>
     </div>
+    {writeState === 'saved' && !draft && rule && <p role="status">{title} saved for {moteName} · <code>{source.channelId}</code></p>}
     {rule?.issue && <p role="alert">{rule.issue}</p>}
     {draft && <fieldset disabled={saving}>
       <div className="hook-edit-context" data-hook-edit-context aria-label="Current hook target">
@@ -129,14 +132,15 @@ export function HookRuleEditor({ event, rule, available, executable, saving, onS
       {invalidTime && <p role="alert">Use 0–3600 seconds with up to 3 decimals. Max wait must be positive and at least as long as quiet time.</p>}
       {stale && <p role="alert">The saved rule changed. Copy any edits before reloading.</p>}
       <p className="hook-edit-context__save" data-hook-edit-context-save aria-label="Current hook target">
-        Saving for <strong>{moteName}</strong> · <HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code>
+        <strong>{title}</strong> for <strong>{moteName}</strong> · {places[draft.place]}{draft.id && <> · <code>{draft.id}</code></>}<br />
+        <HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code>
         {' · '}Account <code>{source.accountId}</code> · Subscription <code>{subscriptionId}</code>
       </p>
       <div className="context-actions">
         {stale ? <Button onClick={open}>Reload rule</Button> :
           <Button variant="primary" disabled={!available || !draft.prompt.trim() ||
             ((draft.place === 'agent' || draft.place === 'thread') && !draft.id) || invalidTime || !!unchanged} onClick={() => void submit()}>
-            {rule ? rule.enabled ? 'Save changes' : 'Save paused rule' : 'Enable hook'}
+            {writeState === 'saving' ? 'Saving…' : rule ? rule.enabled ? 'Save changes' : 'Save paused rule' : 'Enable hook'}
           </Button>}
         <Button onClick={() => setDraft(undefined)}>Cancel</Button>
       </div>

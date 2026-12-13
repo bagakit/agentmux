@@ -45,6 +45,9 @@
 .context-settings .hook-batch li label span { width: auto; }
 .hook-batch li:has(input:checked) { background: var(--green-bg); }
 .context-settings .hook-batch-limit { padding: var(--sp-3); background: var(--surface-2); color: var(--text); border-radius: var(--radius); }
+.hook-batch-limit > div { max-height: 14rem; overflow: auto; }
+.hook-batch-limit details { margin-top: var(--sp-2); overflow-wrap: anywhere; }
+.hook-batch-limit summary { cursor: pointer; }
 .hook-batch small { display: block; margin-top: var(--sp-1); color: var(--text-2); overflow-wrap: anywhere; }
 .hook-batch textarea { resize: vertical; min-height: 4.8rem; }
 .hook-controls { padding-top: var(--sp-2); border-top: 1px solid var(--line-soft); }

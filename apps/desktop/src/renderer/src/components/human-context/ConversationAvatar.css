@@ -1,0 +1,12 @@
+.hi-avatar {
+  --tint: var(--green);
+  display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px;
+  border-radius: 50%; object-fit: cover; overflow: hidden;
+  color: color-mix(in srgb, var(--tint) 32%, var(--text));
+  background: color-mix(in srgb, var(--tint) 23%, var(--surface-2));
+  font-size: 13px; font-weight: 600; line-height: 1;
+}
+.hi-avatar[data-tint='1'] { --tint: #9981e9; }
+.hi-avatar[data-tint='2'] { --tint: #5298de; }
+.hi-avatar[data-tint='3'] { --tint: #cf9d57; }
+.hi-avatar[data-tint='4'] { --tint: #cf7f91; }

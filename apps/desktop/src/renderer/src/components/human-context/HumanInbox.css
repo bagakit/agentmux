@@ -24,9 +24,9 @@
   .hi-titlebar h2 svg { display: none; }
 }
 .hi-titlebar button, .hi-room-head button, .hi-room-head h3 { -webkit-app-region: no-drag; }
-.hi-rail-actions { padding-top: 12px; border-top: 1px solid var(--line-soft); }
-.hi-rail-actions button.icon-button { width: 32px; height: 32px; flex: none; }
-.hi-rail .hi-find { flex: 1; justify-content: center; min-height: 32px; }
+.hi-rail-actions { gap: 6px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.hi-rail-actions button { min-height: 32px; }
+.hi-rail .hi-find { flex: 1; justify-content: center; }
 .hi-filters h3 { font-size: 12px; color: var(--text-2); }
 .hi-rows { flex: 1; overflow-y: auto; padding: 0 4px; margin: 0 -6px; overscroll-behavior: contain; }
 .hi-rows > p { padding: 16px 10px; color: var(--hi-muted); overflow-wrap: anywhere; }
@@ -37,19 +37,7 @@
 .human-inbox button.hi-row:hover { background: var(--surface-3); }
 .human-inbox button.hi-row[aria-current] { background: color-mix(in srgb, var(--green) 12%, var(--surface-1));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 17%, transparent); }
-.hi-mark {
-  --tint: var(--green);
-  position: relative; display: grid; place-items: center; flex: none;
-  width: 34px; height: 34px; margin-right: 2px; border-radius: 50%;
-  color: color-mix(in srgb, var(--tint) 32%, var(--text));
-  background: color-mix(in srgb, var(--tint) 23%, var(--surface-2));
-  font-size: 13px; font-weight: 600; line-height: 1;
-}
-.hi-avatar { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
-.hi-mark[data-tint='1'] { --tint: #9981e9; }
-.hi-mark[data-tint='2'] { --tint: #5298de; }
-.hi-mark[data-tint='3'] { --tint: #cf9d57; }
-.hi-mark[data-tint='4'] { --tint: #cf7f91; }
+.hi-mark { position: relative; display: flex; flex: none; margin-right: 2px; }
 .hi-mark .human-connector-icon {
   position: absolute; padding: 0; min-width: 0; right: -4px; bottom: -4px; border: 2px solid var(--surface-1); border-radius: 6px; overflow: hidden;
 }
@@ -72,14 +60,19 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 1px 8px; color: var(--hi-muted);
   padding: 0; font-size: 11.5px; user-select: text;
 }
-.hi-scope > span { display: inline-flex; align-items: center; gap: 6px; }
+.hi-scope > span { display: inline-flex; max-width: 100%; align-items: center; gap: 6px; }
+.hi-scope > span[title] { word-break: keep-all; }
 .hi-scope > [data-automatic='true']::before {
   content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--green);
 }
 .hi-scope > span + span { border-left: 1px solid var(--line); padding-left: 8px; }
 .hi-receipt { padding: 4px 15px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
 .hi-receipt[data-saved='true'] { color: var(--green); }
-.hi-receipt[role='alert'] { color: var(--text); background: var(--surface-3); }
+.hi-collection-error {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 12px; background: var(--surface-3);
+  padding: 6px 15px;
+}
+.hi-collection-error .hi-receipt { color: var(--text); padding: 0; max-width: 100%; }
 .hi-filters { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--hi-muted); }
 .hi-filters > :first-child { width: auto; max-width: 70%; min-width: 0; }
 .hi-filters select { font-size: 12px; }
@@ -116,7 +109,7 @@
 .hi-source-keys bdi { color: var(--text); }
 .hi-import .hi-notice { padding: 10px 14px; background: var(--green-bg); border-radius: 9px; }
 .hi-import .hi-actions { display: flex; flex-wrap: wrap; margin-top: 16px; gap: 10px; }
-.human-inbox .hi-back { display: none; }
+.human-inbox .hi-back { display: none; align-items: center; gap: 3px; }
 @media (max-width: 850px) {
   .hi-room-head { flex-wrap: wrap; }
   .hi-collect-actions { width: 100%; max-width: none; justify-content: start; }
@@ -127,9 +120,10 @@
   .human-inbox[data-reading='true'] .hi-rail, .hi-welcome { display: none; }
   .hi-room-head { padding-top: 10px; }
   .hi-room-head .hi-back { margin-left: calc(var(--window-controls-inset) - 12px); }
-  .hi-room-head .hi-mark { width: 29px; height: 29px; margin-right: 4px; }
+  .hi-room-head .hi-mark { margin-right: 4px; }
+  .hi-room-head .hi-avatar { width: 29px; height: 29px; }
   .hi-room-head .hi-collect-actions { margin-top: 2px; }
-  .hi-room-head, .hi-receipt { padding-inline: 12px; gap: 3px 8px; }
+  .hi-room-head, .hi-receipt, .hi-collection-error { padding-inline: 12px; gap: 3px 8px; }
 
 }
 @media (max-width: 390px) {

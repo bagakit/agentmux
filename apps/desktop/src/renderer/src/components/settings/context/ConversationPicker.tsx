@@ -1,3 +1,4 @@
+import { ConversationAvatar } from '../../human-context/ConversationAvatar'
 import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
@@ -19,11 +20,10 @@ export function conversationId(choice: ConversationChoice) {
 }
 
 function ConversationLabel({ item, compact }: { item: Conversation; compact?: boolean }) {
-  const initial = Array.from(item.name?.trim() || '#')[0]
   const id = item.channelId
   const short = compact && item.name && id.length > 18
   return <>
-    <span className="conversation-choice__initial" aria-hidden="true">{initial}</span>
+    <ConversationAvatar name={item.name} />
     <span className="conversation-choice__label">
       {item.name && <strong dir="auto">{item.name}</strong>}
       <code dir="ltr" title={id}>{short ? id.slice(0, 7) + '…' + id.slice(-6) : id}</code>

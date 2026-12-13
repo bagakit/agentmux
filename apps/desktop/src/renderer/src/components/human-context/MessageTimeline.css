@@ -14,6 +14,7 @@
 .hi-toolbar .ui-search-field:focus-within { border-color: var(--focus-line); }
 .hi-toolbar .ui-search-field > input { padding: 3px 0; font-size: 12px; }
 .hi-toolbar button[aria-pressed] {
+  display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums;
   border: 1px solid var(--line-soft); border-radius: 6px; padding: 4px 9px; background: transparent; white-space: nowrap;
   font: inherit; font-size: 12px; cursor: pointer; color: var(--hi-muted);
 }
@@ -138,7 +139,7 @@
 }
 .hi-details > div { flex: 1 1 235px; }
 .hi-details strong { font-size: 13px; color: var(--text); }
-.hi-details .hi-link, .hi-resource .hi-link { display: inline-flex; align-items: center; gap: 4px; }
+.hi-thread > header .hi-link, .hi-details .hi-link, .hi-resource .hi-link { display: inline-flex; align-items: center; gap: 4px; }
 .human-inbox button.hi-url {
   display: inline; max-width: 100%; font: inherit; text-align: inherit; white-space: inherit; overflow-wrap: anywhere;
   background: transparent; border: 0; padding: 0; color: var(--blue); cursor: pointer; user-select: text;

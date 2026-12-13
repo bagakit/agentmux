@@ -5,6 +5,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookParamsMap, AutomationHookResultMap } from '@agentmux/core'
 import { hookEvents } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
+import { GrantTarget } from '../context/ContextConversation'
 import { selectedSubscription } from '../context/ContextHome'
 import { AutomationFlow } from './AutomationFlow'
 import { BatchHooks } from './BatchHooks'
@@ -33,7 +34,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   const [issue, setIssue] = useState('')
   const [reading, setReading] = useState(false)
   const [observed, setObserved] = useState('')
-  const [savingId, setSavingId] = useState('')
+  const [writeTarget, setWriteTarget] = useState<{ subscriptionId: string; draftKey: string | undefined }>()
   const save = useSettingsSave()
   const key = JSON.stringify(home.target)
   useEffect(() => {
@@ -54,9 +55,9 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
     setRevision(value => value + 1)
   }
 
-  function change(hook: AutomationHook, patch: Omit<AutomationHookParamsMap['automation.hook'], 'target' | 'subscriptionId'>) {
-    setSavingId(hook.subscriptionId)
+  function change(hook: AutomationHook, patch: Omit<AutomationHookParamsMap['automation.hook'], 'target' | 'subscriptionId'>, draftKey?: string) {
     return save.run(async () => {
+      setWriteTarget({ subscriptionId: hook.subscriptionId, draftKey })
       const saved = await api.automation.call('automation.hook', {
         target: home.target, subscriptionId: hook.subscriptionId, ...patch
       })
@@ -103,7 +104,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
               <p>Subscription <code>{subscriptionId}</code></p>
             </details>
           </div>
-          {savingId === subscriptionId && save.error && <p role="alert">{save.error} <Button onClick={() => refresh(after)}>Refresh rules</Button></p>}
+          {writeTarget?.subscriptionId === subscriptionId && save.error && <p role="alert">{save.error} <Button onClick={() => refresh(after)}>Refresh rules</Button></p>}
           <HookPreview hook={hook} archived={home.archived} />
           <div className="context-actions">
             <Button onClick={() => onNavigate('context-subscriptions', route)}>Subscriptions</Button>
@@ -114,17 +115,20 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
             <h4>Event execution rules</h4>
             <p>Set a prompt and destination for each event.</p>
             {[...events].map(event => {
+              const draftKey = JSON.stringify([key, subscriptionId, event])
               const rule = hook.rules?.find(item => item.event === event)
               return (available || rule) && <HookRuleEditor key={event} event={event} rule={rule}
                 target={home.target} active={active} hooks={page.hooks}
-                drafts={drafts} draftKey={JSON.stringify([key, subscriptionId, event])}
+                drafts={drafts} draftKey={draftKey}
                 receiving={hook.context?.receiving} executable={!!executable} available={available && (hook.eventTypes?.includes(event) ?? event !== 'document')} saving={save.saving}
+                writeState={writeTarget?.draftKey === draftKey ? save.state : 'idle'}
                 moteName={home.name} source={source} subscriptionId={subscriptionId}
-                onSave={(enabled, input) => change(hook, { enabled, rule: input })} />
+                onSave={(enabled, input, submittedDraft) => change(hook, { enabled, rule: input }, submittedDraft)} />
             })}
           </section>}
           <details className="hook-controls">
             <summary>Calendar {enabled ? 'on' : 'off'} · Main management {delegated ? 'on' : 'off'}</summary>
+            <GrantTarget name={home.name} source={source} />
           <div className="context-line">
             <div><h4>Calendar records</h4><p>At a heartbeat, record new unread activity without message text. This does not run a Hook. Turning it off stops Calendar records only. Neither rules nor records mark activity as reviewed.</p></div>
             <Switch aria-label={'Record activity in Calendar for ' + chat}

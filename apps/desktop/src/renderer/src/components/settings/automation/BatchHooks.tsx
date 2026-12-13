@@ -5,11 +5,13 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookRule } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import { hookEvents, hookLabels, hookTiming } from '../../../lib/mote-automation'
+import { levels } from '../context/BatchGrantPolicy'
 import { sourceKey } from '../context/ContextConversation'
 import { humanConnectorName } from '../context/HumanConnectorCatalog'
 import { HookSetupSession } from '../context/ContextHome'
 import type { Home } from '../context/LocalMotePane'
 import { forSelected } from '../context/selected-sources'
+import { messageTextLimit } from './hook-reading'
 import './automation-hooks.css'
 
 type Event = AutomationHookRule['event']
@@ -36,14 +38,6 @@ function unavailable(check: Check | undefined, event: Event | '') {
   if (!(eventTypes ?? hookEvents).some(item => item === event)) return 'Different source type'
   const existing = rules.find(item => item.event === event)
   if (existing) return existing.enabled ? 'Already enabled' : 'Existing rule paused'
-}
-
-function reading(scope: NonNullable<AutomationHook['context']>, event: Event, destination: Destination) {
-  if (destination === 'count' || destination === 'shared') return 'Count only'
-  if (event === 'document') return 'Editor and time only'
-  if (scope.read === 'metadata' || scope.retention === 'metadata') return 'No new message text'
-  if (scope.read === 'full') return 'Full matched text'
-  return event === 'mention' ? 'Mention text withheld' : 'Plain text previews only'
 }
 
 function buildRule(event: Event, destination: Destination, prompt: string): AutomationHookRule {
@@ -125,14 +119,21 @@ function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Pro
   const options = new Set<Event>()
   for (const result of checks.values()) if ('hook' in result && result.hook.executable)
     for (const item of result.hook.eventTypes ?? hookEvents) options.add(item)
-  const ready = sources.filter(row => !excluded.has(row.subscriptionId) && !unavailable(checks.get(row.subscriptionId), event))
-  const limited = ready.filter(row => {
-    const result = checks.get(row.subscriptionId)
-    if (!result || !('hook' in result)) return false
-    const scope = result.hook.context
-    return scope?.read === 'metadata' || scope?.retention === 'metadata' || (event === 'mention' && scope?.read === 'summary')
-  }).length
   const countOnly = destination === 'count' || destination === 'shared'
+  const fixedReading = countOnly ? 'Count only' : event === 'document' ? 'Editor and time only' : undefined
+  const rows = sources.map(row => {
+    const result = checks.get(row.subscriptionId)
+    const reason = unavailable(result, event)
+    const checked = !reason && !excluded.has(row.subscriptionId)
+    const scope = result && 'hook' in result ? result.hook.context : undefined
+    const outcome = result && 'hook' in result && result.outcome
+    const limit = scope && event && !fixedReading ? messageTextLimit(scope, event) : undefined
+    const label = reason ?? fixedReading ?? limit?.label ?? (scope?.read === 'full' ? 'Full matched text' : 'Plain text previews only')
+    return { row, scope, reason, checked, outcome, label, limit }
+  })
+  const ready = rows.flatMap(({ row, checked }) => checked ? [row] : [])
+  const limited = rows.flatMap(({ row, checked, scope, limit }) =>
+    checked && scope && limit ? [{ row, scope, reason: limit.label }] : [])
   const canSubmit = event && prompt.trim() && ready.length && !busy
   async function submit() {
     if (!canSubmit || !event) return
@@ -216,14 +217,12 @@ function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Pro
         {timing && <p>Wait {timing.debounceMs / 1000} s after the last match, up to {timing.maxWaitMs / 1000} s.
           {event === 'group' && ' A separate @mention rule takes priority.'}</p>}
       </>}
-      <ul>{sources.map(({ source, displayName, subscriptionId: id }) => {
-        const result = checks.get(id)
-        const reason = unavailable(result, event)
-        const scope = result && 'hook' in result && result.hook.context
+      <ul>{rows.map(({ row, scope, reason, checked, outcome, label }) => {
+        const { source, displayName, subscriptionId: id } = row
         return <li key={id} className="context-line">
           <div>
             <label>
-              <input type="checkbox" aria-label={'Include ' + source.channelId + ' · ' + source.accountId} checked={!reason && !excluded.has(id)} disabled={!!reason}
+              <input type="checkbox" aria-label={'Include ' + source.channelId + ' · ' + source.accountId} checked={checked} disabled={!!reason}
                 onChange={e => {
                   const next = new Set(excluded)
                   if (e.target.checked) next.delete(id)
@@ -232,8 +231,8 @@ function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Pro
                 }} />
               <span>{displayName ?? humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></span>
             </label>
-            <small>{source.accountId} · {reason || (scope && event && reading(scope, event, destination))}</small>
-            {result && 'hook' in result && result.outcome && <small>{result.outcome}</small>}
+            <small>{source.accountId} · {label}</small>
+            {outcome && <small>{outcome}</small>}
           </div>
           {scope && !scope.archive && <Button onClick={() => onInspect(id, scope.receiving)}>
             {scope.receiving ? 'View rules' : 'Manage receiving'}
@@ -241,11 +240,22 @@ function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Pro
         </li>
       })}</ul>
     </fieldset>
-    {!!ready.length && (countOnly || event === 'document' || limited > 0) &&
-      <p className="hook-batch-limit" role="status">{countOnly
-        ? 'Count only. These Threads cannot tell what changed from the activity count.'
-        : event === 'document' ? 'Only the editor and time are available. Mote cannot tell what changed in the document.'
-        : <>{limited} selected {limited === 1 ? 'source has' : 'sources have'} no readable text for this event. Mote cannot tell what changed there. Check source retention and reading access for content alerts.</>}</p>}
+    {!!ready.length && (fixedReading || limited.length > 0) &&
+      <div className="hook-batch-limit">
+        <p role="status">{countOnly
+          ? 'Count only. These Threads cannot tell what changed from the activity count.'
+          : event === 'document' ? 'Only the editor and time are available. Mote cannot tell what changed in the document.'
+          : <>{limited.length} {limited.length === 1 ? 'hook' : 'hooks'} can run on events alone. {home.name} cannot tell what changed without message text.</>}</p>
+        {!!limited.length && <div>{limited.map(({ row: { source, displayName, subscriptionId }, scope, reason }) =>
+          <details key={subscriptionId}>
+            <summary>
+              <strong>{displayName ?? humanConnectorName(source.adapterId)}</strong> · <code>{source.channelId}</code> · Check access
+              <small>Account <code>{source.accountId}</code></small>
+            </summary>
+            <p>{reason} · Subscription <code>{subscriptionId}</code></p>
+            <p>Retention · {levels[scope.retention]}<br />Reading access · {levels[scope.read]}</p>
+          </details>)}</div>}
+      </div>}
     {notice && <p role="status">{notice}</p>}
     <div className="context-actions">
       <Button variant="primary" disabled={!canSubmit} onClick={() => void submit()}>Enable {ready.length} {ready.length === 1 ? 'hook' : 'hooks'}</Button>

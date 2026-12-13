@@ -37,7 +37,7 @@ export function useConversationCollection() {
     let received = 0, written = 0, pages = 0
     const progress = () => pages ? pages + (pages === 1 ? ' page' : ' pages') + ' · ' + written + ' saved. ' : ''
     const enable = choice.keepText && item.retention === 'metadata'
-    const policyNote = enable ? 'Text setting saved. ' : ''
+    const policyNote = enable ? 'Saving message text is on. ' : ''
     try {
       if (choice.cancelRange) {
         const result = await api.userContext.call('context.source', {
@@ -59,7 +59,8 @@ export function useConversationCollection() {
           ...(!pages && choice.restartWindow && { restartWindow: true })
         })
         if (updated.issue) {
-          remember({ item: updated, message: policyNote + progress() + updated.issue, state: 'failed' })
+          const interrupted = updated.range || choice.range ? 'History import incomplete. ' : ''
+          remember({ item: updated, message: policyNote + interrupted + progress() + updated.issue, state: 'failed' })
           return
         }
         if (!page) {

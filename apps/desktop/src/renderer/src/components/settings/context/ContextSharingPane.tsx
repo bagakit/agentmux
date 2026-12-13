@@ -13,6 +13,7 @@ import { RangeLabel } from './ContextRange'
 import { levels } from './ContextSettings'
 import { HumanConnectorIcon, humanConnectorName } from './HumanConnectorCatalog'
 import { useLocalMoteHomes } from './LocalMotePane'
+import { useInlinePanel } from './useInlinePanel'
 import { useContextRead } from './useContextRead'
 
 type Sharing = UserContextResultMap['context.sharing']['items'][number]
@@ -54,6 +55,7 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
   const [source, filter] = useState<ContextSource>()
   const [after, move] = useState<string>()
   const [revealed, reveal] = useState<Sharing>()
+  const { panel, trigger } = useInlinePanel()
   const [revoking, confirm] = useState<string>()
   const action = useSettingsSave()
   const [uncertain, setUncertain] = useState<Set<Sharing>>(new Set())
@@ -107,7 +109,7 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                     <p className="context-home">Account {suffix(chat.accountId)} · Grant {suffix(subscriptionId)}
                       {home?.archived && ' · Archived'}</p>
                     <Button aria-expanded={identified} onClick={() => reveal(identified ? undefined : item)}>{identified ? 'Hide IDs' : 'Show IDs'}</Button>
-                    {identified && <p>Source <code>{chat.channelId}</code><br />Account <code>{chat.accountId}</code></p>}
+                    {identified && <p>Source <code>{chat.channelId}</code><br />Account <code>{chat.accountId}</code><br />Grant <code>{subscriptionId}</code></p>}
                   </div>
                   <ContextDeliverySwitch subscription={sub} disabled={action.saving || (!home || home.archived) && sub.receiving === false}
                     label={(sub.scope?.range ? 'Read archive ' : 'Receive ') + (title || suffix(chat.channelId)) + ' for ' + name + ' · ' + suffix(subscriptionId)}
@@ -124,17 +126,20 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                     <Button onClick={() => navigate('context-access')}>Permissions</Button>
                   </> : <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
                   <Button disabled={action.saving || uncertain.has(item)} aria-expanded={revoking === subscriptionId}
-                    onClick={() => confirm(subscriptionId)}>Revoke…</Button>
+                    onClick={event => { trigger.current = event.currentTarget; confirm(subscriptionId) }}>Revoke…</Button>
                 </div>
-                {revoking === subscriptionId && <div className="context-line">
+                {revoking === subscriptionId && <div ref={panel} className="context-detail">
+                  <p>Revoke this grant for <strong>{name}</strong>{title && <> · <bdi>{title}</bdi></>}?</p>
                   <dl className="context-sharing-facts">
-                    <div><dt>Home</dt><dd><code>{target.expectedResource.workspacePath} · {target.spaceId} / {target.zoneId}</code></dd></div>
                     <div><dt>Account</dt><dd><code>{chat.accountId}</code></dd></div>
                     <div><dt>Conversation</dt><dd><code>{chat.channelId}</code></dd></div>
                     <div><dt>Grant</dt><dd><code>{subscriptionId}</code></dd></div>
                     <div><dt>Reading limit</dt><dd>{levels[sub.scope?.read ?? 'full']}{sub.scope?.range && <> · <RangeLabel range={sub.scope.range} /></>}</dd></div>
                   </dl>
-                  <p>Revoke this grant for {name}, cancel unused approvals and disclosures, and disable its hook?</p>
+                  <details><summary>Home identifiers</summary>
+                    <code>{target.expectedResource.workspacePath} · {target.spaceId} / {target.zoneId}</code>
+                  </details>
+                  <p>This cancels unused approvals and disclosures and disables this grant’s hook.</p>
                   <div className="context-actions">
                     <Button disabled={action.saving} onClick={() => confirm(undefined)}>Cancel</Button>
                     <Button disabled={action.saving || uncertain.has(item)} variant="danger" onClick={() => void action.run(async () => {

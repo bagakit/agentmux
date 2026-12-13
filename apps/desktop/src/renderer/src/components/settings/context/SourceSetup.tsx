@@ -10,7 +10,9 @@ import { api } from '../../../lib/api'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
 import { ConversationPicker, useConversationPicker, type Conversation } from './ConversationPicker'
-import { larkDocument, validChannelId } from './HumanConnectorCatalog'
+import { sourceKey } from './ContextConversation'
+import { grantSelection } from './grantReview'
+import { humanConnectorName, larkDocument, validChannelId } from './HumanConnectorCatalog'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
 import './SourceSetup.css'
 
@@ -74,6 +76,26 @@ export function PolicyFields({ adapterId, value, onChange }: { adapterId: string
 }
 
 export type SavedSource = HumanSource & { existing?: true }
+// A receipt identifies what was confirmed. Only a current observation can drive row actions.
+export type SavedReceipt = ReturnType<typeof grantSelection> & { existing?: true; current?: HumanSource }
+
+export function savedReceipt(item: SavedSource, fresh = true): SavedReceipt {
+  return { ...grantSelection(item), ...(item.existing && { existing: true }), ...(fresh && { current: item }) }
+}
+
+function unpin(receipts: Map<string, SavedReceipt>) {
+  return new Map([...receipts].map(([key, { current: _, ...identity }]) => [key, identity] as const))
+}
+
+export function ConfirmedSources({ receipts }: { receipts: SavedReceipt[] }) {
+  return <ul aria-label="Confirmed sources" className="source-confirmations">
+    {receipts.map(({ source, displayName }) => <li key={sourceKey(source)}>
+      {displayName && <><bdi>{displayName}</bdi> · </>}<code>{source.channelId}</code>
+      {' · '}{humanConnectorName(source.adapterId)} · <code>{source.accountId}</code>
+    </li>)}
+  </ul>
+}
+
 type Account = Omit<ContextSource, 'channelId'>
 export type VerifiedAccount = { account: Account; fromFile: boolean }
 
@@ -82,7 +104,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   previous: VerifiedAccount | undefined
   pending: PendingSourceSetup | null
   edit(next: PendingSourceSetup | null, flush?: boolean): void
-  onSaved(values: SavedSource[], done: boolean, verified?: VerifiedAccount): void; cancel(): void
+  onSaved(values: SavedReceipt[], verified?: VerifiedAccount): void; cancel(): void
 }) {
   // A stored owner is only a hint for the verification form, never proof.
   const [original] = useState(pending)
@@ -93,7 +115,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const [manual, setManual] = useState(original?.manual)
   const [policy, setPolicy] = useState(original?.policy ?? defaultPolicy)
   const [errors, setErrors] = useState(new Map<string, string>())
-  const [savedCount, setSavedCount] = useState(0)
+  const [confirmed, setConfirmed] = useState(new Map<string, SavedReceipt>())
   const action = useSettingsSave()
   const visit = useRef(0)
   const draftOwner = useRef<VerifiedAccount | undefined>(original ?
@@ -115,14 +137,19 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
       ...(asDocument && { document: true as const }), ...(input && { manual: input }),
       chats: Array.from(choices.values(), ({ channelId, name }) => ({ channelId, ...(name && { name }) })) } : null, flush)
   }
-  useLayoutEffect(() => { if (!active) visit.current++ }, [active])
+  useLayoutEffect(() => {
+    if (active) return
+    visit.current++
+    // Keep this attempt's identities in memory only. The persistent draft holds failures.
+    setConfirmed(unpin)
+  }, [active])
   function resetDraft() {
     setChats(new Map())
     setDocument(false)
     setManual(undefined)
     setPolicy(defaultPolicy)
     setErrors(new Map())
-    setSavedCount(0)
+    setConfirmed(new Map())
     setMismatch(false)
     draftOwner.current = undefined
     edit(null, true)
@@ -165,13 +192,22 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
           }))
         } catch (cause) { failures.set(channelId, presentError(cause)) }
       }
-      setErrors(failures)
-      if (failures.size) retain({ manual: undefined, chats: new Map([...selection].filter(([key]) => failures.has(key))) }, true)
-      else edit(null, true)
-      setSavedCount(n => n + saved.length)
-      // A late success refreshes the list without pinning obsolete revisions.
-      if (visit.current === submitted) onSaved(saved, !failures.size, verified)
-      else onSaved([], !failures.size)
+      const fresh = visit.current === submitted
+      const receipts = fresh ? new Map(confirmed) : unpin(confirmed)
+      for (const item of saved) {
+        const key = sourceKey(item.source)
+        if (!receipts.has(key)) receipts.set(key, savedReceipt(item, fresh))
+      }
+      if (failures.size) {
+        setConfirmed(receipts)
+        setErrors(failures)
+        retain({ manual: undefined, chats: new Map([...selection].filter(([key]) => failures.has(key))) }, true)
+      } else {
+        edit(null, true)
+        // A late success refreshes the list without pinning obsolete revisions.
+        if (fresh) onSaved([...receipts.values()], verified)
+        else onSaved(confirmed.size ? [...receipts.values()] : [])
+      }
     })
   }
 
@@ -230,14 +266,18 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
           </button>)}
         </div>
       </div>}
-      {savedCount > 0 && <p role="status">{savedCount} confirmed. Only the remaining selection will be saved.</p>}
+      {confirmed.size > 0 && <div>
+        <p role="status">{confirmed.size} confirmed. Only the remaining selection will be saved.</p>
+        <ConfirmedSources receipts={[...confirmed.values()]} />
+      </div>}
       {errors.size > 0 && <div role="alert">{[...errors].map(([key, error]) =>
         <p key={key}><code>{key}</code> · {error}</p>)}</div>}
       <PolicyFields adapterId={document ? larkDocument.id : account.adapterId} value={policy} onChange={policy => retain({ policy })} />
     </>}
     <div className="source-setup__actions">
       {account && <span>Existing sources keep their settings and progress.</span>}
-      <Button onClick={cancel}>{savedCount ? 'Done' : 'Cancel'}</Button>
+      {confirmed.size ? <Button onClick={() => { edit(null, true); onSaved([...confirmed.values()]) }}>Done</Button>
+        : <Button onClick={cancel}>Cancel</Button>}
       {account && <Button variant="primary" disabled={!active || !count || !valid} onClick={save}>
         {action.saving ? 'Saving…' : errors.size === count && count ? 'Retry failed' : count > 1 ? 'Save ' + count + ' sources' : 'Save source'}
       </Button>}

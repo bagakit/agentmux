@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
@@ -9,6 +9,7 @@ import { HumanConnectorIcon, humanConnectorName, larkDocument } from '../setting
 import { sourceKey } from '../settings/context/ContextConversation'
 import { savedSpanLabel } from '../settings/context/CollectionRange'
 import { ConversationCollection, type DateDraft } from './ConversationCollection'
+import { ConversationAvatar } from './ConversationAvatar'
 import { FindConversation } from './FindConversation'
 import { useConversationCollection } from './useConversationCollection'
 import { createReadingMemory, MessageTimeline } from './MessageTimeline'
@@ -24,22 +25,14 @@ function conversationTitle({ displayName, source }: HumanSource) {
 }
 
 function ConversationMark({ row }: { row: Conversation }) {
-  const [broken, fail] = useState<string>()
-  const name = conversationTitle(row).trim()
-  const words = name.match(/[\p{L}\p{N}]+/gu) ?? []
-  const initials = words.length > 1 && /^[a-z]/i.test(words[0]!)
-    ? words.slice(0, 2).map(word => Array.from(word)[0]).join('')
-    : Array.from(words[0] ?? name).slice(0, 2).join('')
-  return <span className="hi-mark" aria-hidden="true" data-tint={(name.charCodeAt(0) + name.length) % 5}>
-    {row.avatarDataUrl && row.avatarDataUrl !== broken
-      ? <img alt="" draggable={false} className="hi-avatar" src={row.avatarDataUrl} onError={() => fail(row.avatarDataUrl)} />
-      : row.displayName ? initials.toUpperCase() : <SemanticIcon name="object.human-context" size={19} />}
+  return <span className="hi-mark" aria-hidden="true">
+    <ConversationAvatar name={row.displayName} avatarDataUrl={row.avatarDataUrl} />
     <HumanConnectorIcon adapterId={row.source.adapterId} size={14} />
   </span>
 }
 
-function ConversationRow({ row, selected, disambiguate, choose }: {
-  row: Conversation; selected: boolean; disambiguate: boolean; choose(): void
+function ConversationRow({ row, selected, disambiguate, account, choose }: {
+  row: Conversation; selected: boolean; disambiguate: boolean; account: string; choose(): void
 }) {
   const { latest, source } = row
   const adapter = humanConnectorName(source.adapterId)
@@ -49,7 +42,7 @@ function ConversationRow({ row, selected, disambiguate, choose }: {
     <ConversationMark row={row} />
     <span className="hi-label">
       <span><bdi>{conversationTitle(row)}</bdi>{latest && <time title={new Date(latest.at).toLocaleString()}>{shortDate(latest.at)}</time>}</span>
-      {disambiguate && <small>{adapter} · <bdi>{shortId(source.accountId)}</bdi> · <bdi>{shortId(source.channelId)}</bdi></small>}
+      {disambiguate && <small>{adapter} · <bdi>{account}</bdi> · <bdi>{shortId(source.channelId)}</bdi></small>}
       <span dir="auto">
         {row.issue && <strong className="hi-retry-mark" title={row.issue}>Retry · </strong>}
         {latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}
@@ -124,13 +117,18 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       (b.latest?.at ?? -1) - (a.latest?.at ?? -1) || (b.latest?.sequence ?? 0) - (a.latest?.sequence ?? 0))
   }, [list.items, pinned, key, receipts])
   // Disambiguate names across the loaded directory, including filtered-out accounts.
-  const titleCounts = useMemo(() => {
-    const counts = new Map<string, number>()
+  const { titleCounts, accountLabel } = useMemo(() => {
+    const titleCounts = new Map<string, number>()
+    const accounts = new Map<string, string | null>()
     for (const row of rows) {
       const title = conversationTitle(row)
-      counts.set(title, (counts.get(title) ?? 0) + 1)
+      titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1)
+      const { accountId } = row.source
+      const compact = shortId(accountId)
+      if (!accounts.has(compact)) accounts.set(compact, accountId)
+      else if (accounts.get(compact) !== accountId) accounts.set(compact, null)
     }
-    return counts
+    return { titleCounts, accountLabel: (id: string) => accounts.get(shortId(id)) === null ? id : shortId(id) }
   }, [rows])
   const [platform, filterBy] = useState('')
   const platforms = [...new Set(rows.map(row => row.source.adapterId))]
@@ -146,6 +144,12 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const canImport = current?.enabled && !isDocument && !failedPage
   const needsText = canImport && current.retention === 'metadata'
   const pendingDates = current?.range && current.coverage === 'partial'
+
+  const returnTo = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (!key) returnTo.current?.focus({ preventScroll: true })
+    returnTo.current = null
+  }, [key])
 
   function navigate(event: KeyboardEvent<HTMLElement>) {
     if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
@@ -199,7 +203,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       </div>
       {list.legacy && <small>Older Host · previews by last change</small>}
       <div className="hi-rows">
-        {visible.map(row => <ConversationRow key={sourceKey(row.source)} row={row}
+        {visible.map(row => <ConversationRow key={sourceKey(row.source)} row={row} account={accountLabel(row.source.accountId)}
           disambiguate={(titleCounts.get(conversationTitle(row)) ?? 0) > 1} selected={key === sourceKey(row.source)}
           choose={() => { if (key !== sourceKey(row.source)) { settings(undefined); choose(row) } }} />)}
         {list.error && <p role="alert">{list.error} <Button onClick={list.retry}>Retry</Button></p>}
@@ -212,19 +216,24 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       </div>
       <div className="hi-tools hi-rail-actions">
         <Button className="hi-find" onClick={() => discover(true)}>
-          <SemanticIcon name="action.add-item" size={15} />Find a conversation
+          Find a conversation
         </Button>
-        {navigation && <button className="icon-button" aria-label="Manage sources" title="Manage sources"
-          onClick={() => navigation.open('context-sources')}><SemanticIcon name="object.settings" size={16} /></button>}
+        {navigation && <Button aria-label="Manage sources" title="Manage sources"
+          onClick={() => navigation.open('context-sources')}>Sources</Button>}
       </div>
     </aside>
     {current && key ? <section className="hi-room" aria-label="Conversation" onKeyDown={event => {
       if (manage === key && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) settings(undefined)
     }}>
       <div className="hi-tools hi-room-head">
-        <button className="icon-button hi-back" aria-label={manage === key ? 'Back to chat' : 'Back to conversations'}
-          onClick={() => manage === key ? settings(undefined) : choose(undefined)}>
-          <SemanticIcon name="navigation.back" size={16} />
+        <button className="hi-link hi-back" aria-label={manage === key ? 'Back to chat' : 'Back to conversations'}
+          onClick={event => {
+            if (manage === key) return settings(undefined)
+            const inbox = event.currentTarget.closest('.human-inbox')
+            returnTo.current = inbox?.querySelector<HTMLElement>('.hi-row[aria-current]') ?? inbox?.querySelector('input') ?? null
+            choose(undefined)
+          }}>
+          <SemanticIcon name="navigation.back" size={16} aria-hidden="true" />{manage === key ? 'Chat' : 'Conversations'}
         </button>
         <ConversationMark row={current} />
         <div className="hi-room-title">
@@ -233,7 +242,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
               'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
             onClick={() => settings(manage === key ? undefined : key)}>
             <span className="hi-scope">
-              {(titleCounts.get(conversationTitle(current)) ?? 0) > 1 && <span>{shortId(current.source.accountId)}</span>}
+              <span title={current.source.accountId}>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi></span>
               <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
               <span>{isDocument ? 'Latest edit only' :
                 current.retention === 'metadata' ? 'Text off' : 'Keep text'}</span>
@@ -254,9 +263,9 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
             <Button onClick={() => void collectPage(current, { restartWindow: true })}
               title="Read this same period again from its first page. Saved messages stay in place.">Restart this window</Button>}
           {collecting ? <Button onClick={() => pause(key)} title="Pause after this page">Pause</Button> :
-          <Button onClick={() => void collectPage(current)}
+          !failedPage && <Button onClick={() => void collectPage(current)}
             title={needsText ? 'Check for new message details without saving text' : 'Continue from the current collection position'}>
-            {current.issue ? 'Retry page' : current.more ? 'Collect next page'
+            {current.more ? 'Collect next page'
               : current.range && current.coverage === 'partial' ? 'Resume backfill'
               : needsText ? 'Collect details' : 'Collect now'}
           </Button>}
@@ -267,7 +276,10 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       </p>}
       {collecting ? <p className="hi-receipt" role="status">Collecting… {status.message}</p> :
         status?.state === 'failed' || current.issue
-          ? <p className="hi-receipt" role="alert">{status?.state === 'failed' ? status.message : current.issue}</p>
+          ? <div className="hi-collection-error">
+            <p className="hi-receipt" role="alert">{status?.state === 'failed' ? status.message : current.issue}</p>
+            {failedPage && manage !== key && <Button onClick={() => void collectPage(current)}>Retry page</Button>}
+          </div>
           : status?.message && <p className="hi-receipt" data-saved={status.state === 'saved'} role="status">{status.message}</p>}
       {manage === key && <ConversationCollection key={key} item={current} busy={collecting}
         draft={drafts.current.get(key)} onEdit={draft => drafts.current.set(key, draft)}

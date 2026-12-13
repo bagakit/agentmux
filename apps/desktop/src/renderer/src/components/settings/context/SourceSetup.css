@@ -49,14 +49,36 @@
 .source-policy [role=radio][aria-checked=true] { color: var(--green-text); font-weight: 600; }
 .source-policy small { font-size: var(--fs-meta); color: var(--text-2); }
 .source-policy__scope, .source-policy [role=alert] { grid-column: 1 / -1; }
-.context-settings li[data-just-saved] {
-  background: color-mix(in srgb, var(--green) 6%, var(--surface-1));
-  border: 1px solid color-mix(in srgb, var(--green) 38%, var(--line-soft));
-  padding: var(--sp-5);
-  margin-block: var(--sp-4);
-  border-radius: var(--radius-lg);
+.personal-sources .source-hint { white-space: nowrap; }
+.source-action-hint {
+  order: 1;
+  flex: 1 1 100%;
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-inline-start: 2px solid var(--text-3);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
 }
-.context-settings .source-receipt { color: var(--text); margin: 0 0 var(--sp-5); }
+.source-action-hint strong { color: var(--text); font-weight: 550; }
+.context-settings .source-receipt {
+  color: var(--text);
+  margin: 0 0 var(--sp-3);
+  padding-inline-start: var(--sp-3);
+  border-inline-start: 2px solid var(--text-3);
+  font-size: var(--fs-meta);
+}
+.personal-sources [data-saved-batch] summary { color: var(--text); cursor: pointer; }
+.context-settings .source-confirmations {
+  max-height: min(10rem, 26vh);
+  overflow: auto;
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+.context-settings .source-confirmations li { padding-block: var(--sp-2); }
 
 /* Keep the selection and final action reachable even with a long, paged directory. */
 .source-selection { display: grid; min-width: 0; gap: var(--sp-2); }

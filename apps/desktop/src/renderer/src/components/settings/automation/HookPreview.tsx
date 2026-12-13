@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import type { AutomationHook } from '@agentmux/core'
 import { hookEvents, type HookRule } from '../../../lib/mote-automation'
+import { messageTextLimit } from './hook-reading'
 import { ruleDestination } from './HookRuleEditor'
 
 type Event = HookRule['event']
@@ -12,10 +13,9 @@ function reading(scope: Scope, rule: HookRule, event: Event) {
   if (rule.destination?.kind === 'mote') return 'Event and count only. Main can check activity separately within its subscription.'
   if (!rule.access || rule.thread !== 'reuse') return 'Event and count only. This rule gives no access to source records.'
   if (event === 'document') return 'Editor and modification time only. Document contents are never collected.'
-  const match = scope.read === 'metadata' ? 'Match status only. This Mote cannot read text.'
-    : scope.retention === 'metadata' ? 'Match status only. This source keeps no text for new messages.'
+  const limit = messageTextLimit(scope, event)
+  const match = limit ? 'Match status only. ' + limit.reason
     : scope.read === 'full' ? 'Full text of the matched message.'
-    : event === 'mention' ? 'Match status only. Previews hide mentions.'
     : 'Up to 240 characters of plain text. Mentions, attachments and structured messages have no preview.'
   if (rule.access === 'hits') return match
   const nearby = scope.read === 'metadata' ? 'details' : 'previews'

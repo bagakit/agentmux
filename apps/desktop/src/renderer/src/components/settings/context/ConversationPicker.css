@@ -41,18 +41,6 @@
   color: var(--text);
 }
 .conversation-picker__row .conversation-choice { flex: 1 1 15rem; }
-.conversation-choice__initial {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  flex: none;
-  font-size: var(--fs-title);
-  font-weight: 600;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--green) 14%, var(--surface-1));
-  color: var(--text);
-}
 .conversation-choice__kind { font-size: var(--fs-meta); color: var(--text-2); }
 .conversation-choice__label { display: grid; flex: 1; min-width: 0; }
 .conversation-choice__label strong { font-weight: 550; font-size: var(--fs-prose); }
@@ -64,9 +52,10 @@
 }
 .conversation-choice[role=option] :is(code, strong) { user-select: none; }
 .conversation-choice[role=option]:hover { background: var(--surface-2); }
+.conversation-choice[aria-selected=true] { background: var(--green-bg); }
 .conversation-choice[data-active=true] {
-  background: color-mix(in srgb, var(--green) 9%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 38%, transparent);
+  outline: 2px solid var(--text-2);
+  outline-offset: -2px;
 }
 .conversation-list__footer {
   justify-content: space-between;

@@ -22,8 +22,13 @@ export function missingBody(row: Message) {
   return row.retained === 'metadata' && !row.deleted && row.kind !== 'document'
 }
 
+export function hasSavedText(row: Message) {
+  if (row.retained || row.deleted || row.kind === 'document') return false
+  return row.parts?.length ? row.parts.some(part => 'text' in part && part.text) : !!row.text && !structured(row)
+}
+
 export function messageLabel(event: Message) {
-  if (missingBody(event)) return 'Text not saved'
+  if (missingBody(event)) return preview(event)
   if (event.parts?.length) return event.parts.map(part => 'text' in part ? part.text : part.name || '[' + part.kind + ']').join('')
   return structured(event) ? event.kind : preview(event)
 }

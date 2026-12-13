@@ -5,7 +5,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { sourceKey } from '../settings/context/ContextConversation'
-import { HumanMessage, editedMessage, missingBody, threadCount } from './HumanMessage'
+import { HumanMessage, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
 import { MatchTerm, PreviewRevocations } from './MessageContent'
 import { type Message, readMessages, useInboxPages } from './inboxPages'
 import { messageTimeline } from './messageThreads'
@@ -29,16 +29,16 @@ function continues(row: Message, previous?: Message) {
     new Date(row.at).toDateString() === new Date(previous.at).toDateString()
 }
 
-function DetailsOverview({ rows, onImport, pending, collecting, folded, toggle }: {
-  rows: Message[]; onImport: (() => void) | undefined; pending: boolean; collecting: boolean
+function DetailsOverview({ rows, withText, onImport, pending, collecting, folded, toggle }: {
+  rows: Message[]; withText: number; onImport: (() => void) | undefined; pending: boolean; collecting: boolean
   folded: boolean; toggle: (() => void) | undefined
 }) {
   const hits = rows.reduce((count, row) => count + (row.hooks?.length ? 1 : 0), 0)
   return <div className="hi-details">
     <div>
-      <strong>Message text unavailable</strong>
-      <p>{rows.length} {rows.length === 1 ? 'message' : 'messages'} loaded without text
-        {hits > 0 && ' · ' + hits + ' with Hook activity'}</p>
+      <strong>{rows.length} {rows.length === 1 ? 'message' : 'messages'} loaded without saved text</strong>
+      {hits > 0 && <p>{hits} with Hook activity</p>}
+      {withText > 0 && <p>{withText} {withText === 1 ? 'message' : 'messages'} loaded with saved text</p>}
     </div>
     {onImport && <Button variant="primary" disabled={collecting} onClick={onImport}>
       {pending ? 'Review pending import' : 'Choose dates to import'}
@@ -95,7 +95,9 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
   const { query, hooks, term, filtering, inResults, messages, landing } = search
   const active = selected && byId.has(selected) ? byMessage.get(selected) : undefined
   // Viewing a Hook hit in context must keep even a metadata-only row visible.
-  const unavailable = !filtering ? rows.filter(missingBody) : []
+  const details = useMemo(() => rows.filter(missingBody), [rows])
+  const withText = useMemo(() => details.length ? rows.filter(hasSavedText).length : 0, [rows, details])
+  const unavailable = !filtering ? details : []
   const allMissing = unavailable.length > 0 && unavailable.length === rows.length
   const folded = allMissing && !expanded && !active
   const parent = (event: Message) => event.parentId ? byId.get(event.parentId) : undefined
@@ -202,7 +204,7 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
               {item.coverage === 'partial' ? 'Review pending import' : 'Choose dates to import'}
             </Button>}
           </p>}
-          {unavailable.length > 0 && <DetailsOverview rows={unavailable} onImport={onImport} pending={item.coverage === 'partial'}
+          {unavailable.length > 0 && <DetailsOverview rows={unavailable} withText={withText} onImport={onImport} pending={item.coverage === 'partial'}
             collecting={collecting} folded={folded}
             toggle={allMissing ? () => { select(undefined); expand(folded) } : undefined} />}
           <MatchTerm.Provider value={term}><div ref={stream.entries}>{!folded && messages.map((event, index) => {
@@ -228,8 +230,8 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
     {active && <aside className="hi-thread" aria-label="Message thread" key={selected}
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); select(undefined) } }}>
       <header>
-        <button ref={back} className="icon-button" aria-label="Back to messages" title="Back to messages"
-          onClick={() => select(undefined)}><SemanticIcon name="navigation.back" size={16} /></button>
+        <button ref={back} className="hi-link" aria-label="Back to messages" title="Back to messages"
+          onClick={() => select(undefined)}><SemanticIcon name="navigation.back" size={16} aria-hidden="true" />Messages</button>
         <h3>Thread</h3>
         <small>{threadCount(active)} loaded</small>
         {thread.jump && <ConversationLatestButton label={thread.jump === 'Latest' ? 'Latest reply' : thread.jump} onClick={thread.latest} />}

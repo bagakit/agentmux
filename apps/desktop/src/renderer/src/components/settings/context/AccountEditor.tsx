@@ -110,7 +110,7 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
   if (verified && changeAccount) return <div className="verified-account" data-account-editor={adapter.id}>
     <HumanConnectorIcon adapterId={adapter.id} size={27} />
     <details>
-      <summary><strong>{adapter.name}</strong> <span>Verified</span></summary>
+      <summary><strong>{adapter.name}</strong> · <bdi>{verified.accountId}</bdi> <span>Verified</span></summary>
       <div role="status">Verified user <code>{verified.accountId}</code> {checkButton}</div>
     </details>
     {change}

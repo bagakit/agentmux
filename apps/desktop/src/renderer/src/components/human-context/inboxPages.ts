@@ -83,7 +83,7 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
 export function preview(event: ContextSignal) {
   if (event.deleted) return 'Deleted message'
   if (event.kind === 'document') return 'Document edited'
-  if (event.retained === 'metadata') return 'Message text unavailable'
+  if (event.retained === 'metadata') return 'Text not saved'
   if (event.kind !== 'text' && /^[\s]*[\[{]/u.test(event.text)) {
     const labels = { post: 'Rich text', card: 'Card', video: 'Video', image: 'Photo', file: 'File', audio: 'Audio', other: 'Message' }
     return labels[event.kind]

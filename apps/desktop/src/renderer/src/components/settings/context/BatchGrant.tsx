@@ -3,11 +3,10 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextSubscription, HumanSource } from '@agentmux/core'
 import { BatchHooks } from '../automation/BatchHooks'
-import { acceptRetention, useGrantWaiters, type GrantWrites } from './grantReview'
-import { forSelected } from './selected-sources'
-import { api } from '../../../lib/api'
+import { acceptRetention, grantSelection, useGrantWaiters, type GrantWrites } from './grantReview'
+import { forSelected, readSavedSource } from './selected-sources'
 import { GrantLimits, GrantPolicy, levels, ReadingScope, subscribe } from './BatchGrantPolicy'
-import { ConversationTitle, sourceKey } from './ContextConversation'
+import { ConversationTitle } from './ContextConversation'
 import { larkDocument } from './HumanConnectorCatalog'
 import { parseRange } from './ContextRange'
 import type { useHumanConnectors } from './HumanConnectors'
@@ -66,15 +65,12 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   // Review the specific sources again on entry or after a failed grant. Never reuse a prior Home's observation.
   useLayoutEffect(() => {
     let current = true
-    const remaining = entries.filter(entry => !entry.result || 'error' in entry.result)
     if (!pending) update(new Map())
-    if (!pending) void forSelected(remaining, async ({ key, saved }) => {
+    if (!pending) void forSelected(entries, async ({ key, saved }) => {
       if (!current) return
       let check: Check
       try {
-        const page = await api.userContext.call('context.sources', { source: saved.source })
-        const item = page.sources[0]
-        check = item && sourceKey(item.source) === key ? { current: item } : { error: 'Saved source unavailable.' }
+        check = { current: await readSavedSource(saved.source) }
       } catch (cause) { check = { error: presentError(cause) } }
       if (current) update(previous => new Map(previous).set(key, check))
     })
@@ -127,8 +123,8 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   const complete = confirmed === entries.length && !pending
   const automationRows = rows.filter(({ shared }) => shared && !shared.scope?.range && capabilities.get(shared.source.adapterId)?.includes('automation'))
   const enabledCount = automationRows.filter(({ shared }) => shared?.receiving !== false).length
-  const subscriptionsToReview = rows.flatMap(({ shared, entry }) => shared
-    ? [{ subscriptionId: shared.subscriptionId, source: shared.source, displayName: entry.saved.displayName }] : [])
+  const subscriptionsToReview = rows.flatMap(({ shared, entry, item }) => shared
+    ? [{ subscriptionId: shared.subscriptionId, source: shared.source, displayName: item ? item.displayName : entry.saved.displayName }] : [])
   const disabled = !!pending || (history && !range)
 
   // A complete selection can include grants that predate this visit.
@@ -153,9 +149,16 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   }
 
   function action(group: Entry[], label: string) {
-    return !!group.length && <Button variant="primary" disabled={disabled} onClick={() => submit(group)}>
-      {label} {group.length} {group.length === 1 ? 'source' : 'sources'}
-    </Button>
+    if (!group.length) return null
+    const only = group.length === 1 ? group[0] : undefined
+    const check = only && checks.get(only.key)
+    const name = check && 'current' in check ? check.current.displayName : only?.saved.displayName
+    return <div>
+      {only && <p>Only {name && <><bdi>{name}</bdi> · </>}<code>{only.saved.source.channelId}</code> · <code>{only.saved.source.accountId}</code></p>}
+      <Button variant="primary" disabled={disabled} onClick={() => submit(group)}>
+        {label} {group.length} {group.length === 1 ? 'source' : 'sources'}
+      </Button>
+    </div>
   }
 
   return <section aria-label="Grant selected sources">
@@ -163,7 +166,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
       <h3>{entries.length} sources for {home.name}</h3>
       <div className="context-actions">
         <Button onClick={change}>Change sources</Button>
-        <Button onClick={close}>{complete ? 'Done' : 'Grant one source'}</Button>
+        <Button onClick={close}>{complete ? 'Done' : 'Switch to single grant'}</Button>
       </div>
     </div>
     {rows.some(row => row.issue) && <p role="alert">Some grants could not be checked. The Host keeps existing access unchanged. <Button onClick={reload}>Retry check</Button></p>}
@@ -196,8 +199,9 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
             retention && retention !== saved.retention && <p className="context-actions" role="alert">
               Retention changed from {levels[saved.retention].toLowerCase()} to {levels[retention].toLowerCase()}.
               <Button disabled={!!pending} onClick={() => {
-                if (item) acceptRetention(item)
-                show({ ...draft, entries: entries.map(row => row === entry ? { ...row, saved: { ...saved, retention } } : row) })
+                if (!item) return
+                acceptRetention(item)
+                show({ ...draft, entries: entries.map(row => row === entry ? { ...row, saved: grantSelection(item) } : row) })
               }}>Use current retention</Button>
             </p>}
           {!entry.stage && result?.error && <p role="alert">{result.error}</p>}

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { SearchInput, TextInput } from '@agentmux/client-ui/input'
@@ -18,7 +19,18 @@ import { SourceAccount } from './HumanConnectors'
 import { humanConnectorName, humanConnectorPage, larkCli, larkDocument } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
-import { AddSource, PolicyFields, SourcePolicies, retentionTitles, type Policy, type SavedSource, type VerifiedAccount } from './SourceSetup'
+import { useInlinePanel } from './useInlinePanel'
+import { forSelected, readSavedSource } from './selected-sources'
+import {
+  AddSource, ConfirmedSources, PolicyFields, SourcePolicies, retentionTitles, savedReceipt,
+  type Policy, type SavedReceipt, type SavedSource, type VerifiedAccount
+} from './SourceSetup'
+
+type Receipt = SavedReceipt & { inBatch: boolean; error?: string }
+
+function observedReceipt(receipt: Receipt, current: HumanSource, retention = receipt.retention): Receipt {
+  return { ...grantSelection(current), retention, current, inBatch: receipt.inBatch, ...(receipt.existing && { existing: true }) }
+}
 
 type Selection = ReturnType<typeof grantSelection>
 function selections(rows: readonly Selection[] = []) {
@@ -35,7 +47,7 @@ function PageResult({ received, written }: NonNullable<Check['page']>) {
 
 function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
   initial: HumanSource
-  receipt: SavedSource | undefined
+  receipt: SavedReceipt | undefined
   selected: boolean
   onCreated(item: SavedSource): void
   openAccounts(): void
@@ -50,17 +62,19 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
   const [check, setCheck] = useState<Check>()
   const { source, enabled, continuous = false, issue, more, range, retention } = item
   const [tool, setTool] = useState<'background' | 'account' | 'policy' | 'history' | 'range' | 'cancel'>()
-  const [resumePolicy, setResumePolicy] = useState(false)
-  const [name, setName] = useState(initial.displayName ?? '')
+  const backfill = useInlinePanel()
+  const [editor, setEditor] = useState<{ name: string; policy: Policy }>()
+  const name = editor?.name ?? item.displayName ?? ''
+  const policy = editor?.policy ?? { enabled, continuous, retention }
   const renamed = name.trim() !== (item.displayName ?? '')
+  const dirty = renamed || policy.enabled !== enabled || policy.continuous !== continuous || policy.retention !== retention
   const invalidName = renamed && (!name.trim() || /[\u0000-\u001f\u007f]/u.test(name))
-  const [policy, setPolicy] = useState<Policy>({ enabled, continuous, retention })
   const [draft, setDraft] = useState({ from: '', to: '' })
   const requested = parseRange(draft)
   const action = useSettingsSave()
   const [observed, setObserved] = useState(initial)
   const [base, setBase] = useState(initial.revision)
-  const editing = resumePolicy || tool === 'policy' || tool === 'range' || tool === 'background'
+  const editing = !!editor || tool === 'range' || tool === 'background'
   const changed = editing && item.revision !== base
   const keep = editing || action.saving || !!action.error
   useLayoutEffect(() => {
@@ -73,23 +87,25 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
     setObserved(initial)
     if (!action.saving) update(initial)
   }
+  // The active disclosure can change without abandoning an unsaved edit.
   function choose(next?: typeof tool) {
-    if (tool === 'policy' && next === 'history') {
-      setResumePolicy(true)
-      setTool('history')
-      return
-    }
-    if (resumePolicy && (next === 'policy' || next === 'history')) {
-      setResumePolicy(false)
-      setTool('policy')
-      return
-    }
     action.resolve()
-    setResumePolicy(false)
-    setBase(item.revision)
-    setName(item.displayName ?? '')
-    setPolicy({ enabled, continuous, retention })
-    setTool(tool === next ? undefined : next)
+    if (!editor) {
+      setBase(item.revision)
+      if (next === 'policy') setEditor({ name: item.displayName ?? '', policy: { enabled, continuous, retention } })
+    }
+    if (tool === 'policy' && next === tool && !dirty) setEditor(undefined)
+    if (!next || next === tool) setTool(editor && tool !== 'policy' ? 'policy' : undefined)
+    else setTool(next)
+  }
+  function discard() {
+    action.resolve()
+    setEditor(undefined)
+    setTool(undefined)
+  }
+  function advanceDraft(result: HumanSource) {
+    if (result.displayName === item.displayName && result.retention === retention &&
+      result.enabled === enabled && !!result.continuous === continuous) setBase(result.revision)
   }
   function collect(options: Pick<UserContextParamsMap['context.collect'], 'range' | 'restartWindow'> = {}) {
     if (changed) return
@@ -99,9 +115,8 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       setCheck(result)
       // A manual check changes progress. Keep an unrelated open editor on the
       // new revision only if its original policy and display name still match.
-      if (!editing || options.range) setTool(undefined)
-      else if (result.displayName === item.displayName && result.retention === retention &&
-        result.enabled === enabled && !!result.continuous === continuous) setBase(result.revision)
+      if (!editing || options.range) setTool(editor ? 'policy' : undefined)
+      if (editing) advanceDraft(result)
       const { page: _, ...status } = result
       update(status)
       onCommitted(item, status)
@@ -115,7 +130,9 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
         ...(tool === 'policy' && renamed && { displayName: name.trim() }), ...(cancelRange && { cancelRange }) })
       update(saved)
       onCommitted(item, saved)
-      setTool(undefined)
+      if (cancelRange) advanceDraft(saved)
+      else setEditor(undefined)
+      setTool(cancelRange && editor ? 'policy' : undefined)
     })
   }
   const document = source.adapterId === larkDocument.id
@@ -127,7 +144,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       setCheck(undefined)
       const saved = await api.userContext.call('context.background-source', { source, expectedRevision: base })
       onCreated(saved)
-      setTool(undefined)
+      setTool(editor ? 'policy' : undefined)
     })
   }
   const page = check?.revision === item.revision && !issue ? check.page : undefined
@@ -170,7 +187,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
     {issue && <p role="alert">{issue}</p>}
     {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
       <Button onClick={() => { setBase(item.revision); action.resolve() }}>Keep draft on current revision</Button>
-      <Button onClick={() => choose()}>Use saved settings</Button>
+      <Button onClick={discard}>Use saved settings</Button>
     </p>}
     <fieldset disabled={action.saving || changed}>
       <div className="context-actions">
@@ -185,7 +202,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
         {pendingRange ? <SourceAction detail="Review before stopping this date range. Saved records and regular progress stay in place."
           aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</SourceAction> :
           !document && enabled && item.coverage !== 'partial' && <SourceAction detail="Choose any start and end time or fill the last 7 or 30 days. Read one page at a time. Regular progress is unchanged."
-          aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
+          ref={backfill.trigger} aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
         <SourceAction detail={tool === 'history' ? 'Close the local history viewer.' : 'Read saved records on this Host without contacting the platform.'}
           aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</SourceAction>
         <SourceAction detail="Change the name, collection timing or what gets saved. Existing records stay in place."
@@ -212,17 +229,17 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       </div>}
       {tool === 'policy' && <div className="context-detail">
         <label>Source name
-          <TextInput value={name} maxLength={4096} placeholder={source.channelId} onChange={event => setName(event.target.value)} />
+          <TextInput value={name} maxLength={4096} placeholder={source.channelId} onChange={event => setEditor({ name: event.target.value, policy })} />
         </label>
         {invalidName && <p role="alert">Enter a name without control characters.</p>}
-        <PolicyFields adapterId={source.adapterId} value={policy} onChange={setPolicy} />
+        <PolicyFields adapterId={source.adapterId} value={policy} onChange={policy => setEditor({ name, policy })} />
         <div className="context-actions">
-          <Button variant="primary" disabled={changed || invalidName || !renamed && policy.enabled === enabled && policy.continuous === continuous && policy.retention === retention} onClick={() => save(policy)}>Save changes</Button>
-          <Button onClick={() => choose()}>Cancel</Button>
+          <Button variant="primary" disabled={changed || invalidName || !dirty} onClick={() => save(policy)}>Save changes</Button>
+          <Button onClick={discard}>Cancel</Button>
         </div>
       </div>}
       {tool === 'history' && <SourceHistory source={source} />}
-      {tool === 'range' && <div className="context-detail">
+      {tool === 'range' && <div ref={backfill.panel} className="context-detail">
         <h3>Collect a custom date range</h3>
         <p>Choose any start and end time or edit a preset. Each check reads one page. Regular progress is unchanged.</p>
         <CollectionRange value={draft} onChange={setDraft} />
@@ -251,7 +268,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   const [adding, add] = useState(false)
   // Reuse only a successful selection on this visit. Never retain a token or carry over its policy.
   const [recent, remember] = useState<VerifiedAccount>()
-  const [saved, setSaved] = useState(new Map<string, SavedSource & { inBatch: boolean }>())
+  const [saved, setSaved] = useState(new Map<string, Receipt>())
+  const [staleReceipts, recheck] = useState<Receipt[]>([])
   const [session] = useState(() => sourceSetupDraftSession(api.ui))
   const { draft, issue } = useSyncExternalStore(session.subscribe, session.get)
   useLayoutEffect(() => { if (active) void session.load() }, [active, session])
@@ -327,17 +345,22 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       row.revision === before.revision && sourceKey(row.source) === key ? item : row) }))
     setSaved(previous => {
       const receipt = previous.get(key)
-      if (!receipt || receipt.revision !== before.revision) return previous
-      return new Map(previous).set(key, { ...receipt, ...item })
+      if (!receipt || receipt.current && receipt.current.revision !== before.revision) return previous
+      const retention = before.retention !== item.retention ? item.retention : receipt.retention
+      return new Map(previous).set(key, observedReceipt(receipt, item, retention))
     })
     if (before.retention !== item.retention || before.displayName !== item.displayName)
       setSelected(previous => previous.has(key) ? new Map(previous).set(key, grantSelection(item)) : previous)
+  }
+  function clearReceipts() {
+    setSaved(new Map())
+    recheck([])
   }
   // Retire both the pinned receipt and the old list before reactivating row readers.
   useLayoutEffect(() => {
     if (!active) {
       remember(undefined)
-      setSaved(new Map())
+      clearReceipts()
       reload()
     }
   }, [active])
@@ -353,7 +376,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     })
   }, [])
   const visible = new Map<string, HumanSource>()
-  if (active) for (const [key, item] of saved) visible.set(key, item)
+  if (active) for (const [key, { current }] of saved) if (current) visible.set(key, current)
   if (active && page) for (const item of page.sources) visible.set(sourceKey(item.source), item)
   const terms = query.toLowerCase().trim().split(/\s+/u)
   if (query.trim()) for (const [key, { displayName, source }] of visible) {
@@ -364,16 +387,34 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
   const batch = [...saved.values()].filter(item => item.inBatch)
   const existing = batch.filter(item => item.existing).length
-  function created(values: SavedSource[], inBatch = false) {
-    if (values.length) setSaved(previous => {
+  function created(values: SavedReceipt[], inBatch = false) {
+    const entries = values.map(value => ({ ...value, inBatch }))
+    if (entries.length) setSaved(previous => {
       const receipts = new Map(previous)
-      for (const value of values) receipts.set(sourceKey(value.source), { ...value, inBatch })
+      for (const entry of entries) receipts.set(sourceKey(entry.source), entry)
       return receipts
     })
+    if (inBatch) recheck(entries.filter(entry => !entry.current))
     reload()
   }
+  // A retry may finish on a different visit. Only re-read older confirmations,
+  // never replay their writes or silently adopt a change in retention.
+  useLayoutEffect(() => {
+    if (!active || !staleReceipts.length) return
+    let retired = false
+    void forSelected(staleReceipts, async entry => {
+      if (retired) return
+      const key = sourceKey(entry.source)
+      let result: Receipt
+      try {
+        result = observedReceipt(entry, await readSavedSource(entry.source))
+      } catch (cause) { result = { ...entry, error: presentError(cause) } }
+      if (!retired) setSaved(previous => previous.get(key) === entry ? new Map(previous).set(key, result) : previous)
+    })
+    return () => { retired = true }
+  }, [active, staleReceipts])
   function changePage(cursor?: ContextSource) {
-    setSaved(new Map())
+    clearReceipts()
     filter('')
     move(cursor)
   }
@@ -382,8 +423,10 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     {adding ? <AddSource active={active} edit={edit} pending={draft?.adding ?? null} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId}
       initialFile={navigationRequest?.humanAccountFile} previous={recent}
       cancel={() => { edit(null, true); session.closeEditor(); remember(undefined); add(false) }}
-      onSaved={(values, done, verified) => {
-        if (done) { session.closeEditor(); remember(verified); add(false) }
+      onSaved={(values, verified) => {
+        session.closeEditor()
+        remember(verified)
+        add(false)
         created(values, true)
       }} /> : <SourceGuide />}
     <section hidden={adding} className="personal-sources">
@@ -391,18 +434,24 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         <h3>Personal sources</h3>
         <div className="context-actions">
           <SourceAction detail="Reload saved sources and check times from this Host without collecting new messages."
-            onClick={() => { setSaved(new Map()); reload() }}>Refresh</SourceAction>
-          <Button variant="primary" onClick={() => { filter(''); setSaved(new Map()); session.openEditor(); add(true) }}>{draft?.adding ? 'Resume adding sources' : 'Add source'}</Button>
+            onClick={() => { clearReceipts(); reload() }}>Refresh</SourceAction>
+          <Button variant="primary" onClick={() => { filter(''); clearReceipts(); session.openEditor(); add(true) }}>{draft?.adding ? 'Resume adding sources' : 'Add source'}</Button>
         </div>
       </div>
       {!adding && (query || visible.size > 0) && <SearchInput aria-label="Filter personal sources" placeholder="Filter this page by name, ID or account"
         value={query} onValueChange={filter} clearLabel="Clear filter" />}
       {batch.length > 1 && !query.trim() && <div className="context-line context-detail" data-saved-batch>
-        <span>{batch.length - existing} new · {existing} already saved. Review all {batch.length} before granting access.</span>
+        <details>
+          <summary>{batch.length - existing} new · {existing} already saved. Review all {batch.length}</summary>
+          <ConfirmedSources receipts={batch} />
+        </details>
         <Button variant="primary" onClick={() => onNavigate({ section: 'context-access', humanSources: batch.map(grantSelection) })}>
           Grant {batch.length} saved sources to a Mote
         </Button>
       </div>}
+      {batch.map(item => item.error && <p role="alert" key={sourceKey(item.source)}>
+        Saved <code>{item.source.channelId}</code>. Could not reload its settings. {item.error}
+      </p>)}
       {previous && <div className="context-line">
         <span>Previous selection kept separately.</span>
         <Button onClick={() => { setSelected(previous); restore(undefined); expand(true) }}>Restore previous selection ({previous.size})</Button>
@@ -412,7 +461,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           <Button aria-expanded={expanded} onClick={() => expand(!expanded)}>Selected sources ({selected.size})</Button>
           <div className="context-actions">
             <Button onClick={() => { expand(false); setSelected(new Map()) }}>Clear selection</Button>
-            <Button variant="primary" onClick={grant}>{selected.size === 1 ? 'Grant selected source to a Mote' : 'Grant ' + selected.size + ' sources to a Mote'}</Button>
+            <Button variant="primary" onClick={grant}>{selected.size === 1 ? 'Grant selected source to a Mote' : 'Grant ' + selected.size + ' selected sources to a Mote'}</Button>
           </div>
         </div>
         {expanded && <div className="source-selection__items" role="group" aria-label="Selected sources">
@@ -434,7 +483,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       </details>}
       <ul>{[...rows].map(([key, item]) =>
         <SourceRow key={key} initial={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
-          onCreated={value => { filter(''); created([value]) }}
+          onCreated={value => { filter(''); created([savedReceipt(value)]) }}
           openAccounts={() => {
             const page = item.backgroundSource && humanConnectorPage(item.backgroundSource.adapterId)
             if (page) onNavigate(page)

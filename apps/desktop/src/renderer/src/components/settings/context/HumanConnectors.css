@@ -63,7 +63,7 @@
   padding-block: var(--sp-3);
 }
 .verified-account details { flex: 1 1 9rem; min-width: 0; }
-.verified-account summary { cursor: pointer; color: var(--text); }
+.verified-account summary { overflow-wrap: anywhere; cursor: pointer; color: var(--text); }
 .verified-account summary span { font-size: var(--fs-meta); color: var(--green); margin-left: var(--sp-1); }
 .verified-account details div { margin-top: var(--sp-2); font-size: var(--fs-meta); }
 .verified-account details code { margin-right: var(--sp-2); }
