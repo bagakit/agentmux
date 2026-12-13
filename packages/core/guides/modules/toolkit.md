@@ -29,10 +29,25 @@ to read the script. To read exact arguments offline, use
 ## Other tools
 
 Phone connection is a built-in Toolkit. Its device count comes from `device ls`.
-Agent observation is a Desktop view of the selected Session's native completed
-turns. Read them with `amux agent history --host HOST --session ID --source native`. Display preferences
-are `toolkit.mobileConnection.showActiveDevices` and
-`toolkit.agentObservation.enabled` in `settings`.
+Control the count with `toolkit.mobileConnection.showActiveDevices`.
+
+## Agent observation
+
+`amux toolkit inspect builtin:agent-observation` reads five minutes of output
+across supported local sources, including Agents outside AgentMux.
+`amux toolkit watch builtin:agent-observation` shares that read-only stream.
+Divide `observation.outputTokens` by `observation.windowMs / 1000` for Fleet
+in tok/s. Zero sources means unavailable. Check `providers` and `partial`
+before comparing samples. No transcript content or paths are returned.
+
+Desktop defaults to this machine and all executors. Use
+`amux settings inspect toolkit.agentObservation` to discover
+`toolkit.agentObservation.enabled`, `.scope` and `.sessionMetric`.
+The selected scope changes the display only. For a specific Session use
+`amux agent history --host HOST --session ID --source native --kind model-usage`.
+Session estimates exclude paired tool waits. Decode estimates use a completed
+turn's first response with a matching first-token delay. Missing clocks stay
+unknown.
 
 For custom tools, use the leaf help for `create` or `install` to choose a source,
 `run` for execution and autostart, and `stop` for the exact execution or a
