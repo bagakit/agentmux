@@ -5,6 +5,7 @@ import { startupObservationHistorySchema } from './agent-session-recovery/startu
 import { lstatSync, readlinkSync } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readFile, readdir, readlink, rename, stat, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { DatabaseSync } from 'node:sqlite'
 import { durableWriteFile } from './durable-write.js'
 import { immutableIdentityFile } from './immutable-identity-file.js'
@@ -247,24 +248,47 @@ function closeAfterFailure(db: DatabaseSync, failure: unknown): never {
   throw failure
 }
 
+async function missingDatabase(path: string): Promise<boolean> {
+  try { await stat(path); return false }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' }
+}
+
 /** Current reads never take the old writer lock or read retained future bodies. */
 export async function readCurrentSessionDatabase(path: string, options?: { readOnly?: boolean }): Promise<DatabaseSync | null> {
   const acknowledged = await marker(path)
-  // Open the stable logical path once. SQLite resolves the managed symlink to
-  // the same physical path used by its rollback journal.
-  const header = await prefix(path)
-  if (!header?.equals(sqliteHeader)) {
-    if (acknowledged !== null) throw new Error('The acknowledged Session database was removed or replaced. Restore its original file.')
-    if (header === null) await assertNewDatabaseNamespace(path)
-    return null
+  // Only an unacknowledged original needs the legacy JSON/SQLite distinction.
+  // Closing a separate raw FD for an active database drops this process's
+  // POSIX record locks even when another SQLite connection owns them.
+  if (acknowledged === null) {
+    const header = await prefix(path)
+    if (!header?.equals(sqliteHeader)) {
+      if (header === null) await assertNewDatabaseNamespace(path)
+      return null
+    }
   }
   // A killed cutover may have published SQLite before its marker ACK. Read the complete
   // transaction in place; the next writer confirms the marker under the original lock.
   // Treating this file as legacy JSON would fabricate an empty salvage result.
   const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(path, { readOnly: options?.readOnly ?? false })
-  try { db.exec('PRAGMA busy_timeout = 0'); validate(db, acknowledged); return db }
-  catch (error) { return closeAfterFailure(db, error) }
+  // SQLite resolves the managed alias. mode=rw excludes CREATE even if the
+  // physical file disappears between reading the marker and opening the DB.
+  const readOnly = options?.readOnly ?? false
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(readOnly ? path : pathToFileURL(path).href + '?mode=rw', { readOnly })
+    db.exec('PRAGMA busy_timeout = 0')
+    validate(db, acknowledged)
+    return db
+  } catch (error) {
+    const sqlite = error as { code?: string; errcode?: number }
+    const missingOrReplaced = acknowledged !== null && sqlite.code === 'ERR_SQLITE_ERROR' &&
+      (sqlite.errcode === 26 || (sqlite.errcode === 14 && await missingDatabase(path)))
+    const failure = missingOrReplaced
+      ? new Error('The acknowledged Session database was removed or replaced. Restore its original file.', { cause: error })
+      : error
+    if (db) return closeAfterFailure(db, failure)
+    throw failure
+  }
 }
 
 export function sessionRuntimeAddress(db: DatabaseSync): SessionRuntimeAddress | null {

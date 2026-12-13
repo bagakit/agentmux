@@ -58,7 +58,7 @@ import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmiss
 import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-address.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
-import { backupRecoverySqlite, dataGeneration, issueCode, requireRecoverySpace, stamp, syncFile, verifyRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-snapshot.js'
+import { backupRecoverySqlite, dataGeneration, issueCode, recoveryFileRevision, requireRecoverySpace, stamp, syncFile, verifyRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-snapshot.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
 import { canonicalHookLifecycleEvent, isAgentHookLifecycleEvent } from './agent-hook-event.js'
 import { parseAgentRestartInput, type AgentMuxAgentRestartInput } from './agent-session-recovery/restart-contract.js'
@@ -3667,6 +3667,15 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   /** Background maintenance observes accepted changes without joining the writer's ACK. */
   observeDurableChanges(changed: () => void): () => void {
     this.durableChangeObservers.add(changed); return () => this.durableChangeObservers.delete(changed)
+  }
+
+  /** On Darwin the generation probe opens a raw FD. Its close must not release
+   * the POSIX locks of a live SQLite writer. A busy owner simply misses reuse. */
+  async recoveryDatabaseRevision(): Promise<string | undefined> {
+    if (process.platform !== 'darwin') return recoveryFileRevision(await sessionDatabaseFile(this.path))
+    const release = await this.acquireLock(undefined, 1)
+    try { return await recoveryFileRevision(await sessionDatabaseFile(this.path)) }
+    finally { await release() }
   }
 
   /** Take a fresh cut of the original database, using SQLite online backup when cloning is unavailable. */

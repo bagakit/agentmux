@@ -114,7 +114,8 @@ function sessionSidecars(path: string): string[] {
 }
 
 /** Only a physical version observed across the whole cut can describe an online export. */
-async function sessionRecoveryRevision(path: string, sidecars: readonly string[]) {
+async function sessionRecoveryRevision(store: AgentMuxFileAgentSessionStore, sidecars: readonly string[]) {
+  const path = store.path
   try {
     const logical = await lstat(path, { bigint: true }), database = await sessionDatabaseFile(path)
     const alias = database === path ? null : [logical.dev, logical.ino, logical.ctimeNs].join(':')
@@ -128,7 +129,7 @@ async function sessionRecoveryRevision(path: string, sidecars: readonly string[]
     // means the physical database alone cannot certify the SQLite snapshot.
     if (companions.some(Boolean)) return
     const [databaseVersion, primaryVersion, originalVersion, incarnation, custody] = await Promise.all([
-      recoveryFileRevision(database), recoveryFileRevision(primary), recoveryFileRevision(original),
+      store.recoveryDatabaseRevision(), recoveryFileRevision(primary), recoveryFileRevision(original),
       readProtectedIdentityFile(primary, 256), readProtectedIdentityFile(original, 256)
     ])
     if (!databaseVersion || !primaryVersion || !originalVersion || !incarnation ||
@@ -161,10 +162,10 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
     return await store.previewRecoveryPromptAdmission(input)
   }
   return { id: sessionSource, ownedPaths: targets, async capture(directory, automatic) {
-    const before = await sessionRecoveryRevision(store.path, sidecars)
+    const before = await sessionRecoveryRevision(store, sidecars)
     const cut = await store.captureRecovery(directory)
     if (before) {
-      const after = await sessionRecoveryRevision(store.path, sidecars)
+      const after = await sessionRecoveryRevision(store, sidecars)
       // Preserve the verified snapshot. A racing commit may be newer, so let
       // recovery schedule a new cut even when the notification was lost.
       if (after?.version === before.version && before.incarnation === cut.revision) {
@@ -176,7 +177,7 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
     return cut
   }, async captureIncremental(directory, reuseFile, automatic) {
     if (automatic) {
-      const before = await sessionRecoveryRevision(store.path, sidecars)
+      const before = await sessionRecoveryRevision(store, sidecars)
       if (before) {
         try {
           const reused: RecoveryCaptureMember[] = []
@@ -185,7 +186,7 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
             if (!retained) break
             reused.push({ ...member, ...retained, revision: before.version })
           }
-          if (reused.length === members.length && before.version === (await sessionRecoveryRevision(store.path, sidecars))?.version)
+          if (reused.length === members.length && before.version === (await sessionRecoveryRevision(store, sidecars))?.version)
             return { revision: before.incarnation, members: reused, gaps: [] }
         } catch {
           // A missing or corrupt Recovery object cannot authorize reuse.
