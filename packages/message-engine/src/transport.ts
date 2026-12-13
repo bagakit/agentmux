@@ -27,8 +27,11 @@ export async function canClaim<K, Record>(keys: KeyCodec<K>, control: Control<K>
   const { retry } = control
   if (!retry) return sameInputKey(keys, key, control.ref.key) || await adapter.inspect(control.ref.key) === null
   const prior = await adapter.inspect(retry.previousKey)
-  return prior !== null && matchesClaim(keys, { key: control.ref.key, waitGeneration: retry.previousWaitGeneration },
-    retry.previousGateId, retry.previousKey, adapter.claim(prior)) && adapter.whollyRefused(prior)
+  if (prior === null || !matchesClaim(keys, { key: control.ref.key, waitGeneration: retry.previousWaitGeneration },
+    retry.previousGateId, retry.previousKey, adapter.claim(prior))) return false
+  const refused = adapter.whollyRefused(prior)
+  if (typeof refused !== 'boolean') throw new TypeError('Whole refusal of the previous claim is unknown')
+  return refused
 }
 
 export type Authorize<K, Plan> = (plan: Plan) => Promise<DispatchLink<K> | null>
@@ -58,8 +61,8 @@ export class TransportAttempt<K> {
         if (closed || this.phase !== 'preparing') throw new Error('Transport authorization is no longer available')
         this.phase = 'authorizing'
         const link = await adapter.authorize(plan)
-        if (!link) { this.phase = 'declined'; return null }
-        if (closed || !link.gateId || !sameWait(this.keys, link.ref, this.ref) || !sameInputKey(this.keys, deliveryKey(this.keys, link), this.key) ||
+        if (link === null) { this.phase = 'declined'; return null }
+        if (closed || !link || typeof link.gateId !== 'string' || !link.gateId || !sameWait(this.keys, link.ref, this.ref) || !sameInputKey(this.keys, deliveryKey(this.keys, link), this.key) ||
             this.retainedGate !== undefined && this.retainedGate !== link.gateId) {
           throw new Error('Transport authorization does not match the active attempt')
         }

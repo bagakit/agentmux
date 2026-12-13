@@ -86,7 +86,7 @@ export class DeliveryJournal<K, W, H, E extends Entry<K, W, H> = Entry<K, W, H>>
       const { control } = entry
       if (!sameWait(this.keys, control.ref, ref) || control.state !== 'dispatch-authorized' || !control.gateId) return { kind: 'rejected', reason: 'stale' }
       const key = deliveryKey(this.keys, control), gateId = control.gateId
-      if (!await confirmNotApplied(key, gateId)) return { kind: 'unconfirmed' }
+      if (await confirmNotApplied(key, gateId) !== true) return { kind: 'unconfirmed' }
       const change = decide(this.keys, control, { kind: 'retry', ref, at: this.store.now(), attemptId: this.store.newId(),
         proof: { key, gateId, outcome: 'not-applied' } })
       if (change.kind !== 'append') return { kind: 'rejected', reason: 'invalid' }
@@ -126,7 +126,11 @@ export class DeliveryJournal<K, W, H, E extends Entry<K, W, H> = Entry<K, W, H>>
       const change = decide(this.keys, control, { kind: 'dispatch', ref, gateId, at: this.store.now(), ...target,
         ...(plan.handoff !== undefined ? { handoff: plan.handoff } : {}) })
       if (change.kind !== 'append') return { kind: 'rejected', reason: 'invalid' }
-      if (physical !== undefined && await tx.occupied(physical)) return { kind: 'occupied' }
+      if (physical !== undefined) {
+        const occupied = await tx.occupied(physical)
+        if (typeof occupied !== 'boolean') throw new TypeError('Physical slot occupancy is unknown')
+        if (occupied) return { kind: 'occupied' }
+      }
       await tx.appendControl(change.control)
       return { kind: 'authorized', link: { ref, gateId, ...target } }
     })

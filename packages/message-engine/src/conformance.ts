@@ -178,10 +178,12 @@ export async function verifyTransport<K, Plan, Result>(fixture: {
   keys: KeyCodec<K>
   ref: WaitRef<K>
   key: K
-  open(): { adapter: TransportAdapter<K, Plan, Result>; writes(): number }
+  /** Supply settle when a writer can queue work beyond submit's return. */
+  open(): { adapter: TransportAdapter<K, Plan, Result>; writes(): number; settle?(): Promise<void> }
 }): Promise<void> {
   for (const mode of ['declined', 'unknown', 'authorized'] as const) {
-    const { adapter, writes } = fixture.open()
+    const sink = fixture.open()
+    const { adapter } = sink
     const attempt = new TransportAttempt(fixture.keys, fixture.ref, fixture.key)
     let calls = 0, early = false
     try {
@@ -189,16 +191,20 @@ export async function verifyTransport<K, Plan, Result>(fixture: {
         submit: authorize => adapter.submit(authorize),
         authorize: async plan => {
           calls++
-          early = writes() !== 0
+          early = sink.writes() !== 0
           if (mode === 'declined') return null
           if (mode === 'unknown') throw new Error('Deliberate lost authorization')
-          return adapter.authorize(plan)
+          const link = await adapter.authorize(plan)
+          if (sink.writes() !== 0) early = true
+          return link
         }
       })
     } catch (error) {
       if (mode === 'authorized') throw error
+    } finally {
+      await sink.settle?.()
     }
     check(!early && calls === 1 && attempt.authorized === (mode === 'authorized') &&
-      writes() === (mode === 'authorized' ? 1 : 0), 'writer under ' + mode + ' authorization')
+      sink.writes() === (mode === 'authorized' ? 1 : 0), 'writer under ' + mode + ' authorization')
   }
 }
