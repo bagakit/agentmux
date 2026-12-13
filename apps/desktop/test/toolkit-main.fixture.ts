@@ -42,6 +42,7 @@ vi.mock('../src/main/browser-view-manager.js', () => ({ BrowserViewManager: clas
   capsuleDocumentIds() { return [] }
   release() {}
   async flushProfileActivity() {}
+  resourceTargets() { return [] }
   resourceProcessIds() { return [] } resourceOwnerCounts() { return { browserViews: 0, releasedBrowserViews: 0 } } dispose() {}
 } }))
 vi.mock('../src/main/native-overlay-windows.js', () => ({ NativeOverlayWindows: class {
