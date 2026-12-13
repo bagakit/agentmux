@@ -1,6 +1,6 @@
 import type { AgentMuxSpaceCatalog } from '@agentmux/core'
 import type { WorkspaceRecord } from '../../../shared/contracts'
-import { boundTopicOwner, homeZoneId } from '../../../shared/space-addresses'
+import { homeZoneId } from '../../../shared/space-addresses'
 import { createFocusCollectionIndex, focusTopicMembership, type FocusProjectContent } from './focus-collection-lanes'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { projectRailNavigation } from './workspace-projects'
@@ -66,9 +66,9 @@ export function focusWorkfaceDirectory(catalog: AgentMuxSpaceCatalog, workspaces
       const space = spaceId ? spaces.get(spaceId) : undefined
       return space ? [[space.spaceId, space] as const] : []
     })).values()]
-    const owner = boundTopicOwner(original)
+    // Only a real Workspace placement scopes the row. A Topic owner selects
+    // a default navigation address without narrowing the shared Home.
     const registered = projectByWorkspace.get(displayWorkspaceId) ?? (tab ? projectByWorkspace.get(tab.workspaceId) : undefined)
-      ?? (owner ? projectBySpace.get(owner) : undefined)
     const membership = !registered && tab && original?.contentKind === 'topic' && original.topicId &&
       zone?.hostId && zone.kind === 'home' && zone.zoneId === homeZoneId(original.spaceId)
       ? focusTopicMembership(index, zone.hostId, tab.workspaceId, original.topicId) : undefined
@@ -77,7 +77,7 @@ export function focusWorkfaceDirectory(catalog: AgentMuxSpaceCatalog, workspaces
       (space.kind === 'container' || space.kind === 'folder') && zone && original?.contentKind === 'topic' && original.relations?.[space.spaceId] === true)
       .sort((left, right) => left.spaceId.localeCompare(right.spaceId))
     if (original?.contentKind === 'mote' || original?.contentKind !== 'topic' && boundSpaces.some(space => space.kind === 'mote')) continue
-    if (!project && !topicSpaces.length) {
+    if (!project && !membership && !topicSpaces.length) {
       if (original?.contentKind === 'topic' || tab?.issue) unconfirmed++
       continue
     }
@@ -92,7 +92,7 @@ export function focusWorkfaceDirectory(catalog: AgentMuxSpaceCatalog, workspaces
     if (!regions.length) { unconfirmed++; continue }
     const groupFact = project
       ? { key: project.id, name: project.name, hostId: project.hostId, spaceIds: [project.id], registeredProject: true as const }
-      : membership?.confirmed
+      : membership
         ? { key: membership.key, name: membership.name, hostId: membership.hostId, spaceIds: membership.spaceIds }
         : { key: JSON.stringify(topicSpaces.map(space => space.spaceId)), name: topicSpaces.map(space => space.name).join(' / '),
             hostId: topicSpaces[0]!.hostId, spaceIds: [] }
