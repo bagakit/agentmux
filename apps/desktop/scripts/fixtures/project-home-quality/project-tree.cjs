@@ -69,6 +69,11 @@ module.exports = async ({ win, report, read, until, capture, paint }) => {
   await resize(760, 560)
   const globalHome = await capture('all-topics-narrow-dark', 'All Topics shows only projects with Topics', cards, overview)
   assert.deepEqual([...globalHome.cards].sort(), [...members].sort())
+  for (const selector of cards) {
+    const row = query(overview + ' ' + selector)
+    assert.ok(await read(row + '?.innerText.includes("This Mac")'), 'Use the same device label as the project home')
+    assert.equal(await read(row + '.offsetWidth'), await read(row + '.parentElement.clientWidth'), 'The whole row opens the project')
+  }
   await click(overview + ' ' + cards[0])
   await until('Original project from All Topics', query('[data-project-home]') + '?.dataset.projectHomeSpace === ' + JSON.stringify(ids.hybrid))
   assert.equal(await read('topicsQuality.facts().selection.spaceId'), ids.hybrid)
