@@ -5,6 +5,7 @@ export async function feishuConversationAvatar(chat: Record<string, unknown>, id
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
       !/\.(?:feishucdn\.com|larksuitecdn\.com|feishu\.cn|larksuite\.com|larkofficeimg\.com)$/u.test(url.hostname) ||
       !/^\/static-resource\/v1\/[\w+:.\-]{1,500}~?$/u.test(url.pathname)) return
+  url.hash = ''
   url.search = 'image_size=96x96&quality=80&format=jpeg'
   await current()
   const response = await fetch(url, { signal, redirect: 'error', credentials: 'omit' })
