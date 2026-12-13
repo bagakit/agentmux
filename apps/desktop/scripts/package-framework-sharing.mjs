@@ -33,20 +33,29 @@ async function shareBinary(original, target, scratch, stage) {
     await using copy = await open(path, constants.O_RDWR | noLinks)
     if (!sameFile(await copy.stat(), unpublished)) throw new Error('Private clone changed')
     const expected = Buffer.allocUnsafe(1024 * 1024), actual = Buffer.allocUnsafe(expected.length)
+    // A rejected clone must cost no data writes. Keep just the changed ranges,
+    // bounded per transfer by the comparison buffers, until the whole file fits.
+    const changes = []
     let written = 0
     for (let pos = 0; pos < selected.size; pos += expected.length) {
       const length = Math.min(expected.length, selected.size - pos)
       const bytes = expected.subarray(0, length), retained = actual.subarray(0, length)
       await Promise.all([readPart(candidate, bytes, pos), readPart(copy, retained, pos)])
       if (bytes.equals(retained)) continue
-      // Different Electron builds need not have a useful common body.
       for (let i = 0; i < length; i += page) {
         const part = bytes.subarray(i, i + page)
         if (part.equals(retained.subarray(i, i + page))) continue
         written += part.length
         if (written > selected.size / 2) return
-        if ((await copy.write(part, 0, part.length, pos + i)).bytesWritten !== part.length) throw new Error('Incomplete framework write')
+        const last = changes.at(-1)
+        if (last && last.pos + last.length === pos + i && last.length + part.length <= expected.length) last.length += part.length
+        else changes.push({ pos: pos + i, length: part.length })
       }
+    }
+    for (const { pos, length } of changes) {
+      const bytes = expected.subarray(0, length), retained = actual.subarray(0, length)
+      await readPart(candidate, bytes, pos)
+      if ((await copy.write(bytes, 0, length, pos)).bytesWritten !== length) throw new Error('Incomplete framework write')
       await readPart(copy, retained, pos)
       if (!bytes.equals(retained)) throw new Error('Framework readback differs')
     }
