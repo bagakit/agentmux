@@ -20,7 +20,7 @@ it('renders card markdown and safe labels without authorizing arbitrary resource
     {tag:'markdown',content:'See [results](https://example.org/1)'}, {tag:'img',img_key:'not-saved'},
     {tag:'button',text:{content:'Open'},url:'file:///tmp/private'}]}}
   const parts = feishuMessageParts({...event,kind:'card',resources:[],text:JSON.stringify(card)})!
-  expect(parts.filter(p=>p.kind!=='text')).toEqual([{kind:'link',text:'results',href:'https://example.org/1'}])
+  expect(parts).toContainEqual({kind:'text',format:'markdown',text:'See [results](https://example.org/1)'})
   expect(JSON.stringify(parts)).not.toMatch(/private|not-saved/)
   expect(parts.at(-1)).toMatchObject({text:expect.stringContaining('Open')})
 })
@@ -84,8 +84,10 @@ it('projects a localized card, table and Lark markdown with inert nested control
   ] } }
   const parts = feishuMessageParts({ ...event, kind: 'card', resources: [], text: JSON.stringify(card) })
   expect(parts).toEqual([
-    { kind: 'text', text: '@Mary ' }, { kind: 'link', text: 'Report', href: 'https://example.org/report' },
-    { kind: 'text', text: '\nTask\tOpen\nReview\t0\n确认' }
+    { kind: 'text', format: 'markdown', text: '@Mary [Report](https://example.org/report)' },
+    { kind: 'text', text: '\n' },
+    { kind: 'table', header: ['Task', 'Open'], rows: [['Review', '0']] },
+    { kind: 'text', text: '\n确认' }
   ])
 })
 
@@ -93,8 +95,9 @@ it('keeps post code literal and markdown links clickable without promoting actio
   const content = [[{ tag: 'md', text: '[Plan](https://example.org/plan)' }],
     [{ tag: 'code_block', text: '@_user_1 [literal](https://example.org/code)' }]]
   expect(feishuMessageParts({ ...event, resources: [], text: JSON.stringify({ content }) })).toEqual([
-    { kind: 'link', text: 'Plan', href: 'https://example.org/plan' },
-    { kind: 'text', text: '\n@_user_1 [literal](https://example.org/code)' }
+    { kind: 'text', format: 'markdown', text: '[Plan](https://example.org/plan)' },
+    { kind: 'text', text: '\n' },
+    { kind: 'text', format: 'code', text: '@_user_1 [literal](https://example.org/code)' }
   ])
 })
 
@@ -105,5 +108,29 @@ it('keeps oversized repeated labels in their original form and never expands und
   expect(feishuMessageParts({ ...event, kind: 'text', text, mentions: ['ou_1'], mentionLabels: [label] })).toBeUndefined()
   const table = { tag: 'table', columns: [{ name: 'a' }, { name: 'a' }], rows: [{ a: true, b: 'private' }] }
   expect(feishuMessageParts({ ...event, kind: 'card', resources: [], text: JSON.stringify(table) }))
-    .toEqual([{ kind: 'text', text: 'a\ntrue' }])
+    .toEqual([{ kind: 'table', header: ['a'], rows: [['true']] }])
+})
+
+it('keeps an entire native markdown block including its link and code spans without promoting ordinary text', () => {
+  const text = '**Read [label](https://example.org/report)** and `code`'
+  const body = { elements: [
+    {tag:'plain_text',content:text}, {tag:'div', text:{tag:'lark_md', content:text}},
+    {tag:'markdown',property:{content:'Default',i18nContent:{zh_cn:'**本周**'}}}
+  ] }
+  const input = { ...event,kind:'card' as const,resources:[],text:JSON.stringify(body) }
+  expect(feishuMessageParts(input)).toEqual([
+    {kind:'text',text:text+'\n'}, {kind:'text',format:'markdown',text},
+    {kind:'text',text:'\n'}, {kind:'text',format:'markdown',text:'**本周**'}
+  ])
+  expect(input.text).toBe(JSON.stringify(body))
+})
+
+it('preserves visible cells, including multiline content and literal delimiters, and drops unknown fields', () => {
+  const table = {tag:'table',columns:[{name:'title'},{name:'value'}],rows:[
+    {title:{tag:'plain_text', content:'**not**'},value:'one\ntwo\tthree',secret:'hidden'},
+    {title:{tag:'a',text:'Review',href:'file:///private'},value:false}
+  ]}
+  expect(feishuMessageParts({...event,resources:[],text:JSON.stringify(table)})).toEqual([
+    {kind:'table',header:['title','value'],rows:[['**not**','one\ntwo\tthree'],['Review','false']]}
+  ])
 })

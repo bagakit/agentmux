@@ -90,7 +90,7 @@ it('preserves actorless system events without treating them, uncertain edit time
     const { events } = await channel.collect(source, null, async () => {}, undefined, { automation: true })
     expect(events.map(event => event.automationEvent)).toEqual([undefined, undefined, undefined, 'group', 'mention', 'group'])
     expect(events[5]?.senderName).toBe('きみ')
-    expect(channel.messageParts!(events[5]!)).toEqual([{ kind: 'text', text: 'テスト' }])
+    expect(channel.messageParts!(events[5]!)).toEqual([{ kind: 'text', format: 'markdown', text: 'テスト' }])
     expect(events.slice(0, 2).map(event => event.senderId)).toEqual(['system', 'system'])
     expect(events[2]).not.toHaveProperty('updatedAt')
     expect(events[4]?.mentions).toEqual(['ou_me'])
