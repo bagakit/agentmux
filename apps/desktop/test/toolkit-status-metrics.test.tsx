@@ -12,6 +12,7 @@ import { deepMetricsSnapshot } from '../../../packages/core/test/helpers/toolkit
 import { executeSettingsControl } from '../src/main/settings-control'
 import { ToolkitOwner } from '../src/main/toolkit-owner'
 import { ToolkitStatusBar } from '../src/renderer/src/components/toolkit/ToolkitStatusBar'
+import { ModelUsageChart } from '../src/renderer/src/components/settings/ModelUsageChart'
 import { ExecutorModelUsage } from '../src/renderer/src/components/settings/ExecutorModelUsage'
 import { BuiltinPerformanceSettings } from '../src/renderer/src/components/settings/BuiltinPerformanceSettings'
 import { toolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
@@ -305,9 +306,48 @@ it('samples only the visible Executor on the correct Host, once per unambiguous 
   await dom.click('.model-usage__rows button')
   expect(details.textContent).toContain('300 output tokens')
   expect(details.querySelectorAll('[data-dim]')).toHaveLength(1)
+  await dom.click('[data-option="week"]')
+  expect(details.querySelectorAll('[data-cell]')).toHaveLength(168)
+  expect(details.querySelectorAll('[data-cell][data-level]')).toHaveLength(1)
+  const cell = details.querySelector<HTMLButtonElement>('[data-cell][data-level]')!
+  await dom.click('[data-cell][data-level]')
+  expect(cell.getAttribute('aria-pressed')).toBe('true')
+  expect(details.textContent).toContain('400 output tokens')
+  await act(async () => {
+    cell.focus()
+    cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  expect(cell.getAttribute('aria-pressed')).toBe('false')
+  await act(async () => { cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
+  expect(document.activeElement).toBe(details.querySelector('[data-cell="167"]'))
+  await dom.click('[data-option="day"]')
+  expect(details.querySelectorAll('[data-cell]')).toHaveLength(24)
+  await dom.click('[data-option="month"]')
+  expect(details.querySelectorAll('[data-cell]')).toHaveLength(31)
+  expect(details.querySelector('[data-cell][data-level]')?.getAttribute('aria-label')).toContain('400 tok')
+  await dom.click('[data-option="recent"]')
+  expect(details.querySelectorAll('.model-usage__bars span')).toHaveLength(2)
   await dom.render(view(false))
   expect(details.textContent).not.toContain('output tokens')
   expect(read).toHaveBeenCalledOnce()
+})
+
+it('keeps the same model colour and exact small counts when narrowing a sample', async () => {
+  const day = 24 * 3600 * 1000
+  const responses = [{ at: day, model: 'large', outputTokens: 8500 }, { at: day * 4, model: 'small', outputTokens: 1864 }]
+  await dom.render(<ModelUsageChart responses={responses} observedAt={day * 4} />)
+  const colour = () => Array.from(dom.container.querySelectorAll('.model-usage__rows button'))
+    .find(row => row.textContent?.includes('small'))?.querySelector('i')?.style.background
+  const original = colour()
+  expect(original).toBeTruthy()
+  await dom.click('[data-option="day"]')
+  expect(colour()).toBe(original)
+  const tile = () => dom.container.querySelector('[data-cell][data-level] span')?.textContent
+  expect(tile()).toBe('1864')
+  await dom.click('[aria-label="Previous sampled day"]')
+  expect(tile()).toBe('8500')
+  await dom.click('[aria-label="Next sampled day"]')
+  expect(tile()).toBe('1864')
 })
 
 it('caps concurrent Executor reads, cancels on close and never queues a full history scan', async () => {

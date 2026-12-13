@@ -33,6 +33,11 @@ const mutations: Record<string, { path: string; before: string; after: string }>
     before: 'else if (!pending.size) activeMs += at - lastTime',
     after: 'else activeMs += at - lastTime'
   },
+  calendar: {
+    path: 'apps/desktop/src/renderer/src/components/settings/executor-usage-calendar.ts',
+    before: '(date.weekday - 1) * 24 + date.hour',
+    after: 'date.hour'
+  },
   executor: {
     path: 'apps/desktop/src/renderer/src/components/settings/ExecutorModelUsage.tsx',
     before: "s.control.hostId === scope.hostId",
@@ -58,6 +63,7 @@ export default { ...base, esbuild: { jsx: 'automatic' as const },
   test: { ...base.test, passWithNoTests: false, include: [
     'packages/core/test/model-usage.test.ts',
     'apps/desktop/test/toolkit-status-metrics.test.tsx',
+    'apps/desktop/test/executor-usage-calendar.test.ts',
     'apps/desktop/test/host-resource-public.test.ts',
     'apps/desktop/test/run-tools.test.ts',
     'apps/desktop/test/toolkit-custom-document.test.ts',

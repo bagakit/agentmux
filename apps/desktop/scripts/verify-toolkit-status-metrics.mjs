@@ -34,11 +34,17 @@ function run(files, pattern, mutation) {
   }
 }
 
-const cases = scope === 'agent' ? 'agent shows|coalesces live' : scope === 'executor' ? 'samples only|caps concurrent' : scope
+const cases = scope === 'agent' ? 'agent shows|coalesces live' : scope === 'executor' ? 'samples only|caps concurrent|same model colour' : scope
 run([renderer], cases)
 run([renderer], cases, scope)
 run([renderer], cases)
 if (owners[scope].length) run(owners[scope])
+if (scope === 'executor') {
+  const calendar = ['apps/desktop/test/executor-usage-calendar.test.ts']
+  run(calendar)
+  run(calendar, 'local Monday', 'calendar')
+  run(calendar)
+}
 if (scope === 'agent') {
   const timing = ['packages/core/test/model-usage.test.ts']
   run(timing)
