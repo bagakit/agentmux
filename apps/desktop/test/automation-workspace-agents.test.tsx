@@ -1,0 +1,107 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { expect, it, vi } from 'vitest'
+import type { Row } from '@agentmux/automation'
+import { AutomationOverview } from '../src/renderer/src/components/automation/AutomationOverview'
+import { CreateArrangement } from '../src/renderer/src/components/automation/CreateArrangement'
+import { agentReference, createAutomationAgentSelector } from '../src/renderer/src/components/automation/automation-agents'
+import { api } from '../src/renderer/src/lib/api'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
+import { sessionNameMetadataKey } from '../src/renderer/src/lib/session-name-metadata'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+
+const dom = composerDOM()
+const original = composerSession('view')
+const agent = { ...original, control: { ...original.control, agentSessionId: 'session' } }
+const retained = { hostId: 'local', agentSessionId: 'session', state: 'retired' as const, providerId: agent.providerId,
+  executorId: agent.executorId, label: 'Codex', workspacePath: agent.workspacePath, promptTitle: 'Release notes' }
+function rule(id: string, agentSessionId: string): Row {
+  return { target: { kind: 'agent', id, label: id }, title: 'Check ' + agentSessionId,
+    ref: { kind: 'schedule', hostId: 'local', scheduleId: id }, agentSessionId,
+    ruleLabel: 'Daily', origin: 'manual', state: 'active', basis: 'basis', actions: ['inspect'] }
+}
+async function show(rows: Row[]) {
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  const list = vi.spyOn(api.automation, 'workspace').mockResolvedValue({ rows, asOf: 1, coverage: [] })
+  await dom.render(<AutomationOverview onBack={undefined} onClose={vi.fn()} onOpenHooks={vi.fn()} />)
+  await vi.waitFor(() => expect(dom.container.querySelector('.aw-rule')).toBeTruthy())
+  return list
+}
+
+it('recognizes an archived subject and keeps the selected receiver when its live Focus name arrives', async () => {
+  useAppStore.setState({ sessions: [] })
+  const list = await show([rule('durable-1', 'session'), rule('durable-2', 'other')])
+  const selected = '.aw-directory [data-level="item"]'
+  await dom.click(selected)
+  const button = dom.container.querySelector<HTMLButtonElement>(selected)!
+  expect(button.textContent).toContain('durable-1')
+  await act(async () => useAppStore.setState({ sessionNameMetadata: { [sessionNameMetadataKey('local', 'session')]: retained } }))
+  expect(button.querySelector('.focus-task-list__title')?.textContent).toBe('Release notes')
+  expect(button.querySelector('.agent-avatar')?.getAttribute('data-executor-id')).toBe(agent.executorId)
+  expect(button.title).toContain('durable-1')
+  await dom.click('.aw-rule')
+  await act(async () => useAppStore.setState({ sessions: [agent], agentNames: { view: '发布审查', session: 'Wrong projection' } }))
+  expect(button.getAttribute('aria-pressed')).toBe('true')
+  expect(button.textContent).toContain('发布审查')
+  for (const selector of ['.aw-detail', '.aw-rule']) {
+    expect(dom.container.querySelector(selector)?.textContent, selector).toContain('发布审查')
+  }
+  expect(dom.container.querySelectorAll('.aw-rule')).toHaveLength(1)
+  expect(dom.container.querySelector<HTMLSelectElement>('.aw-target-menu')?.selectedOptions[0]?.textContent).toContain('发布审查')
+  expect(list).toHaveBeenCalledOnce()
+})
+
+it('keeps same-name destinations distinct in both layouts and still searches the original durable ID', async () => {
+  useAppStore.setState({ sessions: [agent, composerSession('other')], agentNames: { view: 'Reviewer', other: 'Reviewer' } })
+  await show([rule('durable-1', 'session'), rule('durable-2', 'other')])
+  const buttons = Array.from(dom.container.querySelectorAll('.aw-directory [data-level="item"]'))
+  expect(buttons).toHaveLength(2)
+  expect(buttons[0]!.textContent).not.toBe(buttons[1]!.textContent)
+  expect(dom.container.querySelector('.aw-target-menu')?.textContent).toContain('Reviewer · able-2')
+  const names = Array.from(dom.container.querySelectorAll('.aw-rule'), item => item.textContent)
+  expect(names.some(label => label?.includes('Reviewer · able-1'))).toBe(true)
+  expect(names.some(label => label?.includes('Reviewer · able-2'))).toBe(true)
+  await dom.click('.aw-filter-button')
+  const search = dom.container.querySelector<HTMLInputElement>('[aria-label="Search schedules or targets"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'DURABLE-2')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(dom.container.querySelectorAll('.aw-rule')).toHaveLength(1)
+  expect(dom.container.querySelector('.aw-rule')?.textContent).toContain('Check other')
+})
+
+it('updates the destination text without switching the schedule or its draft', async () => {
+  useAppStore.setState({ sessions: [agent], agentNames: { view: 'Reviewer' } })
+  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  await dom.render(<CreateArrangement initialAgent={agent} onSaved={vi.fn()} />)
+  const picker = dom.container.querySelector<HTMLSelectElement>('[aria-label="Automation destination"]')!
+  const target = picker.value
+  const draft = dom.container.querySelector('[aria-label="Arranged message"]')
+  expect(picker.selectedOptions[0]?.textContent).toContain('Reviewer')
+  await act(async () => useAppStore.setState({ agentNames: { view: 'Renamed' } }))
+  expect(picker.value).toBe(target)
+  expect(picker.selectedOptions[0]?.textContent).toContain('Renamed')
+  expect(dom.container.querySelector('[aria-label="Arranged message"]')).toBe(draft)
+})
+
+it('reads only a matching original timeline and does not invalidate names for unrelated activity', () => {
+  const state = { ...useAppStore.getState(), sessions: [agent] }
+  const select = createAutomationAgentSelector(Array(100).fill(agent.control))
+  const timeline = { agentSessionId: 'session', revision: 1, sourceHostId: 'local', items: [{
+    agentSessionId: 'session', id: 'question', title: 'User', kind: 'user_message' as const, status: 'complete' as const,
+    source: 'native-hook' as const, text: 'Review the layout', displayPrompt: 'Review the layout', createdAt: 1, updatedAt: 1
+  }] }
+  const current = select({ ...state, timelines: { view: timeline } })
+  expect(current.size).toBe(1)
+  expect([...current.values()][0]?.name).toBe('Review the layout')
+  for (let i = 0; i < 100; i++) {
+    expect(select({ ...state, timelines: { view: timeline, other: { ...timeline, revision: i } } })).toBe(current)
+  }
+  for (const wrong of [{ sourceHostId: 'peer' }, { agentSessionId: 'other' }]) {
+    expect([...select({ ...state, timelines: { view: { ...timeline, ...wrong } } }).values()][0]?.name).toBe(agent.label)
+  }
+  expect(agentReference({ ...rule('original', 'session'), ref: { kind: 'schedule', scheduleId: '1', hostId: 'peer' }, targetHostId: 'third' })).toBeUndefined()
+  expect([...select({ ...state, sessions: [agent, { ...agent, id: 'duplicate' }], agentNames: { view: 'Wrong' } })]).toEqual([])
+})

@@ -15,7 +15,7 @@ const fixture = vi.hoisted(() => ({
     sessions: [] as SessionSnapshot[],
     providerCatalogsByHost: { local: [] as AgentCatalogEntry[] },
     config: {
-      appearance: {}, messageToolInitialLayout: 'two-line',
+      appearance: {}, executors: {}, messageToolInitialLayout: 'two-line',
       hosts: [],
       workspaces: [{ id: 'workspace', name: 'Project', hostId: 'local', path: _hygiene_fixturePath("repo"), kind: 'folder' as const }],
       composerShortcuts: [] as ComposerShortcut[]
@@ -27,6 +27,7 @@ const fixture = vi.hoisted(() => ({
     viewModes: {} as Record<string, 'terminal' | 'timeline'>,
     scratchTopicSnapshots: {},
     timelines: {},
+    agentNames: {}, nameLabels: {}, sessionNameMetadata: {},
     agentComposerDrafts: {} as Record<string, string>,
     agentComposerHistory: {} as Record<string, readonly string[]>,
     agentComposerHistoryNavigation: {} as Record<string, { cursor: number; stash: string | null }>,
