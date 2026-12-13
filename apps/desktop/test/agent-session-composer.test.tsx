@@ -2,9 +2,9 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import type { ComposerInsert, ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { renderComponentBoundary as captureComponentBoundary } from './helpers/render-component-boundary'
-import { Children, createElement, isValidElement, type ComponentProps, type ReactElement } from 'react'
-import { renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, Children, createElement, isValidElement, type ComponentProps, type ReactElement } from 'react'
+import { createClientUiRoot, renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentCatalogEntry } from '@agentmux/core'
 import type { ComposerShortcut, SessionSnapshot } from '../src/shared/contracts.js'
 
@@ -71,7 +71,7 @@ vi.mock('../src/renderer/src/store.js', async (importOriginal) => {
     ...actual,
     useAppStore: Object.assign(
       (selector: (state: typeof fixture.state) => unknown) => selector(fixture.state),
-      { getState: () => fixture.state }
+      { getState: () => fixture.state, subscribe: actual.useAppStore.subscribe }
     )
   }
 })
@@ -90,7 +90,8 @@ vi.mock('../src/renderer/src/lib/run-service-projection', () => ({ useRunService
 vi.mock('../src/renderer/src/lib/workbench-window-registry', () => ({ useWorkbenchDocumentVisibility: () => true }))
 
 vi.mock('../src/renderer/src/lib/api.js', () => ({
-  api: { ui: nativeApi, connections: { hostingTarget: vi.fn() } }
+  api: { ui: nativeApi, connections: { hostingTarget: vi.fn() },
+    schedule: { list: vi.fn(async () => ({ schedules: [], executionScope: 'connected-host' })), create: vi.fn() } }
 }))
 
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer.js'
@@ -99,7 +100,9 @@ import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox.js'
 import { PosturePicker } from '../src/renderer/src/components/PosturePicker.js'
 import { postureControlDigest } from '@agentmux/core/agent-posture'
-import { parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
+import { encodeSelectedImageReference, encodeSemanticReference, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
+import { fileUploadRevision } from '@agentmux/core/files'
+import { api } from '../src/renderer/src/lib/api'
 
 function mailboxBoundary(props: ComponentProps<typeof AgentSessionComposer>): ReactElement<ComponentProps<typeof SessionMailbox>> {
   const mailbox = captureComponentBoundary(AgentSessionComposer, props)
@@ -224,6 +227,85 @@ function postureCatalogEntry(): AgentCatalogEntry {
     }
   }
 }
+
+describe('Schedule a copy from the Session Composer', () => {
+  const action = 'button[aria-label="Schedule a copy of this message"]'
+  const send = 'button[aria-label="Send"]'
+  const options = 'button[aria-label="Send options"]'
+  const idle = () => agentSession({ status: { state: 'running', source: 'run-process', observedAt: 1 } })
+
+  it.each(['idle', 'working'])('shows one Schedule action beside Send only for a nonempty %s draft', state => {
+    fixture.state.sessions = [state === 'working' ? agentSession() : idle()]
+    const container = document.createElement('div')
+    function render(text: string, readOnly = false) {
+      fixture.state.agentComposerDrafts = { 'agent-1': text }
+      container.innerHTML = renderToStaticMarkup(<AgentSessionComposer sessionId="agent-1" readOnly={readOnly} />)
+    }
+    render('  ')
+    expect(container.querySelector(action)).toBeNull()
+    render('Review this tomorrow')
+    expect(container.querySelectorAll(action)).toHaveLength(1)
+    const actions = container.querySelector('[role="group"][aria-label="Message actions"]')!
+    const schedule = actions.querySelector(action)
+    expect(schedule).not.toBeNull()
+    const submit = actions.querySelector<HTMLButtonElement>(send)!
+    expect(submit.disabled).toBe(false)
+    if (state === 'working') {
+      expect(schedule!.nextElementSibling?.matches(options)).toBe(true)
+      expect(actions.querySelector(options)?.nextElementSibling).toBe(submit)
+    } else expect(schedule!.nextElementSibling).toBe(submit)
+    render('Retain this draft', true)
+    expect(container.querySelector(action)).toBeNull()
+  })
+
+  it.each(['text', 'image'])('keeps the original %s draft when Schedule is clicked without sending', async kind => {
+    const session = idle()
+    const ref = kind === 'image' ? encodeSelectedImageReference('screenshot.png', {
+      hostId: 'local', agentSessionId: session.id, expectedRun: session.control.run, operationId: 'original-image',
+      name: 'screenshot.png', mimeType: 'image/png', byteLength: 3, revision: fileUploadRevision(new Uint8Array([1, 2, 3]))
+    }) : encodeSemanticReference({ kind: 'file', token: '', label: 'index.ts', reference: '@src/index.ts' })
+    const draft = 'Review ' + ref + '\nKeep both lines.'
+    fixture.state.sessions = [session]
+    const container = document.createElement('div')
+    const overlay = document.createElement('div')
+    overlay.dataset.overlayHost = ''
+    document.body.append(container, overlay)
+    const root = createClientUiRoot(container)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    onTestFinished(async () => {
+      await act(async () => root.unmount())
+      container.remove()
+      overlay.remove()
+      vi.unstubAllGlobals()
+    })
+    // Keep the real Composer and its delivery controls, without mounting the unrelated Runtime mailbox.
+    async function renderDraft(text: string) {
+      fixture.state.agentComposerDrafts = { [session.id]: text }
+      const composer = renderComponentBoundary(AgentSessionComposer, { sessionId: session.id })
+      await act(async () => root.render(<AgentComposer {...composer.props} mailbox={null} aboveInput={null} />))
+    }
+    await renderDraft('')
+    expect(container.querySelector(action)).toBeNull()
+    await renderDraft(draft)
+    const schedule = container.querySelector<HTMLButtonElement>(action)!
+    await act(async () => { schedule.click() })
+    await act(async () => { await vi.dynamicImportSettled() })
+    const prompt = document.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')
+    if (kind === 'image') {
+      expect(prompt).toBeNull()
+      expect(schedule.getAttribute('aria-expanded')).toBe('false')
+    } else {
+      expect(prompt?.value).toBe('Review @src/index.ts\nKeep both lines.')
+      expect(prompt?.closest('[role="dialog"]')?.textContent).toContain(session.id)
+    }
+    expect(api.schedule.create).not.toHaveBeenCalled()
+    expect(fixture.state.send).not.toHaveBeenCalled()
+    expect(fixture.state.enqueueAgentSteer).not.toHaveBeenCalled()
+    expect(fixture.state.clearAgentComposerDraftIfUnchanged).not.toHaveBeenCalled()
+    expect(fixture.state.setAgentComposerDraft).not.toHaveBeenCalled()
+    expect(fixture.state.agentComposerDrafts[session.id]).toBe(draft)
+  })
+})
 
 describe('AgentSessionComposer adapter', () => {
   it('binds a running Agent and current file to the reusable Composer', () => {
