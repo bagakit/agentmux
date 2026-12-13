@@ -1,8 +1,8 @@
 import { goalTickets } from './helpers/goal-tickets.js'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openDemandStore } from '../src/demand-store.js'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { projectGoalPlan, type GoalPlanNodeInput } from '../src/goal-plan.js'
@@ -31,35 +31,96 @@ const report = async (value: DemandDelegationIntent) => tickets.submit('goal', v
 const review = async (value: DemandDelegationIntent, verdict: 'pass' | 'changes' = 'pass') => tickets.review('goal', { operationId: `review-${value.operationId}`,
   nodeId: 'node', delegationOperationId: value.operationId, verdict, check: { command: 'node --test checks/original.test.mjs', result: 'passed', evidence: ['checks/original.log'] },
   note: verdict === 'changes' ? 'Fix the reviewed result' : '' }, { kind: 'agent', id: 'reviewer' })
-beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'amux-revise-plan-')); tickets = goalTickets(root); store = tickets.store
+async function seedPlan(directory: string) {
+  tickets = goalTickets(directory); store = tickets.store
   await seedStoredDemand(store, { id: 'goal', title: 'Original Goal', status: 'in_progress', sessionIds: ['supervisor', 'worker-a', 'worker-b', 'reviewer'],
     assigneeSessionIds: ['supervisor', 'worker-a', 'worker-b', 'reviewer'], supervisorSessionId: 'supervisor' })
   await store.proposeAlignment('goal', { summary: 'Original scope', criteria: [{ id: 'original', text: 'Original criterion' }, { id: 'remaining', text: 'Remaining criterion' }], openQuestions: [] })
   await revise('plan-1')
+}
+beforeEach(async () => {
+  root = await fs.mkdtemp(join(tmpdir(), 'amux-revise-plan-'))
+  await seedPlan(root)
 })
-afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+afterEach(async () => { vi.restoreAllMocks(); await fs.rm(root, { recursive: true, force: true }) })
 
-it('stores a revision explanation once with bounded growth even with unrelated Goal content', async () => {
+// Count completed FileHandle writes to the JSON snapshot (including its temporary
+// replacement) separately from the lock. SQLite index traffic bypasses this API.
+function observeWrites() {
+  const open = fs.open.bind(fs)
+  const cost = { writeBytes: 0, lockWriteBytes: 0 }
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await open(...args)
+    const path = String(args[0])
+    if (path.startsWith(store.storePath) || path.startsWith(store.lockPath)) {
+      const write = handle.writeFile.bind(handle)
+      vi.spyOn(handle, 'writeFile').mockImplementation(async (data, options) => {
+        await write(data, options)
+        if (typeof data !== 'string' && !ArrayBuffer.isView(data)) throw new Error('Unmeasured Demand write')
+        cost[path.startsWith(store.lockPath) ? 'lockWriteBytes' : 'writeBytes'] += Buffer.byteLength(data)
+      })
+    }
+    return handle
+  })
+  return cost
+}
+
+// Logical file lengths once the owner has settled, including the index and lock.
+async function footprint() {
+  let retainedBytes = 0
+  for (const file of await fs.readdir(store.root, { recursive: true, withFileTypes: true })) {
+    if (file.isFile()) retainedBytes += (await fs.stat(join(file.parentPath, file.name))).size
+  }
+  const snapshot = await fs.stat(store.storePath)
+  return { retainedBytes, snapshotBytes: snapshot.size, inode: snapshot.ino }
+}
+
+it('stores a revision explanation once with bounded growth even with unrelated Goal content', async ({ task }) => {
   const explanation = { reason: 'A check at the delivery version needs follow-up.', evidence: ['results/check.txt@abc123'] }
   const increments = []
+  const benchmark: Record<string, Record<string, number>> = {}
+  const cost = observeWrites()
   for (const size of [100, 100_000]) {
-    await seedStoredDemand(store, { id: `unrelated-${size}`, title: 'x'.repeat(size), status: 'in_progress' })
-    const save = async (suffix: string, withExplanation: boolean) => {
-      const before = (await stat(store.storePath)).size
-      const previous = (await store.get('goal'))!.plan!
-      await store.revisePlan('goal', { operationId: `check-${size}-${suffix}`, alignmentRevision: 1, expectedRevision: previous.revision,
-        nodes: previous.nodes, ...(withExplanation ? { explanation } : {}) }, author)
-      return (await stat(store.storePath)).size - before
-    }
-    const ordinary = await save('a', false), explained = await save('b', true)
-    increments.push(explained - ordinary)
+    if (size === 100_000) await seedPlan(join(root, 'large'))
+    await seedStoredDemand(store, { id: 'unrelated', title: 'x'.repeat(size), status: 'in_progress' })
+    const initial = (await fs.stat(store.storePath)).size
+    const plan = (await store.get('goal'))!.plan!
+    await store.revisePlan('goal', { operationId: 'check-a', alignmentRevision: 1, expectedRevision: plan.revision, nodes: plan.nodes }, author)
+    const before = await footprint()
+    const input = { operationId: 'check-b', alignmentRevision: 1, expectedRevision: plan.revision + 1, nodes: plan.nodes, explanation }
+    const start = { ...cost }
+    const saved = await store.revisePlan('goal', input, author)
+    const after = await footprint()
+    const writeBytes = cost.writeBytes - start.writeBytes, lockWriteBytes = cost.lockWriteBytes - start.lockWriteBytes
+    const snapshotGrowthBytes = after.snapshotBytes - before.snapshotBytes
+    const retainedGrowthBytes = after.retainedBytes - before.retainedBytes
+    increments.push(snapshotGrowthBytes - (before.snapshotBytes - initial))
+    expect(saved.demand.plan!.revision).toBe(input.expectedRevision + 1)
+    expect(writeBytes).toBeGreaterThan(0)
+    // Current commits still rewrite a full snapshot. Bound that debt to one copy.
+    expect(writeBytes).toBeLessThanOrEqual(after.snapshotBytes)
+    expect(snapshotGrowthBytes).toBeLessThan(1024)
+    expect(retainedGrowthBytes).toBe(snapshotGrowthBytes)
+    const prior = { ...cost }
+    const replay = await store.revisePlan('goal', input, author)
+    const replayWriteBytes = cost.writeBytes - prior.writeBytes, replayLockWriteBytes = cost.lockWriteBytes - prior.lockWriteBytes
+    expect(replay).toEqual({ ...saved, replayed: true })
+    expect(replayWriteBytes).toBe(0)
+    expect(lockWriteBytes + replayLockWriteBytes).toBe(0)
+    expect(await footprint()).toEqual(after)
+    const reopened = (await openDemandStore({ root: store.root }).get('goal'))!.plan!
+    expect(reopened).toEqual(saved.demand.plan)
+    await store.revisePlan('goal', { ...input, operationId: 'check-c', expectedRevision: reopened.revision }, author)
+    const next = (await openDemandStore({ root: store.root }).get('goal'))!.plan!
+    expect(next.history.filter(entry => entry.explanation).map(entry => [entry.operationId, entry.explanation]))
+      .toEqual([['check-b', explanation], ['check-c', explanation]])
+    benchmark[`unrelated-${size}`] = { unrelatedBytes: size, writeBytes, replayWriteBytes, lockWriteBytes, replayLockWriteBytes,
+      retainedBytes: after.retainedBytes, retainedGrowthBytes, snapshotGrowthBytes }
   }
   expect(increments[0]).toBeGreaterThan(Buffer.byteLength(explanation.reason))
   expect(increments[0]).toBeLessThan(512)
   expect(increments[1]).toBe(increments[0])
-  const reopened = await openDemandStore({ root }).get('goal')
-  expect(reopened!.plan!.history.filter(entry => entry.explanation).map(entry => entry.explanation)).toEqual([explanation, explanation])
+  Object.assign(task.meta, { benchmark })
 })
 
 it.each(['nodes', 'expectedRevision', 'alignmentRevision'] as const)('a revision replay refuses changed %s without altering the saved plan', async field => {
