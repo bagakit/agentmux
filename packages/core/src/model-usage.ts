@@ -32,6 +32,7 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
   const responses = new Map<string, AgentModelUsage['responses'][number]>()
   const totals = new Map<string, number>()
   const pending = new Set<string>()
+  const settled = new Set<string>()
   const recent: Counter[] = []
   let turn: Turn | undefined
   let lastTime: number | undefined
@@ -72,6 +73,7 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
     if (turnId && (starts || total !== undefined || item.turnOutcome) && (starts || turnId !== turn?.id)) {
       turn = { id: turnId, waiting: false, ended: false, samples: [], measuredTokens: 0, measuredMs: 0 }
       pending.clear()
+      settled.clear()
       resetTiming()
       lastTime = at
     }
@@ -89,7 +91,9 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
     for (const tool of tools) {
       if (!tool.callId) resetTiming()
       else if (tool.kind === 'tool-call') pending.add(tool.callId)
-      else if (!pending.delete(tool.callId)) resetTiming()
+      else if (pending.delete(tool.callId)) settled.add(tool.callId)
+      // Some providers mirror the same result with additional file metadata.
+      else if (!settled.has(tool.callId)) resetTiming()
     }
     turn.waiting = pending.size > 0
     if (total !== undefined && total !== turn.outputTokens) {
@@ -115,7 +119,9 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
     }
     if (item.turnOutcome && turnId === turn.id) {
       turn.ended = true
-      if (turn.waiting || item.turnOutcome.status !== 'completed') resetTiming()
+      const duration = metrics?.scope === 'turn' ? metrics.durationMs : undefined
+      if (turn.waiting || item.turnOutcome.status !== 'completed' ||
+          (duration !== undefined && turn.measuredMs > duration)) resetTiming()
     }
   }
   if (turn) report.turn = turn
