@@ -51,7 +51,12 @@ const row = z.strictObject({
   nextEligibleAt: timestamp.optional(),
   last: z.strictObject({ at: timestamp, kind: key, reasonCode: key.optional(), occurrenceRef: key.optional() }).optional(),
   actions: z.array(key),
-})
+}).refine(({ ref, target, homeRef }) => {
+  if (target.kind === 'mote' && target.id !== homeRef) return false
+  if (ref.kind === 'event' || ref.kind === 'recording') return ref.homeRef === homeRef
+  if (ref.kind === 'progress') return target.kind === 'agent' && ref.agentId === target.id
+  return true
+}, 'The Automation reference and destination disagree.')
 const page = z.strictObject({
   rows: z.array(row).max(AUTOMATION_PAGE_LIMIT),
   asOf: timestamp,
@@ -75,7 +80,7 @@ export function matchesAutomationQuery(query: Query, row: Row): boolean {
       !(scope.kind === 'mote' && scope.id === row.homeRef)) return false
   if (query.kind && row.ref.kind !== query.kind) return false
   if (view === 'attention' && !isAutomationAttention(row) ||
-      view === 'upcoming' && row.nextEligibleAt === undefined || view === 'latest' && !row.last) return false
+      view === 'upcoming' && (row.state !== 'active' || row.nextEligibleAt === undefined) || view === 'latest' && !row.last) return false
   const filter = query.query?.trim().toLowerCase()
   return !filter || [row.title, row.target.label, row.ruleLabel].some(value => value.toLowerCase().includes(filter))
 }
