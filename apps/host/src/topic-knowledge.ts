@@ -54,11 +54,16 @@ export interface TopicSpatialPort {
   readInspection(topics: readonly TopicSpatialIdentity[], workspace?: WorkspaceRecord): Promise<(topic: TopicSpatialIdentity) => TopicSpatialInspection>
   promoteTopic(topic: ScratchTopicSnapshot, source: { zoneId: string; contentIdentity: string }): Promise<TopicSpatialInspection>
   assertNewTopicId(topicId: string, spaceId?: string): Promise<void>
-  ensureCategory(category: TopicCategory): Promise<unknown>
+  assertInboxCreation(category: TopicCategory): Promise<void>
+  ensureCategory(category: TopicCategory, intent?: 'rename'): Promise<unknown>
   ensureTopic(topic: ScratchTopicSnapshot, destination?: TopicDestination): Promise<TopicSpatialInspection>
   moveTopic(topicId: string, destination: TopicDestination, expectedRevision: number): Promise<TopicSpatialInspection & { previousCategorySpaceIds: string[] }>
   migratePreview(): Promise<TopicMigrationPreview>
   migrateApply(expectedRevision: number): Promise<TopicMigrationReceipt>
+}
+function checkCategoryTitle(categoryId: string, title: string) {
+  if (categoryId === INBOX_CATEGORY_ID && title.trim() === LEGACY_INBOX_TITLE)
+    throw new AgentMuxError('This name is the original Inbox alias. Choose a different name for this Project.', 'TOPIC_CATEGORY_INVALID')
 }
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === 'ENOENT' }
 function hash(bytes: string): string { return 'sha256:' + createHash('sha256').update(bytes).digest('hex') }
@@ -199,8 +204,12 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     catch (cause) { if (missing(cause)) return; throw cause }
     throw new AgentMuxError('Restore the original Inbox category.md before updating this Project.', 'TOPIC_CATEGORY_INVALID')
   }
-  async ensureDefaultCategoryContent(): Promise<TopicCategory> {
-    return await this.readInbox() ?? await this.createCategoryContent(INBOX_CATEGORY_ID, INBOX_TITLE)
+  async ensureDefaultCategoryContent(title = INBOX_TITLE): Promise<TopicCategory> {
+    checkCategoryTitle(INBOX_CATEGORY_ID, title)
+    const original = await this.readInbox()
+    if (original) return original
+    await this.spatial?.assertInboxCreation(this.categoryDescriptor(INBOX_CATEGORY_ID, title))
+    return this.createCategoryContent(INBOX_CATEGORY_ID, title)
   }
   async upgradeInboxTitle(category: TopicCategory, confirm?: () => Promise<void>): Promise<TopicCategory> {
     if (!needsInboxTitleUpgrade(category)) return category
@@ -590,18 +599,19 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
         result = { categories, unavailable: categories.filter(item => item.readError).map(item => issue(new Error(item.readError!), item.categoryId)) }; break
       }
       case 'topic.category.create': {
-        const category = await this.createCategoryContent(p.categoryId as string, p.title as string)
+        const category = p.categoryId === INBOX_CATEGORY_ID
+          ? await this.ensureDefaultCategoryContent(p.title as string)
+          : await this.createCategoryContent(p.categoryId as string, p.title as string)
         await this.spatialPort().ensureCategory(category)
         result = { category, diskDurability: 'confirmed' }; break
       }
       case 'topic.category.rename': {
-        if (p.categoryId === INBOX_CATEGORY_ID && (p.title as string).trim() === LEGACY_INBOX_TITLE)
-          throw new AgentMuxError('This name is the original Inbox alias. Choose a different name for this Project.', 'TOPIC_CATEGORY_INVALID')
+        checkCategoryTitle(p.categoryId as string, p.title as string)
         const category = await this.readCategory(p.categoryId as string), content = await boundedFile(join(category.directoryPath, 'category.md'), 65536)
         const updated = content.replace(/^#\s+.+$/mu, () => `# ${(p.title as string).trim()}`)
         await this.save(category.directoryPath, 'category.md', updated, p.expectedRevision as string)
         const renamed = await this.readCategory(category.categoryId)
-        await this.spatialPort().ensureCategory(renamed)
+        await this.spatialPort().ensureCategory(renamed, 'rename')
         result = { category: renamed, diskDurability: 'confirmed' }; break
       }
       case 'topic.ls': {

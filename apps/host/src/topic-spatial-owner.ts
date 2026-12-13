@@ -1,4 +1,4 @@
-import { prepareInbox, type InboxUpgrade } from './inbox-storage.js'
+import { confirmInboxDescription, prepareInbox, type InboxUpgrade } from './inbox-storage.js'
 import type { TopicKnowledgeOwner } from './topic-knowledge.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { join, dirname } from 'node:path'
@@ -88,7 +88,10 @@ export function registerKnowledgeTopic(graph: AgentMuxSpatialGraph, workspace: W
   assertManagedTopicId(graph, topic.id, zoneId)
   if (project.hostId !== workspace.hostId)
     error('Choose a project on the original Topic Host. Existing bindings are kept.', 'TOPIC_CATEGORY_UNAVAILABLE')
-  if ('categoryId' in project) registerProjectDescription(graph, project)
+  if ('categoryId' in project) {
+    confirmInboxDescription(graph, project)
+    registerProjectDescription(graph, project)
+  }
   const existing = graph.zones.find(zone => zone.zoneId === zoneId)
   if (existing && (existing.workspaceId !== workspace.id || existing.hostId !== null && existing.hostId !== workspace.hostId))
     error('The original Topic Zone contradicts its resource. Its workface is retained; inspect the exact Zone.', 'TOPIC_ZONE_CONTEXT_CONFLICT')
@@ -294,10 +297,18 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     assertManagedTopicId(graph, topicId)
     if (spaceId !== undefined) confirmedProject(graph, this.ports.workspace(), spaceId)
   }
-  async ensureCategory(category: TopicCategory): Promise<void> {
-    const current = await this.ports.state.read(), graph = structuredClone(current?.graph ?? emptyGraph())
-    registerProjectDescription(graph, category)
-    if (JSON.stringify(graph) !== JSON.stringify(current?.graph)) await this.ports.state.commit({ expectedRevision: current?.revision ?? 0, graph })
+  async assertInboxCreation(category: TopicCategory): Promise<void> {
+    const current = await this.ports.state.read()
+    if (current) confirmInboxDescription(current.graph, category, true)
+  }
+  async ensureCategory(category: TopicCategory, intent?: 'rename'): Promise<void> {
+    const current = await this.ports.state.read()
+    const original = current?.graph ?? emptyGraph()
+    if (intent !== 'rename') confirmInboxDescription(original, category)
+    // Registration only replaces Space and resource records. Leave unrelated layouts and drafts untouched.
+    const graph = { ...original, spaces: [...original.spaces], resources: { ...original.resources } }
+    if (registerProjectDescription(graph, category))
+      await this.ports.state.commit({ expectedRevision: current?.revision ?? 0, graph })
   }
   private async destination(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord,
     topic: ScratchTopicSnapshot, requested: TopicDestination) {
@@ -353,26 +364,37 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     await durableWriteFile(backupPath, JSON.stringify(state) + '\n', { requireDirectorySync: true })
     return backupPath
   }
-  async upgradeImplicitOwners(execute: boolean, expectedRevision?: number): Promise<OwnerUpgrade> {
+  async upgradeInboxWorkfaces(read: () => Promise<ReadonlySet<string>>) {
+    const plan = () => this.upgradeImplicitOwners(true, undefined, { read, workfacesOnly: true })
+    try { return await plan() }
+    catch (cause) {
+      // Startup maintenance can win the title update. Recompute from both owners once.
+      if (!(cause instanceof AgentMuxError) || !['SPATIAL_STATE_CONFLICT', 'TOPIC_CONTENT_CONFLICT'].includes(cause.code)) throw cause
+      return await plan()
+    }
+  }
+  async upgradeImplicitOwners(execute: boolean, expectedRevision?: number,
+    survey?: { read(): Promise<ReadonlySet<string>>; workfacesOnly?: boolean }): Promise<OwnerUpgrade> {
     const state = await this.ports.state.read()
     if (expectedRevision !== undefined && (state?.revision ?? 0) !== expectedRevision)
       error('Spatial state changed after preview. Inspect the original Topic owners again.', 'SPATIAL_STATE_CONFLICT')
     const result: OwnerUpgrade = { upgraded: [], pending: [], issues: [] }
     if (!state) return result
-    const implicit = implicitHomes(state.graph)
+    const implicit = survey?.workfacesOnly ? undefined : implicitHomes(state.graph)
     const workspace = this.ports.workspace()
     let inbox: Awaited<ReturnType<typeof prepareInbox>>
     if (this.ports.inbox) {
       const descriptor = this.defaultDescriptor()
       try {
-        inbox = await prepareInbox(state.graph, workspace, descriptor, this.ports.inbox)
+        inbox = await prepareInbox(state.graph, workspace, descriptor, this.ports.inbox, await survey?.read())
+        if (survey?.workfacesOnly && !inbox?.receipt.zoneIds.length) return result
       } catch (cause) {
         result.issues.push({ topicId: descriptor.categoryId, message: cause instanceof Error ? cause.message : String(cause) })
       }
     }
-    if (!implicit.homes.size && !inbox) return result
+    if (!implicit?.homes.size && !inbox) return result
     const inspect = async () => {
-      if (!implicit.homes.size) return []
+      if (!implicit?.homes.size) return []
       const [topics, categories] = await Promise.all([this.ports.topics(), this.ports.categories()])
       const { confirmed, unavailable } = confirmImplicitOwners(workspace, implicit, topics, categories,
         membershipReader(state.graph, workspace, categories))
@@ -389,10 +411,18 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     // A Topic can become a Mote on disk before its spatial registration changes.
     const confirmed = await inspect()
     if (!confirmed.length && !inbox) return result
+    const confirmCollection = async () => {
+      if (!inbox?.receipt.zoneIds.length || !survey) return
+      const collected = await survey.read()
+      if (inbox.receipt.zoneIds.some(id => collected.has(id)))
+        error('Survey membership changed. Refresh the original workfaces before retrying.', 'SPATIAL_STATE_CONFLICT')
+    }
     const graph = inbox ? await inbox.apply(async () => {
       if ((await this.ports.state.read())?.revision !== state.revision)
         error('Spatial state changed. Review the original Inbox before retrying.', 'SPATIAL_STATE_CONFLICT')
+      await confirmCollection()
     }) : structuredClone(state.graph)
+    await confirmCollection()
     for (const item of confirmed) retainOwner(graph, item)
     await this.ports.state.commit({ expectedRevision: state.revision, graph })
     return { ...result, upgraded: confirmed.map(item => item.topicId), backupPath,

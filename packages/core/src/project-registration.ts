@@ -30,8 +30,8 @@ function registerProjectSpace(graph: ProjectGraph, observation: TopicCategory | 
   return true
 }
 
-export function registerProjectDescription(graph: ProjectGraph, category: TopicCategory): void {
-  registerProjectSpace(graph, category)
+export function registerProjectDescription(graph: ProjectGraph, category: TopicCategory): boolean {
+  return registerProjectSpace(graph, category)
 }
 
 type WorkspaceBinding = ReturnType<typeof folderWorkspaceBindings>['workspaces'][number]
