@@ -939,29 +939,53 @@ test('a second failure stopping the frame sample cannot replace the original whe
   assert.match(receipt.stopError, /stop failed/)
 })
 
-test('navigation timeout retains its route and frame sample before disposing the observer', async () => {
-  for (const stopFails of [false, true]) {
+test('navigation timeout retains only observed stages and cannot turn partial progress into a successful visit', async () => {
+  for (const missing of ['body', 'draft', 'observer']) {
     const receipt = {}, events = []
     const context = { AbortController, window: { addEventListener() {} }, document: { querySelectorAll: () => [] } }
+    const points = { clickAt: 10, editableAt: 20, keyAt: 24, inputAt: 25,
+      ...(missing === 'body' ? { draftAt: 32 } : { bodyAt: 41 }) }
+    const timing = missing === 'body' ? { ...points, draft: 'private' } : { ...points, body: native }
     const renderer = {
-      evaluate(code) {
+      async evaluate(code) {
         const result = runInNewContext(code, context)
-        context.chatNavigation = { dispose() { events.push('dispose') } }
+        context.chatNavigation = {
+          text: () => '', timing() {
+            if (missing === 'observer' && events.includes('stop')) throw new Error('observer unavailable')
+            return timing
+          },
+          dispose() {
+            events.push('dispose')
+            if (missing === 'observer') throw new Error('cleanup unavailable')
+          },
+        }
         return structuredClone(result)
       },
+      async call() {},
     }
     await assert.rejects(measureConversationNavigation({
-      receipt, renderer, click() {}, waitFor() { throw new Error('navigation timeout') },
+      receipt, renderer, click() {}, async waitFor(_, observe) {
+        if (!await observe()) throw new Error('navigation timeout')
+      },
       opened: { runId: chatRun.id }, readRun: () => ({ ...chatRun, state: { type: 'running' } }),
       monitor: { start() { events.push('start') }, stop() {
         events.push('stop')
-        if (stopFails) throw new Error('stop unavailable')
+        if (missing === 'observer') throw new Error('stop unavailable')
         return { frames: 0 }
       } },
     }), /navigation timeout/)
     assert.deepEqual(events, ['start', 'stop', 'dispose'])
-    if (stopFails) assert.match(receipt.space.stopError, /stop unavailable/)
-    else assert.equal(receipt.space.renderer.frames, 0)
+    assert.equal(receipt.space.readableMs, undefined)
+    assert.equal(receipt.space.keyToDraftFrameMs, undefined)
+    if (missing === 'observer') {
+      assert.match(receipt.space.stopError, /stop unavailable/)
+      assert.match(receipt.space.observationError, /observer unavailable/)
+      assert.match(receipt.space.disposeError, /cleanup unavailable/)
+    } else {
+      assert.equal(receipt.space.renderer.frames, 0)
+      assert.deepEqual(receipt.space.partial, points)
+      assert.ok(!JSON.stringify(receipt).includes('private'))
+    }
   }
 })
 
