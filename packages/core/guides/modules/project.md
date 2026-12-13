@@ -28,6 +28,12 @@ Only `template: true` offers the optional [knowledge template](topic.md "amux:re
 The descriptor does not confirm that files exist or grant access. If it is
 missing or null, inspect the original Zone before choosing a source.
 
+Inbox is the default local Project and can be renamed. It retains its original
+Project identity. A bound temporary workface can appear here without becoming
+a Topic. Use the original Zone, Tab and Region for its Agent. When personal
+site notes are enabled, the first explicit save creates the ordinary Survey
+Topic in Inbox. Respect the user's selected destination or disabled setting.
+
 Use `space ls` for the workface and `topic inspect` for managed content.
 A missing revision means no spatial observation is available. Null metadata
 is unknown. A binding permits discovery only. Check the original owner before
