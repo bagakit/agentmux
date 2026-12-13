@@ -27,7 +27,7 @@ export function ConversationCollection({ item, busy, collect, back }: {
     {item.collectedAt !== null && <p>Last successful check {new Date(item.collectedAt).toLocaleString()}</p>}
     {document ? <p>Only the latest edit time and editor are available.</p> : <>
       <SavedSpan span={item.savedSpan} />
-      {enabled && keepText && <p>Only message details were kept. Enabling full messages saves available text on this Host for this and future checks, including background checks. Existing Mote permissions still apply.</p>}
+      {enabled && keepText && <p>This source currently saves details only. Enabling full messages saves available text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
     </>}
     {changed ? <p role="alert">This source changed. Reopen these settings to review the current version.</p>
       : !enabled ? <p>Turn collection back on in Manage sources to read new messages.</p>

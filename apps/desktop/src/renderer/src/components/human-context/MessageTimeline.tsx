@@ -17,6 +17,8 @@ function dateBreak(event: Message, previous: Message | undefined) {
 
 export function MessageTimeline({ item, collected }: { item: HumanSource; collected: boolean }) {
   const { adapterId, accountId, channelId } = item.source
+  // Only the connector can map a composite account to its native sender.
+  const self = item.selfSenderId ?? accountId
   const load = useCallback((after?: number) => readMessages({ adapterId, accountId, channelId }, after),
     [adapterId, accountId, channelId])
   const page = useInboxPages(load)
@@ -80,7 +82,7 @@ export function MessageTimeline({ item, collected }: { item: HumanSource; collec
           const thread = byMessage.get(event.id)
           return <div key={event.sequence} data-selected={event.id === selected}>
             {dateBreak(event, messages[index - 1])}
-            <HumanMessage source={item.source} event={event} parent={parent(event)} topic={thread && {
+            <HumanMessage source={item.source} self={self} event={event} parent={parent(event)} topic={thread && {
               thread, selected: active === thread, open(button) { trigger.current = button; select(event.id) }
             }} />
           </div>
@@ -102,7 +104,7 @@ export function MessageTimeline({ item, collected }: { item: HumanSource; collec
         {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
         {active.rows.map((event, index) => <div key={event.sequence} data-reply={event !== active.root}>
           {dateBreak(event, active.rows[index - 1])}
-          <HumanMessage source={item.source} event={event} />
+          <HumanMessage source={item.source} self={self} event={event} />
         </div>)}
       </div>
     </aside>}

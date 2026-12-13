@@ -97,16 +97,16 @@ function ThreadLink({ thread, event, account, parent, selected, open }: OpenThre
   </button>
 }
 
-export function HumanMessage({ event, source, parent, topic }: {
-  event: Message; source: ContextSource; parent?: Message | undefined; topic?: OpenThread | undefined
+export function HumanMessage({ event, source, self, parent, topic }: {
+  event: Message; source: ContextSource; self: string; parent?: Message | undefined; topic?: OpenThread | undefined
 }) {
-  const link = topic && <ThreadLink {...topic} event={event} account={source.accountId} parent={parent} />
+  const link = topic && <ThreadLink {...topic} event={event} account={self} parent={parent} />
   return <ConversationMessageSurface data-compact="true" className="hi-message" role="article">
     <ConversationSpeechCard
-      avatar={<Avatar sender={event.senderId} account={source.accountId} />}
-      sender={<bdi title={event.senderId}>{senderLabel(event.senderId, source.accountId)}</bdi>}
+      avatar={<Avatar sender={event.senderId} account={self} />}
+      sender={<bdi title={event.senderId}>{senderLabel(event.senderId, self)}</bdi>}
       time={<time title={new Date(event.at).toLocaleString()}>{timeLabel(event.at)}</time>}
-      badges={event.updatedAt !== undefined && !event.deleted && <small title={new Date(event.updatedAt).toLocaleString()}>Edited</small>}
+      badges={event.updatedAt !== undefined && event.updatedAt > event.at && !event.deleted && <small title={new Date(event.updatedAt).toLocaleString()}>Edited</small>}
       senderIdentity={null} bodyFirst={false} actions={null} metadata={null} details={null}
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}

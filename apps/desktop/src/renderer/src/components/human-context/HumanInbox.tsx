@@ -182,7 +182,7 @@ export function HumanInbox() {
         <span>{current.source.adapterId === larkDocument.id ? 'Latest edit only' :
           current.retention === 'metadata' ? 'New records · metadata only' : 'Full messages'}</span>
         {current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
-          {savedSpanLabel(current.savedSpan, true)}
+          {current.savedSpan && 'Saved · '}{savedSpanLabel(current.savedSpan, true)}
         </span>}
       </div>
       {status && status.message && <p className="hi-receipt" role={status.state === 'failed' ? 'alert' : 'status'}>{status.message}</p>}
