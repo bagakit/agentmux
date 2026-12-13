@@ -1,7 +1,7 @@
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { formatAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
-import { observeAgent } from '@agentmux/core'
+import { AGENTMUX_AGENT_MESSAGING_ENTRY, observeAgent } from '@agentmux/core'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { parseAgentProgressParams } from '../../../packages/core/src/agent-progress.js'
 import { describe, expect, it, vi } from 'vitest'
@@ -55,7 +55,7 @@ describe('ContinuousProgressLoopManager', () => {
     const send = async () => {
       expect((await store.load())[0]?.pendingCompletion).toMatchObject({
         id: JSON.stringify(['r', completedAt]), prompt: 'next',
-        agentMuxNote: formatAmuxTriggerNote('automation', renderAmuxProtocol('schedule-input', 'automation', { automation: 'l' }))
+        agentMuxNote: formatAmuxTriggerNote('automation', [renderAmuxProtocol('schedule-input', 'automation', { automation: 'l' }), AGENTMUX_AGENT_MESSAGING_ENTRY].join('\n\n'))
       })
       calls++
       return 'sent' as const

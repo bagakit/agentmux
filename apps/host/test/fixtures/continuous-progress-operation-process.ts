@@ -14,7 +14,8 @@ if (role === 'writer' && phase === 'client-started') {
     intervalMs: 60_000, prompt: 'Original independent request', operationId: 'original-create-before-api' }
   const request = { kind: 'create', input, dispatch: 'started' }, document = new WorkbenchUserStateStore(join(root!, 'user-document.json'))
   const writer = {}, key = 'progress-update:' + JSON.stringify([input.target.hostId, input.target.agentSessionId, input.target.providerId, input.target.workspacePath])
-  const value = (dispatch: string) => JSON.stringify({ state: {}, version: 1, desktopFragments: { launcher: JSON.stringify({ state: { drafts: { [key]: { browser: '', note: '', progressRequest: { ...request, dispatch } } } }, version: 0 }) } })
+  const value = (dispatch: string) => JSON.stringify({ state: {}, version: 1, inputQueueDelta: { changes: [] }, desktopFragments: { launcher: JSON.stringify({ state: { drafts: { [key]: { browser: '', note: '', progressRequest: { ...request, dispatch } } } }, version: 0 }) } })
+  await document.read()
   await document.writeFromRenderer(writer, { value: value('prepared'), writeRevision: 1 }, () => true)
   await document.writeFromRenderer(writer, { value: value('started'), writeRevision: 2 }, () => true)
   await writeFile(join(root!, 'request.json'), JSON.stringify(input)); await writeFile(join(root!, 'effects.ndjson'), '')
@@ -25,6 +26,7 @@ if (role === 'writer') {
   const original: ContinuousProgressLoop = { loopId: 'original-loop', hostId: 'local', agentSessionId: 'original-agent', providerId: 'private-provider',
     workspacePath: root!, intervalMs: 60_000, prompt: 'Original request stays unchanged', nextCheckAt: 60_100, status: 'active', revision: 1 }
   await store.save([original])
+  await writeFile(observed, '')
   const { hostId, agentSessionId, providerId, workspacePath } = original
   await writeFile(join(root!, 'request.json'), JSON.stringify({ target: { hostId, agentSessionId, providerId, workspacePath }, loopId: original.loopId,
     expectedLoop: original, action: 'check', operationId: 'original-check-operation' }))

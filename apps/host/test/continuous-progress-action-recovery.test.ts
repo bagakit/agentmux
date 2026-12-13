@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { type AgentProgressResults, type AgentMuxRpcCallContext, type ContinuousProgressLoop, observeAgent } from '@agentmux/core'
+import { WorkbenchUserStateStore } from '../../desktop/src/main/workbench-user-state.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
 
@@ -99,7 +100,7 @@ it.each(['settled', 'prepared'] as const)('the original %s action crosses a real
     expect(writer.receivedReply).toBe(false)
     expect(reader.result.loop).toMatchObject({ status: 'paused', lastOutcome: 'unknown' })
   }
-  if (process.env.PROGRESS_PROCESS_EVIDENCE) await writeFile(join(process.env.PROGRESS_PROCESS_EVIDENCE, phase + '-process.json'), JSON.stringify({ writer, reader, originalRequest: JSON.parse(request), observations: before.trim().split('\n').map(line => JSON.parse(line)) }, null, 2))
+  if (process.env.PROGRESS_PROCESS_EVIDENCE) await writeFile(join(process.env.PROGRESS_PROCESS_EVIDENCE, phase + '-process.json'), JSON.stringify({ writer, reader, originalRequest: JSON.parse(request), observations: before.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) }, null, 2))
 }, 50_000)
 
 it.each(['before-replace', 'after-replace'] as const)('an original creation query reads only stored evidence after a %s failure', async phase => {
@@ -116,14 +117,19 @@ it.each(['before-replace', 'after-replace'] as const)('an original creation quer
   try { await expect(manager.callProgress('agent.progress.create', request, person)).rejects.toMatchObject({ phase }) }
   finally { writeFailure.phase = undefined }
   expect(manager.list(target)).toHaveLength(1)
-  const before = await readFile(path, 'utf8'), saves = vi.spyOn(store, 'save')
+  const snapshot = () => readFile(path).catch(error => {
+    if (error.code === 'ENOENT' && phase === 'before-replace') return null
+    throw error
+  })
+  const before = await snapshot(), saves = vi.spyOn(store, 'save')
+  expect(before === null).toBe(phase === 'before-replace')
   const evidence = await manager.callProgress('agent.progress.list', { target, operationId: request.operationId }, person)
   expect(evidence.loops).toHaveLength(phase === 'before-replace' ? 0 : 1)
   if (phase === 'after-replace') expect(evidence.loops[0]).toMatchObject({ ...target, creationOperationId: request.operationId })
   expect(await manager.callProgress('agent.progress.list', { target }, person)).toMatchObject({ loops: [manager.list(target)[0]] })
   expect((await manager.callProgress('agent.progress.list', { target, operationId: 'another-operation' }, person)).loops).toEqual([])
   expect((await manager.callProgress('agent.progress.list', { target: { ...target, agentSessionId: 'another-agent' }, operationId: request.operationId }, person)).loops).toEqual([])
-  expect(await readFile(path, 'utf8')).toBe(before)
+  expect(await snapshot()).toEqual(before)
   expect(saves, 'Recovery queries cannot replay creation or turn observed bytes into a writer ACK.').not.toHaveBeenCalled()
   expect(observations).toBe(1)
 })
@@ -237,14 +243,15 @@ it('a real client writer exit after started storage and before API dispatch reta
   const root = await mkdtemp(join(tmpdir(), 'amx-progress-client-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   const writer = await runProgressProcess(root, 'writer', 'client-started')
-  const before = await readFile(join(root, 'user-document.json'), 'utf8')
+  const readDocument = () => new WorkbenchUserStateStore(join(root, 'user-document.json')).read()
+  const before = (await readDocument())!
   const reader = await runProgressProcess(root, 'reader', 'client-started')
   expect(reader.pid).not.toBe(writer.pid)
   expect(writer.receivedReply).toBe(false)
   expect(reader.restoredRequest).toEqual(writer.request)
   expect(reader.restoredRequest).toMatchObject({ dispatch: 'started', input: { operationId: 'original-create-before-api', target: { agentSessionId: 'original-agent' } } })
   expect(reader.result.loops).toEqual([]); expect(reader.live.loops).toEqual([])
-  expect(await readFile(join(root, 'user-document.json'), 'utf8')).toBe(before)
+  expect(await readDocument()).toBe(before)
   expect(reader.cli).toMatchObject({ ok: true, operation: 'agent.progress.list', result: { loops: [] } })
   expect(await readFile(join(root, 'effects.ndjson'), 'utf8')).toBe('')
   if (process.env.PROGRESS_PROCESS_EVIDENCE) await writeFile(join(process.env.PROGRESS_PROCESS_EVIDENCE, 'client-started-process.json'), JSON.stringify({ writer, reader, nativeDocument: JSON.parse(before), scope: 'Actual native Desktop document owner and Host SDK in separate OS processes; no Electron Renderer lifecycle is claimed.' }, null, 2))
