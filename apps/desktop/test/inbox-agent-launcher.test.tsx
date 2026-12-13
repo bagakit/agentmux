@@ -14,7 +14,8 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { defaultTopicProjectName } from '../src/renderer/src/lib/topic-creation-authorization'
 import * as workbench from '../src/renderer/src/store'
-import { isInboxLauncher } from '../src/renderer/src/lib/inbox-agent-launcher'
+import { isInboxLauncher, prepareInboxAgent } from '../src/renderer/src/lib/inbox-agent-launcher'
+import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { SpaceCreateMenu } from '../src/renderer/src/components/SpaceCreateMenu'
@@ -71,7 +72,7 @@ async function openAgent(project = 'Inbox') {
   const state = useAppStore.getState(), tabId = state.workbenchSpaceSelection!.tabId!
   const tab = state.tabs[tabId]!, regionId = tab.layout.activeRegionId
   expect(tab.topicId).toBeUndefined()
-  useAppStore.setState({ agentComposerDrafts: { ...state.agentComposerDrafts, [regionId]: 'Private request' } })
+  state.setAgentComposerDraft(regionId, 'Private request')
   await dom.render(<NewTabSurface tabId={tabId} regionId={regionId} tabGroupId={group} />)
   expect(document.querySelector('.launcher-environment h2')?.textContent).toBe(project)
   expect(document.body.textContent).toContain('Launch creates a separate Topic')
@@ -150,6 +151,33 @@ it('keeps the same creation ID and draft through a lost Topic acknowledgement an
   await act(async () => vi.waitFor(() => expect(launch).toHaveBeenCalledOnce(), { timeout: 12000 }))
   expect(launch.mock.calls[0]![0]).toMatchObject({ scratchTopicId: original!.id, launcher: { tabId, regionId } })
   expect((await content.listTopicSnapshots()).filter(item => item.kind === 'topic')).toHaveLength(1)
+})
+
+it('saves the original request before creating the Topic and reuses it after an input save fails', async () => {
+  const { workspace, state, launch, create, content } = await fixture()
+  const slot = await openAgent()
+  const { regionId } = slot
+  const input = vi.spyOn(workbench, 'checkpointMountedSpaceInputs')
+  onTestFinished(() => input.mockRestore())
+  input.mockRejectedValueOnce(new Error('Input write failed'))
+  const prepare = () => prepareInboxAgent(workspace, group, slot, 'Inbox')
+  await dom.render(null)
+  await expect(prepare()).rejects.toThrow('Input write failed')
+  const request = (await state.read())!.graph.resources['region:' + regionId]
+  expect(request).toMatchObject({ inboxTopicId: expect.any(String) })
+  expect(create.mock.calls.filter(([method]) => method === 'topic.create')).toHaveLength(0)
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.draft(regionId)).toBe('Private request')
+  useAppStore.getState().setAgentComposerDraft(regionId, 'Latest before creation')
+  let saved: string | null = null
+  create.mockImplementationOnce(async (method, params) => {
+    saved = localStorage.getItem(WORKBENCH_USER_STATE_KEY)
+    return content.call(method, params)
+  })
+  await prepare()
+  expect(JSON.parse(saved ?? '{}').state.agentComposerDrafts[regionId]).toBe('Latest before creation')
+  expect(request).toMatchObject({ inboxTopicId: useAppStore.getState().tabs[slot.tabId]!.topicId })
+  expect(create.mock.calls.filter(([method]) => method === 'topic.create')).toHaveLength(1)
 })
 
 it('leaves an explicit Survey launcher at its original address', async () => {
