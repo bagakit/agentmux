@@ -14,7 +14,7 @@ const steps = {
   extract: ['what did the Agent actually do', 'With only requests or plans'],
   compare: ['If it already covers the lesson', 'the observation that would distinguish it',
     'A one-time override leaves the default intact', 'restore withdrawn material only on new explicit authority'],
-  method: ['single-case evidence visibly limited', 'applicable conditions, concrete steps and failure'],
+  method: ['What did the user choose', 'what did the task require', 'how to tell if it helped'],
   integrate: ['With no new value or no permission, leave the files unchanged',
     'remove the recall text within scope', 'Save and read back the original note before changing navigation',
     'Correct stale summaries and scope even if the path stays the same',
