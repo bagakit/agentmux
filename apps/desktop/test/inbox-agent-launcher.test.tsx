@@ -12,7 +12,8 @@ import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { defaultTopicProjectName } from '../src/renderer/src/lib/topic-creation-authorization'
+import { navigationProjectId } from '../src/renderer/src/lib/inbox-navigation'
+import { defaultTopicProject, defaultTopicProjectName } from '../src/renderer/src/lib/topic-creation-authorization'
 import * as workbench from '../src/renderer/src/store'
 import { isInboxLauncher, prepareInboxAgent } from '../src/renderer/src/lib/inbox-agent-launcher'
 import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
@@ -110,6 +111,12 @@ it('binds the global Agent command to a fresh Inbox Topic at Launch, preserving 
     await useAppStore.getState().refreshSpatialState()
   })
   const next = await openAgent('Research')
+  const composing = useAppStore.getState()
+  const selection = composing.workbenchSpaceSelection!
+  expect(navigationProjectId(composing)).toBe(inbox!.spaceId)
+  expect(navigationProjectId({ ...composing, workbenchSpaceSelection: { ...selection, spaceId: 'selected-project' } })).toBe('selected-project')
+  expect(navigationProjectId({ ...composing, workbenchSpaceSelection: { ...selection, zoneId: 'different-zone' } })).toBe(selection.spaceId)
+  expect(navigationProjectId({ ...composing, layouts: {} })).toBe(selection.spaceId)
   await dom.press('Enter', { ctrlKey: true })
   await act(async () => vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(2), { timeout: 12000 }))
   const other = launch.mock.calls[1]![0]
@@ -289,7 +296,10 @@ it('does not enumerate projects on unrelated updates and refreshes the label on 
   expect(defaultTopicProjectName({ topicCategories })).toBe('Inbox')
   expect(reads).toBeGreaterThan(0)
   reads = 0
-  for (let index = 0; index < 256; index++) defaultTopicProjectName({ topicCategories })
+  for (let index = 0; index < 256; index++) {
+    defaultTopicProjectName({ topicCategories })
+    defaultTopicProject(topicCategories)
+  }
   expect(reads).toBe(0)
   expect(defaultTopicProjectName({ topicCategories: [{ ...items[0]!, title: 'Inbox' }] })).toBe('Inbox (default)')
 })
