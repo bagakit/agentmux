@@ -420,6 +420,12 @@ Desktop 与 Mobile 共用 [`CapturedProcessRecord`](../../packages/client-ui/src
 
 标尺用阅读视口已观测的尾部位置和当前窗口选取记录。滚动、实际布局变化和返回最新沿阅读视口的原入口更新位置，标尺渲染沿用该结果。
 
+#### Human Context 的消息正文和附件
+
+[个人消息卡片](../../apps/desktop/src/renderer/src/components/human-context/HumanMessage.tsx) 复用 `ConversationSpeechCard`。连接器将原始记录投影为 `ContextMessagePart`，[正文适配器](../../apps/desktop/src/renderer/src/components/human-context/MessageContent.tsx) 据此提供正文、引用摘要、检索与复制用的可读文本。链接列表和正文共用分词与目标校验。共享的 [`ConversationLink` 与 `ConversationQuote`](../../packages/client-ui/src/components/ConversationProse.tsx) 只在用户操作后回调宿主，显示消息不读取链接目标。
+
+[`ConversationAttachment`](../../packages/client-ui/src/components/ConversationAttachment.tsx) 呈现文件卡片、播放控件和缩略图。放大图片时固定已载入图片的次序，复用[对话画廊](../../packages/client-ui/src/components/ConversationImageGallery.tsx)的键盘切换、缩放与拖拽。[Desktop 的附件读取器](../../apps/desktop/src/renderer/src/components/human-context/MessageAttachments.tsx) 按来源、消息版本与附件 ID 关联同一会话内的预览。各阅读面共享撤回通知，分别持有自己的预览。采集游标推进可保留原版本，切换图片和保存文件都由 [Host](../../apps/host/src/context/human/message-resource.ts) 重新核验。授权与读取范围见[个人阅读器行为](../design/behavior/settings-and-observation.md#human-context-阅读与查找)。
+
 #### Workflow 组件与 a11y
 
 正式 Desktop 对话经 `SessionPane`／`SessionActivityPresentation` → `ActivityView` → [`ConversationProcessSurface`](../../apps/desktop/src/renderer/src/components/ConversationProcessSurface.tsx) → [`NativeProcessObservation`](../../packages/client-ui/src/components/NativeProcessObservation.tsx) 消费共同观察组件。`RecordedStepsCard` 与宿主的摘要 slot 使用同一个 `RecordedProcessObservation`；`ObservedProcessDock` 只提供受控摘要外壳，共同几何由 [`workflow-observation.css`](../../packages/client-ui/src/styles/workflow-observation.css) 持有。每个展示工作面通过自己的 React context 提供 `AgentSessionComposer` → `AgentComposer.aboveInput` 的 DOM 放置点，所选过程身份留在该 `ActivityView`，不新增 Reader、事实缓存或持久 Store。范围与阅读行为见[对话行为合同](../design/behavior/conversation-mode.md#可复用对话与-workflow-表面组件)，视觉见[共同组件密度](../design/presentation/conversation-mode.md#可复用对话与-workflow-组件密度)。
