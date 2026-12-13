@@ -51,6 +51,14 @@ it('projects a legacy title without writing, then updates only the exact origina
   expect((await stat(file)).ino).toBe(before.ino)
 })
 
+it('does not acknowledge a rename that would recreate the old Inbox template', async () => {
+  const { owner, read } = await fixture(current)
+  await expect(owner.call('topic.category.rename', { categoryId: INBOX_CATEGORY_ID,
+    expectedRevision: revisionFor(Buffer.from(current)), title: '未分类' }))
+    .rejects.toMatchObject({ code: 'TOPIC_CATEGORY_INVALID' })
+  expect(await read()).toBe(current)
+})
+
 it('leaves custom headings, additional content and a same-named independent Project untouched', async () => {
   for (const [bytes, id, title] of [['# Personal notes\n', INBOX_CATEGORY_ID, 'Personal notes'],
     [old + 'My notes', INBOX_CATEGORY_ID, 'Inbox'], [old, mintObjectId(), '未分类']] as const) {
