@@ -27,7 +27,7 @@
 2. 在 Human Context → Sources → Add source 选择 Lark CLI。也可在 Human Connectors 中选择本机配置。`context.accounts` 对应本机 `profile list` 和 `whoami --as user`，核验时才访问平台。未登录时使用原配置登录后刷新。
 3. 先按需检查[会话](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_list.go)和[消息](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_messages_list.go)的用户权限。示例 `lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"` 依次检查列会话、读群聊、读单聊。只保留需要的范围。需要补授权时由本人用同样的配置和选定范围执行 `auth login`，应用和租户也须允许。AgentMux 不替人申请权限。
 4. 点击 Check account 核对账号。选 Search chats，输入人名或群名后点 Search 或按 Enter。按人名找私聊才需要 `contact:user:search`，可单独执行 `lark-cli auth check --profile NAME --scope "contact:user:search"`。可随时用 Browse conversations 浏览，按已加载的名称与 ID 筛选。知道准确的 `oc_…` 时直接用 Enter ID。
-5. 选择保留内容后点 Save source。默认只保留发件人、时间、标识和类型。要读取正文，先选 Full message。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
+5. 选择保留内容后点 Save source。新聊天默认 Full message。选择 Details only 则只保留发件人、时间、标识、回复关系和类型。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
 
 [执行器](../../../../packages/connectors/src/human/lark-cli.ts)逐次固定配置和用户身份，核对 `whoami` 和平台 `user_info.open_id`。读取前复查授权，核对配置文件版本，读取后复核配置与账号。如果有人同时改动配置，整页拒收，已经发出的平台请求无法收回。CLI 缺少将单次请求原子限定到指定用户 ID 的参数，只开放本人按需读取。后台采集、实时订阅、Hook 和代发均不可用。本人仍可授权 Mote 查阅指定日期的本地归档。
 
@@ -36,6 +36,12 @@
 飞书国内版的 CLI 来源可以提供同一会话的 OpenAPI 候选。本人明确选择后，Host 复查原来源修订、CLI 的原配置与账号，再用独立的 OpenAPI 用户授权确认同一原生账号命名空间、同一 `open_id`。不同应用下的 ID 可能不同，不能凭昵称、邮箱或相同会话推定等价。国际版 CLI 没有对应候选。缺少匹配的本人授权时保留原会话，仍可按需采集。
 
 通过后只创建独立的元数据后台来源。若目标已存在，返回原设置与进度。原凭据、历史、读取权限和事件规则都不会迁移。接口见[用户侧连接协议](../../../specs/connection-protocol.md)。
+
+## 读取消息和附件
+
+飞书两种接入共用[消息内容解析](../../../../packages/connectors/src/human/feishu-content.ts)。读取原始富文本、卡片正文、链接、提及、图片与文件，保留原消息和回复关系。附件只能使用原消息列出的资源键。OpenAPI 在原消息路径读取，CLI 以原配置和用户身份运行资源下载命令，写到隔离的临时目录，核对后清理。POSIX 上还由子进程限制单个输出文件的大小。两种接入均校验单件 8 MiB 上限。大文件请在原会话查看。
+
+[Slack 内容解析](../../../../packages/connectors/src/human/slack-content.ts)识别原生链接和已存文件引用，按用户操作核验原工作区与文件。外部链接不会自动请求，普通历史阅读不下载附件。
 
 ## 飞书文档
 

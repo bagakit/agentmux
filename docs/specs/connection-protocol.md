@@ -33,6 +33,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - 本人可在列举或精确查询 `context.sources` 时加 `previews:true`。每项可带 `latest`，给出该来源本机序号最大的当前版本、`sequence` 和 `truncated`。正文上限 240 个 UTF-16 代码单元，省略资源与提及列表。没有本机记录就不返回 `latest`。原读取不附带消息，预览变化本身不计入来源策略修订。
 - 可对 `context.source` 传入准确的 `cancelRange` 结束未完成的补查，保留已有资料和日常游标。仍在补查、存在续页或错误时覆盖为 `partial`，缺少完整证明时为 `unknown`。`context.history` 按本机变化序号列出当前版本摘要，按原时间过滤。`context.item` 在相同来源点读当前版本。详见[参数与回执](../../packages/core/src/context/human-sources.ts)。
 - 本人调用 `context.history` 时可加 `recent:true`，按本机序号倒序读取。首读省略 `after`，续读原样传回正整数 `next` 作为排他上界，沿用同一来源、顺序与日期范围。默认每页 10 条，最多 20 条。省略 `recent` 仍按原来的升序返回，不附带事件命中。
+- 本人可在 `recent:true` 时加 `bodies:true` 读取预算内的正文。超出预算仍可用 `context.item` 精读。完整版本可带 `parts`，在历史行或单项结果根部按顺序给出文字、HTTP(S) 链接、图片、音视频和文件引用。个人预览列表可带已缓存的 `avatarDataUrl`。
+- 本人调用 `context.resource` 须传入原 `source`、正整数 `sequence` 和原资源列表中的 `resourceId`，返回三者及 `mimeType`、`base64`，二进制上限 8 MiB。该操作使用原账号向平台取件，不接受目标 URL 或本地路径。Mote 订阅不能调用。
 - 倒序模式下，每条当前版本可带 `hooks` 数组，按回执 ID 倒序最多返回五项 `{receiptId,subscriptionId,at,event,status}`，还有更多时附 `moreHooks:true`。`event` 与 `status` 沿用 [Hook 执行回执](#human-context-事件规则)。`at` 是该批次的记录时间，同批后续命中的消息可能更晚。该时间不能证明消息何时提交、执行或送达。缺少记录只表示本机未查到该版本的命中证据。旧版 Host 不识别新参数时仍可按原接口读取，不得用消息时间补造关联。
 - 本人调用 `context.background-source`（`amux context background-source --input FILE`）传已保存的 `source` 和 `expectedRevision`。候选 `backgroundSource` 由 Host 根据连接器身份映射产生，调用者不能指定另一个目标。Host 复核原账号与目标账号后按原修订创建独立后台来源，已有目标返回 `existing: true`。Mote 无权调用。
 - `feishu-docx` 的 `accountId` 对应原飞书 OpenAPI 用户，`channelId` 使用单份文档标识。能力 `document` 表示最新修改观察，事件 `kind: "document"` 的 `text` 为空，`senderId` 和 `at` 为最后编辑者和修改时间。没有会话目录、正文或历史回填。
