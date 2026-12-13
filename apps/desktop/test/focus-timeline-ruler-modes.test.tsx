@@ -5,7 +5,7 @@ import { act, createElement } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, expect, it, vi } from 'vitest'
-import { focusDateCandidates, focusRulerTicks, createFocusTimeFormatters, DEFAULT_FOCUS_RULER, type FocusRulerPreferences } from '../src/renderer/src/lib/focus-timeline-ruler'
+import { createFocusRulerCalendar, focusDateCandidates, focusRulerTicks, createFocusTimeFormatters, DEFAULT_FOCUS_RULER, type FocusRulerPreferences } from '../src/renderer/src/lib/focus-timeline-ruler'
 import { useAppStore, restorePersistedUiState } from '../src/renderer/src/store'
 import { composerConfig } from './helpers/composer-dom-fixture'
 import { FocusTimelineRulerSettings } from '../src/renderer/src/components/FocusTimelineRulerSettings'
@@ -13,7 +13,12 @@ import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSu
 import { api } from '../src/renderer/src/lib/api'
 import { EMPTY_AGENT_FOCUS } from '../src/renderer/src/lib/agent-focus'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession } from '@agentmux/core'
-import * as UserMessages from '@agentmux/core/session-user-messages'
+import * as Conversation from '@agentmux/client-ui/conversation-records'
+import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
+import { waitForConversation as wait } from './helpers/wait-for-conversation'
+import { observeTimelineReader } from './helpers/focus-timeline-reader'
+import { recordTotal, scanRecords, scrollRecords } from './helpers/focus-conversation-list'
+import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -84,6 +89,25 @@ it('thins dense mathematical grid lines without moving their phase and keeps all
   expect(createFocusTimeFormatters('Asia/Shanghai', 'en-GB')).toBe(createFocusTimeFormatters('Asia/Shanghai', 'en-GB'))
 })
 
+it('reuses local ticks across pans but separates time zones, civil phases and stride changes', () => {
+  const calendar = createFocusRulerCalendar()
+  const view = { start: 0, end: 12 * 60 * 60 * 1000 }
+  const daily = prefs('UTC')
+  const first = calendar(view, daily)
+  const moved = calendar({ ...view, start: 1 }, daily)
+  expect(moved.length).toBe(first.length - 1)
+  expect(moved.every((tick, i) => tick === first[i + 1])).toBe(true)
+  for (const zone of ['UTC', 'Asia/Kathmandu', 'America/New_York']) {
+    for (const phaseMinutes of [0, 23]) {
+      const settings = prefs(zone, { mode: 'uniform', intervalMinutes: 17, phaseMinutes })
+      for (const limit of [3, 512]) expect(calendar(view, settings, limit)).toEqual(focusRulerTicks(view, settings, limit))
+    }
+  }
+  const day = 24 * 60 * 60 * 1000
+  for (let i = 1; i <= 12; i++) calendar({ start: i * day, end: i * day + 1 }, daily)
+  expect(calendar(view, daily)[0]).not.toBe(first[0])
+})
+
 it('persists ruler preferences through the existing Store projection and skips same-value or invalid updates', () => {
   const settings = prefs('America/New_York', { mode: 'uniform', intervalMinutes: 7, phaseMinutes: 77 })
   const updates = vi.fn(), stop = useAppStore.subscribe(updates)
@@ -123,19 +147,31 @@ async function mountedTimeline() {
   const now = Date.parse(_hygiene_fixtureIso(23803200000, "second")), recordedAt = now - 3_600_000
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.spyOn(Date, 'now').mockReturnValue(now)
   vi.stubGlobal('ResizeObserver', class {
-    constructor(private readonly callback: (entries: Array<{ target: Element }>) => void) {}
-    observe(target: Element) { this.callback([{ target }]) }
-    unobserve() {}
-    disconnect() {}
+    private targets = new Set<Element>()
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      this.targets.add(target)
+      queueMicrotask(() => {
+        if (!this.targets.has(target)) return
+        const contentRect = target.getBoundingClientRect()
+        const size = [{ inlineSize: contentRect.width, blockSize: contentRect.height }]
+        this.callback([{ target, contentRect, borderBoxSize: size, contentBoxSize: size, devicePixelContentBoxSize: size }], this)
+      })
+    }
+    unobserve(target: Element) { this.targets.delete(target) }
+    disconnect() { this.targets.clear() }
   })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const width = this.classList.contains('recent-focus__time-scale') ? 640 : 800
-    return new DOMRect(0, 0, width, this.classList.contains('recent-focus__header') ? 28 : 24)
+    const width = this.classList.contains('recent-focus__time-scale') ? 640
+      : this.classList.contains('recent-focus__gutter') ? 160 : this.tagName === 'TIME' ? 50 : 800
+    const height = this.classList.contains('recent-focus__header') ? 28
+      : this.classList.contains('recent-focus__input-list') ? 120 : this.getAttribute('role') === 'listitem' ? 58 : 24
+    return new DOMRect(0, 0, width, height)
   })
   const directory = await mkdtemp(join(tmpdir(), 'focus-ruler-')), path = join(directory, 'native.jsonl')
-  await writeFile(path, Array.from({ length: 130 }, (_, i) => JSON.stringify({ sessionId: 'native-ruler', uuid: `raw-${i}`, type: 'user', message: { role: 'user', content: `Original task ${i}` }, timestamp: new Date(recordedAt).toISOString() })).join('\n') + '\n')
+  await writeFile(path, Array.from({ length: 330 }, (_, i) => JSON.stringify({ sessionId: 'native-ruler', uuid: `raw-${i}`, type: 'user', message: { role: 'user', content: `Original task ${i}` }, timestamp: new Date(recordedAt).toISOString() })).join('\n') + '\n')
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
-  const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'retired-ruler', providerId: 'claude', executorId: 'private', hostId: 'private', workspacePath: directory,
+  const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'retired-ruler', providerId: 'claude', executorId: 'private', hostId: 'local', workspacePath: directory,
     run: { runId: 'not-a-live-run' }, retiredRuns: [], hookBindingId: 'private', hookToken: 'private', createdAt: 1, updatedAt: 1,
     nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'native-ruler', transcriptPath: path } }
   await store.compareAndSwap(null, session)
@@ -144,23 +180,71 @@ async function mountedTimeline() {
   await store.reserveLifecycle(reservation); await store.commitLifecycle(reservation, null)
   const client = new AgentMuxClient({ store }), pending = new Set<Promise<unknown>>()
   function read<T>(promise: Promise<T>) { pending.add(promise); void promise.then(() => pending.delete(promise), () => pending.delete(promise)); return promise }
-  cleanups.push(async () => { await Promise.allSettled([...pending]); expect(pending.size).toBe(0); await client.dispose(); await rm(directory, { recursive: true, force: true }) })
+  const closes: Array<() => unknown | Promise<unknown>> = []
+  cleanups.push(async () => {
+    for (const close of closes.reverse()) await close()
+    await Promise.allSettled([...pending])
+    expect(pending.size).toBe(0)
+    await client.dispose()
+    await rm(directory, { recursive: true, force: true })
+  })
   const connect = vi.spyOn(client, 'connect').mockRejectedValue(new Error('No Runtime is permitted'))
-  const catalog = vi.spyOn(api.sessions, 'historySources').mockImplementation(() => read(client.sessionHistorySources()))
-  const page = vi.spyOn(api.sessions, 'historyPage').mockImplementation((reference, options) => read(client.sessionHistoryPage(reference.agentSessionId, options)))
-  const timeline = vi.spyOn(api.sessions, 'timeline').mockImplementation(reference => read(client.sessionTimeline(reference.agentSessionId)))
-  const projector = vi.spyOn(UserMessages, 'projectSessionUserMessages')
-  useAppStore.setState({ config: null, sessions: [], tabs: {}, layouts: {}, timelines: {}, focusTimelineRuler: prefs('UTC'), agentFocus: EMPTY_AGENT_FOCUS,
+  const hostId = 'private-host'
+  const catalog = vi.spyOn(api.sessions, 'historySources').mockImplementation(async () => ({
+    sources: (await read(client.sessionHistorySources())).map(source => ({ ...source, hostId })), warnings: []
+  }))
+  const oldPage = vi.spyOn(api.sessions, 'historyPage'), timeline = vi.spyOn(api.sessions, 'timeline')
+  const projector = vi.spyOn(Conversation, 'describeConversationWindow')
+  const settled = observeTimelineReader()
+  await desktopConversationReadBridge({ root: directory, client }, closes, () => [{ hostId, client }])
+  const page = vi.mocked(api.conversation.readAgentConversation)
+  useAppStore.setState({ mainSurface: 'agents', focusView: 'list', config: null, sessions: [], tabs: {}, layouts: {}, timelines: {}, focusTimelineRuler: prefs('UTC'), agentFocus: EMPTY_AGENT_FOCUS,
     agentComposerDrafts: { original: 'Keep this draft' } })
   const element = document.createElement('div'); document.body.append(element); containers.push(element)
   const root = createRoot(element); roots.push(root)
   await act(async () => root.render(createElement(GlobalFocusSurface)))
-  const wait = async (check: () => void) => { for (let index = 0; index < 100; index++) { await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) }); try { check(); return } catch (error) { if (index === 99) throw error } } }
   const click = async (label: string) => act(async () => { const node = element.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!; expect(node).not.toBeNull(); node.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true, cancelable: true })); node.click() })
   const range = () => { const node = element.querySelector<HTMLElement>('.recent-focus')!; expect(node).not.toBeNull(); return [Number(node.dataset.windowStart), Number(node.dataset.windowEnd)] }
   const changeDate = async (value: string) => act(async () => { const node = element.querySelector<HTMLInputElement>('[aria-label="Focus history date and time"]')!; const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; setter.call(node, value); node.dispatchEvent(new Event('input', { bubbles: true })); node.dispatchEvent(new Event('change', { bubbles: true })) })
-  const counts = () => [catalog.mock.calls.length, page.mock.calls.length, timeline.mock.calls.length, projector.mock.calls.length]
-  return { element, now, recordedAt, wait, click, range, changeDate, counts, page, connect }
+  const counts = () => [catalog.mock.calls.length, page.mock.calls.length, oldPage.mock.calls.length, timeline.mock.calls.length, projector.mock.calls.length]
+  const choose = async () => {
+    await click('View conversation records')
+    const select = () => document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+    const key = focusContextIdentityKey(hostId, session.agentSessionId)
+    await wait(() => expect([...select().options].some(option => option.value === key)).toBe(true))
+    await act(async () => { select().value = key; select().dispatchEvent(new Event('change', { bubbles: true })) })
+    await wait(() => expect(recordTotal()).toBe(200))
+    await settled(session.agentSessionId)
+    const earlier = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Read earlier records')!
+    expect(earlier.disabled).toBe(false)
+    await act(async () => earlier.click())
+    await wait(() => expect(recordTotal()).toBe(300))
+    await settled(session.agentSessionId)
+    const reads = await Promise.all(page.mock.results.map(result => result.value))
+    // A wire continuation finishes the same window. A new turn can use
+    // a different opaque cursor after the reader catches up with a watch.
+    expect(reads.filter(read => read.window.complete).map(read => read.window.itemCount)).toEqual([100, 200, 300])
+    for (const [index, [request]] of page.mock.calls.entries()) {
+      const previous = reads[index - 1]
+      expect(request.agentSessionId).toBe(session.agentSessionId)
+      expect(request.limit).toBe(100)
+      if (!previous) expect(request.cursor).toBeUndefined()
+      else if (!previous.window.complete) expect(request.cursor).toBe(previous.nextCursor)
+      else expect(typeof request.cursor).toBe('string')
+    }
+    expect(new Set(page.mock.calls.map(([request]) => request.cursor)).size).toBe(reads.length)
+    expect(oldPage).not.toHaveBeenCalled()
+    expect(timeline).not.toHaveBeenCalled()
+    expect(projector).toHaveBeenCalled()
+    const record = await scrollRecords(0)
+    expect(record.dataset.recordRawId).toBe('raw-30')
+    await act(async () => record.click())
+    const body = document.querySelector<HTMLElement>('.recent-focus__message-body')!
+    expect(body).not.toBeNull()
+    expect(body.textContent).toContain('Original task 30')
+    return body
+  }
+  return { element, now, recordedAt, wait, click, range, changeDate, counts, choose, page, connect }
 }
 
 it('uses all three actual Global timeline modes without shifting the selected range or raw instants', async () => {
@@ -230,28 +314,28 @@ it('keeps one resolved System time zone across the ruler and date input after an
   }
 })
 
-it('keeps ninety real reader records, original body/Range and opaque reading scope through two hundred viewport/grid/zone changes', async () => {
+// Inspect each virtual row, preserving both the original input identity
+// and the source's raw order independently of DOM recycling.
+const inputRecords = () => scanRecords(row => ({ input: row.dataset.inputMessageId, raw: row.dataset.recordRawId }))
+const expectedInputs = (start: number) => Array.from({ length: 330 - start }, (_, i) => ({ input: expect.any(String), raw: `raw-${i + start}` }))
+
+it('keeps three full pages of real reader records, original body/Range and opaque reading scope through two hundred viewport/grid/zone changes', async () => {
   const h = await mountedTimeline()
-  await h.click('View input records')
-  await h.wait(() => expect(document.querySelector('[aria-label="Input records Context"] option[value="retired-ruler"]')).not.toBeNull())
-  await act(async () => { const selector = document.querySelector<HTMLSelectElement>('[aria-label="Input records Context"]')!; selector.value = 'retired-ruler'; selector.dispatchEvent(new Event('change', { bubbles: true })) })
-  await h.wait(() => expect(document.querySelectorAll('[data-input-message-id]').length).toBe(90))
-  expect(h.page.mock.calls.length).toBe(3)
-  const record = document.querySelector<HTMLButtonElement>('[data-input-message-id]')!
-  await act(async () => record.click())
-  const body = document.querySelector<HTMLElement>('.recent-focus__message-body')!, text = body.querySelector('.log-turn__text')!.firstChild!
+  const body = await h.choose(), text = body.querySelector('.log-turn__text')!.firstChild!
   const selection = document.createRange(); selection.selectNodeContents(text); document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(selection)
-  const selected = document.getSelection()!.toString(); expect(selected.length).toBeGreaterThan(0)
+  const selected = document.getSelection()!.toString(); expect(selected).toContain('Original task 30')
   const viewport = h.element.querySelector<HTMLElement>('.recent-focus__viewport')!; viewport.scrollTop = 37; viewport.scrollLeft = 23
-  const before = h.counts(), initialRange = h.range(), rawIds = [...document.querySelectorAll<HTMLElement>('[data-input-message-id]')].map(node => node.dataset.inputMessageId)
-  expect(rawIds).toHaveLength(90)
+  const before = h.counts(), initialRange = h.range(), initialRecords = await inputRecords()
+  expect(initialRecords).toEqual(expectedInputs(30))
   for (let index = 0; index < 200; index++) await act(async () => {
     useAppStore.getState().setFocusTimelineRuler(prefs(index % 2 ? 'Asia/Shanghai' : 'America/New_York', { mode: index % 3 === 0 ? 'free' : index % 3 === 1 ? 'uniform' : 'daily' }))
     const select = h.element.querySelector<HTMLSelectElement>('[aria-label="Focus window size"]')!; select.value = index % 2 ? '4' : '6'; select.dispatchEvent(new Event('change', { bubbles: true }))
   })
   expect(h.counts()).toEqual(before)
-  expect(document.querySelector('.recent-focus__message-body')).toBe(body); expect(document.getSelection()!.toString()).toBe(selected)
-  expect([...document.querySelectorAll<HTMLElement>('[data-input-message-id]')].map(node => node.dataset.inputMessageId)).toEqual(rawIds)
+  expect(document.querySelector('.recent-focus__message-body')).toBe(body)
+  expect(document.getSelection()!.getRangeAt(0)).toBe(selection)
+  expect(document.getSelection()!.toString()).toBe(selected)
+  expect(await inputRecords()).toEqual(initialRecords)
   expect(body.querySelector('.log-turn__time')!.textContent).toBe(createFocusTimeFormatters('Asia/Shanghai').clock(h.recordedAt))
   expect(viewport.scrollTop).toBe(37); expect(viewport.scrollLeft).toBe(23); expect(h.range()).toEqual(initialRange)
   expect(useAppStore.getState().agentComposerDrafts).toEqual({ original: 'Keep this draft' }); expect(h.connect.mock.calls).toEqual([])
@@ -261,24 +345,14 @@ it('keeps ninety real reader records, original body/Range and opaque reading sco
 it('joins real name-width gestures, eleven window presets and three settings modes without losing bounded reading or selected text', async () => {
   const h = await mountedTimeline()
   await act(async () => useAppStore.getState().setFocusTimelineNameWidth(112))
-  await h.click('View input records')
-  await h.wait(() => expect(document.querySelector('[aria-label="Input records Context"] option[value="retired-ruler"]')).not.toBeNull())
-  await act(async () => {
-    const select = document.querySelector<HTMLSelectElement>('[aria-label="Input records Context"]')!
-    select.value = 'retired-ruler'; select.dispatchEvent(new Event('change', { bubbles: true }))
-  })
-  await h.wait(() => expect(document.querySelectorAll('[data-input-message-id]').length).toBe(90))
-  expect(h.page.mock.calls).toHaveLength(3)
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-input-message-id]')!.click())
-  const body = document.querySelector<HTMLElement>('.recent-focus__message-body')!
-  expect(body).not.toBeNull()
+  const body = await h.choose()
   const text = body.querySelector('.log-turn__text')!.firstChild!, originalRange = document.createRange()
   originalRange.selectNodeContents(text); document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(originalRange)
-  const selected = document.getSelection()!.toString(); expect(selected.length).toBeGreaterThan(0)
+  const selected = document.getSelection()!.toString(); expect(selected).toContain('Original task 30')
   const viewport = h.element.querySelector<HTMLElement>('.recent-focus__viewport')!
   viewport.scrollTop = 37; viewport.scrollLeft = 23
-  const before = h.counts(), initialRecords = [...document.querySelectorAll<HTMLElement>('[data-input-message-id]')].map(node => node.dataset.inputMessageId)
-  expect(initialRecords).toHaveLength(90)
+  const before = h.counts(), initialRecords = await inputRecords()
+  expect(initialRecords).toEqual(expectedInputs(30))
   const preserve = () => {
     expect(document.querySelector('.recent-focus__message-body')).toBe(body)
     expect(document.getSelection()!.getRangeAt(0)).toBe(originalRange)
@@ -317,16 +391,19 @@ it('joins real name-width gestures, eleven window presets and three settings mod
       expect(h.counts()).toEqual(before); preserve()
     }
   }
-  expect([...document.querySelectorAll<HTMLElement>('[data-input-message-id]')].map(node => node.dataset.inputMessageId)).toEqual(initialRecords)
+  expect(await inputRecords()).toEqual(initialRecords)
   const earlier = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Read earlier records')!
   expect(earlier).not.toBeNull(); expect(earlier.disabled).toBe(false)
-  const priorCursor = h.page.mock.calls.at(-1)![1]!.cursor
+  const priorCount = h.page.mock.calls.length
+  const priorCursor = h.page.mock.calls.at(-1)![0].cursor
   expect(typeof priorCursor).toBe('string')
   await act(async () => earlier.click())
-  await h.wait(() => expect(h.page.mock.calls.length).toBeGreaterThan(3))
-  await h.wait(() => expect(document.querySelectorAll('[data-input-message-id]').length).toBe(90))
-  expect(h.page.mock.calls[3]![1]!.cursor).not.toBe(priorCursor)
-  expect([...document.querySelectorAll<HTMLElement>('[data-input-message-id]')].map(node => node.dataset.inputMessageId)).not.toEqual(initialRecords)
-  expect(document.querySelectorAll('[data-input-message-id]')).toHaveLength(90)
+  await h.wait(() => expect(h.page.mock.calls.length).toBeGreaterThan(priorCount))
+  await h.wait(() => expect(recordTotal()).toBe(330))
+  expect(typeof h.page.mock.calls[priorCount]![0].cursor).toBe('string')
+  expect(h.page.mock.calls[priorCount]![0].cursor).not.toBe(priorCursor)
+  const extended = await inputRecords()
+  expect(extended).toEqual(expectedInputs(0))
+  expect(extended.slice(30)).toEqual(initialRecords)
   preserve()
 })

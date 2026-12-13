@@ -1025,6 +1025,11 @@
     "space-topic-discovery": "apps/desktop/test/space-topic-discovery-entry.test.tsx",
     "session-status-disclosure": "apps/desktop/test/session-continuity-supervision.test.tsx",
     "message-attachment-recovery": "apps/desktop/test/message-attachment-recovery.test.tsx",
+    "timeline-package": "apps/desktop/src/renderer/src/timeline/scripts/check-package.mjs",
+    "timeline-intervals": "apps/desktop/src/renderer/src/timeline/test/intervals.node-test.mjs",
+    "timeline-markers": "apps/desktop/src/renderer/src/timeline/test/markers.node-test.mjs",
+    "timeline-react": "apps/desktop/src/renderer/src/timeline/test/react.node-test.mjs",
+    "timeline-calendar": "apps/desktop/test/focus-timeline-ruler-modes.test.tsx",
     "timeline-library": "apps/desktop/src/renderer/src/timeline/test/consumer.mjs",
     "focus-timeline-reading": "apps/desktop/test/recent-focus-timeline.test.tsx",
     "focus-clip-height": "apps/desktop/test/focus-timeline-height.test.tsx",
@@ -1758,5 +1763,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "ff0ba42ac388a97bfa13aa294c9a2cb740489a5312c6104a529ab87e8e5bf344"
+  "revision": "a1f979bcc19f507be788ec6f30c39ec0ca8c88f66ce15a62548e94a325a4b3bf"
 }

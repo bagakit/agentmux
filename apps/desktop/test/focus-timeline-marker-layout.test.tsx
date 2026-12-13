@@ -10,7 +10,7 @@ import { agentCardConversationFixture } from './helpers/agent-card-conversation-
 import { layoutTimelineMarkers, TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_MAX_OFFSET, TIMELINE_MARKER_SIZE } from '../src/renderer/src/lib/timeline-marker-layout'
 import { conversationAxis, clusterConversationAxis, speaksAsHuman } from '../src/renderer/src/lib/conversation-axis'
 import { ConversationAxis } from '../src/renderer/src/components/ConversationAxis'
-import { focusClipInsets, focusMessageMarkers, focusMessageVoice } from '../src/renderer/src/lib/focus-message-markers'
+import { createFocusMessageIndex, focusClipInsets, focusMessageMarkers, focusMessageVoice } from '../src/renderer/src/lib/focus-message-markers'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
 import type { RulerRecord } from '../src/renderer/src/lib/conversation-ruler'
 afterEach(() => { vi.unstubAllGlobals() })
@@ -197,4 +197,30 @@ describe('single-line Focus clip content', () => {
     expect(focusClipInsets(groups, 65536, 75, 100 / 2048)).toEqual({ left: 12, right: 12 })
     expect(visited).toBeLessThan(20)
   })
+})
+
+it('reuses the recorded page while the window moves and indexes replacements independently', () => {
+  const getIndex = createFocusMessageIndex()
+  let reads = 0
+  const page = Array.from({ length: 8192 }, (_, id) => ({ ...messages[0]!, get recordedAt() { reads++; return id } }))
+  const first = getIndex(page)
+  const baseline = reads
+  for (let i = 0; i < 100; i++) {
+    const view = { start: 7000 + i, end: 7000 + i }
+    expect(getIndex(page).intersects(view)).toBe(true)
+    expect(first.query(view)[0]).toBe(page[view.start])
+  }
+  expect(reads).toBe(baseline)
+  const replacement = getIndex([{ ...page[42]!, recordedAt: NaN }, page[0]!])
+  expect(replacement.query({ start: 0, end: 7999 })).toEqual([page[0]])
+  expect(replacement.intersects({ start: 42, end: 42 })).toBe(false)
+})
+
+it('keeps original extrema and member order even above the spread argument limit', () => {
+  const items = Array.from({ length: 150000 }, (_, i) => ({ ...messages[0]!, recordedAt: 150000 - i }))
+  const marks = focusMessageMarkers(items, { start: 0, end: 150000 }, 32)
+  expect(marks).toHaveLength(1)
+  expect([marks[0]!.startAt, marks[0]!.endAt]).toEqual([1, 150000])
+  expect(marks[0]!.records[0]).toBe(items[0])
+  expect(marks[0]!.records.at(-1)).toBe(items.at(-1))
 })
