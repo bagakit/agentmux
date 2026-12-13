@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 import { readFile } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { getSemanticIconCatalog } from '../../../packages/client-ui/src/theme/icon-catalog-metadata.js'
-import { ICON_GLYPHS, AUTHORED_ICON_GLYPH_IDS } from '../../../packages/client-ui/src/theme/icon-catalog.js'
+import * as catalogSource from '../scripts/icon-review/catalog-source.js'
 import { removeIconSprite, semanticIconHref } from '../../../packages/client-ui/src/theme/icons.js'
 import { createReviewCatalog, sourceRoots } from '../scripts/icon-review/catalog.mjs'
 import { TOOLKIT_ICON_OPTIONS } from '../src/shared/toolkit-preferences.js'
@@ -19,10 +18,14 @@ afterEach(() => {
 })
 
 it('the actual workbench finds shared Toolkit mappings and current drawings, compares real sizes and returns to visible editing without changing drafts', async () => {
-  const catalog = await createReviewCatalog({ getSemanticIconCatalog, ICON_GLYPHS, AUTHORED_ICON_GLYPH_IDS })
+  const catalog = await createReviewCatalog(catalogSource)
   expect(TOOLKIT_ICON_OPTIONS.length).toBeGreaterThan(0)
   expect(sourceRoots).toContain('apps/desktop/src/shared')
   expect(catalog.scanScope.roots).toEqual(sourceRoots)
+  const image = catalog.roles.find((role: { id: string }) => role.id === 'file.image')
+  expect(image.sources).toContainEqual(expect.objectContaining({
+    file: 'packages/client-ui/src/theme/file-type-icons.ts', kind: 'literal'
+  }))
   // This is the same option registry consumed by the actual ToolkitIcon, not a
   // duplicate hardcoded list of expected semantic IDs.
   for (const option of TOOLKIT_ICON_OPTIONS) {
@@ -99,13 +102,14 @@ it('the actual workbench finds shared Toolkit mappings and current drawings, com
   expect(localStorage.getItem('agentmux.icon-review.v1')).toBe(stored)
 }, 20000)
 
-it('finds native mask consumers in every stylesheet under the scanned roots, including nested Mobile styles', async () => {
-  const catalog = await createReviewCatalog({ getSemanticIconCatalog, ICON_GLYPHS, AUTHORED_ICON_GLYPH_IDS })
+it('finds native mask consumers across Mobile and Desktop and distinguishes component references', async () => {
+  const catalog = await createReviewCatalog(catalogSource)
   const nativeFiles = (id: string) => catalog.roles.find((role: { id: string }) => role.id === id)!.sources
     .filter((ref: { kind: string }) => ref.kind === 'native').map((ref: { file: string }) => ref.file)
-  // Only Mobile styles draw the connection masks; nested presence masks live one directory down.
   expect(nativeFiles('status.connection-connected')).toEqual(['apps/mobile/src/mobile.css'])
-  expect(nativeFiles('status.presence-working')).toContain('apps/mobile/src/conversation/conversation.css')
+  expect(nativeFiles('status.presence-working')).toContain('apps/desktop/src/renderer/src/styles/base.css')
+  const working = catalog.roles.find((role: { id: string }) => role.id === 'status.presence-working')
+  expect(working.sources).toContainEqual(expect.objectContaining({ file: 'apps/mobile/src/conversation/MobileMailbox.tsx' }))
   for (const role of catalog.roles) for (const ref of role.sources.filter((ref: { kind: string }) => ref.kind === 'native')) {
     expect(sourceRoots.some((root: string) => ref.file.startsWith(root + '/')), ref.file).toBe(true)
   }

@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 import { readFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
-import { getSemanticIconCatalog } from '../../../packages/client-ui/src/theme/icon-catalog-metadata.js'
-import { ICON_GLYPHS, AUTHORED_ICON_GLYPH_IDS } from '../../../packages/client-ui/src/theme/icon-catalog.js'
+import * as catalogSource from '../scripts/icon-review/catalog-source.js'
 import { removeIconSprite } from '../../../packages/client-ui/src/theme/icon-sprite.js'
 import { APP_ICON_CATALOG, APP_ICON_IDS, DEFAULT_APP_ICON, ORIGIN_REALM } from '../../../packages/client-ui/src/lib/app-icon-catalog.js'
 import { appIconUrl } from '../../../packages/client-ui/src/lib/app-icon-url.js'
@@ -14,7 +13,7 @@ import { createReviewCatalog } from '../scripts/icon-review/catalog.mjs'
 afterEach(() => { window.dispatchEvent(new Event('pagehide')); removeIconSprite(document); document.body.replaceChildren(); localStorage.clear(); vi.unstubAllGlobals() })
 
 it('opens on the Brand view, shows every realm through the product resolver and every manifest artwork', async () => {
-  const catalog = await createReviewCatalog({ getSemanticIconCatalog, ICON_GLYPHS, AUTHORED_ICON_GLYPH_IDS })
+  const catalog = await createReviewCatalog(catalogSource)
   const html = await readFile('apps/desktop/scripts/icon-review/index.html', 'utf8')
   const page = new DOMParser().parseFromString(html.replace(/<link[^>]*>|<script[^>]*><\/script>/g, ''), 'text/html')
   page.querySelectorAll('link,script').forEach(node => node.remove())

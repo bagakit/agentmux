@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import {readFile} from 'node:fs/promises'
 import {afterEach, expect, it, vi} from 'vitest'
-import {AUTHORED_ICON_DESIGNS,AUTHORED_ICON_GLYPH_IDS} from '../../../packages/client-ui/src/theme/icon-authored.js'
+import {AUTHORED_ICON_DESIGNS} from '../../../packages/client-ui/src/theme/icon-authored.js'
 import {removeIconSprite} from '../../../packages/client-ui/src/theme/icon-sprite.js'
-import {getSemanticIconCatalog} from '../../../packages/client-ui/src/theme/icon-catalog-metadata.js'
+import * as catalogSource from '../scripts/icon-review/catalog-source.js'
 import {ICON_GLYPHS} from '../../../packages/client-ui/src/theme/icon-catalog.js'
 import {ICON_ANIMATIONS} from '../../../packages/client-ui/src/theme/icon-presentation.js'
 import {createReviewCatalog} from '../scripts/icon-review/catalog.mjs'
@@ -13,7 +13,7 @@ afterEach(() => { window.dispatchEvent(new Event('pagehide')); removeIconSprite(
 
 it('projects every authored state design into the actual workbench, plays only the selected sample and retains original drafts', async () => {
   const html=await readFile('apps/desktop/scripts/icon-review/index.html','utf8')
-  const catalog=JSON.stringify(await createReviewCatalog({getSemanticIconCatalog,ICON_GLYPHS,AUTHORED_ICON_GLYPH_IDS}))
+  const catalog=JSON.stringify(await createReviewCatalog(catalogSource))
   const manifest=await readFile('apps/desktop/scripts/icon-review/review-manifest.json','utf8')
   const page=new DOMParser().parseFromString(html.replace(/<link[^>]*>|<script[^>]*><\/script>/g,''),'text/html')
   page.querySelectorAll('link,script').forEach(node=>node.remove())
@@ -83,7 +83,7 @@ it('projects every authored state design into the actual workbench, plays only t
   expect(ICON_GLYPHS).toHaveProperty('shared-block')
   expect(document.querySelectorAll('[data-pick]')).toHaveLength(0)
   document.getElementById('view-gallery')!.click()
-  expect(document.querySelectorAll('[data-glyph]').length).toBe(new Set(getSemanticIconCatalog().icons.map(icon=>icon.defaultGlyph)).size)
+  expect(document.querySelectorAll('[data-glyph]').length).toBe(new Set(catalogSource.getSemanticIconCatalog().icons.map(icon=>icon.defaultGlyph)).size)
 
   // A split Browser can cross the narrow breakpoint while a non-editing view is
   // selected. The hidden desktop inspector must never become an invisible modal.

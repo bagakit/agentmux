@@ -155,3 +155,40 @@ describe('shared semantic icon owner', () => {
     expect(onSend).toHaveBeenCalledExactlyOnceWith(definition, reply, expect.any(Function))
   })
 })
+
+it('updates one meaning without rebuilding other drawings or native masks, even with reordered overrides', () => {
+  runtime()
+  const changed = 'action.close'
+  const stable = 'status.working'
+  const original = getSymbol(changed).innerHTML
+  const writing = getSymbol(stable)
+  const pen = document.getElementById(semanticIconHref(stable).slice(1) + '--work-pen')
+  const draw = vi.spyOn(document, 'createElementNS')
+  const write = vi.spyOn(document.documentElement.style, 'setProperty')
+  const next = { kind: 'paths' as const, paths: [{ d: 'M5 12H19' }] }
+  const box = { kind: 'glyph', glyph: 'square' } as const
+  previewTheme({ ...GRAPHITE_THEME, icons: { [changed]: next, 'action.cancel': box } })
+  expect(getSymbol(stable)).toBe(writing)
+  expect(document.getElementById(semanticIconHref(stable).slice(1) + '--work-pen')).toBe(pen)
+  expect(getSymbol(changed).firstElementChild?.getAttribute('d')).toBe('M5 12H19')
+  expect(write.mock.calls.filter(([key]) => key.startsWith('--native-'))).toHaveLength(0)
+  draw.mockClear()
+  write.mockClear()
+  previewTheme({ ...GRAPHITE_THEME, icons: { 'action.cancel': box, [changed]: structuredClone(next) } })
+  expect(draw).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+  previewTheme({ ...GRAPHITE_THEME, icons: { 'action.cancel': box } })
+  expect(getSymbol(changed).innerHTML).toBe(original)
+  expect(getSymbol(stable)).toBe(writing)
+  expect(draw.mock.calls.filter(([, tag]) => tag === 'symbol').length).toBeLessThanOrEqual(1)
+})
+
+it('restores a detached sprite before applying edits without shadowing the new paths', () => {
+  runtime()
+  const sprite = document.querySelector('[data-semantic-icon-sprite]')!
+  sprite.remove()
+  previewTheme({ ...GRAPHITE_THEME, icons: { 'action.close': { kind: 'paths', paths: [{ d: 'M5 12H19' }] } } })
+  const symbol = getSymbol('action.close')
+  expect(symbol.firstElementChild?.getAttribute('d')).toBe('M5 12H19')
+  expect(document.querySelectorAll(`[id="${symbol.id}"]`)).toHaveLength(1)
+})
