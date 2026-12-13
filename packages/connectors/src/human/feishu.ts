@@ -1,3 +1,5 @@
+import { feishuMessageParts, feishuResourceType } from './feishu-content.js'
+import { readMessageResource } from './message-resource.js'
 import { feishuConversationAvatar } from './feishu-avatar.js'
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken } from './access.js'
@@ -93,6 +95,18 @@ function matchesText(body: unknown, expected: string) {
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
   return {
     adapterId: 'feishu',
+    messageParts: feishuMessageParts,
+    async resource(source, event, key, current, signal) {
+      const type = feishuResourceType(event, key)
+      const token = await authenticate(source, directory, signal)
+      await current()
+      const timeout = AbortSignal.timeout(30_000)
+      const response = await fetch(origin + messages + '/' + event.id + '/resources/' + key + '?type=' + type, {
+        redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        headers: { authorization: 'Bearer ' + token }
+      })
+      return readMessageResource(response)
+    },
     capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
     selfSenderId(accountId) { return isOpenId(accountId) ? accountId : undefined },
     nativeAccount(accountId) {

@@ -1,5 +1,5 @@
 import { dirname, isAbsolute } from 'node:path'
-import { AgentMuxError, type ContextCapability, type ContextSource, type UserContextChannel } from '@agentmux/core'
+import { AgentMuxError, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { agentContextCapabilities, createUserContextChannels } from '@agentmux/connectors'
 
 const discoveryMethods = {
@@ -34,6 +34,10 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
       if (live && channel.capabilities?.includes('on-demand'))
         throw new AgentMuxError('Collect on demand. Only dated local history can be shared for this connector.', 'CONTROL_PERMISSION_DENIED')
       return channel
+    },
+    messageParts(adapterId: string, event: ContextSignal) {
+      if (event.deleted || event.retained || event.kind === 'document') return
+      return resolve(adapterId)?.messageParts?.(event)
     },
     selfSenderId({ adapterId, accountId }: ContextSource) {
       return resolve(adapterId)?.selfSenderId?.(accountId)

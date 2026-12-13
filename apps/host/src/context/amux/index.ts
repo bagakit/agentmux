@@ -1,3 +1,4 @@
+import { messageResource } from '../human/message-resource.js'
 import { AgentMuxError, isHumanSourceMethod, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
@@ -154,8 +155,25 @@ export class ContextMux implements UserContextPort {
         await this.store.avatars.refresh(saved, this.adapters.channel(saved.source.adapterId), caller)
         return this.describeSource(saved)
       }
-      case 'context.history': return this.store.history(input as UserContextParamsMap['context.history'])
-      case 'context.item': return this.store.item(input as UserContextParamsMap['context.item'])
+      case 'context.history': {
+        const request = input as UserContextParamsMap['context.history']
+        const page = this.store.history(request)
+        if (!request.bodies) return page
+        const events = page.events.map(event => {
+          const parts = !event.truncated && this.adapters.messageParts(page.source.adapterId, event)
+          return parts ? { ...event, parts } : event
+        })
+        return { ...page, events }
+      }
+      case 'context.item': {
+        const item = this.store.item(input as UserContextParamsMap['context.item'])
+        const parts = this.adapters.messageParts(item.source.adapterId, item.event)
+        return parts ? { ...item, parts } : item
+      }
+      case 'context.resource': {
+        const request = input as UserContextParamsMap['context.resource']
+        return messageResource(this.store, this.adapters.channel(request.source.adapterId), request, caller)
+      }
     }
   }
 

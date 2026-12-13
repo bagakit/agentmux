@@ -1,3 +1,9 @@
+import { mkdtemp, lstat, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
+import { feishuMessageParts, feishuResourceType } from './feishu-content.js'
+import { resourceUnavailable } from './message-resource.js'
 import { feishuConversationAvatar } from './feishu-avatar.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages } from './feishu-history.js'
@@ -102,6 +108,27 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
   if (identity.open_id !== self.openId) throw accountChanged()
   return {
     accountId: self.accountId,
+    async resource(event: ContextSignal, key: string, current: () => Promise<void>) {
+      const type = feishuResourceType(event, key)
+      const folder = await mkdtemp(join(tmpdir(), 'amux-message-')).catch(resourceUnavailable)
+      try {
+        await current()
+        check()
+        const reply = await cli.run(['im', '+messages-resources-download', '--as', 'user', '--profile', self.profile,
+          '--json', '--message-id', event.id, '--file-key', key, '--type', type, '--output', 'resource.bin'],
+          undefined, 16_384, 30_000, folder)
+        if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user') return resourceUnavailable()
+        if ((await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
+        check()
+        await current()
+        const file = join(folder, 'resource.bin')
+        const info = await lstat(file).catch(resourceUnavailable)
+        if (!info.isFile() || !info.size || info.size > CONTEXT_RESOURCE_LIMIT) return resourceUnavailable()
+        return await readFile(file).catch(resourceUnavailable)
+      } finally {
+        await rm(folder, { recursive: true, force: true }).catch(resourceUnavailable)
+      }
+    },
     read(path: typeof chats | typeof messages, params: Record<string, string>, assertCurrent: () => Promise<void>) {
       return read(get(path), params, assertCurrent, path === messages ? messagePageBytes : undefined)
     },
@@ -124,6 +151,11 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
 export function createFeishuCliContextChannel(): UserContextChannel {
   return {
     adapterId,
+    messageParts: feishuMessageParts,
+    async resource(source, event, key, current, signal) {
+      const user = await verify(selection(source.accountId), signal)
+      return user.resource(event, key, current)
+    },
     capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'on-demand'],
     selfSenderId(accountId) { return parseAccount(accountId)?.openId },
     nativeAccount(accountId) {

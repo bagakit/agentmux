@@ -86,14 +86,17 @@ export function visibility(scope?: ContextReadScope, personal = false) {
 }
 
 export function historyPage(db: DatabaseSync, key: string, after: number | undefined, limit: number, scope?: ContextReadScope,
-  personal = false, recent = false) {
+  personal = false, recent = false, bodies = false) {
   const { table,condition,args } = visibility(scope,personal)
   const cursor = after === undefined ? '' : recent ? ' AND seq<?' : ' AND seq>?'
   const rows = db.prepare(`SELECT seq,data FROM ${table} WHERE source=?${cursor}${condition}
     ORDER BY seq ${recent ? 'DESC' : 'ASC'} LIMIT ?`)
     .all(key,...(after === undefined ? [] : [after]),...args,limit+1)
+  let remaining = 512 * 1024
   const events = rows.slice(0,limit).map(row => {
     const event = JSON.parse(String(row.data)) as ContextSignal
+    if (personal && recent && bodies && (remaining -= Buffer.byteLength(String(row.data))) >= 0)
+      return { ...publicSignal(event), truncated: false, sequence: Number(row.seq) }
     return { ...preview(event,scope?.read ?? 'full'), sequence:Number(row.seq) }
   })
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }

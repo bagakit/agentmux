@@ -35,7 +35,7 @@ export function larkCli(signal?: AbortSignal) {
     return undefined
   }
 
-  async function run(args: string[], params?: Record<string, string>, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000): Promise<unknown> {
+  async function run(args: string[], params?: Record<string, string>, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000, cwd = home): Promise<unknown> {
     signal?.throwIfAborted()
     if (!env.PATH) throw unconfirmed()
     const timeout = AbortSignal.timeout(timeoutMs)
@@ -44,7 +44,7 @@ export function larkCli(signal?: AbortSignal) {
       // The official npm launcher runs the native CLI as a child. On POSIX
       // cancel the operation's process group, including the native reader.
       const group = process.platform !== 'win32'
-      const child = spawn('lark-cli', args, { cwd: home, env, detached: group, stdio: ['pipe', 'pipe', 'ignore'] })
+      const child = spawn('lark-cli', args, { cwd, env, detached: group, stdio: ['pipe', 'pipe', 'ignore'] })
       const chunks: Buffer[] = []
       let bytes = 0
       function cancel() {
