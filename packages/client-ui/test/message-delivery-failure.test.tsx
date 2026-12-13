@@ -181,6 +181,28 @@ it('keeps named copy actions ahead of the diagnostic text and reports a failure 
   expect(retry).not.toHaveBeenCalled()
 })
 
+it('keeps the pending summary copy independent while the original technical report opens and closes', async () => {
+  let finish!: (copied: boolean) => void
+  const copy = vi.fn<(text: string) => Promise<boolean>>(() => new Promise(resolve => { finish = resolve }))
+  const inputReceipt = savedInput()
+  await render(<MessageDeliveryFailure embedded pendingMessage={<p>Original body</p>} error={null}
+    inputReceipt={inputReceipt} copyText={copy} />)
+  const summary = container.querySelector<HTMLButtonElement>('[aria-label="复制诊断摘要"]')!
+  const details = container.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+  summary.focus()
+  await click()
+  for (const open of [true, false]) {
+    await act(async () => { details.open = open; details.dispatchEvent(new Event('toggle')) })
+    expect(container.querySelectorAll('[aria-label="复制诊断摘要"]')).toHaveLength(1)
+    expect(summary.getAttribute('aria-disabled')).toBe('true')
+    await click()
+  }
+  expect(copy).toHaveBeenCalledExactlyOnceWith(messageDeliveryDiagnosticReport({ error: null, inputReceipt }))
+  await act(async () => finish(true))
+  expect(document.activeElement).toBe(summary)
+  expect(container.querySelector('[data-copy-state="copied"]')?.textContent).toContain('诊断摘要已复制')
+})
+
 it('reads full diagnostic facts only on demand and reuses them through clipboard feedback', async () => {
   const readOriginal = vi.fn(() => 'original native details')
   const error = Object.defineProperty(failure(), 'nativeFact', { get: readOriginal })
@@ -398,7 +420,7 @@ it('explains Core-owned first delivery after Session recovery without asking for
   const inputReceipt = savedInput()
   inputReceipt.observation = 'owned'
   inputReceipt.control.waiting = { phase: 'session', reason: 'session-resume-needed', wake: 'session-restored' }
-  await render(<MessageDeliveryFailure compact error={null} inputReceipt={inputReceipt} />)
+  await render(<MessageDeliveryFailure compact error={null} inputReceipt={inputReceipt} copyText={vi.fn()} />)
   expect(container.querySelector('section')!.dataset.kind).toBe('saved-waiting')
   expect(container.querySelector('.message-delivery-failure__heading')!.textContent).toBe('已保存 · 等待恢复')
   expect(container.textContent).toContain('原 Session 语义恢复后自动继续首次投递')
@@ -410,7 +432,7 @@ it('says an input waiting for its Agent to start continues on its own, not after
   const inputReceipt = savedInput()
   inputReceipt.observation = 'owned'
   inputReceipt.control.waiting = { phase: 'session', reason: 'native-session-starting', wake: 'session-restored' }
-  await render(<MessageDeliveryFailure compact error={null} inputReceipt={inputReceipt} />)
+  await render(<MessageDeliveryFailure compact error={null} inputReceipt={inputReceipt} copyText={vi.fn()} />)
   expect(container.querySelector('.message-delivery-failure__heading')!.textContent).toBe('已保存 · 等待启动')
   expect(container.textContent).toContain('Agent 完成启动后自动继续首次投递')
   expect(container.textContent).not.toContain('语义恢复')
@@ -483,7 +505,7 @@ it('reports a saved input with no waiting reason without inventing an environmen
   const inputReceipt = savedInput()
   inputReceipt.observation = 'owned'
   delete inputReceipt.control.waiting
-  await render(<MessageDeliveryFailure compact error={null} inputReceipt={inputReceipt} />)
+  await render(<MessageDeliveryFailure compact error={null} inputReceipt={inputReceipt} copyText={vi.fn()} />)
   const report = messageDeliveryDiagnosticReport({ error: null, inputReceipt })
   for (const text of [container.textContent!, report]) {
     expect(text).toContain('正在等待投递回执')
@@ -515,7 +537,9 @@ it('retains the failing session recovery stage and elapsed time in the copyable 
 it('distinguishes a confirmed recovery refusal from a missing ordinary input receipt', () => {
   const refusal = { error: null, errorCode: 'AGENT_PROMPT_CONDITION_CHANGED',
     unappliedRecovery: { submissionId: 'frozen-original', lifecycleOperationId: 'original-recovery' } }
-  expect(presentMessageDeliveryFailure(refusal).state).toContain('Core 已确认')
+  expect(presentMessageDeliveryFailure(refusal)).toMatchObject({
+    kind: 'condition-changed', state: expect.stringContaining('这条消息没有发出'), action: expect.stringContaining('移至草稿')
+  })
   const report = messageDeliveryDiagnosticReport(refusal)
   expect(report).toContain('frozen-original')
   expect(report).toContain('launchInput.state=not-applied')

@@ -111,18 +111,77 @@ it('keeps diagnostic reading keys inside the original pending item in a detached
   }
 })
 
-it('describes the earlier dispatch on an old Run independently of current terminal input', async () => {
+function oldDispatch() {
   const key = { kind: 'prompt' as const, agentSessionId: 'agent-1', expectedRun: { runId: 'old-run' }, submissionId: 'old-dispatch' }
   const ref = { key, waitGeneration: 1 }
   const inputReceipt: AgentInputSubmissionReceipt = { key, ref, persistence: 'confirmed', status: 'unknown', observation: 'closed',
     admission: null, control: { ref, state: 'dispatch-authorized', at: 1, gateId: 'old-gate' } }
-  useAppStore.setState({ agentSteerQueues: { 'agent-1': [{ ...queued(key.submissionId, 'old-run'), inputReceipt }] } })
+  return { ...queued(key.submissionId, 'old-run'), text: 'Original line\n'.repeat(80) + 'Original end',
+    inputReceipt, inputIntakeStarted: true as const, directInputControl: { ...composerSession().control, run: key.expectedRun },
+    directInputBinding: { expectedRun: key.expectedRun, admissionIntent: { kind: 'manual-actor' as const } } }
+}
+
+it('explains the old delivery and checks only its original receipt without resending', async () => {
+  const entry = oldDispatch()
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(entry.inputReceipt)
+  const submit = vi.spyOn(api.sessions, 'submitPrompt'), rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting')
+  useAppStore.setState({ agentSteerQueues: { 'agent-1': [entry] } })
   await mount()
   const status = selectedCard().querySelector<HTMLButtonElement>('.composer-pending__disclosure')!
-  expect(status.title).toContain('旧 Run 上的原消息曾进入派发阶段')
-  expect(status.title).toContain('当前终端的新输入有独立回执')
+  expect(status.title).toContain('终端已切换')
+  await pendingClick('.composer-pending__disclosure')
+  const detail = selectedCard().querySelector<HTMLElement>('.composer-pending__details')!
+  expect(detail.textContent).toContain('还不能确认 Agent 是否收到这条消息')
+  expect(detail.textContent).toContain('后续消息单独确认')
+  expect(detail.textContent).toContain('不会重发')
+  const check = '[aria-label="核对原投递"]'
+  expect(selectedCard().querySelector(check)?.textContent).toContain('核对原投递')
+  expect(inspect).not.toHaveBeenCalled()
+  await pendingClick(check)
+  await vi.waitFor(() => expect(inspect).toHaveBeenCalledExactlyOnceWith(entry.directInputControl, entry.inputReceipt.key, true))
+  expect(submit).not.toHaveBeenCalled()
+  expect(rejoin).not.toHaveBeenCalled()
   expect(editor().getAttribute('contenteditable')).toBe('true')
+  expect(dom.draft()).toBe('Keep my draft')
 })
+
+it('copies the diagnostic before a long original, with separate clipboard feedback and no need to open technical details', async () => {
+  const entry = oldDispatch()
+  const write = vi.spyOn(api.ui, 'writeClipboardText').mockRejectedValueOnce(Error('Clipboard unavailable')).mockResolvedValue()
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('unconfirmed')
+  useAppStore.setState({ agentSteerQueues: { 'agent-1': [entry] } })
+  await mount()
+  await pendingClick('[aria-label="查看原消息"]')
+  const detail = selectedCard().querySelector<HTMLElement>('.composer-pending__details')!
+  const body = detail.querySelector('.queued-message-body')!
+  const summary = '[aria-label="复制诊断摘要"]'
+  const copy = detail.querySelector<HTMLButtonElement>(summary)!
+  expect(copy.closest('details')).toBeNull()
+  expect(copy.textContent).toContain('复制诊断摘要')
+  expect(detail.querySelector('details')?.open).toBe(false)
+  expect(body.textContent).toContain('Original end')
+  expect(copy.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(write).not.toHaveBeenCalled()
+  await pendingClick(summary)
+  expect(detail.querySelector('[data-copy-state="failed"]')?.textContent).toContain('复制失败')
+  expect(strip()!.querySelectorAll(summary)).toHaveLength(1)
+  expect(strip()!.querySelector('.composer-feedback')).toBeNull()
+  await pendingClick(summary)
+  expect(detail.querySelector('[data-copy-state="copied"]')?.textContent).toContain('已复制')
+  const diagnostic = write.mock.calls[1]![0]
+  expect(diagnostic).toContain(JSON.stringify(entry.inputReceipt.key))
+  expect(diagnostic).toContain('status=unknown')
+  expect(diagnostic).not.toContain('Original line')
+  expect(write).toHaveBeenNthCalledWith(1, diagnostic)
+  const original = '[aria-label="复制这条待发消息"]'
+  expect(detail.querySelector(original)?.textContent).toContain('复制原文')
+  await pendingClick(original)
+  expect(write).toHaveBeenNthCalledWith(3, entry.text)
+  expect(send).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentSteerQueues['agent-1']).toEqual([entry])
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
 it('actual later in-flight entry wins the summary, and preparation is not sending; original Outbox actions keep its lock',async()=>{
   useAppStore.setState({agentSteerQueues:{'agent-1':[queued('head'),queued('explicit')]},agentSteerInFlight:{'agent-1':'explicit'},agentSteerInFlightPhase:{'agent-1':'preparing'}})
   await mount();expect(strip()!.dataset.operationId).toBe('explicit');expect(pendingStatus()).toContain('准备发送');expect(pendingStatus()).not.toContain('发送中');expect(selectedCard().querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
