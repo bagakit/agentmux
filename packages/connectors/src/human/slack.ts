@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { AgentMuxError, parseContextSignal, type ContextSignal, type UserContextChannel } from '@agentmux/core'
+import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { messageTs, object, slackId, SlackRateLimit, userId } from '../adapters/slack/protocol.js'
 import { ContextAccessError, readPage, userToken } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
 import { discoveryCursor, discoveryPage, discoverySize } from './discovery.js'
+import { checkSlackResource, downloadSlackFile, slackFileLabel, slackMessageParts } from './slack-content.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 
 // Unlisted apps can be limited to 15 results. Read a single native page, including short pages.
@@ -28,12 +29,24 @@ function timestamp(ms: number, tail: '000' | '999') {
   return Math.floor(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0') + tail
 }
 
+function checkSource(source: ContextSource) {
+  if (source.adapterId !== 'slack' || !accountIdFor('slack', source.accountId) || !/^[CGD][A-Z0-9]+$/u.test(source.channelId))
+    throw new AgentMuxError('Choose an exact Slack team:user account and conversation ID.', 'SLACK_CONTEXT_SOURCE_INVALID')
+}
+
 function project(row: Record<string, unknown>, channel: string, authored: ReadonlySet<string>) {
   if (row.type !== 'message' || row.hidden || row.channel !== undefined && row.channel !== channel) return invalid()
   const id = messageTs(row.ts)
   const event: ContextSignal = {
     id, at: Math.floor(micros(id) / 1000), senderId: row.user === undefined ? slackId(row.bot_id, /^B[A-Z0-9]+$/u) : userId(row.user),
     kind: 'text', text: typeof row.text === 'string' ? row.text : ''
+  }
+  const profile = row.user === undefined ? row.bot_profile : row.user_profile
+  if (profile && typeof profile === 'object' && !Array.isArray(profile)) {
+    const {id,display_name,real_name,name} = object(profile)
+    const label = [display_name,real_name,name].find(v => typeof v === 'string' && v.trim())
+    if ((id === undefined || id === event.senderId) && typeof label === 'string' && label.length <= 256 && !/[\p{Cc}]/u.test(label))
+      event.senderName = label.trim()
   }
   // The fallback text may omit native user elements. Both forms restrict summaries,
   // but a mrkdwn reference alone is never proof of an inbound mention.
@@ -52,7 +65,12 @@ function project(row: Record<string, unknown>, channel: string, authored: Readon
     if (!Array.isArray(row.files)) return invalid()
     if (row.files.length) {
       event.kind = 'file'
-      event.resources = row.files.map(file => slackId(object(file).id, /^F[A-Z0-9]+$/u))
+      const files = row.files.map(object)
+      const ids = files.map(file => slackId(file.id, /^F[A-Z0-9]+$/u))
+      event.resources = ids
+      const labels = files.map((file,i) => slackFileLabel(file,ids[i]!)).filter(Boolean)
+      const text = [event.text,...labels].filter(Boolean).join('\n')
+      if (text.length <= 65536 && JSON.stringify({...event,text}).length <= 131072) event.text = text
     }
   }
   if (typeof row.text !== 'string' && !event.resources) return invalid()
@@ -103,7 +121,7 @@ export function createSlackAccess() {
   }
 
   async function read(scope: string, token: string, signal?: AbortSignal, query?: URLSearchParams,
-    method: 'conversations.history' | 'conversations.info' | 'users.conversations' = 'conversations.history') {
+    method: 'conversations.history' | 'conversations.info' | 'users.conversations' | 'files.info' = 'conversations.history') {
     available(scope)
     const timeout = AbortSignal.timeout(20_000)
     const endpoint = query ? method + '?' + query : 'auth.test'
@@ -179,6 +197,17 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
 
   return {
     adapterId: 'slack',
+    messageParts: slackMessageParts,
+    async resource(source, event, id, current, signal) {
+      checkSource(source)
+      checkSlackResource(event,id)
+      const scope = 'files.info:' + source.accountId.split(':')[0]
+      available(scope)
+      const {token,team} = await authenticate(source.accountId,signal)
+      await current()
+      const data = await read(scope,token,signal,new URLSearchParams({file:id}),'files.info')
+      return downloadSlackFile(object(data.file),team,id,token,current,signal)
+    },
     // The sender is local to this exact team:user source. Keep the full account key for archive identity.
     selfSenderId(accountId) { return accountIdFor('slack', accountId) ? accountId.split(':')[1] : undefined },
     capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'],
@@ -203,8 +232,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     async collect(input, cursor, assertCurrent, signal, options) {
       const automation = options?.automation === true
       const source = { ...input }
-      if (source.adapterId !== 'slack' || !accountIdFor('slack', source.accountId) || !/^[CGD][A-Z0-9]+$/u.test(source.channelId))
-        throw new AgentMuxError('Choose an exact Slack team:user account and conversation ID.', 'SLACK_CONTEXT_SOURCE_INVALID')
+      checkSource(source)
       const window = historyWindow(source, cursor, 'exclusive')
       const scope = 'conversations.history:' + source.accountId.split(':')[0]
       available(scope)
