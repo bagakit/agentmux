@@ -859,6 +859,7 @@
     "amux-memory-replay": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/replay-memory.mjs",
     "amux-memory-timeline": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/timeline.mjs",
     "amux-memory-implicit": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/implicit-cases.mjs",
+    "amux-method-transfer": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/method-transfer.mjs",
     "mote-memory-reuse": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs",
     "mote-entry-cost": "apps/desktop/test/focus-pmo-attention.test.tsx",
     "terminal-osc-framing": "apps/desktop/test/terminal-osc-clipboard.test.ts",
@@ -1673,5 +1674,5 @@
       "message-projection-cost"
     ]
   },
-  "revision": "39a8a8a9fa8da49d413a720f84fa79e2ad152b0fca7b8e7f9f1fe217fe952618"
+  "revision": "6d3d132552ac2e9d9926a1e891a1eda808456dcd89a47aeb39b23eacadbbf340"
 }
