@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { chmod, lstat, mkdtemp, open, readdir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
-import { sessionDatabaseFile } from '../src/agent-session-database.js'
+import { readCurrentSessionDatabase, sessionDatabaseFile } from '../src/agent-session-database.js'
 import { AgentMuxStorageRecovery, type RecoveryGeneration } from '../src/storage-recovery.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 
@@ -67,6 +69,82 @@ async function nextAutomatic(owner: AgentMuxStorageRecovery) {
   return await owner.capture({ changedOnly: true })
 }
 
+// A second SQLite connection in this process would share SQLite's lock table.
+// Ask the kernel from another process whether the writer still owns RESERVED.
+function exclusiveProbe(path: string) {
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { DatabaseSync } from 'node:sqlite'
+    const db = new DatabaseSync(process.argv[1])
+    try {
+      db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE')
+      db.exec('ROLLBACK')
+      console.log('acquired')
+    } catch (error) {
+      if (error.errcode !== 5) throw error
+      console.log('busy')
+    } finally { db.close() }
+  `, path], { encoding: 'utf8', timeout: 3000 })
+  expect(child.status, child.stderr).toBe(0)
+  return child.stdout.trim()
+}
+
+it('keeps the original SQLite writer lock across committed history and read-only identity reads', async () => {
+  const { store, original } = await fixture()
+  const writer = new DatabaseSync(store.path)
+  try {
+    writer.exec('BEGIN IMMEDIATE')
+    expect(exclusiveProbe(store.path)).toBe('busy')
+    expect((await store.readHistorySourcesPage('', 1))[0]?.agentSessionId).toBe(original.agentSessionId)
+    expect(exclusiveProbe(store.path)).toBe('busy')
+    const reader = await readCurrentSessionDatabase(store.path, { readOnly: true })
+    reader!.close()
+    expect(exclusiveProbe(store.path)).toBe('busy')
+    writer.exec('ROLLBACK')
+    expect(exclusiveProbe(store.path)).toBe('acquired')
+  } finally { writer.close() }
+})
+
+it.runIf(process.platform === 'darwin')('does not reopen the database for version reuse while the original writer holds its lease', async () => {
+  const f = await fixture()
+  const baseline = await f.owner.capture()
+  const lease = await open(f.store.path + '.lock', 'a+')
+  const writer = new DatabaseSync(f.store.path)
+  const probes: string[] = []
+  const full = f.captures.getMockImplementation()!
+  try {
+    const native = createRequire(import.meta.url)('fs-native-extensions')
+    expect(native.tryLock(lease.fd)).toBe(true)
+    writer.exec('BEGIN IMMEDIATE')
+    expect(exclusiveProbe(f.store.path)).toBe('busy')
+    const incremental = f.source.captureIncremental!.bind(f.source)
+    f.source.captureIncremental = (output, reuse, automatic) => incremental(output, async (member, revision) => {
+      if (member.id === 'database') probes.push(exclusiveProbe(f.store.path))
+      return reuse(member, revision)
+    }, automatic)
+    f.captures.mockImplementationOnce(async output => {
+      probes.push(exclusiveProbe(f.store.path))
+      writer.exec("UPDATE original_history SET receipt = 'committed-before-cut'; COMMIT")
+      await lease.close()
+      return full(output)
+    })
+    enableAutomaticCapture()
+    f.owner.changed(f.source.id)
+    const captured = await nextAutomatic(f.owner)
+    expect(probes).toEqual(['busy'])
+    expect(captured.gaps).toEqual([])
+    expect(await f.retainedReceipt(baseline)).toBe('original-ack')
+    expect(await f.retainedReceipt(captured)).toBe('committed-before-cut')
+  } finally { writer.close(); await lease.close() }
+})
+
+it.each([true, false])('never creates a missing acknowledged original on read (readOnly=%s)', async readOnly => {
+  const { store } = await fixture()
+  const physical = await sessionDatabaseFile(store.path)
+  await unlink(physical)
+  await expect(readCurrentSessionDatabase(store.path, { readOnly })).rejects.toThrow('acknowledged Session database was removed or replaced')
+  await expect(lstat(physical)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
 it.each([0, 8 * 1024 * 1024])('reuses one verified Session cut after restart and redundant events with %i bytes of unrelated history', async bytes => {
   const f = await fixture(bytes)
   const initial = await f.owner.capture(), original = await f.database(initial)
@@ -120,6 +198,9 @@ it('takes a fresh cut when a real commit races retained-object verification', as
   f.source.captureIncremental = (output, reuse, automatic) => incremental(output, async (member, revision) => {
     const retained = await reuse(member, revision)
     if (retained && member.id === 'database' && !committed) {
+      // Verification of the retained object may be slow. A real writer must
+      // still get its original lease and commit before the reuse callback ends.
+      await f.store.compareAndSwap(f.original, { ...f.original, updatedAt: 2 })
       f.mutate(db => db.exec("UPDATE original_history SET receipt = 'committed-during-check'"))
       committed = true
     }
