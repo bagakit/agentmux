@@ -84,8 +84,8 @@ it('derives display sender IDs only from exact account shapes and never performs
 it('discovers both identities from the actual built-ins without opening a connection or requiring credentials', () => {
   const channels = createUserContextChannels(join(directory, 'empty'))
   expect(channels.map(({ adapterId, capabilities }) => ({ adapterId, capabilities }))).toEqual([
-    { adapterId: 'feishu', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
-    { adapterId: 'feishu-cli', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'on-demand'] },
+    { adapterId: 'feishu', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'send', 'automation'] },
+    { adapterId: 'feishu-cli', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'on-demand'] },
     { adapterId: 'slack', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] },
     { adapterId: 'feishu-docx', capabilities: ['account', 'document', 'automation'] }
   ])
@@ -361,4 +361,103 @@ it('scopes an auth delay to the credential without trusting the requested team o
   ack(auth)
   await expect(channel.account()).resolves.toBe(slack.accountId)
   expect(transport).toHaveBeenCalledTimes(6)
+})
+
+const topic = { id: 'om_saved', threadId: 'omt_verified' }
+const anchor = { message_id: topic.id, thread_id: topic.threadId, chat_id: feishu.channelId }
+const reply = { ...anchor, message_id: 'om_reply', parent_id: anchor.message_id, sender: { id: 'ou_reader' },
+  create_time: String(historySecond * 1000), msg_type: 'text', body: { content: '{"text":"Earlier reply"}' } }
+const feishuAck = (data: unknown) => ack({ code: 0, data })
+
+it('imports a confirmed topic one user page at a time with no chat window, automation or fan-out', async () => {
+  const channel = createFeishuContextChannel(directory)
+  const source = { ...feishu }, saved = { ...topic }
+  const beforeRead = vi.fn(async () => {
+    source.channelId = 'oc_other'
+    saved.threadId = 'omt_other'
+  })
+  feishuAck({ open_id: feishu.accountId })
+  feishuAck({ items: [anchor] })
+  feishuAck({ items: [reply], has_more: true, page_token: 'native-1' })
+  const first = await channel.collectTopic!(source, saved, null, beforeRead)
+  expect(first.more).toBe(true)
+  expect(first.events).toEqual([{ id: reply.message_id, threadId: topic.threadId, parentId: topic.id,
+    kind: 'text', at: historySecond * 1000, senderId: 'ou_reader', text: 'Earlier reply' }])
+  expect(beforeRead).toHaveBeenCalledTimes(2)
+  expect(transport).toHaveBeenCalledTimes(3)
+  expect(url(1).pathname).toBe('/open-apis/im/v1/messages/om_saved')
+  expect(url(2).pathname).toBe('/open-apis/im/v1/messages')
+  expect(Object.fromEntries(url(2).searchParams)).toEqual({ container_id_type: 'thread', container_id: topic.threadId,
+    sort_type: 'ByCreateTimeAsc', page_size: '50', card_msg_content_type: 'user_card_content', with_sender_name: 'true' })
+  const resume = (cursor: string) => channel.collectTopic!(feishu, topic, cursor, current)
+  await expect(channel.collectTopic!(feishu, saved, first.cursor, current)).rejects.toThrow()
+  await expect(channel.collectTopic!(source, topic, first.cursor, current)).rejects.toThrow()
+  await expect(channel.collectTopic!({ ...feishu, accountId: 'ou_other' }, topic, first.cursor, current)).rejects.toThrow()
+  await expect(resume(channel.openWindow!(feishu, null))).rejects.toThrow()
+  await expect(channel.collect(feishu, first.cursor, current)).rejects.toThrow()
+  expect(transport).toHaveBeenCalledTimes(3)
+  feishuAck({ open_id: feishu.accountId })
+  feishuAck({ items: [], has_more: true, page_token: 'native-1' })
+  await expect(resume(first.cursor)).rejects.toThrow()
+  feishuAck({ open_id: feishu.accountId })
+  feishuAck({ items: [{ ...reply, deleted: true }], has_more: false })
+  const last = await resume(first.cursor)
+  expect(last).toMatchObject({ more: false, events: [{ id: reply.message_id, threadId: topic.threadId, deleted: true }] })
+  expect(url(6).searchParams.get('page_token')).toBe('native-1')
+  await expect(resume(last.cursor)).rejects.toThrow()
+  expect(transport).toHaveBeenCalledTimes(7)
+  expect(transport.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true)
+})
+
+it('will not derive an active topic from a root or a mismatching, deleted or inaccessible anchor', async () => {
+  const channel = createFeishuContextChannel(directory)
+  const read = () => channel.collectTopic!(feishu, topic, null, current)
+  await expect(channel.collectTopic!(feishu, { ...topic, id: '../other' }, null, current)).rejects.toThrow()
+  expect(transport).not.toHaveBeenCalled()
+  feishuAck({ open_id: 'ou_changed' })
+  await expect(read()).rejects.toThrow()
+  for (const mutation of [{ chat_id: 'oc_other' }, { deleted: true }, { message_id: 'om_other' },
+    { thread_id: 'omt_other' }, { thread_id: undefined, root_id: topic.threadId }]) {
+    feishuAck({ open_id: feishu.accountId })
+    feishuAck({ items: [{ ...anchor, ...mutation }] })
+    await expect(read()).rejects.toThrow()
+  }
+  feishuAck({ open_id: feishu.accountId })
+  feishuAck({ items: [anchor] })
+  const boundary = vi.fn<() => Promise<void>>().mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('revoked'))
+  await expect(channel.collectTopic!(feishu, topic, null, boundary)).rejects.toThrow('revoked')
+  expect(transport.mock.calls.some(([input]) => new URL(String(input)).searchParams.has('container_id_type'))).toBe(false)
+})
+
+it('rejects a mixed or malformed topic page as a whole, even with one verified reply', async () => {
+  const channel = createFeishuContextChannel(directory)
+  for (const mutation of [{ chat_id: 'oc_other' }, { thread_id: 'omt_other' }, { thread_id: undefined },
+    { msg_type: 'post', body: { content: '{' } }]) {
+    feishuAck({ open_id: feishu.accountId })
+    feishuAck({ items: [anchor] })
+    feishuAck({ items: [reply, { ...reply, message_id: 'om_second', ...mutation }], has_more: false })
+    await expect(channel.collectTopic!(feishu, topic, null, current)).rejects.toThrow()
+  }
+})
+
+it('resumes empty topic pages across adapter restarts and rejects token cycles before returning any new reply', async () => {
+  const open = () => createFeishuContextChannel(directory)
+  let cursor: string | null = null
+  for (const token of ['first', 'second', 'third']) {
+    feishuAck({ open_id: feishu.accountId })
+    if (!cursor) feishuAck({ items: [anchor] })
+    feishuAck({ items: [], has_more: true, page_token: token })
+    const page = await open().collectTopic!(feishu, topic, cursor, current)
+    expect(page).toMatchObject({ events: [], more: true })
+    cursor = page.cursor
+  }
+  feishuAck({ open_id: feishu.accountId })
+  feishuAck({ items: [reply], has_more: true, page_token: 'second' })
+  await expect(open().collectTopic!(feishu, topic, cursor, current)).rejects.toThrow()
+  feishuAck({ open_id: feishu.accountId })
+  feishuAck({ items: [reply], has_more: false })
+  const resumed = await open().collectTopic!(feishu, topic, cursor, current)
+  expect(resumed).toMatchObject({ more: false, events: [{ id: reply.message_id }] })
+  expect(url(8).searchParams.get('page_token')).toBe('third')
+  expect(url(10).href).toBe(url(8).href)
 })

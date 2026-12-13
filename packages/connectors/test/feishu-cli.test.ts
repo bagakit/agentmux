@@ -362,3 +362,30 @@ it('cancels a running CLI and keeps missing CLI discovery local to this connecto
   await expect(channel.account()).rejects.toMatchObject({ code: 'FEISHU_CLI_UNAVAILABLE' })
   expect(fetch).not.toHaveBeenCalled()
 })
+
+it('reads topics only through the original CLI user and pins every raw GET to the verified chat and thread', async () => {
+  const anchor = { id: row.message_id, threadId: 'om_native' }
+  page([{ ...row, thread_id: anchor.threadId }], 'next-page')
+  const check = vi.fn(current)
+  const first = await channel.collectTopic!(source, anchor, null, check)
+  expect(first).toMatchObject({ more: true, events: [{ threadId: anchor.threadId, text: '你好' }] })
+  expect(check).toHaveBeenCalledTimes(2)
+  expect(requests().map(c => c.args[2])).toEqual([info, messages + '/' + anchor.id, messages])
+  const reply = { ...row, message_id: 'om_reply', thread_id: anchor.threadId, parent_id: anchor.id }
+  page([reply])
+  const last = await channel.collectTopic!(source, anchor, first.cursor, check)
+  expect(last).toMatchObject({ more: false, events: [{ id: 'om_reply', threadId: anchor.threadId, parentId: anchor.id }] })
+  expect(check).toHaveBeenCalledTimes(3)
+  expect(requests().map(c => c.args[2])).toEqual([info, messages + '/' + anchor.id, messages, info, messages])
+  expect(requests().at(-1)?.params).toEqual({ container_id_type: 'thread', container_id: anchor.threadId,
+    page_token: 'next-page', sort_type: 'ByCreateTimeAsc', page_size: '50', with_sender_name: 'true', card_msg_content_type: 'user_card_content' })
+  expect(requests().every(c => c.args[1] === 'GET' && c.args.includes(self.profile) && c.args.includes('user'))).toBe(true)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('rejects a topic page if the CLI account changes while verifying the original anchor', async () => {
+  const anchor = { id: row.message_id, threadId: 'omt_saved' }
+  configure({ change: true, reply: { ok: true, identity: 'user', data: { items: [{ ...row, thread_id: anchor.threadId }] } } })
+  await expect(channel.collectTopic!(source, anchor, null, current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+  expect(requests().map(c => c.args[2])).toEqual([info, messages + '/' + anchor.id])
+})
