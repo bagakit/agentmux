@@ -1,8 +1,14 @@
+// @vitest-environment happy-dom
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
+import { projectDesktopRecoverySession } from '../src/main/session-continuity-display'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core'
-import { readFileSync } from 'node:fs'
+import { act, createElement } from 'react'
+import { composerDOM } from './helpers/composer-dom-fixture'
+import { installFileTreeGeometry } from './helpers/file-tree-geometry'
+import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
+import { FileExplorer } from '../src/renderer/src/components/FileExplorer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
@@ -22,6 +28,7 @@ import { useAppStore } from '../src/renderer/src/store.js'
 import {
   SCRATCH_WORKSPACE_ID,
   scratchTopicDirectoryName,
+  scratchTopicStorageRoots,
   type ScratchTopicSnapshot
 } from '@agentmux/host/mote-model'
 
@@ -47,7 +54,7 @@ const config: AppConfig = {
 }
 
 function topicWorkspacePath(topicId: string): string {
-  return `${scratchWorkspace.path}/${scratchTopicDirectoryName(topicId)}`
+  return `${scratchTopicStorageRoots(scratchWorkspace.path).topics}/${scratchTopicDirectoryName(topicId)}`
 }
 
 function agent(
@@ -68,6 +75,7 @@ function agent(
     label: id,
     createdAt: 1,
     updatedAt: 1,
+    agentSessionUpdatedAt: 1,
     processState: 'running',
     status: { state: 'running', source: 'run-process', observedAt: 1 },
     latestOutputBytes: 0,
@@ -77,7 +85,7 @@ function agent(
 }
 
 function launch(session: Extract<SessionSnapshot, { kind: 'agent' }>): AgentLaunchResult {
-  return { created: agentCreationFixture(session), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } }
+  return { created: projectDesktopRecoverySession(agentCreationFixture(session)), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } }
 }
 
 function scratchTopicTab(tabId: string, topicId?: string): WorkbenchTab {
@@ -103,9 +111,16 @@ function mountScratch(
     layouts: { [scratchWorkspace.id]: createWorkspaceLayout('group', tabs.map((tab) => tab.id)) },
     closingWorkbenchViews: {},
     workspaceFileRevisions,
+    scratchTopicSnapshots: {},
     pendingAgentLaunches: {},
     error: null
   })
+}
+
+async function publishTopic(snapshot = topic('view:shared')) {
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([snapshot])
+  vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(snapshot)
+  await useAppStore.getState().refreshScratchTopics(scratchWorkspace.id, true)
 }
 
 afterEach(() => {
@@ -126,6 +141,7 @@ describe('T-001 explicit Topic on Agent launch', () => {
     const bound = scratchTopicTab('launcher:one', 'view:shared')
     const alsoBound = scratchTopicTab('launcher:two', 'view:shared')
     mountScratch([bound, alsoBound])
+    await publishTopic()
     const launchAgent = vi.spyOn(api.sessions, 'launchAgent')
       .mockImplementation(async (input) => launch(agent(input.agentSessionId!, {
         workspacePath: topicWorkspacePath('view:shared')
@@ -139,7 +155,28 @@ describe('T-001 explicit Topic on Agent launch', () => {
     })
 
     expect(launchAgent).toHaveBeenCalledTimes(2)
-    expect(launchAgent.mock.calls.every(([input]) => input.scratchTopicId === 'view:shared')).toBe(true)
+    const requests = launchAgent.mock.calls.map(([input]) => input)
+    for (const request of requests) expect(request).toMatchObject({
+      scratchTopicId: 'view:shared', expectedTopicPath: topicWorkspacePath('view:shared')
+    })
+    expect(new Set(requests.map(input => input.agentSessionId)).size).toBe(2)
+    for (const [index, tab] of [bound, alsoBound].entries()) {
+      expect(useAppStore.getState().tabs[tab.id]?.regions[tab.layout.activeRegionId]).toMatchObject({
+        kind: 'agent', phase: 'attached', sessionId: requests[index]!.agentSessionId
+      })
+    }
+  })
+
+  it('keeps the original Launcher when the directory observation does not confirm the physical home', async () => {
+    const bound = scratchTopicTab('launcher:one', 'view:shared')
+    mountScratch([bound])
+    await publishTopic({ ...topic('view:shared'), confirmedDirectoryPaths: [scratchWorkspace.path] })
+    const launchAgent = vi.spyOn(api.sessions, 'launchAgent')
+    await expect(useAppStore.getState().launchAgent('codex', 'draft', 'group', {
+      tabId: bound.id, regionId: bound.layout.activeRegionId
+    })).rejects.toThrow(/directory is unconfirmed/i)
+    expect(launchAgent).not.toHaveBeenCalled()
+    expect(useAppStore.getState().tabs[bound.id]).toBe(bound)
   })
 
   it('launches an unbound View with no Topic instead of inventing one from the Tab id', async () => {
@@ -218,12 +255,13 @@ describe('在 Topic 里起 Agent 让文件树失效', () => {
   const TARGET_REVISION = 7
 
   /** 摆好一个绑定 Topic 的 View，并把两格计数都摆上非零初值。 */
-  function mountBoundTopic(): WorkbenchTab {
+  async function mountBoundTopic(): Promise<WorkbenchTab> {
     const bound = scratchTopicTab('launcher:one', 'view:shared')
     mountScratch([bound], {
       [SCRATCH_WORKSPACE_ID]: TARGET_REVISION,
       bystander: BYSTANDER_REVISION
     })
+    await publishTopic()
     vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async (input) =>
       launch(agent(input.agentSessionId!, { workspacePath: topicWorkspacePath('view:shared') }))
     )
@@ -236,7 +274,7 @@ describe('在 Topic 里起 Agent 让文件树失效', () => {
 
   it('前提自检：这次启动真的走到了 attach——不是被前面某道守卫拦掉', async () => {
     // 启动被拦掉时「计数没动」与「漏 bump」完全同形，所以先钉住 Session 真的挂上了。
-    const bound = mountBoundTopic()
+    const bound = await mountBoundTopic()
 
     await useAppStore.getState().launchAgent('codex', 'first', 'group', {
       tabId: bound.id, regionId: bound.layout.activeRegionId
@@ -247,7 +285,7 @@ describe('在 Topic 里起 Agent 让文件树失效', () => {
   })
 
   it('目标 Workspace +1，旁观者分毫不动', async () => {
-    const bound = mountBoundTopic()
+    const bound = await mountBoundTopic()
 
     await useAppStore.getState().launchAgent('codex', 'first', 'group', {
       tabId: bound.id, regionId: bound.layout.activeRegionId
@@ -269,6 +307,7 @@ describe('在 Topic 里起 Agent 让文件树失效', () => {
       [SCRATCH_WORKSPACE_ID]: TARGET_REVISION,
       bystander: BYSTANDER_REVISION
     })
+    await publishTopic()
     vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async (input) =>
       launch(agent(input.agentSessionId!, { workspacePath: topicWorkspacePath('view:shared') }))
     )
@@ -316,6 +355,8 @@ function topic(id: string, collaborators: ScratchTopicSnapshot['collaborators'] 
   return {
     id,
     directoryPath,
+    physicalDirectoryPath: topicWorkspacePath(id),
+    confirmedDirectoryPaths: [topicWorkspacePath(id)],
     topicPath: `${directoryPath}/topic.md`,
     title: id,
     summary: '',
@@ -364,17 +405,53 @@ describe('T-002 Topic panel projects each Topic’s Agents from the filesystem',
     expect(projected[0]!.agents).toEqual([])
   })
 
-  it('reuses the existing openScratchTopic navigation action rather than a second path', () => {
-    // 这条扫的是**规则现在住的那个文件**：459f5ccc 把 Topic 面板从 SurfaceToolDock 抽成了
-    // WorkspaceTopicsPanel，而判据还钉着旧文件名。`toContain` 在「文件还在、内容搬走了」时
-    // 只会变红（这次就是），但同一族的 `not.toContain` 会静默恒真——所以搬家之后判据必须
-    // 跟着搬，而不是放宽。SurfaceToolDock 里如今 openScratchTopic/nextTopicId 是 0 处。
-    const source = readFileSync(
-      new URL('../src/renderer/src/components/WorkspaceTopicsPanel.tsx', import.meta.url),
-      'utf8'
-    )
-    expect(source).toContain('await openScratchTopic(nextTopicId, SCRATCH_WORKSPACE_ID)')
-    expect(source).toContain('topicsWithAgents(userTopics, sessions, workspace)')
+})
+
+describe('Topic workface consumers', () => {
+  const dom = composerDOM()
+
+  it('opens the original Tab from the Topic row showing its live Agent', async () => {
+    const shared = topic('view:shared')
+    const bound = scratchTopicTab('launcher:bound', shared.id)
+    const other = scratchTopicTab('launcher:other', 'view:other')
+    mountScratch([other, bound])
+    useAppStore.setState({ sessions: [agent('Researcher', { workspacePath: topicWorkspacePath(shared.id) })] })
+    await publishTopic(shared)
+    const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic')
+    await dom.render(createElement(WorkspaceTopicsPanel, { workspace: scratchWorkspace, onRevealDirectory: vi.fn() }))
+    expect(dom.container.querySelector('[aria-label="Agents: Researcher"]')).not.toBeNull()
+    expect(useAppStore.getState().layouts[scratchWorkspace.id]!.groups[0]!.activeTabId).toBe(other.id)
+    await dom.click('[title="view:shared"]')
+    expect(open).toHaveBeenCalledWith(shared.id, scratchWorkspace.id)
+    const { tabs, layouts } = useAppStore.getState()
+    expect(layouts[scratchWorkspace.id]!.groups[0]!.activeTabId).toBe(bound.id)
+    expect(Object.keys(tabs).sort()).toEqual([bound.id, other.id])
+  })
+
+  it('shows the new collaborator in the mounted Topic file tree after Agent attachment', async () => {
+    installFileTreeGeometry()
+    const shared = topic('view:shared')
+    const bound = scratchTopicTab('launcher:one', shared.id)
+    mountScratch([bound])
+    await publishTopic(shared)
+    const entries = [{ name: 'topic.md', path: shared.topicPath, isDirectory: false, isSymlink: false }]
+    const read = vi.spyOn(api.files, 'readDirectory').mockImplementation(async () => entries.slice())
+    vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async (input) => {
+      const name = `codex.${input.agentSessionId}.identity.md`
+      entries.push({ name, path: `${shared.directoryPath}/${name}`, isDirectory: false, isSymlink: false })
+      return launch(agent(input.agentSessionId!, { workspacePath: topicWorkspacePath(shared.id) }))
+    })
+    await dom.render(createElement(FileExplorer, { workspaceId: scratchWorkspace.id, rootPath: shared.directoryPath }))
+    expect(dom.container.textContent).toContain('topic.md')
+    expect(dom.container.textContent).not.toContain('.identity.md')
+    read.mockClear()
+    await act(async () => {
+      await useAppStore.getState().launchAgent('codex', 'first', 'group', {
+        tabId: bound.id, regionId: bound.layout.activeRegionId
+      })
+    })
+    expect(read).toHaveBeenCalledWith(scratchWorkspace.id, shared.directoryPath)
+    expect(dom.container.textContent).toContain(`codex.${useAppStore.getState().sessions[0]!.id}.identity.md`)
   })
 })
 
