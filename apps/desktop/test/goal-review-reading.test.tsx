@@ -137,9 +137,9 @@ it.each([['List', false], ['Board', false], ['Board', true]] as const)('opens th
     const next = focusedReport.querySelector('[data-goal-evidence-next]')!
     const verify = next.querySelector('[data-goal-grounding]')!
     expect(verify.classList.contains('primary-button')).toBe(true)
-    expect(verify.textContent).toMatch(/verify|evidence check/)
+    expect(verify.textContent).toBe('Request verification')
     expect([...next.querySelectorAll('button')].map(button => button.textContent!.trim())).toEqual([
-      verify.textContent!.trim(), 'Finish with unverified results'
+      verify.textContent!.trim(), 'Goal discussion', 'Finish with unverified results'
     ])
     expect(next.querySelectorAll('.primary-button')).toHaveLength(1)
     expect(goalRow().dataset.goalRowStage).toBe('attention')
@@ -302,6 +302,10 @@ it('takes the original board entry to a scope check before acceptance without wr
   const entry = container.querySelector<HTMLButtonElement>('[data-goal-next-entry="review-reading"]')!
   expect(entry.textContent).toBe('Check coverage')
   await click(entry)
+  const cover = body().querySelector('.goal-review__cover[data-goal-scope-review]')!
+  expect(cover.querySelector('h3')?.textContent).toBe('Check the full goal')
+  expect(cover.textContent).toContain('One criterion has only been checked')
+  expect(cover.querySelector('[aria-label^="Choose recipient:"]')).not.toBeNull()
   expect(action('[data-goal-scope-review] [data-goal-grounding]').classList.contains('primary-button')).toBe(true)
   expect(action('[data-goal-finish]').classList.contains('primary-button')).toBe(false)
   expect(action('[data-goal-accept]').disabled).toBe(false)

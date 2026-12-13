@@ -390,7 +390,16 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     const native = (discussion.core.core as unknown as { screenEvidence: { wait(): Promise<number> } }).screenEvidence
     vi.mocked(native.wait).mockRejectedValueOnce(new Error('Prompt readiness not observed'))
     await click(mode === 'grill' ? 'Clarify goal' : 'Ask agent to check work')
-    await eventually(() => expect(container.querySelector('.goals-detail')?.textContent).toContain('Prompt readiness not observed'))
+    await eventually(() => expect(container.querySelector('.goals-detail')?.textContent).toContain(
+      mode === 'grounding' ? 'Delivery is unconfirmed.' : 'Prompt readiness not observed'))
+    if (mode === 'grounding') {
+      expect(container.querySelector('[data-goal-verification] .launcher-mote__target')).toBeNull()
+      expect(container.querySelector('[data-goal-verification]')?.textContent).not.toContain('Prompt readiness not observed')
+      await click('Check and continue')
+      const checks = host.bodies('demand.discuss').filter(request => request.mode === 'grounding')
+      expect(checks).toHaveLength(2)
+      expect(checks[1]).toEqual(checks[0])
+    }
     const request = host.executed('demand.discuss').at(-1)!, writes = [...discussion.core.writes]
     const key = { kind: 'prompt' as const, agentSessionId: original.agentSessionId, expectedRun: original.run, submissionId: request.requestId }
     const retained = await discussion.core.core.inspectAgentPromptSubmission(key)
@@ -479,8 +488,80 @@ it('requests a check for the exact Goal before offering acceptance of unverified
   expect(verify.disabled).toBe(true)
   await act(async () => { held.release(); await host.settle() })
   expect(host.bodies('demand.discuss')).toEqual([expect.objectContaining({ demandId: 'goal', mode: 'grounding' })])
+  expect(host.bodies('demand.discuss')[0]).not.toHaveProperty('executorId')
+  await eventually(() => expect(container.querySelector('[data-goal-verification]')?.textContent).toContain('Open conversation'))
   expect(host.bodies('demand.accept')).toEqual([])
   expect((await owner.get('goal'))!.grounding!.checks).toEqual(report('unknown').checks)
+})
+
+
+async function chooseVerifier(label: string) {
+  const trigger = container.querySelector('[data-goal-verification] [aria-label^="Choose recipient:"]')!
+  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === label)
+  expect(item, label).toBeDefined()
+  await act(async () => item!.click())
+}
+
+it.each(['existing', 'new', 'mote'] as const)('sends a separate check to the chosen %s without replacing the original discussion', async kind => {
+  await save(proposal, true, report('unknown')); await mount()
+  await click('Open discussion for Restore my work')
+  await eventually(() => expect(readGoalDiscussionBinding(currentCoreSpatialGraph()!, 'goal')?.recipient.kind).toBe('agent'))
+  const original = readGoalDiscussionBinding(currentCoreSpatialGraph()!, 'goal')
+  await act(async () => useAppStore.setState({ demandPmoTabIds: { goal: 'retained-unavailable-tab' } }))
+  host.clear()
+  await chooseVerifier(kind === 'existing' ? 'Existing Agent' : kind === 'new' ? 'New Agent' : discussion.topic.title)
+  if (kind !== 'mote') {
+    expect(button('Ask agent to check work').disabled).toBe(true)
+    if (kind === 'existing') {
+      const request = container.querySelector('[data-goal-verification]')!
+      expect(request.querySelector('[aria-label="Existing Agent"]')?.textContent).toContain('Choose an Agent')
+      expect(request.querySelector('p[role="status"]')?.textContent).toContain('Choose who should check the goal and its evidence.')
+      expect(request.textContent).not.toContain('location is unconfirmed')
+    }
+    const label = kind === 'existing' ? 'Existing Agent' : 'Verification Agent'
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!.click())
+    const value = kind === 'existing' ? JSON.stringify(['local', discussion.primary.agentSessionId]) : discussion.primary.executorId
+    const option = [...document.querySelectorAll<HTMLElement>('.selection-field__menu [role="option"]')].find(item => item.dataset.value === value)
+    expect(option, value).toBeDefined()
+    await act(async () => option!.click())
+    if (kind === 'existing') expect(container.querySelector('[data-goal-verification] p[role="status"]')?.textContent)
+      .toContain('Sends the goal and evidence to the selected Agent.')
+  }
+  expect(host.bodies('demand.discuss')).toHaveLength(0)
+  expect(button('Ask agent to check work').disabled).toBe(false)
+  await click('Ask agent to check work')
+  await eventually(() => expect(container.querySelector('[data-goal-verification]')?.textContent).toContain('Open conversation'))
+  const target = kind === 'existing'
+    ? { kind: 'agent', hostId: 'local', agentSessionId: discussion.primary.agentSessionId, tabId: 'primary-tab', regionId: 'primary-region' }
+    : { kind: kind === 'new' ? 'new-agent' : 'mote', spaceId: expect.any(String), zoneId: expect.any(String), ...(kind === 'new' ? { executorId: discussion.primary.executorId } : {}) }
+  expect(host.bodies('demand.discuss')).toEqual([expect.objectContaining({ verificationTarget: target, mode: 'grounding', demandId: 'goal' })])
+  expect(readGoalDiscussionBinding(currentCoreSpatialGraph()!, 'goal')).toEqual(original)
+  expect(useAppStore.getState().demandPmoTabIds.goal).toBe('retained-unavailable-tab')
+  await click('Open conversation')
+  expect(host.bodies('demand.discuss')).toHaveLength(1)
+  expect(host.bodies('demand.accept')).toHaveLength(0)
+})
+
+it('rejects the old inferred Executor without dispatch, then permits an explicit check with a fresh identity', async () => {
+  await save(proposal, true, report('unknown'))
+  const old = { goalId: 'goal', mode: 'grounding' as const, requestId: 'old-check', executorId: 'other-executor' }
+  useAppStore.setState({ goalDiscussionRequests: { [JSON.stringify(['goal', 'grounding'])]: old } })
+  await mount()
+  await click('Check and continue')
+  await eventually(() => expect(container.querySelector('[data-goal-verification="rejected"]')?.textContent).toContain('Not sent'))
+  expect(host.executed('demand.discuss')[0]).toMatchObject({ requestId: old.requestId, executorId: old.executorId })
+  expect(discussion.core.start).toHaveBeenCalledTimes(1)
+  expect(container.textContent).not.toContain('Error invoking remote method')
+  await chooseVerifier(discussion.topic.title)
+  await click('Ask agent to check work')
+  await eventually(() => expect(container.querySelector('[data-goal-verification="sent"]')).not.toBeNull())
+  const requests = host.executed('demand.discuss')
+  expect(requests).toHaveLength(2)
+  expect(requests[1]?.requestId).not.toBe(old.requestId)
+  expect(requests[1]?.verificationTarget).toMatchObject({ kind: 'mote' })
+  expect(requests[1]).not.toHaveProperty('executorId')
+  expect(requests[1]).not.toHaveProperty('initialExecutorId')
 })
 
 it.each(['saved', 'lost receipt'] as const)('closes a reviewed Goal with the original unverified check and a reason (%s)', async mode => {

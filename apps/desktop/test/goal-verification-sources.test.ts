@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 const repository = resolve(import.meta.dirname, '../../..'), directory = resolve(repository, 'apps/desktop/scripts')
 // These additional scripts belong to this Feature; the eight Goal entry points are discovered.
-const additional = ['verify-goals-surface.mjs', 'package-runtime-upgrade.mjs', 'lib/verify-renderer-source-mutations.mjs']
+const additional = ['lib/goal-proof-output.mjs', 'verify-goals-surface.mjs', 'package-runtime-upgrade.mjs', 'lib/verify-renderer-source-mutations.mjs']
 const forbidden = /(?:^|[^\w])\.(?:bagakit|tmp|local)(?:[\\/]|(?=['"`]))/mu
 function assertPortable(source: string, file: string) {
   if (file === 'lib/verify-renderer-source-mutations.mjs') {

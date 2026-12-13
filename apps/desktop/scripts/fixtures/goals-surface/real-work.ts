@@ -32,6 +32,26 @@ export function goalRealWorkSynthetic(render: () => void) {
         throw new Error('Private synthetic save receipt is unavailable. The original draft and operation are kept.')
       }
     },
+    /** Exercise actual request and recovery UI against an isolated, deliberately delayed preflight refusal. */
+    holdVerification(goal: AgentMuxRpcGoal) {
+      const goalId = goal.id
+      const read = api.goals.execute
+      let release: (() => void) | undefined
+      api.goals.execute = async request => {
+        if (request.operation !== 'demand.discuss') return read(request)
+        if (request.mode !== 'grounding' || request.demandId !== goalId || request.executorId || release)
+          throw new Error('Unexpected verification recipient, executor override or repeated operation.')
+        await new Promise<void>(resolve => { release = resolve })
+        return { operation: request.operation, demand: { ...publicGoalRecord(goal), source: goal.source }, receipt: {
+          route: 'rejected', mode: 'grounding', requestId: request.requestId, demandId: goalId,
+          hostId: null, agentSessionId: null, reason: 'executor-conflict' } }
+      }
+      return () => {
+        if (!release) throw new Error('The request never reached the isolated transport.')
+        api.goals.execute = read
+        release()
+      }
+    },
     readBoard(input: { inventory: AgentMuxRpcGoal[]; observations: Record<string, DelegationResult>; loops?: ContinuousProgressLoop[] }) {
       const goals = input.inventory.map(goal => ({ ...publicGoalRecord(goal), source: 'default-topic' as const }))
       api.demands.delegation = async (method, params) => {
@@ -49,7 +69,7 @@ export function goalRealWorkSynthetic(render: () => void) {
           // report would add an independent inspection that never took place.
           const goal = input.inventory.find(item => item.id === request.demandId)
           const relevant = input.loops!.filter(loop => loop.taskSource?.kind === 'goal' && loop.taskSource.goalId === request.demandId)
-          if (goal && relevant.length) return { operation: request.operation,
+          if (goal) return { operation: request.operation,
             demand: { ...publicGoalRecord(goal), source: goal.source },
             goalContinuations: structuredClone(relevant) }
         }

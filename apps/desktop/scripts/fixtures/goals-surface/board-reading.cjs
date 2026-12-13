@@ -127,6 +127,10 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
   const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal, needsVerification, needsAdvance, advancing } = input
+  if (snapshot && input.verificationGoal) {
+    result.source = { kind: 'explicit-private-snapshot', sha256: createHash('sha256').update(source).digest('hex'), goals: inventory.length }
+    return require('./verification.cjs')({ input, evaluate, size, click, capture, waitFor, paint, result, debuggerSession })
+  }
   if (snapshot && input.dependencyGoal) {
     const goal = inventory.find(item => item.id === input.dependencyGoal)
     assert.equal(input.observations[goal.id].goalUpdatedAt, goal.updatedAt)
@@ -502,8 +506,10 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     result.observations.push({ scene: 'compact-density', width, regularCard, compactCard, regularFlowHeight, compactFlowHeight, regularRow, compactRow, compactBoardHeights: { min: Math.min(...compactBoardHeights), max: Math.max(...compactBoardHeights) }, compactListHeights: { min: Math.min(...compactListHeights), max: Math.max(...compactListHeights) } })
     await take(width + '-' + theme + '-regular-list', width)
     await click(q('[aria-label="Board view"]'))
-    await waitFor(`${boardCard}?.querySelector('[data-goal-workflow-preview]')`)
+    await waitFor('Boolean(' + boardCard + ')')
     if (!snapshot) {
+      assert.equal(await evaluate(`Boolean(${boardCard}.querySelector('[data-goal-workflow-preview]'))`), false,
+        'A Goal without a plan never draws a made-up workflow')
       assert.equal(await evaluate(`${q(goalRow('planned-replay') + ' [data-goal-workflow-preview]')}?.querySelectorAll('[data-ticket-state]').length`), 4,
         'Regular board renders the real 4-node branching DAG thumbnail')
       assert.equal(await evaluate(`Boolean(${q(goalRow('planned-replay') + ' .goal-card-workflow__pulse')})`), true,

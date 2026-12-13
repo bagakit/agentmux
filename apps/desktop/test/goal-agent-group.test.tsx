@@ -36,7 +36,10 @@ it.each([0, 1, 3, 5])('the actual Goal card shows %i current Agents with exactly
     expect(label()).toContain('Supervisor / Executor')
     expect(group()!.closest('.goals-row__footer')).not.toBeNull()
     const row = group()!.closest('[data-demand-id]')!
-    expect(document.getElementById(row.getAttribute('aria-describedby')!)?.textContent).toBe(label())
+    const descriptions = row.getAttribute('aria-describedby')!.split(/\s+/u).map(id => document.getElementById(id))
+    expect(descriptions).toHaveLength(2)
+    expect(descriptions[0]).toBe(row.querySelector('.goal-freshness-stamp'))
+    expect(descriptions[1]?.textContent).toBe(label())
     expect(group()!.querySelectorAll('button')).toHaveLength(Math.min(count, 3) + 1 + (count > 3 ? 1 : 0))
     expect(group()!.querySelector('[aria-hidden="true"] button')).toBeNull()
   }

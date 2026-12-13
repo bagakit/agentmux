@@ -9,6 +9,7 @@ import { ScratchTopics } from '../src/mote-resources.js'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '../src/mote-topic-model.js'
 import type { AgentMuxControlRequest } from '@agentmux/core/control'
 import { goalPmoOperation } from '../src/goal-pmo-origin.js'
+import { rpcControlRequest, assertControlResultTarget } from '../../../packages/core/src/rpc-business-codec.js'
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice(0)) await close() })
 async function fixture() {
@@ -52,6 +53,52 @@ it('a retained known bot supplies its actual Executor and cannot be replaced by 
   expect(f.call).not.toHaveBeenCalled()
   await expect(f.owner.execute(f.request, {})).rejects.toThrow('native-boundary')
   expect(f.call.mock.calls[0]![1]).toMatchObject({ content: { executorId: 'claude' } })
+})
+it('uses the launcher preference only on an empty Mote and lets a real bot supply its own executor', async () => {
+  const f = await fixture()
+  await expect(f.owner.execute({ ...f.request, mode: 'grounding', initialExecutorId: 'codex' }, {})).rejects.toThrow('native-boundary')
+  expect(f.call.mock.calls[0]![1]).toMatchObject({ content: { executorId: 'codex' } })
+  const second = await seedStoredDemand(f.demands, { id: 'second', title: 'Another request' })
+  f.bot()
+  const next = { ...f.request, demandId: second.demand.id, mode: 'grounding' as const, requestId: 'next' }
+  await expect(f.owner.execute({ ...next, executorId: 'codex' }, {})).resolves.toMatchObject({ receipt: { route: 'rejected', reason: 'executor-conflict' } })
+  expect((await f.demands.get('second'))?.discussionIntent).toBeUndefined()
+  await expect(f.owner.execute({ ...next, initialExecutorId: 'codex' }, {})).rejects.toThrow('native-boundary')
+  expect(f.call.mock.calls[1]![1]).toMatchObject({ content: { executorId: 'claude' } })
+})
+it('retains the chosen Mote and exact first input after an uncertain creation even when its defaults change', async () => {
+  const f = await fixture()
+  const actor = { principal: { kind: 'user' as const, id: 'person' } }
+  f.graph.spaces[0].topicId = 'another-mote'
+  f.quick({ status: 'saved', defaults: { executorId: 'claude' } })
+  const target = { kind: 'mote' as const, spaceId: 'original-space', zoneId: 'original-zone' }
+  const request = { ...f.request, mode: 'grounding' as const, verificationTarget: target }
+  await expect(f.owner.execute(request, actor)).rejects.toThrow('native-boundary')
+  const first = f.call.mock.calls[0]![1] as any
+  expect(first).toMatchObject({ content: { executorId: 'claude', prompt: expect.any(String) }, destination: { spaceId: target.spaceId, zoneId: target.zoneId } })
+  const source = { ...first, operation: 'agent.open', requestId: first.operationId }
+  expect(await f.owner.contextForSpatialOpen(source)).toContain(f.request.demandId)
+  await expect(f.owner.contextForSpatialOpen({ ...source, content: { ...source.content, prompt: 'Replace this request' } })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  f.quick({ status: 'saved', defaults: { executorId: 'codex' } })
+  await expect(f.owner.execute(request, actor)).rejects.toThrow('native-boundary')
+  expect(f.call.mock.calls[1]![1]).toEqual(first)
+  const frozen = await f.demands.get(request.demandId)
+  expect(frozen?.verificationCreations).toHaveLength(1)
+  expect(frozen?.discussionIntent).toBeUndefined()
+  await expect(f.owner.execute(request, { principal: { kind: 'user', id: 'other' } })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  await expect(f.owner.execute({ ...f.request, mode: 'grounding' }, actor)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(f.call).toHaveBeenCalledTimes(2)
+})
+it('requires one complete verification destination, an explicit operation and a matching receipt', () => {
+  const target = { kind: 'agent', hostId: 'local', agentSessionId: 'agent', tabId: 'tab', regionId: 'region' }
+  const params = { goalId: 'goal', mode: 'grounding', verificationTarget: target, operationId: 'request' }
+  const request = rpcControlRequest('goal.discuss', params)
+  expect(request).toMatchObject({ operation: 'demand.discuss', verificationTarget: target })
+  for (const patch of [{ operationId: undefined }, { mode: 'open' }, { mode: 'closeout', expectedCloseoutBasis: 'basis' },
+    { initialExecutorId: 'fallback' }, { executorId: 'other' }, { verificationTarget: { ...target, extra: 'ignored' } }, { verificationTarget: { ...target, tabId: '' } }])
+    expect(() => rpcControlRequest('goal.discuss', { ...params, ...patch })).toThrow()
+  const receipt = { mode: 'grounding', route: 'discussion', demandId: 'goal', requestId: 'request', ...target, hostId: 'another' }
+  expect(() => assertControlResultTarget(request, { operation: 'demand.discuss', demand: { id: 'goal' }, receipt } as never)).toThrow()
 })
 it('several original discussions with the same verified configuration do not block another new Goal', async () => {
   const f = await fixture(); f.bot(); f.graph.tabs.push({ tabId: 'second-tab', zoneId: 'original-zone' })

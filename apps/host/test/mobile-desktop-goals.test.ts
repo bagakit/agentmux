@@ -1,4 +1,5 @@
-import { readDesktopGoals, confirmDesktopGoalParticipation } from '../../desktop/src/main/desktop-goals.js'
+import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
+import { desktopGoalControl, readDesktopGoals, confirmDesktopGoalParticipation } from '../../desktop/src/main/desktop-goals.js'
 import { afterEach, expect, it } from 'vitest'
 import { join } from 'node:path'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -13,6 +14,30 @@ import { createWorkspaceLayout, createWorkbenchViewLayout } from '../../../packa
 import { openDemandStore } from '@agentmux/demand'
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
+
+async function originalMote(f: Awaited<ReturnType<typeof mobileWebFixture>>) {
+  const stateDirectory = f.native.env.AGENTMUX_STATE_DIRECTORY!, configurationPath = join(stateDirectory, 'original-configuration.json')
+  const config = JSON.parse(await readFile(configurationPath, 'utf8')), scratch = join(f.native.root, 'scratch')
+  await mkdir(scratch)
+  config.workspaces.push({ id: SCRATCH_WORKSPACE_ID, name: 'Original Mote Workspace', hostId: 'local', kind: 'folder', path: scratch })
+  config.executors.codex = { ...config.executors.codex, command: join(f.native.root, 'managed.mjs'), args: [], env: { AGENTMUX_FAKE_READY_MODE: 'before', AGENTMUX_FAKE_NATIVE_RECORD: '1' }, injectAgentMuxGuide: false }
+  await writeFile(configurationPath, JSON.stringify(config))
+  const mote = await new ScratchTopics().ensure({ id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: scratch }, PMO_TEAMS_TOPIC_ID)
+  const spaceId = JSON.stringify(['local', mote.physicalDirectoryPath]), zoneId = 'original-mote-home'
+  const spatial = new AgentMuxSpatialStateStore(join(stateDirectory, 'spatial-state.json'))
+  // The existing Session and the dedicated Mote each need their own confirmed execution Space.
+  const projectId = JSON.stringify(['local', f.native.root])
+  await spatial.commit({ expectedRevision: 0, graph: {
+    spaces: [{ spaceId: projectId, kind: 'folder', name: 'Original Workspace', hostId: 'local', directoryPath: f.native.root, projectId },
+      { spaceId, kind: 'mote', topicId: PMO_TEAMS_TOPIC_ID, name: 'Original primary Mote', hostId: 'local', directoryPath: mote.physicalDirectoryPath!, projectId: null }],
+    zones: [{ zoneId: 'original-zone', workspaceId: 'original-workspace', kind: 'directory', hostId: 'local', directoryPath: f.native.root, branch: null },
+      { zoneId, workspaceId: SCRATCH_WORKSPACE_ID, kind: 'home', hostId: 'local', directoryPath: mote.physicalDirectoryPath!, branch: null }],
+    bindings: [{ spaceId: projectId, zoneId: 'original-zone' }, { spaceId, zoneId }], tabs: [{ tabId: 'original-mote-tab', zoneId, workspaceId: SCRATCH_WORKSPACE_ID, name: 'Original launcher', regionIds: ['original-mote-launcher'] }],
+    regions: [{ tabId: 'original-mote-tab', regionId: 'original-mote-launcher', kind: 'launcher', agentSessionId: null, runId: null, execution: null }],
+    layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('original-mote-group', ['original-mote-tab']) }, tabLayouts: { 'original-mote-tab': createWorkbenchViewLayout('original-mote-launcher') }, resources: {}
+  } })
+  return { spatial, spaceId, zoneId }
+}
 
 it('the same original Goal and real continuation survive Desktop exit and Host restart without duplicate input', async () => {
   const f = await mobileWebFixture({ nativeRecord: true }); cleanup.push(f.close)
@@ -35,6 +60,7 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   expect(participation).toMatchObject({ error: { code: 'CONTROL_UNAVAILABLE' } })
   expect((await desktop.call('goal.inspect', { goalId })).goal.participations).toEqual([])
   await until(() => invalidations, values => values.some(ids => ids.includes(goalId)), 'actual original Goal invalidation')
+  const { spatial, spaceId, zoneId } = await originalMote(f)
   const scheduleRequest = { target, everyMs: 3_600_000, prompt: 'Original authorized future message.', operationId: 'original-future-message' }
   const originalArrangement = await desktop.call('schedule.create', scheduleRequest)
   await f.stopMain()
@@ -60,7 +86,10 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   }
   expect(observed.goalContinuations[0]?.lastOutcome, JSON.stringify(observed)).toBe('sent')
   const original = await f.native.client()
-  const timeline = await original.sessionTimeline(sessionId)
+  // A sent notification can precede the second periodic input in the original timeline.
+  const timeline = await until(() => original.sessionTimeline(sessionId), current =>
+    current.items.filter(item => item.kind === 'user_message' && item.content.includes('action="continue-loop"')).length >= 2,
+    'two actual Goal continuation inputs in the original Session')
   expect(timeline.items.filter(item => item.kind === 'user_message' && item.id === 'prompt:original-goal-start')).toHaveLength(1)
   const goalInputs = timeline.items.filter(item => item.kind === 'user_message' && item.content.includes('action="continue-loop"'))
   expect(goalInputs.length).toBeGreaterThanOrEqual(2)
@@ -74,23 +103,11 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   expect(originalPause.code, originalPause.stderr).toBe(0)
   expect(JSON.parse(originalPause.stdout).result.receipt).toMatchObject({ ...pause, status: 'confirmed', pausedLoopIds: [], disabledIntentIds: [] })
   expect((await phone.call('goal.inspect', { goalId })).goalContinuations[0]?.status).toBe('active')
-  expect((await original.readAgentFuturePromptIntent(sessionId, arrangement.schedule.futureIntentId!))?.active).toBe(true)
+  // The active workspace schedule owns its future occurrences in Thread mode.
+  expect(arrangement.schedule).toMatchObject({ status: 'active', threadSpace: { spaceId: JSON.stringify(['local', f.native.root]), zoneId: 'original-zone',
+    expectedResource: { hostId: 'local', workspaceId: 'original-workspace', workspacePath: f.native.root } } })
+  expect(arrangement.schedule.futureIntentId).toBeUndefined()
   expect((await phone.call('schedule.inspect', { scheduleId: arrangement.schedule.loopId })).schedule).toEqual(arrangement.schedule)
-  const config = JSON.parse(await readFile(configurationPath, 'utf8')), scratch = join(f.native.root, 'scratch')
-  await mkdir(scratch)
-  config.workspaces.push({ id: SCRATCH_WORKSPACE_ID, name: 'Original Mote Workspace', hostId: 'local', kind: 'folder', path: scratch })
-  config.executors.codex = { ...config.executors.codex, command: join(f.native.root, 'managed.mjs'), args: [], env: { AGENTMUX_FAKE_READY_MODE: 'before', AGENTMUX_FAKE_NATIVE_RECORD: '1' }, injectAgentMuxGuide: false }
-  await writeFile(configurationPath, JSON.stringify(config))
-  const mote = await new ScratchTopics().ensure({ id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: scratch }, PMO_TEAMS_TOPIC_ID)
-  const spaceId = JSON.stringify(['local', mote.physicalDirectoryPath]), zoneId = 'original-mote-home'
-  const spatial = new AgentMuxSpatialStateStore(join(stateDirectory, 'spatial-state.json'))
-  await spatial.commit({ expectedRevision: 0, graph: {
-    spaces: [{ spaceId, kind: 'mote', topicId: PMO_TEAMS_TOPIC_ID, name: 'Original primary Mote', hostId: 'local', directoryPath: mote.physicalDirectoryPath!, projectId: null }],
-    zones: [{ zoneId, workspaceId: SCRATCH_WORKSPACE_ID, kind: 'home', hostId: 'local', directoryPath: mote.physicalDirectoryPath!, branch: null }],
-    bindings: [{ spaceId, zoneId }], tabs: [{ tabId: 'original-mote-tab', zoneId, workspaceId: SCRATCH_WORKSPACE_ID, name: 'Original launcher', regionIds: ['original-mote-launcher'] }],
-    regions: [{ tabId: 'original-mote-tab', regionId: 'original-mote-launcher', kind: 'launcher', agentSessionId: null, runId: null, execution: null }],
-    layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('original-mote-group', ['original-mote-tab']) }, tabLayouts: { 'original-mote-tab': createWorkbenchViewLayout('original-mote-launcher') }, resources: {}
-  } })
   const discussionGoal = await phone.call('goal.create', { title: 'A new original discussion', description: 'Keep one dedicated original context.', operationId: 'original-discussion-create', risk: 'low', confirmation: 'user' })
   expect(discussionGoal.goal.discussionOperationId).toMatch(/^goal_pmo_create_/)
   // Freeze the original business intent before any Core spatial creation, then
@@ -230,4 +247,67 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   expect(participationCli.code, participationCli.stderr).toBe(0); expect(JSON.parse(participationCli.stdout).result.operationId).toBe(confirmedInput.operationId)
   const originalStore = JSON.parse(await readFile(join(f.native.env.AGENTMUX_STATE_DIRECTORY!, 'demands', 'store.json'), 'utf8'))
   expect(JSON.stringify(originalStore)).toContain('original-goal-start')
+}, 150_000)
+
+it('verifies with a chosen Mote, new Agent or exact Session while preserving the original discussion through restart', async () => {
+  const f = await mobileWebFixture({ nativeRecord: true }); cleanup.push(f.close)
+  const { spaceId, zoneId, spatial } = await originalMote(f)
+  const endpoint = { transport: 'unix' as const, path: f.native.socketPath }
+  const user = await connectAgentMuxRpc({ endpoint }); cleanup.push(() => user.dispose())
+  const execute = desktopGoalControl({ callOriginalCore: (_hostId, method, params) => user.call(method, params) })
+  const managed = await connectAgentMuxRpc({ endpoint, credentials: { agentSessionId: f.session.agentSessionId, capability: f.managedEnv.AGENTMUX_AGENT_CAPABILITY } })
+  cleanup.push(() => managed.dispose())
+  const { goal } = await user.call('goal.create', { title: 'Inspect the whole goal', operationId: 'create-original', risk: 'low', confirmation: 'user' })
+  const original = { goalId: goal.id, mode: 'grill' as const, operationId: 'clarify-original', executorId: 'codex' }
+  const initial = await user.call('goal.discuss', original)
+  const stop = (id: string) => cleanup.push(async () => {
+    const client = await f.native.client(), session = await client.readAgentSession(id)
+    if (session) await client.stopAgent(id, session.run)
+  })
+  stop(initial.receipt.agentSessionId!)
+  const base = { goalId: goal.id, mode: 'grounding' as const }
+  const next = await user.call('goal.create', { title: 'Another Goal needing verification', operationId: 'create-second', risk: 'low', confirmation: 'user' })
+  const refused = await user.call('goal.discuss', { ...base, goalId: next.goal.id, executorId: 'wrong', operationId: 'wrong-default' })
+  expect(refused.receipt).toMatchObject({ route: 'rejected', reason: 'executor-conflict', agentSessionId: null })
+  const mote = { kind: 'mote' as const, spaceId, zoneId }
+  const chosen = { kind: 'new-agent' as const, spaceId, zoneId, executorId: 'codex' }
+  const input = { ...base, operationId: 'check-new-agent', verificationTarget: chosen }
+  await expect(managed.call('goal.discuss', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const result = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.discuss', demandId: goal.id, requestId: input.operationId, mode: 'grounding', verificationTarget: chosen })
+  if (result.operation !== 'demand.discuss' || result.receipt.route !== 'discussion' || !result.receipt.agentSessionId || !result.receipt.hostId)
+    throw new Error('The dedicated verification request was not confirmed')
+  const { agentSessionId, tabId, regionId, hostId } = result.receipt
+  stop(agentSessionId)
+  expect(agentSessionId).not.toBe(initial.receipt.agentSessionId)
+  expect(result.demand.supervisorSessionId).toBe(initial.goal.supervisorSessionId)
+  expect(result.demand.closeoutHandoff).toBeUndefined()
+  const existing = { kind: 'agent' as const, hostId, agentSessionId, tabId, regionId }
+  await expect(user.call('goal.discuss', { ...input, verificationTarget: existing })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  await expect(user.call('goal.discuss', { ...base, operationId: input.operationId })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const another = { ...base, verificationTarget: mote, operationId: 'check-in-mote' }
+  const viaMote = await user.call('goal.discuss', another)
+  stop(viaMote.receipt.agentSessionId!)
+  expect(viaMote.receipt).toMatchObject({ route: 'discussion', agentSessionId: expect.any(String) })
+  expect([initial.receipt.agentSessionId, agentSessionId]).not.toContain(viaMote.receipt.agentSessionId)
+  const wrong = await user.call('goal.discuss', { ...base, operationId: 'moved', verificationTarget: { ...existing, agentSessionId: f.session.agentSessionId } })
+  expect(wrong.receipt).toMatchObject({ route: 'rejected', reason: 'target-unavailable' })
+  await until(() => f.client.statusAgent(agentSessionId), value => value.observation.readiness === 'ready' && value.observation.semantic === 'idle' && value.session.semanticStatus?.state === 'done', 'the verification recipient finishes its first input')
+  const verify = async () => {
+    const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + f.native.socketPath, 'goal', 'discuss', '--goal', goal.id,
+      '--mode', 'grounding', '--verification-target', JSON.stringify(existing), '--operation-id', 'cli-verification'], f.native.env)
+    expect(cli.code, cli.stderr + cli.stdout).toBe(0)
+    expect(JSON.parse(cli.stdout).result.receipt).toMatchObject({ route: 'discussion', agentSessionId, hostId, tabId, regionId, operationId: 'cli-verification' })
+  }
+  await verify()
+  const sent = (await f.client.sessionTimeline(agentSessionId)).items.filter(entry => entry.kind === 'user_message')
+  expect(sent).toHaveLength(2)
+  const before = (await spatial.read())!.graph.tabs.length
+  await f.native.restart()
+  await verify()
+  const resumed = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.native.socketPath } }); cleanup.push(() => resumed.dispose())
+  expect((await resumed.call('goal.discuss', original)).receipt).toEqual(initial.receipt)
+  expect((await resumed.call('goal.discuss', another)).receipt).toEqual(viaMote.receipt)
+  expect((await resumed.call('goal.discuss', input)).receipt.agentSessionId).toBe(agentSessionId)
+  expect((await spatial.read())!.graph.tabs).toHaveLength(before)
+  expect((await (await f.native.client()).sessionTimeline(agentSessionId)).items.filter(entry => entry.kind === 'user_message')).toEqual(sent)
 }, 150_000)

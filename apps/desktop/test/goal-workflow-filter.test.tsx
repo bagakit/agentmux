@@ -232,6 +232,84 @@ it('reads the next owner only from the original Run of the operation named in th
   await mount()
   await act(async () => useAppStore.setState({ demands: { original: task } }))
   expect(row('original').querySelector('.goals-board__next-owner')?.textContent).toBe('Next Release lead')
-  await act(async () => useAppStore.setState({ demands: { original: { ...task, responsibility: { ...task.responsibility!, executions: [otherRun] } } } }))
+  const displayed = () => [...row('original').querySelectorAll('.goal-responsibility__execution')]
+  const [external, worker] = displayed()
+  expect(worker?.textContent).toContain('Finish the draft')
+  const show = async (executions: GoalResponsibilityRow[]) => act(async () => useAppStore.setState({ demands: {
+    original: { ...task, responsibility: { ...task.responsibility!, executions } }
+  } }))
+  await show([confirmed, otherRun])
+  expect(displayed()[0]).toBe(worker)
+  expect(displayed()[1]).toBe(external)
+  await show([otherRun])
+  expect(displayed()[0]).toBe(external)
   expect(row('original').querySelector('.goals-board__next-owner')).toBeNull()
+})
+
+it('leads with the next human handoff in this view and only opens the original reading surface', async () => {
+  const mine = goal('mine', 'Confirm the release plan', {
+    status: 'in_review', alignment: { ...records[3]!.alignment!, confirmedAt: null }
+  })
+  await mount()
+  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, mine } })))
+  const lead = () => button('[data-goal-spotlight]')
+  expect(lead().dataset.goalSpotlight).toBe(mine.id)
+  expect(lead().textContent).toContain(mine.title)
+  expect(lead().textContent).toContain('Review proposal')
+  expect(row('mine').querySelector('[data-goal-workflow-preview]')).toBeNull()
+  await dom.click(stage('attention'))
+  expect(lead().dataset.stage).toBe('attention')
+  expect(visible()).toContain(lead().dataset.goalSpotlight)
+  await dom.click(stage('finished'))
+  expect(lead()).toBeNull()
+  await dom.click('[data-goal-flow-all]')
+  await search('not a matching title')
+  expect(lead()).toBeNull()
+  await search('')
+  const open = vi.fn(useAppStore.getState().setSelectedDemand)
+  await act(async () => useAppStore.setState({ setSelectedDemand: open }))
+  const trigger = lead()
+  trigger.focus()
+  await dom.click('[data-goal-spotlight]')
+  expect(open).toHaveBeenCalledExactlyOnceWith(mine.id, 'definition')
+  expect(useAppStore.getState().demands.mine).toBe(mine)
+  expect(dom.draft()).toBe('Keep my draft')
+  expect(useAppStore.getState().selectedDemandId).toBe(mine.id)
+})
+
+it('shows a dense fan of Tickets in a card without collapsing a branch or mixing owner revisions', async () => {
+  const branches = Array.from({ length: 67 }, (_, i) => 'branch-' + i)
+  const nodes = ['start', ...branches, 'merge'].map(id => ({
+    id, title: id, outcome: 'Delivery', check: 'Read results', criterionIds: ['release'], executor: null,
+    dependsOn: id === 'start' ? [] : id === 'merge' ? branches : ['start']
+  }))
+  const plan = { revision: 4, alignmentRevision: 1, history: [], reviews: [], nodes }
+  const planState = { revision: 4, total: nodes.length, done: nodes.length, next: [],
+    nodes: nodes.map(({ id }) => ({ id, column: id === 'start' ? 0 : id === 'merge' ? 2 : 1, state: 'done' as const, attempts: 0, staleCriteria: [], unknown: [], attempt: null })) }
+  const api = goal('api', 'Review the fan', { plan, planState, assigneeSessionIds: ['unavailable-session'], sessionIds: ['unavailable-session'] })
+  await mount()
+  await act(async () => useAppStore.setState({ demands: { api } }))
+  const graph = () => row('api').querySelector('[data-goal-workflow-preview]')
+  const points = [...graph()!.querySelectorAll('[data-ticket-state="done"]')]
+  expect(points.length).toBe(nodes.length)
+  expect(new Set(points.map(p => p.getAttribute('cx') + '/' + p.getAttribute('cy'))).size).toBe(nodes.length)
+  const start = Number(points[0]!.getAttribute('cx')), merge = Number(points.at(-1)!.getAttribute('cx'))
+  expect(points.slice(1, -1).every(p => start < Number(p.getAttribute('cx')) && Number(p.getAttribute('cx')) < merge)).toBe(true)
+  expect(graph()!.querySelector('path')!.getAttribute('d')?.match(/M /gu)).toHaveLength(2 * branches.length + 2)
+  expect(row('api').querySelector('.goal-agent-group__label')?.textContent).not.toContain('unavailable-session')
+  expect(row('api').querySelector('.goal-agent-group__label')?.getAttribute('aria-label')).toContain('1 linked Session unconfirmed')
+  expect(row('api').querySelector('.goals-row__missing')).toBeNull()
+  expect(row('api').querySelector('[data-avatar-group-key]')).toBeNull()
+  const team = row('api').querySelector<HTMLButtonElement>('.goal-agent-group__label')!
+  await act(async () => team.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  const member = document.querySelector<HTMLElement>('.goal-agent-menu [role="menuitem"]')!
+  await act(async () => member.click())
+  expect(document.querySelector('.goal-agent-menu__source')?.textContent).toContain('unavailable-session')
+  expect(useAppStore.getState().selectedDemandId).toBeNull()
+  await act(async () => useAppStore.setState({ demands: { api: { ...api, sessionIds: ['different-unavailable'] } } }))
+  expect(row('api').querySelector('.goals-row__missing')?.textContent).toBe('1 link')
+  expect(row('api').querySelector('.goals-row__missing')?.getAttribute('aria-label')).toBe('1 linked Session unconfirmed')
+  await act(async () => useAppStore.setState({ demands: { api: { ...api, planState: { ...planState, revision: 3 } } } }))
+  expect(graph()).toBeNull()
+  expect(row('api').querySelector('[data-goal-plan-ring]')).toBeNull()
 })

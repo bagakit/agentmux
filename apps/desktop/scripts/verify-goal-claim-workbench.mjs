@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
+import { goalProofOutput } from './lib/goal-proof-output.mjs'
 import { verifyRendererSourceMutations } from './lib/verify-renderer-source-mutations.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
+const { evidence } = goalProofOutput()
 const rail = 'apps/desktop/src/renderer/src/components/GoalSupervisorRail.tsx'
-const evidence = resolve(root, '.tmp/goal-claim-workbench')
 execFileSync(process.execPath, [resolve(import.meta.dirname, 'verify-goal-plan-assignment.mjs')], { cwd: root, stdio: 'inherit' })
 await verifyRendererSourceMutations({
   name: 'supervisor-source',

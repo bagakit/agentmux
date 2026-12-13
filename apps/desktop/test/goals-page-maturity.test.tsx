@@ -315,7 +315,7 @@ describe('Goals whole-page current facts, reading and return through mounted own
     await click('Open discussion for Recover the work one')
     expect(open).toHaveBeenCalledExactlyOnceWith('one'); expect(request).not.toHaveBeenCalled()
     await dom.click('[data-goal-grounding]')
-    expect(request).toHaveBeenCalledExactlyOnceWith('one', 'grounding')
+    expect(request).toHaveBeenCalledExactlyOnceWith('one', 'grounding', { onVerification: expect.any(Function) })
     expect(open).toHaveBeenCalledTimes(1)
   })
 })
