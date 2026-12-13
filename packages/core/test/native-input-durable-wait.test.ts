@@ -46,9 +46,9 @@ async function fixture() {
     if (pause) { pause.entered.release(); await pause.proceed.pending }
     return await originalStatus(id)
   })
-  const input = (id: string): AgentMuxAgentPromptInput => ({ agentSessionId: 'recipient', expectedRun: original.run,
+  const input = (id: string) => ({ agentSessionId: 'recipient', expectedRun: original.run,
     admissionIntent: { kind: 'manual-actor' }, execution: 'immediate', operationId: id, prompt: text, agentMuxNote: note,
-    authorHuman: true, sourceChannel: 'message-tool' })
+    authorHuman: true, sourceChannel: 'message-tool' } satisfies AgentMuxAgentPromptInput)
   const restore = () => {
     connected = true; h.inner.connected = true
     Reflect.get(h.client, 'publisher').publish({ type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: Date.now() } })
@@ -95,12 +95,15 @@ it('the note-only SDK contract retains empty original body and reports current-t
 
 it('continues the accepted input when the Unix reply socket fails before returning firstsave', async () => {
   const h = await fixture(), id = 'lost-firstsave-reader', preparing = h.pauseRuntimeRead()
-  const reading = barrier(), returnReceipt = barrier(), closed = barrier()
-  const inspect = h.client.inspectAgentInput.bind(h.client)
-  vi.spyOn(h.client, 'inspectAgentInput').mockImplementationOnce(async (...args) => {
-    reading.release()
+  const accepted = barrier(), returnReceipt = barrier(), closed = barrier()
+  // Hold the RPC reply after actual acceptance. A committed submit can
+  // return its receipt directly without calling inspectAgentInput.
+  const submit = h.client.submitAgentPrompt.bind(h.client)
+  vi.spyOn(h.client, 'submitAgentPrompt').mockImplementationOnce(async (...args) => {
+    const result = await submit(...args)
+    accepted.release()
     await returnReceipt.pending
-    return await inspect(...args)
+    return result
   })
   const server = new AgentMuxControlServer({ socketPath: join(h.root, 'lost-firstsave.sock'), coreClients: h.coreClients })
   const accept = Reflect.get(server, 'accept') as (socket: Socket) => void
@@ -117,7 +120,10 @@ it('continues the accepted input when the Unix reply socket fails before returni
     rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
     const { authorHuman: _authorHuman, agentMuxNote: _note, ...input } = h.input(id)
     const call = rpc.call('agent.input.submit', input).then(result => ({ result }), error => ({ error }))
-    await Promise.all([reading.pending, preparing.entered.pending])
+    await Promise.race([
+      Promise.all([accepted.pending, preparing.entered.pending]),
+      call.then(reply => { throw new Error('RPC returned before the reply barrier', { cause: reply }) })
+    ])
     const saved = await h.queue.inspectInput({ key: h.key(id) })
     expect(saved).toMatchObject({ control: { ref: { key: h.key(id), waitGeneration: 1 }, state: 'enabled' } })
     expect(h.inner.kernel.input).not.toHaveBeenCalled()

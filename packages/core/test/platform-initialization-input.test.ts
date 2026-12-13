@@ -11,6 +11,8 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY } from '../src/agent-session-recovery/c
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import type { AgentProviderInputInitialization, AgentProviderInputInitializationContext } from '../src/index.js'
+import { promptMessageId } from '../src/agent-message-identity.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { withAgentInputClaimLease } from '../src/agent-input-claim-lease.js'
 import type { AgentInputWaitReason } from '../src/agent-input-wait.js'
 import { AgentMuxError } from '../src/index.js'
@@ -350,11 +352,12 @@ it('real private Core process restart retains the original pending first input a
   await until(() => sdk.readAgentSession(original.agentSessionId), value => value?.nativeBinding?.run.runId === original.run.runId, 'same original Run native start is confirmed')
   const sent = await until(() => sdk.inspectAgentInput({ key }), value => value?.status === 'terminal-confirmed', 'original saved task automatically wakes after owner restart')
   expect(sent!.key).toEqual(key)
-  expect(await readFile(writes, 'utf8')).toBe('Explicit original terminal action' + input.prompt + '\r')
+  const expectedBytes = 'Explicit original terminal action' + renderHumanMessage(promptMessageId(key), input.prompt) + '\r'
+  expect(await readFile(writes, 'utf8')).toBe(expectedBytes)
   await f.restart(); sdk = await f.client()
   expect((await sdk.inspectAgentInput({ key }))?.status).toBe('terminal-confirmed')
   expect((await sdk.statusAgent(original.agentSessionId)).run).toMatchObject({ runId: live.run.runId, pid: live.run.pid, state: 'running' })
-  expect(await readFile(writes, 'utf8')).toBe('Explicit original terminal action' + input.prompt + '\r')
+  expect(await readFile(writes, 'utf8')).toBe(expectedBytes)
   await sdk.stopAgent(original.agentSessionId, original.run)
 })
 
