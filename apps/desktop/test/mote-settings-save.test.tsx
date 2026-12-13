@@ -85,15 +85,19 @@ it.runIf(process.env.MOTE_SETTINGS_NATIVE === '1')('native Launcher read resumes
   expect(x.f.writes).toEqual([])
 })
 
+// A populated control can come from the opening snapshot. Synchronize on
+// the original Host read and write receipts, including under slower filesystem I/O.
+const waitForSettings = <T,>(read: () => T) => vi.waitFor(read, { timeout: 5_000 })
+
 it('actual Automatic care Save reaches original public Host CAS with reference:null and retains Main, paused unknown input and existing work',async()=>{
  const x=await fixture();expect(confirmedMoteReference(useAppStore.getState(),x.scope,{reference:null})).toBeNull()
  await app!.mount(createElement(MoteQuickModeDialog,{scope:x.scope,reference:null,onOpenPath:x.onOpenPath,onClose:x.onClose,returnFocus:()=>null,view:'care'}))
- const input=await vi.waitFor(()=>{const node=document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]');expect(node).not.toBeNull();return node!})
- await vi.waitFor(()=>{const save=[...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node=>node.textContent?.trim()==='Save');expect(save?.disabled).toBe(false)})
+ const input=await waitForSettings(()=>{const node=document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]');expect(node).not.toBeNull();return node!})
+ await waitForSettings(()=>{const save=[...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node=>node.textContent?.trim()==='Save');expect(save?.disabled).toBe(false)})
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'60');input.dispatchEvent(new Event('input',{bubbles:true}))});await settleMoteApp()
  const before=useAppStore.getState(),drafts=structuredClone(before.agentComposerDrafts),layouts=structuredClone(before.layouts),tabs=structuredClone(before.tabs),selection=structuredClone(before.workbenchSpaceSelection),focus=structuredClone(before.agentFocus)
  const save=[...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node=>node.textContent?.trim()==='Save')!;await moteClick(save)
- await vi.waitFor(()=>expect(x.onClose).toHaveBeenCalledTimes(1))
+ await waitForSettings(()=>expect(x.onClose).toHaveBeenCalledTimes(1))
  expect(x.save).toHaveBeenCalledTimes(1);const request=x.save.mock.calls[0]![0];expect(request.kind).toBe('quick');expect('destination' in request).toBe(false)
  const actual=await x.f.read();expect(actual.defaults!.presence?.intervalMs).toBe(3600000);expect(actual.defaults!.conversation).toEqual(x.f.defaults.conversation);expect(actual.defaults!.conversationRevision).toBe(x.f.defaults.conversationRevision);expect(actual.defaults!.conversationTransition).toEqual(x.f.marker);expect(actual.maintenance?.schedule).toEqual(x.f.paused)
  const after=useAppStore.getState();expect(after.agentComposerDrafts).toEqual(drafts);expect(after.layouts).toEqual(layouts);expect(after.tabs).toEqual(tabs);expect(after.workbenchSpaceSelection).toEqual(selection);expect(after.agentFocus).toEqual(focus)
@@ -122,11 +126,11 @@ it('an original pending request keeps its exact operation, baseline and destinat
 it('fresh Desktop settings reach original File CAS while optional Executor discovery is still pending',async()=>{
  const x=await fixture(),executors=vi.spyOn(x.f.discovery,'executors').mockImplementation(()=>new Promise(()=>{}))
  await app!.mount(createElement(MoteQuickModeDialog,{scope:x.scope,reference:null,onOpenPath:x.onOpenPath,onClose:x.onClose,returnFocus:()=>null,focusHeartbeat:true}))
- const input=await vi.waitFor(()=>{const node=document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]');expect(node?.value).toBe('30');return node!})
- await vi.waitFor(()=>expect(document.body.textContent).toContain('Your saved settings can still be edited'))
+ const input=await waitForSettings(()=>{const node=document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]');expect(node?.value).toBe('30');return node!})
+ await waitForSettings(()=>expect(document.body.textContent).toContain('Your saved settings can still be edited'))
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'60');input.dispatchEvent(new Event('input',{bubbles:true}))});await settleMoteApp()
  const save=[...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node=>node.textContent?.trim()==='Save')!
- expect(save.disabled).toBe(false);await moteClick(save);await vi.waitFor(()=>expect(x.onClose,document.body.textContent??'').toHaveBeenCalledTimes(1))
+ expect(save.disabled).toBe(false);await moteClick(save);await waitForSettings(()=>expect(x.onClose,document.body.textContent??'').toHaveBeenCalledTimes(1))
  expect(x.save).toHaveBeenCalledTimes(1);expect(x.save.mock.calls[0]![0]).toMatchObject({kind:'quick',values:{presence:{intervalMs:3600000}}})
  expect(executors).toHaveBeenCalled();expect(x.f.transitions).toEqual([]);expect(x.f.writes).toEqual([]);expect(x.resume).not.toHaveBeenCalled()
  await x.f.witness('desktop-pending-choices',{request:x.save.mock.calls[0]![0],executorCalls:executors.mock.calls.length,closes:x.onClose.mock.calls.length})
@@ -139,24 +143,25 @@ it('late Desktop choices keep the original baseline and later edit instead of au
   return x.f.rpc.call('space.mote.preferences.read',input)
  })
  await app!.mount(createElement(MoteQuickModeDialog,{scope:x.scope,reference:null,onOpenPath:x.onOpenPath,onClose:x.onClose,returnFocus:()=>null,focusHeartbeat:true}))
- const input=await vi.waitFor(()=>{const node=document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]');expect(node?.value).toBe('30');return node!})
+ const input=await waitForSettings(()=>{const node=document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]');expect(node?.value).toBe('30');return node!})
+ await waitForSettings(()=>expect(read.mock.calls.some(([value])=>value.kind==='quick'&&value.includeChoices==='executors')).toBe(true))
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'47');input.dispatchEvent(new Event('input',{bubbles:true}))});await settleMoteApp()
  const changed=(await readFile(x.f.motePath,'utf8'))+'\nA later original file note.\n';await writeFile(x.f.motePath,changed)
- await act(async()=>{release()});await vi.waitFor(()=>expect(read.mock.calls.filter(([value])=>value.kind==='quick'&&value.includeChoices!==false).length).toBeGreaterThan(0))
- await vi.waitFor(()=>expect(document.body.textContent).not.toContain('Your saved settings can still be edited'))
+ await act(async()=>{release()})
+ await waitForSettings(()=>expect(document.body.textContent).not.toContain('Your saved settings can still be edited'))
  expect(input.value).toBe('47')
  const save=[...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node=>node.textContent?.trim()==='Save')!;await moteClick(save)
- await vi.waitFor(()=>expect(x.save).toHaveBeenCalledTimes(1));expect(x.save.mock.calls[0]![0].baseline.document?.revision).toBe(first.source!.result.status==='read'?first.source!.result.document.revision:null)
+ await waitForSettings(()=>expect(x.save).toHaveBeenCalledTimes(1));expect(x.save.mock.calls[0]![0].baseline.document?.revision).toBe(first.source!.result.status==='read'?first.source!.result.document.revision:null)
  expect(x.save.mock.calls[0]![0]).toMatchObject({kind:'quick',values:{presence:{intervalMs:2820000}}})
- await vi.waitFor(()=>expect(document.body.textContent).toContain('changed'));expect(x.onClose).not.toHaveBeenCalled();expect(input.value).toBe('47');expect(await readFile(x.f.motePath,'utf8')).toBe(changed)
+ await waitForSettings(()=>expect(document.body.textContent).toContain('changed'));expect(x.onClose).not.toHaveBeenCalled();expect(input.value).toBe('47');expect(await readFile(x.f.motePath,'utf8')).toBe(changed)
 })
 
 it('Desktop scoped discovery failure stays visible while unrelated settings save through their original owner',async()=>{
  const x=await fixture();vi.spyOn(x.f.discovery,'executors').mockRejectedValue(Error('Original Executor discovery unavailable'))
  await app!.mount(createElement(MoteQuickModeDialog,{scope:x.scope,reference:null,onOpenPath:x.onOpenPath,onClose:x.onClose,returnFocus:()=>null,focusHeartbeat:true}))
- await vi.waitFor(()=>expect(document.body.textContent).toContain('Original Executor discovery unavailable'))
+ await waitForSettings(()=>expect(document.body.textContent).toContain('Original Executor discovery unavailable'))
  const save=[...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node=>node.textContent?.trim()==='Save')!
- expect(save.disabled).toBe(false);await moteClick(save);await vi.waitFor(()=>expect(x.onClose).toHaveBeenCalledTimes(1))
+ expect(save.disabled).toBe(false);await moteClick(save);await waitForSettings(()=>expect(x.onClose).toHaveBeenCalledTimes(1))
  expect(x.save).toHaveBeenCalledTimes(1);expect(x.save.mock.calls[0]![0]).toMatchObject({kind:'quick',values:{executorId:'original'}});expect(x.f.transitions).toEqual([]);expect(x.f.writes).toEqual([])
 })
 
@@ -164,7 +169,7 @@ it('closes on the real Heartbeat save receipt while the original topic refresh i
   const x = await fixture()
   await app!.mount(createElement(MoteQuickModeDialog, { scope: x.scope, reference: null,
     onOpenPath: x.onOpenPath, onClose: x.onClose, returnFocus: () => null, view: 'care' }))
-  const input = await vi.waitFor(() => {
+  const input = await waitForSettings(() => {
     const control = document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]')
     expect(control?.value).toBe('30')
     return control!
@@ -180,8 +185,8 @@ it('closes on the real Heartbeat save receipt while the original topic refresh i
     const save = [...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')]
       .find(node => node.textContent?.trim() === 'Save')!
     await moteClick(save)
-    await vi.waitFor(() => expect(api.scratch.readTopic).toHaveBeenCalledWith(x.scope.workspace.id, x.scope.topic.id))
-    await vi.waitFor(() => expect(x.onClose).toHaveBeenCalledTimes(1))
+    await waitForSettings(() => expect(api.scratch.readTopic).toHaveBeenCalledWith(x.scope.workspace.id, x.scope.topic.id))
+    await waitForSettings(() => expect(x.onClose).toHaveBeenCalledTimes(1))
     expect((await x.f.read()).defaults!.presence?.intervalMs).toBe(7_200_000)
     expect(x.save).toHaveBeenCalledTimes(1)
   } finally { refresh.resolve(x.scope.topic) }
@@ -200,4 +205,46 @@ it('a retry of the original Heartbeat settings reads the matching saved values a
   expect(settled).toMatchObject({ status: 'unchanged', operationId: request.operationId,
     source: { defaults: { presence: request.values.presence }, document: { content: laterNotes } } })
   expect(await readFile(x.f.motePath, 'utf8')).toBe(laterNotes)
+})
+
+it.each(['care', 'settings'] as const)('restores a different Executor draft in %s without treating it as the saved Main order', async view => {
+  const x = await fixture()
+  const { initializeLauncherState, useLauncherState } = await import('../src/renderer/src/lib/launcher-state')
+  await initializeLauncherState()
+  const key = (view === 'care' ? 'mote-care:' : 'mote-quick:') + JSON.stringify(x.f.target)
+  const original = (await x.f.read()).defaults!
+  const draft = {
+    executorId: 'next', fallbackExecutorIds: ['original'], conversationRevision: 'former-role',
+    presence: { enabled: true, intervalMs: 60 * 60_000 }
+  }
+  expect(useLauncherState.getState().setMoteQuickDraft(key, {
+    draft, minutes: '60', rolloverKind: 'keep-current', rolloverMinutes: ''
+  })).toBe(true)
+  await app!.mount(createElement(MoteQuickModeDialog, {
+    scope: x.scope, reference: null, onOpenPath: x.onOpenPath, onClose: x.onClose, returnFocus: () => null,
+    ...(view === 'care' ? { view } : {})
+  }))
+  const save = await waitForSettings(() => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node => node.textContent?.trim() === 'Save')
+    expect(button?.disabled).toBe(false)
+    return button!
+  })
+  const priority = () => document.querySelector('.mote-settings__priority summary')
+  if (view === 'settings') {
+    await waitForSettings(() => {
+      expect(priority()?.textContent).toContain('Saved · Original')
+      expect(priority()?.textContent).toContain('Draft · Next → Original')
+    })
+  } else expect(priority()).toBeNull()
+  expect(x.save).not.toHaveBeenCalled()
+  expect((await x.f.read()).defaults).toEqual(original)
+  await moteClick(save)
+  await waitForSettings(() => expect(x.onClose).toHaveBeenCalledOnce())
+  expect(x.save).toHaveBeenCalledOnce()
+  const expected = { ...original, presence: draft.presence, ...(view === 'care' ? {} : {
+    executorId: draft.executorId, fallbackExecutorIds: draft.fallbackExecutorIds
+  }) }
+  expect(x.save.mock.calls[0]![0]).toMatchObject({ values: expected })
+  expect((await x.f.read()).defaults).toEqual(expected)
+  expect(x.resume).not.toHaveBeenCalled()
 })
