@@ -1,3 +1,5 @@
+import { channelInputMessageId } from '../../core/src/agent-message-input.js'
+import { getAmuxProtocolTemplate, renderAmuxProtocol } from '../../core/src/amux-protocol.js'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { runSourceObjectCli } from '../../core/test/helpers/source-object-cli.js'
@@ -36,7 +38,8 @@ for (const channel of ['feishu', 'discord'] as const) for (const mode of ['nativ
     const parsed = parseAgentMuxMessagePrefix(mixed.wire)
     expect(parsed).toMatchObject({ body: short, declaredChannel: { externalMessageId: '800' } })
     expect(parsed?.kind === 'content' && parsed.declaredChannelQuote).toBeUndefined()
-    expect(mixed.wire).toContain(`--message-id '${mixed.input.messageId}' --field channelQuote`)
+    expect(channelInputMessageId(mixed.wire)).toBe(mixed.input.messageId)
+    expect(mixed.wire).toContain(renderAmuxProtocol('channel-input', 'reference', { field: 'channelQuote', purpose: getAmuxProtocolTemplate('channel-input', 'quote-optional') }))
     expect(Buffer.byteLength(mixed.wire)).toBeLessThan(16 * 1024)
     expect(mixed.original.envelope.body).toBe(short)
     const containsOriginal = (value: unknown): boolean => {
@@ -50,7 +53,7 @@ for (const channel of ['feishu', 'discord'] as const) for (const mode of ['nativ
     expect(field.message).toBeNull(); expect(field.field!.entry).toEqual({ kind: 'item', item: short })
     expect(field.field!.envelope).not.toHaveProperty('channelQuote'); expect(field.field!.envelope).not.toHaveProperty('body')
     expect(field.field!.envelope).not.toHaveProperty('promptWire'); expect(field.field!.envelope).not.toHaveProperty('channelProfile')
-    const beforeRead = await f.rpc.call('agent.input.inspect', { key: mixed.receipt.key })
+    const { sourceNow: _beforeTime, ...beforeRead } = await f.rpc.call('agent.input.inspect', { key: mixed.receipt.key })
     let cursor: string | undefined, pending: JsonReadAssembly | undefined, value: unknown, count = 0
     do {
       const page = (await f.rpc.call('message.read', { hostId: 'local', messageId: mixed.input.messageId, field: 'channelQuote', maxBytes: 4096, ...(cursor ? { cursor } : {}) }, { credentials: f.credentials })).field!
@@ -61,10 +64,13 @@ for (const channel of ['feishu', 'discord'] as const) for (const mode of ['nativ
       cursor = page.nextCursor ?? undefined; ++count
     } while (cursor)
     expect(count).toBeGreaterThan(1); expect(value).toEqual(mixed.original.envelope.channelQuote)
-    expect(await f.rpc.call('agent.input.inspect', { key: mixed.receipt.key })).toEqual(beforeRead)
+    const { sourceNow: _afterTime, ...afterRead } = await f.rpc.call('agent.input.inspect', { key: mixed.receipt.key })
+    expect(afterRead).toEqual(beforeRead)
     const huge = await received('900', 900, long + short)
     expect(parseAgentMuxMessagePrefix(huge.wire)).toMatchObject({ body: '' })
-    expect(huge.wire).toContain('--field body'); expect(Buffer.byteLength(huge.wire)).toBeLessThan(16 * 1024)
+    expect(channelInputMessageId(huge.wire)).toBe(huge.input.messageId)
+    expect(huge.wire).toContain(renderAmuxProtocol('channel-input', 'reference', { field: 'body', purpose: getAmuxProtocolTemplate('channel-input', 'body-needed') }))
+    expect(Buffer.byteLength(huge.wire)).toBeLessThan(16 * 1024)
     expect(huge.original.envelope.body).toBe(long + short)
     // Even a native admitted MID reference and complete field reading cannot claim the quote was provided inline.
     expect(huge.original.envelope.channelQuote!.range.from?.messageId).toBe(mode === 'native' ? '700' : '600')

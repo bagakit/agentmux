@@ -1,3 +1,5 @@
+import { channelInputMessageId } from '../../core/src/agent-message-input.js'
+import { getAmuxProtocolTemplate, renderAmuxProtocol } from '../../core/src/amux-protocol.js'
 import { readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -32,12 +34,17 @@ it('original owner process restart retains unknown/waiting frozen wire and conti
   await submit('waiting-message', 'immediate')
   const waiting = await until(() => client.readAgentInputMailbox({ agentSessionId: session.agentSessionId, maxBytes: 1024 * 1024 }), v => v.items.length === 2, 'original pending recipe')
   expect((await client.inspectAgentInput({ key: key('waiting-message') }))!.status).toBe('waiting')
-  expect(JSON.stringify(waiting)).toContain('representation'); expect(JSON.stringify(waiting)).toContain('--field body')
+  const bodyReminder = renderAmuxProtocol('channel-input', 'reference', { field: 'body', purpose: getAmuxProtocolTemplate('channel-input', 'body-needed') })
+  expect(JSON.stringify(waiting)).toContain('representation')
+  expect(JSON.stringify(waiting)).toContain(bodyReminder)
   const first = (await client.readMessage({ messageId: 'unknown-message', field: 'body', maxBytes: 4096 }))!
   expect(first.entry.kind).toBe('fragment'); expect(first.nextCursor).toBeTruthy()
   const reads = async () => (await readFile(witness, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line).text)
   await until(reads, rows => rows.length === 1, 'one original input wire')
-  const sent = await reads(); expect(sent[0]).toContain('--field body'); expect(Buffer.byteLength(sent[0])).toBeLessThan(16 * 1024)
+  const sent = await reads()
+  expect(channelInputMessageId(sent[0])).toBe('unknown-message')
+  expect(sent[0]).toContain(bodyReminder)
+  expect(Buffer.byteLength(sent[0])).toBeLessThan(16 * 1024)
   const owner = h.owner, pid = h.ownerProcess.pid
   await client.dispose(); await h.stopOwner(); await rm(join(h.env.AGENTMUX_STATE_DIRECTORY!, 'input-failure'))
   // A new formatter threshold is actually loaded only by the reopened owner.

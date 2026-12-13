@@ -1,3 +1,4 @@
+import { useFixturePtyInput } from './pty-input.js'
 import { expect, vi } from 'vitest'
 import { join } from 'node:path'
 import { resolve } from 'node:path'
@@ -36,7 +37,6 @@ export async function channelContextFixture(cleanup: Array<() => void | Promise<
   cleanup.push(f.close)
   await writeFile(join(f.root, 'native.jsonl'), JSON.stringify({ type: 'user', sessionId: 'context-native', uuid: 'original-before-binding', message: { role: 'user', content: 'Existing original work' } }) + '\n')
   vi.spyOn(f.client, 'connect').mockResolvedValue()
-  vi.spyOn(f.client.providers.get('claude'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
   let outcome: 'admitted' | 'unknown' = 'admitted'
   const nativeSend = vi.fn(async (prompt: string, plan: core.AgentNativePromptInputPlan) => {
     const key = nativeInputCorrelationKey(plan.clientCorrelation!)!
@@ -48,13 +48,14 @@ export async function channelContextFixture(cleanup: Array<() => void | Promise<
     return { outcome: 'admitted' as const, turnId: 'original-native-turn' }
   })
   if (mode === 'native') {
+    vi.spyOn(f.client.providers.get('claude'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
     const actor = { protocolId: 'fixture-native-protocol', actorId: 'context-actor', lifecycleOperationId: 'original-launch', token: 'a'.repeat(64), launch: { command: 'claude', args: [] } }
     const original = (await f.store.readMetadata('original-agent'))!
     await f.store.compareAndSwapMetadata(original, { ...original, nativeActor: actor }); await f.inner.registry.load('local')
     f.inner.kernel.status = vi.fn(async id => ({ ...f.run(id), pid: 1234 }))
     f.client.providers.get('claude').prepareNativeInput = async (_input, source) => ({ plan: { kind: 'native-rpc', protocolId: actor.protocolId, actorId: actor.actorId,
       sourceId: JSON.stringify([source.providerId, source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' }, assertCurrent: async () => {}, send: nativeSend, dispose: async () => {} })
-  }
+  } else await useFixturePtyInput(f)
   const spatial = new core.AgentMuxSpatialStateStore(join(f.root, 'spatial.json'))
   await spatial.commit({ expectedRevision: 0, graph: { spaces: [{ spaceId: 'space', kind: 'topic', name: 'Original', hostId: 'local', directoryPath: f.root, projectId: 'project' }], zones: [{ zoneId: 'zone', workspaceId: 'workspace', kind: 'directory', hostId: 'local', directoryPath: f.root, branch: null }], tabs: [{ tabId: 'tab', zoneId: 'zone', workspaceId: 'workspace', name: null, regionIds: ['region'] }], regions: [{ regionId: 'region', tabId: 'tab', kind: 'agent', agentSessionId: 'original-agent', runId: null, execution: { hostId: 'local', cwd: f.root } }], bindings: [{ zoneId: 'zone', spaceId: 'space' }], layouts: { workspace: createWorkspaceLayout('group', ['tab']) }, tabLayouts: { tab: { root: { type: 'leaf', regionId: 'region' }, activeRegionId: 'region' } }, resources: {} } })
   const desktopPath = join(f.root, 'desktop.sock')
@@ -67,7 +68,7 @@ export async function channelContextFixture(cleanup: Array<() => void | Promise<
   const forwarded: Array<{ method: string; signal?: AbortSignal; params: unknown }> = []
   const hosted = await connectHostedAgentMux({ rpc: hostRpc, forwardRpc: (method, params, context = {}) => {
     forwarded.push({ method, params, ...(context.signal ? { signal: context.signal } : {}) })
-    return hostRpc.call(method, params, { ...(context.runtimeFence ? { runtimeFence: context.runtimeFence } : {}), ...(context.signal ? { signal: context.signal } : {}) })
+    return hostRpc.call(method, params, { ...(context.caller ? { credentials: context.caller } : {}), ...(context.runtimeFence ? { runtimeFence: context.runtimeFence } : {}), ...(context.signal ? { signal: context.signal } : {}) })
   } }); cleanup.push(() => hosted.dispose())
   const clients = () => [{ hostId: 'local', client: hosted }]
   const nativeRows: ReturnType<typeof feishuHistoryMessage>[] = [], transport = feishuHistoryTransport(nativeRows)

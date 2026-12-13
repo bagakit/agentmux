@@ -20,6 +20,9 @@ function record(path, bytes, transformed = bytes) {
 export async function resolve(specifier, context, next) {
   if (specifier === '@agentmux/identity/runtime-source') return {
     url: pathToFileURL(pathResolve(root, 'packages/identity/dist/runtime-source.js')).href, shortCircuit: true }
+  // The CommonJS terminal runtime is copied next to the compiled entry.
+  if (specifier === '@agentmux/terminal-semantics/headless') return {
+    url: pathToFileURL(pathResolve(root, 'packages/terminal-semantics/dist/headless.js')).href, shortCircuit: true }
   const match = specifier.match(/^@agentmux\/([^/]+)(.*)$/u)
   if (match) {
     const directory = pathResolve(root, 'packages', match[1]), manifest = pathResolve(directory, 'package.json')
