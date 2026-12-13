@@ -614,7 +614,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
               </> : savedPermissions && savedPermissions.executorId === undefined
                 ? 'Launch permissions saved for supported executors.'
                 : 'Saves launch permissions for supported, saved executors. Other edits stay in the draft.'}</span>
-              <button className="small-button" disabled={saving} onClick={() => void enableYolo()}>Enable YOLO for supported executors</button>
+              <button className="small-button" disabled={saving} onClick={() => void enableYolo()}><ThemeStatusUnrestrictedIcon size={13} /> Enable YOLO for supported executors</button>
             </div> : null}
             {bulkPermissionError ? <details className="settings-bulk-conflict">
               <summary>Conflict details</summary>
