@@ -12,7 +12,8 @@ import { grantSelection } from './grantReview'
 import { SourceGuide } from './SourceGuide'
 import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
 import { ConversationTitle, sourceKey } from './ContextConversation'
-import { ContextRange, parseRange, RangeLabel } from './ContextRange'
+import { CollectionRange, SavedSpan } from './CollectionRange'
+import { parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
 import { humanConnectorName, humanConnectorPage, larkCli, larkDocument } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
@@ -138,13 +139,13 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
   const checkHint = pendingRange ? 'Read one page of the pending date range. Regular collection keeps its place.'
     : document ? 'Check the most recent edit. No document text is read.'
     : more ? 'Read the next page for the same period. A page can be empty even when more are available.'
-    : 'Read one page. The first regular check starts 24 hours back. Later checks resume from saved progress.'
+    : 'Read one page. The first regular check starts 7 days back. Later checks resume from saved progress.'
   return <SourceHintScope.Provider value={item.displayName || source.channelId}>
     <li data-personal-source={source.channelId} data-just-saved={!!receipt || undefined}>
     {receipt && <p role="status" className="source-receipt">
       {receipt.existing ? 'Already saved' : 'Saved source'}
       {receipt.existing ? '. Settings and progress are unchanged.' :
-        enabled && !continuous && item.collectedAt === null && !issue && (document ? '. Choose Collect now to check the latest edit.' : '. Choose Collect now to read the last 24 hours.')}
+        enabled && !continuous && item.collectedAt === null && !issue && (document ? '. Choose Collect now to check the latest edit.' : '. Choose Collect now to start with the last 7 days.')}
     </p>}
     <div className="context-line">
       <div className="source-row-title">
@@ -164,6 +165,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       {item.collectedAt === null ? 'No successful check yet' : 'Last successful check ' + new Date(item.collectedAt).toLocaleString()}
       {document && ' · Latest edit only'}{more && ' · More available'}
     </p>
+    <SavedSpan span={item.savedSpan} />
     {range && <p>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
     {issue && <p role="alert">{issue}</p>}
     {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
@@ -182,7 +184,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
           onClick={() => collect({ restartWindow: true })}>Restart this window</SourceAction>}
         {pendingRange ? <SourceAction detail="Review before stopping this date range. Saved records and regular progress stay in place."
           aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</SourceAction> :
-          !document && enabled && item.coverage !== 'partial' && <SourceAction detail="Read one page between two dates, including dates older than 24 hours. Regular progress is unchanged."
+          !document && enabled && item.coverage !== 'partial' && <SourceAction detail="Choose any start and end time or fill the last 7 or 30 days. Read one page at a time. Regular progress is unchanged."
           aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
         <SourceAction detail={tool === 'history' ? 'Close the local history viewer.' : 'Read saved records on this Host without contacting the platform.'}
           aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</SourceAction>
@@ -221,9 +223,9 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       </div>}
       {tool === 'history' && <SourceHistory source={source} />}
       {tool === 'range' && <div className="context-detail">
-        <h3>Collect an earlier period</h3>
-        <p>Read one page for these dates. Regular collection keeps its place.</p>
-        <ContextRange value={draft} onChange={setDraft} />
+        <h3>Collect a custom date range</h3>
+        <p>Choose any start and end time or edit a preset. Each check reads one page. Regular progress is unchanged.</p>
+        <CollectionRange value={draft} onChange={setDraft} />
         <div className="context-actions">
           <Button variant="primary" disabled={changed || !requested} onClick={() => requested && collect({ range: requested })}>Collect date range</Button>
           <Button onClick={() => choose()}>Cancel</Button>
@@ -427,8 +429,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         !visible.size && !adding && <p>{query.trim() ? 'No matching sources on this page.' : after ? 'No more sources.' : 'Add a source from a personal account to get started.'}</p>}
       {!!visible.size && <details className="context-home">
         <summary>What does a check cover?</summary>
-        <p>The first regular chat check looks back 24 hours to limit the initial import. Later checks resume at the saved position. Each check reads one page. A successful check can return no records. Counts apply to that page only.
-          Changes include withdrawals. Platform history can have gaps. For older chats, check earlier dates where supported.</p>
+        <p>The first regular chat check starts 7 days back. Later checks resume at the saved position. Each check reads one page. A successful check can return no records. Counts apply to that page only.
+          Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
       <ul>{[...rows].map(([key, item]) =>
         <SourceRow key={key} initial={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}

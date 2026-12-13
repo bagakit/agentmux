@@ -72,7 +72,7 @@ export function GrantLimits({ read, available, history, documents }: {
   return <>
     <p>{limits[read]}</p>
     {available && <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync or Hook runs.'
-      : 'Includes shared history. Live chat collection starts with the last 24 hours.'}</p>}
+      : 'Includes shared history. The first live chat check starts 7 days back. Later checks resume from saved progress.'}</p>}
   </>
 }
 

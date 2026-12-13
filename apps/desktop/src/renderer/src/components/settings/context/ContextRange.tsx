@@ -3,13 +3,15 @@ import type { ContextRange as Range } from '@agentmux/core'
 
 export type RangeDraft = { from: string; to: string }
 
+export function localDateTime(time: number) {
+  return new Date(time - new Date(time).getTimezoneOffset() * 60000).toISOString().slice(0, -1)
+}
+
 // A datetime-local field can name a skipped clock time. Date.parse alone silently shifts it forward.
 function endpoint(value: string) {
-  const date = new Date(value)
-  const time = date.getTime()
+  const time = Date.parse(value)
   if (!Number.isFinite(time)) return NaN
-  const local = new Date(time - date.getTimezoneOffset() * 60000).toISOString()
-  return local.startsWith(value) ? time : NaN
+  return localDateTime(time).startsWith(value) ? time : NaN
 }
 
 export function parseRange(value: RangeDraft): Range | undefined {
@@ -18,7 +20,7 @@ export function parseRange(value: RangeDraft): Range | undefined {
   return from >= 0 && to > from ? { from, to } : undefined
 }
 
-function formatEndpoint(time: number) {
+export function formatEndpoint(time: number) {
   return new Date(time).toLocaleString(undefined, {
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
     ...(time % 60000 && { second: '2-digit' }), ...(time % 1000 && { fractionalSecondDigits: 3 }),

@@ -1,0 +1,13 @@
+.source-saved-span {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.source-saved-span strong { color: var(--text); font-weight: 550; }
+.source-saved-span__times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-4);
+}
