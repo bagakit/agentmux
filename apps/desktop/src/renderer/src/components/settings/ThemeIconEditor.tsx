@@ -1,13 +1,45 @@
 import { Button } from '@agentmux/client-ui/components/Button'
-import { createElement, useEffect, useId, useState } from 'react'
+import { createElement, memo, useCallback, useEffect, useId, useState } from 'react'
 import { ComposerTextarea, NativeSelect, SearchInput } from '@agentmux/client-ui/input'
-import { getSemanticIconCatalog, iconShapes, ICON_GLYPHS, type IconGlyphId, type IconShape, type SemanticIconId } from '@agentmux/client-ui/icons'
+import { getSemanticIconCatalog, iconShapes, ICON_GLYPHS, type IconShape, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { iconAssetSchema, type ThemeDocument, type ThemeIconAsset } from '@agentmux/client-ui/theme'
 
 const catalog = getSemanticIconCatalog()
-function Drawing({ shapes, style, size = 24 }: { shapes: readonly IconShape[]; style: ThemeDocument['iconStyle']; size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={style.strokeWidth} strokeLinecap={style.linecap} strokeLinejoin={style.linejoin} aria-hidden="true" focusable="false">{shapes.map(([tag, attributes], key) => createElement(tag, { ...Object.fromEntries(Object.entries(attributes).map(([name, value]) => [name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()), value])), key }))}</svg>
+const meanings = catalog.icons.map(icon => ({
+  ...icon,
+  search: `${icon.id} ${icon.label} ${icon.description} ${icon.defaultGlyph}`.toLowerCase()
+}))
+
+// Draft previews use inline geometry so they never replace the live window's sprite.
+function reactAttribute(name: string) {
+  if (name.startsWith('data-') || name.startsWith('aria-')) return name
+  return name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
 }
+
+const Drawing = memo(function Drawing({ shapes, style, size = 24 }: {
+  shapes: readonly IconShape[]; style: ThemeDocument['iconStyle']; size?: number
+}) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth={style.strokeWidth} strokeLinecap={style.linecap} strokeLinejoin={style.linejoin}
+    aria-hidden="true" focusable="false">
+    {shapes.map(([tag, attributes], key) => {
+      const props = Object.fromEntries(Object.entries(attributes).map(([name, value]) => [reactAttribute(name), value]))
+      return createElement(tag, { ...props, key })
+    })}
+  </svg>
+})
+
+const Meaning = memo(function Meaning({ icon, asset, style, selected, onSelect }: {
+  icon: typeof meanings[number]; asset: ThemeIconAsset | undefined; style: ThemeDocument['iconStyle']
+  selected: boolean; onSelect: (id: SemanticIconId) => void
+}) {
+  return <button type="button" className="theme-icon-editor__meaning" aria-label={`Edit ${icon.id}`}
+    aria-pressed={selected} onClick={() => onSelect(icon.id)}>
+    <Drawing shapes={iconShapes(icon.id, asset && { [icon.id]: asset })} style={style} size={20} />
+    <span><strong>{icon.label}</strong><code>{icon.id}</code></span>
+    {asset ? <span className="theme-icon-editor__badge">Edited</span> : null}
+  </button>
+})
 
 /** Edits data-only geometry; every actual consumer keeps its own action and accessible name. */
 export function ThemeIconEditor({ draft, onChange, onValidation }: {
@@ -24,9 +56,22 @@ export function ThemeIconEditor({ draft, onChange, onValidation }: {
   const pathId = useId()
   const pathError = raw[selected]?.error
   const asset = draft.icons[selected]
-  const meaning = catalog.icons.find(icon => icon.id === selected)!
-  const matches = catalog.icons.filter(icon => (!group || icon.groupId === group) && (!modified || Boolean(draft.icons[icon.id])) && `${icon.id} ${icon.label} ${icon.description} ${icon.defaultGlyph}`.toLowerCase().includes(query.trim().toLowerCase()))
-  const glyphs = catalog.glyphs.filter(id => id.includes(glyphQuery.trim().toLowerCase()))
+  const select = useCallback((id: SemanticIconId) => {
+    setSelected(id)
+    setLibrary(false)
+    setGlyphQuery('')
+  }, [])
+  const meaning = meanings.find(icon => icon.id === selected)!
+  const drawingName = asset?.kind === 'paths' ? 'Custom paths' : asset?.glyph ?? meaning.defaultGlyph
+  const term = query.trim().toLowerCase()
+  const matches = meanings.filter(icon => {
+    if (group && icon.groupId !== group) return false
+    const override = draft.icons[icon.id]
+    if (modified && !override) return false
+    return icon.search.includes(term) || (override?.kind === 'glyph' && override.glyph.includes(term))
+  })
+  const glyphTerm = glyphQuery.trim().toLowerCase()
+  const glyphs = library ? catalog.glyphs.filter(id => id.includes(glyphTerm)) : []
   useEffect(() => { onValidation(Object.entries(raw).filter(([, item]) => item.error).map(([id, item]) => `${id}: ${item.error}`).join('; ')) }, [raw, onValidation])
   function replace(value: ThemeIconAsset | undefined) {
     const icons = { ...draft.icons }
@@ -44,29 +89,42 @@ export function ThemeIconEditor({ draft, onChange, onValidation }: {
   }
   return <section className="theme-icon-editor" aria-label="Semantic icon editor">
     <div className="theme-icon-editor__heading"><h3>Semantic icons</h3><span>{catalog.icons.length} meanings · {Object.keys(draft.icons).length} modified</span></div>
-    <p className="settings-hint">Choose a meaning, then change its drawing across Desktop and Mobile. Meanings sharing a default drawing can be edited separately. Brand and provider identities keep their own marks.</p>
+    <p className="settings-hint">Changes apply to this meaning across Desktop and Mobile, even when other meanings use the same drawing.</p>
     <div className="theme-icon-editor__filters">
-      <div className="theme-icon-editor__search"><span>Find a meaning</span><SearchInput aria-label="Find semantic icon" clearLabel="Clear semantic icon search" value={query} onValueChange={setQuery} placeholder="Close, file, status, activity…" /></div>
+      <div className="theme-icon-editor__search"><span>Find a meaning</span><SearchInput aria-label="Find semantic icon" clearLabel="Clear semantic icon search" value={query} onValueChange={setQuery} placeholder="Search by meaning, ID or drawing…" /></div>
       <label><span>Function</span><NativeSelect aria-label="Semantic icon group" value={group} onChange={event => setGroup(event.target.value)}><option value="">All functions</option>{catalog.groups.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</NativeSelect></label>
       <label className="theme-icon-editor__modified"><input type="checkbox" checked={modified} onChange={event => setModified(event.target.checked)} /><span>Modified only</span></label>
     </div>
     <div className="theme-icon-editor__workspace">
       <div className="theme-icon-editor__inventory">
-        <div className="theme-icon-editor__count" role="status">{matches.length} meanings{group ? ` · ${catalog.groups.find(item => item.id === group)?.label}` : ''}</div>
+        <div className="theme-icon-editor__count" role="status">{matches.length} {matches.length === 1 ? 'meaning' : 'meanings'}{group ? ` · ${catalog.groups.find(item => item.id === group)?.label}` : ''}</div>
         <div className="theme-icon-editor__meanings" role="group" aria-label="Semantic icon meanings">
-          {matches.map(icon => <button type="button" key={icon.id} className="theme-icon-editor__meaning" aria-label={`Edit ${icon.id}`} aria-pressed={selected === icon.id} onClick={() => { setSelected(icon.id); setLibrary(false); setGlyphQuery('') }}>
-            <Drawing shapes={iconShapes(icon.id, draft.icons)} style={draft.iconStyle} size={20} />
-            <span><strong>{icon.label}</strong><code>{icon.id}</code></span>
-            {draft.icons[icon.id] ? <span className="theme-icon-editor__badge">Edited</span> : null}
-          </button>)}
+          {matches.map(icon => <Meaning key={icon.id} icon={icon} asset={draft.icons[icon.id]}
+            style={draft.iconStyle} selected={selected === icon.id} onSelect={select} />)}
           {!matches.length ? <div className="theme-icon-editor__empty"><p>No meanings match these filters.</p><Button type="button" onClick={() => { setQuery(''); setGroup(''); setModified(false) }}>Clear filters</Button></div> : null}
         </div>
       </div>
       <div className="theme-icon-editor__detail" aria-label="Selected semantic icon">
-        <header><h4>{meaning.label}</h4><code>{selected}</code><p>{meaning.description}</p></header>
+        <header>
+          <h4>{meaning.label}</h4><code>{selected}</code>
+          <p>{meaning.description}</p>
+        </header>
         <div className="theme-icon-editor__comparison">
-          <div><span>Default</span><Drawing shapes={iconShapes(selected)} style={draft.iconStyle} /><code>{meaning.defaultGlyph}</code></div>
-          <div><span>Current</span><div className="theme-icon-editor__sizes">{[16, 24].map(size => <span key={size}><Drawing shapes={iconShapes(selected, draft.icons)} style={draft.iconStyle} size={size} /><small>{size}px</small></span>)}</div><code>{asset?.kind === 'paths' ? 'Custom paths' : asset?.kind === 'glyph' ? asset.glyph : meaning.defaultGlyph}</code></div>
+          {[
+            { label: 'Default', name: meaning.defaultGlyph, shapes: iconShapes(selected) },
+            { label: 'Current', name: drawingName, shapes: iconShapes(selected, draft.icons) }
+          ].map(({ label, name, shapes }) => {
+            return <div key={label}>
+              <span>{label}</span>
+              <div className="theme-icon-editor__sizes">
+                {[14, 24].map(size => <span key={size}>
+                  <Drawing shapes={shapes} style={draft.iconStyle} size={size} />
+                  <small>{size}px</small>
+                </span>)}
+              </div>
+              <code>{name}</code>
+            </div>
+          })}
         </div>
         <div className="theme-icon-editor__drawing-actions">
           <Button type="button" aria-expanded={library} onClick={() => setLibrary(value => !value)}>Choose a drawing</Button>
@@ -74,7 +132,7 @@ export function ThemeIconEditor({ draft, onChange, onValidation }: {
         </div>
         {library ? <div className="theme-icon-editor__library">
           <div className="theme-icon-editor__search"><span>Drawing library · {glyphs.length}</span><SearchInput aria-label="Find icon drawing" clearLabel="Clear icon drawing search" value={glyphQuery} onValueChange={setGlyphQuery} placeholder="Search drawings, e.g. circle-play" /></div>
-          <div className="theme-icon-editor__glyphs" role="group" aria-label="Icon drawing library">{glyphs.map(id => <button type="button" key={id} title={id} aria-label={`Use ${id}`} aria-pressed={asset?.kind === 'glyph' && asset.glyph === id} onClick={() => replace({ kind: 'glyph', glyph: id as IconGlyphId })}><Drawing shapes={ICON_GLYPHS[id]} style={draft.iconStyle} /><span>{id}</span></button>)}</div>
+          <div className="theme-icon-editor__glyphs" role="group" aria-label="Icon drawing library">{glyphs.map(id => <button type="button" key={id} title={id} aria-label={`Use ${id}`} aria-pressed={asset?.kind === 'glyph' && asset.glyph === id} onClick={() => replace({ kind: 'glyph', glyph: id })}><Drawing shapes={ICON_GLYPHS[id]} style={draft.iconStyle} /><span>{id}</span></button>)}</div>
           {!glyphs.length ? <p className="settings-hint">No drawings match this search.</p> : null}
         </div> : null}
         <details className="theme-icon-editor__advanced" open={asset?.kind === 'paths' || Boolean(raw[selected]) ? true : undefined}>
@@ -90,6 +148,6 @@ export function ThemeIconEditor({ draft, onChange, onValidation }: {
       <label><span>Line ends</span><NativeSelect aria-label="Theme icon line ends" value={draft.iconStyle.linecap} onChange={event => onChange(draft.icons, { ...draft.iconStyle, linecap: event.target.value as ThemeDocument['iconStyle']['linecap'] })}>{(['round', 'square', 'butt'] as const).map(id => <option key={id}>{id}</option>)}</NativeSelect></label>
       <label><span>Line joins</span><NativeSelect aria-label="Theme icon line joins" value={draft.iconStyle.linejoin} onChange={event => onChange(draft.icons, { ...draft.iconStyle, linejoin: event.target.value as ThemeDocument['iconStyle']['linejoin'] })}>{(['round', 'miter', 'bevel'] as const).map(id => <option key={id}>{id}</option>)}</NativeSelect></label>
     </div>
-    <p className="settings-hint">Drawings keep each control’s action, accessible name and click target. Enable “Preview in this window” above to try your draft on actual controls; save to apply it to connected clients.</p>
+    <p className="settings-hint">Enable “Preview in this window” to try the drawing on actual controls.</p>
   </section>
 }
