@@ -166,3 +166,86 @@ it('identifies the reader using the connector sender identity without changing t
   expect(dom.container.textContent).not.toContain('Edited')
   expect(history).toHaveBeenCalledWith({ source: chat, recent: true, limit: 20 })
 })
+
+const metadata: HumanSource = { ...item, retention: 'metadata', coverage: 'unknown' }
+const details = { retained: 'metadata' as const, text: '' }
+const reviewButton = () => [...dom.container.querySelectorAll<HTMLButtonElement>('.hi-log button')]
+  .find(button => button.textContent === 'Choose dates to import')
+
+it('explains a details-only page once and reveals exact Hook and thread records without a platform read', async () => {
+  const onImport = vi.fn()
+  const hit = { receiptId: 21, at: 7500, event: 'group', status: 'completed', subscriptionId: 'releases' } as const
+  history.mockResolvedValue({ source, events: [
+    row('reply', 6, { ...details, parentId: root, senderId: 'Lee', hooks: [hit] }),
+    row(root, 5, details),
+    row('other', 4, details)
+  ], next: null })
+  const render = (collecting: boolean) => dom.render(<MessageTimeline item={metadata} collected={false}
+    onImport={onImport} collecting={collecting} />)
+  await render(true)
+  expect(messages()).toEqual([])
+  expect(dom.container.textContent).toContain('3 messages loaded')
+  expect(dom.container.textContent).toContain('1 with Hook activity')
+  expect(reviewButton()?.disabled).toBe(true)
+  await render(false)
+  expect(onImport).not.toHaveBeenCalled()
+  await act(async () => reviewButton()!.click())
+  expect(onImport).toHaveBeenCalledTimes(1)
+  await dom.click('.hi-log button[aria-expanded="false"]')
+  expect(messages()).toHaveLength(3)
+  expect(dom.container.querySelector('.hi-hook')?.textContent).toContain('Batch #21')
+  await dom.click('.hi-open-thread')
+  expect(thread()?.textContent).toContain('Lee')
+  expect(thread()?.textContent).toContain('releases')
+  await dom.click('[aria-label="Back to messages"]')
+  await dom.click('.hi-log button[aria-expanded="true"]')
+  expect(messages()).toEqual([])
+  await dom.click('.hi-toolbar [aria-pressed="false"]')
+  expect(messages()).toEqual(['Metadata only'])
+  expect(dom.container.querySelector('.hi-hook')?.textContent).toContain('Batch #21')
+  await dom.click('.hi-toolbar [aria-pressed="true"]')
+  await write('Lee')
+  expect(messages()).toEqual(['Metadata only'])
+  await write('absent')
+  expect(dom.container.textContent).toContain('No matches')
+  await write('')
+  expect(messages()).toEqual([])
+  expect(methods).toEqual(['context.history'])
+})
+
+it('keeps earlier pages reachable and immediately surfaces saved text in a mixed archive', async () => {
+  history.mockResolvedValueOnce({ source, events: [row('latest', 7, details)], next: 7 })
+    .mockResolvedValueOnce({ source, events: [row('older', 6)], next: null })
+  await dom.render(<MessageTimeline item={metadata} collected={false} onImport={vi.fn()} />)
+  expect(dom.container.textContent).toContain('1 message loaded')
+  await dom.click('.hi-earlier')
+  expect(messages()).toEqual(['message older', 'Metadata only'])
+  expect(reviewButton()).toBeUndefined()
+  expect(methods).toEqual(['context.history', 'context.history'])
+})
+
+it.each([
+  [row('doc', 1, { ...details, kind: 'document' }), 'Document edited'],
+  [row('removed', 1, { ...details, deleted: true }), 'Deleted message']
+] as const)('does not hide non-chat or removed records: %s', async (event, expected) => {
+  history.mockResolvedValue({ source, events: [event], next: null })
+  await dom.render(<MessageTimeline item={metadata} collected={false} onImport={vi.fn()} />)
+  expect(messages()).toEqual([expected])
+  expect(reviewButton()).toBeUndefined()
+})
+
+it('keeps the details visible when the source is paused and no import is available', async () => {
+  history.mockResolvedValue({ source, events: [row('paused', 1, details)], next: null })
+  await dom.render(<MessageTimeline item={{ ...metadata, enabled: false }} collected={false} />)
+  expect(messages()).toEqual(['Metadata only'])
+  expect(reviewButton()).toBeUndefined()
+})
+
+it('offers review of an unfinished page instead of promising a new date range', async () => {
+  const onImport = vi.fn()
+  history.mockResolvedValue({ source, events: [row('partial', 1, details)], next: null })
+  await dom.render(<MessageTimeline item={{ ...metadata, coverage: 'partial' }} collected={false} onImport={onImport} />)
+  expect(reviewButton()).toBeUndefined()
+  expect(dom.container.textContent).toContain('Review pending import')
+  expect(onImport).not.toHaveBeenCalled()
+})
