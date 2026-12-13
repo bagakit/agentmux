@@ -35,13 +35,17 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
         throw new AgentMuxError('Collect on demand. Only dated local history can be shared for this connector.', 'CONTROL_PERMISSION_DENIED')
       return channel
     },
+    canPreviewImages(adapterId: string) {
+      const channel = resolve(adapterId)
+      return !!channel?.resource && !!channel.messageParts
+    },
     canCollectTopic(adapterId: string) {
       const channel = resolve(adapterId)
       return !!channel?.collectTopic && channel.capabilities?.includes('topic-history')
     },
-    messageParts(adapterId: string, event: ContextSignal) {
+    messageParts(adapterId: string, event: ContextSignal, rich = false) {
       if (event.deleted || event.retained || event.kind === 'document') return
-      return resolve(adapterId)?.messageParts?.(event)
+      return resolve(adapterId)?.messageParts?.(event, rich)
     },
     selfSenderId({ adapterId, accountId }: ContextSource) {
       return resolve(adapterId)?.selfSenderId?.(accountId)

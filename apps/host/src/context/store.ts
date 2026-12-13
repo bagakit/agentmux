@@ -9,6 +9,8 @@ import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { hitVersionIndex } from '../automation-rules.js'
 import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
+import { PersonalPeople } from './human/people.js'
+import { PersonalImagePreviews } from './human/image-previews.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
 import { appendSignals, personalSignal, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
@@ -97,8 +99,15 @@ function writeIdentity(path: string, value: string) {
 export class ContextStore {
   private database?: DatabaseSync
   private closed = false
+  private previews?: PersonalImagePreviews
+  get images() {
+    if (this.quotaBytes !== undefined) return undefined
+    return this.previews ??= new PersonalImagePreviews(this.db)
+  }
   private thumbnails?: ConversationAvatars
   get avatars() { return this.thumbnails ??= new ConversationAvatars(this.db, this.sources, this.quotaBytes) }
+  private participants?: PersonalPeople
+  get people() { return this.participants ??= new PersonalPeople(this.db, this.sources, this.quotaBytes) }
   private personal?: PersonalSources
   get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this)) }
   private journal?: AutomationJournal
@@ -106,7 +115,7 @@ export class ContextStore {
     return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.runContextPage.bind(this))
   }
   constructor(private readonly path: string, private readonly quotaBytes?: number) {}
-  close() { this.closed = true; this.database?.close() }
+  close() { this.closed = true; this.participants?.close(); this.database?.close() }
   get exists() { return !!this.database || !!statSync(this.path,{throwIfNoEntry:false}) || !!statSync(identityPath(this.path),{throwIfNoEntry:false}) }
   private get db() {
     if (this.closed) throw new AgentMuxError('Reopen the original User Context owner.', 'CONTROL_UNAVAILABLE')

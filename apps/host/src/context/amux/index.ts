@@ -1,6 +1,6 @@
 import { withoutLabels } from '../human/signals.js'
 import { messageResource } from '../human/message-resource.js'
-import { AgentMuxError, isHumanSourceMethod, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
+import { AgentMuxError, legacyContextParts, isHumanSourceMethod, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -45,10 +45,13 @@ export class ContextMux implements UserContextPort {
   receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
 
-  private describeSource<T extends HumanSource>(saved: T): T {
+  private describeSource<T extends HumanSource>(saved: T, rich = false): T {
     const backgroundSource = this.adapters.backgroundSource(saved.source)
     const selfSenderId = this.adapters.selfSenderId(saved.source)
-    return { ...saved, ...(this.adapters.canCollectTopic(saved.source.adapterId) && {canCollectTopic:true as const}), ...(backgroundSource && { backgroundSource }), ...(selfSenderId && { selfSenderId }) }
+    return { ...saved,
+      ...(rich && { canReadRichHistory: true as const }),
+      ...(rich && this.adapters.canPreviewImages(saved.source.adapterId) && { canPreviewImages: true as const }),
+      ...(this.adapters.canCollectTopic(saved.source.adapterId) && {canCollectTopic:true as const}), ...(backgroundSource && { backgroundSource }), ...(selfSenderId && { selfSenderId }) }
   }
 
   private saveSource(settings: UserContextParamsMap['context.source'], origin?: UserContextParamsMap['context.background-source']) {
@@ -132,12 +135,12 @@ export class ContextMux implements UserContextPort {
         return { adapterId: channel.adapterId, accountId }
       }
       case 'context.sources': {
-        const { source, after, previews, order } = input as UserContextParamsMap['context.sources']
+        const { source, after, previews, order, rich } = input as UserContextParamsMap['context.sources']
         let budget = 256 * 1024
         const preview = (row: HumanSource) => {
           const avatarDataUrl = previews && this.store.avatars.read(row.source, budget)
           if (avatarDataUrl) budget -= avatarDataUrl.length
-          return { ...this.describeSource(row), ...(avatarDataUrl && { avatarDataUrl }) }
+          return { ...this.describeSource(row, rich), ...(avatarDataUrl && { avatarDataUrl }) }
         }
         if (!source) {
           const page = this.store.sources.list(after, previews, order)
@@ -163,15 +166,17 @@ export class ContextMux implements UserContextPort {
         const page = this.store.history(request)
         if (!request.bodies) return page
         const events = page.events.map(event => {
-          const parts = !event.truncated && this.adapters.messageParts(page.source.adapterId, event)
-          return { ...withoutLabels(event), ...(parts && { parts }) }
+          const parts = !event.truncated && this.adapters.messageParts(page.source.adapterId, event, request.rich)
+          return { ...withoutLabels(event), ...(parts && { parts: request.rich ? parts : legacyContextParts(parts) }) }
         })
-        return { ...page, events }
+        const people = request.rich ? this.store.people.read(page.source, page.events) : undefined
+        return { ...page, events, ...(people?.length && { people }) }
       }
       case 'context.item': {
-        const item = this.store.item(input as UserContextParamsMap['context.item'])
-        const parts = this.adapters.messageParts(item.source.adapterId, item.event)
-        return { ...item, event: withoutLabels(item.event), ...(parts && { parts }) }
+        const request = input as UserContextParamsMap['context.item']
+        const item = this.store.item(request)
+        const parts = this.adapters.messageParts(item.source.adapterId, item.event, request.rich)
+        return { ...item, event: withoutLabels(item.event), ...(parts && { parts: request.rich ? parts : legacyContextParts(parts) }) }
       }
       case 'context.resource': {
         const request = input as UserContextParamsMap['context.resource']
