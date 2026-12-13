@@ -13,15 +13,19 @@ export type TerminalLiveOutputChunk = {
 
 type TerminalOutput = Extract<AgentMuxClientEvent, { type: 'terminal-output' }>
 
+/** Private admission facts survive snapshot rebuilds and suffix views. */
+type QueueMetadata = { replyProfile?: AgentMuxTerminalReplyProfile; packed?: true }
+
 /** Retain only original byte views and their Native ownership through admission and repair. */
 export function terminalLiveOutputChunk(event: Pick<TerminalOutput, 'dataBytes' | 'evidence' | 'terminalReplies'>): TerminalLiveOutputChunk {
   const { dataBytes, terminalReplies } = event
   const { startByte, endByte } = event.evidence.outputByteRange
-  const chunk: TerminalLiveOutputChunk = { dataBytes, startByte, endByte }
+  const chunk: TerminalLiveOutputChunk & QueueMetadata = { dataBytes, startByte, endByte }
   if (terminalReplies) {
     const { queryEndBytes, cancelBytes } = terminalReplies
     if (queryEndBytes === null) chunk.unclassifiedNativeReplies = terminalReplies.profile
     else {
+      chunk.replyProfile = terminalReplies.profile
       chunk.queryEndBytes = queryEndBytes
       if (cancelBytes?.length) chunk.cancelBytes = cancelBytes
     }
@@ -140,12 +144,18 @@ function chunkBytes(chunk: TerminalLiveItem): number {
 }
 
 type LiveNode = {
-  item: TerminalLiveItem
+  item: TerminalLiveItem & QueueMetadata
   bytes: number
   previous: LiveNode | null
   next: LiveNode | null
   afterSnapshot: LiveNode | null
   queued: boolean
+}
+
+function compactable({ item, bytes }: LiveNode): (TerminalLiveOutputChunk & QueueMetadata) | undefined {
+  if ('dataBytes' in item && !item.packed && item.queryEndBytes?.length === 0 &&
+    !item.cancelBytes?.length && item.unclassifiedNativeReplies === undefined &&
+    bytes > 0 && bytes === item.dataBytes.byteLength) return item
 }
 
 /** One pending queue. Admission/removal work follows newly added/removed items, not backlog size. */
@@ -154,6 +164,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
   private tail: LiveNode | null = null
   private firstOrdinary: LiveNode | null = null
   private lastSnapshot: LiveNode | null = null
+  private compactFrom: LiveNode | null = null
   private bytes = 0
   private ordinaryCount = 0
   private count = 0
@@ -181,6 +192,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
     if (this.tail) this.tail.next = node
     else this.head = node
     this.tail = node
+    this.compactFrom ??= node
     this.count += 1
     this.bytes += node.bytes
     if ('snapshot' in item) this.lastSnapshot = node
@@ -192,6 +204,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
   }
 
   private remove(node: LiveNode): void {
+    if (this.compactFrom === node) this.compactFrom = node.next
     if (node.previous) node.previous.next = node.next
     else this.head = node.next
     if (node.next) node.next.previous = node.previous
@@ -217,14 +230,59 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
     return before(left) === before(right)
   }
 
+  /** Free item slots with at most one batch of raw bytes. Skip examined boundaries
+   * on subsequent admissions, including when there is nothing safe to combine. */
+  private compactOneBatch(): void {
+    const limit = Math.min(this.limit, TERMINAL_LIVE_OUTPUT_BATCH_BYTES)
+    while (this.compactFrom?.next) {
+      const first = this.compactFrom
+      const item = compactable(first)
+      this.compactFrom = first.next
+      if (!item) continue
+      let bytes = first.bytes, endByte = item.endByte
+      let parts: Uint8Array[] | undefined
+      while (this.compactFrom && bytes + this.compactFrom.bytes <= limit) {
+        const next = compactable(this.compactFrom)
+        if (!next || next.startByte !== endByte || next.replyProfile !== item.replyProfile) break
+        parts ??= [item.dataBytes]
+        parts.push(next.dataBytes)
+        endByte = next.endByte
+        bytes += this.compactFrom.bytes
+        this.remove(this.compactFrom)
+      }
+      if (!parts) continue
+      first.item = { ...item, endByte, dataBytes: joinTerminalByteSpans(parts, bytes), packed: true }
+      this.bytes += bytes - first.bytes
+      first.bytes = bytes
+      return
+    }
+  }
+
+  private trimPrefix(node: LiveNode, remaining: number): number {
+    const item = node.item as TerminalLiveOutputChunk
+    const endByte = item.startByte + remaining
+    node.item = { ...item, dataBytes: item.dataBytes.subarray(remaining), startByte: endByte }
+    node.bytes -= remaining
+    this.bytes -= remaining
+    return endByte
+  }
+
   /** Keep the newest ordinary item; Runtime replay, not client trimming, owns missing history. */
   admit(item: TerminalLiveItem): number {
     this.append(item)
+    if (this.ordinaryCount > MAX_LIVE_ITEMS) this.compactOneBatch()
     let droppedBytes = 0
     let droppedGeometry: LiveNode | null = null
     // Synthetic seeds have their own Runtime bound and are never raw-backlog victims.
     while (this.ordinaryCount > 1 && (this.bytes > this.limit || this.ordinaryCount > MAX_LIVE_ITEMS)) {
       const dropped = this.firstOrdinary!
+      // A few extra bytes must not force replay of an entire packed batch.
+      const excess = this.bytes - this.limit
+      if (dropped.item.packed && this.ordinaryCount <= MAX_LIVE_ITEMS && excess < dropped.bytes) {
+        this.trimPrefix(dropped, excess)
+        droppedBytes += excess
+        break
+      }
       this.remove(dropped)
       droppedBytes += dropped.bytes
       if ('size' in dropped.item) droppedGeometry = dropped
@@ -257,7 +315,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
   /** Snapshot cuts inspect pending work once; they do not add a second queue owner. */
   admitSnapshot(snapshot: TerminalByteSnapshot, mode: SnapshotAdmission = 'replace-covered'): void {
     const retained = admitTerminalLiveSnapshot([...this], snapshot, mode)
-    this.head = this.tail = this.firstOrdinary = this.lastSnapshot = null
+    this.head = this.tail = this.firstOrdinary = this.lastSnapshot = this.compactFrom = null
     this.bytes = this.ordinaryCount = this.count = 0
     for (const item of retained) this.append(item)
   }
@@ -287,11 +345,8 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
       if (node.bytes > remaining) {
         // Keep the suffix in this same queue node. Views preserve exact bytes (including split
         // UTF8/ANSI) and a later snapshot/admission still sees its real remaining byte range.
-        const endByte = item.startByte + remaining
+        const endByte = this.trimPrefix(node, remaining)
         batch.push({ ...item, dataBytes: item.dataBytes.subarray(0, remaining), endByte })
-        node.item = { ...item, dataBytes: item.dataBytes.subarray(remaining), startByte: endByte }
-        node.bytes -= remaining
-        this.bytes -= remaining
         break
       }
       bytes += node.bytes
