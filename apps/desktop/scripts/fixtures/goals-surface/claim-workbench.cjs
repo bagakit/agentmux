@@ -4,6 +4,24 @@ const { createHash } = require('node:crypto')
 // Host-shaped preview inputs enter the normal App. All navigation below uses its rendered controls.
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, keyEscape, debuggerSession }) => {
   const query = selector => `document.querySelector(${JSON.stringify(selector)})`
+  const readReportPreview = async (selector, expectedTitle) => {
+    const facts = await evaluate(`(() => {
+      const box = ${selector}
+      const detail = box.querySelector('.goal-time-reading')
+      const rect = box.getBoundingClientRect()
+      return { title: box.querySelector('strong').textContent, time: detail.querySelector('time').dateTime,
+        summary: detail.querySelector('.goal-time-reading__note').textContent, actor: detail.querySelector('.goal-time-reading__byline').textContent,
+        outcome: detail.querySelector('.goal-time-reading__facts').textContent,
+        visible: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+          box.scrollHeight <= box.clientHeight + 1 && box.scrollWidth <= box.clientWidth + 1 && detail.getBoundingClientRect().bottom <= rect.bottom }
+    })()`)
+    assert.equal(facts.title, expectedTitle)
+    assert.match(facts.summary, /^The original identities and saved content/u)
+    assert.match(facts.actor, /Atlas.*plan-worker-session/u)
+    assert.match(facts.outcome, /1\/1 reported met/u)
+    assert.ok(facts.visible, JSON.stringify(facts))
+    return facts
+  }
   const timelineOnly = process.env.AGENTMUX_GOAL_EXECUTION_TIMELINE_CAPTURE === '1'
   if (process.env.AGENTMUX_GOAL_TIMELINE_VIEWPORT_CAPTURE === '1') {
     const timeline = '[data-goal-execution-time]'
@@ -74,6 +92,8 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
         })
       })()`)
       assert.ok(heights.length > 6 && heights.every(item => item.height === heights[0].height && item.height <= 36 && item.inside), JSON.stringify(heights))
+      assert.ok(await evaluate(`${query(strip)}.getBoundingClientRect().left >= ${query(filmButton)}.getBoundingClientRect().right - 1`),
+        'The report film is on the output side of its original event')
       await capture(`${width}-${theme}-timeline-inline`, width, { direct: true })
       const scrub = async (index, fraction = index ? .78 : .22) => {
         const cursor = await evaluate(`(() => {
@@ -130,6 +150,8 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await waitFor(`${readyStills} === 2`)
       await evaluate(`Promise.all(${query('.timeline-film-popup')}.getAnimations({subtree: true}).map(animation => animation.finished.catch(() => {})))`)
       await paint()
+      const context = await readReportPreview(popup, 'Agree on the recovery contract')
+      assert.equal(Date.parse(context.time), Number(await evaluate(`${query(filmButton)}.dataset.timelineAt`)))
       const clip = await evaluate(`(() => {
         const box = ${query(previewFrame(1))}.getBoundingClientRect()
         return { x: Math.round(box.x), y: Math.round(box.y), width: Math.floor(box.width), height: Math.floor(box.height) }
@@ -193,7 +215,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await waitFor(`!${query(details)} && document.activeElement === ${query(filmButton)}`)
       await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
       result.observations.push({ scene: 'report-film', width, theme, source: 'Isolated App screenshots via a bounded file transport fixture',
-        revisions: [brief.revision, schedule.revision], order: [0, 1, 0, 1, 0], reads: 2, midway, reduced, steps, writes, clip, changed, original: 'reply:outline' })
+        revisions: [brief.revision, schedule.revision], order: [0, 1, 0, 1, 0], context, reads: 2, midway, reduced, steps, writes, clip, changed, original: 'reply:outline' })
       const history = '.goal-execution-time__history'
       const summary = history + ' > summary'
       const before = await evaluate('goalsSpace.facts()')
@@ -687,13 +709,17 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const tab = () => key('Tab', 9)
     await evaluate(`${query('[data-goal-execution-time]')}.scrollIntoView({block:'center'})`)
     await paint()
-    const summary = bar + ' .goal-execution-time__bar-summary'
+    const summary = bar + ' .goal-execution-time__clip-heading'
     const focusSummary = observed + ' .goal-execution-time__activity-focus'
     const barEvidence = await evaluate(`(() => { const bar = ${query(bar)}, label = ${query(summary)};
       const request = ${query(width === 1260 ? bar + ' .goal-execution-time__clip-copy' : observed + ' .goal-execution-time__short-request')};
       const recap = ${query(point + ' .goal-execution-time__recap')}, track = recap.closest('.goal-execution-time__track');
       const box = recap.closest('.goal-execution-time__milestone').getBoundingClientRect(), bounds = track.getBoundingClientRect();
-      return { text: label.textContent, visible: Boolean(label.getClientRects().length), inkFits: label.scrollWidth <= label.clientWidth,
+      const plan = ${query('[data-goal-planned-period]')};
+      return { text: bar.textContent, title: bar.title, accessible: bar.getAttribute('aria-label'), planTitle: plan.title,
+        planText: plan.textContent, planCopy: plan.querySelector('.goal-execution-time__clip-copy').textContent,
+        planVisible: plan.querySelector('.goal-execution-time__clip-copy').clientWidth > 80,
+        requestOutside: Boolean(bar.dataset.outside),
         request: request.textContent, requestVisible: request.clientWidth > 60 && request.clientHeight > 0,
         sameLine: Math.abs(label.getBoundingClientRect().y - request.getBoundingClientRect().y) < 4 &&
           label.getBoundingClientRect().right <= request.getBoundingClientRect().left,
@@ -704,9 +730,14 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
           }),
         fraction: bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width,
         fill: getComputedStyle(bar).backgroundColor, planStyle: getComputedStyle(${query('[data-goal-planned-period]')}).borderTopStyle } })()`)
-    assert.equal(barEvidence.text, width === 1260 ? '1m25s observed' : '12.0s observed')
-    assert.equal(barEvidence.visible, width === 1260)
-    assert.equal(barEvidence.inkFits, true)
+    const durationText = width === 1260 ? '1m25s' : '12.0s'
+    assert.equal(barEvidence.text, barEvidence.request)
+    assert.ok(barEvidence.title.includes('Observed activity · ' + durationText))
+    assert.equal(barEvidence.accessible, barEvidence.title)
+    assert.equal(barEvidence.planText, barEvidence.planCopy)
+    assert.ok(barEvidence.planText.trim() && barEvidence.planTitle.includes(barEvidence.planText))
+    assert.equal(barEvidence.planVisible, true)
+    assert.equal(barEvidence.requestOutside, width === 620)
     assert.equal(barEvidence.request, 'Restore tabs, splits and the original selection.')
     assert.equal(barEvidence.requestVisible, true, JSON.stringify(barEvidence))
     if (width === 1260) assert.equal(barEvidence.sameLine, true, JSON.stringify(barEvidence))
@@ -753,7 +784,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     await enter()
     await waitFor(`document.activeElement === ${query(observedButton)} && ${query(observedButton)}.matches(':focus-visible')`)
     await paint()
-    assert.equal(await evaluate(`Boolean(${query(focusSummary)}.getClientRects().length) && ${query(focusSummary)}.textContent`), barEvidence.text)
+    assert.equal(await evaluate(`Boolean(${query(focusSummary)}.getClientRects().length) && ${query(focusSummary)}.textContent`), durationText + ' observed')
     if (width === 620) await capture(`${width}-${theme}-${scene}-short-focus`, width)
     const preview = '[role="tooltip"]'
     const hoverPreview = `[...document.querySelectorAll(${JSON.stringify(preview)})].find(element => element.textContent.includes('Worker report saved'))`
@@ -762,7 +793,9 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     await hover(point)
     await waitFor(`Boolean(${hoverPreview}?.getBoundingClientRect().width && getComputedStyle(${hoverPreview}).visibility === 'visible')`)
     assert.match(await evaluate(`${hoverPreview}.textContent`), /Report recorded.*plan-worker-session.*Worker report saved/su)
-    await capture(`${width}-${theme}-${scene}-event-preview`, width)
+    const context = await readReportPreview(hoverPreview, 'Keep every unsent draft')
+    assert.equal(Date.parse(context.time), Number(await evaluate(`${query(point)}.dataset.timelineAt`)))
+    await capture(`${width}-${theme}-${scene}-event-preview`, width, { direct: true })
     await hitControl(point)
     await waitFor(`document.activeElement === ${query(details + ' h4')} && Boolean(${query(openEventRecord)})`)
     assert.match(await evaluate(`${query(details)}.innerText`), /Report recorded.*reply:drafts.*The original identities/su)
@@ -797,7 +830,12 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     assert.equal(overlap.sameTime, true)
     assert.ok(overlap.firstBottom <= overlap.secondTop && Math.min(overlap.firstHeight, overlap.secondHeight) >= 24,
       'Each original event has its own menu target')
-    await capture(`${width}-${theme}-${scene}-group-preview`, width)
+    assert.match(await evaluate(`${query(menu + ' .goal-time-menu-heading')}.textContent`), /Preserve terminal reading.*Atlas/u)
+    assert.equal(await evaluate(`(() => {
+      const copy = ${query(keyboardPoint)}.querySelector('small')
+      return copy.innerText.endsWith('during live output.') && copy.scrollWidth <= copy.clientWidth + 1 && copy.scrollHeight <= copy.clientHeight + 1
+    })()`), true, 'The grouped report shows the complete short note')
+    await capture(`${width}-${theme}-${scene}-group-preview`, width, { direct: true })
     await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
     await waitFor(`!${query(menu)}`)
     async function touch(selector) {
@@ -825,7 +863,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     await waitFor(`document.activeElement === ${query(group)}`)
     assert.deepEqual(await evaluate('goalsSpace.facts()'), before)
     result.observations.push({ scene, width, theme, dispatch: 'attempt:workspace', report: 'attempt:drafts', normal, hovered, barEvidence,
-      hoverCapturedWithPseudoState: true, eventPreview: true, exactEventReturn: true, keyboardOpened: true, touchOpened: true, overlap })
+      hoverCapturedWithPseudoState: true, eventPreview: true, context, exactEventReturn: true, keyboardOpened: true, touchOpened: true, overlap })
   }
   if (timelineOnly) return
   for (const [width, theme] of [[1600, 'dark'], [620, 'light']]) {

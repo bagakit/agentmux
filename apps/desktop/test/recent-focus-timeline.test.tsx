@@ -5,7 +5,9 @@ import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectConversationRecords } from '@agentmux/core/conversation'
-import { focusClipCues, matchFocusClipCues } from '../src/renderer/src/lib/focus-work-clips'
+import { focusClipDetails } from '../src/renderer/src/lib/focus-timeline-event-facts'
+import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
+import { focusClipCues, matchFocusClipCues, focusClipStory, focusMessageCues, type FocusClipCue } from '../src/renderer/src/lib/focus-work-clips'
 import { compactCapturedTimeline } from '../src/renderer/src/lib/captured-timeline-presentation'
 import { createFocusClipSelector, createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import type { SessionSnapshot, AgentTimelineItem } from '../src/shared/contracts.js'
@@ -61,8 +63,12 @@ describe('Recent Focus timeline', () => {
     const bands = container.querySelectorAll<HTMLElement>('.recent-focus__working')
     expect(bands).toHaveLength(1)
     expect(bands[0]!.style.left).toBe('0%')
-    expect(bands[0]!.querySelector('b')?.textContent).toBe('5h00m00s')
-    expect(bands[0]!.textContent).toContain('Now')
+    expect(bands[0]!.textContent).toBe('Working')
+    expect(bands[0]!.querySelector('time')).toBeNull()
+    await act(async () => (bands[0] as HTMLButtonElement).focus())
+    const reading = document.getElementById(bands[0]!.getAttribute('aria-describedby')!)!
+    expect(reading.querySelector('.recent-focus__event-kind strong')?.textContent).toBe('5h00m00s')
+    expect(reading.querySelector('.recent-focus__event-time')?.textContent).toContain('Now')
     expect(container.querySelector('[data-focus-timeline-id="two"] .recent-focus__working')).toBeNull()
   })
 
@@ -152,6 +158,35 @@ describe('Recent Focus timeline', () => {
     expect(result?.frames?.map(item => item.key)).toEqual(['first', '0', '1', '2', '3', '4'])
     expect(load).not.toHaveBeenCalled()
     expect(matchFocusClipCues([span], [caption, frame(11, 'boundary')], 12).get(span)?.frames).toBeUndefined()
+  })
+
+  it('keeps distinct image messages addressable and labels their own frames while scrubbing the same interval', () => {
+    const load = vi.fn(async () => null)
+    const cue = (recordId: string, at: number, source: FocusClipCue['source'], ...keys: string[]): FocusClipCue => ({
+      recordId, runId: 'one', at, source, text: recordId, image: !!keys.length,
+      ...(keys.length && { frames: keys.map(key => ({ key, label: key, load })) })
+    })
+    const input = cue('compare', 2, 'Query', 'a', 'b'), second = cue('zoom', 3, 'Query', 'c')
+    const response = cue('zoomed view', 4, 'Reply', 'd')
+    const cues = [cue('auto', 1, 'Keyframe', 'snapshot'), input, second, response]
+    const indexed = focusMessageCues(cues)
+    expect([...indexed.keys()]).toEqual(['compare', 'zoom', 'zoomed view'])
+    expect(focusClipStory([indexed.get('zoom')!])?.frames?.map(f => f.key)).toEqual(['c'])
+    const clip = focusClipStory(cues)!
+    expect(clip.text).toBe('zoomed view')
+    expect(focusClipStory([input, { ...response, attachmentOnly: true }])?.text).toBe('compare')
+    expect(clip.cover).toEqual({ source: 'Query', slots: [1, 2, 3] })
+    expect(clip.frames?.map(f => f.key)).toEqual(['snapshot', 'a', 'b', 'c', 'd'])
+    const details = focusClipDetails(clip, createFocusTimeFormatters('UTC'))
+    expect(details.lines?.map(line => [line.source, line.text, line.count])).toEqual([['Query', 'compare', 2], ['Reply', 'zoomed view', 1]])
+    expect(details.frames?.[3]?.label).toContain('zoom')
+    expect(details.frames?.[4]?.label).toContain('Reply')
+    expect(focusClipStory([cue('plain question', 1, 'Query'), response])?.cover).toEqual({ source: 'Reply', slots: [0] })
+    expect(focusClipStory([response, cue('equal time', 4, 'Query', 'last')])?.cover).toEqual({ source: 'Query', slots: [1] })
+    expect(focusClipStory([cues[0]!])?.cover?.source).toBe('Keyframe')
+    const crowded = focusClipStory([cues[0]!, cue('large', 3, 'Query', '1', '2', '3', '4', '5', '6'), response])!
+    expect(crowded.frames?.map(f => f.key)).toEqual(['1', '2', '3', '4', '5', 'd'])
+    expect(load).not.toHaveBeenCalled()
   })
 
   it('resolves adjacent boundaries and Run overlaps, ignores gaps and never borrows a future or unrelated recap', () => {
@@ -266,6 +301,37 @@ describe('Recent Focus timeline', () => {
     await act(async () => vi.advanceTimersByTime(60_000)); expect(range()).toEqual([old - 18 * HOUR_MS, old + 6 * HOUR_MS]); expect(onSelect).not.toHaveBeenCalled()
     await click('Return to current focus window'); expect(range()).toEqual([NOW + 60_000 - 18 * HOUR_MS, NOW + 60_000 + 6 * HOUR_MS])
     expect(container.querySelector('[aria-label="Focus window size"]')!.textContent).toBe('30m1h2h4h6h8h12h18h24h1.5d2d')
+  })
+
+  it('gives each visible image prompt a source-specific preview and opens its own message even without work history', async () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    const source = (id: string) => ({ providerId: 'codex', nativeSessionId: 'native-' + id })
+    vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+    const history = vi.spyOn(api.sessions, 'historyPage').mockImplementation(async ({ agentSessionId }) => ({
+      agentSessionId, source: source(agentSessionId), items: [], nextCursor: null
+    }))
+    const photo = (id: string, at: number) => ({ ...message(id, 'one', at), authorHuman: true as const,
+      content: id + ' @' + _hygiene_fixturePath('film-owner') + '/.agentmux/pasted/' + id + '.png' })
+    const items = [photo('before', NOW - 2 * HOUR_MS), photo('after', NOW - HOUR_MS)]
+    useAppStore.setState({ sessions: [agent('one')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    await agentCardConversationFixture(control => source(control.agentSessionId))
+    const onSelect = vi.fn()
+    await render(onSelect, [], 'one')
+    const markers = () => [...container.querySelectorAll<HTMLButtonElement>('.recent-focus__message[data-image-source="Query"]')]
+    await waitForConversation(() => expect(markers().length).toBe(2))
+    const before = history.mock.calls.length, second = markers()[1]!
+    expect(markers().map(m => m.dataset.messageRawId)).toEqual(['before', 'after'])
+    await act(async () => second.focus())
+    const preview = document.querySelector('[role="tooltip"].recent-focus__event-preview')!
+    expect(preview.querySelector('[data-cue-source="Query"] p')?.textContent).toBe('after')
+    expect(preview.querySelector('.timeline-film-screen')).not.toBeNull()
+    expect(preview.textContent).not.toContain('.agentmux/pasted')
+    expect(history.mock.calls.length).toBe(before)
+    expect(onSelect).not.toHaveBeenCalled()
+    await act(async () => second.click())
+    expect(document.querySelector('[role="dialog"][aria-label="Message"]')?.textContent).toContain('after')
   })
 
   it('places original messages at creation, previews without selection and selects the exact recipient on click', async () => {

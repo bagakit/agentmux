@@ -1045,7 +1045,9 @@
     "automation-delivery": "apps/desktop/test/arrangement-ipc-input-cut.test.ts",
     "automation-session": "apps/desktop/test/continuous-progress-panel.test.tsx",
     "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx",
-    "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx"
+    "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx",
+    "focus-message-markers": "apps/desktop/test/focus-timeline-marker-layout.test.tsx",
+    "focus-timeline-hover": "apps/desktop/test/focus-timeline-current-hover.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1181,6 +1183,8 @@
       "focus-navigation-preview",
       "focus-timeline-order",
       "focus-timeline-cost",
+      "focus-message-markers",
+      "focus-timeline-hover",
       "timeline-film-budgets",
       "conversation-page-retry",
       "conversation-view-admission",
@@ -1473,6 +1477,8 @@
       "focus-navigation-preview",
       "focus-timeline-order",
       "focus-timeline-cost",
+      "focus-message-markers",
+      "focus-timeline-hover",
       "timeline-film-budgets",
       "focus-card-identity",
       "conversation-page-retry",
@@ -1701,5 +1707,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "50623fb3eea5dfa3034ba918bf373e75e9e935c55ecb6152503090ebfc21f257"
+  "revision": "9212ac1e1500fc21d8f05f62a7ecd6037ca0b8d9bd9d4884e9117a260c069fd2"
 }

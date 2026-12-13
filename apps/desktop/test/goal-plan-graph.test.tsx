@@ -162,6 +162,52 @@ describe('Goal plan graph', () => {
     expect(await frames[1]!.load()).toBeNull()
   })
 
+  it('keeps the original task, author and reported outcomes visible on plain and illustrated report previews', async () => {
+    const illustrated = reported('api')
+    const plain = reported('docs')
+    illustrated.report!.grounding.checks.push({ criterionId: 'ui', outcome: 'unknown', note: '', evidence: [{
+      kind: 'file', revision: 'sha256:' + '2'.repeat(64), resource: {
+        hostId: 'local', workspaceId: 'proof', workspacePath: fixturePath('proof'), zoneId: 'zone',
+        zonePath: fixturePath('proof'), path: 'preview.png'
+      }
+    }] })
+    const read = vi.spyOn(api.files, 'readPreview')
+    seed(goal({ plan: plan(nodes), delegations: [illustrated, plain] }))
+    await dom.render(<GlobalBoardSurface />)
+    const point = (id: string) => graph()!.querySelector<HTMLButtonElement>(
+      `[data-goal-time-row="d-${id}"] [data-goal-time-event="Report recorded"]`)!
+    const film = point('api')
+    const strip = film.querySelector('.timeline-film-strip')!
+    expect(strip.previousElementSibling?.textContent).toBe('Delivered api')
+    const preview = () => document.querySelector('.goal-time-reading')
+    expect(preview()).toBeNull()
+    await act(async () => {
+      film.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))
+      await new Promise(resolve => setTimeout(resolve, 190))
+    })
+    const photo = document.querySelector('.timeline-film-popup')!
+    expect(photo.textContent).toContain('Node api')
+    expect(photo.textContent).toContain('Delivered api')
+    expect(photo.textContent).toContain('worker-api · local')
+    expect(photo.textContent).toContain('1/2 reported met · 1 unknown')
+    expect(photo.textContent).not.toContain('gap')
+    expect(photo.querySelector('time')?.dateTime).toBe(new Date(illustrated.report!.submittedAt).toISOString())
+    expect(document.querySelectorAll('[role="tooltip"] .goal-time-reading')).toHaveLength(1)
+    await act(async () => film.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' })))
+    expect(photo.isConnected).toBe(false)
+    await act(async () => {
+      point('docs').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 340))
+    })
+    const text = preview()!.closest('[role="tooltip"]')!
+    expect(text.textContent).toContain('Node docs')
+    expect(text.textContent).toContain('Delivered docs')
+    expect(text.textContent).toContain('worker-docs · local')
+    expect(text.textContent).toContain('1/1 reported met')
+    expect(text.textContent).not.toContain('Delivered api')
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('keeps a direct film shortcut and every original time when a long plan compresses a whole attempt', async () => {
     const original = reported('api')
     original.report!.grounding.checks[0]!.evidence = [{
@@ -257,7 +303,10 @@ describe('Goal plan graph', () => {
     expect(group.dataset.timelineAt).toBe(String(original.reviewedAt))
     const review = async (index: number) => {
       const menu = await openGoalMenu(group)
+      expect(menu.querySelector('.goal-time-menu-heading')?.textContent).toContain('Node api')
+      expect(menu.querySelector('.goal-time-menu-heading')?.textContent).toContain('worker-api')
       const points = [...menu.querySelectorAll<HTMLElement>('[data-goal-time-event="Changes requested"]')]
+      expect(points.map(el => el.querySelector('small')?.textContent)).toEqual([original.note, newer.note])
       expect(points).toHaveLength(2)
       expect(points.map(point => point.querySelector('time')?.dateTime)).toEqual([original, newer].map(item => new Date(item.reviewedAt).toISOString()))
       await act(async () => points[index]!.click())
@@ -966,7 +1015,10 @@ describe('Goal plan graph', () => {
     seed(goal({ status: 'done', plannedStartAt: 100, targetAt: 200, grounding: report }))
     await dom.render(<GlobalBoardSurface />)
     expect(graph()!.querySelector('[data-goal-finish-state="Closed with gaps"]')).not.toBeNull()
-    expect(graph()!.querySelector('[data-goal-planned-period] .goal-execution-time__bar-summary')?.textContent).toBe('Planned · 100ms')
+    const planned = graph()!.querySelector<HTMLElement>('[data-goal-planned-period]')!
+    expect(planned.textContent).toBe(goal({}).title)
+    expect(planned.title).toContain('Planned · 100ms')
+    expect(planned.getAttribute('aria-label')).toBe(planned.title)
     expect(graph()!.querySelector('[data-goal-observed-activity]')).toBeNull()
     await act(async () => seed(goal({ status: 'done', targetAt: 200, grounding: { ...report, acceptedAt: null } })))
     expect(graph()!.querySelector('[data-goal-finish-state="Unverified"]')).not.toBeNull()
@@ -1019,7 +1071,7 @@ describe('Goal plan graph', () => {
 })
 
 describe('plan graph projection helpers', () => {
-  it('uses an exact current activity observation and renders the measured duration on the original time axis', async () => {
+  it('keeps the exact activity span, prioritizes the request and exposes duration on inspection', async () => {
     const delegation = attempt('api', { preparedAt: 1_000, linkedAt: 2_000, requestText: 'Retain\n  the submitted task',
       text: 'Retain the submitted task with extra owner context' })
     const row = { execution: { kind: 'delegation' as const, operationId: delegation.operationId, hostId: 'local',
@@ -1038,7 +1090,9 @@ describe('plan graph projection helpers', () => {
     expect(timeline.querySelectorAll('[data-goal-observed-activity]')).toHaveLength(1)
     expect(bar.style.left).toBe('30%')
     expect(bar.style.width).toBe('30%')
-    expect(bar.querySelector('.goal-execution-time__bar-summary')?.textContent).toBe('3.0s observed')
+    expect(bar.textContent).toBe('Retain the submitted task')
+    expect(bar.title).toContain('Observed activity · 3.0s')
+    expect(bar.getAttribute('aria-label')).toBe(bar.title)
     expect(bar.querySelector('.goal-execution-time__clip-copy')?.textContent).toBe('Retain the submitted task')
     expect(bar.title).toContain('Retain the submitted task')
     expect(bar.title).not.toContain('extra owner context')
@@ -1046,7 +1100,8 @@ describe('plan graph projection helpers', () => {
     expect(original.querySelector('.goal-execution-time__task')?.getAttribute('title')).toContain(bar.title)
     expect(original.querySelector('[data-goal-time-open]')?.getAttribute('aria-label')).toContain('Observed activity · 3.0s')
     const planned = timeline.querySelector('[data-goal-planned-period]')!
-    expect(planned.querySelector('.goal-execution-time__bar-summary')?.textContent).toBe('Planned · 10.0s')
+    expect(planned.textContent).toBe(goal(demand).title)
+    expect(planned.getAttribute('aria-label')).toContain('Planned · 10.0s')
     expect(planned.querySelector('.goal-execution-time__clip-copy')?.textContent).toBe(goal(demand).title)
     expect(goalExecutionRows({ ...demand, delegations: [attempt('api', { preparedAt: 1_000, linkedAt: 2_000 })] })[0]?.active?.request).toBe('task')
     expect(timeline.querySelector('[data-goal-time-row="d-ui"] [data-goal-time-event="Report recorded"]')).not.toBeNull()

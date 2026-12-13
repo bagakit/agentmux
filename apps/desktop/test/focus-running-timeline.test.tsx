@@ -49,7 +49,7 @@ it('keeps a working Run at Now without any focus visit or captured message, with
   expect(work()!.dataset).toMatchObject({ runId: 'current-run', workingEnteredAt: String(NOW - HOUR_MS), workingThrough: String(NOW) })
   expect([work()!.style.left, work()!.style.width]).toEqual(['50%', '25%'])
   expect(work()!.getAttribute('aria-label')).toContain('Run start unknown')
-  expect(work()!.querySelector('b')!.textContent).toBe('1h00m00s')
+  expect(work()!.textContent).toBe('Working')
   await act(async () => work()!.focus())
   const preview = document.getElementById(work()!.getAttribute('aria-describedby')!)!
   expect(preview.dataset.eventKind).toBe('work')

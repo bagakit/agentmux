@@ -10,7 +10,7 @@ import { agentCardConversationFixture } from './helpers/agent-card-conversation-
 import { layoutTimelineMarkers, TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_MAX_OFFSET, TIMELINE_MARKER_SIZE } from '../src/renderer/src/lib/timeline-marker-layout'
 import { conversationAxis, clusterConversationAxis, speaksAsHuman } from '../src/renderer/src/lib/conversation-axis'
 import { ConversationAxis } from '../src/renderer/src/components/ConversationAxis'
-import { focusClipInsets, focusMessageMarkers } from '../src/renderer/src/lib/focus-message-markers'
+import { focusClipInsets, focusMessageMarkers, focusMessageVoice } from '../src/renderer/src/lib/focus-message-markers'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
 import type { RulerRecord } from '../src/renderer/src/lib/conversation-ruler'
 afterEach(() => { vi.unstubAllGlobals() })
@@ -148,7 +148,8 @@ describe('bounded local packing of original timeline authors',()=>{
   await expectCount(dom.container, '.recent-focus__message', 3)
   const group=dom.container.querySelector<HTMLButtonElement>('.recent-focus__message--group')!,single=dom.container.querySelector<HTMLButtonElement>('.recent-focus__message[data-message-raw-id="old-input"]')!
   expect(group.dataset.recordKind).toBe('mixed');expect(group.dataset.recordCount).toBe('2');expect(group.querySelector('.recent-focus__message-direction use')?.getAttribute('href')).toBe('#agentmux-icon-conversation.mixed');expect(group.querySelector('.recent-focus__message-avatar')).toBeNull()
-  expect(single.dataset.messageRawId).toBe('old-input');expect(single.querySelector('.recent-focus__message-avatar')).not.toBeNull();expect(single.querySelector('.recent-focus__message-direction svg')).not.toBeNull()
+  expect(single.dataset.messageRawId).toBe('old-input');expect(single.dataset.voice).toBe('user')
+  expect(single.querySelector('.recent-focus__voice-icon use')?.getAttribute('href')).toBe('#agentmux-icon-object.user')
   await act(async()=>single.dispatchEvent(new MouseEvent('mouseover',{bubbles:true})))
   await expectCount(document, '.recent-focus__message-preview[role=tooltip]', 1)
   const hover=document.querySelector('.recent-focus__message-preview[role=tooltip]')!,author=hover.querySelector('header strong')!.textContent!,caption=hover.querySelector('.recent-focus__message-caption')!.textContent!
@@ -166,6 +167,18 @@ describe('bounded local packing of original timeline authors',()=>{
 })
 
 describe('single-line Focus clip content', () => {
+  it('distinguishes the human, peer and answering Agent even when all three send identical text', () => {
+    const common = { agentSessionId: 's', status: 'complete' as const, title: 'Recorded message', content: 'Identical text' }
+    const projected = projectConversationRecords({ agentSessionId: 's', timeline: { agentSessionId: 's', revision: 1, items: [
+      { ...common, id: 'question', kind: 'user_message', source: 'user', createdAt: 10, updatedAt: 10, authorHuman: true },
+      { ...common, id: 'peer', kind: 'user_message', source: 'native-hook', createdAt: 20, updatedAt: 20, authorAgentSessionId: 'peer' },
+      { ...common, id: 'response', kind: 'assistant_message', source: 'native-hook', createdAt: 30, updatedAt: 30, authorAgentSessionId: 's' }
+    ] } })
+    expect(Object.fromEntries(projected.map(record => [record.rawId, focusMessageVoice(record)]))).toEqual({
+      question: 'user', peer: 'a2a', response: 'agent'
+    })
+  })
+
   it('fits the caption and film between the actual marker targets without moving their anchors', () => {
     const groups = focusMessageMarkers([100, 100, 380, 410, 950].map((recordedAt, index) =>
       ({ ...messages[0]!, id: String(index), recordedAt })), { start: 0, end: 1000 }, 1000)

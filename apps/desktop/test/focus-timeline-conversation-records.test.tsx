@@ -368,8 +368,10 @@ it('input and reply shapes stay distinct while a same-time mixed group is neutra
   try {
     expect(getComputedStyle(input).borderRadius).toBe('6px')
     expect(getComputedStyle(reply).borderRadius).toBe('6px')
-    expect(input.querySelector('[data-semantic-icon="conversation.incoming"]')).not.toBeNull()
-    expect(reply.querySelector('[data-semantic-icon="conversation.outgoing"]')).not.toBeNull()
+    expect(input.dataset.voice).toBe('a2a')
+    expect(input.querySelector('.recent-focus__voice-icon [data-semantic-icon="object.agent-messaging"]')).not.toBeNull()
+    expect(reply.dataset.voice).toBe('agent')
+    expect(reply.querySelector('.recent-focus__voice-icon [data-semantic-icon="object.agent"]')).not.toBeNull()
   } finally { style.remove() }
   const group = markers().find(node => node.dataset.recordCount === '3')!
   expect(group.dataset.recordKind).toBe('mixed'); expect(group.dataset.messageAuthor).toBeUndefined()

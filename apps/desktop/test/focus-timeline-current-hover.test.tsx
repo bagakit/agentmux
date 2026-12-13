@@ -18,6 +18,8 @@ import type { FocusContext } from '../src/renderer/src/lib/focus-context'
 import type { AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
 import { HOUR_MS } from '../src/renderer/src/lib/focus-time-window'
 import { composerDOM } from './helpers/composer-dom-fixture'
+import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
+import { waitForConversation } from './helpers/wait-for-conversation'
 
 const producer = _hygiene_fixtureData(JSON.parse(readFileSync('apps/desktop/scripts/fixtures/focus-timeline-hover-inspection/public-producer.json', 'utf8'))) as {
   schema: string; captured: AgentTimelineSnapshot; nativePage: AgentSessionHistoryPage; sessions: SessionSnapshot[]
@@ -34,20 +36,34 @@ const leave = async (node: HTMLElement, relatedTarget: EventTarget | null = null
 const click = async (node: HTMLElement) => act(async () => node.click())
 let page: MockInstance<typeof api.sessions.historyPage>, catalog: MockInstance<typeof api.sessions.historySources>, timeline: MockInstance<typeof api.sessions.timeline>, projector: MockInstance<typeof UserMessages.projectSessionUserMessages>, image: MockInstance<typeof api.ui.readPastedImage>
 const onSelect = vi.fn()
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); vi.setSystemTime(NOW)
   expect(producer.schema).toBe('agentmux.focus-author-public-producer.v1')
   const projected = UserMessages.projectSessionUserMessages({ agentSessionId: ID, timeline: producer.captured, historyPage: producer.nativePage })
   expect(projected.map(item => item.author.kind)).toEqual(['unknown', 'unknown', 'human', 'agent', 'unknown'])
   expect(new Set(projected.map(item => item.id)).size).toBe(5)
-  page = vi.spyOn(api.sessions, 'historyPage').mockResolvedValue(producer.nativePage)
-  catalog = vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
-  timeline = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(producer.captured)
+  // The execution MRU can select the sender while the actual main Context
+  // remains the recipient. Never answer that Reader with the recipient's page.
+  const source = (id: string) => id === ID ? producer.nativePage.source
+    : { providerId: producer.nativePage.source.providerId, nativeSessionId: 'native-' + id }
+  page = vi.spyOn(api.sessions, 'historyPage').mockImplementation(async ({ agentSessionId }) => agentSessionId === ID
+    ? producer.nativePage : { agentSessionId, source: source(agentSessionId), nextCursor: null, items: [] })
+  vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async ({ agentSessionId }) => ({
+    agentSessionId, source: source(agentSessionId), dispose() {}
+  }))
+  catalog = vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+  const sender: AgentTimelineSnapshot = { agentSessionId: producer.senderId, revision: 1, items: [{
+    id: 'sender-input', agentSessionId: producer.senderId, kind: 'user_message', status: 'complete', source: 'user',
+    createdAt: NOW - HOUR_MS, updatedAt: NOW - HOUR_MS, authorHuman: true, title: 'Sender prompt', content: 'Sender history'
+  }] }
+  timeline = vi.spyOn(api.sessions, 'timeline').mockImplementation(async ({ agentSessionId }) =>
+    agentSessionId === ID ? producer.captured : sender)
   image = vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
   projector = vi.spyOn(UserMessages, 'projectSessionUserMessages')
   onSelect.mockClear()
   useAppStore.setState({ config: producer.config, sessions: producer.sessions, agentNames: producer.agentNames,
-    timelines: { [ID]: producer.captured }, agentComposerDrafts: { [ID]: 'Keep this draft' }, agentFocus: { execution: { sessionId: ID, history: [] }, pmo: { sessionId: null } } })
+    timelines: { [ID]: producer.captured, [producer.senderId]: sender }, agentComposerDrafts: { [ID]: 'Keep this draft' }, agentFocus: { execution: { sessionId: ID, history: [] }, pmo: { sessionId: null } } })
+  await agentCardConversationFixture(control => source(control.agentSessionId))
 })
 // Restoring real time happens after composerDOM unmount has cancelled local timers.
 afterEach(() => vi.useRealTimers())
@@ -55,8 +71,17 @@ async function render(entries: AgentFocusHistoryEntry[] = [], currentId: string 
   const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts.map(context => ({ ...context, detail: context.id === ID ? 'Reviewing the timeline interaction' : context.detail }))
   const lanes = deriveFocusProjectLanes(contexts, producer.config).map(lane => ({ ...lane, summary: 'Topic summary from the already-read snapshot' }))
   await dom.render(<><input aria-label="Late active input" defaultValue="Keep input" /><RecentFocusTimeline entries={entries} currentSessionId={currentId} currentContext={main} contexts={contexts} lanes={lanes} onSelect={onSelect} /></>)
-  await wait(1)
+  await waitForConversation(() => {
+    const rawId = currentId === ID ? producer.captured.items[0]!.id : 'sender-input'
+    expect(dom.container.querySelector(`[data-focus-timeline-id="${currentId}"] .recent-focus__message[data-message-raw-id="${rawId}"]`)).not.toBeNull()
+  })
   expect(dom.container.querySelectorAll('.recent-focus__message').length).toBeGreaterThan(0)
+  // Markers arrive before the installed observer joins its initial source
+  // cuts. Establish the baseline after that handoff, before any user action.
+  await waitForConversation(() => expect(vi.mocked(api.conversation.observeConversation).mock.settledResults.at(-1)?.type).toBe('fulfilled'))
+  await wait(51)
+  await waitForConversation(() => expect(vi.mocked(api.conversation.readConversationChanges).mock.settledResults.at(-1))
+    .toMatchObject({ type: 'fulfilled', value: { agentSessionId: currentId, more: false } }))
 }
 function selectedBody() {
   const body = preview()!.querySelector<HTMLElement>('.recent-focus__message-body')!
@@ -67,7 +92,9 @@ function selectedBody() {
   expect(document.getSelection()!.toString()).toBe(BODY)
   return { body, range }
 }
-const counts = () => [page.mock.calls.length, catalog.mock.calls.length, timeline.mock.calls.length, projector.mock.calls.length]
+const counts = () => [page.mock.calls.length, catalog.mock.calls.length, timeline.mock.calls.length,
+  vi.mocked(api.conversation.readAgentConversation).mock.calls.length, vi.mocked(api.conversation.readConversationChanges).mock.calls.length,
+  projector.mock.calls.length]
 
 
 const eventTooltip = () => document.querySelector<HTMLElement>('.recent-focus__event-preview')
@@ -173,7 +200,7 @@ it('keeps unrelated output cheap and cancels hidden or collapsed late intent', a
   await wait(81);expect(eventTooltip()).not.toBeNull();expect(live()).toBe(target);expect(counts()).toEqual(before)
   await leave(target);await wait(161);await enter(target);await wait(100)
   await click(dom.container.querySelector<HTMLButtonElement>('[aria-label="Collapse focus history"]')!)
-  await wait(181);expect(eventTooltip()).toBeNull();expect(counts().slice(0,3)).toEqual(before.slice(0,3))
+  await wait(181);expect(eventTooltip()).toBeNull();expect(counts().slice(0,-1)).toEqual(before.slice(0,-1))
 })
 
 it('uses real Core work observations for a current hover without clipping its true start to the displayed window', async () => {
@@ -192,6 +219,6 @@ it('cancels hidden late event intent without any added source/page/resource read
  try{
   Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'})
   await act(async()=>document.dispatchEvent(new Event('visibilitychange')));await wait(200)
-  expect(eventTooltip()).toBeNull();expect(counts().slice(0,3)).toEqual(before.slice(0,3));expect(image).not.toHaveBeenCalled()
+  expect(eventTooltip()).toBeNull();expect(counts().slice(0,-1)).toEqual(before.slice(0,-1));expect(image).not.toHaveBeenCalled()
  }finally{if(original)Object.defineProperty(document,'visibilityState',original);else delete(document as unknown as {visibilityState?:string}).visibilityState}
 })
