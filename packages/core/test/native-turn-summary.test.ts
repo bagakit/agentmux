@@ -10,7 +10,9 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { consumeConversationWindowPage, projectConversationWindow, type AgentConversationReadPage } from '../src/conversation.js'
-import { normalizeSessionHistoryPage, SESSION_HISTORY_MAX_PAGE_BYTES } from '../src/session-history.js'
+import * as history from '../src/session-history.js'
+import * as adoption from '../src/native-input-adoption.js'
+import { readAgentSessionHistory } from '../src/session-history-reader.js'
 import { extractTurnUsage, parseTurnUsage } from '../src/agent-usage-transcript.js'
 import { usageTranscriptDecoder } from '../src/provider-usage.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -51,14 +53,14 @@ async function openedConversation(read: (cursor?: string) => Promise<AgentConver
   return conversationItems(cursor ? await read(cursor) : page)
 }
 
-async function fixture(providerId: 'codex' | 'claude', rows: unknown[] = []) {
+async function fixture(providerId: 'codex' | 'claude', rows: unknown[] = [], hostId = 'local') {
   const root = await mkdtemp(join(tmpdir(), 'amx-summary-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const path = join(root, 'original.jsonl'), storePath = join(root, 'sessions.json')
   await writeFile(path, jsonl(providerId === 'codex'
     ? [{ type: 'session_meta', payload: { id: nativeSessionId, cwd: root } }, ...rows] : rows))
   const store = new AgentMuxFileAgentSessionStore(storePath)
-  const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-agent-summary', hostId: 'local',
+  const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-agent-summary', hostId,
     providerId, executorId: providerId, workspacePath: root, run: { runId: 'original-ended-run' }, retiredRuns: [],
     createdAt: _newTailFixtureEpoch(0, 0, 1), updatedAt: _newTailFixtureEpoch(0, 0, 1), hookBindingId: 'original-binding', hookToken: 'original-token',
     nativeHandle: { kind: 'provider', providerId, sessionId: nativeSessionId, transcriptPath: path } }
@@ -243,7 +245,7 @@ it('uses the original assistant response once across multiple native blocks, wit
 
 it('keeps malformed optional metadata out of authority and retains valid fields and real zero', () => {
   const body = { id: 'original-record', turnId: 'exact-turn', kind: 'activity' as const, contentParts: [{ kind: 'text' as const, text: 'Original body' }] }
-  const read = (metrics: unknown) => normalizeSessionHistoryPage(source, { source, items: [{ ...body, metrics, turnOutcome: { status: 'completed' } }], nextCursor: null }, 1).items[0]!
+  const read = (metrics: unknown) => history.normalizeSessionHistoryPage(source, { source, items: [{ ...body, metrics, turnOutcome: { status: 'completed' } }], nextCursor: null }, 1).items[0]!
   const value = read({ scope: 'turn', durationMs: -1, usage: { inputTokens: 0, outputTokens: 'unknown', totalTokens: 17 } })
   expect(value.turnOutcome).toEqual({ status: 'completed' })
   expect(value.metrics).toEqual({ scope: 'turn', usage: { inputTokens: 0, totalTokens: 17 } })
@@ -253,7 +255,7 @@ it('keeps malformed optional metadata out of authority and retains valid fields 
   expect(read({ scope: 'turn', durationMs: 0 }).metrics).toEqual({ scope: 'turn', durationMs: 0 })
   expect(read({ scope: 'turn', usage: { outputTokens: Number.MAX_SAFE_INTEGER + 1 } }).metrics).toBeUndefined()
   // A bogus optional field cannot alone make the unchanged original history exceed its budget.
-  expect(read({ scope: 'turn', unexpected: 'x'.repeat(SESSION_HISTORY_MAX_PAGE_BYTES) }).contentParts).toEqual(body.contentParts)
+  expect(read({ scope: 'turn', unexpected: 'x'.repeat(history.SESSION_HISTORY_MAX_PAGE_BYTES) }).contentParts).toEqual(body.contentParts)
   const input = { hostId: 'local', agentSessionId: 'original-agent', source: 'native' as const }
   const wire = { ...input, revision: 'a'.repeat(64), availability: 'available', order: 'chronological-page', budgetBytes: 65536,
     nativeSource: source, nextCursor: null, items: [{ kind: 'item', item: { ...body, metrics: { scope: 'response', durationMs: -1 } } }] }
@@ -294,7 +296,20 @@ it('projects model usage through native history, RPC and CLI without shipping me
     timed(16000, { type: 'response_item', payload: { type: 'function_call_output', output: 'private-tool-result', call_id: 'a' } }),
     timed(21000, sample('two', 400)), timed(21000, event('end', 'first', 'task_complete', { duration_ms: 20000 }))])
   const input = { ...f.reference, source: 'native', kind: 'model-usage', limit: 80 } as const
+  // Exercise the real owner through every public entry, then use a full original read
+  // as a positive control for the work each observation must skip.
+  const delivery = f.client as unknown as {
+    observeNotificationAdoptions(items: readonly AgentSessionHistoryItem[]): Promise<void>
+    observeQueuedPromptResults(agentSessionId: string): Promise<void>
+  }
+  const normalize = vi.spyOn(history, 'normalizeSessionHistoryPage')
+  const receiptWork = [vi.spyOn(adoption, 'confirmNativeInputAdoptions'), vi.spyOn(delivery, 'observeNotificationAdoptions'),
+    vi.spyOn(delivery, 'observeQueuedPromptResults')]
+  const sdk = await f.client.readAgentSessionHistory(input)
+  const helper = await readAgentSessionHistory(f.client, input)
   const page = await f.rpc.call('agent.history', input)
+  expect(sdk.revision).toBe(page.revision)
+  expect(helper.revision).toBe(page.revision)
   expect(page.modelUsage).toMatchObject({ turn: { id: 'first', measuredMs: 10000, samples: [{ rate: 40 }, { rate: 40 }] },
     completed: { outputTokens: 400, durationMs: 20000 }, responses: [{ model: 'test-model', outputTokens: 200 }, { model: 'test-model', outputTokens: 200 }] })
   expect(page.items).toEqual([])
@@ -302,6 +317,41 @@ it('projects model usage through native history, RPC and CLI without shipping me
   expect(result.code, result.stderr + result.stdout).toBe(0)
   expect(JSON.parse(result.stdout).result.revision).toBe(page.revision)
   expect(result.stdout).not.toContain('private-tool')
+  expect(normalize).toHaveBeenCalledTimes(4)
+  for (const work of receiptWork) expect(work).not.toHaveBeenCalled()
   await expect(f.rpc.call('agent.history', { ...input, source: 'captured' })).rejects.toThrow()
+  const ordinary = await f.client.sessionHistoryPage(input.agentSessionId)
+  expect(ordinary.items).toHaveLength(6)
+  for (const work of receiptWork) expect(work).toHaveBeenCalledOnce()
   await f.unchanged()
 }, 45000)
+
+it('reads model usage from the retained execution Host under its local route and honors cancellation', async () => {
+  const f = await fixture('codex', [usage('reported', 'turn', 1, 2, 3)], 'execution-host')
+  const input = { ...f.reference, source: 'native', kind: 'model-usage' } as const
+  const page = await f.client.readAgentSessionHistory(input)
+  expect(page).toMatchObject({ hostId: 'local', sourceHostId: 'execution-host', nativeSource: source,
+    modelUsage: { responses: [{ outputTokens: 2 }] }, items: [] })
+  await expect(f.client.readAgentSessionHistory({ ...input, hostId: 'another-host' })).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+  const signal = AbortSignal.abort(new Error('Observation cancelled'))
+  await expect(f.client.readAgentSessionHistory(input, { signal })).rejects.toBe(signal.reason)
+  await f.unchanged()
+})
+
+it('public usage helper also projects a standalone reader and rejects a mismatched native page', async () => {
+  const f = await fixture('codex', [usage('first', 'turn', 1, 2, 3), usage('last', 'turn', 4, 5, 9)])
+  const input = { ...f.reference, source: 'native', kind: 'model-usage', limit: 1 } as const
+  const original = await f.client.sessionHistoryPage(input.agentSessionId, { limit: 1 })
+  const reader = {
+    sessionHistorySources: f.client.sessionHistorySources.bind(f.client),
+    sessionTimeline: f.client.sessionTimeline.bind(f.client),
+    sessionHistoryPage: vi.fn<AgentMuxClient['sessionHistoryPage']>().mockResolvedValue(original)
+  }
+  const signal = new AbortController().signal
+  const page = await readAgentSessionHistory(reader, input, { signal })
+  expect(reader.sessionHistoryPage).toHaveBeenCalledWith(input.agentSessionId, { limit: 1, signal })
+  expect(page).toMatchObject({ items: [], modelUsage: { truncated: true, responses: [{ outputTokens: 2 }] } })
+  reader.sessionHistoryPage.mockResolvedValue({ ...original, source: { ...source, nativeSessionId: 'different' } })
+  await expect(readAgentSessionHistory(reader, input)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+  await f.unchanged()
+})
