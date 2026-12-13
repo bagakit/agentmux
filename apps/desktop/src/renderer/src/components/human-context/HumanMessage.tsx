@@ -38,7 +38,7 @@ export function editedMessage(event: Message) {
 
 function MessageText({ source, event, revision }: { source: ContextSource; event: Message; revision: string }) {
   const [expanded, expand] = useState(false)
-  const { page, error, reload } = useContextRead(expanded, 'context.item', { source, sequence: event.sequence, ...(event.rich && { rich:true as const }) })
+  const { page, error, reload } = useContextRead(expanded, 'context.item', { source, sequence: event.sequence, ...(event.rich && { rich: event.rich }) })
   const full = expanded ? page : undefined
   const item = full?.event ?? event
   const shortened = !full && event.truncated
