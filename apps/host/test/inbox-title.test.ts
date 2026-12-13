@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { TopicSpatialOwner } from '../src/topic-spatial-owner.js'
@@ -136,4 +136,27 @@ it('preserves a custom project name and does not recreate missing content on fir
   await expect(save()).rejects.toMatchObject({ code: 'TOPIC_CATEGORY_UNAVAILABLE' })
   await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await state.read()).toEqual(original)
+})
+
+it.each(['layout', 'project', 'file'])('rechecks the original project when a concurrent %s edit wins the write', async change => {
+  const { owner, state, file } = await fixture(current)
+  const { category } = await owner.call('topic.category.create', { categoryId: INBOX_CATEGORY_ID, title: 'Inbox' })
+  const commit = state.commit.bind(state)
+  const write = vi.spyOn(state, 'commit').mockImplementationOnce(async input => {
+    const saved = (await state.read())!
+    const graph = saved.graph
+    graph.resources['other-work'] = 'retained'
+    if (change === 'project') graph.spaces.find(s => s.spaceId === category.spaceId)!.name = 'Newer'
+    if (change === 'file') await writeFile(file, '# Later edit\n')
+    await commit({ graph, expectedRevision: saved.revision })
+    return commit(input)
+  })
+  const rename = owner.call('topic.category.rename', { categoryId: INBOX_CATEGORY_ID, title: 'Reading', expectedRevision: category.revision! })
+  if (change === 'layout') await expect(rename).resolves.toMatchObject({ category: { title: 'Reading' } })
+  else await expect(rename).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+  const graph = (await state.read())!.graph
+  expect(graph.resources['other-work']).toBe('retained')
+  expect(graph.spaces.find(s => s.spaceId === category.spaceId)?.name).toBe(
+    change === 'layout' ? 'Reading' : change === 'project' ? 'Newer' : 'Inbox')
+  expect(write).toHaveBeenCalledTimes(change === 'layout' ? 2 : 1)
 })
