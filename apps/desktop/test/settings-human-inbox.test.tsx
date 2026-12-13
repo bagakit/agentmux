@@ -400,7 +400,7 @@ it('keeps previews in send order after backfill and crosses equal timestamps wit
   history.mockResolvedValueOnce({ source: first, events: [latest, old], next: old.sequence })
     .mockResolvedValueOnce({ source: first, events: [{ ...old, sequence: 999, id: 'peer', text: 'Same instant' }], next: null })
   await dom.render(<HumanInbox />)
-  expect(api.userContext.call).toHaveBeenCalledWith('context.sources', { previews: true, order: 'sent', rich:true })
+  expect(api.userContext.call).toHaveBeenCalledWith('context.sources', { previews: true, order: 'sent', rich:'styled' })
   expect(rail()[0]?.title).toContain(first.accountId)
   await act(async () => rail()[0]!.click())
   await click('Earlier messages')
@@ -410,7 +410,7 @@ it('keeps previews in send order after backfill and crosses equal timestamps wit
 
 it('negotiates rich and sent fields on the first directory read and does not switch order mid-read', async () => {
   const unsupported = Object.assign(Error('Unsupported read'), { code: 'INVALID_CONTROL_REQUEST' })
-  vi.mocked(api.userContext.call).mockRejectedValueOnce(unsupported).mockRejectedValueOnce(unsupported)
+  vi.mocked(api.userContext.call).mockRejectedValueOnce(unsupported).mockRejectedValueOnce(unsupported).mockRejectedValueOnce(unsupported)
   history.mockRejectedValueOnce(unsupported)
     .mockResolvedValueOnce({ source: first, next: 14, events: [{ ...latest, truncated: true }] })
     .mockRejectedValueOnce(unsupported)
@@ -548,7 +548,7 @@ it('refreshes a selected conversation beyond the first directory page and discar
   directory.mockImplementation(async ({ source }) => source ? { sources: [updated], next: null } : page)
   history.mockResolvedValueOnce({ source: second, events: [incoming], next: null })
   await dom.click('[aria-label="Refresh conversations"]')
-  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent', rich:true })
+  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent', rich:'styled' })
   expect(rail()).toHaveLength(2)
   expect(rail()[0]?.getAttribute('aria-current')).toBe('true')
   expect(rail()[0]?.textContent).toContain(incoming.text)
@@ -696,4 +696,20 @@ it.each(['clear','stop','hide'])('stops after an in-flight local directory page 
     expect(calls).toEqual(['context.sources','context.sources'])
     if (action === 'clear') expect(rail()).toHaveLength(2)
   } finally { vi.useRealTimers() }
+})
+
+it.each([true,'styled'] as const)('reuses the negotiated %s format on subsequent pages, history and expanded messages', async rich => {
+  const item = { ...base, source: first, canReadRichHistory: rich }
+  if (rich === true) directory.mockRejectedValueOnce(Object.assign(Error('Older Host'), { code:'INVALID_CONTROL_REQUEST' }))
+  directory.mockResolvedValueOnce({ sources: [item], next:first })
+    .mockResolvedValueOnce({ sources: [{...item, source:second}], next:null })
+  history.mockResolvedValueOnce({ source:first, next:null, events:[{ ...latest, truncated:true }] })
+  await dom.render(<HumanInbox />)
+  await click('Load more conversations')
+  expect(directory.mock.calls.map(([query]) => query.rich)).toEqual(rich === true ? ['styled',true,true] : ['styled','styled'])
+  await act(async () => rail()[0]!.click())
+  expect(history.mock.calls[0]![0]).toMatchObject({ source:first,rich })
+  await click('Show full message')
+  expect(api.userContext.call).toHaveBeenCalledWith('context.item', {source:first, sequence:latest.sequence, rich})
+  expect(log()).toContain('Original body')
 })
