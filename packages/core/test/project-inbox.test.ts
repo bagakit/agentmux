@@ -41,7 +41,7 @@ function fixture() {
   return { graph, zone, tab }
 }
 
-it('adds only Inbox bindings for original Scratch Agent workfaces and preserves all other displays', () => {
+it('records a single Inbox migration for original Scratch Agent workfaces and preserves all other displays', () => {
   const { graph, zone, tab } = fixture()
   const ids = [zone(), zone(), zone(), zone(), zone(false), zone(false)]
   for (let i = 0; i < 6; i++) tab(ids[5]!, false)
@@ -55,7 +55,9 @@ it('adds only Inbox bindings for original Scratch Agent workfaces and preserves 
   expect(result.zoneIds).toEqual(ids)
   expect(graph).toEqual(before)
   const added = ids.map(zoneId => ({ zoneId, spaceId }))
-  expect(parseAgentMuxSpatialGraph(result.graph)).toEqual({ ...before, bindings: [...before.bindings, ...added] })
+  const resources = structuredClone(before.resources)
+  for (const id of ids) Object.assign(resources['zone:' + id] as object, { inboxMigrated: true })
+  expect(parseAgentMuxSpatialGraph(result.graph)).toEqual({ ...before, resources, bindings: [...before.bindings, ...added] })
   expect(projectCatalog(result.graph).projects[0]?.zoneIds).toEqual(ids)
   const visible = spatialCatalog(result.graph, { spaceId })
   expect(visible.tabs).toHaveLength(12)
@@ -64,6 +66,8 @@ it('adds only Inbox bindings for original Scratch Agent workfaces and preserves 
   const repeat = planInboxBindings(result.graph, input)
   expect(repeat.zoneIds).toEqual([])
   expect(repeat.graph).toBe(result.graph)
+  const unbound = { ...result.graph, bindings: before.bindings }
+  expect(planInboxBindings(unbound, input).graph).toBe(unbound)
 })
 
 it('requires exact original resources and rejects unrelated bindings, Survey, Topics and misplaced Agents', () => {

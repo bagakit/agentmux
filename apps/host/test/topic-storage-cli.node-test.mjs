@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { directoryIdentity, homeZoneId } from '@agentmux/core/space-identity'
-import { createWorkbenchViewLayout } from '@agentmux/core/spatial-layout'
+import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/core/spatial-layout'
 import { INBOX_CATEGORY_ID, registerProjectDescription } from '@agentmux/core/spatial-graph'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
@@ -89,8 +89,9 @@ test('Inbox resumes an interrupted title update and attaches exact existing tabs
     tabs: [{ tabId, zoneId, workspaceId, name: 'Investigation', regionIds: [regionId] }],
     regions: [{ tabId, regionId, kind: 'agent', agentSessionId: mintObjectId(), runId: mintObjectId(),
       execution: { hostId, cwd: join(root, 'original') } }],
-    layouts: {}, tabLayouts: { [tabId]: createWorkbenchViewLayout(regionId) },
+    layouts: { [workspaceId]: createWorkspaceLayout('original', [tabId]) }, tabLayouts: { [tabId]: createWorkbenchViewLayout(regionId) },
     resources: { ['zone:' + zoneId]: { spaceId: scratch, workspaceId, workspacePath: path },
+      ['region:' + regionId]: { workspaceId, phase: 'attached' },
       ['tab:' + tabId]: { space: { spaceId: scratch, zoneId }, draft: 'Not sent' } }
   }
   registerProjectDescription(graph, { categoryId: INBOX_CATEGORY_ID, title: '未分类', spaceId, hostId, directoryPath: folder, revision: null })
@@ -130,10 +131,16 @@ test('Inbox resumes an interrupted title update and attaches exact existing tabs
   assert.ok(descriptor.revision)
   registerProjectDescription(expected, descriptor)
   expected.bindings.push({ zoneId, spaceId })
+  expected.resources['zone:' + zoneId].inboxMigrated = true
   assert.deepEqual(restored.graph, expected)
   const repeat = await run('--execute', '--revision', String(restored.revision))
   assert.equal(repeat.inbox, undefined)
   assert.equal(repeat.revision, restored.revision)
+  const unbound = await state.bind({ kind: 'zone-space', zoneId, spaceId }, true)
+  assert.ok(!unbound.graph.bindings.some(binding => binding.spaceId === spaceId))
+  const restart = await run('--execute', '--revision', String(unbound.revision))
+  assert.equal(restart.inbox, undefined)
+  assert.deepEqual(await state.read(), unbound)
   assert.equal((await stat(file)).ino, inode)
   assert.equal((await readdir(join(root, 'backups'))).length, 1)
 })
