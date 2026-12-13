@@ -125,7 +125,7 @@ Settings 中的当前分区标题属于工具工作面的区块 header，使用�
 
 - 页面级标题只有一档 `--fs-display`。Board、New Tab、Welcome 与 Discussion 回答的是同一个问题「这一屏叫什么」，不各用一个字号；层级差异靠留白与位置表达。
 - Desktop App chrome 不使用半像素字号（如 10.5px、11.5px）：DPR 切换时渲染不稳定，在两档之间犹豫说明应改选档位，而不是再加一档。手机字号由[手机呈现](mobile-client.md#尺度与-token)单独持有。
-- 字号不低于 10px（`--fs-micro`）。状态点的问号、叹号形状由语义图标 mask 绘制（`--native-presence-*-mask`，映射见[原生图标](../../../packages/client-ui/src/theme/icon-native.ts)），不是文字，不受字号阶梯约束。
+- 字号不低于 10px（`--fs-micro`）。状态角标使用语义图形，默认以勾区分完成与工作中，以断环区分断连与未知。问号和叹号也按实际图形尺寸检查。原生控件按[同一语义映射](../../../packages/client-ui/src/theme/icon-native.ts)绘制。
 - 多级标题字号相同，层级靠字重、颜色与留白区分；共同正文 Markdown 的标题规则见[《正文与 Markdown》](conversation-mode.md#正文与-markdown)。
 
 ### 排版角色与来源
