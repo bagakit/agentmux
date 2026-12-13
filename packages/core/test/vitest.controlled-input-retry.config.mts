@@ -9,7 +9,7 @@ const edits: Record<string, { path: string; before: string; after: string }> = {
   'deny-recipient-retry': { path: 'packages/core/src/client.ts', before: '&& !continueGate) && !refused)', after: '&& !continueGate) && (!refused || recipientContinuation))' },
   'retry-unknown': { path: 'packages/core/src/client.ts', before: "const refused = prior && agentInputSubmissionStatus(saved.control, prior) === 'not-applied'", after: "const refused = prior && agentInputSubmissionStatus(saved.control, prior) !== 'waiting'" },
   'skip-predecessor-cas': { path: 'packages/message-engine/src/journal.ts', before: 'if (!await confirmNotApplied(key, gateId))', after: 'if (false)' },
-  'skip-predecessor-owner': { path: 'packages/message-engine/src/transport.ts', before: 'sameWait(link.ref, ref)', after: 'link.ref.waitGeneration === ref.waitGeneration' },
+  'skip-predecessor-owner': { path: 'packages/message-engine/src/transport.ts', before: 'sameWait(keys, link.ref, ref)', after: 'link.ref.waitGeneration === ref.waitGeneration' },
   'reuse-transport-identity': { path: 'packages/core/src/client.ts', before: 'operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun', after: 'operationId: agentPromptInputId(key), expectedRun: deliveryKey.expectedRun' },
   'skip-authority': { path: 'packages/core/src/client.ts', before: 'authority = await this.externalMessageAuthority(envelope, context, intent.admissionIntent)', after: 'authority = { externalAuthor: envelope.sender, assertCurrent: async () => {} }' },
   'deny-external-resume': { path: 'packages/core/src/client.ts', before: 'recipientContinuation || authority?.externalAuthor', after: 'recipientContinuation' }

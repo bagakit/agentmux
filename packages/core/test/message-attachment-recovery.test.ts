@@ -228,3 +228,28 @@ it('orders two different recorded waits by their original journal position even 
   expect(projectInputReceipt(late, missing)).toEqual(missing)
   expect(h.writes).not.toHaveBeenCalled()
 })
+
+it.each(['fresh', 'stop'] as const)('a manual image rejoin survives a failing observation (%s)', async outcome => {
+  const h = await fixture()
+  h.inspect.mockImplementationOnce(async identity => ({ ...identity, status: 'missing' }))
+  await h.client.submitAgentPrompt(h.input)
+  const before = await h.settled(), ref = before.ref
+  const click = () => h.rpc.call('agent.input.rejoin', { ref, scope: 'wake-only' }, principal)
+  const queue = Reflect.get(h.client, 'messageQueue') as import('../src/agent-global-message-queue.js').DurableAgentMuxMessageQueue
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  h.inspect.mockImplementationOnce(async identity => ({ ...identity, status: 'missing' }))
+  vi.spyOn(queue, 'recordInputWaiting').mockImplementationOnce(async () => {
+    started.resolve()
+    await release.promise
+    throw new Error('Failed to record the old observation')
+  })
+  try {
+    await click()
+    await started.promise
+    expect(originalInputCanRejoin((await h.client.inspectAgentInput({ key: h.key }))!)).toBe(true)
+    await Promise.all([click(), click()])
+    if (outcome === 'stop') await h.rpc.call('agent.input.stop', { ref, cancelOperationId: 'stop-pending' }, principal)
+  } finally { release.resolve() }
+  expect(await h.settled()).toMatchObject({ ref, status: outcome === 'stop' ? 'stopped' : 'terminal-confirmed' })
+  expect(h.writes).toHaveBeenCalledTimes(outcome === 'stop' ? 0 : 1)
+})

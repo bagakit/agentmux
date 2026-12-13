@@ -1,3 +1,6 @@
+import { verifyPersistence } from '@agentmux/message-engine/conformance'
+import { inputKeys } from '../src/agent-input-engine.js'
+import { isDeepStrictEqual } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, readFile, writeFile, utimes } from 'node:fs/promises'
@@ -43,6 +46,26 @@ async function queue() {
 }
 
 describe('Core-owned durable A2A global message queue', () => {
+  it('satisfies the public delivery persistence contract with independent SQLite clients', async () => {
+    const original = await queue()
+    const expectedRun = { runId: 'run-recipient' }
+    const saved = await original.savePromptInput({
+      key: { kind: 'prompt', agentSessionId: 'recipient', expectedRun, submissionId: 'contract' },
+      execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun },
+      environment: { providerId: 'fixture', executorId: 'local' },
+      source: { kind: 'prompt', prompt: 'disposable journal', authorHuman: true, recoveryAuthorization: 'local-human' }
+    })
+    await verifyPersistence({
+      keys: inputKeys, ref: saved!.control.ref, sameWaiting: isDeepStrictEqual,
+      waiting: { phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored' },
+      open: () => new DurableAgentMuxMessageQueue(original.path)['inputPersistence']()
+    })
+    const reopened = new DurableAgentMuxMessageQueue(original.path)
+    const final = await reopened.inspectInput({ key: saved!.intent.key })
+    expect(final!.control.ref.waitGeneration).toBe(3)
+    expect(await reopened.resolveInputOwnerKey(final!.control.deliveryKey!)).toEqual(saved!.intent.key)
+  })
+
   it('rolls back a stopped control if its SQLite receipt fails, then commits the same stop once after reopen', async () => {
     const original = await queue()
     const expectedRun = { runId: 'run-recipient' }

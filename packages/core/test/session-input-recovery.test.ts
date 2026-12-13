@@ -1194,7 +1194,13 @@ it('returns the control position over Unix and accepts legacy snapshots without 
   const current = await h.read(id)
   expect(current.controlPosition).toMatchObject({ queueId: h.queue.queueId, incarnation: expect.any(String) })
   expect(current.controlPosition!.sequence).toBeGreaterThanOrEqual(saved.sequence)
-  const { controlPosition, ...legacy } = current
+  const { controlPosition, observationPosition, ...legacy } = current
+  expect(observationPosition).toMatchObject({ ownerId: expect.any(String), sequence: expect.any(Number) })
+  for (const invalid of [{ ownerId: '', sequence: 1 }, { ownerId: 'a', sequence: 0 }, { ownerId: 'a', sequence: 1.1 },
+    { ownerId: 'a', sequence: Number.MAX_SAFE_INTEGER + 1 }, { ownerId: 'a', sequence: 1, extra: 1 }]) {
+    expect(() => parseAgentInputSubmissionReceipt({ ...current, observationPosition: invalid }))
+      .toThrowError(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  }
   expect(parseAgentInputSubmissionReceipt(legacy)).toEqual(legacy)
   for (const sequence of [0, -1, 1.1, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => parseAgentInputSubmissionReceipt({ ...current, controlPosition: { ...controlPosition, sequence } }))
@@ -1202,4 +1208,74 @@ it('returns the control position over Unix and accepts legacy snapshots without 
   }
   await h.rpc.call('agent.input.stop', { ref: current.ref, cancelOperationId: 'position-stop' })
   expect((await h.read(id)).controlPosition!.sequence).toBeGreaterThan(controlPosition!.sequence)
+})
+
+it.each(['wake-only', 'full'] as const)('keeps a manual rejoin through the last stale storage failure (%s)', async mode => {
+  const h = await fixture(), id = 'manual-during-storage'
+  const { control: { ref } } = await h.save(id)
+  const read = h.queue.inspectInput.bind(h.queue)
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  let last = false
+  const fault = vi.spyOn(h.queue, 'inspectInput').mockImplementation(async () => {
+    if (last) { started.resolve(); await release.promise }
+    throw Object.assign(new Error('Storage observation unavailable'), { code: 'MESSAGE_QUEUE_UNAVAILABLE' })
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake()
+    for (const delay of [150, 600, 2_400]) { await vi.advanceTimersByTimeAsync(delay); await h.settled() }
+    last = true
+    await vi.advanceTimersByTimeAsync(9_600)
+    await started.promise
+    fault.mockImplementation(read)
+    const click = () => h.rpc.call('agent.input.rejoin', { ref, ...(mode === 'wake-only' ? { scope: mode } : {}) })
+    await Promise.all([click(), click()])
+    release.resolve()
+    await h.settled()
+    expect(await h.read(id)).toMatchObject({ ref, status: 'terminal-confirmed' })
+    await click()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await h.settled()
+    expect(h.writes).toHaveBeenCalledTimes(2)
+  } finally { release.resolve(); vi.useRealTimers() }
+})
+
+it('orders observer release and real reacquisition separately from equal control positions across RPC', async () => {
+  const h = await fixture(), id = 'late-observation'
+  await h.save(id)
+  const stale = await h.read(id)
+  expect(stale.observation).toBe('owned')
+  const spy = vi.spyOn(h.queue, 'inspectInput').mockImplementation(async () => {
+    throw Object.assign(new Error('I/O'), { code: 'MESSAGE_QUEUE_UNAVAILABLE' })
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake()
+    for (const ms of [150, 600, 2_400, 9_600]) { await vi.advanceTimersByTimeAsync(ms); await h.settled() }
+  } finally { vi.useRealTimers(); spy.mockRestore() }
+  const current = await h.read(id)
+  expect(stale.controlPosition).toEqual(current.controlPosition)
+  expect(stale.control).toEqual(current.control)
+  expect(current.observation).toBe('rejoin-needed')
+  expect(projectInputReceipt(current, stale)).toEqual(current)
+  expect(projectInputReceipt(stale, current)).toEqual(current)
+  const { observationPosition: _position, ...legacy } = stale
+  expect(projectInputReceipt(current, legacy)).toEqual(current)
+  const { controlPosition: _journal, ...unversioned } = legacy
+  expect(projectInputReceipt(current, unversioned)).toEqual(current)
+  const foreign = { ...stale, observationPosition: { ownerId: 'previous-process', sequence: 99_999 } }
+  expect(projectInputReceipt(current, foreign)).toEqual(current)
+  for (const part of ['queueId', 'incarnation']) {
+    const other = { ...stale, controlPosition: { ...stale.controlPosition!, [part]: 'other' } }
+    expect(() => projectInputReceipt(current, other)).toThrowError(expect.objectContaining({ code: 'CONTROL_REQUEST_CONFLICT' }))
+  }
+  Reflect.set(h.client, 'connected', false)
+  await h.rpc.call('agent.input.rejoin', { ref: current.ref })
+  await h.settled()
+  const owned = await h.read(id)
+  expect(owned.controlPosition).toEqual(current.controlPosition)
+  expect(owned.observation).toBe('owned')
+  expect(projectInputReceipt(current, owned)).toEqual(owned)
+  expect(projectInputReceipt(owned, current)).toEqual(owned)
+  expect(h.writes).not.toHaveBeenCalled()
 })

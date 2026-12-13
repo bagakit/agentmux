@@ -7,7 +7,7 @@ import { expandComposerInput } from '@agentmux/client-ui/composer-semantic-refer
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { api } from '../src/renderer/src/lib/api'
-import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
+import { consumeInputReceipt, useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 
 const dom = composerDOM(), session = composerSession(), sid = session.id
 const run = session.control.run, operationId = 'original-operation', text = 'review.png 看看这张图片'
@@ -149,4 +149,32 @@ it('recovers a lost stop reply after rehydration on a new Run with the original 
   expect(draft().text).toBe('原草稿\n\n' + text)
   expect(api.sessions.rejoinInputWaiting).not.toHaveBeenCalled()
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
+it('keeps rejoin visible after a late owned reply, then accepts a real same-position reacquisition', async () => {
+  const snapshot = (sequence: number, observation: 'owned' | 'rejoin-needed'): AgentInputSubmissionReceipt => ({
+    key, ref, observation, status: 'waiting', persistence: 'confirmed', admission: null,
+    controlPosition: { queueId: 'q', incarnation: 'first', sequence: 2 },
+    observationPosition: { ownerId: 'observer', sequence },
+    control: { ref, state: 'enabled', at: 1, waiting: { phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored' } },
+    ...(observation === 'rejoin-needed' ? { continuation: 'rejoin-wait' } : {})
+  })
+  const sending = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+  const early = snapshot(1, 'owned'), released = snapshot(2, 'rejoin-needed')
+  replace(early)
+  await dom.render(<AgentSessionComposer sessionId={sid} />)
+  const label = () => document.querySelector('.composer-pending__card .composer-pending__send')?.getAttribute('aria-label')
+  await act(async () => consumeInputReceipt(sid, released))
+  expect(label()).toBe('接回原等待')
+  await act(async () => consumeInputReceipt(sid, early))
+  expect(label()).toBe('接回原等待')
+  vi.mocked(api.sessions.rejoinInputWaiting).mockResolvedValue(snapshot(3, 'owned'))
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('.composer-pending__card .composer-pending__send')!.click()
+    await sending.mock.results[0]!.value
+  })
+  expect(api.sessions.rejoinInputWaiting).toHaveBeenCalledExactlyOnceWith(session.control, ref, 'wake-only')
+  expect(api.sessions.inspectInput).not.toHaveBeenCalled()
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  expect(entry().inputReceipt?.observation).toBe('owned')
 })

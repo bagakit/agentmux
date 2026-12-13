@@ -3,6 +3,7 @@
     "control-recovery": "packages/message-engine/test/control.test.mjs",
     "isolated-consumer": "packages/message-engine/test/standalone.test.mjs",
     "journal-consumer": "packages/core/test/session-input-recovery.test.ts",
+    "sqlite-conformance": "packages/core/test/agent-global-message-queue.test.ts",
     "adapter-contracts": "packages/message-engine/test/adapters.test.mjs",
     "transport-restart": "packages/core/test/controlled-input-retry-restart.test.ts"
   },
@@ -16,6 +17,7 @@
     ],
     "disk": [
       "journal-consumer",
+      "sqlite-conformance",
       "transport-restart"
     ],
     "memory": [

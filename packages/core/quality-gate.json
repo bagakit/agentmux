@@ -232,6 +232,7 @@
     "native-collaboration-reading": "packages/core/test/codex-native-collaboration.test.ts",
     "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
     "message-route-restoration": "packages/core/test/queue-restoration-publication.test.ts",
+    "message-journal-contract": "packages/core/test/agent-global-message-queue.test.ts",
     "message-queue-pressure": "packages/core/test/agent-global-message-queue-pressure.test.ts",
     "derive-original-context": "packages/core/test/agent-context.test.ts",
     "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
@@ -530,6 +531,7 @@
       "recovery-dispatch-ownership"
     ],
     "disk": [
+      "message-journal-contract",
       "terminal-readiness",
       "terminal-input-receipt",
       "session-metadata-cas",

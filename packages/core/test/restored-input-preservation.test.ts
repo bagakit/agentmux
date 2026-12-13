@@ -175,6 +175,14 @@ it('rejects a cut-external old Client input while fresh independent input and ol
  } finally {await restored?.close();await h.close()}
 })
 
+// Staging is a different physical journal. The saved incarnation, control
+// sequence, producer, gate and every other piece of evidence must survive.
+function stagedEntry(entry: import('../src/agent-input-wait.js').AgentInputJournalEntry, staged: DurableAgentMuxMessageQueue) {
+  expect(entry.controlPosition).toBeDefined()
+  expect(staged.queueId).not.toBe(entry.controlPosition!.queueId)
+  return { ...entry, controlPosition: { ...entry.controlPosition!, queueId: staged.queueId } }
+}
+
 it('holds original journal waiting/continue and notifications, preserving new independent work', async () => {
  const r=await root(), queue=new DurableAgentMuxMessageQueue(join(r,'live.sqlite')), run={runId:'run-recipient'}
  const intent=(id:string)=>({key:{kind:'prompt' as const,agentSessionId:'recipient',expectedRun:run,submissionId:id},admissionIntent:{kind:'manual-actor' as const,expectedRun:run},execution:'immediate' as const,environment:{providerId:'codex',executorId:'codex'},source:{kind:'prompt' as const,prompt:'synthetic-'+id,authorHuman:true,recoveryAuthorization:'local-human' as const}})
@@ -191,9 +199,9 @@ it('holds original journal waiting/continue and notifications, preserving new in
  const prepared=await owner.prepareRecoveryRestore({sourcePath:journal.file,sourceMutexPath:mutex.file,stagingPath:join(r,'stage'),operationId:'restore-queue',expectedIncarnation:JSON.parse(sources.revision)[0]})
  const restored=new DurableAgentMuxMessageQueue(prepared.file)
  bindAgentInputClaimStore(restored,claimStore)
- await withAgentInputClaimLease(claimStore,restored.queueId,gated.intent.key,lease=>expect(restored.authorizeInputDispatch(originalGate.control.ref,undefined,undefined,{lease,carrier,continueOriginalGate:true})).rejects.toMatchObject({code:'AGENT_PROMPT_INPUT_UNCONFIRMED'}))
- expect(await restored.inspectInput({key:gated.intent.key})).toEqual(originalGate)
- expect(await restored.inspectInput({key:old.intent.key})).toEqual(old)
+ await withAgentInputClaimLease(claimStore,restored.queueId,gated.intent.key,lease=>expect(restored.authorizeInputDispatch(originalGate.control.ref,undefined,undefined,{lease,carrier,continueOriginalGate:originalGate.control.gateId!})).rejects.toMatchObject({code:'AGENT_PROMPT_INPUT_UNCONFIRMED'}))
+ expect(await restored.inspectInput({key:gated.intent.key})).toEqual(stagedEntry(originalGate, restored))
+ expect(await restored.inspectInput({key:old.intent.key})).toEqual(stagedEntry(old, restored))
  expect(await restored.readRestorablePromptInputs()).toEqual([])
  await expect(restored.authorizeInputDispatch(old.control.ref)).rejects.toMatchObject({code:'AGENT_PROMPT_INPUT_UNCONFIRMED',detail:'unknown'})
  expect(await restored.pendingNotificationRecipients()).toEqual([])
@@ -204,7 +212,7 @@ it('holds original journal waiting/continue and notifications, preserving new in
  await expect(restored.prepareNotification({notificationId:'old-explicit',agentSessionId:'recipient',messageIds:[peer.messageId],condition:{expectedRun:run,afterSubmissionId:null}})).rejects.toMatchObject({code:'AGENT_PROMPT_INPUT_UNCONFIRMED'})
  const after=new DurableAgentMuxMessageQueue(prepared.file)
  expect(await after.readRestorablePromptInputs()).toEqual([])
- expect(await after.inspectInput({key:old.intent.key})).toEqual(old)
+ expect(await after.inspectInput({key:old.intent.key})).toEqual(stagedEntry(old, after))
  const freshPeer=await restored.append({operationId:'fresh-peer',messageId:'fresh-mid',createdAt:2,sender:{kind:'agent-session',agentSessionId:'sender'},recipient:{kind:'agent-session',agentSessionId:'recipient'},threadId:'thread',correlationId:'fresh-correlation',replyTo:null,workspaceId:'workspace',senderSessionId:'sender',senderRunId:'sender-run',recipientSessionId:'recipient',recipientRunId:run.runId,body:'synthetic-new-peer'},{deliveryMode:'reference'})
  expect(await restored.pendingNotificationRecipients()).toEqual(['recipient'])
  const newNotice=await restored.prepareNotification({notificationId:'new-notice',agentSessionId:'recipient',condition:{expectedRun:run,afterSubmissionId:null},sourceRuns:[run.runId]})
@@ -213,7 +221,7 @@ it('holds original journal waiting/continue and notifications, preserving new in
  const loader=fileURLToPath(new URL('./helpers/prompt-receipt-source-loader.mjs',import.meta.url))
  const code=`import {DurableAgentMuxMessageQueue} from ${JSON.stringify(new URL('../src/agent-global-message-queue.ts',import.meta.url).href)}; const q=new DurableAgentMuxMessageQueue(process.argv[1]);console.log(JSON.stringify({pid:process.pid,old:await q.inspectInput({key:JSON.parse(process.argv[2])}),restorable:await q.readRestorablePromptInputs()}))`
  const cold=JSON.parse((await promisify(execFile)(process.execPath,['--no-warnings','--experimental-loader',loader,'--input-type=module','-e',code,prepared.file,JSON.stringify(old.intent.key)],{env})).stdout)
- expect(cold.pid).not.toBe(process.pid);expect(cold.old).toEqual(old);expect(cold.restorable).toEqual([])
+ expect(cold.pid).not.toBe(process.pid);expect(cold.old).toEqual(stagedEntry(old, after));expect(cold.restorable).toEqual([])
 
 })
 
@@ -276,11 +284,11 @@ it('the actual Client cold waiting and same-gate continuation consumers cannot w
   Reflect.set(coordinator,'deps',{...deps,inputJournalId:restored.queueId})
   await Reflect.get(h.client,'restoreInputWaiting').call(h.client)
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
-  expect(await restored.inspectInput({key:waiting.intent.key})).toEqual(waiting)
+  expect(await restored.inspectInput({key:waiting.intent.key})).toEqual(stagedEntry(waiting, restored))
   await h.client.rejoinAgentInputWaiting({ref:before.control.ref})
   for(const value of Reflect.get(h.client,'inputWaitingRecipients').values()) await value.pending
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
-  expect(await restored.inspectInput({key:gate.intent.key})).toEqual(before)
+  expect(await restored.inspectInput({key:gate.intent.key})).toEqual(stagedEntry(before, restored))
   await h.client.submitAgentPrompt({agentSessionId:'recipient',expectedRun:run,operationId:'fresh-independent-queue',prompt:'synthetic-new',authorHuman:true,admissionIntent:{kind:'manual-actor'},execution:'immediate'})
   for(const value of Reflect.get(h.client,'inputWaitingRecipients').values()) await value.pending
   expect(h.inner.kernel.input).toHaveBeenCalled()

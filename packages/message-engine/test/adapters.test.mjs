@@ -1,6 +1,8 @@
+import { verifyPersistence, verifyScheduler, verifyTransport } from '@agentmux/message-engine/conformance'
+import { keys } from './keys.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canClaim, DeliveryJournal, deliveryKey, RecipientScheduler, TransportAttempt } from '../dist/index.js'
+import { matchesClaim, canClaim, DeliveryJournal, deliveryKey, RecipientScheduler, TransportAttempt } from '../dist/index.js'
 
 const key = { kind: 'message', messageId: 'body', agentSessionId: 'recipient', expectedRun: { runId: 'run' } }
 const ref = { key, waitGeneration: 1 }
@@ -14,13 +16,15 @@ function storage() {
   const db = {
     fault: null,
     snapshot: () => structuredClone(state),
-    reopen: () => new DeliveryJournal({
+    reopen: () => new DeliveryJournal(keys, db.open()),
+    open: () => ({
       now: () => 10, newId: () => 'id-' + ++seq,
       transaction(fn) {
         const next = tail.then(async () => {
           const draft = structuredClone(state)
           const result = await fn({
-            read: () => ({ control: draft.controls.at(-1) }),
+            read: () => ({ control: structuredClone(draft.controls.at(-1)) }),
+            occupied: k => k.attemptId === undefined || draft.controls.some(row => row.deliveryKey?.attemptId === k.attemptId),
             readStop: (_, id) => draft.stops.find(x => x.cancelOperationId === id),
             appendControl: async value => { draft.controls.push(value) },
             appendStop: async value => {
@@ -66,7 +70,7 @@ test('persistence serializes independent callers and never republishes a stale w
   assert.equal(await b.wait(ref, 'offline', Object.is), true)
   assert.equal(await b.wait(ref, 'late', Object.is, row => row.control.waiting === 'old'), false)
   assert.equal(db.snapshot().controls.length, 2)
-  assert.equal((await a.dispatch(ref, { ...plan, continueGate: true })).reason, 'stale')
+  assert.equal((await a.dispatch(ref, { gateId: 'stale', key, confirm: async () => true })).reason, 'stale')
   assert.equal((await a.stop({ ...ref, key: { ...key, messageId: 'wrong' } }, 'cancel', facts)).kind, 'conflict')
   const [winner, loser] = await Promise.all([a.dispatch(ref, plan), b.dispatch(ref, plan)])
   assert.equal(winner.kind, 'authorized')
@@ -84,7 +88,7 @@ test('persistence serializes independent callers and never republishes a stale w
   assert.equal(second.reason, 'stale')
   assert.equal(checks, 1)
   assert.equal(db.snapshot().controls.length, 4)
-  const attempt = deliveryKey(db.snapshot().controls.at(-1))
+  const attempt = deliveryKey(keys, db.snapshot().controls.at(-1))
   const dispatch = await b.dispatch(first.ref, plan)
   assert.ok(attempt.attemptId)
   assert.deepEqual(dispatch.link.deliveryKey, attempt)
@@ -97,21 +101,24 @@ test('commit uncertainty cannot reach the writer and recovery rechecks the exact
     if (link) writes.push(link.gateId)
   }
   db.fault = 'ack'
-  const attempt = new TransportAttempt(ref, key)
+  const attempt = new TransportAttempt(keys, ref, key)
   await assert.rejects(attempt.run({ submit, authorize: async () => (await db.reopen().dispatch(ref, plan)).link }), /lost ack/)
   assert.equal(attempt.authorized, false)
   assert.deepEqual(writes, [])
   db.fault = null
   const gate = db.snapshot().controls.at(-1).gateId
-  const recovered = new TransportAttempt(ref, key, gate)
+  const recovered = new TransportAttempt(keys, ref, key, gate)
+  for (const patch of [{ gateId: 'foreign' }, { key: { ...key, messageId: 'other' } }, { confirm: async () => false }]) {
+    const result = await db.reopen().dispatch(ref, { gateId: gate, key, confirm: async () => true, ...patch })
+    assert.equal(result.kind, 'rejected')
+  }
   let checks = 0
   await recovered.run({ submit, authorize: async handoff => (await db.reopen().dispatch(ref, {
-    continueGate: true,
-    prepare: async (entry, continuing) => {
+    gateId: gate, key,
+    confirm: async entry => {
       checks++
-      assert.equal(continuing, true)
       assert.equal(entry.control.handoff, handoff)
-      return {}
+      return true
     }
   })).link })
   assert.deepEqual(writes, [gate])
@@ -126,9 +133,9 @@ test('transport rejects mixed generations, targets, wrong gates, duplicate and e
   const submit = async authorize => { await authorize('plan'); assert.fail('write escaped') }
   for (const wrong of [{ ...link, ref: { ...ref, waitGeneration: 2 } }, { ...link, deliveryKey: { ...key, messageId: 'other' } },
     { ...link, gateId: 'changed' }]) {
-    await assert.rejects(new TransportAttempt(ref, key, 'gate').run({ submit, authorize: async () => wrong }), /does not match/)
+    await assert.rejects(new TransportAttempt(keys, ref, key, 'gate').run({ submit, authorize: async () => wrong }), /does not match/)
   }
-  const attempt = new TransportAttempt(ref, key)
+  const attempt = new TransportAttempt(keys, ref, key)
   let leaked, calls = 0
   await attempt.run({
     authorize: async () => { calls++; return null },
@@ -141,7 +148,7 @@ test('transport rejects mixed generations, targets, wrong gates, duplicate and e
   })
   assert.equal(attempt.declined, true)
   assert.equal(calls, 1)
-  await new TransportAttempt(ref, key).run({ authorize: async () => link, submit: async fn => { leaked = fn } })
+  await new TransportAttempt(keys, ref, key).run({ authorize: async () => link, submit: async fn => { leaked = fn } })
   await assert.rejects(leaked('late'), /no longer available/)
 })
 
@@ -149,10 +156,10 @@ test('only a whole refusal with the same producer, attempt, logical owner and ga
   const previousKey = { ...key, attemptId: 'old', expectedRun: { runId: 'resumed' } }
   const control = { ...initial, ref: { ...ref, waitGeneration: 3 }, retry: {
     previousKey, previousGateId: 'gate', previousWaitGeneration: 2, attemptId: 'fresh' } }
-  const next = deliveryKey(control)
+  const next = deliveryKey(keys, control)
   const link = { ref: { ...ref, waitGeneration: 2 }, gateId: 'gate', deliveryKey: previousKey }
   const valid = { inputKey: previousKey, inputDispatch: link, outcome: 'refused' }
-  const check = (record, physical = next) => canClaim(control, physical, {
+  const check = (record, physical = next) => canClaim(keys, control, physical, {
     inspect: async k => k === physical ? null : record, claim: value => value, whollyRefused: value => value.outcome === 'refused'
   })
   assert.equal(await check(valid), true)
@@ -164,8 +171,8 @@ test('only a whole refusal with the same producer, attempt, logical owner and ga
     assert.equal(await check(wrong), false)
   }
   const target = { ...key, expectedRun: { runId: 'new' } }
-  assert.equal(await canClaim(initial, target, { inspect: async k => k === target ? null : valid }), false)
-  await assert.rejects(canClaim(initial, key, { inspect: async () => { throw new Error('unreadable') } }), /unreadable/)
+  assert.equal(await canClaim(keys, initial, target, { inspect: async k => k === target ? null : valid }), false)
+  await assert.rejects(canClaim(keys, initial, key, { inspect: async () => { throw new Error('unreadable') } }), /unreadable/)
 })
 
 function job(sequence, backgroundOrder = 'ordinary', extra) {
@@ -206,7 +213,7 @@ test('10,000 wakes coalesce, an active rejoin gets one fresh pass, other recipie
   })
   const pending = engine.schedule('a')
   await entered.promise
-  for (let i = 0; i < 10000; i++) { a.rejoinRequested = true; assert.equal(engine.schedule('a'), pending) }
+  for (let i = 0; i < 10000; i++) { engine.requestRejoin(a); assert.equal(engine.schedule('a'), pending) }
   await engine.schedule('b')
   assert.deepEqual(seen, [1, 2])
   let idle = false
@@ -223,4 +230,114 @@ test('10,000 wakes coalesce, an active rejoin gets one fresh pass, other recipie
   a.requested = true
   await engine.schedule('a')
   assert.deepEqual(seen, [1, 2, 1, 1])
+})
+
+test('a matching adapter reply still has to belong to the original producer', async () => {
+  for (const other of [{ ...key, messageId: 'other' }, { ...key, agentSessionId: 'other' },
+    { kind: 'prompt', submissionId: key.messageId, agentSessionId: key.agentSessionId, expectedRun: key.expectedRun }]) {
+    const link = { ref, gateId: 'gate', deliveryKey: other }
+    assert.equal(matchesClaim(keys, ref, 'gate', other, { inputDispatch: link, inputKey: other }), false)
+    let calls = 0
+    await assert.rejects(new TransportAttempt(keys, ref, other).run({
+      authorize: async () => { calls++; return link }, submit: authorize => authorize('payload')
+    }), /does not match/)
+    assert.equal(calls, 0)
+  }
+})
+
+test('failure reporting cannot swallow a joined wake or pass a storage barrier', async () => {
+  for (const park of [false, true]) {
+    const first = job(1), second = job(2), queue = [first], seen = [], reports = []
+    let joined
+    const engine = new RecipientScheduler({
+      jobs: () => queue, cancelled: j => j.cancelled, blocked: j => j.parked,
+      advance: async j => {
+        seen.push(j.sequence)
+        if (j === first) throw new Error('observation failed')
+      },
+      failed: async j => {
+        if (park) j.parked = true
+        else j.cancelled = true
+        queue.push(second)
+        joined = engine.schedule('a')
+        throw new Error('report failed')
+      },
+      report: (_, e) => reports.push(e.message)
+    })
+    const pending = engine.schedule('a')
+    await pending
+    await engine.waitForIdle()
+    assert.equal(joined, pending)
+    assert.deepEqual(reports, ['report failed'])
+    if (park) {
+      assert.deepEqual(seen, [1])
+      first.cancelled = true
+      await engine.schedule('a')
+    }
+    assert.deepEqual(seen, [1, 2])
+    assert.equal(second.requested, false)
+  }
+})
+
+test('public conformance suite exercises the same journal through independent adapters', async () => {
+  const fixture = { keys, ref, waiting: 'offline', sameWaiting: Object.is }
+  await verifyPersistence({ ...fixture, open: storage().open })
+  const db = storage()
+  await assert.rejects(verifyPersistence({ ...fixture, open: () => ({
+    ...db.open(), transaction: callback => db.open().transaction(tx => callback({ ...tx, occupied: () => false }))
+  }) }), /reserve the physical slot/)
+})
+
+test('conformance detects a lost joined wake and a writer bypassing authorization', async () => {
+  const first = job(1), second = job(2)
+  await verifyScheduler({
+    jobs: () => [first, second], blocked: () => false, cancelled: j => j.cancelled,
+    advance: async j => { if (j === first) throw new Error('offline') },
+    failed: async j => { j.cancelled = true }, report: () => {}
+  }, 'recipient')
+  const open = broken => () => {
+    let writes = 0
+    return {
+      writes: () => writes,
+      adapter: {
+        authorize: async () => ({ ref, gateId: 'gate' }),
+        submit: async authorize => { if (broken || await authorize('plan')) writes++ }
+      }
+    }
+  }
+  await verifyTransport({ keys, ref, key, open: open(false) })
+  await assert.rejects(verifyTransport({ keys, ref, key, open: open(true) }), /writer under declined/)
+})
+
+test('even a rejected diagnostic sink is surfaced only after the joined work runs', async () => {
+  const a = job(1), b = job(2), jobs = [a], seen = []
+  const engine = new RecipientScheduler({
+    jobs: () => jobs, cancelled: j => j.cancelled, blocked: () => false,
+    advance: async j => { seen.push(j.sequence); if (j === a) throw new Error('unavailable') },
+    failed: async j => {
+      j.cancelled = true
+      jobs.push(b)
+      void engine.schedule('one')
+      throw new Error('observation failed')
+    },
+    report: async () => { throw new Error('sink offline') }
+  })
+  await assert.rejects(engine.schedule('one'), AggregateError)
+  await engine.waitForIdle()
+  assert.deepEqual(seen, [1, 2])
+})
+
+test('a reserved physical slot blocks dispatch before append without losing the original wait', async () => {
+  const db = storage(), live = db.open()
+  const target = { ...key, expectedRun: { runId: 'other' } }
+  const journal = new DeliveryJournal(keys, {
+    ...live, transaction: fn => live.transaction(tx => fn({ ...tx, occupied: physical => {
+      assert.deepEqual(physical, target)
+      return true
+    } }))
+  })
+  const result = await journal.dispatch(ref, { prepare: async () => ({ deliveryKey: target }) })
+  assert.equal(result.kind, 'occupied')
+  assert.deepEqual(db.snapshot().controls, [initial])
+  assert.equal((await db.reopen().dispatch(ref, plan)).kind, 'authorized')
 })
