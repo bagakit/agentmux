@@ -10,10 +10,10 @@ const tileValue = (tokens: number) => tokens < 10_000 ? String(tokens) : compact
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const levels = [1, 2, 3, 4, 5]
 const twoDigits = (n: number) => String(n).padStart(2, '0')
-function reading(cell: UsageCell) {
+function reading(cell: UsageCell, highlighted: boolean) {
   if (cell.skipped) return 'Clock skipped'
   if (cell.future) return 'After sample'
-  return cell.responses.length ? number.format(cell.tokens) + ' tok' : 'No report'
+  return cell.responses.length ? number.format(cell.tokens) + ' tok' + (highlighted ? ' · All models' : '') : 'No report'
 }
 
 type Props = {
@@ -67,7 +67,7 @@ export function UsageHeatmap({ calendar, selected, model, onSelect, onNavigate }
       {cells.map((cell, index) => {
         const known = cell.responses.length > 0
         const level = cell.tokens > 0 ? Math.ceil(levels.length * Math.sqrt(cell.tokens / peak)) : known ? 0 : undefined
-        const label = cell.label + ' · ' + reading(cell)
+        const label = cell.label + ' · ' + reading(cell, model !== undefined)
         return <Fragment key={index}>
           {weekly && index % columns === 0 && <span aria-hidden="true">{weekdays[index / columns]}</span>}
           <button type="button" data-cell={index} data-level={level} data-future={cell.future || undefined}
@@ -84,10 +84,10 @@ export function UsageHeatmap({ calendar, selected, model, onSelect, onNavigate }
     </div>
     <figcaption>
       <span className="usage-map__legend"><i />No report <i data-level="0" />0 <i data-future />Later</span>
-      {peak > 0 && <span className="usage-map__scale">Low {levels.map(level => <i key={level} data-level={level} />)} {number.format(peak)} tok</span>}
+      {peak > 0 && <span className="usage-map__scale">{model !== undefined && 'All models · '}Low {levels.map(level => <i key={level} data-level={level} />)} {number.format(peak)} tok</span>}
     </figcaption>
     <div className="usage-map__readout" aria-live="polite">
-      {preview ? <>{preview.label} <strong>{reading(preview)}</strong></> :
+      {preview ? <>{preview.label} <strong>{reading(preview, model !== undefined)}</strong></> :
         selected === undefined ? 'Select a cell or use arrow keys to inspect' : 'Showing models for the selected ' + (unit === 'month' ? 'day' : 'hour')}
       {selected !== undefined && <button type="button" onClick={() => onSelect(undefined)}>Clear</button>}
     </div>

@@ -59,7 +59,7 @@ export function ModelUsageChart({ responses: sample, observedAt }: { responses: 
         setView(value)
       }} />}
     <div className="model-usage__total">
-      <strong>{number.format(selected?.tokens ?? sum)}</strong> output tokens
+      <strong>{number.format(selected?.tokens ?? sum)}</strong> output {(selected?.tokens ?? sum) === 1 ? 'token' : 'tokens'}
       {cell && <b className="model-usage__selection">{cell.label}</b>}
       {selected && <b>{filter ?? 'Unknown model'}</b>}
       <span>{number.format(count)} {count === 1 ? 'response' : 'responses'}</span>
@@ -74,7 +74,7 @@ export function ModelUsageChart({ responses: sample, observedAt }: { responses: 
               <i style={{ height: outputTokens / (peak || 1) * 100 + '%', background: palette.get(model ?? null) }} />
             </span>)}
         </div>
-        <figcaption>Last {latest.length} timed responses <span>Overall peak {number.format(peak)} tok</span></figcaption>
+        <figcaption>Last {latest.length} timed responses <span>Peak in chart {number.format(peak)} tok</span></figcaption>
       </figure>}
     <div className="model-usage__mix" aria-hidden="true">{rows.map(([id, row]) =>
       <i key={JSON.stringify(id)} style={{ flexGrow: row.tokens, background: palette.get(id) }} />)}</div>
