@@ -1798,12 +1798,12 @@ export class DemandStore {
       const previous = demand.participations.find(item => item.id === demand.creationOrigin!.requesterParticipationId)
       if (previous && (previous.operationId !== input.sourceOperationId || previous.agentSessionId !== source.agentSessionId || previous.kind !== source.kind))
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'This creation already has a different confirmed original requester.')
-      if (!previous && demand.updatedAt !== options.expectedUpdatedAt)
-        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Goal changed before its original requester was confirmed. Inspect the same creation operation.')
       appendParticipation(demand, source, input.sourceOperationId, Date.now())
       if (previous && !demand.creationOrigin.supervisorDefaultPending) return { unchanged: demand }
+      if (demand.updatedAt !== options.expectedUpdatedAt)
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Goal changed before its original requester was confirmed. Inspect the same creation operation.')
       resolveCreationRequester(demand, source, input.sourceOperationId, options.allowSupervisorDefault)
-      if (!previous) demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       validateNewDemand(demand, this.storePath)
       return demand
     }, undefined, input.sourceOperationId)
