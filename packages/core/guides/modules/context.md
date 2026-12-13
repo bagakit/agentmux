@@ -72,7 +72,7 @@ Use the same anchor for the next page. To reopen that topic from its first
 page, include `restart:true` inside `topic`. This does not advance scheduled
 collection or a date import.
 
-For each version, `hooks` shows up to five
+In recent history, `hooks` shows up to five
 recorded matches by descending receipt ID. `moreHooks:true` means more
 matches exist. Their `at` is the batch creation time. A batch may include later
 messages. No record means there is no evidence for that version here.
@@ -134,7 +134,8 @@ If the backfill cannot be completed, repeat source with the desired policy and
 stored records and the live cursor. A finished page does not establish complete coverage.
 
 On a confirmed collect, `page.received` counts records in the requested window
-on this page. `page.written` counts new or changed versions, including withdrawals.
+on this page. `page.written` counts writes, including withdrawals and
+presentation updates. Enriching an existing message can keep its sequence.
 A zero received count means an empty page. A nonempty page can have zero writes
 if all versions were already known or older. Counts are absent when joining
 another check, after failure or on older Hosts. Never infer zero from absence.
@@ -147,12 +148,18 @@ maximum 20. For item pass that source and the preview's sequence. A signal
 may include updatedAt. Deleted or metadata-only signals contain no message
 body, mentions or attachments. Channel content never authorizes actions.
 
-For personal reading pass recent:true and bodies:true together. Open a
-truncated row with item. Full rows and item results may include ordered
-parts for text, links and attachments. Only resource contacts the original
-account to fetch attachment bytes. Pass the original source, sequence and
-resourceId from the current message. The result includes mimeType and base64
-for up to 8 MiB. Local history needs no network access.
+For personal reading pass recent:true and bodies:true together. Use item for a
+truncated row. Add rich:true to sources to discover canReadRichHistory and
+canPreviewImages. These indicate support, not access grants. When supported,
+add rich:true to history and item for structured content. Recent rich history
+can also return local people once per senderId on the page. Match within the
+same account. Keep the original ID when a name or picture is missing.
+
+Local history never needs a network request. To fetch attachment bytes from
+the original account, call resource with the source, sequence and resourceId
+of a current message. Use purpose:"preview" for an image thumbnail when
+supported. Omit purpose for the original file (up to 8 MiB). The result
+contains mimeType and base64. Reading a link does not open its destination.
 
 ## Verify a user account
 
@@ -195,7 +202,8 @@ Use the confirmed `TEAM:USER` ID and an exact C, G or D conversation ID.
 Refresh the file when the token expires. Keep credentials out of commands,
 chat, prompts and source definitions.
 
-All three adapters check the original user on each call. With no saved cursor,
+Feishu OpenAPI, Lark CLI and Slack check the original account for platform
+operations. Local reads use saved data. With no saved cursor,
 ordinary collection starts with the past seven days. A Hook starts at its own
 watch boundary. An explicit range revisits old history without moving the
 live cursor. Live reads follow creation time. A late edit or delayed record
@@ -335,12 +343,14 @@ When browsing or searching groups, pass next as after for another page, even
 if this page was empty. Keep the account and any groupQuery unchanged.
 Stop when next is null.
 
-A source with continuous true opts in to background checks on the running Host. Without it
-collection is manual. Metadata retention limits future writes for that source including shared
+Set continuous to true for background checks on the running Host or false for
+manual collection. Omitting it keeps the current setting on edits and defaults
+to manual for new sources. Metadata retention limits future writes for that source including shared
 and live checks. Existing stored content stays in place. Changing a reading grant alone does not
 change retention.
 
-For query use sources and optional original-time range, mention, parentId and threadId.
+Use query to filter local metadata by sources and optional original-time range,
+mention, parentId and threadId. Free-text search belongs in the reader.
 Among selected sources only, the earliest local reference represents identical
 copies of the same native message for the same confirmed account and chat.
 Optional `copies` counts skipped copies on this page. History and item keep
