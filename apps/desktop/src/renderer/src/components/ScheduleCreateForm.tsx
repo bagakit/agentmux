@@ -173,7 +173,8 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   const approved = !!review && review.form === form && review.destination === reviewDestination
   const reviewPanel = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    if (approved) reviewPanel.current?.scrollIntoView?.({ block: 'nearest' })
+    // Start at the decision so a short review and its action fit together.
+    if (approved) reviewPanel.current?.scrollIntoView?.({ block: 'start' })
   }, [approved])
   const discussion = targetMatches && calendarEditor?.discussion || exact?.agentSessionId
   const messageField = <>
