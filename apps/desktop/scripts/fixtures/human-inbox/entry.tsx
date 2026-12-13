@@ -46,6 +46,10 @@ const research = Array.from({ length: 40 }, (_, index) => ({
     notes[Math.floor(index / 4)]!
   ][index % 4]!, kind: 'text' as const, truncated: false, senderId: ['Maya', 'Alex', 'Leo'][index % 3]!
 }))
+const older = Array.from({length:120},(_,i) => ({
+  ...research[i%research.length]!, at:research.at(-1)!.at-(i+1)*360000, id:'older-'+i, sequence:400-i
+}))
+let long = false
 const details = { adapterId: 'feishu-cli', accountId: 'tenant:project-studio:research-team:desktop:ou_11111111111111111111111111111111',
   channelId: 'oc_design_123456789abcdef123456789abcdef' }
 const savedSpan = { earliestAt: now - 1800000, latestAt: now - 600000 }
@@ -83,7 +87,7 @@ const recovered = [original, { ...previous[0]!, retained: undefined, senderId: '
 const failed = () => ({ ...design, revision: 'retry', range: pending, coverage: 'partial' as const, issue: 'Message page unavailable. Retry this page to resume your import.' })
 let imported = false
 const rows: UserContextResultMap['context.sources']['sources'] = [
-  { ...base, avatarDataUrl: sample(64,64,'#69c4af','↗'), selfSenderId: account.accountId, source, savedSpan, collectedAt: now, continuous: true, latest: events[0]!, displayName: 'Launch planning' },
+  { ...base, canCollectTopic:true, avatarDataUrl: sample(64,64,'#69c4af','↗'), selfSenderId: account.accountId, source, savedSpan, collectedAt: now, continuous: true, latest: events[0]!, displayName: 'Launch planning' },
   { ...base, source: { adapterId:'slack', accountId:'Workspace A', channelId:'C103' }, collectedAt: now, displayName: 'Research',
     latest: research[0]! },
   { ...design, retention: 'metadata', latest: withheld },
@@ -108,14 +112,19 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   }
   else if (method === 'context.history' && 'source' in input && input.source?.channelId === 'C103') {
     if (!('order' in input) || input.order !== 'sent' || !('recent' in input) || !input.recent) throw Error('Expected sent order')
-    const cursor = research[19]!
-    if (input.after !== undefined && (input.after !== cursor.sequence || input.beforeAt !== cursor.at)) throw Error('Invalid time cursor')
+    const entries = long ? research.concat(older) : research
+    const offset = input.anchor !== undefined ? Math.max(0,entries.findIndex(row=>row.sequence===input.anchor)-10) :
+      input.after === undefined ? 0 : entries.findIndex(row=>row.sequence===input.after && row.at===input.beforeAt)+1
+    if (input.after !== undefined && !offset) throw Error('Invalid time cursor')
     if (input.after !== undefined && holdEarlier) {
       holdEarlier = false
       await new Promise<never>((_, reject) => { rejectEarlier = reject })
     }
-    data = { source: input.source, events: input.after === undefined ? research.slice(0, 20) : research.slice(20),
-      next: input.after === undefined ? cursor.sequence : null }
+    const selected = entries.slice(offset,offset+20)
+    data = {source:input.source,events:selected,next:offset+20 < entries.length ? selected.at(-1)!.sequence : null}
+  }
+  else if (method === 'context.history' && 'topicId' in input && input.topicId === 'discussion') {
+    data = {source, next:null,events:[{...events[2],id:'remote',sequence:11,at:now-750000,text:'I will share the final version with support.'}, events[2],events[3]]}
   }
   else if (method === 'context.history' && 'source' in input && input.source) data = { source: input.source, next: null,
     events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId
@@ -152,15 +161,20 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     input.source.channelId === details.channelId && input.sequence === 3) {
     data = { ...input, mimeType: 'application/octet-stream', base64: btoa('Synthetic brief') }
   } else if (method === 'context.source') data = other
+  else if (method === 'context.collect' && 'topic' in input && input.topic) {
+    if (input.expectedRevision !== 'v1' || input.topic.anchor !== 7 || input.source.channelId !== source.channelId)
+      throw Error('Unexpected topic request')
+    data = {...base,source,canCollectTopic:true,collectedAt:now,topicPage:{anchor:7,received:3,written:1,more:false}}
+  }
   else if (method === 'context.collect') {
     collected = true
     data = { ...newlySaved, page: { received: 1, written: 1 } }
   } else throw Error('Unexpected operation ' + method)
   return structuredClone(data) as UserContextResultMap[M]
 }
-const proof = { calls, delayNextRead() { holdEarlier = true },
+const proof = { calls, extend() {long=true}, delayNextRead() { holdEarlier = true },
   failRead() { rejectEarlier?.(Error('Could not read earlier messages.')); rejectEarlier = undefined },
-  errors: [] as string[], reset() { calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
+  errors: [] as string[], reset() { long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
   showMixedHistory() { mixed = true },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) } }
 Object.assign(window, { inboxProof: proof })
