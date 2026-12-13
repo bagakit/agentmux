@@ -2476,11 +2476,34 @@ it('does not restore a revoked grant or its actions when the original reply arri
   }, undefined, () => late.promise)
 })
 
+it('distinguishes switching modes from granting only the ready source', async () => {
+  await openPair(async ({ requests, rename }) => {
+    await rename()
+    await click('Refresh', accessPanel())
+    expect(review().querySelector('.context-grant-review')?.textContent).toContain('Only Reviews')
+    await click('Switch to single grant', review())
+    expect(review()).toBeNull()
+    expect(requests).toEqual([])
+  })
+})
+
+it('shows the same personal name at confirmation and on receipt without sending it to the Mote', async () => {
+  await openPair(async ({ requests }) => {
+    await chooseJustDesign()
+    expect(accessPanel().querySelector('.context-grant-review')?.textContent).toContain('Design')
+    await click('Grant read access', accessPanel())
+    expect(accessPanel().querySelector('.context-detail')?.textContent).toContain('Design')
+    expect(requests[0]).not.toHaveProperty('displayName')
+    expect(requests[0]?.source).toEqual(source)
+    await click('Manage receiving', accessPanel())
+    expect(dom.container.querySelector('[data-settings-pane=context-subscriptions] [data-subscription] h3')?.textContent).toContain('Design')
+  })
+})
+
 it('keeps the current personal name in the result, subscription and batch hook review', async () => {
   await openPair(async ({ rename }) => {
     await rename()
     await click('Refresh', accessPanel())
-    expect(review().querySelector('.context-grant-review')?.textContent).toContain('Only Reviews')
     await click('Use current retention', review())
     await click('Grant access to 2 sources', review())
     expect(review().querySelector('li h3')?.textContent).toContain('Revised design')
@@ -2495,7 +2518,6 @@ it('checks manual entry against the same off-page grant as the saved source', as
   await openPair(async ({ requests, fillPage }) => {
     await chooseJustDesign()
     await click('Grant read access', accessPanel())
-    expect(accessPanel().querySelector('.context-detail')?.textContent).toContain('Design')
     await fillPage()
     await goContext('sources')
     await click('Grant selected source to a Mote', sourcesPanel())
