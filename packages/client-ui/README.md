@@ -73,6 +73,7 @@ Imports in the table use the prefix `@agentmux/client-ui/`. The package manifest
 | --- | --- | --- |
 | Agent work location | `patterns/agent-work-location` | Location summary trigger, confirmed position count and distinct descriptions for exact routes. [Pattern and example](docs/patterns/agent-work-location.md#react-entry). |
 | Conversation | `components/ConversationView`, `components/ConversationMessage`, `components/ConversationRecordSequence` | Messages, native-history reading, reasoning and tool traces, permission and question cards, recorded images and files |
+| Automation | `automation`, `automation/styles.css` | [AutomationWorkbench](src/automation/index.ts) shows the loaded range, upcoming checks, original targets and batch receipts. |
 | Composer | `components/AgentComposer`, `components/ComposerCompletionEditor`, `components/InlineComposer`, `components/ComposerEditFooter` | Rich message editing and the action row for a compact multiline edit |
 | Terminal | `terminal/replay`, `terminal/live-output`, `terminal/input`, `terminal/unicode`, `terminal/images` | xterm replay, live output, input encoding, Unicode width and inline graphics |
 | Notes | `note/note-document`, `note/note-wikilinks`, `note/note-live-merge`, `components/NoteReader` | The `.recall.md` Markdown codec, wiki links, live three-way merge and a read-only Note reader |
@@ -82,6 +83,10 @@ Imports in the table use the prefix `@agentmux/client-ui/`. The package manifest
 | Brand assets | `brand/` resource paths | App icons, hero art and illustrations ([brand sources](brand/README.md)) |
 
 Use the named entry for the control or capability you need. The `components/` entries render UI, and `input` owns native field primitives. Import component CSS or the shared stylesheet. Hosts supply their theme, overlay container and actions.
+
+Render `AutomationWorkbench` in a sized container with the shared theme, `styles/buttons.css`, `styles/overlays.css` and `automation/styles.css`. Pass a locale for date formatting and Chinese or English labels. Supply an `AutomationHostView` per connection. Match each row's `ref.hostId` to that connection, preserve incomplete coverage and handle page requests through `onMore`. The clock only updates visible presentation. The caller owns source reads, creation, management, authorization and persistence. An outer Modal should prevent its own Escape dismissal when its workbench has `data-automation-back`, allowing the board to return from detail or search.
+
+Provide `batch` to enable bulk actions. Preview uses a fixed selection. Applying the returned plan requires explicit confirmation. Retain original operation IDs across remounts and supply `receipts` for reconciliation. A rejected apply is treated as uncertain and can be checked by its original ID. Set `undispatched: true` on an error only when the controller knows that no action was submitted. That case returns to the selection for a fresh preview.
 
 For an original delivery record, use `MessageDeliveryDisclosure` from `components/MessageDeliveryFailure`. It uses native disclosure navigation and mounts the explanation when opened. A text summary gets the compact status treatment. A host can supply the summary content and its layout classes for a record with a message preview. Use `preserveOnClose` when the opened detail has ongoing work to keep. The disclosure leaves original actions and receipts with the caller.
 
