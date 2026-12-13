@@ -31,6 +31,8 @@ it('honors explicit instance pen and color, then style, then theme defaults with
   const [explicit, styled, inherited] = [...host.querySelectorAll('svg')]
   expect(explicit!.style.color).toBe('tomato'); expect(explicit!.style.strokeWidth).toBe('2.4')
   expect(explicit!.style.strokeLinecap).toBe('butt'); expect(explicit!.style.strokeLinejoin).toBe('bevel')
+  expect(explicit!.hasAttribute('aria-hidden')).toBe(false)
+  expect(styled!.getAttribute('aria-hidden')).toBe('true')
   expect(explicit!.getAttribute('aria-label')).toBe('Current output'); expect(explicit!.getAttribute('role')).toBe('img')
   expect(styled!.style.color).toBe('gold'); expect(styled!.style.strokeWidth).toBe('2')
   expect(inherited!.style.color).toBe(''); expect(inherited!.style.strokeWidth).toBe('var(--icon-stroke-width, 1.75)')
@@ -44,4 +46,21 @@ it('native static callers retain an SVG while explicit native animation uses the
   const svg = animated.querySelector('svg')!
   expect(svg.style.color).toBe('tomato'); expect(svg.style.strokeWidth).toBe('2.4'); expect(svg.style.strokeLinecap).toBe('butt')
   expect(svg.getAttribute('width')).toBe('10'); expect(svg.querySelector('use')!.getAttribute('href')).toBe(node.querySelector('use')!.getAttribute('href'))
+})
+
+it('exposes named graphics, keeps explicit decoration and hides the duplicate moving part', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  act(() => root!.render(<>
+    <SemanticIcon name="status.loading" aria-label="Saving name" animation="spin" />
+    <SemanticIcon name="status.working" aria-labelledby="label" animation="work" />
+    <SemanticIcon name="object.project" aria-label="Project" aria-hidden="true" />
+  </>))
+  const [saving, working, pen, decoration] = host.querySelectorAll('svg')
+  expect(saving!.getAttribute('role')).toBe('img')
+  expect(saving!.hasAttribute('aria-hidden')).toBe(false)
+  expect(working!.hasAttribute('aria-hidden')).toBe(false)
+  expect(pen!.getAttribute('aria-hidden')).toBe('true')
+  expect(decoration!.getAttribute('aria-hidden')).toBe('true')
 })
