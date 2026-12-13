@@ -130,7 +130,12 @@ support already-authorized work. Recurring greetings, external actions and a bac
 reflection loop need their own authorization.
 
 Use schedule create --data <FILE|-> with the exact target {hostId,agentSessionId,providerId,
-workspacePath}, original prompt and operationId. Choose exactly one timing form:
+workspacePath}, original prompt and operationId. You can supply a public label once,
+either as `displayTitle` in JSON or as `--display-title "Weekly review"`. Use one line
+of 1–80 Unicode code points after trimming. Only use a title approved for public display.
+Leave it out when none was supplied. Never derive a title from the private prompt.
+
+Choose exactly one timing form:
 - calendar: an explicit civil-time once/daily/weekly/monthly/yearly rule with its timezone and policies.
 - afterMs: a positive safe integer in milliseconds, for example 90000 for 90 seconds or 300000 for
   five minutes. This is a one-shot countdown, not a recurring interval. It cannot enable checkIn.
