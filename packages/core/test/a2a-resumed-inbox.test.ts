@@ -466,7 +466,7 @@ it('uses recipient and exact MID indexes for eligible, excluded and bounded sele
   const captured: Array<{ sql: string; params: unknown[] }> = [], prepare = DatabaseSync.prototype.prepare
   const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
     const statement = prepare.call(this, sql)
-    if (sql.includes('FROM a2a_message_notifications') && /run_id (?:NOT )?IN/u.test(sql)) {
+    if (sql.includes('FROM a2a_message_notifications') && sql.includes('a2a_unresolved_notification_references refs')) {
       for (const method of ['get', 'all'] as const) {
         const execute = statement[method].bind(statement)
         vi.spyOn(statement, method).mockImplementation(((...params: any[]) => { captured.push({ sql, params }); return execute(...params) }) as any)
