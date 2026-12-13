@@ -226,6 +226,8 @@ Surface、文字与状态 token 的唯一基础规则见[《主题与样式 SSOT
 
 可执行文件与参数在当前 Executor 详情中相邻呈现，参数不藏在高级环境与权限折叠中。简短说明区分单一程序路径和参数；只读启动预览使用可换行等宽文字，长路径、带引号与空参数可辨且不撑宽窄窗，不抢占名称和配置主体。未完成参数的预览提示就地保留草稿。行为边界沿[分区、资源与配置生效](../behavior/settings-and-observation.md#分区资源与配置生效)。
 
+已保存的模板和 Host Executor 在身份信息下提供折叠的 `Model usage`。展开后先说明采样 Host、输出量和响应数。柱图从左到右展示最近最多 40 次有时间的响应，标出峰值，颜色与下方模型占比一致。每行保留模型名、输出量和占比。选择一行时突出该模型，保留其他响应和总体占比作参照，再选可取消。覆盖数、缺测与刷新入口留在同一面板。口径见[原生用量与输出速度](../behavior/settings-and-observation.md#原生用量与输出速度)。
+
 Executor 详情以具名入口回到对应 Provider 的 Hook 配置范围，检查和更新使用同一 Provider 详情。交互责任见[在 Provider 中按配置范围检查和更新](../behavior/agent-hooks.md#在-provider-中按配置范围检查和更新)。
 
 旧配置的 Executor 身份不能丢。头像设置迁移到 Executor 后，旧 `Appearance` 中按 Executor ID 保存的 tint／badge 仍先显示在对应模板及所有头像簇和 Tab 标记中；只有用户明确点击 Reset 才写入一个空的 Executor 覆盖，不能静默删除旧记录，也不能把它误认作默认 Provider。
@@ -317,6 +319,8 @@ Performance 的整体优化不能止于首屏文案或两条折线。工具身�
 ### Toolkit 底栏指标
 
 Performance 用 `MEM` 表示整机已用比例，`App` 和 `Runs` 分列两组驻留内存。打开原浮窗可看读数范围、Run 覆盖数，并从 Processes 追查进程。
+
+Agent observation 用 `TPS ≈` 标出近期估算，轮次结束用 `Avg ≈` 显示窗口均值。等待或样本过期可显示 `Out` 累计输出。只有整轮吞吐可用时标为 `Turn`，未知显示 `—`。浮窗允许用指针和方向键查看趋势点，列出计时覆盖量、平均值及峰值。最近完成轮次的输出量与完整耗时单列。口径见[原生用量与输出速度](../behavior/settings-and-observation.md#原生用量与输出速度)。
 
 指标跟随原工具图标和用户选择的名称样式，保持单行、完整命中区及键盘入口。短标签、数值和单位同组对齐，数值使用等宽数字。窄窗优先保留工具入口及已选样式，放不下的指标可到对应浮窗阅读。放不下的自定义工具沿原「更多工具」入口收纳。浮窗说明读数的名称、来源、时效或缺测状态。采样更新不移动焦点。选择项放在现有 Toolkit Library 的工具显示配置中，启用默认和观察边界见[《Toolkit 底栏指标》](../behavior/settings-and-observation.md#toolkit-底栏指标)。
 

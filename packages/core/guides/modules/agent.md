@@ -66,6 +66,12 @@ Original turnOutcome records completed, failed or interrupted independently of m
 activity; deferred headers retain it. Failed outcomes preserve the Provider diagnosis and exact
 original turn. Optional publicMessage is a safe sharing summary, not permission to publish or retry.
 
+Use `agent history --host HOST --session SID --source native --kind model-usage --limit 80`
+for a recent sample without conversation bodies. Each identified response contributes once.
+Rates estimate output per active second between native usage updates, including first-token
+latency and excluding paired tool intervals. The completed turn uses full elapsed time.
+Missing timing means no speed. A truncated sample cannot establish lifetime totals.
+
 agent history --source captured or native reads full retained sources. Use history --kind
 user-message for input records, retaining human, Agent, external, platform and
 unknown authorship. For replies, inspect original assistant records and continue a
