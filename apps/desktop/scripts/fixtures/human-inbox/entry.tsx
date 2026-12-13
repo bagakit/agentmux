@@ -134,7 +134,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   }
   else if (method === 'context.history' && 'source' in input && input.source) data = { source: input.source, next: null,
     ...('rich' in input && input.rich && input.source.channelId === 'oc_launch' && {
-      people:[{senderId:'Maya', name:'Maya', observedAt:now, avatarDataUrl:sample(60,60,'#d17858','M')}]
+      people:[{senderId:'Maya', name:paged ? 'Maya Chen · 国际产品体验与本地化 InternationalProductExperienceAndLocalization' : 'Maya', observedAt:now, avatarDataUrl:sample(60,60,'#d17858','M')}]
     }),
     events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId
       ? mixed ? [original, ...previous] : imported ? recovered : [withheld, ...previous]

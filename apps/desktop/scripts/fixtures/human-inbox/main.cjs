@@ -337,6 +337,20 @@ app.whenReady().then(async () => {
       await capture('saved-search')
       await click('[aria-label="Clear conversation search"]')
       await until('document.querySelectorAll(".hi-row").length===54')
+      await click('js:[...document.querySelectorAll(".hi-row")].find(row=>row.textContent.includes("Launch planning"))')
+      await until('document.querySelector(".hi-log .hi-profile-trigger")')
+      await click('.hi-log .hi-profile-trigger')
+      await until('document.querySelector(".hi-profile-card strong")?.textContent.includes("InternationalProductExperience")')
+      await settle()
+      assert.ok(await read(`(() => {
+        const card = document.querySelector('.hi-profile-card')
+        const popover = card.closest('[role="dialog"]')
+        return [popover, card, card.querySelector('strong'), card.querySelector('button')].every(el =>
+          el && el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1)
+      })()`), 'Long profile name or action overflows its popover')
+      await capture('sender-long')
+      await press('Escape')
+      await until('!document.querySelector(".hi-profile-card")')
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
     }
