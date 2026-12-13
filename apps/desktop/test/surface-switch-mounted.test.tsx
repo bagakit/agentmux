@@ -128,7 +128,7 @@ it('waits through actual Settings/quick switch/loading/document coverage and fre
   current(clock.time); expect(records()[0]!.frameMs).toBeNull()
 })
 
-it('keeps the local archive mounted but inert across Space switches without reading another page', async () => {
+it('keeps the local archive mounted and inert in Space, refreshing only on return', async () => {
   const reads = vi.spyOn(api.userContext, 'call').mockResolvedValue({ sources: [], next: null })
   const before = useAppStore.getState()
   expect(container.querySelector('[data-human-context-view]')).toBeNull()
@@ -145,13 +145,15 @@ it('keeps the local archive mounted but inert across Space switches without read
   await act(async () => button('Space').click())
   expect(archive.hidden).toBe(true)
   expect(archive.hasAttribute('inert')).toBe(true)
+  expect(reads).toHaveBeenCalledExactlyOnceWith('context.sources', { previews: true, order: 'sent' })
   expect(button('Space').getAttribute('aria-current')).toBe('page')
   await act(async () => button('Human Context').click())
   expect(container.querySelector('[data-human-context-view]')).toBe(archive)
   expect(archive.querySelector('input')).toBe(field)
   expect(archive.hidden).toBe(false)
   expect(archive.hasAttribute('inert')).toBe(false)
-  expect(reads).toHaveBeenCalledExactlyOnceWith('context.sources', { previews: true })
+  expect(reads).toHaveBeenCalledTimes(2)
+  expect(reads).toHaveBeenLastCalledWith('context.sources', { previews: true, order: 'sent' })
   expect(useAppStore.getState().sessions).toBe(before.sessions)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })

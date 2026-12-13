@@ -712,3 +712,58 @@ it('bounds navigation history without retaining message bodies and keeps evicted
   expect(messages()).toEqual(['private body'])
   expect(history).toHaveBeenCalledTimes(34)
 })
+
+const searchKey = (key: string) => act(async () => {
+  dom.container.querySelector<HTMLInputElement>('[aria-label="Search loaded messages"]')!
+    .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+})
+
+it('seeks past sparse pages, shows a matching message among its neighbours and returns to the same result', async () => {
+  history.mockResolvedValueOnce({ source, events: [row('latest', 90)], next: 90 })
+    .mockResolvedValueOnce({ source, events: [row('gap', 80)], next: 80 })
+    .mockResolvedValueOnce({ source, events: [row('answer', 104, { at: 70000 }), row('before', 69)], next: 69 })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await write('answer')
+  expect(history).toHaveBeenCalledTimes(1)
+  await searchKey('Enter')
+  expect(history.mock.calls.map(([r]) => [r.beforeAt, r.after])).toEqual([[undefined, undefined], [90000,90], [80000,80]])
+  expect(messages()).toEqual(['message answer'])
+  await dom.click('[aria-label="Show in chat"]')
+  expect(messages()).toEqual(['message before', 'message answer', 'message gap', 'message latest'])
+  expect(dom.container.querySelector('.hi-log [data-selected=true]')?.getAttribute('data-message-id')).toBe('answer')
+  await dom.click('[aria-label="Back to results"]')
+  expect(messages()).toEqual(['message answer'])
+  await searchKey('Escape')
+  expect(messages()).toHaveLength(4)
+  expect(methods).toEqual(Array(3).fill('context.history'))
+})
+
+it('limits one search to five pages and resumes a failed Hook search at exactly the saved cursor', async () => {
+  const hit = { receiptId: 21, at: 7500, event: 'group', status: 'completed', subscriptionId: 'releases' } as const
+  history.mockImplementation(async ({ after = 9 }) => ({ source, events: [row('record', after - 1, { id: String(after) })], next: after - 1 }))
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await dom.click('.hi-toolbar [aria-pressed="false"]')
+  await dom.click('[aria-label="Search earlier messages"]')
+  expect(history).toHaveBeenCalledTimes(6)
+  expect(messages()).toHaveLength(0)
+  history.mockRejectedValueOnce(Error('Read failed')).mockResolvedValueOnce({ source, events: [row('hit', 2, { hooks: [hit] })], next: null })
+  await dom.click('[aria-label="Search earlier messages"]')
+  expect(dom.container.textContent).toContain('Read failed')
+  await dom.click('.hi-stream [role="alert"] button')
+  expect(history.mock.calls.slice(-2).map(([r]) => r.after)).toEqual([3,3])
+  expect(messages()).toEqual(['message hit'])
+  expect(dom.container.querySelector('[aria-label="Search earlier messages"]')).toBeNull()
+})
+
+it('stops an earlier search on an edit and never advances from the stale term', async () => {
+  let finish!: (page: UserContextResultMap['context.history']) => void
+  history.mockResolvedValueOnce({ source, events: [row('current', 10)], next: 10 })
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await write('earlier')
+  await searchKey('Enter')
+  await write('current')
+  await act(async () => finish({ source, events: [row('other', 9)], next: 9 }))
+  expect(messages()).toEqual(['message current'])
+  expect(history).toHaveBeenCalledTimes(2)
+})
