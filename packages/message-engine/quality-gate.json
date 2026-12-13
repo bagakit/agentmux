@@ -7,6 +7,8 @@
     "adapter-contracts": "packages/message-engine/test/adapters.test.mjs",
     "transport-restart": "packages/core/test/controlled-input-retry-restart.test.ts",
     "scheduler-cost": "packages/message-engine/test/scheduler-cost.test.mjs",
+    "external-scheduler": "packages/message-engine/test/external-adapter.test.mjs",
+    "external-journal": "packages/message-engine/test/external-journal.test.mjs",
     "recipient-wake-cost": "packages/core/test/controlled-input-retry.test.ts"
   },
   "coverage": {
@@ -14,16 +16,19 @@
       "control-recovery",
       "adapter-contracts",
       "scheduler-cost",
+      "external-scheduler",
       "recipient-wake-cost"
     ],
     "fluency": [
       "adapter-contracts",
       "scheduler-cost",
+      "external-scheduler",
       "recipient-wake-cost"
     ],
     "disk": [
       "journal-consumer",
       "sqlite-conformance",
+      "external-journal",
       "transport-restart"
     ],
     "memory": [
@@ -32,5 +37,5 @@
       "scheduler-cost"
     ]
   },
-  "revision": "2aab92a86efef58ca9e8f9b6c44b90c527917e6270c39982837f2c7860a8cc85"
+  "revision": "d99ba94b98671b5a8d186f2d05a2162df27f8d9979a0d296c0a039a1226dbe89"
 }
