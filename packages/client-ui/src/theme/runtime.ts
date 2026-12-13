@@ -1,10 +1,12 @@
 import { updateIconSprite, removeIconSprite } from './icon-sprite.js'
 import { resolveTheme, resolveThemeDocument, type ResolvedTheme, type ThemeSelection } from './catalog.js'
-import { themeDocumentSchema, serializeThemeFile, APP_APPEARANCE_IDS, type AppAppearanceId, type ThemeDocument, type ThemeMode } from './schema.js'
+import { THEME_COLOR_ROLES, themeDocumentSchema, serializeThemeFile, APP_APPEARANCE_IDS, type AppAppearanceId, type ThemeDocument, type ThemeMode } from './schema.js'
 
-export const THEME_CHANGE_EVENT = 'agentmux-theme-change'
 import { themeCssVariables } from './css-variables.js'
 export { themeCssVariables } from './css-variables.js'
+
+export const THEME_CHANGE_EVENT = 'agentmux-theme-change'
+export const THEME_PALETTE_CHANGE_EVENT = 'agentmux-theme-palette-change'
 
 export type ThemeInitialDocument = { kind: 'observed'; document: ThemeDocument; appearance: AppAppearanceId }
 type ThemeInput = { kind: 'selection'; selection: ThemeSelection } | ThemeInitialDocument
@@ -30,11 +32,14 @@ export function mountThemeRuntime(host: Window = window, initial: ThemeSelection
       const base = input.kind === 'selection' ? resolveTheme(input.selection, media.matches)
         : resolveThemeDocument(input.document, input.appearance, media.matches)
       const resolved = controller.preview ? resolveThemeDocument(controller.preview, controller.previewMode ?? base.mode, media.matches) : base
+      const identityChanged = controller.resolved.id !== resolved.id
       controller.resolved = resolved
-      const palette = JSON.stringify([resolved.id, resolved.mode, resolved.variant, resolved.value.iconStyle])
-      const drawings = JSON.stringify(resolved.value.icons)
+      // Built-ins and parsed previews can list the same roles in different orders.
+      const { font, radius, elevation, colors } = resolved.variant
+      const palette = JSON.stringify([resolved.mode, font, radius, elevation, THEME_COLOR_ROLES.map(role => colors[role])])
+      const drawings = JSON.stringify([resolved.value.iconStyle, resolved.value.icons])
       const paletteChanged = controller.palette !== palette
-      if (!paletteChanged && controller.drawings === drawings) return
+      if (!identityChanged && !paletteChanged && controller.drawings === drawings) return
       const root = host.document.documentElement
       if (paletteChanged && controller.palette !== undefined) {
         if (controller.transitionFrame !== undefined) host.cancelAnimationFrame(controller.transitionFrame)
@@ -48,14 +53,15 @@ export function mountThemeRuntime(host: Window = window, initial: ThemeSelection
         })
       }
       updateIconSprite(host.document, resolved.value, resolved.variant.colors.text)
+      if (identityChanged || controller.palette === undefined) root.dataset.theme = resolved.id
       if (paletteChanged) {
-        root.dataset.theme = resolved.id
         root.dataset.appearance = resolved.mode
         root.style.colorScheme = resolved.mode
         for (const [key, value] of Object.entries(themeCssVariables(resolved))) root.style.setProperty(key, value)
       }
       controller.palette = palette
       controller.drawings = drawings
+      if (paletteChanged) host.dispatchEvent(new CustomEvent(THEME_PALETTE_CHANGE_EVENT, { detail: resolved }))
       host.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: resolved }))
     }
   }
@@ -111,9 +117,18 @@ export function previewTheme(document: ThemeDocument | undefined, host: Window =
 export function readResolvedTheme(host: Window = window): ResolvedTheme {
   return controllers.get(host)?.resolved ?? resolveTheme({ appAppearance: host.document.documentElement.dataset.appearance === 'light' ? 'light' : 'dark' }, host.matchMedia('(prefers-color-scheme: dark)').matches)
 }
-export function observeResolvedTheme(listener: (theme: ResolvedTheme) => void, host: Window = window): () => void {
+function observeThemeEvent(event: string, listener: (theme: ResolvedTheme) => void, host: Window): () => void {
   const update = () => listener(readResolvedTheme(host))
-  host.addEventListener(THEME_CHANGE_EVENT, update)
+  host.addEventListener(event, update)
   update()
-  return () => host.removeEventListener(THEME_CHANGE_EVENT, update)
+  return () => host.removeEventListener(event, update)
+}
+
+export function observeResolvedTheme(listener: (theme: ResolvedTheme) => void, host: Window = window): () => void {
+  return observeThemeEvent(THEME_CHANGE_EVENT, listener, host)
+}
+
+/** For surfaces painted from the current mode and variant, independent of theme identity and icon drafts. */
+export function observeThemePalette(listener: (theme: ResolvedTheme) => void, host: Window = window): () => void {
+  return observeThemeEvent(THEME_PALETTE_CHANGE_EVENT, listener, host)
 }
