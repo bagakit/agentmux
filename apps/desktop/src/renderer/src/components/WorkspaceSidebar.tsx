@@ -289,6 +289,8 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const openOverview = () => {
         if (scratch && overview) void openTopicDirectory(scratch, 'topics', project.id, sidebars?.revealTools).catch(reportError)
       }
+      const pinnedBranches = folder && !filtering ? pinnedItems[project.id] : undefined
+      const showPinnedGroup = !filtering && (pinnedBranches?.length || overview?.pinnedTopics.length)
       const count = overview?.count
       const label = project.name + ' overview · ' + (count == null ? 'Topic count unavailable' : count + (count === 1 ? ' Topic' : ' Topics'))
       const topicCount = <><TopicIcon size={13} aria-hidden="true" />{count === 0 ? null : count ?? '—'}</>
@@ -298,7 +300,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
             aria-label={label} aria-current={overviewActive ? 'page' : undefined} onClick={openOverview}>{topicCount}</button>
         : count === 0 ? null : <span className="project-topic-overview" aria-hidden="true">{topicCount}</span>
       return <div data-space-folder={project.id}
-        className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
+        className={`project-rail-folder-block${showPinnedGroup ? ' project-rail-folder-block--pinned' : ''}`}>
         <ProjectRailRow folder={project} projectIcon={managed && projectOverviewIconTarget(managed)}
           path={path} deviceLabel={deviceLabel} pathHint={pathHint} branch={branch} icons={icons}
           workspaceId={preferred} registeredWorkspaceId={folder?.preferredWorkspaceId}
@@ -343,7 +345,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         </ProjectRailRow>
         {overview?.pinnedTopics.length ? <PinnedProjectTopics entry={overview} depth={depth} onChangeIcon={changeIcon} /> : null}
         {category?.readError ? <div className="surface-inline-error" role="status">{category.readError}</div> : null}
-        {folder && !filtering && pinnedItems[project.id]?.map(branchName =>
+        {folder && pinnedBranches?.map(branchName =>
           <PinnedBranch key={branchName} project={folder} branch={branchName} depth={depth + 1} />)}
       </div>
     }}</ProjectPresence>
