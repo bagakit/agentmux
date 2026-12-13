@@ -1,11 +1,15 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import { parseContextSignal, type ContextReadScope, type ContextSignal, type UserContextParamsMap } from '@agentmux/core'
+import { AgentMuxError, parseContextSignal, type ContextReadScope, type ContextSignal, type UserContextParamsMap } from '@agentmux/core'
 import type { Collection } from './sources.js'
 
 // An unreadable legacy record must not block index creation for every source.
 // Keep it in the index below valid times so its own span remains unknown.
 export const savedTime = "coalesce(CASE WHEN json_valid(data) THEN json_extract(data,'$.at') END,-1)"
+
+// Standalone messages already have a unique (source,native) lookup. Only
+// index actual relationships, and never infer a root from message text.
+const topic = "CASE WHEN json_valid(data) THEN coalesce(json_extract(data,'$.threadId'),json_extract(data,'$.parentId')) END"
 
 /** Keep shared lookups on the original index even when a personal archive grows by millions of items. */
 export const signalSchema = `
@@ -15,6 +19,8 @@ export const signalSchema = `
   CREATE INDEX IF NOT EXISTS by_personal ON personal_signals(source,seq);
   CREATE INDEX IF NOT EXISTS by_personal_at ON personal_signals(source,${savedTime});
   CREATE INDEX IF NOT EXISTS by_channel_at ON signals(source,${savedTime});
+  CREATE INDEX IF NOT EXISTS by_personal_topic ON personal_signals(source,${topic},${savedTime}) WHERE ${topic} IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS by_channel_topic ON signals(source,${topic},${savedTime}) WHERE ${topic} IS NOT NULL;
   CREATE TABLE IF NOT EXISTS past_signals (seq INTEGER PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS past_metadata_native ON past_signals(source,json_extract(data,'$.id'))
     WHERE json_extract(data,'$.retained')='metadata';`
@@ -31,7 +37,7 @@ function revision(event: ContextSignal) {
 
 // Same native version, same original payload. A fuller projection can supply
 // missing attributes, never replace existing evidence or classify a live event.
-const personalDetails = ['senderName','threadId','parentId','mentions','resources'] as const
+const personalDetails = ['senderName','threadId','parentId','mentions','mentionLabels','resources'] as const
 const sharedDetails = ['mentions'] as const
 function completeDetails(saved: ContextSignal, item: ContextSignal, personal: boolean) {
   // Shared rereads can only tighten summary handling for a missed mention.
@@ -67,7 +73,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
   let completed = 0
   let update: StatementSync | undefined
   for (const item of events) {
-    let event = limited && !item.deleted ? metadata(item) : item
+    let event = limited && !item.deleted ? metadata(item) : personal ? item : withoutLabels(item)
     const prior = current.get(key,event.id,key,event.id)
     if (prior) {
       const saved: ContextSignal = JSON.parse(String(prior.data))
@@ -76,7 +82,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
       // Only the shared adapter's own observation may promote a private version.
       const share = !personal && prior.personal && !!saved.deleted === !!event.deleted
       // Relocating an unchanged, already retained original is not a new capture.
-      if (share && limited && isDeepStrictEqual(saved,item)) event=saved
+      if (share && limited && isDeepStrictEqual(withoutLabels(saved),withoutLabels(item))) event=withoutLabels(saved)
       if (saved.deleted) {
         if (!share) continue
       } else if (!event.deleted) {
@@ -120,20 +126,40 @@ type PersonalHistory = UserContextParamsMap['context.history']
 // seq is the rowid suffix of both (source, savedTime) indexes. SQLite does not
 // seek a tuple bound on an expression index. Seek the remaining ties by rowid
 // first, then seek earlier times only if the page still needs more records.
-function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range }: PersonalHistory, count: number) {
-  function read(where: string, values: number[], take: number, ties = false) {
-    return db.prepare(`SELECT seq,data,${savedTime} AS at FROM signals WHERE source=?${where}
-      UNION ALL SELECT seq,data,${savedTime} AS at FROM personal_signals WHERE source=?${where}
-      ORDER BY ${ties ? '' : 'at DESC,'}seq DESC LIMIT ?`)
-      .all(key,...values,key,...values,take)
+function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range, topicId, anchor }: PersonalHistory, count: number) {
+  function read(where: string, values: number[], take: number, ties = false, order: 'ASC' | 'DESC' = 'DESC') {
+    const select = ['signals','personal_signals'].flatMap(table => {
+      const base = `SELECT seq,data,${savedTime} AS at FROM ${table} WHERE source=?`
+      return topicId ? [base + ` AND ${topic}=?`, base + ` AND native=? AND ${topic} IS NULL`] : [base]
+    })
+    const args = select.flatMap(() => topicId ? [key,topicId,...values] : [key,...values])
+    return db.prepare(select.map(sql => sql + where).join(' UNION ALL ') +
+      ` ORDER BY ${ties ? '' : 'at ' + order + ','}seq ${order} LIMIT ?`).all(...args,take)
   }
-  const rows = beforeAt !== undefined && after !== undefined && (!range || beforeAt >= range.from && beforeAt < range.to)
-    ? read(` AND ${savedTime}=? AND seq<?`, [beforeAt, after], count, true) : []
+  if (anchor !== undefined) {
+    const target = db.prepare(`SELECT ${savedTime} AS at FROM ${allSignals} WHERE source=? AND seq=?`).get(key,anchor)
+    if (!target) throw new AgentMuxError('This version is no longer in the chat. Refresh the results.', 'INVALID_CONTROL_REQUEST')
+    beforeAt = Number(target.at)
+    after = anchor
+  }
+  const newer = anchor === undefined ? [] : adjacent(Number(beforeAt),anchor,Math.floor((count-1)/2),'ASC')
+  // Center and both half-windows must stay on the same source. Include the
+  // center on the older side so even a one-row request returns the hit.
+  function adjacent(at:number, seq:number, take:number, order:'ASC'|'DESC') {
+    const op = order === 'ASC' ? '>' : '<'
+    const equal = order === 'DESC' && anchor !== undefined ? '=' : ''
+    const tied = read(` AND ${savedTime}=? AND seq${op}${equal}?`, [at,seq], take, true, order)
+    if (tied.length >= take) return tied
+    return tied.concat(read(` AND ${savedTime}${op}?`,[at],take-tied.length,false,order))
+  }
+  if (!range && beforeAt !== undefined && after !== undefined)
+    return newer.reverse().concat(adjacent(beforeAt,after,count-newer.length,'DESC'))
+  const rows = beforeAt !== undefined && after !== undefined && range && beforeAt >= range.from && beforeAt < range.to
+    ? read(` AND ${savedTime}=? AND seq<?`, [beforeAt,after],count,true) : []
   if (rows.length === count) return rows
-  const end = range && (beforeAt === undefined || range.to < beforeAt) ? range.to : beforeAt
-  const lower = range ? ` AND ${savedTime}>=?` : ''
-  const upper = end === undefined ? '' : ` AND ${savedTime}<?`
-  return rows.concat(read(lower+upper, [...(range ? [range.from] : []), ...(end === undefined ? [] : [end])], count-rows.length))
+  if (!range) return read('',[],count)
+  const end = Math.min(range.to,beforeAt ?? range.to)
+  return rows.concat(read(` AND ${savedTime}>=? AND ${savedTime}<?`,[range.from,end],count-rows.length))
 }
 
 export function historyPage(db: DatabaseSync, key: string, after: number | undefined, limit: number, scope?: ContextReadScope,
@@ -148,14 +174,16 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
   const events = rows.slice(0,limit).map(row => {
     const event = JSON.parse(String(row.data)) as ContextSignal
     if (personal?.recent && personal.bodies && (remaining -= Buffer.byteLength(String(row.data))) >= 0)
-      return { ...publicSignal(event), truncated: false, sequence: Number(row.seq) }
+      return { ...personalSignal(event), truncated: false, sequence: Number(row.seq) }
     return { ...preview(event,scope?.read ?? 'full'), sequence:Number(row.seq) }
   })
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
 }
 
 // Channel-only evidence must not change the strict public history/read shape.
-export function publicSignal({edited:_,automationEvent:__,...signal}:ContextSignal) { return signal }
+export function personalSignal({edited:_,automationEvent:__,...signal}:ContextSignal) { return signal }
+export function withoutLabels<T extends ContextSignal>({mentionLabels:_,...signal}:T) { return signal }
+export function publicSignal(event:ContextSignal) { return withoutLabels(personalSignal(event)) }
 
 // An empty mentions list records native mentions without a resolved recipient.
 // Only an absent field allows text to pass through a summary grant.

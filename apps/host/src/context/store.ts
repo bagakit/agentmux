@@ -11,7 +11,7 @@ import { hitVersionIndex } from '../automation-rules.js'
 import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
-import { appendSignals, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
+import { appendSignals, personalSignal, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
 
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
@@ -434,7 +434,7 @@ export class ContextStore {
     const { table } = visibility(undefined,true)
     const row = this.db.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?`).get(sourceKey(source),sequence)
     if (!row) throw new AgentMuxError('Read the current item from context history on this source.', 'INVALID_CONTROL_REQUEST')
-    return { source, sequence, event: publicSignal(JSON.parse(String(row.data))) }
+    return { source, sequence, event: personalSignal(JSON.parse(String(row.data))) }
   }
   events(subscription: ContextSubscription, after = subscription.reviewed, limit = 10) {
     return { subscription, ...historyPage(this.db,sourceKey(subscription.source),after,limit,subscription.scope) }

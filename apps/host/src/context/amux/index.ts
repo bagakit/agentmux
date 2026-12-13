@@ -1,3 +1,4 @@
+import { withoutLabels } from '../human/signals.js'
 import { messageResource } from '../human/message-resource.js'
 import { AgentMuxError, isHumanSourceMethod, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
@@ -161,14 +162,14 @@ export class ContextMux implements UserContextPort {
         if (!request.bodies) return page
         const events = page.events.map(event => {
           const parts = !event.truncated && this.adapters.messageParts(page.source.adapterId, event)
-          return parts ? { ...event, parts } : event
+          return { ...withoutLabels(event), ...(parts && { parts }) }
         })
         return { ...page, events }
       }
       case 'context.item': {
         const item = this.store.item(input as UserContextParamsMap['context.item'])
         const parts = this.adapters.messageParts(item.source.adapterId, item.event)
-        return parts ? { ...item, parts } : item
+        return { ...item, event: withoutLabels(item.event), ...(parts && { parts }) }
       }
       case 'context.resource': {
         const request = input as UserContextParamsMap['context.resource']
