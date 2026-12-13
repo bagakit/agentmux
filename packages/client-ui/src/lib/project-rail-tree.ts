@@ -1,5 +1,11 @@
 /** Shared client presentation only. Exact IDs and host/path facts stay with their original owners. */
-export type RailProject = { id: string; hostId: string; repoPath: string }
+export type RailProject = {
+  id: string
+  hostId: string
+  repoPath: string
+  /** A private backing path carries no user-facing hierarchy. */
+  groupByPath?: boolean
+}
 function basename(path: string): string { return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path }
 
 /** 一个 Project 在 rail 上的位置：属于哪一组、缩进几层。 */
@@ -81,6 +87,7 @@ function ancestorId(path: string, index: ReadonlyMap<string, string>): string | 
 export function projectRailTree<T extends RailProject>(projects: readonly T[]): ProjectRailGroup<T>[] {
   const hosts = new Map<string, Map<string, string>>()
   const directories = projects.map(project => {
+    if (project.groupByPath === false) return { project }
     let index = hosts.get(project.hostId)
     if (!index) {
       index = new Map()
@@ -93,7 +100,7 @@ export function projectRailTree<T extends RailProject>(projects: readonly T[]): 
   })
   const children = new Map<string | null, T[]>()
   for (const { project, path, index } of directories) {
-    const parent = ancestorId(path, index)
+    const parent = index ? ancestorId(path, index) : null
     const siblings = children.get(parent)
     if (siblings) siblings.push(project)
     else children.set(parent, [project])
@@ -101,10 +108,10 @@ export function projectRailTree<T extends RailProject>(projects: readonly T[]): 
 
   function organize(parent: T | null, depth: number): ProjectRailGroup<T>[] {
     const parentId = parent?.id ?? null
-    const groups = new Map<string, { path: string; hostId: string; nodes: ProjectRailNode<T>[] }>()
+    const groups = new Map<string | T, { path: string | null; hostId: string; nodes: ProjectRailNode<T>[] }>()
     for (const project of children.get(parentId) ?? []) {
-      const path = parentPath(project.repoPath)
-      const key = JSON.stringify([project.hostId, path])
+      const path = project.groupByPath === false ? null : parentPath(project.repoPath)
+      const key = path === null ? project : JSON.stringify([project.hostId, path])
       const node = { project, depth, parentId, children: organize(project, Math.min(depth + 1, PROJECT_RAIL_MAX_DEPTH)) }
       const existing = groups.get(key)
       if (existing) existing.nodes.push(node)
@@ -112,8 +119,8 @@ export function projectRailTree<T extends RailProject>(projects: readonly T[]): 
     }
     return [...groups.values()].map(group => {
       const showGroup = group.nodes.length > 1 && group.path !== parent?.repoPath.replace(/[\\/]+$/, '')
-      return { hostId: group.hostId, nodes: group.nodes, groupPath: showGroup ? group.path : null,
-        label: showGroup ? basename(group.path) : null }
+      const groupPath = showGroup ? group.path : null
+      return { hostId: group.hostId, nodes: group.nodes, groupPath, label: groupPath === null ? null : basename(groupPath) }
     })
   }
   return organize(null, 0)
