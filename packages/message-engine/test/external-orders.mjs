@@ -12,6 +12,7 @@ export const keys = {
 }
 export const key = { order: '42', destination: 'warehouse' }, ref = { key, waitGeneration: 1 }
 export const slot = k => JSON.stringify(keys.parts(k))
+const owner = ref => JSON.stringify([slot(ref.key), ref.waitGeneration])
 
 export function transaction(db) {
   const read = (sql, ...args) => {
@@ -28,9 +29,19 @@ export function transaction(db) {
       const control = read('SELECT body FROM controls WHERE original = ? ORDER BY rowid DESC LIMIT 1', slot(k))
       if (control) return { control, claims }
     },
-    occupied: k => !!db.prepare('SELECT 1 FROM controls WHERE physical = ?').get(slot(k)),
-    appendControl: c => db.prepare('INSERT INTO controls VALUES (?, ?, ?)')
-      .run(slot(c.ref.key), c.deliveryKey ? slot(c.deliveryKey) : null, JSON.stringify(c)),
+    occupied: (k, pending) => !!db.prepare(`SELECT 1 FROM controls WHERE physical = ?
+      UNION ALL SELECT 1 FROM reservations WHERE physical = ? AND owner IS NOT ?`)
+      .get(slot(k), slot(k), pending ? owner(pending) : null),
+    appendControl(c) {
+      if (c.retry) {
+        const physical = slot(keys.withAttempt(c.ref.key, c.retry.attemptId))
+        db.prepare('DELETE FROM reservations WHERE original = ?').run(slot(c.ref.key))
+        if (c.state !== 'dispatch-authorized') db.prepare('INSERT INTO reservations VALUES (?, ?, ?)')
+          .run(physical, slot(c.ref.key), owner(c.ref))
+      }
+      db.prepare('INSERT INTO controls VALUES (?, ?, ?)')
+        .run(slot(c.ref.key), c.deliveryKey ? slot(c.deliveryKey) : null, JSON.stringify(c))
+    },
     readStop: (r, id) => read('SELECT body FROM stops WHERE original = ? AND operation = ?', slot(r.key), id),
     appendStop: s => db.prepare('INSERT INTO stops VALUES (?, ?, ?)').run(slot(s.ref.key), s.cancelOperationId, JSON.stringify(s)),
     write: row => db.prepare('INSERT INTO deliveries VALUES (?, ?)').run(slot(row.inputKey), JSON.stringify(row)),
@@ -46,6 +57,7 @@ export function seedOrders(t) {
   try {
     // The append-only sink deliberately has no uniqueness constraint to hide a duplicate write.
     seed.exec(`CREATE TABLE controls (original TEXT, physical TEXT UNIQUE, body TEXT);
+      CREATE TABLE reservations (physical TEXT PRIMARY KEY, original TEXT UNIQUE, owner TEXT);
       CREATE TABLE stops (original TEXT, operation TEXT, body TEXT, PRIMARY KEY(original, operation));
       CREATE TABLE deliveries (physical TEXT, body TEXT)`)
     seed.prepare('INSERT INTO controls VALUES (?, ?, ?)').run(slot(key), slot(key), JSON.stringify({ ref, state: 'enabled', at: 1 }))

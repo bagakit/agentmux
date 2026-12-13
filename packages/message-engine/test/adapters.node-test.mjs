@@ -2,7 +2,7 @@ import { verifyPersistence, verifyScheduler, verifyTransport } from '@agentmux/m
 import { keys } from './keys.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { matchesClaim, canClaim, DeliveryJournal, deliveryKey, RecipientScheduler, TransportAttempt } from '../dist/index.js'
+import { sameWait, matchesClaim, canClaim, DeliveryJournal, deliveryKey, RecipientScheduler, TransportAttempt } from '../dist/index.js'
 
 const key = { kind: 'message', messageId: 'body', agentSessionId: 'recipient', expectedRun: { runId: 'run' } }
 const ref = { key, waitGeneration: 1 }
@@ -24,7 +24,12 @@ function storage() {
           const draft = structuredClone(state)
           const result = await fn({
             read: () => ({ control: structuredClone(draft.controls.at(-1)) }),
-            occupied: k => k.attemptId === undefined || draft.controls.some(row => row.deliveryKey?.attemptId === k.attemptId),
+            occupied: (k, pending) => {
+              const last = draft.controls.at(-1)
+              return k.attemptId === undefined || draft.controls.some(row => row.deliveryKey?.attemptId === k.attemptId) ||
+                last.retry?.attemptId === k.attemptId && last.state !== 'dispatch-authorized' &&
+                (!pending || !sameWait(keys, pending, last.ref))
+            },
             readStop: (_, id) => draft.stops.find(x => x.cancelOperationId === id),
             appendControl: async value => { draft.controls.push(value) },
             appendStop: async value => {
@@ -304,19 +309,21 @@ test('public conformance suite exercises the same journal through independent ad
   }) }), /reserve the physical slot/)
 })
 
-for (const slot of ['original', 'attempt']) {
+for (const slot of ['original', 'pending', 'attempt']) {
   test('persistence conformance rejects a truthy non-boolean for a reserved ' + slot, async () => {
     const db = storage()
     const open = () => ({
       ...db.open(), transaction: callback => db.open().transaction(tx => callback({
-        ...tx, occupied: async key => {
-          const reserved = tx.occupied(key)
-          return reserved && (key.attemptId === undefined ? 'original' : 'attempt') === slot ? 'true' : reserved
+        ...tx, occupied: async (key, pending) => {
+          const reserved = tx.occupied(key, pending)
+          const kind = key.attemptId === undefined ? 'original' :
+            db.snapshot().controls.at(-1).state === 'enabled' ? 'pending' : 'attempt'
+          return reserved && kind === slot ? 'true' : reserved
         }
       }))
     })
     await assert.rejects(verifyPersistence({ keys, ref, waiting: 'offline', sameWaiting: Object.is, open }),
-      slot === 'original' ? /reserve the physical slot/ : /binding after reopen/)
+      slot === 'original' ? /reserve the physical slot/ : slot === 'pending' ? /pending retry reservation/ : /binding after reopen/)
   })
 }
 
@@ -514,4 +521,86 @@ test('only an explicit null denotes declined authorization', async () => {
     }), /authorization/)
     assert.ok(!attempt.declined && !attempt.authorized && !written)
   }
+})
+
+for (const result of ['gate', 'declined', 'unknown']) {
+  test('a detached authorization cannot settle or mutate a completed transport attempt, result=' + result, async () => {
+    const pending = Promise.withResolvers()
+    const attempt = new TransportAttempt(keys, ref, key)
+    let authorization, writes = 0
+    const run = attempt.run({
+      authorize: () => pending.promise,
+      submit: async authorize => {
+        // A broken adapter leaves authorization running while releasing its lease.
+        authorization = authorize('invoice').then(link => { if (link) writes++ })
+        return 'reported success'
+      }
+    })
+    const settled = await Promise.allSettled([run])
+    if (result === 'unknown') pending.reject(new Error('storage unavailable'))
+    else pending.resolve(result === 'gate' ? { ref, gateId: 'g' } : null)
+    const [late] = await Promise.allSettled([authorization])
+    assert.equal(settled[0].status, 'rejected')
+    assert.match(settled[0].reason.message, /authorization/i)
+    assert.equal(late.status, 'rejected')
+    assert.equal(writes, 0)
+    assert.equal(attempt.authorized, false)
+    assert.equal(attempt.declined, false)
+  })
+}
+
+test('a failed submission preserves its own failure even if a late authorization declines', async () => {
+  const pending = Promise.withResolvers(), failure = new Error('lost writer lease')
+  const attempt = new TransportAttempt(keys, ref, key)
+  let authorization
+  await assert.rejects(attempt.run({
+    authorize: () => pending.promise,
+    submit: async authorize => { authorization = authorize('invoice'); throw failure }
+  }), error => error === failure)
+  pending.resolve(null)
+  await assert.rejects(authorization, /authorization/i)
+  assert.equal(attempt.declined, false)
+  assert.equal(attempt.authorized, false)
+})
+
+test('retry keeps the predecessor on an occupied or unknown slot and can recover with a fresh id', async () => {
+  const db = storage(), live = db.open()
+  await db.reopen().dispatch(ref, plan)
+  const predecessor = db.snapshot()
+  for (const answer of [true, undefined, 'false']) {
+    const journal = new DeliveryJournal(keys, {
+      ...live, newId: () => 'reserved',
+      transaction: fn => live.transaction(tx => fn({ ...tx, occupied: (key, pending) => {
+        assert.equal(key.attemptId, 'reserved')
+        assert.equal(pending, undefined)
+        return answer
+      } }))
+    })
+    const retry = journal.retry(ref, async () => true)
+    if (answer === true) assert.equal((await retry).kind, 'rejected')
+    else await assert.rejects(retry, /occupancy is unknown/)
+    assert.deepEqual(db.snapshot(), predecessor)
+  }
+  const next = await db.reopen().retry(ref, async () => true)
+  assert.equal(next.kind, 'updated')
+  assert.equal(next.ref.waitGeneration, 2)
+  assert.equal((await db.reopen().dispatch(next.ref, plan)).kind, 'authorized')
+})
+
+test('a rebound dispatch cannot use its reservation on a different target', async () => {
+  const db = storage(), live = db.open()
+  await db.reopen().dispatch(ref, plan)
+  const next = await db.reopen().retry(ref, async () => true)
+  const saved = db.snapshot()
+  const target = { ...deliveryKey(keys, saved.controls.at(-1)), expectedRun: { runId: 'another-run' } }
+  const journal = new DeliveryJournal(keys, {
+    ...live, transaction: fn => live.transaction(tx => fn({ ...tx, occupied: (physical, pending) => {
+      assert.deepEqual(physical, target)
+      assert.equal(pending, undefined)
+      return true
+    } }))
+  })
+  const result = await journal.dispatch(next.ref, { prepare: async () => ({ deliveryKey: target }) })
+  assert.equal(result.kind, 'occupied')
+  assert.deepEqual(db.snapshot(), saved)
 })

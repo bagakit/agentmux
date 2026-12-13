@@ -602,3 +602,129 @@ for (const tracked of [false, true]) {
     assert.deepEqual(seen, [1, 1, 2])
   })
 }
+
+test('a stale targeted wake on another recipient cannot clear a parked recheck', async () => {
+  const retry = job(1), later = job(2, 'priority'), live = new Set([retry]), seen = []
+  const engine = new RecipientScheduler({
+    jobs: id => id === 'owner' ? live : [],
+    incremental: { has: (id, j) => id === 'owner' && live.has(j) },
+    cancelled: () => false, blocked: j => !!j.blocked,
+    advance: async j => {
+      seen.push(j.sequence)
+      if (seen.length === 1) throw Error('storage unavailable')
+    },
+    failed: async j => { j.blocked = true }, report: (_, error) => { throw error }
+  })
+  await engine.schedule('owner', retry)
+  live.add(later)
+  await engine.schedule('owner', later)
+  await engine.schedule('other', retry)
+  assert.deepEqual(seen, [1])
+  Object.assign(retry, { blocked: false, requested: true })
+  await engine.schedule('owner', retry)
+  assert.deepEqual(seen, [1, 1, 2])
+})
+
+for (const tracked of [false, true]) {
+  for (const storage of [false, true]) {
+    test(`recovery during reporting only protects a confirmed storage interruption, storage=${storage}, tracked=${tracked}`, async () => {
+      const retry = job(1), later = job(2, 'priority'), live = new Set([retry]), seen = []
+      const engine = new RecipientScheduler({
+        jobs: () => live, ...(tracked ? { incremental: { has: (_, j) => live.has(j) } } : {}),
+        cancelled: () => false, blocked: j => !!j.blocked,
+        advance: async j => {
+          seen.push(j.sequence)
+          if (seen.length === 1) throw Error('advance failed')
+        },
+        failed: async j => { j.blocked = storage; throw Error('diagnostic failed') },
+        report: async () => {
+          live.add(later)
+          void engine.schedule('r', later)
+          retry.blocked = false
+          retry.requested = true
+          void engine.schedule('r', retry)
+        }
+      })
+      await engine.schedule('r')
+      assert.deepEqual(seen, storage ? [1, 1, 2] : [1, 2, 1])
+    })
+  }
+
+  test('a click during reporting waits for storage and stays on the original job, tracked=' + tracked, async () => {
+    const retry = job(1), later = job(2), live = [retry, later], seen = []
+    const engine = new RecipientScheduler({
+      jobs: () => live, ...(tracked ? { incremental: { has: (_, j) => j === retry || j === later } } : {}),
+      cancelled: () => false, blocked: j => !!j.blocked,
+      advance: async j => {
+        seen.push(j.sequence)
+        if (seen.length === 1) throw Error('storage unavailable')
+      },
+      failed: async j => { j.blocked = true; throw Error('diagnostic failed') },
+      report: () => { engine.requestRejoin(retry); engine.requestRejoin(retry) }
+    })
+    await engine.schedule('r')
+    assert.deepEqual(seen, [1])
+    retry.blocked = false
+    await engine.schedule('r', retry)
+    assert.deepEqual(seen, [1, 1, 2])
+    assert.equal(engine.hasRejoin(retry), false)
+  })
+}
+
+for (const read of ['cancelled', 'blocked']) {
+  test('a read error in ' + read + ' after an accepted click leaves one retry for recovery', async () => {
+    const original = job(1), seen = []
+    let offline = false
+    const engine = new RecipientScheduler({
+      jobs: () => [original], incremental: { has: (_, j) => j === original },
+      cancelled: () => false, blocked: () => false,
+      [read]() { if (offline) throw Error('read failed'); return false },
+      advance: async j => {
+        seen.push(j)
+        if (seen.length === 1) {
+          engine.requestRejoin(j)
+          engine.requestRejoin(j)
+          offline = true
+        }
+      },
+      failed: async (_, error) => { throw error }, report: () => {}
+    })
+    await assert.rejects(engine.schedule('r'), /read failed/)
+    assert.equal(original.active, false)
+    offline = false
+    await engine.schedule('r')
+    await engine.schedule('r')
+    assert.deepEqual(seen, [original, original])
+  })
+}
+
+for (const stop of ['cancel', 'clear']) {
+  test(`a pending rejoin cannot survive an explicit ${stop} or transfer to a replacement`, async () => {
+    const original = job(1), replacement = job(1), live = new Set([original]), seen = []
+    const engine = new RecipientScheduler({
+      jobs: () => live, incremental: { has: (_, j) => live.has(j) },
+      cancelled: j => !!j.cancelled, blocked: j => !!j.blocked,
+      advance: async j => {
+        seen.push(j)
+        if (seen.length === 1) throw Error('storage unavailable')
+      },
+      failed: async j => { j.blocked = true; throw Error('diagnostic failed') },
+      report: () => engine.requestRejoin(original)
+    })
+    await engine.schedule('r')
+    assert.equal(engine.hasRejoin(original), true)
+    if (stop === 'cancel') {
+      original.cancelled = true
+      live.delete(original)
+    } else engine.clearRejoin(original)
+    original.blocked = false
+    replacement.requested = false
+    live.add(replacement)
+    await Promise.all([engine.schedule('r', original), engine.schedule('r', replacement)])
+    assert.deepEqual(seen, [original])
+    assert.equal(engine.hasRejoin(original), false)
+    replacement.requested = true
+    await engine.schedule('r', replacement)
+    assert.deepEqual(seen, [original, replacement])
+  })
+}
