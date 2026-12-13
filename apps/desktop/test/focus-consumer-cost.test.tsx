@@ -28,7 +28,7 @@ import * as focusProjects from '../src/renderer/src/lib/focus-project-lanes'
 import * as focusOrigin from '../src/renderer/src/lib/focus-lane-origin'
 import { executionFocusPresentation, mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
 import * as presentations from '../src/renderer/src/lib/session-presentation'
-import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
+import { resolveWorkbenchOccurrenceSelection, workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 
 const observed = vi.hoisted(() => {
@@ -59,9 +59,9 @@ const observed = vi.hoisted(() => {
       return ['zones', 'spaces', 'bindings', 'categories'].includes(String(key)) && Array.isArray(result) ? counted(result, String(key)) : result
     } }); cache.set(name, proxy); return proxy
   }
-  function indexMaps(value: object) {
+  function indexMaps<T extends object>(value: T) {
     return new Proxy(value, { get(target, key, receiver) {
-      const map = Reflect.get(target, key, receiver)
+      const map: unknown = Reflect.get(target, key, receiver)
       if (!(map instanceof Map)) return map
       const cache = objects.get(map) ?? new Map(); objects.set(map, cache)
       if (!cache.has('index-map')) cache.set('index-map', new Proxy(map, { get(target, key) {
@@ -84,13 +84,21 @@ const observed = vi.hoisted(() => {
 // The originals compute every result; no lane, menu or semantic result is mocked.
 vi.mock('../src/renderer/src/lib/focus-collection-lanes', async importOriginal => {
   const original = await importOriginal<typeof import('../src/renderer/src/lib/focus-collection-lanes')>()
-  const builder = Reflect.get(original, 'createFocusCollectionIndex')
-  const projector = Reflect.get(original, 'projectFocusCollectionLanes')
-  return { ...original, deriveFocusCollectionLanes(...args: Parameters<typeof original.deriveFocusCollectionLanes>) {
-    observed.counts.derive++; return original.deriveFocusCollectionLanes(args[0], observed.inputs(args[1]), observed.inputs(args[2], true))
-  }, ...(typeof builder === 'function' ? { createFocusCollectionIndex(catalog: object, content: object) {
-    observed.counts.index++; return observed.indexMaps(builder(observed.inputs(catalog), observed.inputs(content, true)))
-  } } : {}), ...(typeof projector === 'function' ? { projectFocusCollectionLanes(...args: unknown[]) { observed.counts.project++; return projector(...args) } } : {}) }
+  return {
+    ...original,
+    deriveFocusCollectionLanes(...[lanes, catalog, content]: Parameters<typeof original.deriveFocusCollectionLanes>) {
+      observed.counts.derive++
+      return original.deriveFocusCollectionLanes(lanes, observed.inputs(catalog), observed.inputs(content, true))
+    },
+    createFocusCollectionIndex(...[catalog, content]: Parameters<typeof original.createFocusCollectionIndex>) {
+      observed.counts.index++
+      return observed.indexMaps(original.createFocusCollectionIndex(observed.inputs(catalog), observed.inputs(content, true)))
+    },
+    projectFocusCollectionLanes(...args: Parameters<typeof original.projectFocusCollectionLanes>) {
+      observed.counts.project++
+      return original.projectFocusCollectionLanes(...args)
+    }
+  }
 })
 vi.mock('../src/renderer/src/components/RecentFocusTimeline', () => ({ RecentFocusTimeline: () => null }))
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
@@ -176,7 +184,7 @@ it.each([16, 1024])('does not read any of %i distinct Focus Timeline keys for an
   const ids = Array.from({ length: count }, (_, index) => `retained-session-${index}`)
   const related = composerSession(ids.at(-1)!), unrelated = composerSession('outside-retained-visits')
   const history = ids.map((sessionId, index) => ({ sessionId, focusedAt: now - index - 1,
-    identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex', name: sessionId,
+    identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex', name: sessionId, workspacePath: related.workspacePath,
       project: { id: 'retained-project', name: 'Retained visits' } } }))
   const timelines = Object.fromEntries([...ids, unrelated.id].map(id => [id, { agentSessionId: id, sourceHostId: 'local', revision: 0, items: [] }]))
   const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
@@ -522,6 +530,7 @@ it('keeps topology and the original read-only observation current without a Focu
 it('only wakes the original Focus board for Browser names it actually displays', async () => {
   const original = useAppStore.getState()
   const agentTab = original.tabs['cost-original-tab']!
+  if (!agentTab.space) throw new Error('Expected the original Agent Tab in its Topic Zone')
   const browser = await api.browser.create('cost-browser-region', 'https://example.test/', scratchWorkspace.id)
   const first = { ...browser, title: 'First survey page' }
   const browserTab = { ...createWorkbenchTab('cost-browser-tab', { ...first, kind: 'browser',
@@ -539,15 +548,18 @@ it('only wakes the original Focus board for Browser names it actually displays',
   expect(observed.counts.renders).toBe(0)
 
   const origins = vi.spyOn(focusOrigin, 'focusLaneOrigins')
-  const zoneId = agentTab.space!.zoneId
+  const zoneId = agentTab.space.zoneId
   await act(async () => useAppStore.setState({ surveyCollectedZones: { [zoneId]: true } }))
   expect(origins.mock.calls.at(-1)?.[2]).toContainEqual({ zoneId, name: 'Untitled exploration' })
   await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: first }))
   expect(origins.mock.calls.at(-1)?.[2]).toContainEqual({ zoneId, name: first.title })
 
   const state = useAppStore.getState()
-  const choice = { workspaceId: scratchWorkspace.id, groupId: 'cost-original-group', tabId: browserTab.id, regionId: browser.id }
-  const presentation = mainFocusPresentation(choice, state.tabs, workbenchSelectionCatalog(state), () => {})
+  const catalog = workbenchSelectionCatalog(state)
+  const choice = resolveWorkbenchOccurrenceSelection(state, catalog, {
+    workspaceId: scratchWorkspace.id, groupId: 'cost-original-group', tabId: browserTab.id, regionId: browser.id
+  }, 'navigation')
+  const presentation = mainFocusPresentation(choice, state.tabs, catalog, () => {})
   expect(presentation.projection?.selection[0]?.tabId).toBe(browserTab.id)
   await act(async () => root.render(<GlobalFocusSurface presentation={presentation} workspaceOpen={false} />))
   expect(host.querySelector('.focus-toolbar__identity')?.getAttribute('aria-label')).toBe('Tab: First survey page')
@@ -671,9 +683,7 @@ it.each([0, 100, 1000])('visible Focus with no Topic Context never builds a Coll
 
 it('actual related Agent state, Topic title, Topic membership and Category membership each reach the original consumer', async () => {
   seed(100); await render(); const originalControl = useAppStore.getState().sessions.find(session => session.id === 'alpha')!.control, initialTab = useAppStore.getState().tabs['cost-original-tab'], drafts = useAppStore.getState().agentComposerDrafts
-  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id !== 'alpha' ? session : { ...session,
-    status: { state: 'waiting', source: 'native-hook', observedAt: Date.now() }, semanticStatus: { state: 'waiting', source: 'native-hook', observedAt: Date.now(), stateEnteredAt: Date.now() },
-    pendingInteraction: { id: 'cost-original-permission', kind: 'permission', title: 'Original permission request', operation: 'edit' } }) })))
+  await requireOriginalPermission('cost-original-permission')
   expect(card('alpha')?.dataset.bucket).toBe('attention'); expect(useAppStore.getState().sessions.find(session => session.id === 'alpha')!.control).toBe(originalControl)
   const original = card('alpha')
   topics = topics.map(topic => topic.id === 'launcher:cost-alpha' ? { ...topic, title: 'Updated original Topic' } : topic)
@@ -744,12 +754,22 @@ it('held reparenting preserves the actual Agent editor, draft, selection and foc
   expect(lane('alpha')).toBe(lane('beta')); expect(useAppStore.getState().agentComposerDrafts).toBe(drafts); later.remove()
 })
 
-async function requireOriginalPermission() {
-  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'alpha' ? {
-    ...session,
-    status: { state: 'waiting', source: 'native-hook', observedAt: Date.now() },
-    semanticStatus: { state: 'waiting', source: 'native-hook', observedAt: Date.now(), stateEnteredAt: Date.now() },
-    pendingInteraction: { id: 'exact-placement-permission', kind: 'permission', title: 'Original permission request', operation: 'edit' }
+function originalAgent() {
+  const session = useAppStore.getState().sessions.find(session => session.id === 'alpha')
+  if (session?.kind !== 'agent') throw new Error('Expected the original alpha Agent')
+  return session
+}
+
+async function requireOriginalPermission(id = 'exact-placement-permission') {
+  const agent = originalAgent()
+  const status = { state: 'waiting', source: 'native-hook', observedAt: Date.now() } as const
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session === agent ? {
+    ...agent, status, semanticStatus: { ...status, stateEnteredAt: status.observedAt },
+    pendingInteraction: {
+      id, kind: 'permission', agentSessionId: agent.id, title: 'Original permission request', toolName: 'edit',
+      options: [{ id: 'once', kind: 'allow-once', label: 'Allow once' }, { id: 'deny', kind: 'reject-once', label: 'Deny' }],
+      evidence: { source: status.source, observedAt: status.observedAt, run: agent.control.run }
+    }
   } : session) })))
 }
 
@@ -928,14 +948,17 @@ it.each(['permission', 'connection'] as const)('a relevant Agent bucket transiti
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Pending through state transition'); input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); input.setSelectionRange(2, 11) })
   const controls = [vi.spyOn(api.sessions, 'respondInteraction'), vi.spyOn(api.sessions, 'stop'), vi.spyOn(api.sessions, 'launchAgent'), vi.spyOn(api.sessions, 'write')]
   const detail = kind === 'permission' ? 'Original permission request' : 'Original Run connection observation failed'
-  await act(async () => useAppStore.setState(current => ({ sessions: current.sessions.map(session => session.id !== 'alpha' ? session : kind === 'connection' ? { ...session,
-    status: { state: 'disconnected', source: 'run-process', observedAt: Date.now(), detail }, runUnobserved: true, pendingInteraction: undefined } : { ...session,
-    status: { state: 'waiting', source: 'native-hook', observedAt: Date.now() }, semanticStatus: { state: 'waiting', source: 'native-hook', observedAt: Date.now(), stateEnteredAt: Date.now() },
-    pendingInteraction: { id: 'original-bucket-permission', kind: 'permission', title: 'Original permission request', operation: 'edit' } }) })))
+  if (kind === 'permission') await requireOriginalPermission('original-bucket-permission')
+  else {
+    const agent = originalAgent()
+    await act(async () => useAppStore.setState(current => ({ sessions: current.sessions.map(session => session === agent ? {
+      ...agent, status: { state: 'disconnected', source: 'run-process', observedAt: Date.now(), detail }, runUnobserved: true
+    } : session) })))
+  }
   expect(host.querySelector('.focus-context--renaming input')).toBe(input)
   expect(input.value).toBe('Pending through state transition'); expect([input.selectionStart, input.selectionEnd]).toEqual([2, 11]); expect(document.activeElement).toBe(input)
   expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts); expect(useAppStore.getState().tabs).toBe(state.tabs)
-  const current = useAppStore.getState().sessions.find(session => session.id === 'alpha')!
+  const current = originalAgent()
   expect(current.control).toBe(state.sessions.find(session => session.id === 'alpha')!.control)
   expect(current.pendingInteraction?.id).toBe(kind === 'permission' ? 'original-bucket-permission' : undefined)
   const editor = host.querySelector('.focus-context--renaming')!
@@ -951,7 +974,7 @@ it.each(['permission', 'connection'] as const)('a relevant Agent bucket transiti
   expect(input.value).toBe('Pending through state transition'); expect([input.selectionStart, input.selectionEnd]).toEqual([2, 11])
   await act(async () => openAgent.click())
   expect(selected).toHaveBeenCalledExactlyOnceWith('alpha', undefined); selected.mockClear()
-  expect(useAppStore.getState().sessions.find(session => session.id === 'alpha')!.pendingInteraction).toBe(current.pendingInteraction)
+  expect(originalAgent().pendingInteraction).toBe(current.pendingInteraction)
   expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0])
   await act(async () => { input.focus(); input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })) })
   await until(() => Boolean(card('alpha')))
@@ -999,9 +1022,10 @@ it.each([8, 32, 128])('held merging visits Topic entries linearly and preserves 
   seed(0)
   const extra = Array.from({ length: width - 1 }, (_, index) => ({ ...moteTopic(`launcher:held-cost-${index}`, `Held Topic ${index}`, false), kind: 'topic' as const, summary: `Original Topic summary ${index}` }))
   topics = [...topics, ...extra]
-  const originalAlpha = useAppStore.getState().sessions.find(session => session.id === 'alpha')!
+  const { status, semanticStatus } = originalAgent()
+  if (!semanticStatus) throw new Error('Expected the original working Agent state')
   useAppStore.setState(state => ({
-    sessions: [...state.sessions, ...extra.map((topic, index) => ({ ...composerSession(`held-agent-${index}`), workspacePath: topic.directoryPath, status: originalAlpha.status, semanticStatus: originalAlpha.kind === 'agent' ? originalAlpha.semanticStatus : undefined }))],
+    sessions: [...state.sessions, ...extra.map((topic, index) => ({ ...composerSession(`held-agent-${index}`), workspacePath: topic.directoryPath, status, semanticStatus }))],
     scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 2, topics, error: null, reading: false } },
     topicCategories: observed.counted(categories.map(category => category.categoryId === 'alpha' ? { ...category, readError: 'Original Category diagnostic\nOriginal second diagnostic line' } : category), 'menuCategories'),
     spaceZoneBindings: { ...state.spaceZoneBindings, ...Object.fromEntries(extra.map(topic => { const original = source(topic); return [original.zoneId, { ...original, workspaceId: scratchWorkspace.id, topicId: topic.id, directoryPath: topic.directoryPath, contentKind: 'topic' as const, relations: { [categories[0]!.spaceId]: true }, resource: { kind: 'home' as const, hostId: 'local', directoryPath: topic.directoryPath, branch: null } }] })) }
@@ -1019,9 +1043,14 @@ it.each([8, 32, 128])('held merging visits Topic entries linearly and preserves 
   const iterator = Array.prototype[Symbol.iterator]
   const observation = vi.spyOn(Array.prototype, Symbol.iterator).mockImplementation(function (this: unknown[]) {
     const original = iterator.call(this)
-    return { next() { const next = original.next(); const value = next.value as { contextRefs?: { hostId: string; id: string }[] } | undefined
+    const advance = original.next.bind(original)
+    original.next = () => {
+      const next = advance()
+      const value = next.value as { contextRefs?: { hostId: string; id: string }[] } | undefined
       if (!next.done && Array.isArray(value?.contextRefs) && value.contextRefs.some(ref => ref.hostId === 'local' && contextIds.has(ref.id))) topicEntries++
-      return next }, [Symbol.iterator]() { return this } }
+      return next
+    }
+    return original
   })
   try {
     observed.reset()
