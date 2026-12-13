@@ -84,13 +84,42 @@
 .goals-board-column .goals-row-with-action:has(> .goals-row:is(:hover, .goals-row--selected)) { border-color: var(--line); }
 .goals-board-column .goals-row-with-action .goals-row { margin-bottom: 0; border: 0; border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
 .goals-board-column .goals-row-with-action > .goal-next-action { padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--line-soft); }
-.goals-board-column .goals-row-with-action:has(> .goals-row[data-goal-row-stage='you']) {
-  border-color: color-mix(in srgb, var(--green-text) 60%, var(--line-soft));
-  box-shadow: inset 3px 0 var(--green-text);
-  background: color-mix(in srgb, var(--green) 5%, var(--surface-1));
-}
 .goals-board-column .goals-row-with-action > .goals-row { background: transparent; }
 .goals-board-column .goals-row-with-action:has(> .goals-row:is(:hover, :focus-visible)) { background: var(--surface-2); }
+.goals-board-column .goals-row-with-action:has(> .goals-row[data-goal-row-stage='you']) {
+  --goal-tide: color-mix(in srgb, var(--green) 42%, var(--blue));
+  position: relative;
+  isolation: isolate;
+  background-image: linear-gradient(125deg,
+    color-mix(in srgb, var(--green) 8%, transparent),
+    color-mix(in srgb, var(--goal-tide) 6%, transparent));
+}
+/* The glow stays inside the card without clipping focus rings or moving its controls. */
+.goals-board-column .goals-row-with-action:has(> .goals-row[data-goal-row-stage='you'])::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 62%;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse 50% 85% at 50% 42%,
+    color-mix(in srgb, var(--green) 12%, transparent),
+    color-mix(in srgb, var(--goal-tide) 6%, transparent) 55%,
+    transparent);
+  transform: translateX(30%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .goals-board-column .goals-row-with-action:has(> .goals-row[data-goal-row-stage='you'])::before {
+    animation: goal-tide calc(var(--dur-sweep) * 4) ease-in-out infinite alternate;
+  }
+  .goals-board-column .goals-row-with-action:has(> .goals-row[data-goal-row-stage='you']):is(:hover, :focus-within)::before {
+    animation-play-state: paused;
+  }
+}
+@keyframes goal-tide {
+  from { transform: translateX(0); }
+  to { transform: translateX(60%); }
+}
 .goals-board-column .goals-row-with-action > .goal-next-action[data-goal-action-tone='you'] > .small-button { color: var(--green-text); }
 .goals-board-column .goals-row__missing { margin-inline-start: auto; }
 .goals-board-column .goals-row__footer:has(.goal-agent-group--retained) { flex-direction: row; align-items: center; }
