@@ -1,5 +1,6 @@
 import { AgentMuxError, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
   type UserContextCaller, type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
+import { contextCollectionIssue } from '@agentmux/connectors'
 import type { ContextStore } from '../store.js'
 import { sourceConflict, sourceKey, type Collection } from './sources.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
@@ -85,7 +86,7 @@ export class HumanContext {
       await current()
       const retry = error instanceof Error && 'retryAt' in error ? error.retryAt : undefined
       const issue = typeof retry === 'number' && Number.isSafeInteger(retry) && retry > Date.now() && retry <= 8640000000000000
-        ? 'Channel rate limited. Retry the same page after ' + new Date(retry).toISOString() : undefined
+        ? 'Channel rate limited. Retry the same page after ' + new Date(retry).toISOString() : contextCollectionIssue(error)
       if ('generation' in access) this.store.sources.commit(access.source,prior,undefined,issue)
       else this.store.fail(access.source,prior,issue)
       return

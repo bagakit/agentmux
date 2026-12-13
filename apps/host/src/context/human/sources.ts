@@ -205,7 +205,7 @@ export class PersonalSources {
     if (cursor !== prior) sourceConflict()
     if (!page) {
       this.db.prepare(`UPDATE personal_sources SET issue=? WHERE source=?`)
-        .run(issue ?? 'Unconfirmed page. Verify the account and channel permissions, then retry context collect.',key)
+        .run(issue ?? 'Collection unconfirmed. No new page was saved. Check the connection and retry.',key)
     } else {
       const columns = replay ? 'replay_cursor=?' : 'cursor=?,range_start=NULL,range_end=NULL'
       this.db.prepare(`UPDATE personal_sources SET ${columns},collected=?,more=?,issue=NULL WHERE source=?`)

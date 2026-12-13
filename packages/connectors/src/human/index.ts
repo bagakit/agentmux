@@ -7,6 +7,7 @@ import { createFeishuCliContextChannel } from './feishu-cli.js'
 import { createSlackAccess, createSlackContextChannel } from './slack.js'
 
 export { createFeishuContextChannel, createFeishuCliContextChannel, createSlackContextChannel }
+export { contextCollectionIssue } from './collection-issue.js'
 
 /** User-channel authority is independent of bot enrollment and room bindings. */
 export function createUserContextChannels(directory?: string): UserContextChannel[] {
