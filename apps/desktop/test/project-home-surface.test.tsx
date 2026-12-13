@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { createWorkbenchViewLayout } from '@agentmux/layout'
+import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/layout'
+import { resolveDesktopSpaceSelection, workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
 import { directoryIdentity } from '../src/shared/space-addresses'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -679,7 +680,8 @@ it('opens the exact original Inbox Agent tab, without inferring ownership from s
   const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
   execute.mockRejectedValueOnce(new Error('Original workface unavailable'))
   const reportError = vi.fn()
-  useAppStore.setState({ config: { ...composerConfig, workspaces: [scratch] }, topicCategories: [inbox],
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [project, scratch] }, topicCategories: [inbox],
+    layouts: { [project.id]: createWorkspaceLayout('shared', [tabId]), [workspaceId]: createWorkspaceLayout('original', [tabId]) },
     spaceZoneBindings: { [zoneId]: binding, unrelated: { ...binding, relations: {} } },
     tabs: { [tabId]: tab, other: { ...tab, id: 'other', name: 'Do not include', space: { spaceId, zoneId: 'unrelated' } } },
     sessions: [], reportError, recoveryCandidates: [], scratchTopicSnapshots: { [workspaceId]: {
@@ -690,8 +692,17 @@ it('opens the exact original Inbox Agent tab, without inferring ownership from s
   expect(buttons[0]!.textContent).toContain('Research notes')
   await act(async () => { buttons[0]!.click() })
   expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-    operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', spaceId: inbox.spaceId, zoneId, tabId, regionId }
+    operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', spaceId: inbox.spaceId, zoneId, tabId, regionId,
+      displayWorkspaceId: workspaceId, groupId: 'original' }
   }))
+  const state = useAppStore.getState()
+  const catalog = workbenchSelectionCatalog(state)
+  const target = execute.mock.calls.at(-1)![0]
+  if (target.operation !== 'focus' || target.target.kind !== 'space') throw new Error('Expected a physical placement')
+  expect(() => resolveDesktopSpaceSelection(state, catalog, { spaceId: inbox.spaceId, zoneId, tabId, regionId })).toThrow()
+  expect(resolveDesktopSpaceSelection(state, catalog, target.target)).toMatchObject({
+    spaceId: inbox.spaceId, workspaceId, zoneId, tabId, regionId, groupId: 'original'
+  })
   expect(reportError).toHaveBeenCalled()
   expect(useAppStore.getState().tabs[tabId]).toBe(tab)
   await act(async () => useAppStore.setState({ spaceZoneBindings: { [zoneId]: { ...binding, relations: {} } } }))
