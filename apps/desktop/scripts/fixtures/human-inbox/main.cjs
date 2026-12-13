@@ -65,6 +65,12 @@ app.whenReady().then(async () => {
       await click(button('Last 7 days'))
       await capture('import')
       if (width > 720) {
+        // Exercise the same pane on an ultrawide desktop without requiring a large physical display.
+        await read('document.querySelector(".human-inbox").style.width="2240px"')
+        assert.ok(await read('document.querySelector(".hi-import").clientWidth === document.querySelector(".hi-room").clientWidth'))
+        assert.ok(await read('document.querySelector(".hi-import h3").clientWidth >= 600'))
+        await read('document.querySelector(".human-inbox").style.removeProperty("width")')
+        await settle()
         const range = '[...document.querySelectorAll(".hi-import input")].map(input => input.value)'
         const dates = await read(range)
         assert.ok(dates.length >= 2)
