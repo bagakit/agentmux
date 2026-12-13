@@ -24,6 +24,16 @@ const events = texts.map((text, i) => ({ id: 'message-' + i, at: now - (6 - i) *
   kind: 'text' as const, text, senderId: ['Maya', 'ou_local', 'Leo', 'Maya', 'ou_local'][i]!,
   ...((i === 1 || i === 2) && { parentId: 'message-0', threadId: 'discussion' }),
   ...(i === 3 && { hooks: [{ receiptId: 48, subscriptionId: 'launch-updates', at: now - 815000, event: 'group' as const, status: 'completed' as const }] }) })).reverse()
+// Higher sequences on the older page reproduce a late historical import.
+const research = Array.from({ length: 40 }, (_, index) => ({
+  id: 'research-' + index, at: now - 6200000 - index * 360000, sequence: index < 20 ? 60 - index : 120 - index,
+  text: index === 0 ? 'Three interviews scheduled for Thursday' : [
+    'The new filter is easier to find, especially when working with several teams.',
+    'Can we include the feedback from the mobile session?',
+    'I put the notes and follow-up questions in the research folder.',
+    'I’ll add that to the next round of interviews.'
+  ][index % 4]!, kind: 'text' as const, truncated: false, senderId: ['Maya', 'Alex', 'Leo'][index % 3]!
+}))
 const details = { adapterId: 'feishu-cli', accountId: 'tenant:project-studio:research-team:desktop:ou_11111111111111111111111111111111',
   channelId: 'oc_design_123456789abcdef123456789abcdef' }
 const savedSpan = { earliestAt: now - 1800000, latestAt: now - 600000 }
@@ -63,7 +73,7 @@ let imported = false
 const rows: UserContextResultMap['context.sources']['sources'] = [
   { ...base, avatarDataUrl: sample(64,64,'#69c4af','↗'), selfSenderId: account.accountId, source, savedSpan, collectedAt: now, continuous: true, latest: events[0]!, displayName: 'Launch planning' },
   { ...base, source: { adapterId:'slack', accountId:'Workspace A', channelId:'C103' }, collectedAt: now, displayName: 'Research',
-    latest: { ...events[0]!, text: 'Three interviews scheduled for Thursday', sequence: 5, at: now - 6200000 } },
+    latest: research[0]! },
   { ...design, retention: 'metadata', latest: withheld },
   { ...base, source: { ...account, adapterId:'feishu-docx', channelId:'DocRoadmap' }, collectedAt: now, displayName: 'Roadmap',
     retention: 'metadata', latest: { ...events[0]!, text: '', kind: 'document', sequence: 1, at: now - 86400000 } }
@@ -80,6 +90,13 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     const list = sources.map(row => row.source.channelId === details.channelId && full ?
       pending ? { ...failed(), latest: withheld } : { ...design, latest: imported ? original : withheld, revision: imported ? 'v3' : 'v2' } : row)
     data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
+  }
+  else if (method === 'context.history' && 'source' in input && input.source?.channelId === 'C103') {
+    if (!('order' in input) || input.order !== 'sent' || !('recent' in input) || !input.recent) throw Error('Expected sent order')
+    const cursor = research[19]!
+    if (input.after !== undefined && (input.after !== cursor.sequence || input.beforeAt !== cursor.at)) throw Error('Invalid time cursor')
+    data = { source: input.source, events: input.after === undefined ? research.slice(0, 20) : research.slice(20),
+      next: input.after === undefined ? cursor.sequence : null }
   }
   else if (method === 'context.history' && 'source' in input && input.source) data = { source: input.source, next: null,
     events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId ? imported ? recovered : [withheld, ...previous] : collected && input.source.channelId === 'oc_new' ? [second] : [] }

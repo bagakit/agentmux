@@ -7,6 +7,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { createHostContext } from '../../host/src/context/index'
 import type { DesktopContextMethod } from '../src/shared/contracts'
+import { HumanInbox } from '../src/renderer/src/components/human-context/HumanInbox'
 import { FindConversation } from '../src/renderer/src/components/human-context/FindConversation'
 import { api } from '../src/renderer/src/lib/api'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -155,4 +156,40 @@ it('does not reopen or collect a late receipt after leaving the reader', async (
   await dom.render(null)
   await act(async () => finish(saved))
   expect(open).not.toHaveBeenCalled()
+})
+
+it('opens the newest messages in a real local archive after collecting older pages last', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'human-inbox-order-'))
+  const event = (n: number) => ({ id: 'm-' + n, at: n * 1000, text: 'Delivery note ' + n, senderId: 'member', kind: 'text' as const })
+  let pages = 0
+  const read = vi.fn(async () => {
+    const first = ++pages === 1
+    const events = Array.from({ length: first ? 10 : 30 }, (_, i) => event((first ? 31 : 1) + i))
+    return { events, cursor: first ? 'older' : 'end', more: first }
+  })
+  const host = createHostContext({
+    path: join(dir, 'context.sqlite'), configurationPath: join(dir, 'config.json'),
+    channels: [{ adapterId: source.adapterId, account: async () => source.accountId, collect: read }],
+    agentAudience: async () => { throw Error('Unexpected Mote access') },
+    main: { readCurrentMoteMain: async () => { throw Error('Unexpected Main read') }, assertCurrent: async () => {} }
+  })
+  const person = { assertCurrent: async () => {} }
+  try {
+    await host.owner.call('context.source', { source, enabled: true, retention: 'full', displayName: 'Archive' }, person)
+    vi.mocked(api.userContext.call).mockImplementation((method, input) => host.owner.call(method, input, person))
+    await dom.render(<HumanInbox />)
+    await dom.click('.hi-row')
+    expect(read).not.toHaveBeenCalled()
+    await click('Collect now')
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(dom.container.querySelector('.hi-row')?.textContent).toContain('Delivery note 40')
+    const messages = () => Array.from(dom.container.querySelectorAll('.hi-log [data-message-id]'), row => row.getAttribute('data-message-id'))
+    expect(messages()).toEqual(Array.from({ length: 20 }, (_, i) => 'm-' + (21 + i)))
+    await click('Earlier messages')
+    expect(messages()).toEqual(Array.from({ length: 40 }, (_, i) => 'm-' + (1 + i)))
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally {
+    host.close()
+    rmSync(dir, { recursive: true })
+  }
 })
