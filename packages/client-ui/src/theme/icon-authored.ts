@@ -527,6 +527,18 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "Static completion mark.", trigger: "Confirmed completion." }
     }
   },
+  "presence-ring": {
+    shapes: [
+      ["path", {
+        d: "M1.6 12a10.4 10.4 0 1 0 20.8 0a10.4 10.4 0 1 0-20.8 0Z M6.2 12a5.8 5.8 0 1 0 11.6 0a5.8 5.8 0 1 0-11.6 0Z",
+        fill: "currentColor", stroke: "none", "fill-rule": "evenodd"
+      }]
+    ],
+    design: {
+      rest: "A closed ring keeps its hollow center and a visible rim at seven pixels.",
+      motion: { kind: "still", animation: "none", description: "Static hollow ring.", trigger: "Activity remains unconfirmed." }
+    }
+  },
   "presence-broken-ring": {
     shapes: [
       ["path", {
