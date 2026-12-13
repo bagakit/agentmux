@@ -1,3 +1,4 @@
+import { checkParts, checkResource, type ContextMessagePart } from './message-content.js'
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
 import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
@@ -51,8 +52,9 @@ export type HumanSourceParamsMap = {
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
-  'context.history': { source: ContextSource; recent?: true; after?: number; limit?: number; range?: ContextRange }
+  'context.history': { source: ContextSource; recent?: true; bodies?: true; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
+  'context.resource': { source: ContextSource; sequence: number; resourceId: string }
 }
 export type HumanSourceResultMap = {
   'context.query': ContextQueryResult
@@ -66,14 +68,15 @@ export type HumanSourceResultMap = {
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
   'context.collect': HumanSource & { page?: { received: number; written: number } }
-  'context.history': { source: ContextSource; events: (Preview & { hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
-  'context.item': { source: ContextSource; sequence: number; event: ContextSignal }
+  'context.history': { source: ContextSource; events: (Preview & { parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
+  'context.item': { source: ContextSource; sequence: number; event: ContextSignal; parts?: ContextMessagePart[] }
+  'context.resource': HumanSourceParamsMap['context.resource'] & { mimeType: string; base64: string }
 }
 export type HumanSourceMethod = keyof HumanSourceParamsMap
 export const HUMAN_SOURCE_METHODS = {
   'context.query':'short', 'context.around':'short', 'context.discover':'long',
   'context.accounts': 'short', 'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
-  'context.background-source': 'long', 'context.collect': 'long', 'context.history': 'short', 'context.item': 'short'
+  'context.background-source': 'long', 'context.collect': 'long', 'context.history': 'short', 'context.item': 'short', 'context.resource': 'long'
 } as const satisfies Record<HumanSourceMethod, 'short' | 'long'>
 export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod =>
   typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
@@ -87,8 +90,9 @@ const fields = {
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
-  'context.history': ['source', 'range', 'after', 'limit', 'recent'],
-  'context.item': ['source', 'sequence']
+  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies'],
+  'context.item': ['source', 'sequence'],
+  'context.resource': ['source', 'sequence', 'resourceId']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.query'|'context.around'>, readonly string[]>
 
 function checkPolicy(p: Record<string, unknown>, code: Code) {
@@ -139,7 +143,9 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
         checkPolicy(p, code)
         if ('expectedPolicy' in p) checkPolicy(rpcRecord(p.expectedPolicy, ['enabled', 'retention'], code), code)
       }
-      if (method === 'context.item') integer(p.sequence, code, 1)
+      if ('bodies' in p && (p.bodies !== true || !p.recent)) invalid(code)
+      if (method === 'context.resource') id(p.resourceId, code)
+      if (method === 'context.item' || method === 'context.resource') integer(p.sequence, code, 1)
       if ('restartWindow' in p && (p.restartWindow !== true || 'range' in p)) invalid(code)
       if ('cancelRange' in p) parseContextRange(p.cancelRange, code)
       if ('range' in p) parseContextRange(p.range, code)
@@ -187,9 +193,13 @@ function connectors(value: unknown) {
   }
 }
 
-function recentPreview(value: unknown) {
+function recentPreview(value: unknown, bodies = false) {
   const row = rpcRecord(value, undefined, protocol)
-  const { hooks, moreHooks, ...preview } = row
+  const { hooks, moreHooks, parts, ...preview } = row
+  if ('parts' in row) {
+    if (!bodies || preview.truncated) invalid()
+    checkParts(parts, preview as ContextSignal)
+  }
   if ('moreHooks' in row && (moreHooks !== true || !Array.isArray(hooks) || hooks.length !== 5)) invalid()
   if ('hooks' in row) {
     if (!Array.isArray(hooks) || !hooks.length || hooks.length > 5 || preview.deleted) invalid()
@@ -281,13 +291,20 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if (!sameSource(parseContextSource(p.source), request.source)) invalid()
     if (request.recent) {
       if (!Array.isArray(p.events) || p.events.length > (request.limit ?? 10)) invalid()
-      checkContextPreviews(p.events.map(recentPreview), p.next, request.after, request.limit, request.range, true)
+      checkContextPreviews(p.events.map(row => recentPreview(row, request.bodies)), p.next, request.after, request.limit, request.range, true, request.bodies)
     } else checkContextPreviews(p.events, p.next, request.after ?? 0, request.limit, request.range)
   } else if (method === 'context.item') {
-    const p = rpcRecord(value, ['source', 'sequence', 'event'], protocol)
+    const p = rpcRecord(value, ['source', 'sequence', 'event', 'parts'], protocol)
     const request = input as HumanSourceParamsMap['context.item']
     if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence) invalid()
-    parseContextSignal(p.event)
+    const event = parseContextSignal(p.event)
+    if ('parts' in p) checkParts(p.parts, event)
+  } else if (method === 'context.resource') {
+    const p = rpcRecord(value, ['source', 'sequence', 'resourceId', 'mimeType', 'base64'], protocol)
+    const request = input as HumanSourceParamsMap['context.resource']
+    if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence ||
+        p.resourceId !== request.resourceId) invalid()
+    checkResource(p.mimeType, p.base64)
   } else {
     if (method === 'context.source' && 'createOnly' in input && input.createOnly) {
       const { existing, ...record } = rpcRecord(value, undefined, protocol)

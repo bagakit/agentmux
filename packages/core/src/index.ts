@@ -1,4 +1,5 @@
 export { type HumanSource, type HumanSourceMethod, isHumanSourceMethod } from './context/human-sources.js'
+export { CONTEXT_RESOURCE_LIMIT, type ContextMessagePart } from './context/message-content.js'
 export { parseContextRange, type ContextRange, type ContextCapability, parseContextSource, parseContextSignal, type ContextSource, type ContextSignal, type UserContextChannel } from './context/human.js'
 export * from './automation-hooks.js'
 export * from './automation.js'

@@ -12,7 +12,7 @@ const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'docum
 export const contextEvents = ['group', 'mention', 'direct', 'document'] as const
 export const hookStatuses = ['pending','accepted','unknown','cancelled','completed','failed'] as const
 export type ContextSignal = {
-  id: string; kind: typeof kinds[number]; senderId: string; at: number; text: string
+  id: string; kind: typeof kinds[number]; senderId: string; senderName?: string; at: number; text: string
   /** Native edit evidence even when the reported timestamps coincide. */
   edited?: true; updatedAt?: number; updatedAtUs?: number; deleted?: true; retained?: 'metadata'
   /** Native inbound candidate on a live automation check. A mention is also a group message.
@@ -24,6 +24,9 @@ export type UserContextChannel = {
   adapterId: string
   readonly capabilities?: readonly ContextCapability[]
   /** Omit for the standard chat events. */
+  /** Decode stored content without making a network request. */
+  messageParts?(event: ContextSignal): import('./message-content.js').ContextMessagePart[] | undefined
+  resource?(source: ContextSource, event: ContextSignal, resourceId: string, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<Uint8Array>
   readonly automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[]
   /** Optional local display hint for messages from this exact account. No lookup or cross-account identity. */
   selfSenderId?(accountId: string): string | undefined
@@ -84,9 +87,10 @@ export function parseContextRange(value: unknown, code: Code = protocol): Contex
 }
 export const sameSource = (a: ContextSource, b: ContextSource) => a.adapterId === b.adapterId && a.channelId === b.channelId && a.accountId === b.accountId
 export function parseContextSignal(value: unknown): ContextSignal {
-  const p = rpcRecord(value, ['id','kind','senderId','at','text','updatedAt','updatedAtUs','edited','deleted','retained','parentId','threadId','mentions','resources','automationEvent'], protocol)
+  const p = rpcRecord(value, ['id','kind','senderId','senderName','at','text','updatedAt','updatedAtUs','edited','deleted','retained','parentId','threadId','mentions','resources','automationEvent'], protocol)
   if (!kinds.includes(p.kind as ContextSignal['kind']) || typeof p.text !== 'string' || p.text.length > 65536) invalid()
   id(p.id); id(p.senderId); integer(p.at)
+  if ('senderName' in p && (id(p.senderName).length > 256 || p.deleted || p.retained || p.kind === 'document')) invalid()
   if ('edited' in p && p.edited !== true) invalid()
   if ('updatedAt' in p) integer(p.updatedAt)
   if ('updatedAtUs' in p && Math.floor(integer(p.updatedAtUs) / 1000) !== p.updatedAt) invalid()
@@ -106,14 +110,14 @@ export function parseContextSignal(value: unknown): ContextSignal {
 }
 
 /** Both personal and subscribed previews use the same bounded, strictly advancing cursor. */
-export function checkContextPreviews(events: unknown, next: unknown, after: number | undefined, limit = 10, range?: ContextRange, descending = false): void {
+export function checkContextPreviews(events: unknown, next: unknown, after: number | undefined, limit = 10, range?: ContextRange, descending = false, bodies = false): void {
   if (!Array.isArray(events) || events.length > limit) invalid()
   let last = after
   for (const row of events) {
     const { sequence, truncated, ...event } = rpcRecord(row, undefined, protocol)
     const signal = parseContextSignal(event)
     const position = integer(sequence, protocol, 1)
-    if (typeof truncated !== 'boolean' || signal.text.length > 240) invalid()
+    if (typeof truncated !== 'boolean' || ((!bodies || truncated) && signal.text.length > 240)) invalid()
     if (last !== undefined && (descending ? position >= last : position <= last)) invalid()
     if (range && (signal.at < range.from || signal.at >= range.to)) invalid()
     if ((signal.deleted || signal.retained) && truncated) invalid()
