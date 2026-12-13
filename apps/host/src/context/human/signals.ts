@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { DatabaseSync } from 'node:sqlite'
-import type { ContextReadScope, ContextSignal } from '@agentmux/core'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
+import { parseContextSignal, type ContextReadScope, type ContextSignal } from '@agentmux/core'
 import type { Collection } from './sources.js'
 
 // An unreadable legacy record must not block index creation for every source.
@@ -29,6 +29,19 @@ function revision(event: ContextSignal) {
   return event.updatedAtUs ?? (event.updatedAt ?? event.at) * 1000
 }
 
+// Same native version, same original payload. A fuller projection can supply
+// missing attributes, never replace existing evidence or classify a live event.
+function completeDetails(saved: ContextSignal, item: ContextSignal) {
+  if (saved.id !== item.id || saved.at !== item.at || saved.senderId !== item.senderId ||
+      saved.kind !== item.kind || saved.text !== item.text) return
+  const missing = (['senderName','threadId','parentId','mentions','resources'] as const)
+    .filter(field => saved[field] === undefined && item[field] !== undefined)
+  if (!missing.length) return
+  const combined = { ...saved, ...Object.fromEntries(missing.map(field => [field,item[field]])) }
+  // Two individually valid projections can exceed the public record budget together.
+  try { return parseContextSignal(combined) } catch { return }
+}
+
 /** One current version per native item. A change retires the old position in the same transaction. */
 export function appendSignals(db: DatabaseSync, key: string, access: Collection, events: ContextSignal[]) {
   if (!events.length) return 0
@@ -46,6 +59,8 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
     IFNULL((SELECT MAX(seq) FROM personal_signals),0)) AS seq`).get()!
   const initial = Number(head.seq)
   let next = initial
+  let completed = 0
+  let update: StatementSync | undefined
   for (const item of events) {
     let event = limited && !item.deleted ? metadata(item) : item
     const prior = current.get(key,event.id,key,event.id)
@@ -65,14 +80,24 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
         // A confirmed edit outranks the unedited original at equal precision.
         const hadEdit = !!saved.edited || saved.updatedAtUs !== undefined
         const hasEdit = !!event.edited || event.updatedAtUs !== undefined
-        if (delta < 0 || delta === 0 && (hadEdit && !hasEdit || hadEdit === hasEdit && !share && !restore)) continue
+        if (delta < 0 || delta === 0 && hadEdit && !hasEdit) continue
+        if (delta === 0 && hadEdit === hasEdit && !share && !restore) {
+          // A personal reread must not add private details to an ordinary subscription.
+          if (!personal || !prior.personal || limited || saved.retained || event.retained) continue
+          const combined = completeDetails(saved,item)
+          if (!combined) continue
+          update ??= db.prepare('UPDATE personal_signals SET data=? WHERE seq=?')
+          update.run(JSON.stringify(combined),prior.seq!)
+          completed++
+          continue
+        }
       }
       if (prior.data !== JSON.stringify(event)) archive.run(prior.seq!,key,prior.data!)
       remove[Number(prior.personal)]!.run(prior.seq!)
     }
     insert.run(++next,key,event.id,JSON.stringify(event))
   }
-  return next - initial
+  return next - initial + completed
 }
 
 const allSignals = '(SELECT source,seq,native,data FROM signals UNION ALL SELECT source,seq,native,data FROM personal_signals)'
