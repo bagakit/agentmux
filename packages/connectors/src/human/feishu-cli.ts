@@ -121,6 +121,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
   return {
     adapterId,
     capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'on-demand'],
+    selfSenderId(accountId) { return parseAccount(accountId)?.openId },
     nativeAccount(accountId) {
       const account = parseAccount(accountId)
       return account && { namespace: account.brand, accountId: account.openId }

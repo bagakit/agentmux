@@ -179,6 +179,8 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
 
   return {
     adapterId: 'slack',
+    // The sender is local to this exact team:user source. Keep the full account key for archive identity.
+    selfSenderId(accountId) { return accountIdFor('slack', accountId) ? accountId.split(':')[1] : undefined },
     capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'],
     accounts() { return listAccounts(directory, 'slack') },
     async account(signal, expected?: string) { return (await authenticate(expected, signal)).accountId },

@@ -45,7 +45,8 @@ export class ContextMux implements UserContextPort {
 
   private describeSource<T extends HumanSource>(saved: T): T {
     const backgroundSource = this.adapters.backgroundSource(saved.source)
-    return backgroundSource ? { ...saved, backgroundSource } : saved
+    const selfSenderId = this.adapters.selfSenderId(saved.source)
+    return { ...saved, ...(backgroundSource && { backgroundSource }), ...(selfSenderId && { selfSenderId }) }
   }
 
   private saveSource(settings: UserContextParamsMap['context.source'], origin?: UserContextParamsMap['context.background-source']) {

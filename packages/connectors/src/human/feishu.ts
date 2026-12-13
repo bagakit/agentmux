@@ -92,6 +92,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
   return {
     adapterId: 'feishu',
     capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
+    selfSenderId(accountId) { return isOpenId(accountId) ? accountId : undefined },
     nativeAccount(accountId) {
       return isOpenId(accountId) ? { namespace: 'feishu', accountId } : undefined
     },

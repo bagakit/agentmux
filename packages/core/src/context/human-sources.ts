@@ -10,6 +10,8 @@ export type HumanSource = {
   source: ContextSource
   /** Private label for the local user. Only source identifies the conversation. */
   displayName?: string
+  /** Match senderId only within this source when rendering locally. Never an authentication claim. */
+  selfSenderId?: string
   /** A separate connector to check for this conversation. No account, grant or collection is implied. */
   backgroundSource?: ContextSource
   /** Opaque equality token for this source's label, policy and page, never a credential or a platform cursor. */
@@ -153,9 +155,10 @@ function checkBackgroundSource(source: ContextSource, target: ContextSource) {
 }
 
 export function parseHumanSource(value: unknown): HumanSource {
-  const p = rpcRecord(value, ['source', 'displayName', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'savedSpan', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
+  const p = rpcRecord(value, ['source', 'displayName', 'selfSenderId', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'savedSpan', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
   if ('displayName' in p && !isConversationName(p.displayName)) invalid()
+  if ('selfSenderId' in p) id(p.selfSenderId)
   if ('backgroundSource' in p) checkBackgroundSource(source, parseContextSource(p.backgroundSource))
   id(p.revision)
   checkPolicy(p, protocol)

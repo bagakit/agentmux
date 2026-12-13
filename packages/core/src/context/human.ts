@@ -25,6 +25,8 @@ export type UserContextChannel = {
   readonly capabilities?: readonly ContextCapability[]
   /** Omit for the standard chat events. */
   readonly automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[]
+  /** Optional local display hint for messages from this exact account. No lookup or cross-account identity. */
+  selfSenderId?(accountId: string): string | undefined
   /** Pure identity for local archive comparison and matching a proposed, independently verified background source.
    * Never maps grants, cursors, credentials or actions between connectors. */
   nativeAccount?(accountId: string): { namespace: string; accountId: string } | undefined

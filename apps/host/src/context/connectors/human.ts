@@ -35,6 +35,9 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
         throw new AgentMuxError('Collect on demand. Only dated local history can be shared for this connector.', 'CONTROL_PERMISSION_DENIED')
       return channel
     },
+    selfSenderId({ adapterId, accountId }: ContextSource) {
+      return resolve(adapterId)?.selfSenderId?.(accountId)
+    },
     nativeAccount({ adapterId, accountId }: ContextSource) {
       return resolve(adapterId)?.nativeAccount?.(accountId)
     },
