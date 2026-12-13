@@ -2,6 +2,7 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 // @vitest-environment happy-dom
 import { act, Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentCatalogEntry } from '@agentmux/core'
 import { createWorkspaceLayout } from '@agentmux/layout'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
@@ -31,11 +32,11 @@ beforeEach(() => {
     layouts: { workspace: createWorkspaceLayout('input-group', [tabId]) },
     agentComposerDrafts: { [regionId]: 'Keep the complete request' }, launcherNameDrafts: {}, launcherOptionDrafts: {},
     warmTerminals: {}, detectExecutors: vi.fn().mockResolvedValue(undefined), prewarmTerminal: vi.fn(),
-    providerCatalog: providerCatalog as any, executorDetections: {}, pendingAgentLaunches: {},
+    providerCatalogsByHost: { local: providerCatalog as AgentCatalogEntry[] }, executorDetections: {}, pendingAgentLaunches: {},
     recoveryCandidates: [], error: null, errorNoticeContext: null })
 })
-afterEach(() => {
-  useLauncherState.setState(launcherInitial, true)
+afterEach(async () => {
+  await act(async () => useLauncherState.setState(launcherInitial, true))
   useAppStore.persist.setOptions(persistenceOptions)
 })
 
@@ -48,10 +49,18 @@ function RegionOwner() {
 async function options() {
   if (!document.querySelector('.launch-refine__panel')) await dom.click('[aria-label="Launch options"]')
 }
-async function selectMode(value: string) {
+function modeButton() {
+  const button = document.querySelector<HTMLButtonElement>('button[aria-label="Mode"][aria-haspopup="listbox"]')
+  expect(button).not.toBeNull()
+  return button!
+}
+async function selectMode(value: 'review' | 'inspect') {
   await options()
-  const select = document.querySelector<HTMLSelectElement>('[aria-label="Mode"]')!
-  await act(async () => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => modeButton().click())
+  const choice = document.querySelector<HTMLButtonElement>(`[role="listbox"][aria-label="Mode"] [role="option"][data-value="${value}"]`)
+  expect(choice).not.toBeNull()
+  await act(async () => choice!.click())
+  expect(modeButton().dataset.value).toBe(value)
 }
 async function writeName(field: 'Agent' | 'Tab', value: string) {
   await options()
@@ -63,12 +72,16 @@ async function writeName(field: 'Agent' | 'Tab', value: string) {
 }
 function launchResult(id: string) {
   const session = composerSession(id)
-  return { created: agentCreationFixture(session), projectionFailures: [], session,
+  const { continuity: _private, continuityOperations: _operations, ...created } = agentCreationFixture(session)
+  return { created, projectionFailures: [], session,
     timeline: { agentSessionId: id, revision: 0, items: [] } }
 }
 
 describe('original Launcher input owner', () => {
-  it('restores editable names and Provider options after the real pending owner unmounts and launch fails', async () => {
+  it.each([
+    { failure: Object.assign(new Error('Creation refused'), { controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }), outcome: 'refused' },
+    { failure: new Error('Lost creation receipt'), outcome: 'unknown' }
+  ])('retains the original names and Provider options when creation is $outcome', async ({ failure, outcome }) => {
     let reject!: (error: Error) => void
     const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise((_done, fail) => { reject = fail }))
     await dom.render(<RegionOwner />)
@@ -78,14 +91,30 @@ describe('original Launcher input owner', () => {
     expect(useAppStore.getState().launcherNameDrafts[regionId]).toEqual({ agentName: 'My reviewer', tabName: 'Review tab' })
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close launch options"]')!.click())
     await dom.click('.launcher-launch-button')
+    await act(async () => vi.waitFor(() => expect(launch).toHaveBeenCalledOnce()))
     expect(dom.container.querySelector('[data-pending-owner]')).not.toBeNull()
-    expect(launch.mock.calls[0]![0].launchOptions).toEqual({ mode: 'review' })
-    await act(async () => reject(new Error('Controlled native launch failure')))
+    const request = launch.mock.calls[0]![0]
+    expect(request).toMatchObject({ agentSessionId: expect.any(String), createOperationId: expect.any(String), launchOptions: { mode: 'review' } })
+    await act(async () => reject(failure))
+    expect(launch).toHaveBeenCalledOnce()
+    const state = useAppStore.getState()
+    expect(state.agentComposerDrafts[regionId]).toBe('Keep the complete request')
+    expect(state.launcherNameDrafts[regionId]).toEqual({ agentName: 'My reviewer', tabName: 'Review tab' })
+    expect(state.launcherOptionDrafts[regionId]).toEqual({ codex: { mode: 'review' } })
+    if (outcome === 'unknown') {
+      expect(state.tabs[tabId]?.regions[regionId]).toMatchObject({ kind: 'agent', phase: 'launching', sessionId: request.agentSessionId })
+      expect(state.pendingAgentLaunches[request.agentSessionId!]?.request?.createOperationId).toBe(request.createOperationId)
+      expect(dom.container.querySelector('.launcher-launch-button')).toBeNull()
+      return
+    }
+    expect(state.pendingAgentLaunches[request.agentSessionId!]).toBeUndefined()
     expect(dom.container.querySelector('.tiptap')?.textContent).toBe('Keep the complete request')
     await options()
-    expect(document.querySelector<HTMLSelectElement>('[aria-label="Mode"]')!.value).toBe('review')
+    expect(modeButton().dataset.value).toBe('review')
     expect(document.querySelector<HTMLInputElement>('[aria-label="Agent name"]')!.value).toBe('My reviewer')
     expect(document.querySelector<HTMLInputElement>('[aria-label="Tab name"]')!.value).toBe('Review tab')
+    await writeName('Agent', 'New reviewer')
+    expect(useAppStore.getState().launcherNameDrafts[regionId]?.agentName).toBe('New reviewer')
   })
 
   it('keeps selections in their exact Region and Provider when changing the target and returning', async () => {
@@ -99,18 +128,18 @@ describe('original Launcher input owner', () => {
     expect(launch.mock.calls[0]?.[0]).toBe('alternate')
     expect(launch.mock.calls[0]?.[4]).toEqual({})
     await options()
-    expect(document.querySelector<HTMLSelectElement>('[aria-label="Mode"]')!.value).toBe('')
+    expect(modeButton().dataset.value).toBe('')
     await selectMode('inspect')
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close launch options"]')!.click())
     await dom.click('.launcher-launch-button')
     expect(launch.mock.calls[1]?.[4]).toEqual({ mode: 'inspect' })
     await dom.click('[data-executor-id="codex"]')
     await options()
-    expect(document.querySelector<HTMLSelectElement>('[aria-label="Mode"]')!.value).toBe('review')
+    expect(modeButton().dataset.value).toBe('review')
     await dom.render(null)
     await dom.render(<NewTabSurface tabGroupId="input-group" tabId={tabId} regionId="other-input-region" />)
     await options()
-    expect(document.querySelector<HTMLSelectElement>('[aria-label="Mode"]')!.value).toBe('')
+    expect(modeButton().dataset.value).toBe('')
     expect(useAppStore.getState().launcherOptionDrafts[regionId]).toEqual({ codex: { mode: 'review' }, alternate: { mode: 'inspect' } })
   })
 
@@ -131,7 +160,7 @@ describe('original Launcher input owner', () => {
     await dom.click('[aria-label="Launch options"]')
     expect(document.querySelector<HTMLInputElement>('[aria-label="Agent name"]')!.value).toBe('Durable reviewer')
     expect(document.querySelector<HTMLInputElement>('[aria-label="Tab name"]')!.value).toBe('Durable tab')
-    expect(document.querySelector<HTMLSelectElement>('[aria-label="Mode"]')!.value).toBe('review')
+    expect(modeButton().dataset.value).toBe('review')
     expect(dom.container.querySelector('.tiptap')?.textContent).toBe('Keep the complete request')
   })
 
@@ -161,6 +190,8 @@ describe('original Launcher input owner', () => {
     const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise(done => { resolve = done }))
     const pending = state.launchAgent('codex', 'Keep the complete request', 'input-group', { tabId, regionId },
       useAppStore.getState().launcherOptionDrafts[regionId]!.codex, { agentName: 'Original reviewer' })
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+    expect(launch.mock.calls[0]![0]).toMatchObject({ prompt: 'Keep the complete request', launchOptions: { mode: 'review' } })
     useAppStore.getState().setAgentComposerDraft(regionId, 'A newer request')
     useAppStore.getState().setLauncherNameDraft(regionId, 'agentName', 'Newer reviewer')
     useAppStore.getState().setLauncherOptionDraft(regionId, 'codex', 'mode', 'newer-choice')
@@ -184,7 +215,12 @@ describe('original Launcher input owner', () => {
 
   it('does no retained Launcher React commits for unrelated Agent or Launcher inputs, while its own inputs still update', async () => {
     const paints = vi.fn()
-    await dom.render(<div hidden inert><Profiler id="retained-launcher" onRender={paints}><NewTabSurface tabGroupId="input-group" tabId={tabId} regionId={regionId} visible={false} /></Profiler></div>)
+    const show = (visible: boolean) => dom.render(<div hidden={!visible} inert={!visible}>
+      <Profiler id="retained-launcher" onRender={paints}>
+        <NewTabSurface tabGroupId="input-group" tabId={tabId} regionId={regionId} visible={visible} />
+      </Profiler>
+    </div>)
+    await show(false)
     paints.mockClear()
     for (const text of ['a', 'ab', 'abc']) await act(async () => {
       useAppStore.getState().setAgentComposerDraft('unrelated-agent', text)
@@ -194,6 +230,19 @@ describe('original Launcher input owner', () => {
     expect(paints).not.toHaveBeenCalled()
     await act(async () => useAppStore.getState().setAgentComposerDraft(regionId, 'Original owner remains writable'))
     expect(paints).toHaveBeenCalled()
+    expect(dom.draft(regionId)).toBe('Original owner remains writable')
+    expect(dom.container.querySelector('.composer__editor')?.textContent).toBe('Original owner remains writable')
+    await show(true)
     expect(dom.container.querySelector('.tiptap')?.textContent).toBe('Original owner remains writable')
+    await writeName('Agent', 'Retained reviewer')
+    await selectMode('review')
+    await show(false)
+    expect(document.querySelector('.launch-refine__panel')).toBeNull()
+    await act(async () => useAppStore.getState().setAgentComposerDraft(regionId, 'Changed while hidden'))
+    await show(true)
+    expect(dom.editorText()).toBe('Changed while hidden')
+    await options()
+    expect(document.querySelector<HTMLInputElement>('[aria-label="Agent name"]')!.value).toBe('Retained reviewer')
+    expect(modeButton().dataset.value).toBe('review')
   })
 })
