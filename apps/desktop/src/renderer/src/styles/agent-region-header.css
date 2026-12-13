@@ -107,4 +107,3 @@
   padding: 0 3px; height: 20px; color: var(--text-2); background: transparent; border: 0; cursor: pointer;
 }
 .agent-automation-entry:is(:hover,:focus-visible,[aria-expanded=true]) { color: var(--green-text); }
-.agent-automation-entry span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

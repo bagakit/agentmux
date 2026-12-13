@@ -1,13 +1,15 @@
-import { lazy, Suspense, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { RovingToolbarItem } from '@agentmux/client-ui/components/RovingToolbar'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { OriginalContinuousProgressControl } from '../../../../shared/continuous-progress'
+import { useAppStore } from '../../store'
 import type { ContinuousProgressSession } from '../ContinuousProgressControl'
 
 const AutomationIcon = semanticIconComponent('object.automation')
 const ScheduleIcon = semanticIconComponent('object.schedule')
-const AutomationWindow = lazy(() => import('./AutomationWindow'))
+const LoadingIcon = semanticIconComponent('status.loading')
+type OpenWindow = { Window: typeof import('./AutomationWindow').default; draft: string | undefined }
 
 export type OriginalAutomationSource = {
   scope: string
@@ -16,7 +18,7 @@ export type OriginalAutomationSource = {
 }
 
 export function renderScheduleCopy(session: ContinuousProgressSession, readMessage: () => string | undefined) {
-  return <AutomationEntry session={session} readMessage={readMessage} />
+  return <AutomationEntry key={session.id} session={session} readMessage={readMessage} />
 }
 
 /** A launcher owns only the opener. No hidden Session, Timer or Host query per header. */
@@ -26,34 +28,43 @@ type EntryProps =
   | { session?: never; source?: never; name?: never; readMessage?: never }
 
 export function AutomationEntry({ session, source, name, readMessage }: EntryProps) {
-  const [open, setOpen] = useState(false)
-  const [draft, copy] = useState<string>()
+  const [view, setView] = useState<'opening' | OpenWindow>()
   const trigger = useRef<HTMLButtonElement>(null)
+  const opening = view === 'opening'
+  const dialog = opening ? undefined : view
+  const AutomationWindow = dialog?.Window
+
+  async function open() {
+    if (view) return
+    const draft = readMessage?.()
+    if (readMessage && draft === undefined) return
+    setView('opening')
+    try {
+      const { default: Window } = await import('./AutomationWindow')
+      setView({ Window, draft })
+    } catch (cause) {
+      setView(undefined)
+      if (trigger.current) useAppStore.getState().reportError(new Error('Could not load Automation. Your draft is kept. Open Automation again to retry.', { cause }))
+    }
+  }
+
   const title = readMessage ? 'Schedule a copy of this message' : session || source
     ? 'Automation for ' + (name || session?.label) : 'Automation — upcoming checks, schedules and activity'
   const Icon = readMessage ? ScheduleIcon : AutomationIcon
+  const icon = opening ? <LoadingIcon size={14} animation="spin" aria-hidden /> : <Icon size={14} aria-hidden />
   const entry = readMessage ? 'composer-delivery-action' : 'agent-automation-entry'
+  const props = {
+    ref: trigger, 'aria-label': title, 'aria-haspopup': 'dialog', 'aria-expanded': Boolean(dialog),
+    'aria-busy': opening, 'aria-description': opening ? 'Opening Automation…' : undefined, onClick: open
+  } as const
   return <>
     {!session && !source ? <RovingToolbarItem asChild>
-      <IconButton ref={trigger} aria-label={title} className="window-status-bar__utility-button"
-        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-        <AutomationIcon size={14} aria-hidden />
-      </IconButton>
-    </RovingToolbarItem> : <button type="button" ref={trigger} aria-label={title}
-      title={readMessage ? 'Schedule a copy of this message. Choose a time and keep your draft.' : title} aria-haspopup="dialog" aria-expanded={open}
-      className={entry} onClick={() => {
-        if (readMessage) {
-          const text = readMessage()
-          if (text === undefined) return
-          copy(text)
-        }
-        setOpen(true)
-      }}>
-      <Icon size={14} aria-hidden />
-      {!readMessage && <span>Automation</span>}
+      <IconButton {...props} className="window-status-bar__utility-button">{icon}</IconButton>
+    </RovingToolbarItem> : <button type="button" {...props} className={entry}
+      title={readMessage ? 'Schedule a copy of this message. Choose a time and keep your draft.' : title}>
+      {icon}
     </button>}
-    {open && <Suspense fallback={<span role="status">Opening Automation…</span>}>
-      <AutomationWindow session={session} source={source} name={name} draft={draft} opener={trigger.current} onClose={() => { setOpen(false); copy(undefined) }} />
-    </Suspense>}
+    {AutomationWindow && <AutomationWindow session={session} source={source} name={name} draft={dialog.draft}
+      opener={trigger.current} onClose={() => setView(undefined)} />}
   </>
 }
