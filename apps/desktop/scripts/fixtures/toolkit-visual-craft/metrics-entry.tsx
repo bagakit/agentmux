@@ -1,3 +1,6 @@
+import { AGENT_OBSERVATION_TOOL_ID, OUTPUT_BUCKET_MS, outputThroughput } from '@agentmux/core/output-throughput'
+import { BuiltinAgentObservationSettings } from '../../../src/renderer/src/components/settings/BuiltinAgentObservationSettings'
+import { DEFAULT_AGENT_OBSERVATION_PREFERENCES } from '../../../src/shared/toolkit-preferences'
 import { usageSample } from './usage-sample'
 import { createRoot } from 'react-dom/client'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
@@ -45,6 +48,14 @@ const execution: ToolkitConfirmedResult = { definition, executionId: 'test-execu
   document: { schema: 'agentmux.toolkit.result.v1', summary: 'Quota remaining', items: [], links: [], notice: '', statusMetric: { label: 'Quota', value: 42, unit: '%' } }
 }
 api.toolkit.observe = (toolId, read) => {
+  if (toolId === AGENT_OBSERVATION_TOOL_ID) {
+    const events = Array.from({ length: 30 }, (_, index) => ({
+      source: String(index % 16), at: now - (29 - index) * OUTPUT_BUCKET_MS,
+      outputTokens: 3500 + Math.round(1250 * Math.cos(index * 0.53) + 420 * Math.sin(index * 1.7))
+    }))
+    read({ schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId,
+      observation: outputThroughput(events, now, 18, ['codex', 'claude'], false) })
+  }
   if (toolId === 'performance') read(readings)
   if (toolId === 'quota') read({ schema: 'agentmux.toolkit.v1', kind: 'script', toolId, definition, state: 'succeeded', reason: null,
     admission: null, latestConfirmed: execution, consumerCount: 1, sequence: 1 })
@@ -66,7 +77,7 @@ api.sessions.readHistory = async reference => ({
   kind: 'model-usage', modelUsage: {
     observedAt: sampledAt, truncated: true, responses,
     ...(showUsage ? { turn } : {}),
-    completed: { id: 'turn', outputTokens: 42, durationMs: 2000, at: sampledAt - 60000 }
+    completed: { id: 'turn', outputTokens: 420, durationMs: 20000, decode: { measuredTokens: 245, measuredMs: 5000 }, at: sampledAt - 60000 }
   }
 })
 const extraTools = ['Notes backup', 'Workspace report', 'Disk check', 'Release status'].map((name, index) => ({
@@ -90,16 +101,18 @@ const agent: SessionSnapshot = {
 useAppStore.setState({ config, detectExecutors: async () => {}, loading: false, sessions: [agent], agentFocus: { execution: { sessionId: agent.id, history: [] }, pmo: { sessionId: null } } })
 mountThemeRuntime(window, { appAppearance: 'light' })
 const root = createRoot(document.body.appendChild(document.createElement('div')))
-;(window as Window & { metricsScene?: unknown }).metricsScene = (theme: 'light' | 'dark', scene: 'footer' | 'settings' | 'baseline' | 'usage') => {
+;(window as Window & { metricsScene?: unknown }).metricsScene = (theme: 'light' | 'dark', scene: 'footer' | 'settings' | 'baseline' | 'usage' | 'observation') => {
   showUsage = scene === 'usage'
   const showRSS = scene !== 'baseline'
   useAppStore.setState({ sessions: showUsage ? [{ ...agent, semanticStatus: { state: 'working', source: 'native-hook', observedAt: now, nativeTurnId: 'active' } }] : [agent],
-    config: { ...config, toolkit: { ...config.toolkit, performance: { ...performance,
+    config: { ...config, toolkit: { ...config.toolkit,
+      ...(showUsage ? { agentObservation: { scope: { kind: 'focus' as const } } } : {}), performance: { ...performance,
     statusMetrics: { ...performance.statusMetrics, appMemory: showRSS, runMemory: showRSS } } } } })
   updateThemeSelection({ appAppearance: theme })
   root.render(<div style={{ height: '100vh', background: 'var(--surface-0)', display: 'flex', flexDirection: 'column' }}>
-    <main className={showUsage ? 'settings-content__scroll' : undefined} data-settings-pane={showUsage ? 'agents' : undefined} style={{ flex: 1, height: 0, minHeight: 0, padding: scene === 'footer' ? 0 : 18, overflowY: 'auto' }}>{showUsage ?
-      <AgentSettingsPane config={config} executorId="codex" onSave={async () => {}} /> : scene === 'settings' ?
+    <main className={showUsage || scene === 'observation' ? 'settings-content__scroll' : undefined} data-settings-pane={showUsage ? 'agents' : scene === 'observation' ? 'toolkit' : undefined} style={{ flex: 1, height: 0, minHeight: 0, padding: scene === 'footer' ? 0 : 18, overflowY: 'auto' }}>{showUsage ?
+      <AgentSettingsPane config={config} executorId="codex" onSave={async () => {}} /> : scene === 'observation' ?
+      <BuiltinAgentObservationSettings preferences={DEFAULT_AGENT_OBSERVATION_PREFERENCES} active onSave={async () => {}} /> : scene === 'settings' ?
       <BuiltinPerformanceSettings active performance={performance} onSave={async () => {}} /> : null}</main>
     <footer className="window-status-bar">
       <div className="window-status-bar__surface-switch"><span className="window-status-bar__utility-button">Work</span></div>
