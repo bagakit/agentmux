@@ -19,6 +19,8 @@ export type ContextSignal = {
    * Not a delivery receipt or proof of freshness, authorization or subscription. */
   automationEvent?: typeof contextEvents[number]
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
+  /** Personal full-text display only. Native placeholders are never identities or automation evidence. */
+  mentionLabels?: { key: string; name: string }[]
 }
 export type UserContextChannel = {
   adapterId: string
@@ -87,7 +89,7 @@ export function parseContextRange(value: unknown, code: Code = protocol): Contex
 }
 export const sameSource = (a: ContextSource, b: ContextSource) => a.adapterId === b.adapterId && a.channelId === b.channelId && a.accountId === b.accountId
 export function parseContextSignal(value: unknown): ContextSignal {
-  const p = rpcRecord(value, ['id','kind','senderId','senderName','at','text','updatedAt','updatedAtUs','edited','deleted','retained','parentId','threadId','mentions','resources','automationEvent'], protocol)
+  const p = rpcRecord(value, ['id','kind','senderId','senderName','at','text','updatedAt','updatedAtUs','edited','deleted','retained','parentId','threadId','mentions','mentionLabels','resources','automationEvent'], protocol)
   if (!kinds.includes(p.kind as ContextSignal['kind']) || typeof p.text !== 'string' || p.text.length > 65536) invalid()
   id(p.id); id(p.senderId); integer(p.at)
   if ('senderName' in p && (id(p.senderName).length > 256 || p.deleted || p.retained || p.kind === 'document')) invalid()
@@ -104,6 +106,18 @@ export function parseContextSignal(value: unknown): ContextSignal {
   for (const list of [p.mentions,p.resources]) if (list !== undefined) {
     if (!Array.isArray(list) || list.length > 256) invalid()
     for (const item of list) id(item)
+  }
+  if ('mentionLabels' in p) {
+    const labels = p.mentionLabels
+    if (!Array.isArray(p.mentions) || !Array.isArray(labels) || !labels.length ||
+        labels.length > 256 || JSON.stringify(labels).length > 16384) invalid()
+    const keys = new Set<string>()
+    for (const item of labels) {
+      const { key, name } = rpcRecord(item, ['key','name'], protocol)
+      const token = id(key)
+      if (token.length > 64 || keys.has(token) || id(name).length > 256) invalid()
+      keys.add(token)
+    }
   }
   if (JSON.stringify(p).length > 131072) invalid()
   return p as ContextSignal

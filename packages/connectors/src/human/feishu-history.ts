@@ -2,7 +2,7 @@ import { discoveryLimits } from '@agentmux/core/context-discovery'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
-import { feishuSenderName } from './feishu-content.js'
+import { feishuMentionLabels, feishuSenderName } from './feishu-content.js'
 import { historyWindow } from './history.js'
 
 export const chats = '/im/v1/chats'
@@ -41,17 +41,22 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
   if (row.deleted) return parseContextSignal({ ...event, deleted: true })
   const name = feishuSenderName(sender)
   if (name) event.senderName = name
+  let mentionLabels: ContextSignal['mentionLabels']
   if (row.mentions != null) {
     if (!Array.isArray(row.mentions)) return invalid()
+    const native = row.mentions.map(record)
     // A broadcast or unresolved mention may have a native key without a
     // personal ID. Do not invent a recipient or drop other verified mentions.
-    const mentions = row.mentions.flatMap(value => {
-      const { key, id } = record(value)
+    const mentions = native.flatMap(({ key, id }) => {
       if ((id === '' || id == null) && typeof key === 'string' && key.trim()) return []
       return [feishuIdentity(id)]
     })
     // Keep evidence of a native mention even when no personal ID resolved.
-    if (row.mentions.length) event.mentions = mentions
+    if (native.length) {
+      event.mentions = mentions
+      if (row.msg_type === 'text' || row.msg_type === 'post' || row.msg_type === 'interactive')
+        mentionLabels = feishuMentionLabels(native)
+    }
   }
   const content = record(row.body).content
   if (typeof content !== 'string') return invalid()
@@ -72,6 +77,11 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
       })
     } catch { throw new AgentMuxError('Invalid structured message content.', 'FEISHU_CONTENT_INVALID') }
     if (resources.size) event.resources = [...resources]
+  }
+  // Optional names can exceed the remaining record budget. The original
+  // body, IDs, resource references and page must still pass full validation.
+  if (mentionLabels?.length) {
+    try { return parseContextSignal({ ...event, mentionLabels }) } catch { /* Retry without display hints only. */ }
   }
   return parseContextSignal(event)
 }
