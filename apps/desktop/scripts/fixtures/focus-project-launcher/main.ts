@@ -23,7 +23,7 @@ const config = { version: 9, hosts: [{ id: 'local', label: 'Private Focus device
     { id: 'beta-feature', hostId: 'local', name: 'Launcher Beta feature', kind: 'worktree',
       path: join(root!, 'beta-feature'), repoPath: join(root!, 'beta'), branch: 'feature/review' }
   ],
-  appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {} } } as AppConfig
+  appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } } as AppConfig
 const runtime = new RuntimeController(new AgentMuxFileAgentSessionStore(join(root!, 'agent-sessions.json')), localRuntimeConnector)
 const spatial = new AgentMuxSpatialStateStore()
 const user = new WorkbenchUserStateStore(join(app.getPath('userData'), 'workbench-user-state.json'))
@@ -165,11 +165,12 @@ async function chooseGroup(name: string, saveChooser = false, group = 2) {
   }))`)
   assert.equal(locations.length, 6, 'Same-directory Zones must not repeat the project’s display groups')
   if (saveChooser) assert.equal(locations[0].name, 'Review changesPane 1 of 5')
-  assert.deepEqual(locations.map((location: { highlighted: number }) => location.highlighted), [0, 1, 2, 3, 4, 0],
+  assert.deepEqual(locations.map((location: { highlighted: number }) => location.highlighted), [0, 1, 2, 3, 4, -1],
     'Each picture highlights the actual destination pane in layout order')
   assert.ok(locations.every((item: { name: string }) => !/Top ·|\/private\//.test(item.name)), 'The menu must omit raw split paths and repeated directories')
   const headings = await evalJs('[...document.querySelectorAll(".focus-launch-location-menu .selection-field__group")].map(item => item.textContent)')
-  assert.deepEqual(headings, ['Launcher Beta', 'feature/review'], 'The project and worktree are named once in separate sections')
+  assert.deepEqual(headings, ['Launcher Beta'], 'Only the split location needs a heading')
+  assert.ok(locations[5].name.startsWith('feature/review'), 'The single-pane worktree is named directly without a grid')
   if (saveChooser) {
     assert.equal(await evalJs('!!' + query(editor)), true, 'The single select shares the Launcher with its prompt')
   }
@@ -259,7 +260,7 @@ async function capture(name: string, width: number, appearance: 'light' | 'dark'
   win.setContentSize(width, 900)
   await evalJs('focusLauncherProof.theme(' + JSON.stringify(appearance) + ')')
   await evalJs('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
-  await sleep(200)
+  await sleep()
   const fieldPresent = Boolean(await hasLocationField())
   const selectorWasOpen = Boolean(await hasLocationMenu())
   if (keepLocationMenuOpen) {
@@ -270,7 +271,7 @@ async function capture(name: string, width: number, appearance: 'light' | 'dark'
     await until('!!' + query(options))
   }
   const menuOpen = Boolean(await hasLocationMenu())
-  const locationVisibility = menuOpen ? await evalJs(`[...document.querySelectorAll(${JSON.stringify(options)})].map(item => {
+  const locationVisibility: { id: string; visible: boolean }[] = menuOpen ? await evalJs(`[...document.querySelectorAll(${JSON.stringify(options)})].map(item => {
     const rect = item.getBoundingClientRect()
     const menu = item.closest('[role="listbox"]')?.getBoundingClientRect()
     return { id: item.dataset.value, visible: Boolean(menu && rect.width > 0 && rect.height > 0 &&
