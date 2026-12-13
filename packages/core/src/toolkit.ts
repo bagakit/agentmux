@@ -562,6 +562,10 @@ export function parseToolkitRequest(value: unknown): ToolkitRequest {
   const base = ['schemaVersion', 'requestId', 'operation']
   if (source.operation === 'toolkit.list') return record(source, base, [], code) as ToolkitRequest
   identity(source.toolId, code); base.push('toolId')
+  if (source.toolId === AGENT_OBSERVATION_TOOL_ID) {
+    if (source.operation !== 'toolkit.get' && source.operation !== 'toolkit.watch') invalid(code)
+    return record(source, base, [], code) as ToolkitRequest
+  }
   switch (source.operation) {
     case 'toolkit.add': record(source, [...base, 'value'], [], code); parseToolkitConfigurationFields(source.value, false, code, true); break
     case 'toolkit.update': {
