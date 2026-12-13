@@ -1,5 +1,8 @@
 import type { ScheduledJob, SchedulerAdapter } from './scheduler.js'
 
+// Bound contention in advances, independent of queue depth and wall time.
+const maxPriorityBurst = 8
+
 type Entry<J> = {
   job: J
   sequence: number
@@ -82,17 +85,21 @@ export class ReadyJobs<J extends ScheduledJob> {
     insertAt(entry.heap, entry.heap.length, entry)
   }
 
-  take(): J | undefined {
+  take(turn: { priorities: number }): J | undefined {
     for (;;) {
       const fence = this.fences[0], priority = this.priority[0], ordinary = this.ordinary[0]
-      const head = priority && (!fence || earlier(priority, fence)) ? priority :
-        ordinary && (!fence || earlier(ordinary, fence)) ? ordinary : fence
+      const canPrioritize = priority && (!fence || earlier(priority, fence))
+      const canServeOrdinary = ordinary && (!fence || earlier(ordinary, fence))
+      const head = canPrioritize && (!canServeOrdinary || turn.priorities < maxPriorityBurst) ? priority :
+        canServeOrdinary ? ordinary : fence
       if (!head) return
       const { job } = head
       if (this.removed(job)) { remove(head); continue }
       if (this.host.blocked(job)) return
       remove(head)
-      if (job.requested) return job
+      if (!job.requested) continue
+      turn.priorities = head === priority && canServeOrdinary ? turn.priorities + 1 : 0
+      return job
     }
   }
 }

@@ -13,7 +13,8 @@ export interface SchedulerAdapter<J extends ScheduledJob> {
   jobs(recipient: string): Iterable<J>
   /** Opt in only if every change, including removal, is notified. Targeted
    * wakes then start from the known blocked work instead of reading jobs().
-   * Check current object identity in the recipient's live index. */
+   * Check the exact object in the recipient's live index with
+   * bounded work independent of the number of unrelated jobs. */
   incremental?: { has(recipient: string, job: J): boolean }
   cancelled(job: J): boolean
   blocked(job: J): boolean
@@ -67,6 +68,9 @@ export class RecipientScheduler<J extends ScheduledJob> {
     state.pending = Promise.resolve().then(async () => {
       const reportFailures: unknown[] = []
       try {
+        // A new admission can rebuild the heaps on every advance. Keep the
+        // fairness count across those snapshots, local to this recipient.
+        const turn = { priorities: 0 }
         const snapshot = () => new ReadyJobs(this.host, recipient, this.host.jobs(recipient))
         let ready = state.again ? snapshot() : this.parked.get(recipient) ?? new ReadyJobs(this.host, recipient, [])
         this.parked.delete(recipient)
@@ -84,7 +88,7 @@ export class RecipientScheduler<J extends ScheduledJob> {
             ready.update(job)
           }
           dirty.clear()
-          const job = ready.take()
+          const job = ready.take(turn)
           if (!job) {
             if (state.again) {
               state.again = false
