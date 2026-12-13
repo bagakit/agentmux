@@ -2,6 +2,7 @@
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Terminal as BrowserTerminal } from '@xterm/xterm'
+import { GRAPHITE_THEME, mountThemeRuntime, previewTheme, readResolvedTheme } from '@agentmux/client-ui/theme'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AgentMuxTerminalResize } from '@agentmux/core'
@@ -116,6 +117,49 @@ afterEach(async () => {
   document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 const history = '\x1bc' + Array.from({ length: 800 }, (_, index) => 'ROW' + String(index).padStart(3, '0')).join('\r\n')
+
+it('skips icon edits and applies workspace colors while retaining the mounted terminal, reading and input', async () => {
+  const releaseTheme = mountThemeRuntime(window, { appAppearance: 'dark' })
+  try {
+    configuration = { ...configuration, appearance: { ...configuration.appearance, terminalTheme: 'workspace' } }
+    const terminal = await ready(attachment(history))
+    await act(() => { terminal.scrollToLine(300); terminal.select(0, 300, 6) })
+    const viewport = terminal.buffer.active.viewportY
+    expect(viewport).toBe(300)
+    expect(terminal.getSelection()).toBe('ROW300')
+
+    const original = terminal.options
+    const writeTheme = vi.fn()
+    vi.spyOn(terminal, 'options', 'get').mockReturnValue(new Proxy(original, {
+      set(options, key, value) {
+        if (key === 'theme') writeTheme(value)
+        return Reflect.set(options, key, value)
+      }
+    }))
+
+    const draft = structuredClone(GRAPHITE_THEME)
+    draft.icons = { 'action.close': { kind: 'glyph', glyph: 'list-x' } }
+    expect(previewTheme(draft).applied).toBe(true)
+    expect(readResolvedTheme().value.icons).toEqual(draft.icons)
+    expect(writeTheme).not.toHaveBeenCalled()
+    draft.iconStyle.linecap = 'square'
+    expect(previewTheme(draft).applied).toBe(true)
+    expect(readResolvedTheme().value.iconStyle.linecap).toBe('square')
+    expect(writeTheme).not.toHaveBeenCalled()
+
+    draft.variants.dark.colors.text = '#39abc7'
+    expect(previewTheme(draft).applied).toBe(true)
+    expect(writeTheme).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ foreground: '#39abc7' }))
+    expect(terminal.options.theme?.foreground).toBe('#39abc7')
+    expect(fixture.terminals).toEqual([terminal])
+    expect(api.sessions.attach).toHaveBeenCalledTimes(1)
+    expect(api.sessions.detach).not.toHaveBeenCalled()
+    expect(terminal.buffer.active.viewportY).toBe(viewport)
+    expect(terminal.getSelection()).toBe('ROW300')
+    await act(() => terminal.input('original-input', true))
+    expect(vi.mocked(api.sessions.write).mock.calls[0]?.slice(0, 3)).toEqual([session.control, 'original-input', 'user'])
+  } finally { releaseTheme() }
+})
 
 function persistReading() {
   let saved: TerminalRegionReadingRecord | null = null
