@@ -77,6 +77,8 @@ module.exports = async function captureInputHistory({ win, read, click, key, fra
   const prior = await sourceReads()
   const repeatCard = await read(`(()=>{const summary=document.querySelector('${repeat}'),row=summary?.closest('article');if(!row)return false;summary.removeAttribute('data-history-probe');row.setAttribute('data-history-probe','');return true})()`)
   assert.equal(repeatCard, true)
+  assert.ok(await read(`!!document.querySelector('${repeat} [aria-label="Block matching messages"] [data-semantic-icon="action.dismiss"]')`), 'The block action retains its saved semantic identity')
+  assert.ok(await read(`!!document.querySelector('${root} .focus-input-history__tools [data-semantic-icon="object.blocked-phrases"]')`), 'The rule list has an independent drawing before any rule exists')
   await click(repeat + ' [aria-label="Block matching messages"]')
   await until('both exact submitted messages were hidden', () => hidden(2))
   await until('exact block rule reached the preview workbench document', () =>
