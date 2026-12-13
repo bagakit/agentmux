@@ -3,7 +3,8 @@ import { ModelUsageChart } from './ModelUsageChart'
 import type { UsageResponse } from './executor-usage-calendar'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { readModelUsage, usageWindow, type UsageTarget } from '../../lib/model-usage'
+import { usageSources, readUsageSources } from '../../lib/usage-sources'
+import { usageWindow } from '../../lib/model-usage'
 import { useWorkbenchDocumentVisibility } from '../../lib/workbench-window-registry'
 import { useAppStore } from '../../store'
 
@@ -13,40 +14,18 @@ type Scope = { hostId: string; executorId: string; providerId: string }
 
 /** Explicit snapshot, never a per-store-update fanout. A shared native source has one vote. */
 async function collectUsage(scope: Scope, signal: AbortSignal) {
-  const sources = new Map<string, UsageTarget>()
-  const ambiguous = new Set<string>()
-  let unknown = 0
-  const sessions = useAppStore.getState().sessions.filter(s => s.kind === 'agent' &&
-    s.control.hostId === scope.hostId && s.providerId === scope.providerId)
-  for (const s of sessions.sort((a, b) => b.updatedAt - a.updatedAt)) {
-    if (s.kind !== 'agent') continue
-    const source = s.nativeHandle
-    if (source?.kind !== 'provider' || source.providerId !== scope.providerId || s.nativeSourceObservation) {
-      if (s.executorId === scope.executorId) unknown++
-      continue
-    }
-    if (s.executorId !== scope.executorId) ambiguous.add(source.sessionId)
-    else if (!sources.has(source.sessionId)) sources.set(source.sessionId, {
-      hostId: scope.hostId, agentSessionId: s.control.agentSessionId, providerId: scope.providerId, nativeSessionId: source.sessionId
-    })
-  }
-  let shared = 0
-  for (const id of ambiguous) if (sources.delete(id)) shared++
-  const targets = [...sources.values()].slice(0, maxSources)
+  const { targets, shared, unknown } = usageSources(useAppStore.getState().sessions, scope)
+  const sample = targets.slice(0, maxSources)
   const responses: UsageResponse[] = []
   let covered = 0, observedAt = 0, failure = ''
-  // Two independent reads at most. Closing the panel cancels work not yet started too.
-  for (let i = 0; i < targets.length; i += 2) {
-    signal.throwIfAborted()
-    const results = await Promise.allSettled(targets.slice(i, i + 2).map(target => readModelUsage(target, signal)))
-    for (const result of results) {
-      if (result.status === 'rejected') { failure ||= presentError(result.reason); continue }
-      observedAt = Math.max(observedAt, result.value.observedAt)
-      if (result.value.responses.length) covered++
-      responses.push(...result.value.responses)
-    }
+  for await (const result of readUsageSources(sample, signal)) {
+    if (result.status === 'rejected') { failure ||= presentError(result.reason); continue }
+    const { usage } = result.value
+    observedAt = Math.max(observedAt, usage.observedAt)
+    if (usage.responses.length) covered++
+    responses.push(...usage.responses)
   }
-  return { responses, observedAt, covered, sampled: targets.length, total: sources.size, shared, unknown, failure }
+  return { responses, observedAt, covered, sampled: sample.length, total: targets.length, shared, unknown, failure }
 }
 
 type Snapshot = Awaited<ReturnType<typeof collectUsage>>
