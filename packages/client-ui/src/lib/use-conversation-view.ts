@@ -684,6 +684,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (kind === 'changes' || kind === 'latest' || kind === 'reopen') sampledInvalidations = current.invalidations
       const pending = (async () => {
         let complete: ConversationWindowSnapshot | null = null
+        let pendingPeer = false
         let reopenExpired = false
         let resumeAfterYield = false
         let prepared: PreparedObservation | undefined
@@ -786,8 +787,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
             if (!isCurrent()) return
             const { page } = result
             if (page.update === 'unchanged') {
-              if ('more' in page && page.more) queueChanges()
-              else if (!recovery) confirmSource(page.coverage)
+              if ('more' in page && page.more) {
+                pendingPeer = attempt.wholeRead === 'refresh'
+                queueChanges()
+              } else if (!recovery) confirmSource(page.coverage)
               setState(value => value.errorOperation?.kind === kind ? { ...value, error: null, errorOperation: null } : value)
               return
             }
@@ -1061,9 +1064,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // before resuming the pending opening cursor.
           else if (liveSource && pendingLiveSources.size && !current.held && !current.historical &&
             firstContentCursor(current.snapshot)) readQueuedChanges()
-          // Give a waiting whole-window gap the next turn after a source
-          // reply or a refresh that was overtaken by observer installation.
-          else if ((liveSource || attempt.wholeRead === 'refresh' && jointRefreshWindow === prior?.window.id) &&
+          // An unchanged refresh with more leaves the peer read in flight.
+          // Join it immediately unless a queued source notification takes priority.
+          else if ((liveSource || pendingPeer && !pendingLiveSources.size ||
+              attempt.wholeRead === 'refresh' && jointRefreshWindow === prior?.window.id) &&
               pendingCatchUp && !current.historical && !current.held) void read('changes')
           // An installed watch can owe the same handoff behind automatic Earlier.
           else if (current.dirty) schedule(undefined, attempt.background && !attempt.error ? prior?.window.id : undefined)
