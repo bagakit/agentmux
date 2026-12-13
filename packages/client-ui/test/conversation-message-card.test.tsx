@@ -64,7 +64,7 @@ it('places collaboration context once in Info when compact details and continuat
   expect(host.querySelector('.log-turn__body')).toBeNull()
 })
 
-it('stacks only the person’s own bubble, and only when the client asks; the default keeps the header row', async () => {
+it('stacks ordinary human and channel bubbles on request, keeping compact and agent headings', async () => {
   for (const role of ['human', 'agent', 'external'] as const) {
     await render({ speaker: { role, id: role } })
     expect(host.querySelector('.log-turn')?.getAttribute('data-message-layout'), role).toBeNull()
@@ -77,7 +77,12 @@ it('stacks only the person’s own bubble, and only when the client asks; the de
   // Copy is still one reachable control; the sender stays in the accessible tree.
   expect(turn.querySelectorAll('[title="Copy message"]')).toHaveLength(1)
   expect(turn.querySelector('.log-turn__who')?.textContent).toBe('You')
-  for (const props of [{ speaker: { role: 'agent', id: 'agent' } }, { speaker: { role: 'external', id: 'external' } }, { speaker: { role: 'human', id: 'human' }, compact: true }] satisfies Partial<ConversationMessageProps>[]) {
+  await stacked({ speaker: { role: 'external', id: 'external' } })
+  const channel = host.querySelector('.log-turn')!
+  expect(channel.getAttribute('data-message-layout')).toBe('stacked')
+  expect(channel.getAttribute('data-speaker-role')).toBe('external')
+  expect(channel.querySelectorAll('[title="Copy message"]')).toHaveLength(1)
+  for (const props of [{ speaker: { role: 'agent', id: 'agent' } }, { speaker: { role: 'external', id: 'external' }, compact: true }, { speaker: { role: 'human', id: 'human' }, compact: true }] satisfies Partial<ConversationMessageProps>[]) {
     await stacked(props)
     expect(host.querySelector('.log-turn')?.getAttribute('data-message-layout'), JSON.stringify(props)).toBeNull()
   }

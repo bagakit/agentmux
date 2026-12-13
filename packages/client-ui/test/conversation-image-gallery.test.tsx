@@ -19,7 +19,7 @@ const platform: ClientUiPlatform = { copyText: async () => true, overlayContaine
 const mounts: { root: Root; host: HTMLElement }[] = []
 beforeEach(() => {
   reader.mockClear()
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
   vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(1200)
