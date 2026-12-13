@@ -57,7 +57,14 @@ async function save(alignment?: DemandAlignmentProposal, confirmed = false, grou
   host.clear()
 }
 function button(label: string) { const action = ['Clarify goal', 'Discuss changes'].includes(label) ? '[data-goal-grill]' : label === 'Ask agent to check work' ? '[data-goal-grounding]' : null; const node = (action ? container.querySelector<HTMLButtonElement>(action) : null) ?? [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label || node.getAttribute('aria-label') === label); expect(node, label).toBeDefined(); return node! }
-async function click(label: string, waitForTransport = true) { const target = button(label); await act(async () => { target.click(); if (waitForTransport) await host.settle() }); if (waitForTransport) await eventually(() => expect(target.isConnected && target.disabled).toBe(false)) }
+async function click(label: string, waitForTransport = true) {
+  const target = button(label)
+  await act(async () => { target.click() })
+  if (!waitForTransport) return
+  // A discussion may enqueue another Host read after the initial render.
+  await act(async () => { await host.settle() })
+  await eventually(() => expect(target.isConnected && target.disabled, label).toBe(false))
+}
 async function eventually(assertion: () => unknown | Promise<unknown>) { await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }); await assertion() }) }
 async function openReportedEvidence() {
   const report = container.querySelector<HTMLElement>('.goal-review--report')!
@@ -483,6 +490,7 @@ it.each(['saved', 'lost receipt'] as const)('closes a reviewed Goal with the ori
   const submission = (await owner.get('goal'))!.grounding!.submissionId
   await click('Review results')
   expect(document.activeElement?.getAttribute('data-goal-grounding-submission')).toBe(submission)
+  await act(async () => container.querySelector<HTMLElement>('.goal-review__early > summary')!.click())
   await click('Finish with unverified results')
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain(proposal.criteria[1]!.text)

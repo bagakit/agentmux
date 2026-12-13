@@ -29,7 +29,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "5cf457b0ea8df61e10d0b927de7e285c3c8d8a6eeda0327098e32170797b04e7",
+  "revision": "00caa47763c006b6e9c869897897dd7d68f4288e547e0a37a2bc831e4fb51021",
   "benchmarks": {
     "revision-explanation-cost": {
       "config": "apps/desktop/test/vitest.goal-plan-revision.config.mts",

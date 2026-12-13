@@ -46,12 +46,17 @@ it('names the original Supervisor by Session and Host beside Send, even without 
       agentNames: { ...agentNames, [original.id]: 'Review lead', [other.id]: 'Unrelated lead' } }))
     const footer = container.querySelector('.goal-decision__send')!
     expect(footer.querySelector('strong')?.textContent).toBe('Review lead')
-    expect(recipientDescription()).toMatch(/To.*Review lead.*Supervisor/)
+    expect(recipientDescription()).toMatch(/Reply to the Supervisor who asked.*Review lead/)
+    const identity = footer.querySelector<HTMLDetailsElement>('details')!
+    expect(identity.open).toBe(false)
+    await act(async () => identity.querySelector('summary')!.click())
+    expect(identity.open).toBe(true)
+    expect(identity.querySelector('p')?.textContent).toBe(`Session ${session.agentSessionId} · Host ${session.hostId}`)
     expect(recipientDescription()).not.toContain('Unrelated lead')
     expect(button().disabled).toBe(true)
     await pick()
     await act(async () => useAppStore.setState({ sessions: [other] }))
-    expect(recipientDescription()).toContain(`Session ${session.agentSessionId} · Host ${session.hostId}`)
+    expect(identity.querySelector('summary')?.textContent).toContain(`Session ${session.agentSessionId} · Host ${session.hostId}`)
     expect(recipientDescription()).not.toContain('Unrelated lead')
     expect(button().disabled).toBe(false)
     expect(requests()).toEqual([])
@@ -69,12 +74,11 @@ it('compares the original consequences and keeps the recommendation separate fro
   expect(namedBy(group, 'aria-describedby')).toBe('The original repair is complete.')
   expect(rows.map(row => namedBy(row, 'aria-describedby'))).toEqual(['The repair Agent checks.', 'The reviewer checks.'])
   expect(rows.map(row => namedBy(row, 'aria-labelledby'))).toEqual(['Keep working', expect.stringContaining('Recommended')])
-  const marks = () => [...group.querySelectorAll('.goal-decision__index')].map(mark => mark.querySelector('svg') ? 'selected' : mark.textContent)
-  expect(marks()).toEqual(['1', '2'])
+  const selection = () => rows.filter(row => row.checked).map(row => row.value)
+  expect(selection()).toEqual([])
   for (const index of [1, 0]) {
     await act(async () => rows[index]!.closest('label')!.click())
-    expect(rows[index]!.checked).toBe(true)
-    expect(marks()).toEqual(index ? ['1', 'selected'] : ['selected', '2'])
+    expect(selection()).toEqual([rows[index]!.value])
     expect(namedBy(rows[1]!, 'aria-labelledby')).toContain('Recommended')
     expect(button().disabled).toBe(false)
     expect(requests()).toEqual([])
@@ -119,11 +123,51 @@ it('keeps a selection on mismatched receipt, retries the original operation and 
   const alert = container.querySelector('.goal-decision [role="alert"]')
   expect(alert).not.toBeNull()
   expect(recipientDescription()).toBe(recipient)
-  expect(recipient).toMatch(/To.*Supervisor/)
-  expect(alert!.textContent).toContain('unconfirmed')
+  expect(recipient).toContain('Reply to the Supervisor who asked')
+  expect(alert!.textContent).toContain('couldn’t confirm your decision was saved')
+  expect(alert!.textContent).toContain('Checking won’t send it again')
+  expect(alert!.querySelector('button')?.textContent).toBe('Check saved decision')
+  expect(button().textContent).toBe('Retry decision')
   expect(container.querySelector<HTMLInputElement>('.goal-decision :checked')?.value).toBe('first')
   await act(async () => button().click())
   expect(ids).toEqual([expect.any(String), ids[0]])
   expect(container.querySelector('.goal-decision__receipt')?.textContent).toContain('Delivery unconfirmed')
+  const receipt = container.querySelector('.goal-decision__receipt')!
+  expect(receipt.textContent).toContain('This won’t send it again')
+  expect(receipt.querySelector('button')?.textContent).toBe('Check delivery')
+  await act(async () => receipt.querySelector('button')!.click())
+  expect(ids).toHaveLength(2)
   execute.mockRestore()
+})
+
+it('checks a lost acknowledgement against the saved Goal without sending the choice twice', async () => {
+  await mount()
+  await pick()
+  // Lose both the direct reply and the background change event. Only the
+  // user's explicit read can discover the original Host's successful write.
+  const deliver = bridge.deliver
+  bridge.deliver = (channel, ...args) => { if (channel !== 'demands:changed') deliver(channel, ...args) }
+  const execute = api.goals.execute
+  const lost = vi.spyOn(api.goals, 'execute').mockImplementationOnce(async request => {
+    await execute(request)
+    throw new Error('Connection lost after saving')
+  })
+  try {
+    await act(async () => {
+      button().click()
+      await expect(lost.mock.results[0]!.value).rejects.toThrow('Connection lost after saving')
+    })
+    expect(container.querySelector('.goal-decision [role="alert"]')?.textContent).toContain('Connection lost')
+    expect((await demands.get('goal'))!.decisionRequests?.at(-1)?.resolution).toMatchObject({ optionId: 'first' })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.goal-decision [role="alert"] button')!.click()
+      expect(lost.mock.calls[1]![0]).toMatchObject({ operation: 'demand.show', demandId: 'goal' })
+      await lost.mock.results[1]!.value
+    })
+    expect(container.querySelector('.goal-decision__receipt')?.textContent).toContain('Decision saved · Keep working')
+    expect(requests()).toHaveLength(1)
+  } finally {
+    bridge.deliver = deliver
+    lost.mockRestore()
+  }
 })

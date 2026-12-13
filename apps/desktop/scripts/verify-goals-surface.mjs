@@ -89,6 +89,9 @@ if(planOnly) {
 }
 if(goalSourceOnly)ownedSources.push('../../packages/core/src/control.ts','../../packages/core/src/browser-profile-bookmarks.ts','scripts/fixtures/goals-surface/space.ts','scripts/fixtures/goals-surface/space.cjs','src/renderer/src/components/settings/GoalsSettingsPane.tsx','src/renderer/src/components/settings/GoalsCommonActionsSettings.tsx','src/renderer/src/components/settings/settings-goals-common-actions.css','src/renderer/src/components/settings/ShortcutSettingsPane.tsx','src/renderer/src/components/SettingsPanel.tsx')
 if(goalBoardReading) ownedSources.push('scripts/verify-goal-board-reading.mjs',
+  'src/renderer/src/components/GoalPlanDelivery.tsx','src/renderer/src/styles/goal-review.css',
+  '../../packages/client-ui/brand/illustrations/goals/goals-companions-header.png',
+  '../../packages/demand/src/goal-grounding.ts','../../packages/demand/dist/src/goal-grounding.js',
   'src/renderer/src/components/goal-dependency-layout.ts', 'scripts/fixtures/goals-surface/edge-geometry.cjs',
   'src/renderer/src/components/GoalPlanGraph.tsx', 'src/renderer/src/styles/goal-plan-graph.css',
   'src/renderer/src/components/GoalPlanReadingPlacement.tsx', 'src/renderer/src/components/useGoalPlanPath.ts', 'scripts/fixtures/goals-surface/board-reading.cjs',

@@ -44,6 +44,16 @@ Object.assign(window, { referenceSurfaceFixture: {
   interruptReply() {
     useAppStore.setState({ answerGoalDecision: async () => { throw new Error('Could not reach the original Host.') } })
   },
+  mismatchedReceipt() {
+    useAppStore.setState({ answerGoalDecision: state.answerGoalDecision })
+    const execute = api.goals.execute
+    api.goals.execute = async input => {
+      if (input.operation !== 'demand.decision') return execute(input)
+      api.goals.execute = execute
+      return { operation: 'demand.decision', receipt: { requestId: input.requestId,
+        demandId: goal.id, decisionId: 'different-question' }, demand: goal } as never
+    }
+  },
   localized() {
     const localized = { ...request, id: 'review-checks', question: '修复已经提交，剩下四项检查交给谁继续？',
       context: '69 张工单都已通过，还有 3 项差距和 1 项未核实。验收前还需要补齐这些证据。',
@@ -52,10 +62,11 @@ Object.assign(window, { referenceSurfaceFixture: {
         { id: 'wait', label: '等下次更新后再复核', consequence: '先保留现有记录。下一版安装完成后，再用实机验证这四项。' }] }
     flushSync(() => useAppStore.setState({ demands: { [goal.id]: { ...goal, decisionRequests: [localized] } } }))
   },
-  answered() {
+  answered(delivered = true) {
     const resolution = { kind: 'answer' as const, at: fixtureEpoch(2), operationId: 'save', optionId: 'reviewer', by: { kind: 'user' as const, id: 'reader' } }
     flushSync(() => useAppStore.setState({ mainSurface: 'board', selectedDemandId: goal.id, demands: {
-      [goal.id]: { ...goal, decisionRequests: [{ ...request, resolution }], patrolObservations: [{ operationId: 'save', state: 'delivered', reason: 'Input acknowledged.' }] }
+      [goal.id]: { ...goal, decisionRequests: [{ ...request, resolution }], patrolObservations: delivered
+        ? [{ operationId: 'save', state: 'delivered', reason: 'Input acknowledged.' }] : [] }
     } }))
   }
 } })

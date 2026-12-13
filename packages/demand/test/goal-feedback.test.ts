@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { openDemandStore } from '../src/demand-store.js'
-import { currentGoalGrounding, goalResultScope, goalClosureBasis, goalScopeReview } from '../src/goal-grounding.js'
+import { goalTicketFindings, currentGoalGrounding, goalResultScope, goalClosureBasis, goalScopeReview } from '../src/goal-grounding.js'
 import { parseGoalPlan, projectGoalPlan, type GoalPlanNodeInput, type GoalTicketRecheck } from '../src/goal-plan.js'
 import { alignmentConfirmationIssue, groundingAcceptanceIssue, parseAlignmentProposal } from '../src/goals.js'
 import { goalTickets } from './helpers/goal-tickets.js'
@@ -48,6 +48,24 @@ async function fixture(nodes: GoalPlanNodeInput[]) {
   const revision = (recheck: GoalTicketRecheck, operationId = 'verify', expectedRevision = 1) => ({ operationId, expectedRevision, alignmentRevision: 1, recheck, explanation })
   return { root, store, id, project, dispatch, read, report, pass, revision }
 }
+
+it('quotes a current Ticket finding without reviving a repaired gap or a stale check', async () => {
+  const f = await fixture([node('audit'), node('repair', ['audit'])])
+  await f.pass('audit')
+  await f.pass('repair')
+  const [audit, repair] = (await f.project()).nodes
+  const finding = audit!.delegation!.report!.grounding.checks[0]!
+  finding.outcome = 'gap'
+  finding.note = 'Reading position changed.'
+  const checks = [finding]
+  expect(goalTicketFindings([audit!], checks).get('place')).toMatchObject({ title: 'audit', note: finding.note })
+  expect(goalTicketFindings([{ ...audit!, staleCriteria: ['place'] }], checks).size).toBe(0)
+  expect(goalTicketFindings([audit!, repair!], checks).size, 'The repair has a signed predecessor receipt').toBe(0)
+  expect(goalTicketFindings([audit!, { ...repair!, review: null }], checks).size).toBe(1)
+  expect(goalTicketFindings([audit!], [{ ...finding, outcome: 'unknown' }]).size).toBe(0)
+  finding.outcome = 'unknown'
+  expect(goalTicketFindings([audit!], checks).get('place')?.note).toBe(finding.note)
+})
 
 it('reopens only consumers of a lost signed delivery and converges on new evidence under the original identities', async () => {
   const f = await fixture([node('base'), node('child', ['base']), node('leaf', ['child']), node('independent')])

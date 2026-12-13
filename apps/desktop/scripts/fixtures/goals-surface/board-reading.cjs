@@ -139,6 +139,15 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await waitFor('Boolean(' + q('[aria-label="Board view"]') + ')')
       await click(q('[aria-label="Board view"]'))
       await waitFor('Boolean(' + q(goalRow(goal.id)) + ')')
+      await paint()
+      const preview = q(goalRow(goal.id) + ' [data-goal-workflow-preview]')
+      const miniature = await evaluate(`(() => {
+        const graph = ${preview}
+        return { tickets: graph.querySelectorAll('[data-ticket-state]').length, width: graph.getBoundingClientRect().width }
+      })()`)
+      assert.equal(miniature.tickets, goal.plan.nodes.length)
+      assert.ok(miniature.width > 100, 'The large branching plan must remain readable in the card')
+      await capture(width + '-' + theme + '-board', width)
       await click(q(goalRow(goal.id) + ' .goals-row__copy > strong'))
       const level = q('.goal-plan-levels__steps button:nth-child(2)')
       await waitFor('Boolean(' + level + ')')
@@ -160,6 +169,11 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       assert.equal(selected, goal.alignment.criteria.find(c => goal.grounding.checks.some(check => check.criterionId === c.id && check.outcome === 'unknown')).id)
       result.observations.push({ ...first, unverifiedFocused: true })
       await take('unverified')
+      await click(q('[data-goal-return-to-request]'))
+      await waitFor('document.activeElement.hasAttribute("data-goal-grounding")')
+      await click(q('.goal-review__early summary'))
+      await take('early')
+      await click(q('.goal-review__early summary'))
       await click(q('[data-goal-outline-trigger]'))
       await waitFor('Boolean(' + q('[data-goal-destination="plan"]') + ')')
       await click(q('[data-goal-destination="plan"]'))
@@ -193,6 +207,11 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
         const paused = await evaluate(`${transitions}.filter(a => a.playState === 'paused' &&
           Math.abs(a.currentTime / a.effect.getTiming().duration - .5) < .01).length`)
         assert.ok(paused > 0, 'Missing transition midpoint for ' + name)
+        if (name === 'tracing') {
+          const layers = await evaluate(`${transitions}.filter(a =>
+            a.effect.target.matches('.goal-plan__edge') && a.transitionProperty === 'opacity').length`)
+          assert.equal(layers, 0, 'Avoid individual opacity layers for paths spanning the whole plan')
+        }
         await take(name)
         await evaluate(`${transitions}.forEach(a => a.finish())`)
         await paint()
@@ -214,6 +233,12 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       }
       const maxError = await geometry()
       await take('graph')
+      await click(q('.goal-plan__heading .goal-review-link'))
+      await waitFor('document.activeElement.dataset.goalReadingSection === "results"')
+      await click(q('[data-goal-outline-trigger]'))
+      await waitFor('Boolean(' + q('[data-goal-destination="plan"]') + ')')
+      await click(q('[data-goal-destination="plan"]'))
+      await waitFor('document.activeElement.dataset.goalReadingSection === "plan"')
       const sizeOfTask = () => evaluate(q('[data-goal-plan-node]') + '.getBoundingClientRect().width')
       const originalWidth = await sizeOfTask()
       await click(q('.goal-plan__zoom'))
@@ -275,6 +300,16 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await waitFor('Boolean(' + q('.goal-execution-time') + ')')
       await evaluate(q('.goal-execution-time') + '.scrollIntoView({block:"center"})')
       await take('timeline')
+      await go('.goal-plan__heading .goal-review-link')
+      await waitFor('document.activeElement.dataset.goalReadingSection === "results"')
+      const example = q('[data-goal-outcome="gap"] .goals-result-check__heading button')
+      const title = await evaluate(example + '.textContent')
+      await click(example)
+      await waitFor('Boolean(document.querySelector(".goal-plan__reading-header"))')
+      const linked = await evaluate(activeTicket)
+      const linkedTicket = goal.plan.nodes.find(ticket => ticket.id === linked)
+      assert.ok(linkedTicket && title.includes(linkedTicket.title))
+      Object.assign(result.observations.at(-1), { miniature, reportToTicket: true })
       await click(q('[aria-label="Back to goals"]'))
     }
     return
@@ -637,6 +672,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
         assert.equal(await evaluate(`${unverifiedReport}.querySelector('[data-goal-finish]') === null`), true)
         await take(width + '-' + theme + '-review-unverified-result', width)
         const finishAnyway = `[...${unverifiedReport}.querySelectorAll('button')].find(button => button.textContent === 'Finish with unverified results')`
+        await click(q('.goal-review__early summary'))
         await click(finishAnyway)
         const confirm = q('[data-confirm-label="Finish and keep unverified results"]')
         await waitFor(`${confirm}?.disabled === true`)

@@ -273,5 +273,7 @@ it('explains that the original paused Loop can stay while the user reviews resul
   expect(saved.textContent).toContain('You can review results without ending this loop.')
   expect(saved.querySelector('details')?.textContent).toContain(loop.lastDecision)
   expect(saved.textContent).toContain('End Loop')
+  expect(team().querySelector('.goals-continuation__heading [aria-label="Loop"]')).toBeNull()
+  expect(team().querySelector('.goals-continuation__configure [aria-label="Loop"]')).not.toBeNull()
   expect(control.mock.calls.every(([request]) => request.operation === 'demand.show')).toBe(true)
 })

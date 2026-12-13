@@ -3,6 +3,7 @@ module.exports = async ({ win, read, settle, until, press, frame, result }) => {
   // Wait for the theme/selection transition to settle, including the button foreground.
   const snapshot = async name => {
     await settle()
+    await read(() => document.querySelector('.goal-decision__heading img')?.decode())
     await read(() => Promise.all(document.querySelector('[data-goal-detail-id]')?.getAnimations({ subtree: true })
       .filter(item => item instanceof CSSTransition).map(item => item.finished.catch(() => {})) ?? []))
     await frame(name)
@@ -11,9 +12,7 @@ module.exports = async ({ win, read, settle, until, press, frame, result }) => {
     const send = document.querySelector('.goal-decision__send button')
     const to = document.querySelector('.goal-decision__recipient')
     if (!to || (send && !document.getElementById(send.getAttribute('aria-describedby')).contains(to))) return null
-    const prefix = to.firstElementChild
-    if (prefix.getBoundingClientRect().height > parseFloat(getComputedStyle(prefix).lineHeight) + 1 ||
-      to.scrollWidth > to.clientWidth + 1) return null
+    if (to.scrollWidth > to.clientWidth + 1 || !to.querySelector('summary').textContent.includes('Supervisor who asked')) return null
     return to.querySelector('strong')?.title
   })
   await until(() => !!document.querySelector('.goal-decision input'))
@@ -31,6 +30,12 @@ module.exports = async ({ win, read, settle, until, press, frame, result }) => {
         return box.width > 0 && box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1
       })), true)
       assert.equal(await recipient(), target)
+      assert.equal(await read(() => [...document.querySelectorAll('.goal-decision input')].every(input => {
+        const style = getComputedStyle(input), box = input.getBoundingClientRect()
+        return input.type === 'radio' && style.opacity === '1' && style.visibility === 'visible' &&
+          (!input.checked || style.backgroundColor !== 'rgba(0, 0, 0, 0)') &&
+          box.width >= 14 && box.width <= 24 && Math.abs(box.width - box.height) < 1
+      })), true)
       await snapshot(`question-${mode}-${width}.png`)
       if (width === 1024 && mode === 'light') {
         await read(() => document.querySelector('.goal-decision input').focus())
@@ -54,16 +59,37 @@ module.exports = async ({ win, read, settle, until, press, frame, result }) => {
   await snapshot('other-choice-dark.png')
   await read(() => window.referenceSurfaceFixture.interruptReply())
   await press('Tab')
+  assert.equal(await read(() => document.activeElement === document.querySelector('.goal-decision__recipient summary')), true)
+  await press('Enter')
+  await until(() => !!document.querySelector('.goal-decision__recipient[open]'))
+  assert.equal(await read(() => document.querySelector('.goal-decision__recipient p').textContent.includes(' · Host ')), true)
+  await snapshot('recipient-dark.png')
+  await press('Enter')
+  await press('Tab')
   assert.equal(await read(() => document.activeElement === document.querySelector('.goal-decision__send button')), true)
   await press('Enter')
   await until(() => !!document.querySelector('.goal-decision [role="alert"]'))
   assert.equal(await read(() => document.querySelector('.goal-decision :checked')?.value), 'continue')
   assert.equal(await recipient(), target)
+  assert.equal(await read(() => document.querySelector('.goal-decision .primary-button')?.textContent), 'Check saved decision')
   await snapshot('retry-dark.png')
   result.operations.push({ keyboardChoice: true, failureKeptSelection: true })
+  await read(() => window.referenceSurfaceFixture.mismatchedReceipt())
+  await read(() => document.querySelector('.goal-decision__send button').click())
+  await until(() => document.querySelector('.goal-decision [role="alert"]')?.textContent.includes('does not match'))
+  assert.equal(await read(() => document.querySelector('.goal-decision :checked')?.value), 'continue')
+  assert.equal(await recipient(), target)
+  win.setContentSize(390, 900)
+  await snapshot('mismatch-dark-390.png')
+  result.operations.push({ mismatchedReceiptKeptSelection: true, checkBeforeRetry: true })
   // Inspect a separately resolved question, independent of the interrupted send above.
+  await read(() => window.referenceSurfaceFixture.answered(false))
+  await until(() => !!document.querySelector('.goal-decision__receipt[data-delivery="pending"]'))
+  assert.equal(await read(() => document.querySelector('.goal-decision__receipt button')?.textContent), 'Check delivery')
+  await snapshot('delivery-unknown-dark-390.png')
+  result.operations.push({ savedIndependentlyOfDelivery: true })
   await read(() => window.referenceSurfaceFixture.answered())
-  await until(() => !!document.querySelector('.goal-decision__receipt'))
+  await until(() => !!document.querySelector('.goal-decision__receipt[data-delivery="delivered"]'))
   assert.equal(await recipient(), null)
   await read(() => document.querySelector('.goal-decision__receipt summary').focus())
   await press('Enter')

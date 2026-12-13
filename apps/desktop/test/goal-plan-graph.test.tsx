@@ -764,6 +764,26 @@ describe('Goal plan graph', () => {
     expect(graph()!.querySelectorAll('[data-goal-plan-node]')).toHaveLength(2)
   })
 
+  it('keeps the report readable and opens all original evidence at the delivery shortcut', async () => {
+    const original = reported('api')
+    original.report!.grounding.checks[0]!.evidence = ['results/first.log', 'results/second.log']
+    seed(goal({ plan: plan(nodes), delegations: [original] }))
+    await dom.render(<GlobalBoardSurface />)
+    const report = graph()!.querySelector('[data-goal-delivery-report="r-api"]')!
+    expect(report.querySelector('.goal-delivery__summary')?.textContent).toBe('Delivered api')
+    const evidence = report.querySelector<HTMLDetailsElement>('.goal-delivery__evidence')!
+    expect(evidence.open).toBe(false)
+    expect(evidence.querySelector('summary')?.textContent).toContain('2 evidence references')
+    const view = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'View delivery')!
+    await act(async () => view.click())
+    expect(evidence.open, 'The delivery shortcut must expose evidence from the exact original attempt.').toBe(true)
+    const write = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+    try {
+      await act(async () => evidence.querySelector<HTMLButtonElement>('[aria-label="Copy evidence location results/second.log"]')!.click())
+      expect(write).toHaveBeenCalledWith('results/second.log')
+    } finally { write.mockRestore() }
+  })
+
   it('highlights exactly one next step: requested changes first, then the first ready node', async () => {
     seed(goal({ plan: plan(nodes, [pass('api')]), delegations: [reported('api')] }))
     await dom.render(<GlobalBoardSurface />)
@@ -1281,8 +1301,18 @@ describe('Reading a branching plan', () => {
     expect(report.querySelector('[data-goal-outcome="gap"]')?.textContent).toContain('API')
     await act(async () => report.querySelector<HTMLButtonElement>('[data-goal-show-unverified]')!.click())
     expect(document.activeElement).toBe(report.querySelector('[data-goal-outcome="unknown"]'))
+    const disclosure = report.querySelector<HTMLDetailsElement>('.goal-review__disclosure')!
+    disclosure.open = true
     await chooseGoalSection(dom.container.querySelector('.goals-detail')!, 'plan')
     expect(document.activeElement).toBe(main.querySelector('[data-goal-reading-section="plan"]'))
+    const heading = graph()!.querySelector('.goal-plan__heading')!
+    expect(heading.textContent).toContain('37/37 Tickets passed')
+    const result = heading.querySelector<HTMLButtonElement>('.goal-review-link')!
+    expect(result.textContent).toContain('1 gap')
+    expect(result.textContent).toContain('1 unverified')
+    await act(async () => result.click())
+    expect(document.activeElement, 'The graph must return to the very same report, including the expanded criteria.').toBe(report)
+    expect(disclosure.open).toBe(true)
   })
 
   it('moves keyboard focus within a level and along actual dependencies without selecting a Ticket', async () => {
@@ -1291,14 +1321,13 @@ describe('Reading a branching plan', () => {
     const root = graph()!
     const head = (id: string) => root.querySelector<HTMLButtonElement>(`[data-goal-plan-node="${id}"] .goal-plan-node__head`)!
     const move = (key: string, shiftKey = false) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, shiftKey }))
-    head('task-12').focus()
-    move('ArrowDown', true)
+    await act(async () => { head('task-12').focus(); move('ArrowDown', true) })
     expect(document.activeElement).toBe(head('task-12'))
-    move('ArrowDown')
+    await act(async () => { move('ArrowDown') })
     expect(document.activeElement).toBe(head('task-13'))
-    move('ArrowLeft')
+    await act(async () => { move('ArrowLeft') })
     expect(document.activeElement).toBe(head('api'))
-    move('ArrowRight')
+    await act(async () => { move('ArrowRight') })
     expect(document.activeElement).toBe(head('task-0'))
     expect(root.querySelector('.goal-plan__reading')).toBeNull()
   })
@@ -1313,16 +1342,43 @@ describe('Reading a branching plan', () => {
     const measures = cards.map(card => vi.spyOn(card, 'getBoundingClientRect'))
     try {
       const task = root.querySelector<HTMLButtonElement>('[data-goal-plan-node="task-12"] button')!
-      task.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+      await act(async () => { task.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })) })
       expect(original.dataset.goalPath).toBe('upstream')
       expect(root.querySelector('path[data-goal-plan-edge="task-12>ui"]')?.getAttribute('data-goal-path')).toBe('downstream')
       expect(root.querySelector('path[data-goal-plan-edge="task-13>ui"]')?.hasAttribute('data-goal-path')).toBe(false)
-      task.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }))
+      expect(root.querySelector('[data-goal-trace-for="task-12"]')?.textContent).toContain('Node task-12')
+      await act(async () => { task.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })) })
+      expect(root.querySelector('[data-goal-trace-for]')).toBeNull()
       expect(original.dataset.goalPath).toBeUndefined()
       expect(edge()).toBe(original)
       expect(root.querySelector('.goal-plan__reading')).toBeNull()
       expect(measures.reduce((count, measure) => count + measure.mock.calls.length, 0)).toBe(0)
     } finally { for (const measure of measures) measure.mockRestore() }
+  })
+
+  it('shows direct names, including a shortcut that is also reachable through another neighbor', async () => {
+    const tasks = [node('api'), ...branches, node('ui', ['task-0']), node('release', ['ui', 'task-0']), node('deployed', ['release'])]
+    seed(goal({ plan: plan(tasks) }))
+    await dom.render(<GlobalBoardSurface />)
+    const root = graph()!
+    const head = (id: string) => root.querySelector<HTMLButtonElement>(`[data-goal-plan-node="${id}"] .goal-plan-node__head`)!
+    const neighbors = (side: string) => [...root.querySelectorAll(`[data-goal-trace-side="${side}"] .goal-plan__trace-title`)]
+      .map(title => [title.querySelector('.goal-plan-node__ordinal')?.textContent, title.lastChild?.textContent])
+    const direct = () => [...root.querySelectorAll<SVGPathElement>('path[data-goal-direct]')].map(path => path.dataset.goalPlanEdge).sort()
+    await act(async () => head('task-0').focus())
+    expect(neighbors('upstream')).toEqual([['01', 'Node api']])
+    expect(neighbors('current')).toEqual([['02', 'Node task-0']])
+    expect(neighbors('downstream')).toEqual([['37', 'Node ui'], ['38', 'Node release']])
+    expect(direct(), 'Only incident edges are direct, including the shortcut.').toEqual(['api>task-0', 'task-0>release', 'task-0>ui'])
+    expect(root.querySelector('[data-goal-plan-node="release"]')?.hasAttribute('data-goal-direct')).toBe(true)
+    expect(root.querySelector('[data-goal-plan-node="deployed"]')?.getAttribute('data-goal-path')).toBe('downstream')
+    expect(root.querySelector('[data-goal-plan-node="deployed"]')?.hasAttribute('data-goal-direct')).toBe(false)
+    await act(async () => head('release').focus())
+    expect(direct()).toEqual(['release>deployed', 'task-0>release', 'ui>release'])
+    expect(root.querySelector('[data-goal-plan-node="api"]')?.hasAttribute('data-goal-direct')).toBe(false)
+    await act(async () => head('release').blur())
+    expect(direct()).toEqual([])
+    expect(root.querySelector('.goal-plan__reading')).toBeNull()
   })
 
   it('draws the real branch, merge and skip edges by default and keeps the same Ticket through both views', async () => {
@@ -1340,7 +1396,12 @@ describe('Reading a branching plan', () => {
     const reader = root.querySelector('.goal-plan__reading')!
     expect(reader.textContent).toContain('Deliver release')
     expect(reader.querySelectorAll('.goal-plan-neighbors button')).toHaveLength(3)
+    const ordinal = () => task().querySelector('.goal-plan-node__ordinal')?.textContent
+    expect(ordinal()).toBe('38')
+    expect(reader.querySelector('.goal-plan__reading-header .goal-plan-node__ordinal')?.textContent).toBe('38')
+    expect([...reader.querySelectorAll('.goal-plan-neighbors .goal-plan-node__ordinal')].map(el => el.textContent)).toEqual(['37', '02', '01'])
     await act(async () => buttons()[1]!.click())
+    expect(ordinal()).toBe('38')
     expect(buttons()[1]?.getAttribute('aria-pressed')).toBe('true')
     expect(drawn()).toEqual([])
     expect(root.querySelectorAll('[data-goal-plan-node]')).toHaveLength(tasks.length)
