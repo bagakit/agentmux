@@ -15,7 +15,7 @@ const slack = { adapterId: 'slack', accountId: 'T01:U02' }
 const discovery: UserContextResultMap['context.connectors'] = { connectors: [
   { adapterId: 'slack', identity: 'agent', capabilities: ['publish', 'send'] },
   { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] },
-  { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'history', 'deletions', 'send', 'automation'] }
+  { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'history', 'topic-history', 'deletions', 'send', 'automation'] }
 ] }
 async function click(text: string) {
   const button = [...dom.container.querySelectorAll('button')].find(node => node.textContent === text)
@@ -58,7 +58,7 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect(pane.textContent).toContain(adapterId === 'slack' ? 'read-only' : 'Each message needs your approval')
     expect([...pane.querySelectorAll('li')].map(item => item.textContent)).toEqual(adapterId === 'slack'
       ? ['Account check', 'Browse conversations', 'History', 'Date range', 'Detect edits', 'Automation events']
-      : ['Account check', 'History', 'Detect deletions', 'Send with approval', 'Automation events'])
+      : ['Account check', 'History', 'Topic history', 'Detect deletions', 'Send with approval', 'Automation events'])
     expect(verify).not.toHaveBeenCalled()
     await click('Check token file')
     expect(pane.querySelector('[role=status]')?.textContent).toContain(account.accountId)

@@ -68,8 +68,8 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
   calls.push({ method, input: structuredClone(input) })
   if (method === 'context.connectors') return { connectors: [
     { adapterId: 'feishu-docx', identity: 'human', capabilities: ['account','document','automation'] },
-    { adapterId: cli.adapterId, identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'on-demand'] },
-    { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation'] },
+    { adapterId: cli.adapterId, identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'on-demand'] },
+    { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'send', 'automation'] },
     { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] }
   ] } as UserContextResultMap[M]
   if (method === 'context.accounts' && 'adapterId' in input && input.adapterId === cli.adapterId && missingCli) {
