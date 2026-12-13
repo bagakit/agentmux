@@ -16,6 +16,7 @@ AgentMux 的优先目标是可独立消费的本地 Agent Core；Desktop 是它�
 | `@agentmux/conversation` | 将已接受的来源记录投影为统一对话事件、关系与缺口。Core 负责来源读取和窗口管理，并调用同一投影 | [对话模块边界](conversation.md#语义流的模块边界) |
 | `@agentmux/identity` | 分配对象 ID、派生稳定身份与生成 capability token。ID 本身不授予权限 | [分配与派生](../../packages/identity/src/index.ts)、[Core 公共入口](../../packages/core/src/object-id.ts) |
 | `@agentmux/git` | Git 仓库操作、项目身份和共享类型。宿主负责选定资源和授权 | [公开入口](../../packages/git/src/index.ts)、[文件与 Git](files-and-git.md#git-仓库操作) |
+| `@agentmux/automation` | 规则目录、批量协议、共享唤醒和派发 | [公共入口与运行时](../../packages/automation/README.md) · [Host 装配](#automation) |
 | `@agentmux/cadence` | Automation 的通用调度依赖 | [Cadence 包说明](../../packages/cadence/README.md) · [AgentMux 接入](#automation) |
 | 独立 Host | 在执行机器上准备和刷新 shell 环境，运行 Core 服务，并组合 Relay／设备、原文件／Note／Topic、Goal、后台安排及资源配置读取与观察 | [执行环境入口](../../apps/host/src/index.ts)、[Host 服务](../../apps/host/src/host.ts)、[人工输入与定时安排](conversation.md#人工输入与定时安排的交接)、[内容 owner](../../apps/host/src/content-owner.ts)、[平台服务](../../apps/host/src/macos-service.ts) |
 | Desktop Main | 宿主配置写入、原生文件适配／Git、Browser 与 Toolkit；连接原 Host 并通过 Core 公共 API 管理 Agent | [RuntimeController](../../apps/desktop/src/main/runtime-controller.ts)、[IPC 接线](../../apps/desktop/src/main/ipc.ts)、[ConfigOwner](../../apps/desktop/src/main/config-owner.ts) |
@@ -84,6 +85,12 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 - 只读检查只观察原创建身份已留存的事实。明确继续才保存尚未确认的关系。
 
 ## Automation
+
+每个 Host 装配一个 [AutomationRuntime](../../packages/automation/src/runtime.ts)，为时间与事件来源安排唤醒，按实际争用的接收关系共用 Cadence 队列。来源各自维护到期索引、游标、授权、认领和回执，Core 仍决定一次输入的资格。关闭界面不停止后台调度。只读客户端可独立导入[协议](../../packages/automation/src/index.ts)，不会启动任务。
+
+[公共方法](../../packages/core/guides/modules/automation.md)包括 `automation.list` 和 `automation.batch.preview/apply/inspect`。CLI、SDK 和 Desktop 经 Core 核对原连接主体，调用 [Host 业务端口](../../apps/host/src/automation-workspace.ts)。一个请求只在一个 Host 上处理。预览保留原规则、动作和版本，不能授予权限。提交逐项重查并复用源业务写入；原批次查询只读已持久化的进度。创建、单项管理和历史继续走原日程、持续推进、事件和 Goal 协议。
+
+[Desktop](../../apps/desktop/src/renderer/src/components/automation/AutomationOverview.tsx) 负责连接选择、原目标绑定和返回位置。[共享展示组件](../../packages/client-ui/src/automation/index.ts)消费已授权的摘要、回调和批次控制器。客户端不解释原触发策略。详见[全局和会话入口](../design/behavior/conversation-input.md#全局-automation-与会话安排)。
 
 **Automation 持有时间规则和事件规则，各自只存自己的执行事实。** [设置目录](../settings-catalog.md#automation)和 [Mote 日历](../design/behavior/motes-and-coordination.md#mote-安排日历)是控制与阅读入口。Messages 管理收发与对话偏好。需要提交输入的时间安排从 Host 进入 Core 的输入事务，界面是否打开不参与准入。
 

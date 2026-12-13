@@ -39,6 +39,8 @@ Needs you 的原生问题草稿随编辑由 Desktop 用户状态 owner 保存，
 
 初始 Terminal 的 admission marker 与可替换成员由同一原 owner 保存；冷进程不能因成员缺失重建派发资格。未收口 opaque preparation 保持私有，交出引用后的成员可薄化，原 key 与目标摘要继续保留；不复制到空间图、Renderer 或公共结果，不在输入、输出或普通布局保存扫描历史创建。失败的保存确认与已取得的 Native ACK 分别保管；冷读不能恢复上一个 writer 的目录同步确认。
 
+[Automation 批量操作](conversation-input.md#全局-automation-与会话安排)分两处留证。Desktop 先把原批次、Host、规则和操作标识写到用户文档的 automationBatches 分片，确认保存后才分发。分片不存提示词、身份凭证或可执行动作。保留未确认项，已核对终态的旧批次可从近期列表退出。原 Host 在安排库中以原操作者、请求摘要及逐项操作键保存受理和结果。规则写入与对应确认一起提交。预览只在原服务中短期有效，恢复后按批次查询，禁止根据列表变化、重启或未命中重放写入。
+
 Host 的安排与调度准备由原 Automation Store 保管，独立于 Core 原输入、Thread 或成果来源。原 Host 以安排库所在路径持有唯一写资格。切换绑定已观察的原文件和库身份，一次性导入现有安排、保存顺序、取消终态和待确认状态，保留原文件归档。完成确认以前保留可核对的原材料。重新启动按已确认的存储身份继续识别原安排和未知操作。归档只保全可核对的原始材料。导入和重读都不授予补发资格。存储结构见[安排读取与保存](../../architecture/system-ownership.md#automation)。
 
 标准 Session SQLite 主文件使用 `agent-sessions.sqlite`。`agent-sessions.json` 保留为原逻辑路径，继续承载原 writer 锁、Runtime 绑定与历史恢复点的目标。首次遇到仍用旧文件名的库，Desktop 启动时询问是否迁移；推迟时沿原路径继续使用。确认后由原 Session Store 在同目录切换文件名，保留同一数据库身份和旧路径入口。切换中断后，如果两个名称指向同一数据库，经任一名称打开都复用原逻辑路径和写锁。无法确认迁移时保留原库，用户可在下次启动重试。
