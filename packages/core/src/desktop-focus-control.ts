@@ -1,9 +1,9 @@
 import type { AgentMuxSpaceSelector, AgentMuxSpatialIssue, AgentMuxSpatialSave, AgentMuxSurveyPinReference, AgentMuxSurveyPresentation, AgentMuxSpaceAddress } from './space-control.js'
 
 /** Client presentation facts. Core neither owns nor initializes a desktop surface. */
-export type AgentMuxDesktopSurface = 'space' | 'focus' | 'goals' | 'survey' | 'recall'
+export type AgentMuxDesktopSurface = 'space' | 'focus' | 'goals' | 'survey' | 'recall' | 'human-context'
 export type AgentMuxDesktopFocusView = 'list' | 'map'
-export type AgentMuxDesktopMainSurface = 'workbench' | 'agents' | 'board' | 'survey' | 'recall'
+export type AgentMuxDesktopMainSurface = 'workbench' | 'agents' | 'board' | 'survey' | 'recall' | 'human-context'
 export type AgentMuxDesktopFocusTarget =
   | ({ kind: 'space' } & AgentMuxSpaceSelector)
   /** The reference identifies an existing saved item, not a pin or a new membership. */
@@ -14,7 +14,7 @@ export type AgentMuxDesktopFocusTarget =
   | { kind: 'goal'; goalId: string; runtimeId?: string; namespace?: string; section?: 'plan'; nodeId?: string; bound?: true }
   | { kind: 'focus-agent'; hostId: string; agentSessionId: string }
   | { kind: 'surface'; surface: 'focus'; view?: AgentMuxDesktopFocusView }
-  | { kind: 'surface'; surface: Exclude<AgentMuxDesktopSurface, 'focus'> }
+  | { kind: 'surface'; surface: Exclude<AgentMuxDesktopSurface, 'focus' | 'human-context'> }
 export type AgentMuxDesktopInputPolicy = 'preserve' | 'target'
 export type AgentMuxDesktopSpaceSelection = {
   spaceId: string | null; zoneId: string | null;

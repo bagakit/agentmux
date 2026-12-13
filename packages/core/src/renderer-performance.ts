@@ -146,7 +146,7 @@ export type RendererTerminalWriteContext = {
   cause: 'live' | 'history' | 'checkpoint'
 }
 export const RENDERER_SURFACE_MODULES = [
-  'focus', 'map', 'recall', 'survey', 'goals', 'browser', 'documentation',
+  'focus', 'map', 'recall', 'survey', 'goals', 'human-context', 'browser', 'documentation',
   'settings-mesh', 'settings-node', 'settings-devices', 'settings-quick'
 ] as const
 export type RendererSurfaceModule = typeof RENDERER_SURFACE_MODULES[number]
@@ -161,7 +161,7 @@ export type RendererPerformanceSnapshot = {
   recording: 'bounded-lifetime'; selectorTiming: 'counts-only'; writeTiming: 'parser-callback-wall'
   consumers: { composer: RendererVisibilityCost; sessionPane: RendererVisibilityCost }
   /** Import request outcomes, when observed. Wall time excludes later mount and interaction. */
-  surfaceModules?: Record<RendererSurfaceModule, RendererSurfaceModuleCost>
+  surfaceModules?: Record<Exclude<RendererSurfaceModule, 'human-context'>, RendererSurfaceModuleCost> & { 'human-context'?: RendererSurfaceModuleCost }
   inputRequests: Record<'user' | 'protocol' | 'paste', RendererInputRequestCost>
   inputRequestDetails: InputPerformanceSnapshot
   overlay: RendererOverlayCost

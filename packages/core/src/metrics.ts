@@ -257,8 +257,8 @@ const tabSwitchParser = record({ id: count,
   terminal: nullable(record({ sessionId: identity, runId: identity, readySinceAt: nullable(number),
     visible: boolean, revealed: boolean, liveReady: boolean, acceptsInput: boolean, readOnly: boolean, replaying: boolean })) })
 const surfaceSwitchParser = record({ id: count, source: literal('footer-click'),
-  from: v => { if (!['space', 'focus', 'goals', 'survey', 'recall'].includes(v as string)) invalid() },
-  to: v => { if (!['space', 'focus', 'goals', 'survey', 'recall'].includes(v as string)) invalid() },
+  from: v => { if (!['space', 'focus', 'goals', 'survey', 'recall', 'human-context'].includes(v as string)) invalid() },
+  to: v => { if (!['space', 'focus', 'goals', 'survey', 'recall', 'human-context'].includes(v as string)) invalid() },
   handlerAt: number, handlerStartMonoMs: number, eventAtMonoMs: nullable(number), inputDelayMs: nullable(number),
   actionEndedMs: nullable(number), actionResult: nullable(v => { if (!['returned', 'threw'].includes(v as string)) invalid() }),
   selectedMs: nullable(number), selectedSource: nullable(v => { if (!['layout-effect', 'already-committed-handler'].includes(v as string)) invalid() }),
@@ -311,7 +311,7 @@ const performanceParser = record({ startedAt: number, observedAt: number, record
   consumers: record({ composer: visibilityParser, sessionPane: visibilityParser }),
   surfaceModules: record(Object.fromEntries(RENDERER_SURFACE_MODULES.map(kind => [kind, record({
     requested: count, abandoned: count, loaded: timingParser, failed: timingParser
-  })]))),
+  })])), ['human-context']),
   sessionEvents: record({ count, totalMs: number, maxMs: number,
     byType: record(Object.fromEntries(Object.keys(RENDERER_SESSION_EVENT_TYPES).map(kind => [kind, timingParser]))) }),
   inputRequestDetails: inputPerformanceParser,

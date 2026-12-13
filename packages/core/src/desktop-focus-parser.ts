@@ -16,8 +16,10 @@ import type {
 type Code = 'INVALID_CONTROL_REQUEST' | 'CONTROL_PROTOCOL_ERROR' | 'INVALID_CLI_ARGUMENT'
 const fail = (message: string, code: Code): never => { throw new AgentMuxError(message, code) }
 const fields = settingsResourceEnvelope
-const surfaces = ['space', 'focus', 'goals', 'survey', 'recall'] as const
-const mainSurfaces = { space: 'workbench', focus: 'agents', goals: 'board', survey: 'survey', recall: 'recall' } as const
+// A person can open their local archive. Observing that page never makes it a remote navigation target.
+const focusTargets = ['space', 'focus', 'goals', 'survey', 'recall'] as const
+const surfaces = [...focusTargets, 'human-context'] as const
+const mainSurfaces = { space: 'workbench', focus: 'agents', goals: 'board', survey: 'survey', recall: 'recall', 'human-context': 'human-context' } as const
 function member<T extends string>(value: unknown, values: readonly T[], name: string, code: Code): T {
   if (!values.includes(value as T)) fail(`${name} is invalid.`, code)
   return value as T
@@ -121,7 +123,7 @@ function parseDesktopFocusTarget(value: unknown, code: Code): AgentMuxDesktopFoc
       agentSessionId: spaceControlId(source.agentSessionId, 'Agent Session ID', code) }
   }
   if (source.kind === 'surface') {
-    const surface = member(source.surface, surfaces, 'Surface', code)
+    const surface = member(source.surface, focusTargets, 'Surface', code)
     if (surface === 'focus') {
       fields(source, ['kind', 'surface', 'view'], code)
       return { kind: 'surface', surface, ...(Object.hasOwn(source, 'view') ? { view: member(source.view, ['list', 'map'], 'Focus view', code) } : {}) }
