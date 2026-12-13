@@ -19,3 +19,7 @@ The loaded-source mutations change the actual Conversation grouping, misroute it
 ## Human Context reader
 
 Run `node apps/desktop/scripts/verify-conversation-channels.mjs --inbox` for the separate capture-only reader scenario. It mounts the footer switch and the actual reader with synthetic local messages and connector responses. Review both widths and appearances for reading, opening a recorded Hook, filtering, leaving an unresponsive account directory, verifying a saved account, finding a conversation, confirming retention and viewing its first page. Check the native interaction receipts and screenshots under the run named by `.local/conversation-channels/latest-inbox.json`. This scenario exercises rendering and input. Host storage, RPC and platform access require separate evidence.
+
+## Source guide
+
+Run `node apps/desktop/scripts/verify-conversation-channels.mjs --source-guide` for a separate capture of Sources. Inspect both routes, the selected access step and the Lark CLI collection hint at both widths and in both themes. Native pointer movement and Tab must each reveal a description. Escape dismisses the hint while keeping Sources open. All of these interactions must leave the number of calls unchanged. The receipt is referenced from `.local/conversation-channels/latest-source-guide.json`.
