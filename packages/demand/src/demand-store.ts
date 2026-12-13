@@ -2305,7 +2305,7 @@ export class DemandStore {
 
   private async writeSnapshot(snapshot: DemandStoreSnapshot): Promise<void> {
     const tempPath = `${this.storePath}.tmp-${process.pid}-${mintObjectId()}`
-    const data = `${JSON.stringify(snapshot, null, 2)}\n`
+    const data = `${JSON.stringify(snapshot)}\n`
     let replacementApplied = false
     try {
       const handle = await fs.open(tempPath, 'wx', 0o600)
