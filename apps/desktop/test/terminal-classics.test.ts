@@ -30,6 +30,8 @@ it('discovers every classic, writes through compiled public CLI, reloads its ori
   await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   const before = await f.store.get()
+  // Loading materializes reserved workspaces. The live owner must see the same baseline as disk.
+  f.publish(before)
   try {
     const discovery = await rpc.call('settings.inspect', { target: 'appearance.terminalTheme' })
     for (const [id, background, foreground, selectionBackground, ansi] of references) {
@@ -42,6 +44,7 @@ it('discovers every classic, writes through compiled public CLI, reloads its ori
       expect(reloaded.appearance.terminalTheme).toBe(id)
       expect(reloaded.appearance.appAppearance).toBe(before.appearance.appAppearance)
       expect(reloaded.workspaces).toEqual(before.workspaces)
+      expect(f.owner.current.workspaces).toEqual(before.workspaces)
       const native = terminalTheme(id)
       expect(native).toMatchObject({ background, foreground, selectionBackground, selectionForeground: foreground, cursorAccent: background })
       expect(ansiRoles.map(role => native[role])).toEqual(ansi.split(' ').map(value => '#' + value))

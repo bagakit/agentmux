@@ -67,12 +67,15 @@ describe('terminal appearance', () => {
       'catppuccin-mocha',
       'dracula', 'nord', 'gruvbox-dark', 'solarized-dark', 'solarized-light'
     ])
-    for (const { theme } of TERMINAL_THEME_CATALOG) {
+    for (const { id, theme } of TERMINAL_THEME_CATALOG) {
       expect(Object.keys(theme)).toHaveLength(23)
       expect(theme.extendedAnsi).toHaveLength(240)
       expect(theme.extendedAnsi?.[208 - 16]).toBe('#ff8700')
       expect(theme.extendedAnsi?.[148 - 16]).toBe('#afd700')
-      expect(theme.black).not.toBe(theme.background)
+      expect(theme.foreground).not.toBe(theme.background)
+      // Gruvbox Dark deliberately uses its background as ANSI black.
+      // The classic palette test independently verifies each original ANSI value.
+      expect(theme.black === theme.background, id).toBe(id === 'gruvbox-dark')
     }
   })
 
