@@ -39,7 +39,7 @@ examples:
 ## collection
 
 ~~~text
-Collection 类别 Space ID：{{categories}}（Host：{{host}}）
+话题所属项目 Space ID：{{categories}}（Host：{{host}}）
 ~~~
 
 ## selection

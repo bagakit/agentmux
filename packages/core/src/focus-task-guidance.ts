@@ -59,7 +59,10 @@ export function parseFocusHandoffNote(text: string): AgentMuxFocusTaskReference 
   const invalid = (): never => { throw new AgentMuxError('Pass the complete original Focus amux:ref block to --ref, or its exact scope and selection to --input.', 'INVALID_CLI_ARGUMENT') }
   const note = readAmuxSourceReference(text.replaceAll('\r\n', '\n').replace(/\n$/u, ''))
   if (note?.kind !== 'focus-selection' || note.tail) return invalid()
-  const body = note.encodedBody.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&#13;', '\r').replaceAll('&amp;', '&')
+  // Normalize only the frozen heading. IDs and the selected members remain
+  // byte-for-byte subject to the original producer's encoding check below.
+  const encodedBody = note.encodedBody.replace(/^Collection 类别 Space ID：/u, '话题所属项目 Space ID：')
+  const body = encodedBody.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&#13;', '\r').replaceAll('&amp;', '&')
   const [scopeLine, selectionLine, ...extra] = body.split('\n')
   const members = /^所选 Focus 成员：(.+)$/u.exec(selectionLine ?? '')?.[1]
   if (!members || extra.length) return invalid()
@@ -70,11 +73,11 @@ export function parseFocusHandoffNote(text: string): AgentMuxFocusTaskReference 
   let scope: AgentMuxFocusTaskReference['scope']
   if (!legacy && scopeLine === explicitSelection) scope = { kind: 'selection' }
   else {
-    const lines = /^(项目 Space ID|Collection 类别 Space ID)：([^（]+)（Host：([^）]+)）$/u.exec(scopeLine ?? '')
+    const lines = /^(项目 Space ID|话题所属项目 Space ID)：([^（]+)（Host：([^）]+)）$/u.exec(scopeLine ?? '')
     if (!lines) return invalid()
     const label = lines[1]!, group = lines[2]!, hostId = decode(lines[3]!)
-    if (legacy && label === 'Collection 类别 Space ID' && group === unknownCategory) {
-      throw new AgentMuxError('This older Focus reference can denote two Collection scopes. Use focus read --input with the original typed scope and selection.', 'INVALID_CLI_ARGUMENT')
+    if (legacy && label === '话题所属项目 Space ID' && group === unknownCategory) {
+      throw new AgentMuxError('This older Focus reference can denote two different topic groups. Use focus read --input with the original typed scope and selection.', 'INVALID_CLI_ARGUMENT')
     }
     scope = label === '项目 Space ID' ? { kind: 'project', hostId, projectSpaceId: decode(group) }
       : { kind: 'collection', hostId, categorySpaceIds: group === unknownCategory ? [] : group.split('、').map(decode) }
@@ -87,7 +90,7 @@ export function parseFocusHandoffNote(text: string): AgentMuxFocusTaskReference 
     }) }
   const task = parseFocusTaskReference({ scope, selection }, 'INVALID_CLI_ARGUMENT')
   // Only accept the producer's encoding. In particular an unescaped delimiter cannot reshape an ID.
-  if (encodeAmuxText(focusReferenceBody(task, legacy)) !== note.encodedBody) return invalid()
+  if (encodeAmuxText(focusReferenceBody(task, legacy)) !== encodedBody) return invalid()
   return task
 }
 

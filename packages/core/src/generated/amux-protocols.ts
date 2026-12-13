@@ -327,7 +327,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "focus-reference": {
     "wire": "<amux:ref kind=\"{{kind}}\" read-via=\"{{entry}}\">\n{{body}}\n</amux:ref>",
     "project": "项目 Space ID：{{project}}（Host：{{host}}）",
-    "collection": "Collection 类别 Space ID：{{categories}}（Host：{{host}}）",
+    "collection": "话题所属项目 Space ID：{{categories}}（Host：{{host}}）",
     "selection": "{{group}}\n所选 Focus 成员：{{members}}",
     "explicit": "Focus 选区",
     "all": "全组",
