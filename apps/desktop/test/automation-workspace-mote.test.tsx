@@ -54,7 +54,10 @@ async function open(kind: 'event' | 'schedule', remote = false, homes = [neighbo
   const hooks = vi.fn()
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={hooks} />)
   const owner = remote ? 'other' : 'local'
-  expect(read).toHaveBeenCalledWith(owner, 'automation.list', expect.objectContaining({ view: 'all' }))
+  const query = expect.objectContaining({ view: 'all' })
+  if (remote) expect(read).toHaveBeenCalledWith(owner, 'automation.list', query,
+    expect.objectContaining({ host: expect.objectContaining({ id: owner }) }))
+  else expect(read).toHaveBeenCalledWith(owner, 'automation.list', query)
   const row = dom.container.querySelector<HTMLButtonElement>('.aw-rule[title^="' + owner + ' arrangement"]')!
   expect(row.textContent).not.toContain(scratchWorkspace.path)
   if (remote) {
@@ -233,4 +236,75 @@ it('shows the original denominator and check failure in the batch sheet without 
   expect(save.mock.calls.filter(([key]) => key === 'automationBatches')).toHaveLength(1)
   expect(calls.mock.calls.filter(([, method]) => method === 'automation.batch.apply')).toHaveLength(1)
   expect(receipt?.items).toHaveLength(1)
+})
+
+it.each(['selection', 'preview', 'checkpoint', 'rename'])('keeps each batch on the original Host after a change during %s', async phase => {
+  seedMoteWorkface()
+  const host = { id: 'peer', label: 'Remote label', kind: 'ssh' as const, hostname: 'private-address', identityFile: 'private-path' }
+  function connect(runtimeId: string, hostname = host.hostname, label = host.label) {
+    useAppStore.setState({ config: { ...moteConfig, hosts: [...moteConfig.hosts, { ...host, hostname, label }] },
+      hostTransports: { peer: { runtimeId, state: 'connected', transport: 'ssh', fallback: false, observedAt: 2, establishedAt: 1 } } })
+  }
+  connect('first')
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  const write = vi.spyOn(desktopUserFragments, 'write').mockImplementation(() => {})
+  vi.spyOn(desktopUserFragments, 'checkpoint').mockImplementation(async () => {
+    if (phase === 'checkpoint') connect('replacement')
+  })
+  const calls = vi.spyOn(api.automation, 'workspace').mockImplementation((async (id, method, input) => {
+    if (method === 'automation.list') return { rows: [rule('schedule', id + ' item')], coverage: [], asOf: 1 }
+    if ('action' in input) return { hostId: 'local', batchId: input.batchId, planId: 'plan', expiresAt: Date.now() + 10000,
+      items: input.items.map(({ itemId }) => ({ itemId, eligibility: 'ready', effect: 'pause-future' })) }
+    if ('planId' in input) return { hostId: 'local', batchId: input.batchId,
+      items: input.items.map(item => ({ ...item, status: 'confirmed' })) }
+    return null
+  }) as typeof api.automation.workspace)
+  const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>('.aw-sheet ' + selector)!.click())
+  const next = () => click('.aw-actions button:last-child')
+  const activity = (method: string) => calls.mock.calls.filter(([, name]) => name === method).map(([id]) => id)
+  await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-bulk')
+  await click('.aw-sheet-tools button')
+  if (phase === 'selection') await act(async () => connect('replacement'))
+  if (phase === 'rename') await act(async () => connect('first', host.hostname, 'New label'))
+  await next()
+  expect(activity('automation.batch.preview')).toEqual(phase === 'selection' ? ['local'] : ['local', 'peer'])
+  if (phase === 'preview') await act(async () => connect('first', 'different-address'))
+  await next()
+  const result = document.querySelector('.aw-sheet')!.textContent
+  expect(result).toContain(phase === 'rename' ? '2 / 2' : '1 / 2')
+  if (phase !== 'rename') expect(result).toContain('Original Host changed')
+  expect(activity('automation.batch.apply')).toEqual(phase === 'rename' ? ['local', 'peer'] : ['local'])
+  const saved = write.mock.calls.find(([member]) => member === 'automationBatches')![1]
+  expect(saved).toContain('"runtimeId":"first"')
+  expect(saved).not.toContain('private-address')
+  expect(saved).not.toContain('private-path')
+  if (phase === 'rename') expect(calls.mock.calls.find(([id, name]) => id === 'peer' && name === 'automation.batch.apply')?.[3])
+    .toMatchObject({ runtimeId: 'first', host: { id: 'peer', label: 'New label' } })
+})
+
+it('pins refresh to the authenticated page when transport metadata lacks a Runtime and retires a rejected selection', async () => {
+  seedMoteWorkface()
+  const peer = { kind: 'ssh' as const, id: 'peer', hostname: 'original', label: 'Peer' }
+  useAppStore.setState({ config: { ...moteConfig, hosts: [...moteConfig.hosts, peer] },
+    hostTransports: { peer: { state: 'connected', transport: 'ssh', fallback: false, observedAt: 2, establishedAt: 1 } } })
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  const reads: (string | undefined)[] = []
+  vi.spyOn(api.automation, 'workspace').mockImplementation((async (id, _method, _input, source) => {
+    if (id === 'peer') {
+      reads.push(source?.runtimeId)
+      if (reads.length === 2) throw Object.assign(Error('Host replaced'), { code: 'RUNTIME_OWNER_MISMATCH' })
+    }
+    const title = id === 'local' ? 'Healthy' : reads.length === 1 ? 'Original' : 'Replacement'
+    return { rows: [rule('schedule', title)], asOf: 1, coverage: [], ownerRuntimeId: title }
+  }) as typeof api.automation.workspace)
+  await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-rule[title^="Original"]')
+  await dom.click('button[aria-label="Refresh"]')
+  expect(dom.container.querySelector('.aw-detail')).toBeNull()
+  expect(dom.container.textContent).toContain('Healthy')
+  await dom.click('button[aria-label="Refresh"]')
+  expect(reads).toEqual([undefined, 'Original', undefined])
+  expect(dom.container.textContent).toContain('Replacement')
+  expect(dom.container.querySelector('.aw-detail')).toBeNull()
 })

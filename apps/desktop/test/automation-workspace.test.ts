@@ -15,7 +15,9 @@ it('retains the exact original batch through Desktop, Unix, Core, Host and a los
   onTestFinished(() => rm(directory, { recursive: true, force: true }))
   const fixture = await workspaceFixture(directory, [arrangement('chosen'), arrangement('another')])
   onTestFinished(fixture.stop)
-  const server = new AgentMuxControlServer({ coreClients: () => [], socketPath: join(directory, 's'),
+  // A one-letter endpoint can alias the random private listener on a
+  // case-insensitive volume. A dot keeps these fixture paths distinct.
+  const server = new AgentMuxControlServer({ coreClients: () => [], socketPath: join(directory, 'aw.sock'),
     automation: fixture.automation, schedules: fixture.progress })
   await server.start()
   onTestFinished(() => server.stop())
@@ -161,4 +163,59 @@ it('reads earlier submitted-only journals using their original operation without
   expect((await batches.controller.inspect(batchId)).items[0]?.status).toBe('confirmed')
   expect(inspect.mock.calls).toEqual([['peer', 'automation.batch.inspect', { batchId }]])
   expect(save).not.toHaveBeenCalled()
+})
+
+it('checks stored keys only on the authenticated original Runtime and never labels a replacement as that result', async () => {
+  const host = { id: 'peer', kind: 'ssh' as const, hostname: 'private', label: 'Peer' }
+  const original = { host, runtimeId: 'first' }
+  const other = { host, runtimeId: 'replacement' }
+  let active = original
+  const row: Row = { ref: { kind: 'schedule', hostId: host.id, scheduleId: 'schedule' }, title: 'Original',
+    basis: 'one', origin: 'manual', target: { kind: 'agent', id: 'agent', label: 'Agent' }, ruleLabel: 'daily', state: 'active', actions: ['pause'] }
+  const clone = { ...row, title: 'Replacement', ref: { ...row.ref } }
+  let stored = '', pending!: BatchApply
+  const calls = vi.fn(async (_id: string, method: string, input: BatchPreview | BatchApply) => {
+    if ('action' in input) return { hostId: 'local', batchId: input.batchId, planId: 'plan', expiresAt: Date.now() + 60000,
+      items: input.items.map(({ itemId }) => ({ itemId, eligibility: 'ready', effect: 'pause-future' })) }
+    if (method === 'automation.batch.apply') { pending = input; throw Error('lost') }
+    return { hostId: 'local', batchId: input.batchId, items: pending.items.map(item => ({ ...item, status: 'confirmed' })) }
+  })
+  const open = () => createAutomationBatches(calls as unknown as Call, {
+    load: async () => parseBatchJournal(stored || null), save: async next => { stored = JSON.stringify(next) }
+  }, () => {}, { current: () => active, origin: ref => ref === row.ref ? original : other })
+  const first = open().controller
+  const plan = await first.preview('pause', [row])
+  await first.apply(plan)
+  active = other
+  const restarted = open()
+  const restored = (await restarted.restore([clone]))[0]!
+  expect(restored.items[0]?.row.title).not.toBe('Replacement')
+  expect((await restarted.controller.inspect(plan.id)).items[0]).toMatchObject({ status: 'unknown', reason: expect.stringContaining('Original Host changed') })
+  expect(calls).toHaveBeenCalledTimes(2)
+  active = original
+  expect((await restarted.controller.inspect(plan.id)).items[0]?.status).toBe('confirmed')
+  expect(calls).toHaveBeenLastCalledWith(host.id, 'automation.batch.inspect', { batchId: plan.id }, original)
+  expect((await restarted.restore([clone]))[0]?.items[0]?.row.title).not.toBe('Replacement')
+  expect((await restarted.restore([row]))[0]?.items[0]?.row.title).toBe('Original')
+})
+
+it('uses the current Main carrier for a pinned Runtime and never sends a batch to a replacement', async () => {
+  const host = { id: 'peer', kind: 'ssh' as const, hostname: 'original', label: 'Peer' }
+  const original = { host, runtimeId: 'first' }
+  const owner = { runtimeId: 'first', ownerInstanceId: 'live-instance' }
+  const current = vi.fn(() => owner)
+  const input = { batchId: 'batch', planId: 'plan', items: [{ itemId: 'item', operationId: 'operation' }] }
+  const dispatch = vi.fn().mockResolvedValue({ hostId: 'local', batchId: input.batchId, items: [{ ...input.items[0], status: 'confirmed' }] })
+  const apply = () => callAutomationWorkspace(dispatch, host.id, 'automation.batch.apply', input, original, current)
+  current.mockReturnValueOnce({ runtimeId: 'replacement', ownerInstanceId: 'same-name' })
+  await expect(apply()).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+  expect(dispatch).not.toHaveBeenCalled()
+  await apply()
+  expect(current).toHaveBeenCalledWith(host.id, host)
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith(host.id, 'automation.batch.apply', input, { transport: 'unix', runtimeFence: owner })
+  const query = { scope: { kind: 'authorized' }, view: 'all' }
+  dispatch.mockResolvedValueOnce({ owner }).mockResolvedValueOnce({ rows: [], coverage: [], asOf: 1 })
+  const read = await callAutomationWorkspace(dispatch, host.id, 'automation.list', query, { host }, () => null)
+  expect(read).toMatchObject({ ownerRuntimeId: 'first' })
+  expect(dispatch).toHaveBeenLastCalledWith(host.id, 'automation.list', query, { transport: 'unix', runtimeFence: owner })
 })
