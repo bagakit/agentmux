@@ -154,6 +154,24 @@ it('draws only known future checks, mirrors keyboard focus and preserves simulta
   expect(find('.aw-time')).toBeNull()
 })
 
+it('keeps the time hint mounted while Tab transfers focus within the dialog', async () => {
+  props.hosts = [host('host-a', [rule('Soon', 'host-a', { nextEligibleAt: Date.now() + 10 * minute })])]
+  draw()
+  await click(action('Show timeline'))
+  const stop = find('.aw-stop')
+  act(() => stop.focus())
+  // A modal focus scope can reclaim focus on any node removal between blur and the next focus.
+  const mutations = new MutationObserver(() => {})
+  mutations.observe(find('.aw-time'), { childList: true, subtree: true })
+  try {
+    act(() => stop.blur())
+    expect(mutations.takeRecords().some((change) => change.removedNodes.length > 0)).toBe(false)
+    expect(find('.aw-time h3').textContent).toBe('Upcoming checks')
+  } finally {
+    mutations.disconnect()
+  }
+})
+
 it('keeps a single local clock and an explicit scope even without any confirmed checks', async () => {
   props.hosts = [host('host-a', [])]
   draw()
