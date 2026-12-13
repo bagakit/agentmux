@@ -240,6 +240,63 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await capture(`${width}-${theme}-timeline-history`, width)
       await hitControl(summary)
       await waitFor(`!${query(history)}.open`)
+      // The same report, event counts and viewport remain reachable at every
+      // compression. Use the rendered control and actual guide in both themes.
+      const selector = timeline + ' select[aria-label="Timeline scale"]'
+      const changeScale = async value => {
+        await evaluate(`(() => {
+          const element = ${query(selector)}
+          element.focus()
+          element.value = "${value}"
+          element.dispatchEvent(new Event('change', { bubbles: true }))
+        })()`)
+        await waitFor(`${query(selector)}.value === "${value}"`)
+        await paint()
+      }
+      const measured = `(() => {
+        const view = ${query(viewport)}
+        const ruler = view.querySelector('.goal-execution-time__axis .goal-execution-time__ticks')
+        const ticks = [...ruler.querySelectorAll('[data-tick-at]')].map(node => {
+          const rect = node.querySelector('time').getBoundingClientRect()
+          return { at: Number(node.dataset.tickAt), left: rect.left, right: rect.right }
+        })
+        const report = ${query(filmButton)}, chart = ${query(timeline)}, tools = chart.querySelector('.goal-execution-time__tools')
+        return { ticks, x: parseFloat(report.style.left), at: report.dataset.timelineAt,
+          controlsFit: tools.scrollWidth <= tools.clientWidth + 1 && tools.getBoundingClientRect().right <= innerWidth,
+          arrows: [...chart.querySelectorAll('[data-direction] .focus-relation-key[data-kind="communication"]')].filter(arrow =>
+            arrow.getBoundingClientRect().width > 0).map(arrow => arrow.parentElement.dataset.direction),
+          span: chart.querySelector('[data-goal-time-span]').textContent }
+      })()`
+      const linear = await evaluate(measured)
+      assert.equal(await evaluate(`${query(selector)}.value`), '1')
+      await changeScale(3)
+      const expanded = await evaluate(measured)
+      assert.ok(expanded.controlsFit && expanded.x < linear.x && expanded.x > 0, JSON.stringify(expanded))
+      assert.equal(expanded.at, linear.at)
+      assert.equal(expanded.span, linear.span)
+      assert.equal(expanded.ticks[0].at, linear.ticks[0].at)
+      assert.equal(expanded.ticks.at(-1).at, linear.ticks.at(-1).at)
+      assert.ok(expanded.ticks.slice(1).every((tick, i) => tick.left > expanded.ticks[i].right), JSON.stringify(expanded))
+      assert.equal((await evaluate(cost)).points, dense.points)
+      if (width === 1260) for (const direction of ['dispatch', 'reply']) assert.ok(expanded.arrows.includes(direction), JSON.stringify(expanded))
+      await capture(`${width}-${theme}-timeline-exponential`, width)
+      await evaluate(`${query(filmButton)}.focus()`)
+      await waitFor(`Boolean(${query('.goal-execution-time__ticks .timeline-guide:not([hidden])')}?.dataset.clock)`)
+      const focusGuide = await evaluate(`(() => {
+        const guide = ${query('.goal-execution-time__ticks .timeline-guide')}
+        const report = ${query(filmButton)}.getBoundingClientRect()
+        return { offset: Math.abs(report.left + report.width / 2 - guide.getBoundingClientRect().left),
+          clock: guide.dataset.clock, expected: new Intl.DateTimeFormat(undefined, {hour:'numeric',minute:'2-digit',second:'2-digit'}).format(${Number(expanded.at)}) }
+      })()`)
+      assert.ok(focusGuide.offset < 1 && focusGuide.clock === focusGuide.expected, JSON.stringify(focusGuide))
+      await changeScale(5)
+      const strongest = await evaluate(measured)
+      assert.ok(strongest.x < expanded.x && strongest.x > 0)
+      await changeScale(1)
+      assert.equal((await evaluate(measured)).x, linear.x)
+      assert.equal(await evaluate('goalsPlan.filmReads()'), 2)
+      result.observations.push({ scene: 'goal-compression', width, theme, linear, expanded, strongest, focusGuide })
+
       const widthAtFit = await evaluate(`${query(viewport)}.scrollWidth`)
       await hitControl(zoom)
       await waitFor(`${query(viewport)}.scrollWidth > ${widthAtFit}`)

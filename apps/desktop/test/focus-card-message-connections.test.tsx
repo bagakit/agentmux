@@ -18,7 +18,7 @@ const original = { ...composerSession('focus-original'), label: 'Release Agent' 
 const peer = { ...composerSession('focus-peer'), label: 'Review Agent' }
 const other = { ...peer, id: 'elsewhere', hostId: 'elsewhere', label: 'Separate Host', control: { ...peer.control, hostId: 'elsewhere' } }
 const tab = createWorkbenchTab('focus-original-tab', { kind: 'agent', phase: 'attached', regionId: 'focus-original-region', workspaceId: workspace.id, sessionId: original.id })
-const choice = { workspaceId: workspace.id, groupId: 'focus-message-group', tabId: tab.id, regionId: 'focus-original-region' }
+const choice = { spaceId: null, zoneId: null, topicId: null, workspaceId: workspace.id, groupId: 'focus-message-group', tabId: tab.id, regionId: 'focus-original-region' }
 type RuntimeListener = Parameters<typeof api.sessions.onEvent>[0]
 const listeners = new Set<RuntimeListener>()
 const now = Date.now()
@@ -59,7 +59,7 @@ beforeEach(async () => {
     agentFocus: { execution: { sessionId: original.id, history: [] }, pmo: { sessionId: null } }, agentComposerDrafts: { [original.id]: 'Original draft' } })
   vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) })
   await initializeSpatialControlFixture()
-  vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
   vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { listeners.add(listener); return () => listeners.delete(listener) })
   vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: workspace.path })
   // Layout and SVG direction are checked by the actual Electron card-relations scene.
@@ -124,4 +124,59 @@ describe('Focus message relationships', () => {
     expect(useAppStore.getState().tabs).toBe(startup.tabs)
     expect(useAppStore.getState().agentComposerDrafts).toBe(startup.agentComposerDrafts)
   })
+})
+
+it.each(['cards', 'list'] as const)('links the same participant on %s and the timeline without replay or scrub reads', async layout => {
+  const watched = new Map<string, number>()
+  const rect = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const key = this.dataset.focusTimelineKey
+    if (!key) return rect.call(this)
+    watched.set(key, (watched.get(key) ?? 0) + 1)
+    return new DOMRect(0, this.dataset.focusTimelineId === original.id ? 26 : 64, 700, 38)
+  })
+  const from = JSON.stringify(['local', original.id]), to = JSON.stringify(['local', peer.id])
+  useAppStore.setState({ focusTaskLayout: layout })
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [{
+    hostId: peer.hostId, agentSessionId: peer.id, state: 'active', history: {
+      providerId: peer.providerId, executorId: peer.executorId, workspacePath: peer.workspacePath, createdAt: peer.createdAt,
+      creation: { createOperationId: 'create-peer', initialPrompt: 'confirmed',
+        derivation: { kind: 'custom', operationId: 'derive-peer', agentSessionId: original.id, owner: { kind: 'local' }, run: original.control.run } }
+    }
+  }] })
+  const read = vi.spyOn(api.sessions, 'messageEvents').mockResolvedValue(readPage([event(1, outgoing), event(2, incoming)], 2))
+  await renderFocus()
+  const line = (kind: string) => dom.container.querySelector<SVGPathElement>(`.recent-focus__connections [data-timeline-relation="${kind}"]`)
+  await vi.waitFor(() => expect(line('communication')).not.toBeNull())
+  const message = line('communication')!
+  expect(message.dataset.timelineFrom).toBe(from)
+  expect(message.dataset.timelineTo).toBe(to)
+  expect(message.getAttribute('marker-end')).toContain('communication')
+  expect(message.getAttribute('marker-start')).toBe(message.getAttribute('marker-end'))
+  expect(message.getAttribute('stroke-dasharray')).toBeTruthy()
+  expect(message.parentElement?.getAttribute('aria-description')).toContain('Loaded message window')
+  expect(message.parentElement?.getAttribute('tabindex')).toBe('0')
+  const derived = line('derivation')!
+  expect(derived.dataset.timelineFrom).toBe(from)
+  expect(derived.dataset.timelineTo).toBe(to)
+  expect(derived.getAttribute('marker-end')).toContain('derivation')
+  expect(derived.hasAttribute('marker-start')).toBe(false)
+  expect(derived.getAttribute('d')).not.toBe(message.getAttribute('d'))
+  expect([...watched.keys()].sort()).toEqual([from, to].sort())
+  watched.clear()
+  const layer = dom.container.querySelector<SVGSVGElement>('.recent-focus__connections')!
+  const geometry = vi.spyOn(layer, 'getBoundingClientRect')
+  const lane = dom.container.querySelector('.recent-focus__lane')!
+  await act(async () => {
+    lane.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    for (let i = 0; i < 100; ++i) lane.dispatchEvent(new PointerEvent('pointermove', { clientX: 220 + i, bubbles: true }))
+    dom.container.querySelector('.recent-focus__viewport')!.dispatchEvent(new Event('scroll'))
+  })
+  expect(geometry).not.toHaveBeenCalled()
+  expect(watched.size).toBe(0)
+  await dom.click('.recent-focus__project-heading')
+  await vi.waitFor(() => expect(line('communication')).toBeNull())
+  await dom.click('.recent-focus__project-heading')
+  await vi.waitFor(() => expect(line('communication')).not.toBeNull())
+  expect(read.mock.calls).toEqual([[{ hostId: 'local', agentSessionId: original.id }, { latest: true, limit: 50 }]])
 })

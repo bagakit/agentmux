@@ -264,7 +264,7 @@ describe('Goal plan graph', () => {
     const recap = currentPoint.querySelector<HTMLElement>('.goal-execution-time__recap')!
     expect(recap.textContent).toBe('Delivered api after retry')
     const previousReport = graph()!.querySelector('[data-goal-time-row="d-api"] [data-goal-time-event="Report recorded"]')!
-    expect(previousReport.getAttribute('aria-description')).toBe('Delivered api')
+    expect(previousReport.getAttribute('aria-description')).toBe('Delivered api · worker-api · local to mote · local')
     await act(async () => recap.click())
     expect(currentPoint.getAttribute('aria-expanded')).toBe('true')
     expect(eventReader().textContent).toContain('worker-api · local')
@@ -615,6 +615,93 @@ describe('Goal plan graph', () => {
     expect(timeline.querySelector('.goal-execution-time__grid path')?.getAttribute('d')).toBe(
       interiorPositions.map(position => `M${position} 0V1`).join('')
     )
+  })
+
+  it('compresses earlier Goal events while preserving the span, guide marks, schedule, original timestamps and linear mode', async () => {
+    const start = 60_000, end = start + 300_000
+    const record = reported('api')
+    record.preparedAt = start
+    record.linkedAt = start + 150_000
+    record.report!.submittedAt = start + 240_000
+    seed(goal({ alignment: { ...alignment, confirmedAt: start }, plannedStartAt: record.linkedAt, targetAt: record.report!.submittedAt,
+      plan: plan(nodes, [{ ...pass('api'), reviewedAt: end }]), delegations: [record] }))
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const scale = timeline.querySelector<HTMLSelectElement>('select[aria-label="Timeline scale"]')!
+    const change = (value: string) => act(async () => {
+      scale.value = value
+      scale.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const position = (id: string) => parseFloat(timeline.querySelector<HTMLElement>(`[data-goal-time-row="d-api"] [data-goal-time-event-id="${id}"]`)!.style.left)
+    const focusMode = useAppStore.getState().timelineScales.focus
+    expect(scale.value).toBe('1')
+    expect(position('link')).toBe(50)
+    expect(position('report')).toBe(80)
+    await change('3')
+    try {
+      expect(useAppStore.getState().timelineScales.focus).toBe(focusMode)
+      expect(timeline.querySelector('[data-goal-time-span]')!.textContent).toBe('5m00s span')
+      expect(position('prepare')).toBe(0)
+      expect(position('review:rv-api')).toBe(100)
+      const linked = position('link'), report = position('report')
+      expect(linked).toBeGreaterThan(0)
+      expect(linked).toBeLessThan(30)
+      expect(report - linked).toBeGreaterThan(30)
+      const schedule = timeline.querySelector<HTMLElement>('[data-goal-planned-period]')!
+      expect(parseFloat(schedule.style.left)).toBeCloseTo(linked)
+      expect(parseFloat(schedule.style.width)).toBeCloseTo(report - linked)
+      expect(timeline.querySelector('.timeline-band [data-band="report"]')?.getAttribute('d')).toContain('M' + report + ' ')
+      const ticks = [...timeline.querySelectorAll<HTMLElement>('[data-tick-at]')]
+      expect(ticks).toHaveLength(4)
+      expect(Number(ticks[0]!.dataset.tickAt)).toBe(start)
+      expect(Number(ticks[1]!.dataset.tickAt)).toBeGreaterThan(record.linkedAt)
+      expect(Number(ticks[3]!.dataset.tickAt)).toBe(end)
+      const marks = ticks.slice(1, -1).map(el => parseFloat(el.style.left))
+      expect(marks[0]).toBeCloseTo(100 / 3)
+      expect(marks[1]).toBeCloseTo(200 / 3)
+      expect(timeline.querySelector('.goal-execution-time__grid path')?.getAttribute('d')).toBe(marks.map(left => 'M' + left + ' 0V1').join(''))
+      await change('5')
+      expect(position('report')).toBeLessThan(report)
+      const point = timeline.querySelector<HTMLButtonElement>('[data-goal-time-event-id="report"]')!
+      await act(async () => point.click())
+      expect(timeline.querySelector('h4')?.textContent).toBe('Report recorded')
+      expect(timeline.querySelector('.goal-execution-time__detail time')?.getAttribute('datetime')).toBe(new Date(record.report!.submittedAt).toISOString())
+    } finally {
+      await change('1')
+    }
+    expect(position('link')).toBe(50)
+    expect(position('report')).toBe(80)
+  })
+
+  it('uses opposite communication arrows only for the original linked dispatch and matching worker report', async () => {
+    const attempt = reported('api')
+    attempt.workerHostId = 'remote'
+    attempt.preparedAt = 60_000
+    attempt.linkedAt = 180_000
+    attempt.report!.submittedAt = 300_000
+    const record = goal({ alignment: { ...alignment, confirmedAt: 60_000 }, plan: plan(nodes),
+      delegations: [attempt], plannedStartAt: 60_000, targetAt: 420_000 })
+    seed(record)
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    await act(async () => timeline.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')!.click())
+    const controls = (id: string) => timeline.querySelector<HTMLButtonElement>(`[data-goal-time-event-id="${id}"]`)!
+    expect(controls('prepare').querySelector('.goal-time-transfer')).toBeNull()
+    expect(controls('link').querySelector('[data-direction="dispatch"] [data-kind="communication"] [data-direction-head="filled"]')).not.toBeNull()
+    expect(controls('report').querySelector('[data-direction="reply"] [data-kind="communication"] [data-direction-head="filled"]')).not.toBeNull()
+    expect(controls('link').getAttribute('aria-description')).toContain('mote · local to worker-api · remote')
+    expect(controls('report').getAttribute('aria-description')).toContain('worker-api · remote to mote · local')
+    await act(async () => controls('link').click())
+    const detail = timeline.querySelector('.goal-execution-time__detail')!
+    expect(detail.textContent).toContain('Unknown author')
+    expect(detail.querySelector('.goal-time-route')?.textContent).toBe('mote · local to worker-api · remote')
+    expect(detail.textContent).toContain('s-api')
+    const events = (item: DemandDelegation) => goalExecutionRows({ ...record, delegations: [item] }).find(row => row.id === item.operationId)!.events
+    const { linkedAt: _linked, ...unlinked } = attempt
+    expect(events(unlinked).filter(event => event.route)).toHaveLength(0)
+    expect(events({ ...attempt, ownerAgentSessionId: 'worker-api', hostId: 'remote' }).filter(event => event.route)).toHaveLength(0)
+    expect(events({ ...attempt, report: { ...attempt.report!, authorAgentSessionId: 'unconfirmed' } })
+      .filter(event => event.route).map(event => event.id)).toEqual(['link'])
   })
 
   it('zooms the time scale, increases tick detail, and fits the same original records again', async () => {

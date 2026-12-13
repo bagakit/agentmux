@@ -1052,7 +1052,8 @@
     "focus-message-markers": "apps/desktop/test/focus-timeline-marker-layout.test.tsx",
     "focus-timeline-hover": "apps/desktop/test/focus-timeline-current-hover.test.tsx",
     "goals-prompt-expansion": "apps/desktop/test/goals-common-actions.test.tsx",
-    "message-tool-ordered-input": "apps/desktop/test/message-tool-ordered-input.test.ts"
+    "message-tool-ordered-input": "apps/desktop/test/message-tool-ordered-input.test.ts",
+    "timeline-scale": "apps/desktop/test/timeline-scale.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1487,6 +1488,7 @@
       "focus-timeline-order",
       "focus-timeline-cost",
       "focus-message-markers",
+      "timeline-scale",
       "focus-timeline-hover",
       "timeline-film-budgets",
       "focus-card-identity",
@@ -1718,5 +1720,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "3d7203840fcaba61eddea70769418c317b3271ed09bb26397768ea2b8176fd8c"
+  "revision": "6e9f5bc0fff5d60361e53e23da73780cfdbe462b7fb6931125d222cb5545c36b"
 }

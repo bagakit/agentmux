@@ -233,6 +233,50 @@ describe('Recent Focus timeline', () => {
     expect(restorePersistedUiState(config, { workbenchSpaceSelection: null, focusTimelineWindow: { hours: 99, anchor: Infinity } }).focusTimelineWindow).toEqual({ hours: 4, anchor: null })
   })
 
+  it('expands history without moving Now, reads true guide time and persists scale independently of Goal', async () => {
+    const onSelect = vi.fn()
+    const config = await api.config.get()
+    const older = NOW - 6 * HOUR_MS
+    await render(onSelect, [visit('one', older), visit('two', older + HOUR_MS), visit('one', NOW - HOUR_MS)])
+    const entry = () => container.querySelector<HTMLElement>('.recent-focus__segment[data-focused-at="' + older + '"]')
+    expect(entry()).toBeNull()
+    const change = (value: string) => act(async () => {
+      const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Timeline scale"]')!
+      picker.value = value
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await change('3')
+    expect(range()).toEqual([NOW - 9 * HOUR_MS, NOW + HOUR_MS])
+    expect(container.querySelector<HTMLElement>('.recent-focus__playhead')!.style.left).toBe('75%')
+    const left = parseFloat(entry()!.style.left)
+    expect(left).toBeGreaterThan(0)
+    expect(left).toBeLessThan(15)
+    const viewport = container.querySelector<HTMLElement>('.recent-focus__viewport')!
+    const ruler = container.querySelector<HTMLElement>('.recent-focus__time-scale')!
+    const guide = ruler.querySelector<HTMLElement>('.timeline-guide')!
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1024, 180))
+    vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 18))
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => window.setTimeout(() => callback(performance.now()), 1))
+    await act(async () => {
+      ruler.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: left * 10 }))
+      await vi.advanceTimersByTimeAsync(20)
+    })
+    const clock = createFocusTimeFormatters('system').clock(older)
+    expect(guide.dataset.clock).toContain(clock)
+    await act(async () => { entry()!.focus(); await vi.advanceTimersByTimeAsync(20) })
+    expect(parseFloat(guide.style.left)).toBeCloseTo(left)
+    expect(guide.dataset.clock).toContain(clock)
+    await click('Previous focus window')
+    expect(range()).toEqual([NOW - 19 * HOUR_MS, NOW - 9 * HOUR_MS])
+    await click('Next focus window')
+    const saved = useAppStore.persist.getOptions().partialize!(useAppStore.getState())
+    expect(restorePersistedUiState(config, JSON.parse(JSON.stringify(saved))).timelineScales).toEqual({ focus: 3, goal: 1 })
+    await change('1')
+    expect(range()).toEqual([NOW - 3 * HOUR_MS, NOW + HOUR_MS])
+    expect(entry()).toBeNull()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
   it('commits a pan once on settle, lets Now cancel a pending pan, and never persists live ticks', async () => {
     const save = vi.spyOn(useAppStore.getState(), 'setFocusTimelineWindow')
     await render()
