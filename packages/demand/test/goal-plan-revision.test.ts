@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openDemandStore } from '../src/demand-store.js'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
+import { retainedFileBytes } from '../../../test/helpers/retained-file-bytes.mjs'
 import { projectGoalPlan, type GoalPlanNodeInput } from '../src/goal-plan.js'
 import type { DemandDelegationIntent } from '../src/delegations.js'
 
@@ -67,10 +68,7 @@ function observeWrites() {
 
 // Logical file lengths once the owner has settled, including the index and lock.
 async function footprint() {
-  let retainedBytes = 0
-  for (const file of await fs.readdir(store.root, { recursive: true, withFileTypes: true })) {
-    if (file.isFile()) retainedBytes += (await fs.stat(join(file.parentPath, file.name))).size
-  }
+  const retainedBytes = await retainedFileBytes(store.root)
   const snapshot = await fs.stat(store.storePath)
   return { retainedBytes, snapshotBytes: snapshot.size, inode: snapshot.ino }
 }
