@@ -16,7 +16,7 @@ mountThemeRuntime(window, config.appearance)
 const calls: string[] = []
 const account = { adapterId: 'feishu', accountId: 'ou_local' }
 const source = { ...account, channelId: 'oc_launch' }
-const base = { enabled: true, retention: 'full', revision: 'v1', issue: null, more: false, coverage: 'unknown', range: null } as const
+const base = { canReadRichHistory:true, canPreviewImages:true, enabled: true, retention: 'full', revision: 'v1', issue: null, more: false, coverage: 'unknown', range: null } as const
 const now = Date.now()
 const texts = ['I added a second option for the launch date.', 'Do we have the final copy?', 'Yes, the copy is ready.',
   'The release is confirmed for Friday. Please keep the support team in the loop.', 'Thanks. I’ll update the release notes today.']
@@ -81,10 +81,12 @@ let full = false
 let pending: { from: number; to: number } | undefined
 const recovered = [original, { ...previous[0]!, retained: undefined, senderId: 'ou_456', senderName: 'Jane', kind: 'post',
   text: '{"content":[]}', resources: ['img_poster', 'file_brief'], parts: [
-    { kind: 'text', text: '这是修订后的主视觉。' }, { kind: 'link', href: 'https://example.org/brief', text: '设计说明' },
+    { kind: 'text', format:'markdown', text: '这是**修订后**的主视觉。' }, { kind: 'link', href: 'https://example.org/brief', text: '设计说明' },
+    { kind:'table', header:['版本','审核'], rows:[['主视觉','通过'],['封面','复核中']] },
     { kind: 'image', resourceId: 'img_poster' }, { kind: 'file', resourceId: 'file_brief', name: 'Brief.pdf' }
   ] }, { ...previous[1]!, retained: undefined, text: '今天可以同步一下新版本吗？' }]
 const failed = () => ({ ...design, revision: 'retry', range: pending, coverage: 'partial' as const, issue: 'Message page unavailable. Retry this page to resume your import.' })
+let topicImported = false
 let imported = false
 const rows: UserContextResultMap['context.sources']['sources'] = [
   { ...base, canCollectTopic:true, avatarDataUrl: sample(64,64,'#69c4af','↗'), selfSenderId: account.accountId, source, savedSpan, collectedAt: now, continuous: true, latest: events[0]!, displayName: 'Launch planning' },
@@ -124,9 +126,12 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     data = {source:input.source,events:selected,next:offset+20 < entries.length ? selected.at(-1)!.sequence : null}
   }
   else if (method === 'context.history' && 'topicId' in input && input.topicId === 'discussion') {
-    data = {source, next:null,events:[{...events[2],id:'remote',sequence:11,at:now-750000,text:'I will share the final version with support.'}, events[2],events[3]]}
+    data = {source, next:null,events:[...(topicImported ? [{...events[2],id:'remote',sequence:11,at:now-750000,text:'I will share the final version with support.'}] : []), events[2],events[3]]}
   }
   else if (method === 'context.history' && 'source' in input && input.source) data = { source: input.source, next: null,
+    ...('rich' in input && input.rich && input.source.channelId === 'oc_launch' && {
+      people:[{senderId:'Maya', name:'Maya', observedAt:now, avatarDataUrl:sample(60,60,'#d17858','M')}]
+    }),
     events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId
       ? mixed ? [original, ...previous] : imported ? recovered : [withheld, ...previous]
       : collected && input.source.channelId === 'oc_new' ? [second] : [] }
@@ -164,6 +169,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   else if (method === 'context.collect' && 'topic' in input && input.topic) {
     if (input.expectedRevision !== 'v1' || input.topic.anchor !== 7 || input.source.channelId !== source.channelId)
       throw Error('Unexpected topic request')
+    topicImported = true
     data = {...base,source,canCollectTopic:true,collectedAt:now,topicPage:{anchor:7,received:3,written:1,more:false}}
   }
   else if (method === 'context.collect') {
@@ -174,7 +180,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
 }
 const proof = { calls, extend() {long=true}, delayNextRead() { holdEarlier = true },
   failRead() { rejectEarlier?.(Error('Could not read earlier messages.')); rejectEarlier = undefined },
-  errors: [] as string[], reset() { long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
+  errors: [] as string[], reset() { topicImported=false; long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
   showMixedHistory() { mixed = true },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) } }
 Object.assign(window, { inboxProof: proof })
