@@ -28,6 +28,7 @@ subscription. Agent Sessions cannot perform them, even for a subscribed channel.
 <!-- amux:generated command:context.collect -->
 <!-- amux:generated command:context.history -->
 <!-- amux:generated command:context.item -->
+<!-- amux:generated command:context.resource -->
 
 Pass `{}` to connectors to compare the capabilities declared for each Agent
 and Human identity. Capabilities never grant access. Pass `{}` to sources to
