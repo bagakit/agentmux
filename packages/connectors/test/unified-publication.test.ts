@@ -517,7 +517,8 @@ it('an unavailable complete text resource keeps its exact gap while adjacent con
     row('unblocked-later', _historyFixtureEpoch(0, 0, 200), [{ type: 'text', text: 'Later supported original still flows' }]))
   f.host.refresh()
   await vi.waitFor(() => expect(f.host.store.coverage(f.binding).gaps.some(gap => gap.reason === 'resource-unavailable')).toBe(true), { timeout: 10_000 })
-  await vi.waitFor(() => expect(f.posts()).toHaveLength(2), { timeout: 10_000 })
+  await vi.waitFor(() => expect(f.host.store.list(f.binding).map(operation => operation.state)).toEqual(['confirmed', 'confirmed']), { timeout: 10_000 })
+  expect(f.posts()).toHaveLength(2)
   const gap = f.host.store.coverage(f.binding).gaps.find(gap => gap.reason === 'resource-unavailable')!, before = f.host.store.list(f.binding)
   expect(gap).toMatchObject({ part: { selector: { kind: 'native-part', partIndex: 1 } }, anchor: { revision: gap.part!.recordRevision } })
   const exact = vi.spyOn(f.port, 'inspect'), originalCut = structuredClone(f.host.store.checkpoint(f.binding, 'local'))
@@ -531,17 +532,19 @@ it('an unavailable complete text resource keeps its exact gap while adjacent con
   for (const operation of before) expect(resumed.store.inspect(operation.operationId)).toEqual(operation)
   available = true
   resumed.refresh()
-  await vi.waitFor(() => expect(f.host.store.coverage(f.binding).gaps.filter(value => value.reason === 'resource-unavailable' || value.reason === 'version-unavailable')).toHaveLength(0), { timeout: 15_000 })
-  await vi.waitFor(() => {
-    const deliveries = allOperations(resumed.store, f.binding)
-    expect(deliveries.length).toBeGreaterThan(before.length)
-    expect(deliveries.every(operation => operation.state === 'confirmed')).toBe(true)
-  }, { timeout: 20_000, interval: 250 })
+  await vi.waitFor(() => expect(resumed.store.coverage(f.binding).gaps.filter(value => value.reason === 'resource-unavailable' || value.reason === 'version-unavailable')).toHaveLength(0), { timeout: 15_000 })
+  // Recovery commits the fragments together. Poll the last receipt and read all payloads once.
+  const last = resumed.store.list(f.binding, 1, undefined, 'newest')[0]!
+  expect(before.map(operation => operation.operationId)).not.toContain(last.operationId)
+  await vi.waitFor(() => expect(resumed.store.inspect(last.operationId)?.state).toBe('confirmed'), { timeout: 20_000, interval: 250 })
+  const deliveries = allOperations(resumed.store, f.binding)
+  expect(deliveries.length).toBeGreaterThan(before.length)
+  expect(deliveries.filter(operation => operation.state !== 'confirmed').map(operation => operation.operationId)).toEqual([])
   expect(exact.mock.calls.map(([input]) => input.anchor)).toContainEqual(gap.anchor)
   expect(f.binding).toEqual(originalBinding)
   for (const operation of before) expect(resumed.store.inspect(operation.operationId)).toEqual(operation)
   const projection = before.find(operation => originalRecordId(operation) === 'deferred-original')!.projectionId
-  const versions = allOperations(f.host.store, f.binding).filter(operation => operation.projectionId === projection), latest = new Map(versions.map(operation => [operation.fragment.ordinal, operation]))
+  const versions = deliveries.filter(operation => operation.projectionId === projection), latest = new Map(versions.map(operation => [operation.fragment.ordinal, operation]))
   const delivered = [...latest.values()].sort((a, b) => a.fragment.ordinal - b.fragment.ordinal)
   // The receipt contains exact source slices. Markdown cards omit outer whitespace at block boundaries.
   expect(delivered.map(operation => operation.payload.kind === 'speech' ? operation.payload.text : '').join('')).toBe(prefix + '\n\n' + text)
