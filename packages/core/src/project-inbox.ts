@@ -1,16 +1,18 @@
 import { AgentMuxError } from './errors.js'
 import { INBOX_CATEGORY_ID, projectDescription } from './project-model.js'
+import { groupIds } from './spatial-layout.js'
 import { directoryIdentity } from './space-identity.js'
 import type { AgentMuxSpatialGraph, SpatialJson } from './spatial-graph.js'
 
-type ScratchSource = { workspaceId: string; hostId: string; workspacePath: string }
+type ScratchSource = { workspaceId: string; hostId: string; workspacePath: string; surveyZoneIds?: ReadonlySet<string> }
 
 function record(value: SpatialJson | undefined) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined
 }
 
 /** Only original Scratch directory Zones with an Agent workface need a default Project. */
-export function inboxCandidateZoneIds(graph: AgentMuxSpatialGraph, { workspaceId, hostId, workspacePath }: ScratchSource): string[] {
+export function inboxCandidateZoneIds(graph: AgentMuxSpatialGraph, { workspaceId, hostId, workspacePath, surveyZoneIds }: ScratchSource): string[] {
+  if (!surveyZoneIds) return []
   const spaceId = directoryIdentity(hostId, workspacePath)
   const scratch = graph.spaces.find(space => space.spaceId === spaceId)
   if (scratch?.kind !== 'container' || scratch.hostId !== hostId || scratch.directoryPath !== workspacePath ||
@@ -18,7 +20,7 @@ export function inboxCandidateZoneIds(graph: AgentMuxSpatialGraph, { workspaceId
 
   const candidates = new Set<string>()
   for (const zone of graph.zones) {
-    if (zone.workspaceId !== workspaceId || zone.hostId !== hostId || zone.kind !== 'directory' ||
+    if (surveyZoneIds.has(zone.zoneId) || zone.workspaceId !== workspaceId || zone.hostId !== hostId || zone.kind !== 'directory' ||
         zone.directoryPath !== workspacePath || zone.projectTopic || zone.issue) continue
     const source = record(graph.resources['zone:' + zone.zoneId])
     if (source?.spaceId !== spaceId || source.workspaceId !== workspaceId ||
@@ -27,10 +29,18 @@ export function inboxCandidateZoneIds(graph: AgentMuxSpatialGraph, { workspaceId
         source.inboxMigrated !== undefined || source.topicId !== undefined || source.contentKind !== undefined || source.ownerSpaceId !== undefined) continue
     candidates.add(zone.zoneId)
   }
+  if (!candidates.size) return []
   for (const binding of graph.bindings) if (binding.spaceId !== spaceId) candidates.delete(binding.zoneId)
   for (const item of graph.survey?.items ?? []) candidates.delete(item.zoneId)
   if (!candidates.size) return []
 
+  // Removing the last display intentionally retains the durable Tab.
+  const displayed = new Set<string>()
+  for (const layout of Object.values(graph.layouts)) {
+    const visible = new Set(groupIds(layout.root))
+    for (const group of layout.groups) if (visible.has(group.id))
+      for (const id of group.tabOrder) displayed.add(id)
+  }
   // A Browser can share an Agent workface. Only an Agent in the exact original Tab establishes eligibility.
   const agents = new Map(graph.regions.filter(region => region.kind === 'agent').map(region => [region.regionId, region.tabId]))
   const working = new Set<string>()
@@ -41,7 +51,7 @@ export function inboxCandidateZoneIds(graph: AgentMuxSpatialGraph, { workspaceId
     if (tab.workspaceId !== workspaceId || source?.topicId !== undefined ||
         source?.space !== undefined && (original?.zoneId !== tab.zoneId || original.spaceId !== spaceId)) {
       candidates.delete(tab.zoneId)
-    } else if (tab.regionIds.some(id => agents.get(id) === tab.tabId)) working.add(tab.zoneId)
+    } else if (displayed.has(tab.tabId) && tab.regionIds.some(id => agents.get(id) === tab.tabId)) working.add(tab.zoneId)
   }
   return [...candidates].filter(id => working.has(id))
 }
