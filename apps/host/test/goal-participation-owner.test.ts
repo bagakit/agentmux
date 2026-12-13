@@ -1,14 +1,17 @@
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { nonSessionCreation } from './helpers/non-session-creation.js'
 import { afterEach, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDemandStore } from '@agentmux/demand'
+import { AgentMuxRpcService } from '@agentmux/core'
+import { createHostGoals } from '../src/goals.js'
 import { createGoalParticipationOwner } from '../src/goal-participation-owner.js'
 import { goalPmoOperation } from '../src/goal-pmo-origin.js'
 const cleanup: Array<() => Promise<void>> = []
-afterEach(async () => { for (const dispose of cleanup.splice(0)) await dispose() })
+afterEach(async () => { vi.restoreAllMocks(); for (const dispose of cleanup.splice(0)) await dispose() })
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'goal-participation-')); cleanup.push(() => rm(root, { recursive: true, force: true }))
   const demands = openDemandStore({ root })
@@ -24,6 +27,64 @@ async function fixture() {
   return { demands, owner, input, creation, client, setMessage: (value: unknown) => { originalMessage = value }, role: (value: boolean) => { role = value }, setReceipt: (value: unknown) => { promptReceipt = value }, beforeSource: (value: () => Promise<void>) => { beforeSource = value } }
 }
 const context = { principal: { kind: 'user' as const, id: 'original-user' } }
+it('public Goal creation commits its routing decision in one snapshot and only confirms the exact retry', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'goal-create-')), configurationPath = join(root, 'configuration.json')
+  await fs.writeFile(configurationPath, '{}')
+  const readAgentInputEpoch = vi.fn(async () => 'original-cut')
+  const owner = createHostGoals({ configurationPath, projects: async () => [],
+    runtime: () => ({ client: { readAgentInputEpoch }, ownerIdentity: () => ({ runtimeId: 'original-runtime' }) }) as never,
+    coreCall: async () => { throw Error('Goal creation must not dispatch work.') } })
+  cleanup.push(() => owner.dispose(), () => rm(root, { recursive: true, force: true }))
+  const rpc = new AgentMuxRpcService({ coreClients: () => [], goalControl: owner.execute })
+  const store = owner.demands
+  await store.create({ title: 'Unrelated', description: 'x'.repeat(64 * 1024) })
+  const before = (await fs.stat(store.storePath)).size
+  const changes = vi.fn(), writes: number[] = [], syncs: string[] = []
+  store.subscribe(changes)
+  const open = fs.open.bind(fs)
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await open(...args), path = String(args[0])
+    if (path.startsWith(store.storePath)) {
+      const write = handle.writeFile.bind(handle)
+      vi.spyOn(handle, 'writeFile').mockImplementation(async (data, options) => {
+        await write(data, options)
+        if (typeof data !== 'string') throw Error('Expected UTF-8 snapshot')
+        writes.push(Buffer.byteLength(data))
+      })
+    }
+    if (path.startsWith(store.storePath) || path === store.root) {
+      const sync = handle.sync.bind(handle)
+      vi.spyOn(handle, 'sync').mockImplementation(async () => { await sync(); syncs.push(path === store.root ? 'directory' : path === store.storePath ? 'original' : 'replacement') })
+    }
+    return handle
+  })
+  const input = { title: 'A routed Goal', operationId: 'original-create', risk: 'low', confirmation: 'user' } as const
+  await expect(rpc.call('goal.create', { ...input, confirmation: 'pending' }, context)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  await expect(rpc.call('goal.create', input, { ...context, assertCurrent() {
+    if (readAgentInputEpoch.mock.calls.length) throw Error('Creation permission revoked during preparation')
+  } })).rejects.toThrow('Creation permission revoked')
+  expect(writes).toEqual([])
+  const created = await rpc.call('goal.create', input, context)
+  const size = (await fs.stat(store.storePath)).size
+  expect(writes).toEqual([size])
+  expect(size - before).toBeLessThan(2048)
+  expect(syncs).toEqual(['replacement', 'directory'])
+  expect(created.receipt).toEqual({ goalId: created.goal.id, createdAt: created.goal.createdAt })
+  const decision = { id: 'routing:original-create', question: input.title, decision: '(unassigned)', rationale: 'Explicit routing decision', actorId: null }
+  expect(created.goal.decisions).toMatchObject([decision])
+  expect(changes.mock.calls[0]![0].demands.at(-1).decisions).toEqual(created.goal.decisions)
+  const reopened = await openDemandStore({ root: store.root }).snapshot()
+  expect(reopened).toMatchObject({ revision: 2, demands: [{ title: 'Unrelated' }, { id: created.goal.id, decisions: [decision] }] })
+  expect(await rpc.call('goal.create', input, context)).toEqual(created)
+  await expect(rpc.call('goal.create', { ...input, decision: { input: 'Changed routing', risk: 'low', confirmation: 'user',
+    candidates: [], selectedProjectId: null, wikiVersion: null } }, context)).rejects.toThrow('different content or author')
+  expect(writes).toEqual([size])
+  expect(syncs).toEqual(['replacement', 'directory', 'original', 'directory'])
+  expect(changes).toHaveBeenCalledTimes(1)
+  expect(await openDemandStore({ root: store.root }).snapshot()).toEqual(reopened)
+  expect((await fs.readdir(store.root)).sort()).toEqual(['store.json', 'store.lock'])
+})
+
 it('confirms only the retained creation Run and preserves the same original creation source on repeat', async () => {
   const f = await fixture(), confirmed = await f.owner.confirm(f.input, context)
   expect(confirmed).toMatchObject({ operationId: f.input.operationId, diskDurability: 'confirmed', goal: { id: f.input.goalId, supervisorSessionId: f.input.agentSessionId } })
