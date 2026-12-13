@@ -427,7 +427,9 @@
     "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx",
     "input-gate-recovery": "packages/core/test/input-gate-recovery.test.ts",
     "input-handoff-index": "packages/core/test/input-handoff-index.test.ts",
-    "input-handoff-crash": "packages/core/test/durable-input-handoff-crash.test.ts"
+    "input-handoff-crash": "packages/core/test/durable-input-handoff-crash.test.ts",
+    "schedule-cli-discovery": "packages/core/test/schedule-cli-discovery.test.ts",
+    "schedule-request-identity": "packages/core/test/continuous-progress-scheduler.test.ts"
   },
   "coverage": {
     "performance": [
@@ -673,5 +675,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "41153d2dc8129acbb77e36ccb7abd807451e04d26382331e58a651eee06e2ecd"
+  "revision": "e7fc1b998e33f51760b6741ed3ae19de5ffc172b390e430a28bb170ab8fbe4e5"
 }

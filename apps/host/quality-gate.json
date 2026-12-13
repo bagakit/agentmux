@@ -69,7 +69,8 @@
     "context-message-resource": "apps/host/test/context-message-resource.test.ts",
     "human-cli-resource": "apps/host/test/human-cli-resource.test.ts",
     "human-collection-retry": "apps/host/test/human-collection-retry.test.ts",
-    "automation-batch-authority": "apps/host/test/automation-batch-authority.test.ts"
+    "automation-batch-authority": "apps/host/test/automation-batch-authority.test.ts",
+    "manual-automation-cost": "apps/host/test/manual-automation-cost.test.ts"
   },
   "coverage": {
     "performance": [
@@ -121,7 +122,8 @@
       "native-mesh-space-directory",
       "project-directory-binding",
       "project-search-budget",
-      "topic-document-budget"
+      "topic-document-budget",
+      "manual-automation-cost"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -133,5 +135,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "9a9b3316ddaac5a4228f43b7e1f404d701e0db2537aa65d718468e16273a8b59"
+  "revision": "52d493d9b81266c81442769cf9f38362b14a4c9d0f245023678be5a51a216fd3"
 }
