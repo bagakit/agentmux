@@ -2,7 +2,7 @@ import { fixturePath } from './helpers/fixture-values.js'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
@@ -95,7 +95,7 @@ it('actual ACP status accepts working/waiting/done independently of raw tool act
   let emit!: (event: AgentMuxAcpEvent) => void
   let closed = 0
   await h.inner.acp.bind(sid, { adapterId: 'history-adapter', sessionId: 'history-native',
-    onEvent: listener => { emit = listener; return () => {} }, respondPermission: async () => {}, close: async () => { closed++ } })
+    onEvent: listener => { emit = listener; return () => {} }, respondPermission: async () => {}, close: async () => { closed++ } }, h.current().run)
   const feed = async (state: 'working' | 'waiting' | 'done') => {
     emit({ type: 'status', state })
     await (h.inner.acp as unknown as { bindings: Map<string, { eventTail: Promise<void> }> }).bindings.get(sid)!.eventTail
@@ -126,9 +126,9 @@ it('true FileStore I/O failure preserves the first accepted identity/time throug
   const typed = (await h.history()).filter(item => item.activityState)
   expect(typed.map(item => [item.id, item.createdAt])).toEqual([[accepted.id, 100], [h.current().activityCommit!.latest.id, 200]])
   expect(projectAgentWorkHistory(typed).segments[0]).toMatchObject({ startAt: 100, endAt: 200 })
-  const before = await readFile(h.timelinePath, 'utf8')
+  const before = await h.store.readCapturedHistory(sid, { afterSequence: 0 })
   await h.hook('beforeSubmitPrompt', 'failed-working')
-  expect(await readFile(h.timelinePath, 'utf8')).toBe(before)
+  expect(await h.store.readCapturedHistory(sid, { afterSequence: 0 })).toEqual(before)
 })
 
 it('already committed older native receipt cannot roll back latest done after its pending slot was cleared', async () => {
@@ -228,15 +228,19 @@ it('committed old working replay under a now-unreadable Timeline preserves done 
   const clock = vi.spyOn(Date, 'now').mockReturnValue(100)
   const h = await fileHarness()
   await h.hook('beforeSubmitPrompt', 'committed-working')
+  const id = h.current().activityCommit!.latest.id
   clock.mockReturnValue(200); await h.hook('stop', 'committed-done')
-  const bytes = await readFile(h.timelinePath)
-  await rm(h.timelinePath); await mkdir(h.timelinePath)
-  clock.mockReturnValue(900); await h.hook('beforeSubmitPrompt', 'committed-working')
-  expect(h.current().semanticStatus).toMatchObject({ state: 'done', observedAt: 200, stateEnteredAt: 200 })
-  expect(h.current().activityCommit?.latest.activityState).toMatchObject({ boundary: 'history-gap' })
-  await h.hook('beforeSubmitPrompt', 'committed-working')
-  expect(h.current().semanticStatus?.state).toBe('done')
-  await rm(h.timelinePath, { recursive: true }); await writeFile(h.timelinePath, bytes)
+  const db = new DatabaseSync(h.path)
+  const update = db.prepare('UPDATE captured_record_versions SET item_json=? WHERE session_id=? AND record_id=?')
+  const body = db.prepare('SELECT item_json FROM captured_record_versions WHERE session_id=? AND record_id=?').get(sid, id)!.item_json
+  try {
+    expect(update.run('null', sid, id).changes).toBe(1)
+    clock.mockReturnValue(900); await h.hook('beforeSubmitPrompt', 'committed-working')
+    expect(h.current().semanticStatus).toMatchObject({ state: 'done', observedAt: 200, stateEnteredAt: 200 })
+    expect(h.current().activityCommit?.latest.activityState).toMatchObject({ boundary: 'history-gap' })
+    await h.hook('beforeSubmitPrompt', 'committed-working')
+    expect(h.current().semanticStatus?.state).toBe('done')
+  } finally { update.run(body!, sid, id); db.close() }
   await h.hook('beforeSubmitPrompt', 'committed-working')
   const history = await h.history()
   expect(history.filter(item => item.activityState && 'state' in item.activityState && item.activityState.state === 'working').map(item => item.createdAt)).toEqual([100])
@@ -249,7 +253,7 @@ it('history I/O does not close an actual ACP binding or reject accepted done', a
   let emit!: (event: AgentMuxAcpEvent) => void
   let closed = 0
   await h.inner.acp.bind(sid, { adapterId: 'history-adapter', sessionId: 'history-native',
-    onEvent: listener => { emit = listener; return () => {} }, respondPermission: async () => {}, close: async () => { closed++ } })
+    onEvent: listener => { emit = listener; return () => {} }, respondPermission: async () => {}, close: async () => { closed++ } }, h.current().run)
   for (const state of ['working', 'done'] as const) {
     emit({ type: 'status', state })
     await (h.inner.acp as unknown as { bindings: Map<string, { eventTail: Promise<void> }> }).bindings.get(sid)!.eventTail
@@ -260,7 +264,7 @@ it('history I/O does not close an actual ACP binding or reject accepted done', a
   expect(h.current().activityCommit?.pending?.createdAt).toBe(100)
 })
 
-it('status has an independent 200-entry budget under both tool and input floods, within the original JSONL', () => {
+it('status has an independent 200-entry budget under both tool and input floods', () => {
   expect(MAX_AGENT_TIMELINE_STATUS_ITEMS).toBe(200)
   let history = [observation('working', 100, 'working'), observation('done', 200, 'done', 'working')]
   for (let i = 0; i < 250; i++) for (const kind of ['user_message', 'tool_call'] as const) {
@@ -279,20 +283,48 @@ it('status has an independent 200-entry budget under both tool and input floods,
   expect(projectAgentWorkHistory(history).coverage).toMatchObject({ recorded: true, truncated: true, gaps: true })
 })
 
-it('typed JSONL metadata survives fresh store reads and original compaction, without changing the 1MiB/8MiB caps', async () => {
+it('typed legacy JSONL survives handover, recent window rotation and fresh reads, while invalid originals remain rejected', async () => {
   const h = await fileHarness()
   const work = observation('durable-work', 100, 'working')
   const done = observation('durable-done', 200, 'done', work.id)
-  await h.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: work })
-  await h.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: done })
-  for (let i = 0; i < 260; i++) await h.store.applyTimelineMutation({ type: 'append', agentSessionId: sid,
-    item: { id: `tool-${i}`, agentSessionId: sid, kind: 'tool_call', source: 'acp', status: 'complete', title: 'Tool', createdAt: 300, updatedAt: 300 } })
+  await mkdir(dirname(h.timelinePath), { recursive: true })
+  const tools = Array.from({ length: 260 }, (_, i) => ({ id: `tool-${i}`, agentSessionId: sid,
+    kind: 'tool_call', source: 'acp', status: 'complete', title: 'Tool', createdAt: 300, updatedAt: 300 }))
+  await writeFile(h.timelinePath, JSON.stringify({ version: 3, agentSessionId: sid, revision: 262, items: [work, done, ...tools] }))
+  const first = await h.store.loadTimeline(sid)
+  expect(first.items.filter(item => item.kind === 'tool_call')).toHaveLength(200)
   const restarted = new AgentMuxFileAgentSessionStore(h.path)
   expect(projectAgentWorkHistory((await restarted.loadTimeline(sid)).items).segments[0]).toMatchObject({ startAt: 100, endAt: 200 })
-  expect(JSON.parse((await readFile(h.timelinePath, 'utf8')).split('\n')[0]!).items.some((item: AgentTimelineItem) => item.activityState)).toBe(true)
-  await writeFile(h.timelinePath, Buffer.alloc(8 * 1024 * 1024 + 1))
-  await expect(restarted.loadTimeline(sid)).rejects.toMatchObject({ code: 'INVALID_AGENT_TIMELINE_STORE' })
+  expect((await restarted.readCapturedHistory(sid, { recordId: done.id })).records[0]?.item).toStrictEqual(done)
+  const invalid = await fileHarness()
+  await mkdir(dirname(invalid.timelinePath), { recursive: true })
+  const rejected = JSON.stringify({ version: 3, agentSessionId: 'different', revision: 0, items: [] }).padEnd(8 * 1024 * 1024 + 1)
+  await writeFile(invalid.timelinePath, rejected)
+  await expect(invalid.store.loadTimeline(sid)).rejects.toMatchObject({ code: 'INVALID_AGENT_TIMELINE_STORE' })
+  expect(await readFile(invalid.timelinePath, 'utf8')).toBe(rejected)
   await expect(restarted.compareAndSwap(h.current(), { ...h.current(), hookToken: 'x'.repeat(1024 * 1024) })).rejects.toBeTruthy()
+})
+
+it('keeps the last accepted task and delivery across repeated connection boundaries without reporting a new completion', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100)
+  const h = await fileHarness()
+  const row = async () => (await new AgentMuxFileAgentSessionStore(h.path).readSessionDirectory('local'))[0]
+  await h.hook('beforeSubmitPrompt', 'first')
+  clock.mockReturnValue(200); await h.hook('stop', 'first-done')
+  clock.mockReturnValue(300); await h.hook('beforeSubmitPrompt', 'second')
+  for (let turn = 0; turn < 3; ++turn) {
+    await h.inner.persistActivityBoundary(h.current(), 'lost', 310 + turn * 2)
+    await h.inner.persistActivityBoundary(h.current(), 'restored', 311 + turn * 2)
+  }
+  expect(await row()).toMatchObject({ retainedTaskActivityAt: 300, retainedTaskCompletedAt: 200 })
+  expect(h.current().activityCommit?.latest.activityState).toMatchObject({ boundary: 'restored' })
+  expect(h.client.agentSession(sid).semanticStatus).toMatchObject({ state: 'working', stateEnteredAt: 300 })
+  expect(h.client.agentSession(sid)).not.toHaveProperty('activityCommit')
+  clock.mockReturnValue(400); await h.hook('stop', 'second-done')
+  await h.inner.persistActivityBoundary(h.current(), 'lost', 450)
+  expect(await row()).toMatchObject({ retainedTaskActivityAt: 400, retainedTaskCompletedAt: 400 })
+  expect((await h.history()).filter(item => item.activityState && 'state' in item.activityState && item.activityState.state === 'done')
+    .map(item => item.createdAt)).toEqual([200, 400])
 })
 
 it('actual process end closes its exact Run, while lost/restored never invent completion or working continuation', async () => {
@@ -327,7 +359,8 @@ it('bounded pending metadata reveals an unretained intermediate state instead of
   const h = await fileHarness(); await mkdir(h.timelinePath, { recursive: true })
   await h.hook('beforeSubmitPrompt', 'work-1'); clock.mockReturnValue(200); await h.hook('stop', 'done-1')
   clock.mockReturnValue(300); await h.hook('beforeSubmitPrompt', 'work-2'); clock.mockReturnValue(400); await h.hook('stop', 'done-2')
-  expect(Object.keys(h.current().activityCommit!)).toEqual(['latest', 'latestCommitted', 'pending'])
+  expect(Object.keys(h.current().activityCommit!)).toEqual(['latest', 'latestCommitted', 'pending', 'priorTasks'])
+  expect(h.current().activityCommit!.priorTasks!.map(observation => observation.createdAt)).toEqual([300, 200])
   await rm(h.timelinePath, { recursive: true }); clock.mockReturnValue(999); await h.hook('beforeSubmitPrompt', 'work-1')
   const projection = projectAgentWorkHistory(await h.history())
   expect(projection.segments[0]).toMatchObject({ startAt: 100, endAt: null, end: 'unknown' })

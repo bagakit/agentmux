@@ -67,3 +67,16 @@ describe('Agent time evidence', () => {
     expect(projectAgentTimelineTimes(target, undefined, { state: 'working', source: 'native-rpc', stateEnteredAt: 250, aggregateActivityAt: 400 }, now).lastActivityAt).toBe(400)
   })
 })
+
+it('keeps the last confirmed completion independent of fresh work, recovery and foreign records', () => {
+  const run = { runId: 'first' }
+  const done = item('done', { kind: 'lifecycle', source: 'native-transcript', activityState: { run, state: 'done', stateEnteredAt: 250 } })
+  const records = [done, { ...done, agentSessionId: 'other', activityState: { run, state: 'done' as const, stateEnteredAt: 950 } },
+    item('restored', { kind: 'lifecycle', activityState: { run, boundary: 'restored' }, createdAt: 900 }),
+    item('reply', { createdAt: 800 }), item('system', { kind: 'lifecycle', source: 'agentmux', activityState: { run, state: 'done', stateEnteredAt: 900 } })]
+  expect(read(records)).toMatchObject({ lastActivityAt: 800, lastCompletedAt: 250 })
+  expect(read(records, 'other-host').lastCompletedAt).toBeUndefined()
+  expect(projectAgentTimelineTimes(target, undefined, { state: 'done', source: 'native-rpc', stateEnteredAt: 350, aggregateActivityAt: 900 }, now))
+    .toMatchObject({ lastActivityAt: 900, lastCompletedAt: 350 })
+  expect(projectAgentTimelineTimes(target, undefined, { state: 'done', source: 'native-hook', stateEnteredAt: now + 2 }, now).lastCompletedAt).toBeUndefined()
+})

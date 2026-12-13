@@ -55,6 +55,7 @@ type Internals = {
   screenEvidence: AgentScreenEvidenceStore
   acceptHookEvent(envelope: NativeHookEnvelope, signal: AbortSignal): Promise<void>
   acceptKernelEvent(event: CtxmuxAdapterEvent): void
+  persistActivityBoundary(session: AgentMuxStoredAgentSession, boundary: 'lost' | 'restored', at: number): Promise<void>
 }
 
 async function harness(initial = session(), store: AgentMuxAgentSessionStore = new AgentMuxMemoryAgentSessionStore(), seed = true) {
@@ -230,6 +231,47 @@ it('first typed claim invalidates idle evidence before payload and retry does no
   await h.submit('first-execution')
   expect(h.client.agentSession('entry-agent').semanticStatus?.stateEnteredAt).toBe(reshapeFixtureEpoch(0, 0, 3_000))
   expect(h.writes.map((input) => input.data)).toEqual(['\u001b[200~hello\u001b[201~', '\r'])
+})
+
+it.each(['Hook', 'ACP'] as const)('%s retains a distinct direct done after typed input without counting repeated deliveries', async protocol => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+  const h = await harness()
+  const sid = 'entry-agent'
+  let emit!: (event: AgentMuxAcpEvent) => void
+  if (protocol === 'ACP') {
+    await h.inner.acp.bind(sid, { adapterId: 'entry-adapter', sessionId: 'native-entry',
+      onEvent: listener => { emit = listener; return () => {} }, respondPermission: async () => {}, close: async () => {}
+    }, h.client.agentSession(sid).run)
+  }
+  const finish = async (at: number, receipt: string) => {
+    clock.mockReturnValue(at)
+    if (protocol === 'Hook') return h.feed('Stop', receipt)
+    emit({ type: 'status', state: 'done' })
+    await (h.inner.acp as unknown as { bindings: Map<string, { eventTail: Promise<void> }> }).bindings.get(sid)!.eventTail
+  }
+  const deliveries = async () => (await h.client.sessionTimeline(sid)).items.flatMap(({ activityState }) =>
+    activityState && 'state' in activityState && activityState.state === 'done' ? [activityState.stateEnteredAt] : [])
+  await finish(1_000, 'first')
+  await finish(1_500, 'first-repeat')
+  expect(await deliveries()).toEqual([1_000])
+  clock.mockReturnValue(2_000)
+  await h.submit('second-turn')
+  expect((await h.stored()).semanticStatus?.idleEvidenceConsumed).toBe(true)
+  await finish(3_000, 'second')
+  await finish(3_500, 'second-repeat')
+  expect((await h.stored()).semanticStatus).toMatchObject({ state: 'done', stateEnteredAt: 3_000, observedAt: 3_500 })
+  expect(await deliveries()).toEqual([1_000, 3_000])
+  if (protocol === 'Hook') {
+    clock.mockReturnValue(3_600)
+    await h.submit('third-turn')
+    await finish(3_700, 'first')
+    expect((await h.stored()).semanticStatus?.idleEvidenceConsumed).toBe(true)
+    expect(await deliveries()).toEqual([1_000, 3_000])
+  }
+  await h.inner.persistActivityBoundary(await h.stored(), 'lost', 4_000)
+  await h.inner.persistActivityBoundary(await h.stored(), 'restored', 4_100)
+  expect((await h.stored()).activityCommit?.priorTasks?.map(item => item.createdAt)).toEqual([3_000])
+  expect(await h.store.readSessionDirectory('local')).toMatchObject([{ retainedTaskActivityAt: 3_000, retainedTaskCompletedAt: 3_000 }])
 })
 
 it('a failed typed input leaves unknown idle evidence without claiming working or acceptance', async () => {
