@@ -61,8 +61,6 @@ const Disclosure = semanticIconComponent('navigation.disclosure')
 const History = semanticIconComponent('object.history')
 const Participant = semanticIconComponent('object.user')
 const Agent = semanticIconComponent('object.agent')
-const Activity = semanticIconComponent('object.activity')
-const Schedule = semanticIconComponent('object.schedule')
 const ZoomIn = semanticIconComponent('action.zoom-in')
 const ZoomOut = semanticIconComponent('action.zoom-out')
 const Expand = semanticIconComponent('layout.expand')
@@ -928,9 +926,6 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       data-goal-observed-activity={activity ? true : undefined} data-goal-planned-period={row.planned ? true : undefined}
       data-outside={outside || undefined} tabIndex={row.planned ? 0 : undefined}
       style={{ left: `${clipStart}%`, width: `${clipWidth}%`, '--clip-inset': `${inset}px` } as CSSProperties} role="img" aria-label={clipTitle} title={clipTitle}>
-      <span className="goal-execution-time__clip-heading">
-        {activity ? <Activity aria-hidden="true" size={12} /> : <Schedule aria-hidden="true" size={12} />}
-      </span>
       <span className="goal-execution-time__clip-copy" dir="auto">{activity?.request ?? timelineExcerpt(demand.title)}</span>
     </span>
     // Historical attempts have their own worker. Never relabel one with the

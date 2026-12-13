@@ -75,7 +75,6 @@ const TRACK_HEIGHT = 38
 const ThemeStatusPresenceRunningIcon = semanticIconComponent('status.presence-running')
 const ThemeConversationMixedIcon = semanticIconComponent('conversation.mixed')
 const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
-const ThemeObjectActivityIcon = semanticIconComponent('object.activity')
 const ThemeFileImageIcon = semanticIconComponent('file.image')
 const ThemeObjectHistoryIcon = semanticIconComponent('object.history')
 const ThemeActionLocateIcon = semanticIconComponent('action.locate')
@@ -332,16 +331,17 @@ function FocusWorkLabel({ end, cue, insets }: {
   insets: { left: number; right: number; captionBelow?: boolean } | undefined
   end: FocusWorkInterval['end']; cue?: FocusClip | undefined
 }) {
-  const Icon = !cue ? ThemeObjectActivityIcon : cue.source === 'Query' ? ThemeConversationIncomingIcon
-    : cue.source === 'Reply' ? ThemeConversationOutgoingIcon : ThemeFileImageIcon
-  const fallback = end === 'current' ? 'Working' : end === 'observation-gap' ? 'Observation gap' : end === 'unknown' ? 'End unknown' : 'Work observed'
+  // A quiet band already says "work observed". Preserve explicit uncertainty
+  // and ongoing work without putting a source badge in front of every title.
+  const text = cue?.text ?? (end === 'current' ? 'Working' : end === 'observation-gap' ? 'Observation gap' : end === 'unknown' ? 'End unknown' : null)
+  if (!text && !cue?.frames?.length) return null
   const { captionBelow, ...offsets } = insets ?? {}
-  const caption = <span aria-hidden="true" className="recent-focus__clip-body">
-    {cue?.image && !cue.frames && <ThemeFileImageIcon size={12} />}<span dir="auto">{cue?.text ?? fallback}</span>
+  const caption = text && <span aria-hidden="true" className="recent-focus__clip-body">
+    {cue?.image && !cue.frames && <ThemeFileImageIcon size={12} />}<span dir="auto">{text}</span>
   </span>
   return <>
     <span className="recent-focus__work-label" aria-hidden="true" style={offsets} data-film={!!cue?.frames?.length || undefined} data-caption-below={captionBelow}>
-      {!captionBelow && <><span className="recent-focus__clip-header"><Icon size={11} /></span>{caption}</>}
+      {!captionBelow && caption}
       {cue?.frames?.length ? <TimelineFilmStrip frames={cue.frames} cover={cue.cover} /> : null}
     </span>
     {captionBelow && caption}
@@ -542,7 +542,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     if (insets && clip && !clip.attachmentOnly) {
       const pixels = width * scaleWidth / 100
       const gap = pixels - insets.left - insets.right
-      if (pixels >= 52 && gap < (clip.cover ? 150 : 100)) return { ...insets, captionBelow: true }
+      if (pixels >= 52 && gap < (clip.cover ? 126 : 76)) return { ...insets, captionBelow: true }
     }
     return insets
   }

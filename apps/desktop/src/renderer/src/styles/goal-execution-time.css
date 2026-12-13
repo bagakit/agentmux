@@ -106,10 +106,9 @@
 }
 .goal-execution-time__key--live::before {
   background: color-mix(in srgb, var(--green) 23%, var(--surface-2));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 64%, transparent);
 }
 .goal-execution-time__key--planned::before {
-  border: 1px dashed color-mix(in srgb, var(--blue) 78%, var(--line));
+  border-top: 1px dashed color-mix(in srgb, var(--blue) 78%, var(--line));
   background: color-mix(in srgb, var(--blue) 8%, transparent);
 }
 .goal-execution-time--empty {

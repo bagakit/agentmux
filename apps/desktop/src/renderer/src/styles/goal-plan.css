@@ -334,61 +334,38 @@
   container: goal-clip / inline-size;
   box-sizing: border-box;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--clip-tint) 58%, var(--line));
   border-radius: 5px;
-  background: color-mix(in srgb, var(--clip-tint) 12%, var(--goal-time-row-surface));
+  background: color-mix(in srgb, var(--clip-tint) 20%, var(--goal-time-row-surface));
   color: var(--text);
   font: 480 var(--fs-meta)/17px var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 .goal-execution-time__track-open .goal-execution-time__clip {
-  transition: box-shadow var(--dur-fast), background-color var(--dur-fast);
+  transition: background-color var(--dur-fast);
 }
-.goal-execution-time__track-open:hover .goal-execution-time__clip,
+.goal-execution-time__track-open:is(:hover, :focus-visible) .goal-execution-time__clip,
 .goal-execution-time__row:has(.goal-execution-time__task:is(:hover, :focus-visible)) .goal-execution-time__clip {
-  background: color-mix(in srgb, var(--clip-tint) 20%, var(--goal-time-row-surface));
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--clip-tint) 20%, transparent);
+  background: color-mix(in srgb, var(--clip-tint) 30%, var(--goal-time-row-surface));
 }
 .goal-execution-time__planned {
   --clip-tint: color-mix(in srgb, var(--blue) 66%, var(--text-3));
-  border-style: dashed;
-}
-.goal-execution-time__clip-heading {
-  display: flex;
-  align-items: center;
-  flex: none;
-  padding-inline-start: calc(6px + var(--clip-inset));
-  color: color-mix(in srgb, var(--clip-tint) 58%, var(--text));
+  background: color-mix(in srgb, var(--clip-tint) 12%, var(--goal-time-row-surface));
+  border-top: 1px dashed color-mix(in srgb, var(--clip-tint) 72%, transparent);
 }
 .goal-execution-time__clip:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .goal-execution-time__clip-copy {
   display: block;
   overflow: hidden;
-  padding-inline: 5px 7px;
+  padding-inline: calc(var(--clip-inset) + 7px) 7px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.goal-execution-time__clip[data-outside] .goal-execution-time__clip-heading {
-  flex: 1;
-  justify-content: center;
-  padding-inline: var(--clip-inset) 0;
-}
 .goal-execution-time__clip[data-outside] .goal-execution-time__clip-copy { display: none; }
 @container goal-clip (width < 72px) {
-  .goal-execution-time__clip:not([data-outside]) .goal-execution-time__clip-heading { display: none; }
   .goal-execution-time__clip-copy { padding-inline: calc(var(--clip-inset) + 3px) 3px; }
 }
 @container goal-clip (width < 32px) {
   .goal-execution-time__clip-copy { display: none; }
-  .goal-execution-time__clip:not([data-outside]) .goal-execution-time__clip-heading {
-    display: flex;
-    flex: 1;
-    justify-content: center;
-    padding-inline: var(--clip-inset) 0;
-  }
-}
-@container goal-clip (width < 14px) {
-  .goal-execution-time__clip-heading svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .goal-plan__assignments button,

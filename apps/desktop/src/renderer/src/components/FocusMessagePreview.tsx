@@ -235,26 +235,9 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
     <header>{!interactive && speaker ? <FocusSpeakerAvatar speaker={speaker} identity={described!} size={20} /> : <ThemeObjectConversationIcon size={14} aria-hidden="true" />}<strong>{interactive ? reader ? 'Conversation records' : targetName : described?.name ?? 'Input'}</strong>
       {!interactive ? <span className="recent-focus__author-kind">{roleName}</span> : null}
       {interactive ? <button type="button" className="icon-button" aria-label="Close message" onClick={event => closePreview(event.detail === 0)}><ThemeActionCloseIcon size={12} /></button> : null}</header>
-    {reader ? <div className="recent-focus__input-reader">
-      <div className="recent-focus__record-controls">
-      {!reader.selectionOnly ? <><label>Context <select aria-label="Conversation records Context" value={reader.contextId ?? ''} onChange={event => reader.onContext(event.target.value)}><option value="" disabled>Choose a Context</option>{reader.contexts.map(context => <option key={context.id} value={context.id} title={context.details}>{context.name} · {context.workspaceName}</option>)}</select></label>
-      </> : null}
-      <FocusSourceStatus reader={reader} />
-      {!reader.selectionOnly && (reader.onMoreSources || reader.sourceError) ? <div className="recent-focus__input-actions">{reader.onMoreSources ? <button type="button" onClick={reader.onMoreSources}>Show more record sources</button> : null}{reader.sourceError && reader.onRefreshSources ? <button type="button" onClick={reader.onRefreshSources}>Retry record sources</button> : null}</div> : null}
-      {!reader.selectionOnly ? <div className="recent-focus__input-actions"><button type="button" disabled={reader.loading || !reader.canContinue} onClick={reader.onContinue}>Read earlier records</button><button type="button" disabled={reader.loading} onClick={reader.onRefresh}>{reader.windowFrozen ? 'Read latest records' : 'Refresh source'}</button></div> : null}
-      </div>
-      <FocusRecordBrowser key={reader.selectionOnly ? JSON.stringify([reader.scope, anchor.dataset.messageId]) : reader.scope}
-        messages={reader.messages} selectedId={reader.selectionOnly ? message?.id : reader.selectedId}
-        describeSpeaker={reader.selectionOnly ? describeSpeaker : reader.describeSpeaker} onMessage={reader.onMessage} time={time} />
-      {!reader.loading && reader.messages.length === 0 ? <p>No conversation records read in this view. Coverage may be incomplete.</p> : null}
-    </div> : null}
-    {expanded && !message ? <div className="recent-focus__record-empty">
-      {reader.messages.length ? <RecordLinks reader={reader} describe={reader.selectionOnly ? describeSpeaker : reader.describeSpeaker} time={time} /> : <>
-        <ThemeObjectConversationIcon size={30} aria-hidden="true" />
-        <strong>{reader.loading ? 'Reading messages…' : 'No records loaded'}</strong>
-        <span>{reader.loading ? reader.coverage : 'Choose a Context or refresh its source.'}</span>
-      </>}
-    </div> : null}
+    {reader && <FocusRecordBrowser key={reader.selectionOnly ? JSON.stringify([reader.scope, anchor.dataset.messageId]) : reader.scope}
+      reader={reader} overview={expanded && !message} selectedId={reader.selectionOnly ? message?.id : reader.selectedId}
+      describeSpeaker={reader.selectionOnly ? describeSpeaker : reader.describeSpeaker} time={time} />}
     {message ? !interactive ? <>
       <p className="recent-focus__message-caption">{message.role === 'observation' ? `${COLLECTED_REPLY_TITLE} · ` : system ? 'System record in ' : reply ? 'Reply in ' : <><ThemeConversationOutgoingIcon size={11} role="img" aria-hidden="false" aria-label="To" /> </>}{targetName}</p>
       <p className="recent-focus__message-excerpt">{message.content.trim() || (resources.length ? resources.join(' · ') : system ? 'System message has no recorded text' : 'Input has no recorded text')}</p>
@@ -268,7 +251,7 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
         <strong>{described!.name}</strong><FocusRelationKey kind="communication" />
         <strong>{targetName}</strong>
       </div>}
-    <p className="recent-focus__message-caption">{reply || system ? 'In' : 'To'} {targetName} · {roleName} · {describeConversationRecordSource(message).caption}{message.recordedAt === undefined || !Number.isFinite(message.recordedAt) ? ' · Record time unknown' : ''}</p>
+    <p className="recent-focus__message-caption" title={describeConversationRecordSource(message).title}>{reply || system ? 'In' : 'To'} {targetName} · {roleName}{message.recordedAt === undefined || !Number.isFinite(message.recordedAt) ? ' · Record time unknown' : ''}</p>
     {agent ? <details className="recent-focus__sender-details"><summary>Sender Context · {sender?.name ?? 'Unavailable'}</summary><dl className="recent-focus__sender">
       <dt>Sender</dt><dd>{sender?.name ?? 'Context unavailable'}<small title={authorId}>{authorId}</small></dd>
       <dt>Current project</dt><dd>{project ?? 'Not recorded'}</dd>
@@ -313,6 +296,7 @@ function FocusSourceStatus({ reader }: { reader: FocusMessageReader }) {
     <summary>Source details<span role="status" data-issue={!!issue || undefined}>
       {reader.loading ? 'Reading…' : issue ?? (reader.windowFrozen ? 'Earlier records' : 'Loaded window')}
     </span></summary>
+    {(reader.onMoreSources || reader.sourceError) ? <div className="recent-focus__input-actions">{reader.onMoreSources ? <button type="button" onClick={reader.onMoreSources}>Show more record sources</button> : null}{reader.sourceError && reader.onRefreshSources ? <button type="button" onClick={reader.onRefreshSources}>Retry record sources</button> : null}</div> : null}
     <div className="recent-focus__source-info">
     {details && <p>{details}</p>}
     {reader.sourceCoverage && <p className="recent-focus__input-coverage">{reader.sourceCoverage}</p>}
@@ -324,36 +308,58 @@ function FocusSourceStatus({ reader }: { reader: FocusMessageReader }) {
   </details>
 }
 
-// Use only existing row addresses for navigation. The pinned message may
-// belong to an older partition, so absence in this list means no neighbours.
-function RecordLinks({ reader, selected, describe, time }: {
+type RecordLink = { item: ConversationRecord; text: string }
+
+function recordLink(item: ConversationRecord) {
+  if (!item.speaker) return
+  const text = focusPeerExcerpt(item) ?? focusClipCues([item], item.agentSessionId)[0]?.text
+  return text ? { item, text } : undefined
+}
+
+// Apply the limit to eligible excerpts, not raw rows. A tail of service events
+// must not displace the last readable conversation. No additional pages or media.
+function recordOverview(messages: readonly ConversationRecord[]) {
+  const peers: RecordLink[] = [], recent: RecordLink[] = []
+  const limit = 5
+  for (let i = messages.length - 1; i >= 0 && peers.length < limit; --i) {
+    const item = messages[i]!
+    const group = focusMessageVoice(item) === 'a2a' ? peers : recent
+    if (group.length >= limit) continue
+    const link = recordLink(item)
+    if (link) group.push(link)
+  }
+  return [
+    { title: 'Other agents', links: peers },
+    { title: 'Recent messages', links: recent.slice(0, limit - peers.length) }
+  ]
+}
+
+// Never cross the pinned record's original source when showing nearby rows.
+function RecordLinks({ reader, selected, describe, time, messages = reader.messages }: {
   reader: FocusMessageReader; selected?: ConversationRecord; describe: FocusDescribeSpeaker; time: FocusTimeFormatters
+  messages?: readonly ConversationRecord[]
 }) {
-  const { messages } = reader
   const selectedId = reader.selectionOnly ? selected?.id : reader.selectedId
-  const result = useMemo(() => {
-    const index = selected ? messages.findIndex(item => item.id === selected.id &&
+  const groups = useMemo(() => {
+    if (!selected) return recordOverview(messages)
+    const index = messages.findIndex(item => item.id === selected.id &&
       item.agentSessionId === selected.agentSessionId && item.executionHostId === selected.executionHostId &&
-      item.sourceHostId === selected.sourceHostId) : -1
-    if (selected && (index < 0 || selectedId !== selected.id)) return
-    const peers = selected ? [] : messages.filter(item => focusMessageVoice(item) === 'a2a')
-    const candidates = selected ? messages.slice(Math.max(0, index - 2), index + 3).filter(item => item !== messages[index])
-      : (peers.length ? peers : messages).slice(-5).reverse()
-    const links = candidates.flatMap(item => {
-      if (!item.speaker) return []
-      const text = focusPeerExcerpt(item) ?? focusClipCues([item], item.agentSessionId)[0]?.text
-      return text ? [{ item, text }] : []
+      item.sourceHostId === selected.sourceHostId)
+    if (index < 0 || selectedId !== selected.id) return []
+    const links = messages.slice(Math.max(0, index - 2), index + 3).flatMap(item => {
+      if (item === messages[index] || item.agentSessionId !== selected.agentSessionId ||
+          item.executionHostId !== selected.executionHostId || item.sourceHostId !== selected.sourceHostId) return []
+      return recordLink(item) ?? []
     })
-    return { links, title: selected ? 'Nearby records' : peers.length ? 'Other agents' : 'Recent messages' }
+    return [{ title: 'Nearby records', links }]
   }, [messages, selectedId, selected])
-  if (!result?.links.length) return selected ? null : <strong>Select a record to read the original</strong>
-  return <section className="recent-focus__record-links">
-    <h3>{result.title}</h3>
-    {result.links.map(({ item, text }) => {
+  if (!groups.some(group => group.links.length)) return selected ? null : <strong>Select a record to read the original</strong>
+  return <>{groups.map(({ title, links }) => links.length > 0 && <section key={title} className="recent-focus__record-links">
+    <h3>{title}</h3>
+    {links.map(({ item, text }) => {
       const speaker = item.speaker!, identity = describe(speaker)
       return <button type="button" key={item.id} data-link-id={item.id} onClick={event => {
-        // Both the overview and the old record unmount on selection. Keep focus
-        // on the stable reader so Escape can still return to the original trigger.
+        // The link unmounts on selection. Keep Escape returning to the original trigger.
         event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true })
         reader.onMessage(item)
       }}>
@@ -363,14 +369,17 @@ function RecordLinks({ reader, selected, describe, time }: {
         <span dir="auto">{text}</span>
       </button>
     })}
-  </section>
+  </section>)}</>
 }
 
-function FocusRecordBrowser(props: Parameters<typeof FocusRecordList>[0]) {
+function FocusRecordBrowser({ reader, overview, selectedId, describeSpeaker, time }: {
+  reader: FocusMessageReader; overview: boolean; selectedId: string | undefined
+  describeSpeaker: FocusDescribeSpeaker; time: FocusTimeFormatters
+}) {
   const [query, setQuery] = useState('')
   const [peers, setPeers] = useState(false)
   const needle = query.trim().toLocaleLowerCase()
-  const { messages, describeSpeaker } = props
+  const { messages } = reader
   const results = useMemo(() => !needle && !peers ? messages : messages.filter(item => {
     const speaker = item.speaker
     if (peers && focusMessageVoice(item) !== 'a2a') return false
@@ -378,18 +387,34 @@ function FocusRecordBrowser(props: Parameters<typeof FocusRecordList>[0]) {
       (speaker.id.toLocaleLowerCase().includes(needle) || describeSpeaker(speaker).name.toLocaleLowerCase().includes(needle))
   }), [messages, needle, peers, describeSpeaker])
   return <>
-    <div className="recent-focus__record-search">
-      <input type="search" aria-label="Search loaded records" placeholder="Search text or sender" value={query}
-        onChange={event => setQuery(event.currentTarget.value)} />
-      <button type="button" aria-pressed={peers} onClick={() => setPeers(!peers)}>Other agents</button>
-      <span role="status">{results.length} / {messages.length}</span>
+    <div className="recent-focus__input-reader" data-single-result={results.length === 1 || undefined}>
+      {!reader.selectionOnly ? <select aria-label="Conversation records Context" value={reader.contextId ?? ''} onChange={event => reader.onContext(event.target.value)}><option value="" disabled>Choose a Context</option>{reader.contexts.map(context => <option key={context.id} value={context.id} title={context.details}>{context.name} · {context.workspaceName}</option>)}</select> : null}
+      <div className="recent-focus__record-search">
+        <input type="search" aria-label="Search loaded records" placeholder="Search text or sender" value={query}
+          onChange={event => setQuery(event.currentTarget.value)} />
+        <button type="button" aria-pressed={peers} onClick={() => setPeers(!peers)}>Other agents</button>
+        <span role="status">{results.length} / {messages.length}</span>
+      </div>
+      {messages.length && !results.length ? <p role="status">No matches in loaded records.</p> : null}
+      <FocusRecordList messages={results} selectedId={selectedId} describeSpeaker={describeSpeaker} onMessage={reader.onMessage} time={time} />
+      {!reader.loading && !messages.length ? <p>No conversation records read in this view. Coverage may be incomplete.</p> : null}
+      <div className="recent-focus__record-controls">
+        <FocusSourceStatus reader={reader} />
+        {!reader.selectionOnly ? <div className="recent-focus__input-actions"><button type="button" disabled={reader.loading || !reader.canContinue} onClick={reader.onContinue}>Read earlier records</button><button type="button" disabled={reader.loading} onClick={reader.onRefresh}>{reader.windowFrozen ? 'Read latest records' : 'Refresh source'}</button></div> : null}
+      </div>
     </div>
-    {messages.length && !results.length ? <p role="status">No matches in loaded records.</p> : null}
-    <FocusRecordList {...props} messages={results} />
+    {overview && <div className="recent-focus__record-empty">
+      {results.length ? <RecordLinks reader={reader} messages={results} describe={describeSpeaker} time={time} /> :
+        messages.length ? <strong>No matching records</strong> : <>
+          <ThemeObjectConversationIcon size={30} aria-hidden="true" />
+          <strong>{reader.loading ? 'Reading messages…' : 'No records loaded'}</strong>
+          <span>{reader.loading ? reader.coverage : 'Choose a Context or refresh its source.'}</span>
+        </>}
+    </div>}
   </>
 }
 
-const recordRowEstimate = 70
+const recordRowEstimate = 58
 
 /** Keep one extra button while it owns keyboard focus, even when scrolled out. */
 function FocusRecordList({ messages, selectedId, describeSpeaker, onMessage, time }: {
@@ -455,9 +480,11 @@ function FocusRecordList({ messages, selectedId, describeSpeaker, onMessage, tim
         const excerpt = item.content || (item.kind === 'system-message' ? 'System message with resources' : 'Input with resources')
         return <div key={item.id} ref={list.measureElement} data-index={index} role="listitem"
           aria-posinset={index + 1} aria-setsize={messages.length} style={{ position: 'absolute', top: start, width: '100%' }}>
-          <button type="button" onFocus={() => { if (focusedIndex !== index) setFocused({ id: item.id, index }) }} onKeyDown={event => move(event, index)} data-input-message-id={item.input?.id} data-input-source={item.input?.source.kind} data-conversation-record-id={item.id} data-conversation-role={item.role} data-record-kind={item.kind} data-record-source={item.source.kind} data-record-raw-id={item.rawId} data-conversation-item-ref={ref ? JSON.stringify(ref) : undefined} data-message-author={itemSpeaker.role} aria-label={`${authorLabel}: ${excerpt}`} aria-pressed={selectedId === item.id} onClick={() => onMessage(item)}>
+          <button type="button" onFocus={() => { if (focusedIndex !== index) setFocused({ id: item.id, index }) }} onKeyDown={event => move(event, index)} data-input-message-id={item.input?.id} data-input-source={item.input?.source.kind} data-conversation-record-id={item.id} data-conversation-role={item.role} data-record-kind={item.kind} data-record-source={item.source.kind} data-record-raw-id={item.rawId} data-conversation-item-ref={ref ? JSON.stringify(ref) : undefined} data-message-author={itemSpeaker.role} aria-label={`${authorLabel}: ${excerpt}`} aria-description={source.caption} aria-pressed={selectedId === item.id} onClick={() => onMessage(item)}>
             <FocusSpeakerAvatar speaker={itemSpeaker} identity={itemIdentity} size={22} />
-            <strong>{itemIdentity.name}</strong><span dir="auto">{excerpt}</span><small title={source.title}>{source.caption} · {item.recordedAt === undefined || !Number.isFinite(item.recordedAt) ? 'Time unknown' : time.dateClock(item.recordedAt)}</small>
+            <strong>{itemIdentity.name}</strong>
+            <time>{item.recordedAt === undefined || !Number.isFinite(item.recordedAt) ? 'Time unknown' : time.dateClock(item.recordedAt)}</time>
+            <span dir="auto" title={source.title}>{excerpt}</span>
           </button>
         </div>
       })}
