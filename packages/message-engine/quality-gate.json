@@ -12,7 +12,8 @@
     "round-index": "packages/message-engine/test/round-index.node-test.mjs",
     "external-crash": "packages/message-engine/test/external-crash.node-test.mjs",
     "external-disk": "packages/message-engine/test/external-disk.node-test.mjs",
-    "recipient-wake-cost": "packages/core/test/controlled-input-retry.test.ts"
+    "recipient-wake-cost": "packages/core/test/controlled-input-retry.test.ts",
+    "sqlite-rollback": "packages/core/test/input-retry-rollback.test.ts"
   },
   "coverage": {
     "performance": [
@@ -21,7 +22,8 @@
       "scheduler-cost",
       "round-index",
       "external-scheduler",
-      "recipient-wake-cost"
+      "recipient-wake-cost",
+      "sqlite-rollback"
     ],
     "fluency": [
       "adapter-contracts",
@@ -36,7 +38,8 @@
       "external-journal",
       "external-crash",
       "external-disk",
-      "transport-restart"
+      "transport-restart",
+      "sqlite-rollback"
     ],
     "memory": [
       "control-recovery",
@@ -44,5 +47,5 @@
       "scheduler-cost"
     ]
   },
-  "revision": "7563ffff5e0ecf9edc9e71e7751be865a37250cf5e07a61cf30bbe68c45b2d0f"
+  "revision": "c4378d6dfe8b9115a5591bd99a8f72da3bbbbfc910c7ae513b4448beb5b500ad"
 }
