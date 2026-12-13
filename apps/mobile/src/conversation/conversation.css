@@ -21,21 +21,11 @@
 .mobile-conversation .agent-interaction__actions { flex-wrap: wrap; }
 }
 .mobile-message-tools__trigger { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 2px; width: 44px; min-height: 44px; padding: 0; border-radius: 9px; background: var(--surface-2); color: var(--text-2); }
-.mobile-message-tools__trigger i { position: absolute; right: 8px; bottom: 8px; width: 5px; height: 5px; background: var(--text-3); mask: var(--native-presence-unknown-mask) center / contain no-repeat; }
-.mobile-message-tools__trigger i[data-state='neutral'] { mask-image: var(--native-presence-neutral-mask); }
-.mobile-message-tools__trigger i[data-state='working'] { mask-image: var(--native-presence-working-mask); }
-.mobile-message-tools__trigger i[data-state='running'] { mask-image: var(--native-presence-running-mask); }
-.mobile-message-tools__trigger i[data-state='starting'] { mask-image: var(--native-presence-starting-mask); }
-.mobile-message-tools__trigger i[data-state='waiting'] { mask-image: var(--native-presence-waiting-mask); }
-.mobile-message-tools__trigger i[data-state='blocked'] { mask-image: var(--native-presence-blocked-mask); }
-.mobile-message-tools__trigger i[data-state='error'] { mask-image: var(--native-presence-error-mask); }
-.mobile-message-tools__trigger i[data-state='done'] { mask-image: var(--native-presence-done-mask); }
-.mobile-message-tools__trigger i[data-state='exited'] { mask-image: var(--native-presence-exited-mask); }
-.mobile-message-tools__trigger i[data-state='disconnected'] { mask-image: var(--native-presence-disconnected-mask); }
-.mobile-message-tools__trigger i[data-state='working'] { background: var(--green); }
-.mobile-message-tools__trigger i[data-state='done'] { background: var(--success); }
-.mobile-message-tools__trigger i[data-state='blocked'], .mobile-message-tools__trigger i[data-state='waiting'] { background: var(--amber); }
-.mobile-message-tools__trigger i[data-state='error'] { background: var(--red); }
+.mobile-mailbox-presence { position: absolute; right: 3px; bottom: 3px; display: flex; width: 12px; height: 12px; color: var(--text-3); background: var(--surface-1); border-radius: 3px; }
+.mobile-mailbox-presence[data-state='working'] { color: var(--green); }
+.mobile-mailbox-presence[data-state='done'] { color: var(--success); }
+.mobile-mailbox-presence[data-state='blocked'], .mobile-mailbox-presence[data-state='waiting'] { color: var(--amber); }
+.mobile-mailbox-presence[data-state='error'] { color: var(--red); }
 .mobile-message-tools__actions { display: flex; gap: 20px; padding-block: 8px; }
 .mobile-message-tools__records { max-height: 45dvh; overflow: auto; min-height: 0; }
 .mobile-conversation :is(.wf-observation__header > .wf-head, .wf-observation__actions > button, .wf-tool-row--observation[data-expandable], .wf-agent--observation > .wf-agent__button, .wf-native-process__raw > summary) { min-height: 44px; }
@@ -49,7 +39,7 @@
 .mobile-conversation__floating-tools > button { display: grid; place-items: center; width: 44px; min-width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--mobile-radius); color: var(--text-2); background: transparent; pointer-events: auto; }
 .mobile-conversation__floating-tools > button:is(:hover, :focus-visible, [data-state='open']) { color: var(--text); }
 .mobile-session-tool-slot .mobile-conversation__floating-tools > button:focus-visible { outline-offset: -3px; }
-.mobile-conversation__floating-tools .mobile-message-tools__trigger i { right: 10px; bottom: 10px; }
+.mobile-conversation__floating-tools .mobile-mailbox-presence { right: 5px; bottom: 5px; }
 .mobile-app .mobile-conversation__composer { padding-bottom: max(4px,env(safe-area-inset-bottom)); }
 .mobile-app .mobile-message-tools__trigger { border-radius: 50%; background: transparent; }
 :is(.mobile-conversation, .mobile-sheet--mote-groups) { --conversation-message-action-size: 44px; }

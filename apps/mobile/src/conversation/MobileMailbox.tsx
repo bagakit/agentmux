@@ -6,7 +6,7 @@ import type { MobileConversationClient } from './mobile-conversation-client'
 import { projectSessionInputs } from '@agentmux/core/conversation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxAgentSession, AgentSessionUserMessage } from '@agentmux/core'
 import { ConversationMessage, type ConversationReadingProps } from '@agentmux/client-ui/components/ConversationMessage'
 import { speakerOfUserMessage, type DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
@@ -121,9 +121,18 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
     (attempt.inputReceipt || attempt.logId || attempt.phase !== 'confirmed'))
   const state = session?.semanticStatus?.state
   const stateLabels: Readonly<Record<string, string>> = { working: '执行中', running: '状态未确认', starting: '启动中', waiting: '等待输入', blocked: '需要处理', done: '已完成', error: '出错', exited: '已结束', disconnected: '状态未知' }
-  const label = !connected ? '连接中断 · 最近状态保留' : session?.pendingInteraction ? '需要回应' : stateLabels[state ?? ''] ?? '状态未知'
+  // Preserve this entry's existing disclosure priority for both visible and spoken status.
+  const presentation = !connected ? { state: 'disconnected', label: '连接中断 · 最近状态保留' } as const
+    : session?.pendingInteraction ? { state: 'waiting', label: '需要回应' } as const
+      : { state: state ?? 'unknown', label: stateLabels[state ?? ''] ?? '状态未知' } as const
+  const { label } = presentation
   return <Dialog.Root open={open} onOpenChange={changeOpen}>
-    <Dialog.Trigger className="mobile-message-tools__trigger" aria-label={`输入历史与通信记录 · ${label}`} title="输入历史与通信记录"><ThemeObjectMailboxIcon size={18} /><span className="mobile-visually-hidden">历史</span><i data-state={state ?? 'unknown'} /></Dialog.Trigger>
+    <Dialog.Trigger className="mobile-message-tools__trigger" aria-label={`输入历史与通信记录 · ${label}`} title="输入历史与通信记录">
+      <ThemeObjectMailboxIcon size={18} /><span className="mobile-visually-hidden">历史</span>
+      <span className="mobile-mailbox-presence" data-state={presentation.state} aria-hidden="true">
+        <SemanticIcon name={`status.presence-${presentation.state}`} size={12} />
+      </span>
+    </Dialog.Trigger>
     <Dialog.Portal container={platform.overlayContainer()}><Dialog.Overlay className="mobile-sheet-backdrop" /><Dialog.Content className="mobile-sheet mobile-message-tools" aria-describedby="mobile-message-tools-description">
       <MobileSheetHeader onClose={() => changeOpen(false)} title="输入历史与通信记录" closeLabel="关闭通信记录" />
       <Dialog.Description id="mobile-message-tools-description">{session?.providerId ?? 'Agent'} · {label}</Dialog.Description>
