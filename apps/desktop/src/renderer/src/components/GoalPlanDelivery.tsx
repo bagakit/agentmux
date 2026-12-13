@@ -7,6 +7,7 @@ import { matchesGoalPlanReviewInput, parseGoalPlanReviewInput, type GoalPlanRevi
 import { delegationWorkerHostId, type DemandDelegation, type GoalWorkflowReviewIssue } from '@agentmux/demand/delegations'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { DemandProjection } from '../lib/global-demand-board'
+import type { DemandEvidence } from '@agentmux/demand/goals'
 import { api } from '../lib/api'
 import { applyGoalDelegationResult, beginGoalDelegationRead } from '../lib/goal-delegation-work'
 import { useGoalAgentName } from '../lib/goal-discussion-recipient'
@@ -24,6 +25,14 @@ function originalReview(reviews: readonly GoalPlanReview[] | undefined, request:
   return reviews?.find(review => matchesGoalPlanReviewInput(review, request.review))
 }
 
+function DeliveryEvidence({ evidence, criterion }: { evidence: readonly DemandEvidence[]; criterion: string }) {
+  const references = <GoalEvidence evidence={evidence} criterion={criterion} />
+  return evidence.length > 1 ? <details className="goal-delivery__evidence">
+    <summary>{evidence.length} evidence references</summary>
+    {references}
+  </details> : references
+}
+
 function DeliveryReport({ demand, delegation }: { demand: DemandProjection; delegation: DemandDelegation }) {
   const region = useRef<HTMLDivElement>(null)
   useReportKeyframe(region, goalKeyframeOwner(demand), goalKeyframeSource(delegation))
@@ -35,7 +44,7 @@ function DeliveryReport({ demand, delegation }: { demand: DemandProjection; dele
     <ul className="goal-delivery__checks">{report.grounding.checks.map(check => <li key={check.criterionId}>
       <div><strong>{criteria.get(check.criterionId) ?? check.criterionId}</strong><span data-goal-delivery-check={check.outcome}>{check.outcome === 'met' ? 'Reported met' : check.outcome === 'gap' ? 'Reported gap' : 'Unknown'}</span></div>
       {check.note ? <p>{check.note}</p> : null}
-      {check.evidence.length ? <GoalEvidence evidence={check.evidence} criterion={check.criterionId} /> : <p className="goals-caption">No evidence reported.</p>}
+      {check.evidence.length ? <DeliveryEvidence evidence={check.evidence} criterion={check.criterionId} /> : <p className="goals-caption">No evidence reported.</p>}
     </li>)}</ul>
   </div>
 }
@@ -121,7 +130,7 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
       {item.staleCriteria.length ? <p className="goals-caption">Previous review · criteria changed</p> : null}<strong>{item.review.verdict === 'pass' ? 'Passed' : 'Changes requested'}</strong><span> by {item.review.reviewer.id}</span>
       {item.review.note ? <p>{item.review.note}</p> : null}
       {item.review.check.command ? <p><code>{item.review.check.command}</code> → {item.review.check.result}</p> : null}
-      {item.review.check.evidence.length ? <GoalEvidence evidence={item.review.check.evidence} criterion="Independent review" /> : null}
+      {item.review.check.evidence.length ? <DeliveryEvidence evidence={item.review.check.evidence} criterion="Independent review" /> : null}
     </div> : null}
     {acknowledged ? <p ref={receipt} tabIndex={-1} role="status" className="goal-delivery__receipt">Review saved · {recorded?.verdict === 'pass' ? 'Node passed' : 'Changes requested'}. Goal acceptance remains separate.</p> : null}
     {!historical && item.state === 'review' || request ? <div className="goal-delivery__review" aria-label="Independent node review">
@@ -153,7 +162,7 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
       {(demand.plan?.reviews ?? []).filter(review => review.delegationOperationId === attempt.operationId).map(review => <div key={review.operationId}>
         <p>{review.verdict === 'pass' ? 'Passed' : 'Changes requested'} by {review.reviewer.id}{review.note ? ` · ${review.note}` : ''}</p>
         {review.check.command ? <p><code>{review.check.command}</code> → {review.check.result}</p> : null}
-        {review.check.evidence.length ? <GoalEvidence evidence={review.check.evidence} criterion="Previous independent review" /> : null}
+        {review.check.evidence.length ? <DeliveryEvidence evidence={review.check.evidence} criterion="Previous independent review" /> : null}
       </div>)}
       {previousDrafts[attempt.operationId]?.request ? <details><summary>Original review request</summary><pre>{JSON.stringify(previousDrafts[attempt.operationId]!.request, null, 2)}</pre>
         {previousDrafts[attempt.operationId]?.issue ? <p className="goals-service">{previousDrafts[attempt.operationId]!.issue}</p> : null}<Button type="button" onClick={onReadGoal}>Read original Goal</Button>

@@ -16,7 +16,7 @@ import { GOAL_GROUP_LABELS, GoalStageMark, type GoalGroup } from '../lib/goal-gr
 import { goalNeedsCloseout, type DemandProjection, type GoalBoardColumn } from '../lib/global-demand-board'
 import { useAppStore } from '../store'
 import { GoalResponsibilitySummary, goalResponsibilityAlert } from './GoalResponsibilitySummary'
-import { GoalPlanRing } from './GoalPlanGraph'
+import { GoalTicketProgress } from './GoalPlanGraph'
 import { GoalPlanThumbnail } from './GoalPlanThumbnail'
 import { GoalFreshnessStamp } from './GoalFreshness'
 import { GoalLoopMark } from './GoalLoopPresentation'
@@ -147,8 +147,8 @@ export function GoalRow({ demand, fact, nextAction, showAction = true, freshness
           {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} compact={compact} /> : null}
           {demand.projectName ? <span className="goals-row__project" title={demand.projectName}>{demand.projectName}</span> : null}
           {hasSignals ? <span className="goals-row__signals">
-            <GoalPlanRing demand={demand} />
-            {hasLoop && demand.goalLoop ? <GoalLoopMark state={demand.goalLoop.state} compact={compact} /> : null}
+            {demand.plan && demand.planState ? <GoalTicketProgress progress={demand.planState} showUnit={board && !compact} /> : null}
+            {hasLoop && demand.goalLoop ? <GoalLoopMark summary={demand.goalLoop} compact={compact} /> : null}
             {responsibilityAlert ? <span className="goals-row__alert-mark" data-goal-responsibility-alert={responsibilityAlert.kind} title={responsibilityAlert.label} aria-label={responsibilityAlert.label}>
               {responsibilityAlert.kind === 'unknown' ? <UnknownIcon size={12} aria-hidden="true" /> : <AlertIcon size={12} aria-hidden="true" />}
             </span> : null}

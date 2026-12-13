@@ -144,6 +144,7 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
   const assigneeSessionIds = demand.assigneeSessionIds ?? []
   const ended = goalConclusion(demand).closed
   const eligible = !ended && demand.alignment?.confirmedAt != null && typeof supervisorId === 'string' && assigneeSessionIds.includes(supervisorId)
+  const sourcePaused = loop?.status === 'paused' && loop.pause?.reason === 'source-changed'
   const enabled = Boolean(loop && loop.pause?.reason !== 'manual')
   const basis: GoalLoopDefaults = loop ? { intervalMs: loop.intervalMs, instruction: loop.goalInstruction ?? '' } : defaults
   const value = draft?.value ?? basis
@@ -160,9 +161,10 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
   function progressRecord(loop: ContinuousProgressLoop) {
     const held = heldGoalInput(loop) !== undefined && !inspectionIssue && !demand.addressIssue &&
       (!version || version === loopVersion(goalLoopSummary(loop)))
-    const changed = loop.status === 'paused' && loop.pause?.reason === 'source-changed' && typeof supervisorId === 'string' && loop.agentSessionId !== supervisorId
+    const sourceChanged = loop.status === 'paused' && loop.pause?.reason === 'source-changed'
+    const changed = sourceChanged && typeof supervisorId === 'string' && loop.agentSessionId !== supervisorId
     const stateKind = loop.status === 'active' ? 'active' : loop.status === 'stopped' ? 'stopped' : loop.pause?.reason === 'manual' ? 'paused' : 'waiting'
-    const stateLabel = changed ? 'Paused' : stateKind === 'active' ? 'Active' : stateKind === 'stopped' ? 'Stopped' : stateKind === 'paused' ? 'Paused' : 'Waiting'
+    const stateLabel = sourceChanged ? 'Paused' : stateKind === 'active' ? 'Active' : stateKind === 'stopped' ? 'Stopped' : stateKind === 'paused' ? 'Paused' : 'Waiting'
     return <div className="goals-continuation__saved" key={loop.loopId}>
       <div className="goals-continuation__status-row">
         <span className="goals-continuation__status" data-goal-loop-pill={stateKind}><strong>{stateLabel}</strong></span>
@@ -182,12 +184,13 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
       </div>
     </div>
   }
+  const loopSwitch = <Switch aria-label="Loop" checked={enabled} disabled={busy || observedGoal !== demand.id || Boolean(mutation.current || attempt.current)
+          || (loop ? !enabled && (loop.agentSessionId !== supervisorId || loop.initialDelivery?.state !== 'confirmed') : !eligible || !isGoalLoopDefaults(value))}
+          onChange={() => { if (loop) mutate(loop, enabled ? 'pause' : 'resume'); else start() }} />
   return <section className="goals-continuation" tabIndex={-1} aria-label="Goal continuous progress">
     <div className="goals-continuation__heading">
       <label className="goal-loop-mark"><GoalLoopIcon size={16} aria-hidden="true" />Loop
-        <Switch aria-label="Loop" checked={enabled} disabled={busy || observedGoal !== demand.id || Boolean(mutation.current || attempt.current)
-          || (loop ? !enabled && (loop.agentSessionId !== supervisorId || loop.initialDelivery?.state !== 'confirmed') : !eligible || !isGoalLoopDefaults(value))}
-          onChange={() => { if (loop) mutate(loop, enabled ? 'pause' : 'resume'); else start() }} />
+        {!sourcePaused && loopSwitch}
       </label>
       <Button type="button" disabled={busy} onClick={() => void run()}>Refresh status</Button>
     </div>
@@ -203,6 +206,7 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
         : <p>Confirm the current Goal scope to enable Loop.</p>}
     </div> : null}
     {editable ? <details className="goals-continuation__configure"><summary>{loop ? `Every ${loop.intervalMs / 60_000} min · Loop settings` : 'Loop settings'}</summary>
+      {sourcePaused ? <label className="goal-loop-mark">{loopSwitch}Allow automatic checks when the original source is available</label> : null}
       <form className="goal-loop-fields" onSubmit={event => { event.preventDefault(); if (loop) mutate(loop, 'update'); else start() }}>
         <label>Minutes between checks<TextInput aria-label="Goal continuation minutes" type="number" min="1" value={Number.isNaN(value.intervalMs) ? '' : value.intervalMs / 60_000}
           disabled={busy || Boolean(attempt.current)} onChange={event => edit({ intervalMs: event.currentTarget.valueAsNumber * 60_000 })} /></label>

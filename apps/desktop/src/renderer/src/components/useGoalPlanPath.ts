@@ -9,7 +9,8 @@ type Neighbor = { id: string; path: SVGPathElement | undefined }
 
 /** Trace saved dependencies on the mounted graph, without measuring, scrolling or opening a task. */
 export function useGoalPlanPath(canvas: RefObject<HTMLDivElement | null>, nodes: GoalPlanNodeView[],
-  drawnEdges: readonly DrawnEdge[], selected: string | undefined) {
+  drawnEdges: readonly DrawnEdge[], selected: string | undefined,
+  preview: RefObject<((id: string | undefined) => void) | null>) {
   const pointer = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     const root = canvas.current
@@ -42,15 +43,17 @@ export function useGoalPlanPath(canvas: RefObject<HTMLDivElement | null>, nodes:
     let focused = cardAt(root.ownerDocument.activeElement)
     if (pointer.current && !cards.has(pointer.current)) pointer.current = undefined
     let marked = new Map<PathMark, PathRole>()
+    let immediate = new Set<PathMark>()
 
     const trace = () => {
       const id = pointer.current ?? focused ?? selected
       if (root.dataset.goalTrace === id) return
       const next = new Map<PathMark, PathRole>()
+      const direct = new Set<PathMark>()
       if (id && cards.has(id)) {
         next.set(cards.get(id)!, 'current')
         for (const direction of ['upstream', 'downstream'] as const) {
-          const stack = [id]
+          const stack: string[] = [id]
           while (stack.length) {
             const here = stack.pop()!
             const boundaryEdge = boundary[direction].get(here)
@@ -58,6 +61,11 @@ export function useGoalPlanPath(canvas: RefObject<HTMLDivElement | null>, nodes:
             for (const neighbor of neighbors.get(here)?.[direction] ?? []) {
               if (neighbor.path) next.set(neighbor.path, direction)
               const card = cards.get(neighbor.id)
+              // A direct dependency can also be reachable by a longer route.
+              if (here === id) {
+                if (neighbor.path) direct.add(neighbor.path)
+                if (card) direct.add(card)
+              }
               if (card && !next.has(card)) {
                 next.set(card, direction)
                 stack.push(neighbor.id)
@@ -71,7 +79,11 @@ export function useGoalPlanPath(canvas: RefObject<HTMLDivElement | null>, nodes:
       }
       for (const element of marked.keys()) if (!next.has(element)) delete element.dataset.goalPath
       for (const [element, role] of next) if (marked.get(element) !== role) element.dataset.goalPath = role
+      for (const element of immediate) if (!direct.has(element)) delete element.dataset.goalDirect
+      for (const element of direct) if (!immediate.has(element)) element.dataset.goalDirect = 'true'
       marked = next
+      immediate = direct
+      preview.current?.(id)
     }
 
     function point(event: PointerEvent) {
@@ -97,7 +109,8 @@ export function useGoalPlanPath(canvas: RefObject<HTMLDivElement | null>, nodes:
       root.removeEventListener('focusin', focus)
       root.removeEventListener('focusout', focus)
       for (const element of marked.keys()) delete element.dataset.goalPath
+      for (const element of immediate) delete element.dataset.goalDirect
       delete root.dataset.goalTrace
     }
-  }, [canvas, nodes, drawnEdges, selected])
+  }, [canvas, nodes, drawnEdges, selected, preview])
 }

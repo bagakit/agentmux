@@ -12,15 +12,15 @@
 .goal-review__extra-checks { margin-top: var(--sp-6); }
 .goal-review__extra-checks h3 { margin-bottom: var(--sp-4); color: var(--text-2); font-size: var(--fs-body); font-weight: 500; }
 
-.goals-grounding.goal-review--report { scroll-margin-top: var(--goal-detail-reading-offset, 90px); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--hl); }
+.goals-grounding.goal-review--report { scroll-margin-top: var(--goal-detail-reading-offset, 90px); container: result / inline-size; padding: 0; border: 0; background: transparent; }
 .goal-review--report .goals-section-heading { align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-2); }
 .goal-review--report .goals-section-heading h2 { display: inline-flex; align-items: center; gap: var(--sp-2); margin: 0; }
-.goal-review__status { margin-inline-start: auto; padding: var(--sp-1) var(--sp-3); border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); font-weight: 560; line-height: 1.3; }
+.goal-review__status { padding: var(--sp-1) var(--sp-3); border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); font-weight: 560; line-height: 1.3; }
 .goal-review--report[data-goal-result-state="reported"] .goal-review__status { color: var(--amber-text); background: color-mix(in srgb, var(--amber) 14%, transparent); }
 .goals-proposal.goal-review__summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-block: 0 var(--sp-2); white-space: normal; }
-.goal-review--report:has(> .goal-review__disclosure[open]) .goal-review__summary { display: block; overflow: visible; white-space: pre-wrap; }
-.goal-review__counts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
-.goal-review__reported-gaps { margin-block: var(--sp-3); padding-inline: var(--sp-4); border: 1px solid var(--line-soft); border-radius: var(--radius-md); }
+.goal-review__body .goal-review__summary, .goal-review--report:has(> .goal-review__disclosure[open]) .goal-review__summary { display: block; overflow: visible; white-space: pre-wrap; }
+.goal-review__counts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0; color: var(--text-2); font-size: var(--fs-body); }
+.goal-review__reported-gaps { margin-block: var(--sp-3);  }
 .goal-review__counts > button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .goal-review__counts > button:hover { color: var(--text); }
 .goal-review .goals-result-check { scroll-margin-top: var(--goal-detail-reading-offset); }
@@ -60,16 +60,57 @@
 .goals-continuation__history summary { cursor: pointer; padding-block: var(--sp-2); }
 
 .goal-review__notes > summary { width: fit-content; max-width: 100%; padding-block: var(--sp-2); cursor: pointer; color: var(--text-2); font-size: var(--fs-meta); }
-.goals-detail__main > .goals-detail__definition:first-child .goal-review__next {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4);
-  padding: var(--sp-4); margin: var(--sp-4) 0; border: 0; border-radius: var(--radius);
-  background: var(--surface-0);
+
+.goal-review__cover {
+  display: grid;
+  grid-template-columns: clamp(112px, 14cqi, 172px) minmax(0, 1fr) minmax(220px, 25%);
+  gap: var(--sp-5);
+  align-items: center;
+  padding: var(--sp-6);
+  background: radial-gradient(ellipse 230px 160px at 8% 75%, color-mix(in srgb, var(--green-text) 12%, transparent), transparent),
+    linear-gradient(112deg, color-mix(in srgb, var(--amber) 6%, var(--surface-1)), var(--surface-1) 48%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--hl);
 }
-.goal-review__next-copy { flex: 1 1 340px; }
-.goals-detail__main > .goals-detail__definition:first-child .goal-review__next > .goals-inline-actions { margin: 0; }
-.goals-detail__main > .goals-detail__definition:first-child .goal-review__reported-gaps { border-inline: none; border-radius: 0; padding-inline: 0; }
-/* Evidence links must focus and reveal their target in the same interaction. */
-.goal-review--report .goals-result-check__heading strong { font-weight: 500; text-wrap: pretty; }
+.goal-review__art { display: grid; place-items: center; color: var(--green-text); pointer-events: none; }
+.goal-review__art > * { grid-area: 1 / 1; width: 100%; }
+.goal-review__art img { width: 76%; height: auto; }
+.goal-review__lead { min-width: 0; }
+.goal-review__lead:last-child { grid-column: 2 / -1; }
+.goal-review__lead h3 { margin: var(--sp-3) 0; color: var(--text); font-size: clamp(17px, 1.85cqi, 22px); line-height: 1.25; font-weight: 600; letter-spacing: -.025em; text-wrap: balance; }
+.goal-review__request { display: grid; gap: var(--sp-3); padding-inline-start: var(--sp-6); border-inline-start: 1px solid var(--line); }
+.goal-review__request-action button { min-height: 32px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.goal-review__request p { margin: var(--sp-2) 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; overflow-wrap: anywhere; }
+.goal-review__early > summary { width: fit-content; color: var(--text-2); cursor: pointer; font-size: var(--fs-meta); }
+.goal-review__early > button { margin-top: var(--sp-3); }
+.goal-review__early[open] p { color: var(--amber-text); }
+.goal-review__reported-gaps > .goals-result-check { padding-block: var(--sp-5); }
+.goal-review__finding { margin: var(--sp-2) 0; font-size: var(--fs-body); color: var(--text-2); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.goal-review__notes > strong { display: block; font-size: var(--fs-body); font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
+.goal-review--report .goals-result-check__heading strong { font-weight: 550; text-wrap: pretty; }
 .goal-review--report .goals-result-check { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--sp-5); }
-.goal-review--report .goals-result-check__heading { flex-basis: 100%; }
+.goal-review--report .goals-result-check__heading { flex-basis: 100%; gap: var(--sp-3); }
 .goal-review--report .goals-result-check > :is(details[open], p) { flex-basis: 100%; min-width: 0; }
+.goal-review-link { display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; background: none; border: 0; color: var(--green-text); font-size: var(--fs-meta); font-weight: 550; cursor: pointer; text-align: start; }
+.goal-review-link:hover, .goal-review-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.goal-review-link svg { transform: rotate(-90deg); }
+@container result (max-width: 860px) {
+  .goal-review__cover { grid-template-columns: clamp(70px, 22cqi, 120px) minmax(0, 1fr); gap: var(--sp-4); padding: var(--sp-5); }
+  .goal-review__request { grid-column: 1 / -1; border-inline-start: 0; border-block-start: 1px solid var(--line); padding: var(--sp-4) 0 0; }
+  .goal-review__request-action { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; }
+  .goal-review__request-action p { flex: 1 1 190px; margin: 0; }
+}
+@container result (max-width: 400px) {
+  .goal-review__cover { grid-template-columns: minmax(0, 1fr); padding: var(--sp-4); gap: var(--sp-3); }
+  .goal-review__lead:last-child { grid-column: auto; }
+  .goal-review__art { width: 64px; grid-area: 1 / 1; justify-self: end; align-self: start; }
+  .goal-review__lead { grid-area: 1 / 1; }
+  .goal-review__lead .goals-section-heading { margin-inline-end: 64px; min-height: 46px; }
+}
+
+.goal-review__cover .goals-section-heading { justify-content: flex-start; gap: var(--sp-4); }
+.goal-review--report .goals-result-check__heading .goal-review__criterion-title { flex: none; }
+.goals-result-check__heading .goal-review-link { color: var(--text-2); overflow-wrap: anywhere; padding-block: 0; }
+.goal-review__reported-gaps .goal-review__finding { box-sizing: border-box; padding-inline-end: max(0px, 100% - 100ch); }
+.goal-review__reported-gaps .goals-result-check { row-gap: var(--sp-1); }

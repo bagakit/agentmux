@@ -292,7 +292,7 @@ export function GlobalBoardSurface() {
             {shownHistory.length < history.length ? <button className="small-button" type="button" onClick={loadHistoryFromButton}>{shownHistory.length ? 'Load more history' : 'Show goal history'}</button> : null}
           </section> : null}
         </div>
-        {hasGoals ? <footer className="goals-footer"><span>{visibleDemands.length} current goals{history.length ? ` · ${history.length} in history` : ''}</span></footer> : null}
+        {hasGoals ? <footer className="goals-footer"><span>{visibleDemands.length} current {visibleDemands.length === 1 ? 'goal' : 'goals'}{history.length ? ` · ${history.length} in history` : ''}</span></footer> : null}
       </>}
     </div>
     {selectedDemand ? <GoalDetail

@@ -6,6 +6,8 @@
 .goals-board-column .goal-card-workflow { grid-column: 1 / -1; }
 .goal-card-workflow { display: block; width: auto; max-width: 100%; height: 28px; color: var(--text-2); contain: layout paint; }
 .goal-card-workflow--single { height: 18px; }
+.goal-card-workflow--wide { height: 36px; }
+.goal-card-workflow--wide .goal-card-workflow__edges { opacity: .4; }
 .goal-card-workflow__edges { fill: none; stroke: color-mix(in srgb, var(--text-3) 75%, var(--line)); stroke-width: 1.2; }
 .goal-card-workflow__boundary { fill: var(--surface-1); stroke: var(--text-3); }
 .goal-card-workflow__boundary[data-finish-state='done'] { fill: var(--green-text); stroke: var(--green-text); }

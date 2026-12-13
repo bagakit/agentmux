@@ -1,3 +1,4 @@
+import { goalTicketFindings } from '@agentmux/demand/goal-grounding'
 import type { GoalFreshness } from '../lib/goal-freshness'
 import { GoalFreshnessBanner } from './GoalFreshness'
 import { GoalClosure } from './GoalClosure'
@@ -366,6 +367,12 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     return true
   }
   const projection = useMemo(() => goalPlanProjection(demand, fact), [demand, fact])
+  const findings = useMemo(() => {
+    const report = demand.grounding
+    if (!report || report.acceptedAt != null || report.alignmentRevision !== demand.alignment?.revision ||
+      !projection.progress || projection.revision !== demand.plan?.revision) return
+    return goalTicketFindings(projection.nodes, report.checks)
+  }, [projection, demand.grounding, demand.alignment?.revision, demand.plan?.revision])
   const deliveries = useMemo(() => goalPlanDeliveries(projection), [projection])
   const onlyDelivery = deliveries.length === 1 ? deliveries[0] : undefined
   const currentWork = !acknowledgementFeedback.failure && (fact.source.kind === 'start' || fact.source.kind === 'delegation' || fact.source.kind === 'patrol') ? fact.source : null
@@ -375,6 +382,9 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     ? demand.delegations?.find(attempt => attempt.operationId === currentWork.operationId) : undefined
   const plan = <div key="plan" ref={planRef} tabIndex={-1} className="goals-detail__plan" data-goal-reading-section="plan" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
     <GoalPlanGraph demand={demand} projection={projection} reveal={planReveal} currentDelegation={currentDelegation} onOpenGoalWork={currentWork ? () => revealOriginalWork(currentWork) : undefined} onOpenTimelineRecord={revealTimelineRecord}
+      resultLink={resultsFirst ? <button type="button" className="goal-review-link" onClick={() => revealGoalReview(false)}>
+        <ThemeNavigationForwardIcon size={13} aria-hidden="true" />Goal result · {fact.text}
+      </button> : null}
       planningLink={!finished ? <Button type="button" onClick={revealPlanningControls}>{demand.plan?.nodes.length ? 'Plan actions' : 'Plan with Supervisor'}<SupervisorPaneIcon size={14} aria-hidden="true" /></Button> : null}
       planLink={demand.address ? <button type="button" className="icon-button goal-plan__copy" title={copied === 'plan' ? 'Plan link copied' : 'Copy plan link'} onClick={() => void copyLink('plan')}>
         {copied === 'plan' ? <ThemeDoneIcon size={15} aria-hidden="true" /> : <CopyLinkIcon size={15} aria-hidden="true" />}
@@ -383,7 +393,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   </div>
   const definition = <div key="results" ref={resultsRef} tabIndex={-1} className="goals-detail__definition" aria-label="Criteria and results">
     {timelineReading?.kind === 'confirmation' ? <Button type="button" onClick={returnToTimeline}>Back to event</Button> : null}
-    <GoalAlignment emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
+    <GoalAlignment findings={findings} onRevealAttempt={revealAttempt} emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
       feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange}
       demand={demand} onGrill={onGrill} onGrounding={onGrounding} motePending={motePending}
       closeoutFirst={Boolean(closeoutAction) && demand.closeoutHandoff?.delivery !== 'confirmed'} />
@@ -443,14 +453,14 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
                 <ComposerTextarea className="goals-title" aria-label="Goal title" value={title} onValueChange={value => editGoalDraft(demand.id, 'title', value)} rows={1} onBlur={() => { if (titleDirty && title.trim()) void saveGoalDrafts(demand.id, ['title']) }} />
                 <div className="goals-detail__meta">
                   <p className="goals-detail__stage" data-goal-detail-stage-kind={stage}><span className="goals-detail__status"><GoalStageMark stage={acknowledgementFeedback.failure ? stage : fact.mark ?? stage} cancelled={demand.status === 'cancelled'} /><strong data-goal-detail-stage>{next}</strong></span>{currentWork ? <button type="button" className="goals-detail__current-work" onClick={() => revealOriginalWork(currentWork)}>{currentWork.kind === 'patrol' ? originalPatrol?.executions.length ? 'View original inspection' : 'View original request' : closeoutAction ? 'View original execution' : 'View current work'}<ThemeNavigationForwardIcon size={12} aria-hidden="true" /></button> : null}</p>
+                  {projection.progress ? <span className="goals-detail__progress" data-goal-meta-plan={`${projection.progress.done}/${projection.progress.total}`}>
+                        {projection.progress.done} of {projection.progress.total} Tickets passed</span> : null}
                   {freshness ? <GoalFreshnessBanner freshness={freshness} muted={goalNeedsCloseout(demand) || Boolean(fact.action)} /> : null}
                 </div>
               </div>
             </div>
             <div className="goals-detail__actions">
               {deliveries.length ? <span className="goals-detail__pending-review">{deliveries.length} awaiting review</span> : null}
-              {projection.progress ? <span className="goals-detail__progress" data-goal-meta-plan={`${projection.progress.done}/${projection.progress.total}`}>
-                {projection.progress.done} of {projection.progress.total} Tickets passed</span> : null}
               {resultsFirst ? <Button type="button" onClick={() => revealWork(planRef.current)}>View plan<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button> : null}
               {resultsFirst && hasActivity ? <Button type="button" onClick={() => revealWork(activityRef.current)}>Latest activity</Button> : null}
               {onlyDelivery ? <Button variant="primary" onClick={event => revealAttempt(onlyDelivery.node.id, onlyDelivery.delegation.operationId, event.currentTarget, true)}>View delivery<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button>

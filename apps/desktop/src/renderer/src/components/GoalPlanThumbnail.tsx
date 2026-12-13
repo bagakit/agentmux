@@ -23,12 +23,24 @@ function thumbnail(nodes: readonly GraphNode[]) {
     rows = Math.max(rows, count)
     lastColumn = Math.max(lastColumn, column)
   }
-  const width = (lastColumn + 2) * 24 + 12, height = rows <= 1 ? 16 : rows * 12
+  // Fit tall fan-outs into a band of dots. The last lane of each level
+  // remains distinct from the first lane of the next one, even at card size.
+  const lanes = Math.max(1, Math.min(rows, 4))
+  const height = lanes <= 1 ? 16 : lanes * 12
+  const offsets: number[] = []
+  let width = 12
+  for (let level = 0; level <= lastColumn; level++) {
+    offsets.push(width + 18)
+    width += 24 + (Math.ceil((counts.get(level) ?? 1) / lanes) - 1) * 12
+  }
+  width += 24
   const positions = new Map<number, number>()
   const points = nodes.map(node => {
-    const row = positions.get(node.column) ?? 0
-    positions.set(node.column, row + 1)
-    return { ...node, x: 6 + (node.column + 1) * 24, y: height / 2 + (row - ((counts.get(node.column) ?? 1) - 1) / 2) * 12 }
+    const index = positions.get(node.column) ?? 0
+    positions.set(node.column, index + 1)
+    const lane = index % lanes, start = index - lane
+    const size = Math.min(lanes, counts.get(node.column)! - start)
+    return { ...node, x: offsets[node.column]! + start / lanes * 12, y: height / 2 + (lane - (size - 1) / 2) * 12 }
   })
   const byId = new Map(points.map(point => [point.id, point]))
   const predecessors = new Set(nodes.flatMap(node => node.dependsOn))
@@ -39,7 +51,7 @@ function thumbnail(nodes: readonly GraphNode[]) {
       : [goalPlanEdgePath(start, point)]
     return predecessors.has(point.id) ? incoming : [...incoming, goalPlanEdgePath(point, finish)]
   })
-  return { width, height, singleRow: rows <= 1, points, edges: edges.join(' '), start, finish }
+  return { width, height, wide: rows > lanes, singleRow: rows <= 1, points, edges: edges.join(' '), start, finish }
 }
 
 /** The thumbnail reads the owner layout directly, without mounting the interactive detail graph. */
@@ -63,7 +75,7 @@ export function GoalPlanThumbnail({ demand: { plan, planState }, stage, cancelle
     return thumbnail(nodes)
   }, [plan, planState, stage, cancelled])
   if (!graph) return null
-  return <svg className={`goal-card-workflow${graph.singleRow ? ' goal-card-workflow--single' : ''}`} data-goal-workflow-preview role="img"
+  return <svg className={`goal-card-workflow${graph.singleRow ? ' goal-card-workflow--single' : graph.wide ? ' goal-card-workflow--wide' : ''}`} data-goal-workflow-preview role="img"
     aria-label={highlightedTickets ? 'Goal workflow with this Agent’s Tickets highlighted' : plan?.nodes.length ? 'Goal workflow preview' : 'Single-step Goal workflow'}
     viewBox={`0 0 ${graph.width} ${graph.height}`} preserveAspectRatio="xMinYMid meet">
     <path d={graph.edges} className="goal-card-workflow__edges" />

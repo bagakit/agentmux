@@ -1,6 +1,6 @@
 import { deriveObjectId } from '@agentmux/identity'
 import type { Demand } from './demand-types.js'
-import { projectGoalPlan, type GoalPlanProjection } from './goal-plan.js'
+import { projectGoalPlan, type GoalPlanNodeProjection, type GoalPlanProjection } from './goal-plan.js'
 import { parseGrounding, goalWorkEnded, isDemandEvidenceReference, type DemandEvidence, type DemandGrounding, type DemandGroundingCheck } from './goals.js'
 
 /** Freeze the Goal facts a person reviews for a closure decision. Activity and link edits are independent. */
@@ -58,22 +58,24 @@ export function goalResultScope(goal: GoalGroundingFacts, result: DemandGroundin
   if (ticketOnly.length) return { submissionId: result.submissionId, ticketOnly }
 }
 
-/** Reuse the Demand owner's current attempts and receipts without rewriting original reports. */
-export function currentGoalGrounding(goal: GoalGroundingFacts, projection?: GoalPlanProjection): DemandGrounding | undefined {
-  const { alignment, grounding, plan, delegations = [] } = goal
-  if (!alignment || !plan?.nodes.length) return grounding
-  if (!grounding && !delegations.some(attempt => attempt.planNodeId && attempt.report)) return undefined
+type TicketRow = Pick<GoalPlanNodeProjection, 'node' | 'delegation' | 'review' | 'staleCriteria' | 'unknown'> & {
+  state: GoalPlanNodeProjection['state'] | null
+}
+type TicketContribution = DemandGroundingCheck & {
+  nodeId: string; replaces: string[]; operationId: string | undefined; title: string; submittedAt: number; finding: string | undefined
+}
 
-  const current = projection ?? projectGoalPlan(plan, delegations, alignment.criteria, undefined, alignment.revision)
-  const byCriterion = new Map<string, (DemandGroundingCheck & { nodeId: string; replaces: string[] })[]>()
+function ticketContributions(rows: readonly TicketRow[], findingIds?: ReadonlySet<string>) {
+  const byCriterion = new Map<string, TicketContribution[]>()
   const basis = []
-  for (const { node, state, delegation, review, staleCriteria, unknown } of current.nodes) {
-    if (state === 'cancelled') continue
+  for (const { node, state, delegation, review, staleCriteria, unknown } of rows) {
+    if (!state || state === 'cancelled') continue
     const report = delegation?.report
     const deliveryHash = report?.delivery?.hash
     const signedPass = state === 'done' && Boolean(deliveryHash && review?.deliveryHash === deliveryHash && review.completion)
-    basis.push([node.id, state, delegation?.operationId, deliveryHash, review?.operationId, review?.completion?.hash])
+    if (!findingIds) basis.push([node.id, state, delegation?.operationId, deliveryHash, review?.operationId, review?.completion?.hash])
     for (const criterionId of node.criterionIds) {
+      if (findingIds && !findingIds.has(criterionId)) continue
       const check = staleCriteria.includes(criterionId) || unknown.includes('predecessors') || !deliveryHash
         ? undefined : report?.grounding.checks.find(result => result.criterionId === criterionId)
       const evidence = (check?.evidence ?? []).filter(isDemandEvidenceReference)
@@ -81,23 +83,59 @@ export function currentGoalGrounding(goal: GoalGroundingFacts, projection?: Goal
       // A signed audit can pass its own review while identifying a gap in the product.
       const gap = check?.outcome === 'gap' && evidence.length > 0 && Boolean(check.note)
       const outcome = met ? 'met' : gap ? 'gap' : 'unknown'
-      const note = `${node.title} (${node.id})${report ? ` · ${report.replyMessageId}` : ''}: ${outcome === 'unknown'
+      // The detail view needs only the original quote. Avoid composing another full report.
+      const note = findingIds ? '' : `${node.title} (${node.id})${report ? ` · ${report.replyMessageId}` : ''}: ${outcome === 'unknown'
         ? `Unverified (${state}${staleCriteria.includes(criterionId) ? ', standard changed' : ''}).${check?.note ? ` ${check.note}` : ''}`
         : check!.note || 'Current delivery independently verified.'}`
       const source = { nodeId: node.id, criterionId, outcome, note, evidence,
+        operationId: delegation?.operationId, title: node.title, submittedAt: report?.submittedAt ?? 0,
+        finding: check?.outcome === outcome ? check.note : undefined,
         replaces: met ? (delegation?.predecessors ?? []).filter(ref => ref.deliveryHash && ref.completionHash).map(ref => ref.nodeId) : [] } as const
       const contributions = byCriterion.get(criterionId)
       if (contributions) contributions.push(source)
       else byCriterion.set(criterionId, [source])
     }
   }
+  return { byCriterion, basis }
+}
 
+function currentContributions(contributions: TicketContribution[] = []) {
+  const resolved = new Set(contributions.flatMap(source => source.replaces))
+  return contributions.filter(source => source.outcome !== 'gap' || !resolved.has(source.nodeId))
+}
+
+export type GoalTicketFinding = { nodeId: string; operationId: string; title: string; note: string; submittedAt: number }
+
+/** A single attributable example per open check. Never parse the aggregate prose,
+ * infer a missing review or cite a predecessor whose gap has been repaired. */
+export function goalTicketFindings(rows: readonly TicketRow[], checks: readonly DemandGroundingCheck[]) {
+  const findings = new Map<string, GoalTicketFinding>()
+  const open = checks.filter(check => check.outcome !== 'met')
+  if (!open.length) return findings
+  const { byCriterion } = ticketContributions(rows, new Set(open.map(check => check.criterionId)))
+  for (const { criterionId, outcome } of open) {
+    for (const source of currentContributions(byCriterion.get(criterionId))) {
+      if (source.outcome !== outcome || !source.operationId || !source.finding?.trim()) continue
+      if ((findings.get(criterionId)?.submittedAt ?? -1) < source.submittedAt)
+        findings.set(criterionId, { nodeId: source.nodeId, operationId: source.operationId,
+          title: source.title, note: source.finding, submittedAt: source.submittedAt })
+    }
+  }
+  return findings
+}
+
+/** Reuse the Demand owner's current attempts and receipts without rewriting original reports. */
+export function currentGoalGrounding(goal: GoalGroundingFacts, projection?: GoalPlanProjection): DemandGrounding | undefined {
+  const { alignment, grounding, plan, delegations = [] } = goal
+  if (!alignment || !plan?.nodes.length) return grounding
+  if (!grounding && !delegations.some(attempt => attempt.planNodeId && attempt.report)) return undefined
+
+  const current = projection ?? projectGoalPlan(plan, delegations, alignment.criteria, undefined, alignment.revision)
+  const { byCriterion, basis } = ticketContributions(current.nodes)
   const independent = independentGoalGrounding(goal)
   const independentChecks = new Map(independent?.checks.map(check => [check.criterionId, check]))
   const checks = alignment.criteria.map(({ id }): DemandGroundingCheck => {
-    const contributions = byCriterion.get(id) ?? []
-    const resolved = new Set(contributions.flatMap(source => source.replaces))
-    const sources: DemandGroundingCheck[] = contributions.filter(source => source.outcome !== 'gap' || !resolved.has(source.nodeId))
+    const sources: DemandGroundingCheck[] = currentContributions(byCriterion.get(id))
     const check = independentChecks.get(id)
     if (independent && check) {
       const supported = check.evidence.length > 0 && check.evidence.every(isDemandEvidenceReference) &&

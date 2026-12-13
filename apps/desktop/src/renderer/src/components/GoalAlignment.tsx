@@ -1,3 +1,5 @@
+import companions from '@agentmux/client-ui/brand/illustrations/goals/goals-companions-header.png'
+import type { GoalTicketFinding } from '@agentmux/demand/goal-grounding'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useRef, useState } from 'react'
 import { alignmentConfirmationIssue, goalConclusion, groundingAcceptanceIssue, isCurrentGroundingAccepted, type DemandGroundingCheck, type UnknownGoalResult } from '@agentmux/demand/goals'
@@ -23,6 +25,7 @@ const ThemeStatusGapIcon = semanticIconComponent('status.gap')
 const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
 
 
+type RevealAttempt = (nodeId: string, operationId: string, trigger: HTMLButtonElement) => void
 type Acknowledgement = { kind: 'confirm'; revision: number; continueWith?: GoalConfirmationRecipient } | { kind: 'accept'; revision: number; submissionId: string; gaps: boolean; finish?: boolean; workRound?: number; unknownResults?: UnknownGoalResult[] }
 type CloseoutDraft = { revision: number; submissionId: string; workRound: number; gaps: boolean; checks: { criterionId: string; text: string; note: string; reason: string }[] }
 export type GoalAcknowledgementFeedback = { pending: boolean; failure: { attempt: Acknowledgement; message: string } | null; reloadError: string | null }
@@ -43,7 +46,7 @@ export function GoalAcknowledgementRecovery({ goalId, feedback, onFeedbackChange
   return failure ? <div className="goals-service" role="status" data-goal-acknowledgement-failure>{failure.attempt.kind === 'confirm' ? 'Goal confirmation' : 'Result acceptance'} is unconfirmed. Your goal and current work are kept. <span>{failure.message}</span><Button type="button" variant="primary" disabled={pending} onClick={() => void reload()}>Reload current proposal</Button>{reloadError ? <span>Reload failed: {reloadError}</span> : null}</div> : null
 }
 
-export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePending = null, closeoutFirst = false, feedback, onFeedbackChange }: { demand: DemandProjection; emphasis?: 'definition' | 'results' | null; onGrill: () => void; onGrounding: () => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; closeoutFirst?: boolean; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void }) {
+export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onGrill, onGrounding, motePending = null, closeoutFirst = false, feedback, onFeedbackChange }: { demand: DemandProjection; onRevealAttempt?: RevealAttempt; findings?: ReadonlyMap<string, GoalTicketFinding> | undefined; emphasis?: 'definition' | 'results' | null; onGrill: () => void; onGrounding: () => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; closeoutFirst?: boolean; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void }) {
   const confirmDemandGoal = useAppStore((state) => state.confirmDemandGoal)
   const acceptDemandResult = useAppStore((state) => state.acceptDemandResult)
   const recipient = useGoalDiscussionRecipient(demand.id)
@@ -110,9 +113,6 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const goalRequestNote = conclusion.closed ? null : <span className="goals-request-action goals-caption">{recipient.description}</span>
   const ticketIds = new Set(ticketOnly)
   const prioritizeEvidence = (canCloseWithUnknown || checkScope) && !failure
-  const evidenceOwner = recipient.name
-    ? 'The Agent checks the missing evidence and updates this report.'
-    : recipient.kind === 'new' ? 'Your primary Mote checks the missing evidence and updates this report.' : recipient.description
   const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <Button type="button"
     variant={prioritizeEvidence || !closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary' : 'secondary'}
     data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>
@@ -131,17 +131,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     delegatedResult ? 'Verified by Mote' : 'Accepted by you'
     : stale ? 'Report needs updating' : canCloseWithUnknown ? 'Evidence needed' : checkScope ? 'Scope to check' : needsDecision ? 'Ready for your review' : 'Agent report · Not accepted yet'
   const reportState = accepted ? unknownDecision ? 'closed-unverified' : hasGaps ? 'accepted-with-gaps' : 'accepted' : stale ? 'stale' : 'reported'
-  const reportActions = !grounding ? null : canCloseWithUnknown ? <div className="goal-review__next" data-goal-evidence-next>
-    <div className="goal-review__next-copy">
-      <strong>{hasGaps ? 'Check the gaps before finishing' : 'Verify the remaining evidence'}</strong>
-      <p>{evidenceOwner}</p>
-      <p>Finishing now stops follow-up and keeps these results unverified.</p>
-    </div>
-    <div className="goals-inline-actions">
-      {resultRequest}
-      {!failure ? <Button type="button" disabled={pending} onClick={openCloseout}>Finish with unverified results</Button> : null}
-    </div>
-  </div> : <>
+  const reportActions = !grounding || canCloseWithUnknown ? null : <>
     {!accepted && !stale && resultExplanation ? <p className="goals-condition">{resultExplanation}</p> : null}
     {accepted && hasGaps ? <p className="goals-condition">You accepted this result with the reported gaps. Those gaps remain part of the record.</p> : null}
     {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? 'Goal finished · Results and original work are kept.' : 'Results accepted · Goal remains open.'}</p> : null}
@@ -177,49 +167,82 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     </div> : <p className="goals-condition">Describe what you want or give an example. The Agent can draft the criteria.</p>}
     {definitionActions}
   </div> : null
-  const resultChecks = alignment && currentReport ? alignment.criteria.map(criterion => ({ ...criterion, check: checks.get(criterion.id) })) : []
-  const { reportedGaps, otherChecks, met, ticketEvidence, unchecked } = resultChecks.reduce((report, criterion) => {
-    if (criterion.check?.outcome === 'gap') report.reportedGaps.push(criterion)
-    else {
-      report.otherChecks.push(criterion)
-      if (criterion.check?.outcome === 'met' && ticketIds.has(criterion.id)) report.ticketEvidence++
-      else if (criterion.check?.outcome === 'met') report.met++
-      else report.unchecked++
-    }
-    return report
-  }, { reportedGaps: [] as typeof resultChecks, otherChecks: [] as typeof resultChecks, met: 0, ticketEvidence: 0, unchecked: 0 })
+  const resultChecks = alignment && currentReport ? alignment.criteria.map((criterion, index) => ({ ...criterion, number: index + 1, check: checks.get(criterion.id) })) : []
+  const reportedGaps = resultChecks.filter(item => item.check?.outcome === 'gap')
+  const unchecked = resultChecks.filter(item => !item.check || item.check.outcome === 'unknown')
+  const met = resultChecks.filter(item => item.check?.outcome === 'met')
+  const ticketEvidence = met.filter(item => ticketIds.has(item.id)).length
+  const otherChecks = resultChecks.filter(item => item.check?.outcome !== 'gap' && (!canCloseWithUnknown || item.check?.outcome === 'met'))
   function showUnchecked() {
-    const details = resultSection.current?.querySelector<HTMLDetailsElement>('.goal-review__disclosure')
-    const item = details?.querySelector<HTMLElement>('[data-goal-outcome="unknown"], [data-goal-outcome="missing"]')
-    if (!details || !item) return
-    details.open = true
+    const item = resultSection.current?.querySelector<HTMLElement>('[data-goal-outcome="unknown"], [data-goal-outcome="missing"]')
+    if (!item) return
+    const details = item.closest('details')
+    if (details) details.open = true
     item.scrollIntoView({ block: 'center' })
     item.focus({ preventScroll: true })
   }
+  function returnToRequest() {
+    const button = resultSection.current?.querySelector<HTMLButtonElement>('[data-goal-grounding]')
+    button?.scrollIntoView({ block: 'center' })
+    button?.focus({ preventScroll: true })
+  }
+  const counts = currentReport && resultChecks.length ? <p className="goal-review__counts">
+    {reportedGaps.length ? <span><ThemeStatusGapIcon size={13} aria-hidden="true" />{reportedGaps.length} reported {reportedGaps.length === 1 ? 'gap' : 'gaps'}</span> : null}
+    {unchecked.length ? <button type="button" onClick={showUnchecked} data-goal-show-unverified>
+      <ThemeStatusUnknownIcon size={13} aria-hidden="true" />{unchecked.length} {unknownDecision || canCloseWithUnknown ? 'unverified' : 'need checking'}
+    </button> : null}
+    {ticketEvidence ? <span>{ticketEvidence} with Ticket evidence only</span> : null}
+    {met.length > ticketEvidence ? <span><ThemeStatusCompletedIcon size={13} aria-hidden="true" />{met.length - ticketEvidence} reported met</span> : null}
+  </p> : null
+  const summary = grounding ? <p className="goals-proposal goal-review__summary" data-goal-result-summary>{grounding.summary}</p> : null
+  const spotlight = canCloseWithUnknown && Boolean(demand.plan)
   const report = grounding ? <section ref={resultSection} data-goal-reading-section="results" className="goals-grounding goal-review goal-review--report" aria-label="Goal result" tabIndex={-1}
     data-goal-id={demand.id} data-goal-alignment-revision={currentReport ? alignment!.revision : undefined}
     data-goal-confirmation-state={currentReport ? alignment!.confirmedAt ? 'confirmed' : 'unconfirmed' : undefined}
     data-goal-grounding-submission={grounding.submissionId} data-goal-result-state={reportState}>
-    <div className="goals-section-heading"><h2 ref={currentReport ? heading : undefined}><ThemeObjectGoalIcon key={cue.key} size={15} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />Goal result</h2><span className="goal-review__status">{reportCaption}</span></div>
-    {stale ? <p className="goals-condition">This report checked goal v{grounding.alignmentRevision}. The previous acceptance does not apply to goal v{alignment!.revision}.</p>
-      : <p className="goals-proposal goal-review__summary" data-goal-result-summary>{grounding.summary}</p>}
+    <header className="goal-review__cover">
+      <div className="goal-review__art" aria-hidden="true">
+        <svg viewBox="0 0 178 132" fill="none">
+          <g stroke="currentColor" strokeWidth=".8">
+            <ellipse cx="89" cy="79" rx="75" ry="29" transform="rotate(-15 89 79)" strokeDasharray="2 4" />
+            <path d="M7 59Q54 4 135 30M11 113Q49 137 149 101" opacity=".45"/>
+            <circle cx="38" cy="32" r="3" /><circle cx="148" cy="96" r="2" />
+          </g>
+          <path fill="var(--amber-text)" d="M133 9q1 9 8 10-7 1-8 10-1-9-8-10 7-1 8-10M22 85q1 5 5 6-4 1-5 6-1-5-5-6 4-1 5-6" />
+        </svg>
+        <img src={companions} alt="" />
+      </div>
+      <div className="goal-review__lead">
+        <div className="goals-section-heading"><h2 ref={currentReport ? heading : undefined}><ThemeObjectGoalIcon key={cue.key} size={15} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />Goal result</h2><span className="goal-review__status">{reportCaption}</span></div>
+        {stale ? <p className="goals-condition">This report checked goal v{grounding.alignmentRevision}. The previous acceptance does not apply to goal v{alignment!.revision}.</p>
+          : spotlight ? <h3>{demand.planState?.total && demand.planState.done === demand.planState.total
+            ? 'All Tickets passed. The goal still needs verification.' : 'Verify the goal before finishing.'}</h3> : summary}
+        {counts}
+      </div>
+      {canCloseWithUnknown ? <div className="goal-review__request" data-goal-evidence-next>
+        <div className="goal-review__request-action">
+          {resultRequest}
+          <p>{recipient.description}{demand.goalLoop?.pauseReason === 'source-changed' ? ' Automatic follow-up stays paused.' : ''}</p>
+        </div>
+        {!failure ? <details className="goal-review__early">
+          <summary>End follow-up early</summary>
+          <p>Finishing now stops follow-up and keeps these results unverified. Give a reason for each unverified result.</p>
+          <Button type="button" disabled={pending} onClick={openCloseout}>Finish with unverified results</Button>
+        </details> : null}
+      </div> : null}
+    </header>
     {currentReport ? clarification : null}
-    {currentReport && resultChecks.length ? <p className="goal-review__counts">
-      {met ? <span><ThemeStatusCompletedIcon size={13} aria-hidden="true" />{met} reported met</span> : null}
-      {ticketEvidence ? <span>{ticketEvidence} with Ticket evidence only</span> : null}
-      {reportedGaps.length ? <span><ThemeStatusGapIcon size={13} aria-hidden="true" />{reportedGaps.length} reported {reportedGaps.length === 1 ? 'gap' : 'gaps'}</span> : null}
-      {unchecked ? <button type="button" onClick={showUnchecked} data-goal-show-unverified>
-        <ThemeStatusUnknownIcon size={13} aria-hidden="true" />{unchecked} {unknownDecision || canCloseWithUnknown ? 'unverified' : 'need checking'}
-      </button> : null}
-    </p> : null}
-    {canCloseWithUnknown ? reportActions : null}
-    {reportedGaps.length ? <section className="goal-review__reported-gaps" aria-label="Gaps in the current result">
-      {reportedGaps.map(criterion => <GoalResultCheck showNote={!demand.plan} key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={criterion.check} stale={false} currentCriterion />)}
+    {reportedGaps.length || canCloseWithUnknown ? <section className="goal-review__reported-gaps" aria-label="Checks needing attention">
+      {[...reportedGaps, ...(canCloseWithUnknown ? unchecked : [])].map(criterion =>
+        <GoalResultCheck number={criterion.number} finding={findings?.get(criterion.id)} onRevealAttempt={onRevealAttempt} showNote={!demand.plan}
+          onReturn={canCloseWithUnknown && criterion.check?.outcome === 'unknown' ? returnToRequest : undefined}
+          key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={criterion.check} stale={false} currentCriterion />)}
     </section> : null}
     {demand.status === 'in_review' && !canCloseWithUnknown ? reportActions : null}
     <details className={`goal-review__disclosure${stale ? ' goals-previous-report' : ''}`}>
       <summary>{stale ? `Previous report · v${grounding.alignmentRevision}` : currentReport && !alignment!.confirmedAt ? 'Review success criteria' : 'Criteria and evidence'}</summary>
       <div className="goal-review__body">
+        {spotlight ? summary : null}
         {currentReport ? <p className="goals-proposal" data-goal-summary>{alignment!.summary}</p> : stale ? <p className="goals-proposal">{grounding.summary}</p> : null}
         {currentReport ? <>
           <div className="goals-result-checks">{otherChecks.map(criterion => <GoalResultCheck ticketOnly={ticketIds.has(criterion.id)} key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={criterion.check} stale={false} currentCriterion closingReason={closingReasons.get(criterion.id)} />)}</div>
@@ -287,13 +310,23 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
 
 }
 
-function GoalResultCheck({ criterionId, criterion, check, stale, closingReason, ticketOnly = false, showNote = false, currentCriterion = false }: { showNote?: boolean; ticketOnly?: boolean; criterionId: string; criterion: string; check: DemandGroundingCheck | undefined; stale: boolean; closingReason?: string | undefined; currentCriterion?: boolean }) {
+function GoalResultCheck({ number, finding, onRevealAttempt, onReturn, criterionId, criterion, check, stale, closingReason, ticketOnly = false, showNote = false, currentCriterion = false }: { number?: number; onRevealAttempt?: RevealAttempt | undefined; finding?: GoalTicketFinding | undefined; onReturn?: (() => void) | undefined; showNote?: boolean; ticketOnly?: boolean; criterionId: string; criterion: string; check: DemandGroundingCheck | undefined; stale: boolean; closingReason?: string | undefined; currentCriterion?: boolean }) {
   const [evidenceRead, setEvidenceRead] = useState(false)
   const outcome = stale ? 'stale' : check?.outcome ?? 'missing'
   const Icon = outcome === 'met' ? ThemeStatusCompletedIcon : outcome === 'gap' ? ThemeStatusGapIcon : ThemeStatusUnknownIcon
-  const label = { met: ticketOnly ? 'Ticket evidence only' : 'Reported met', gap: 'Reported gap', unknown: 'Unknown', missing: 'Missing check', stale: 'Needs current check' }[outcome]
+  const label = { met: ticketOnly ? 'Ticket evidence only' : 'Reported met', gap: 'Reported gap', unknown: 'Unverified', missing: 'Missing check', stale: 'Needs current check' }[outcome]
+  const standard = <strong {...(currentCriterion ? { 'data-goal-success-criterion': criterionId } : {})}>{criterion}</strong>
   return <div className="goals-result-check" tabIndex={-1} data-goal-criterion-id={criterionId} data-goal-outcome={outcome}>
-    <div className="goals-result-check__heading"><strong {...(currentCriterion ? { 'data-goal-success-criterion': criterionId } : {})}>{criterion}</strong><span><Icon size={12} />{label}</span></div>
+    <div className="goals-result-check__heading"><span><Icon size={12} />{label}</span>
+      {finding && onRevealAttempt ? <>
+        <strong className="goal-review__criterion-title">Criterion {number}</strong>
+        <button type="button" className="goal-review-link" onClick={event => onRevealAttempt(finding.nodeId, finding.operationId, event.currentTarget)}>Ticket · {finding.title} ↗</button>
+      </> : standard}
+    </div>
+    {finding && onRevealAttempt ? <>
+      <p className="goal-review__finding">{finding.note}</p>
+      <details className="goal-review__notes"><summary>Success criterion</summary>{standard}</details>
+    </> : null}
     {check?.note && showNote ? <p className="goals-result-note">{check.note}</p>
       : check?.note ? <details className="goal-review__notes">
       <summary>Verification notes</summary><p className="goals-result-note">{check.note}</p>
@@ -303,5 +336,6 @@ function GoalResultCheck({ criterionId, criterion, check, stale, closingReason, 
       <summary>{check.evidence.length} {check.evidence.length === 1 ? 'evidence reference' : 'evidence references'}</summary>
       {evidenceRead ? <GoalEvidence evidence={check.evidence} criterion={criterion} /> : null}
     </details> : check ? <p className="goals-result-note goals-result-note--missing">No evidence provided.</p> : null}
+    {onReturn ? <button type="button" className="goal-review-link" data-goal-return-to-request onClick={onReturn}>Back to verification request ↑</button> : null}
   </div>
 }

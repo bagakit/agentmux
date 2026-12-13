@@ -1,4 +1,4 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react'
+import { Fragment, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type Ref } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -82,7 +82,11 @@ function planLayout(projection: GoalPlanView) {
       successors.set(id, children)
     }
   }
-  return { columns, dense, successors, byId: new Map(projection.nodes.map(item => [item.node.id, item])) }
+  const ordinals = new Map<string, string>()
+  if (dense) for (const column of columns) for (const item of column) {
+    ordinals.set(item.node.id, String(ordinals.size + 1).padStart(2, '0'))
+  }
+  return { columns, dense, successors, ordinals, byId: new Map(projection.nodes.map(item => [item.node.id, item])) }
 }
 
 function PlanLevels({ columns, highlight, jump, overview = false }: {
@@ -106,20 +110,62 @@ function PlanLevels({ columns, highlight, jump, overview = false }: {
   </nav>
 }
 
-function PlanNeighbors({ before, after, visit }: {
-  before: GoalPlanNodeView[]; after: GoalPlanNodeView[]; visit(item: GoalPlanNodeView): void
+function PlanNeighbors({ before, after, visit, ordinals }: {
+  before: GoalPlanNodeView[]; after: GoalPlanNodeView[]; visit(item: GoalPlanNodeView): void; ordinals: ReadonlyMap<string, string>
 }) {
   function group(label: string, items: GoalPlanNodeView[]) {
     return items.length ? <details open={items.length <= 3}>
       <summary>{label} · {items.length}</summary>
       {items.map(item => <button key={item.node.id} type="button" onClick={() => visit(item)}>
-        <GoalPlanMark item={item} /><span>{item.node.title}</span><small>{goalPlanStateLabel(item)}</small>
+        <GoalPlanMark item={item} /><span>{item.node.title}</span>
+        <span className="goal-plan-node__ordinal">{ordinals.get(item.node.id)}</span><small>{goalPlanStateLabel(item)}</small>
       </button>)}
     </details> : null
   }
   return before.length || after.length ? <nav className="goal-plan-neighbors" aria-label="Direct dependencies">
     {group('Depends on', before)}{group('Needed by', after)}
   </nav> : null
+}
+
+/** Only the readout changes on pointer travel. Keep the graph and the open report mounted. */
+function PlanTrace({ ref, layout, edgeCount, lastRead, enlarged }: {
+  ref: Ref<(id: string | undefined) => void>
+  layout: ReturnType<typeof planLayout>
+  edgeCount: number
+  lastRead: { current: string | undefined }
+  enlarged: boolean
+}) {
+  const [active, setActive] = useState<string>()
+  useImperativeHandle(ref, () => id => {
+    if (id) lastRead.current = id
+    setActive(id)
+  }, [lastRead])
+  const { byId, successors, ordinals } = layout
+  const current = active && byId.get(active)
+  if (!current) return <div className="goal-plan__legend">
+    <div className="goal-plan__key">
+      <span>Upstream</span><ForwardIcon size={12} aria-hidden="true" />Ticket<ForwardIcon size={12} aria-hidden="true" /><span>Downstream</span>
+    </div>
+    <span>{edgeCount} dependencies · Solid lines trace direct links</span>
+    <span className="goal-plan__hint">Hover or use arrow keys to trace · Enter opens a Ticket<span> · {enlarged ? 'Fit to see all Tickets' : 'Enlarge for titles'}</span></span>
+  </div>
+  function group(direction: 'upstream' | 'downstream', ids: readonly string[]) {
+    return <div data-goal-trace-side={direction}>
+      <strong>{direction === 'upstream' ? 'Depends on' : 'Needed by'} · {ids.length}</strong>
+      {ids.slice(0, 2).map(id => <span className="goal-plan__trace-title" key={id}>
+        <span className="goal-plan-node__ordinal">{ordinals.get(id)}</span>{byId.get(id)?.node.title}
+      </span>)}
+    </div>
+  }
+  const { node } = current
+  return <div className="goal-plan__trace" data-goal-trace-for={node.id}>
+    {group('upstream', node.dependsOn)}
+    <div data-goal-trace-side="current">
+      <strong><GoalPlanMark item={current} />{goalPlanStateLabel(current)}<NodeExecutor item={current} compact /></strong>
+      <span className="goal-plan__trace-title"><span className="goal-plan-node__ordinal">{ordinals.get(node.id)}</span>{node.title}</span>
+    </div>
+    {group('downstream', (successors.get(node.id) ?? []).map(next => next.node.id))}
+  </div>
 }
 
 /** The first runnable node in reading order is the one place the page highlights. */
@@ -260,7 +306,7 @@ function NodeExecutor({ item, compact = false }: { item: GoalPlanNodeView; compa
 }
 
 function GoalPlanNodeButton({ item, expanded, readingId, dependencyNames, dependents, ordinal, onToggle }: {
-  item: GoalPlanNodeView; expanded: boolean; ordinal: number | undefined; readingId: string; dependencyNames: string[]; dependents: number | undefined
+  item: GoalPlanNodeView; expanded: boolean; ordinal: string | undefined; readingId: string; dependencyNames: string[]; dependents: number | undefined
   onToggle(trigger: HTMLButtonElement): void
 }) {
   const description = useId()
@@ -269,11 +315,10 @@ function GoalPlanNodeButton({ item, expanded, readingId, dependencyNames, depend
     aria-expanded={expanded} aria-controls={expanded ? readingId : undefined} onClick={event => onToggle(event.currentTarget)}>
     <span className="goal-plan-node__heading">
       <GoalPlanMark item={item} />
-      {ordinal !== undefined ? <span className="goal-plan-node__ordinal" aria-hidden="true">{String(ordinal).padStart(2, '0')}</span> : null}
+      {ordinal ? <span className="goal-plan-node__ordinal" aria-hidden="true">{ordinal}</span> : null}
       <span className="goal-plan-node__title">{item.node.title}</span>
     </span>
     <span className="goal-plan-node__metadata" id={description}>
-      {ordinal !== undefined ? <strong className="goal-plan-node__preview-title" aria-hidden="true">{item.node.title}</strong> : null}
       {!item.wholeGoal ? <span className="goal-plan-node__state" {...(item.unknown.length ? { 'data-goal-plan-unknown': item.unknown.join(' ') } : {})}>
         {item.state === 'ready' ? 'Ready' : item.state === 'waiting' ? 'Waiting' : goalPlanStateLabel(item)}</span> : null}
       {dependents !== undefined ? <span className="goal-plan-node__links">
@@ -339,12 +384,12 @@ function NodeDetail({ demand, item, historical, dependencyNames, onIssue, draft,
  * dependency, joined to what it depends on by a smooth connector. State comes only from the
  * Goal owner's derivation; this view never decides it.
  */
-export function GoalPlanGraph({ demand, projection: provided, planLink, planningLink, onOpenGoalWork, onOpenTimelineRecord, currentDelegation, reveal }: {
+export function GoalPlanGraph({ demand, projection: provided, planLink, planningLink, resultLink, onOpenGoalWork, onOpenTimelineRecord, currentDelegation, reveal }: {
   demand: DemandProjection
   projection?: GoalPlanView; planLink?: ReactNode; onOpenGoalWork?: (() => void) | undefined
   onOpenTimelineRecord: (target: GoalTimelineOriginal, restoreFocus: () => void) => boolean
   currentDelegation?: DemandDelegation | undefined
-  planningLink?: ReactNode; reveal?: GoalPlanReveal | null
+  planningLink?: ReactNode; resultLink?: ReactNode; reveal?: GoalPlanReveal | null
 }) {
   const projection = useMemo(() => provided ?? goalPlanProjection(demand), [demand, provided])
   const wholeGoal = projection.revision === null
@@ -363,7 +408,8 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
   const canvas = useRef<HTMLDivElement>(null)
   const inlineReader = useRef<HTMLLIElement>(null), readingId = useId(), arrowId = useId()
   const readingHeading = useRef<HTMLHeadingElement>(null)
-  const { columns, dense, successors, byId } = useMemo(() => planLayout(projection), [projection])
+  const layout = useMemo(() => planLayout(projection), [projection])
+  const { columns, dense, successors, byId, ordinals } = layout
   const [view, setView] = useState<'graph' | 'list'>('graph')
   const listView = dense && view === 'list'
   const [enlarged, setEnlarged] = useState(false)
@@ -389,7 +435,8 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
       : event.key === 'ArrowRight' ? successors.get(node.id)?.[0]?.node.id : undefined
     if (id) { event.preventDefault(); jump(id) }
   }
-  useGoalPlanPath(canvas, projection.nodes, edges, open)
+  const preview = useRef<((id: string | undefined) => void) | null>(null)
+  useGoalPlanPath(canvas, projection.nodes, edges, open, preview)
   useLayoutEffect(() => {
     if (!reveal) return
     setSelection(current => {
@@ -433,6 +480,10 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     if (!selection?.trigger) return
     const heading = readingHeading.current
     const reader = heading?.closest('.goal-plan__reading')
+    if (reader && (selection.reviewDelivery || selection.restoreFocus)) {
+      const region = selection.target.reviewOperationId ? '[data-goal-plan-verdict]' : '[data-goal-delivery-report]'
+      for (const evidence of reader.querySelectorAll<HTMLDetailsElement>(region + ' .goal-delivery__evidence')) evidence.open = true
+    }
     if (selection.reviewDelivery && selection.target.attemptId && reader) {
       const original = reader.querySelector<HTMLElement>(`[data-goal-delivery="${CSS.escape(selection.target.attemptId)}"]`)
       const form = original?.querySelector<HTMLDetailsElement>('.goal-delivery__form')
@@ -517,6 +568,8 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
       <div className="goal-plan__heading">
         <h2>Execution plan</h2>
         {!wholeGoal ? <span className="goals-caption" data-goal-plan-progress>Revision {projection.revision}</span> : null}
+        {dense && progress ? <span className="goal-plan__passed">{progress.done}/{progress.total} Tickets passed</span> : null}
+        {resultLink}
       </div>
       <div className="goal-plan__tools">
         {dense ? <SurfaceModeSwitch className="goal-plan__views" active ariaLabel="Plan view" value={view} onChange={setView}
@@ -546,11 +599,9 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     {!inlineHandoff && transfer}
     {listView ? <PlanLevels columns={columns} highlight={highlight} jump={jump} /> : null}
     {overview ? <div className="goal-plan__guide">
-      <span>{projection.nodes.length} Tickets · {edges.length} dependencies</span>
-      <span className="goal-plan__key"><span>Upstream</span><ForwardIcon size={12} aria-hidden="true" />Ticket<ForwardIcon size={12} aria-hidden="true" /><span>Downstream</span></span>
-      <span className="goal-plan__hint">Hover or use arrow keys to trace{!enlarged && <span> · Enlarge for titles</span>}</span>
+      <PlanTrace ref={preview} layout={layout} edgeCount={edges.length} lastRead={lastRead} enlarged={enlarged} />
       {highlight ? <Button type="button" onClick={() => jump(highlight)}>Jump to next Ticket<ForwardIcon size={13} aria-hidden="true" /></Button>
-        : <span className="goal-plan__finish"><FinishIcon size={13} aria-hidden="true" />{finishState}</span>}
+        : !resultLink ? <span className="goal-plan__finish"><FinishIcon size={13} aria-hidden="true" />{finishState}</span> : null}
     </div> : null}
     <div className="goal-plan__canvas" data-indexed={listView || undefined} data-overview={overview ? true : undefined} data-enlarged={overview && enlarged ? true : undefined} data-single-task={projection.nodes.length === 1 || undefined}
       ref={canvas} tabIndex={0} aria-label={listView ? 'Ticket list' : 'Execution graph'}>
@@ -575,8 +626,7 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
           {columns.map((column, index) => {
             const lane = overview?.rows[index]
             return <li key={index} className="goal-plan__column" data-goal-plan-column={index}
-              data-density={lane ? lane.pitch < 24 ? 'compact' : lane.pitch < 58 ? 'short' : 'full' : undefined}
-              data-align={lane ? index < columns.length / 2 ? 'start' : 'end' : undefined}>
+              data-density={lane ? lane.pitch < 24 ? 'compact' : lane.pitch < 58 ? 'short' : 'full' : undefined}>
               {progress && !wholeGoal && (columns.length > 1 || column.length > 1) ? <div className="goal-plan__depth">
                 <span>Level {index + 1}</span>{column.length > 1 ? <span>{column.length} tasks</span> : null}
               </div> : null}
@@ -584,11 +634,10 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
                 {column.map((item, row) => {
                   const state = item.wholeGoal ? 'goal' : item.state ?? 'unavailable', expanded = open === item.node.id
                   return <Fragment key={item.node.id}><li className={`goal-plan-node${!open && item.node.id === highlight ? ' goal-plan-node--next' : ''}`}
-                    data-preview={lane ? row < column.length / 2 ? 'below' : 'above' : undefined}
                     onKeyDown={lane ? event => moveAlongGraph(event, column, row) : undefined}
-                    onFocus={lane ? () => { lastRead.current = item.node.id } : undefined}
+                    onFocus={listView ? () => { lastRead.current = item.node.id } : undefined}
                     data-goal-plan-node={item.node.id} data-goal-plan-origin={item.wholeGoal ? item.node.id : undefined} data-goal-plan-state={state} {...(item.node.dependsOn.length ? { 'data-goal-plan-depends': item.node.dependsOn.join(' ') } : {})}>
-                    <GoalPlanNodeButton item={item} expanded={expanded} readingId={readingId} ordinal={lane ? lane.offset + row + 1 : undefined}
+                    <GoalPlanNodeButton item={item} expanded={expanded} readingId={readingId} ordinal={ordinals.get(item.node.id)}
                       dependencyNames={dense ? [] : item.node.dependsOn.map(id => byId.get(id)!.node.title)}
                       dependents={dense ? successors.get(item.node.id)?.length ?? 0 : undefined} onToggle={trigger => toggleNode(item, trigger)} />
                   </li>
@@ -614,13 +663,15 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
           closeNode(selected.node.id)
         }
       }}>
-      <div className="goal-plan__reading-header"><GoalPlanMark item={selected} /><h3 ref={readingHeading} tabIndex={-1}>{selected.node.title}</h3>
+      <div className="goal-plan__reading-header"><GoalPlanMark item={selected} />
+        {dense ? <span className="goal-plan-node__ordinal">{ordinals.get(selected.node.id)}</span> : null}
+        <h3 ref={readingHeading} tabIndex={-1}>{selected.node.title}</h3>
         {!historical && !selected.wholeGoal ? <span className="goal-plan__reading-status" data-goal-plan-state={selected.state ?? undefined}>{goalPlanStateLabel(selected)}</span> : null}
         <Button type="button" onClick={() => closeNode(selected.node.id)}>{selection?.restoreFocus ? 'Back to event' : 'Back to node'}</Button></div>
       {historical ? <p className="goals-caption" role={!exact ? 'status' : undefined}>{exact ? 'Previous attempt' : 'The selected original attempt is unavailable.'}</p> : null}
       {selectedReviewId && !selectedReview ? <p className="goals-caption" role="status">The selected original review is unavailable.</p> : null}
       {inlineHandoff && transfer}
-      {dense ? <PlanNeighbors key={selected.node.id}
+      {dense ? <PlanNeighbors key={selected.node.id} ordinals={ordinals}
         before={selected.node.dependsOn.map(id => byId.get(id)!)} after={successors.get(selected.node.id) ?? []}
         visit={item => { const button = nodeButton(item.node.id); if (button) toggleNode(item, button) }} /> : null}
       {(!historical || exact) ? <NodeDetail key={JSON.stringify([demand.address?.runtimeId, demand.address?.namespace, demand.id, selected.node.id, attemptId])} demand={demand} item={selected} historical={historical} dependencyNames={dense ? [] : selected.node.dependsOn.map(id => byId.get(id)!.node.title)} onIssue={setIssue} onOpenGoalWork={onOpenGoalWork}
@@ -638,7 +689,7 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
         }} /> : null}
     </div></GoalPlanReadingPlacement> : null}
     {dense ? <button type="button" className="goal-plan-history" aria-expanded={showTimeline} onClick={() => setShowTimeline(shown => !shown)}>
-      <ForwardIcon size={14} aria-hidden="true" />Execution timeline
+      <ForwardIcon size={14} aria-hidden="true" />{showTimeline ? 'Hide timeline' : 'Execution timeline'}
     </button> : null}
     {!dense || showTimeline ? <GoalExecutionTimeline demand={demand} nodes={projection.nodes} selected={open ? selectedTarget ?? null : null} onSelect={select} onOpenRecord={onOpenTimelineRecord} /> : null}
     </div>
@@ -679,13 +730,7 @@ function GoalPlanHandoff({ demand, attempt, task, state }: { demand: DemandProje
   </aside>
 }
 
-/** A compact ring for the Goal row: done over live nodes, from the owner's derivation. */
-export function GoalPlanRing({ demand }: { demand: Pick<DemandProjection, 'plan' | 'planState'> }) {
-  const progress = demand.plan ? demand.planState : undefined
-  return progress ? <GoalTicketProgress progress={progress} /> : null
-}
-
-export function GoalTicketProgress({ progress }: { progress: { done: number; total: number } }) {
+export function GoalTicketProgress({ progress, showUnit }: { progress: { done: number; total: number }; showUnit?: boolean }) {
   if (!progress.total) return null
   const circumference = 2 * Math.PI * 6, done = progress.done / progress.total
   return <span className="goal-plan-ring" data-goal-plan-ring={`${progress.done}/${progress.total}`} aria-label={`${progress.done} of ${progress.total} Tickets passed`}
@@ -694,6 +739,6 @@ export function GoalTicketProgress({ progress }: { progress: { done: number; tot
       <circle cx="8" cy="8" r="6" className="goal-plan-ring__track" />
       <circle cx="8" cy="8" r="6" className="goal-plan-ring__done" strokeDasharray={`${circumference * done} ${circumference}`} transform="rotate(-90 8 8)" />
     </svg>
-    <span>{progress.done}/{progress.total}</span>
+    <span>{progress.done}/{progress.total}{showUnit ? progress.total === 1 ? ' Ticket' : ' Tickets' : ''}</span>
   </span>
 }

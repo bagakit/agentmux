@@ -8,9 +8,13 @@ import '../styles/goal-loop.css'
 export const GoalLoopIcon = semanticIconComponent('object.automation-continuous')
 export const goalLoopStateLabel: Record<GoalLoopSummary['state'], string> = { running: 'Active', waiting: 'Waiting', paused: 'Paused' }
 
-export function GoalLoopMark({ state, compact = false }: { state: GoalLoopSummary['state']; compact?: boolean }) {
-  const label = `Loop · ${goalLoopStateLabel[state]}`
-  return <span className={`goal-loop-mark${compact ? ' goal-loop-mark--compact' : ''}`} data-goal-loop-state={state} title={label}>
+function loopLabel(summary: GoalLoopSummary) {
+  return summary.pauseReason === 'source-changed' ? 'Paused' : goalLoopStateLabel[summary.state]
+}
+
+export function GoalLoopMark({ summary, compact = false }: { summary: GoalLoopSummary; compact?: boolean }) {
+  const label = `Loop · ${loopLabel(summary)}`
+  return <span className={`goal-loop-mark${compact ? ' goal-loop-mark--compact' : ''}`} data-goal-loop-state={summary.state} title={label}>
     <GoalLoopIcon size={compact ? 13 : 14} aria-hidden="true" />
     <span className={compact ? 'goals-visually-hidden' : undefined}>{label}</span>
   </span>
@@ -24,7 +28,7 @@ export function GoalAutomationCard({ loop }: { loop: ContinuousProgressLoop }) {
   const goalUrl = 'amux://goal/' + encodeURIComponent(source.goalId)
   return <details className="continuous-progress-control__details" data-goal-automation={loop.loopId}>
     <summary><span className="goal-loop-mark"><GoalLoopIcon size={15} aria-hidden="true" />{title || 'Goal ' + source.goalId}</span>
-      <span className="automation-state" data-state={loop.status}>{goalLoopStateLabel[summary.state]}</span>
+      <span className="automation-state" data-state={loop.status}>{loopLabel(summary)}</span>
       <small className="automation-progress__cadence">Every {loop.intervalMs / 60_000} min</small>
     </summary>
     <div className="continuous-progress-control__detail-body">
