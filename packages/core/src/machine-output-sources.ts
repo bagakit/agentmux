@@ -40,7 +40,7 @@ export function selectOutputFiles(discovered: OutputDiscovery[]) {
 
 export function watchOutputRoot(provider: OutputProvider, root: string, signal: AbortSignal) {
   const watchers = new Map<string, FSWatcher>(), changes = new Set<string>()
-  let initialized = false, partial = false, hot: string[] = []
+  let initialized = false, incomplete = false, hot: string[] = []
   let known: string[] = [], offset = 0
   const dispose = () => {
     for (const watcher of watchers.values()) watcher.close()
@@ -53,20 +53,37 @@ export function watchOutputRoot(provider: OutputProvider, root: string, signal: 
 
   function observe(directory: string) {
     if (watchers.has(directory) || nativeRecursive && directory !== root) return
-    if (watchers.size >= MAX_DIRECTORIES) { partial = true; return }
+    if (watchers.size >= MAX_DIRECTORIES) { incomplete = true; return }
     const watcher = watch(directory, { persistent: false, recursive: nativeRecursive }, (_event, name) => {
-      if (!name || changes.size >= MAX_PENDING) { partial = true; return }
+      if (!name || changes.size >= MAX_PENDING) { incomplete = true; return }
       const path = join(directory, name), local = relative(root, path)
-      if (!local || isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) { partial = true; return }
+      if (!local || isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) { incomplete = true; return }
       changes.add(path)
     })
     watchers.set(directory, watcher)
-    watcher.on('error', () => { partial = true; watcher.close() })
-    watcher.on('close', () => { watchers.delete(directory); if (!signal.aborted) partial = true })
+    watcher.on('error', () => { incomplete = true; watcher.close() })
+    watcher.on('close', () => {
+      if (watchers.get(directory) !== watcher) return
+      watchers.delete(directory)
+      if (!signal.aborted) incomplete = true
+    })
   }
 
   return async function recent(since: number): Promise<OutputDiscovery> {
     signal.throwIfAborted()
+    // A lost watch must not strand the original directory. Retry only the
+    // watcher while it is unavailable, then reconcile the missed interval once.
+    if (initialized && !watchers.has(root)) {
+      try {
+        observe(root)
+        if (watchers.has(root)) {
+          initialized = false
+          incomplete = false
+          known = []
+        }
+      } catch { incomplete = true }
+    }
+    let partial = incomplete
     const paths = new Set(hot), directories: string[] = []
     const files: OutputFile[] = []
     let remaining = MAX_ENTRIES, visited = 0
@@ -90,7 +107,7 @@ export function watchOutputRoot(provider: OutputProvider, root: string, signal: 
     }
     while (directories.length) {
       signal.throwIfAborted()
-      if (++visited > MAX_DIRECTORIES || remaining <= 0) { partial = true; break }
+      if (++visited > MAX_DIRECTORIES || remaining <= 0) { incomplete = partial = true; break }
       const path = directories.pop()!
       try {
         // Failure to follow future changes must not take away readable sources.
@@ -98,7 +115,7 @@ export function watchOutputRoot(provider: OutputProvider, root: string, signal: 
         const children: string[] = []
         for await (const entry of await opendir(path)) {
           signal.throwIfAborted()
-          if (--remaining < 0) { partial = true; break }
+          if (--remaining < 0) { incomplete = partial = true; break }
           if (entry.isDirectory()) children.push(join(path, entry.name))
           if (entry.isFile() && provider.accepts(entry.name)) paths.add(join(path, entry.name))
         }
@@ -130,6 +147,6 @@ export function watchOutputRoot(provider: OutputProvider, root: string, signal: 
       files.length = MAX_OUTPUT_FILES
     }
     hot = files.map(file => file.path)
-    return { files, partial }
+    return { files, partial: partial || incomplete }
   }
 }
