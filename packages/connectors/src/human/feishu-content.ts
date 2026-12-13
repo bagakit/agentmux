@@ -5,6 +5,32 @@ type Node = Record<string, unknown>
 const object = (value: unknown): value is Node => !!value && typeof value === 'object' && !Array.isArray(value)
 const line = (value: unknown) => typeof value === 'string' ? value.trim().replace(/[\p{Cc}]/gu, ' ').slice(0, 256) : ''
 
+// Keep the same preference as saved posts. Only one translation belongs in
+// the searchable projection; the original body keeps every variant intact.
+function localized<T>(value: unknown, valid: (entry: unknown) => entry is T): T | undefined {
+  if (!object(value)) return
+  if (valid(value.zh_cn)) return value.zh_cn
+  if (valid(value.en_us)) return value.en_us
+  for (const key of Object.keys(value)) {
+    const candidate = value[key]
+    if (/^[a-z]{2}_[a-z]{2}$/i.test(key) && valid(candidate)) return candidate
+  }
+}
+
+const nonblank = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
+const elements = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0
+const senderLabel = (value: unknown): value is string =>
+  nonblank(value) && value.length <= 256 && !/[\x00-\x1f\x7f]/u.test(value)
+
+export function feishuSenderName(sender: Node) {
+  const name = sender.sender_name
+  return (senderLabel(name) ? name : localized(sender.sender_i18n_names, senderLabel))?.trim()
+}
+
+function cardContent(node: Node) {
+  return localized(node.i18n_content, nonblank) ?? localized(node.i18n, nonblank) ?? node.content
+}
+
 /** Personal, offline projection. Never execute card actions or fetch a URL from the body. */
 export function feishuMessageParts(event: ContextSignal) {
   if (event.kind === 'text' || !event.text) return
@@ -18,6 +44,10 @@ export function feishuMessageParts(event: ContextSignal) {
     const last = parts.at(-1)
     if (last?.kind === 'text') last.text += value
     else parts.push({ kind: 'text', text: value })
+  }
+  function separate() {
+    const last = parts.at(-1)
+    if (last && (last.kind !== 'text' || !last.text.endsWith('\n'))) text('\n')
   }
   function link(href: unknown, label: string) {
     const url = typeof href === 'string' && href.length <= 4096 && /^https?:\/\//i.test(href) &&
@@ -52,10 +82,15 @@ export function feishuMessageParts(event: ContextSignal) {
     if (!object(value)) return
     const node = value
     const tag = node.tag
-    const caption = typeof node.text === 'string' ? node.text : object(node.text) && typeof node.text.content === 'string' ? node.text.content : ''
+    const label = object(node.text) ? cardContent(node.text) : node.text
+    const caption = typeof label === 'string' ? label : ''
     const href = node.href ?? node.url ?? (object(node.multi_url) && node.multi_url.url)
     if (tag === 'a' || tag === 'button') { link(href, caption); return }
-    if (tag === 'at') { text('@' + (line(node.user_name) || line(node.user_id))); return }
+    if (tag === 'at') {
+      const name = line(node.user_name) || line(node.user_id)
+      text(name.startsWith('@') ? name : '@' + name)
+      return
+    }
     if (tag === 'emotion') { text('[' + line(node.emoji_type) + ']'); return }
     if (tag === 'hr') { text('\n'); return }
     if (tag === 'img' && node.img_key) media(node.img_key, 'image')
@@ -66,17 +101,20 @@ export function feishuMessageParts(event: ContextSignal) {
     else if (typeof node.text === 'string') text(node.text)
     else if (node.text) visit(node.text, depth + 1)
     for (const key of ['header','title','subtitle','content','body','elements','columns','fields','actions','description','extra']) {
-      if (!node[key]) continue
-      if (['header','title','subtitle','fields','actions'].includes(key) && parts.length) text('\n')
-      visit(node[key], depth + 1)
-      if (key === 'header' || key === 'title') text('\n')
+      const field = key === 'content' ? cardContent(node)
+        : key === 'elements' ? localized(node.i18n_elements, elements) ?? node.elements
+        : node[key]
+      if (!field) continue
+      if (['header','title','subtitle','fields','actions'].includes(key)) separate()
+      visit(field, depth + 1)
+      if (key === 'header' || key === 'title') separate()
     }
   }
   const root = object(body.post) ? body.post : body
-  const locale = Object.keys(root).find(key => /^[a-z]{2}_[a-z]{2}$/i.test(key))
-  visit(root.zh_cn ?? root.en_us ?? (locale && root[locale]) ?? root)
+  visit(localized(root, value => object(value) || elements(value) || nonblank(value)) ?? root)
   for (const id of missing) media(id, event.kind === 'image' || id.startsWith('img_') ? 'image' : 'file')
-  return parts.length && parts.length <= 1024 && JSON.stringify(parts).length <= 262144 ? parts : undefined
+  if (!parts.some(part => part.kind !== 'text' || part.text.trim())) return
+  return parts.length <= 1024 && JSON.stringify(parts).length <= 262144 ? parts : undefined
 }
 
 export function feishuResourceType(event: ContextSignal, key: string) {

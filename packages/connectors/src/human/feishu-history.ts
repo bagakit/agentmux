@@ -2,6 +2,7 @@ import { discoveryLimits } from '@agentmux/core/context-discovery'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
+import { feishuSenderName } from './feishu-content.js'
 import { historyWindow } from './history.js'
 
 export const chats = '/im/v1/chats'
@@ -38,9 +39,8 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
   }
   if (row.updated === true && (event.updatedAt ?? event.at) === event.at) event.edited = true
   if (row.deleted) return parseContextSignal({ ...event, deleted: true })
-  const name = sender.sender_name
-  if (typeof name === 'string' && name.trim() && name.length <= 256 && !/[\x00-\x1f\x7f]/u.test(name))
-    event.senderName = name.trim()
+  const name = feishuSenderName(sender)
+  if (name) event.senderName = name
   if (row.mentions != null) {
     if (!Array.isArray(row.mentions)) return invalid()
     // A broadcast or unresolved mention may have a native key without a
