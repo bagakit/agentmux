@@ -597,8 +597,10 @@ it.each([0, 100, 1000])('closed real Collection menus avoid per-heading full Cat
 })
 
 it.each([0, 100, 1000])('visible original Focus ignores separate terminal and filtered-out Session output for aggregation (%i extra sources)', async noise => {
-  seed(noise); await render(); await chooseFocusFilter(host, 'project', focusProjectKey('local', scratchWorkspace.id))
-  expect(card('alpha')).toBeTruthy(); expect(card('outside-board')).toBeNull()
+  seed(noise); await render()
+  const project = categories.find(item => item.categoryId === 'alpha')!
+  await chooseFocusFilter(host, 'project', focusProjectKey(project.hostId, project.spaceId))
+  expect(card('alpha')).toBeTruthy(); expect(card('beta')).toBeNull(); expect(card('outside-board')).toBeNull()
   const original = card('alpha'), state = useAppStore.getState(), originalTab = state.tabs['cost-original-tab'], drafts = state.agentComposerDrafts
   const readers = [vi.spyOn(api.sessions, 'historyPage'), vi.spyOn(api.sessions, 'timeline'), vi.spyOn(api.sessions, 'historySources'), vi.spyOn(api.conversation, 'readAgentConversation')]
   const readerCounts = readers.map(spy => spy.mock.calls.length)
