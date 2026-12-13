@@ -697,8 +697,13 @@ it.each(['live', 'reopened'])('continues an enabled original wait after real SQL
   try {
     await vi.waitFor(() => expect(h.writes).toHaveBeenCalledTimes(2), { timeout: 4_000 })
   } catch (cause) {
-    const evidence = { owner, elapsedMs: elapsed(), steps, sqliteSyncMs: probe.syncMilliseconds(), io: probe.stats() }
-    throw new Error('Input recovery deadline missed ' + JSON.stringify(evidence), { cause })
+    // Freeze the deadline result before draining the in-flight work. The
+    // SQLite extension must stay loaded until the last open handle closes.
+    const evidence = { owner, elapsedMs: elapsed(), steps: [...steps], writes: h.writes.mock.calls.length,
+      sqliteSyncMs: probe.syncMilliseconds(), io: probe.stats() }
+    await h.settled()
+    const drained = { elapsedMs: elapsed(), writes: h.writes.mock.calls.length }
+    throw new Error('Input recovery deadline missed ' + JSON.stringify({ ...evidence, drained }), { cause })
   }
   await h.settled()
   if (owner === 'reopened') expect(pages.mock.calls.slice(0, 2).map(([cut]) => cut)).toEqual([0, 0])
