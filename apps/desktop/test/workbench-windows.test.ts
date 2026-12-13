@@ -98,6 +98,41 @@ async function opened(f: Awaited<ReturnType<typeof fixture>>, operationId = 'ope
   return { windowId: page.recordedOperation!.windowId!, documentGeneration: page.recordedOperation!.documentGeneration! }
 }
 
+it('Quit cannot spend the old main document save after a replacement during the window flush', async () => {
+  const f = await fixture()
+  await opened(f)
+  const contents = f.main.webContents
+  const listeners = contents.listenerCount('did-navigate')
+  const flush = f.store.flush.bind(f.store)
+  vi.spyOn(f.store, 'flush').mockImplementationOnce(async () => {
+    await flush()
+    contents.emit('did-navigate', {}, contents.url)
+  })
+  await expect(f.owner.prepareQuit()).rejects.toThrow('document changed')
+  expect(contents.listenerCount('did-navigate')).toBe(listeners)
+  f.main.close()
+  expect(f.main.destroyed).toBe(false)
+  expect(f.children[0]!.destroyed).toBe(false)
+  await expect(f.owner.prepareQuit()).resolves.toBeUndefined()
+  expect(contents.listenerCount('did-navigate')).toBe(listeners)
+  f.main.close()
+  expect(f.main.destroyed).toBe(true)
+})
+
+it('Quit checks the saved document even when an unread arrangement has no new windows to save', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'workbench-window-unread-'))
+  const store = new Store(join(directory, 'windows.json'))
+  cleanup.push(() => rm(directory, { recursive: true, force: true }))
+  store.retainRecoveryGaps(['document'])
+  const save = vi.spyOn(store, 'save')
+  const f = await fixture(store)
+  const pending = f.owner.prepareQuit()
+  f.main.webContents.emit('did-navigate', {}, f.main.webContents.url)
+  await expect(pending).rejects.toThrow('document changed')
+  await expect(f.owner.prepareQuit()).resolves.toBeUndefined()
+  expect(save).not.toHaveBeenCalled()
+})
+
 it('Quit preserves current windows when their final arrangement is unconfirmed', async () => {
   const f = await fixture(); await opened(f)
   f.store.arrangementFailure = true

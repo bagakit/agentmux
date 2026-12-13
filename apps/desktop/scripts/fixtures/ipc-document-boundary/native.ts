@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, webFrameMain, type IpcMainInvokeEvent } from 'electron'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { WorkbenchDocumentSources } from '../../../src/main/workbench-document-sources'
 import { assertAppDocumentSender } from '../../../src/main/ipc-sender-trust'
+import { registerRendererCrashRecovery } from '../../../src/main/renderer-crash-recovery'
 import { registerThemeBootstrap } from '../../../src/main/theme-bootstrap'
 import { windowSecurityWebPreferences } from '../../../src/main/window-security'
 import { topFrameOrigin } from '../../../src/main/top-frame-navigation'
@@ -41,7 +42,7 @@ try {
   } })
   registerThemeBootstrap(ipcMain, window, () => ({ terminalTheme: 'graphite' }), () => true)
   const contents = window.webContents, appDocuments = new WorkbenchDocumentSources()
-  contents.on('did-navigate', (_event, url) => appDocuments.committed(url))
+  appDocuments.observe(contents, webFrameMain)
   const args = { window, appDocumentSources: () => appDocuments.read() }
   const registrations = new Function('ipcMain', 'channels', 'assertAppDocumentSender', 'args', 'contents',
     'nameChangeRequests', 'desktopNameContext', 'mintObjectId', __REGISTRARS__)(ipcMain, channels,
@@ -66,7 +67,9 @@ try {
   window.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { show: false,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: undefined! } } }))
   receipt.documentInvocations = []
+  let lastEvent: IpcMainInvokeEvent | undefined
   handleWithEvent('ui:recordStartupFailure', (event: any, input: any) => {
+    lastEvent = event
     receipt.documentInvocations.push({ declaredInitiator: input.error.message, receivedFrameUrl: event.senderFrame.url, sources: appDocuments.read() })
     return true
   })
@@ -132,6 +135,41 @@ try {
   assert.equal(receipt.portal[0].input.documentGeneration, 'original-child-document')
   assert.equal(new URL(receipt.portal[0].rootUrl).pathname, a)
   receipt.phases.push('spatial-workface-return-portal')
+  const original = contents.mainFrame
+  const previousToken = original.frameToken
+  const previousPid = contents.getOSProcessId()
+  const reportDocument = `window.agentmux.ui.recordStartupFailure({attemptId:'private-document-observation',event:'renderer-import-error',error:{name:'Observation',message:'original-document'}})`
+  await contents.executeJavaScript(reportDocument)
+  const previousEvent = lastEvent!
+  let notices = 0
+  registerRendererCrashRecovery(window, { showMessageBox: async () => {
+    notices++
+    return { response: 0, checkboxChecked: false }
+  } }, () => { throw new Error('Reload must not quit') }, () => false)
+  const reloaded = new Promise<void>(resolve => contents.once('did-finish-load', () => resolve()))
+  contents.forcefullyCrashRenderer()
+  await reloaded
+  assert.equal(notices, 1)
+  assert.notEqual(contents.getOSProcessId(), previousPid)
+  assert.notEqual(contents.mainFrame.frameToken, previousToken)
+  receipt.reloaded = { previousPid, pid: contents.getOSProcessId(), sameWrapper: contents.mainFrame === original,
+    detached: contents.mainFrame.detached, destroyed: contents.mainFrame.isDestroyed(), url: contents.mainFrame.url }
+  assert.throws(() => assertAppDocumentSender(previousEvent, contents, appDocuments.read()), /Untrusted application/)
+  assert.equal((await contents.executeJavaScript('window.agentmux.config.get()')).original, 'private-config')
+  assert.equal(await contents.executeJavaScript(reportDocument), true)
+  const recoveredEvent = lastEvent!
+  contents.once('will-navigate', event => event.preventDefault())
+  const blocked = new Promise<void>(resolve => contents.once('did-stop-loading', () => resolve()))
+  await contents.executeJavaScript(`setTimeout(() => { location.href = ${JSON.stringify('file://' + b)} }, 0)`)
+  await blocked
+  assert.equal((await contents.executeJavaScript('window.agentmux.config.get()')).original, 'private-config')
+  const loadedAgain = new Promise<void>(resolve => contents.once('did-finish-load', () => resolve()))
+  window.reload()
+  await loadedAgain
+  assert.throws(() => assertAppDocumentSender(recoveredEvent, contents, appDocuments.read()), /Untrusted application/)
+  assert.equal((await contents.executeJavaScript('window.agentmux.config.get()')).original, 'private-config')
+  assert.equal(await contents.executeJavaScript(reportDocument), true)
+  receipt.phases.push('crash-reload', 'blocked-navigation-keeps-root', 'next-reload')
   }
   server = createServer((_request, response) => {
     response.setHeader('x-agentmux-capsule-instance', instanceId)

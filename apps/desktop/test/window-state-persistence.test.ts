@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { persistWindowGeometryForQuit, prepareWindowWorkbenchForQuit, registerWindowStatePersistence } from '../src/main/window-state-persistence.js'
+import { persistWindowGeometryForQuit, prepareWindowWorkbenchForQuit, prepareWindowWorkbenchForUpdate, registerWindowStatePersistence } from '../src/main/window-state-persistence.js'
 import { WindowGeometryStore } from '../src/main/window-geometry-store.js'
 import type { WindowGeometry } from '../src/main/window-geometry.js'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -153,18 +153,21 @@ describe('window workbench quit preparation', () => {
   function quitWindow() {
     const contentsEvents = new EventEmitter()
     let crashed = false
+    const flushStorageData = vi.fn()
     const checkpoint = vi.fn(async () => {})
     const executeJavaScript = vi.fn((script: string): Promise<string | null> =>
       new Function('window', 'return ' + script)({ agentmuxPrepareRendererUpdate: checkpoint }))
     const window = {
       isDestroyed: () => false,
       webContents: Object.assign(contentsEvents, {
+        session: { flushStorageData },
         isDestroyed: () => false,
         isCrashed: () => crashed,
         executeJavaScript
       })
     } as unknown as BrowserWindow
-    return { window, contentsEvents, executeJavaScript, checkpoint, crash: () => { crashed = true; contentsEvents.emit('render-process-gone') } }
+    return { window, contentsEvents, executeJavaScript, checkpoint, flushStorageData,
+      crash: () => { crashed = true; contentsEvents.emit('render-process-gone') } }
   }
 
   it('does not demand impossible JavaScript persistence from a crashed Renderer', async () => {
@@ -197,5 +200,67 @@ describe('window workbench quit preparation', () => {
     f.crash()
     await preparing
     expect(f.contentsEvents.listenerCount('render-process-gone')).toBe(0)
+  })
+
+  it('rejects a replaced document’s pending quit save and accepts only a fresh checkpoint', async () => {
+    const f = quitWindow()
+    let finish!: () => void
+    f.executeJavaScript.mockImplementationOnce(() => new Promise<null>(resolve => { finish = () => resolve(null) }))
+    const preparing = prepareWindowWorkbenchForQuit(f.window)
+    f.contentsEvents.emit('did-navigate')
+    finish()
+    await expect(preparing).rejects.toThrow('document changed')
+    expect(f.contentsEvents.listenerCount('did-navigate')).toBe(0)
+    expect(f.contentsEvents.listenerCount('render-process-gone')).toBe(0)
+    await prepareWindowWorkbenchForQuit(f.window)
+    expect(f.executeJavaScript).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a timed-out live renderer available for a new checkpoint and ignores the late receipt', async () => {
+    const f = quitWindow()
+    let finish!: () => void
+    f.executeJavaScript.mockImplementationOnce(() => new Promise<null>(resolve => { finish = () => resolve(null) }))
+    vi.useFakeTimers()
+    try {
+      const preparing = expect(prepareWindowWorkbenchForQuit(f.window)).rejects.toThrow('five seconds')
+      await vi.advanceTimersByTimeAsync(5000)
+      await preparing
+      expect(f.contentsEvents.listenerCount('did-navigate')).toBe(0)
+      expect(f.contentsEvents.listenerCount('render-process-gone')).toBe(0)
+      finish()
+      await prepareWindowWorkbenchForQuit(f.window)
+      expect(f.executeJavaScript).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('waits for the actual hot update save beyond the quit observation deadline before flushing storage', async () => {
+    const f = quitWindow()
+    let finish!: () => void
+    f.checkpoint.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+    vi.useFakeTimers()
+    try {
+      const update = prepareWindowWorkbenchForUpdate(f.window).then(() => null, (error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(f.checkpoint).toHaveBeenCalledWith('reload')
+      expect(f.flushStorageData).not.toHaveBeenCalled()
+      finish()
+      expect(await update).toBeNull()
+      expect(f.flushStorageData).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(['already gone', 'gone during save', 'replaced', 'destroyed'])('refuses a hot update when the saving document is %s', async cause => {
+    const f = quitWindow()
+    let finish!: () => void
+    f.executeJavaScript.mockImplementationOnce(() => new Promise<null>(resolve => { finish = () => resolve(null) }))
+    if (cause === 'already gone') f.crash()
+    const update = prepareWindowWorkbenchForUpdate(f.window)
+    if (cause === 'gone during save') f.crash()
+    if (cause === 'replaced') f.contentsEvents.emit('did-navigate')
+    if (cause === 'destroyed') f.contentsEvents.emit('destroyed')
+    await expect(update).rejects.toThrow(/interface/)
+    finish?.()
+    expect(f.flushStorageData).not.toHaveBeenCalled()
+    for (const event of ['render-process-gone', 'did-navigate', 'destroyed']) expect(f.contentsEvents.listenerCount(event)).toBe(0)
   })
 })

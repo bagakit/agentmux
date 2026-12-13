@@ -22,7 +22,7 @@ function workbenchWindow() {
     windowEvents.emit('close', event)
     return event.defaultPrevented
   }
-  return { window, executeJavaScript, close, requestClose, destroyed: () => destroyed }
+  return { window, contentsEvents, executeJavaScript, close, requestClose, destroyed: () => destroyed }
 }
 const saves = (calls: unknown[][]) => calls.filter(([script]) => String(script).includes('agentmuxPrepareRendererUpdate'))
 
@@ -67,4 +67,52 @@ it('leaves a close that is part of quitting, or that another owner kept, to that
   registerWindowCloseCheckpoint(hidden.window, () => false)
   expect(hidden.requestClose()).toBe(true)
   expect(hidden.executeJavaScript).not.toHaveBeenCalled()
+})
+
+it('requires a new save after replacement during a pending close, even if the old save finishes later', async () => {
+  const w = workbenchWindow()
+  let finish!: () => void
+  w.executeJavaScript.mockImplementationOnce(() => new Promise<null>(resolve => { finish = () => resolve(null) }))
+  const dispose = registerWindowCloseCheckpoint(w.window, () => false)
+  expect(w.requestClose()).toBe(true)
+  w.contentsEvents.emit('did-navigate')
+  finish()
+  await new Promise(resolve => setImmediate(resolve))
+  expect(w.close).not.toHaveBeenCalled()
+  expect(w.contentsEvents.listenerCount('render-process-gone')).toBe(0)
+  w.contentsEvents.emit('did-finish-load')
+  const warning = w.executeJavaScript.mock.calls.find(([script]) => script.includes('agentmux-workbench-save-error'))?.[0]
+  expect(warning).toEqual(expect.stringContaining('save the current workbench'))
+  expect(warning).not.toContain('without this save')
+  expect(w.requestClose()).toBe(true)
+  expect(saves(w.executeJavaScript.mock.calls)).toHaveLength(2)
+  await vi.waitFor(() => expect(w.destroyed()).toBe(true))
+  dispose()
+  expect(w.contentsEvents.listenerCount('did-navigate')).toBe(0)
+  expect(w.contentsEvents.listenerCount('did-finish-load')).toBe(0)
+})
+
+it('does not report a replaced close attempt once a fresh close has saved the new document', async () => {
+  const w = workbenchWindow()
+  w.executeJavaScript.mockImplementationOnce(() => new Promise<null>(() => {}))
+  registerWindowCloseCheckpoint(w.window, () => false)
+  expect(w.requestClose()).toBe(true)
+  w.contentsEvents.emit('did-navigate')
+  expect(w.requestClose()).toBe(true)
+  await vi.waitFor(() => expect(w.destroyed()).toBe(true))
+  w.contentsEvents.emit('did-finish-load')
+  expect(w.executeJavaScript.mock.calls).toHaveLength(2)
+})
+
+it('limits the second-close choice after a failed save to the original document', async () => {
+  const w = workbenchWindow()
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+  w.executeJavaScript.mockRejectedValueOnce(new Error('Storage is unavailable'))
+  registerWindowCloseCheckpoint(w.window, () => false)
+  expect(w.requestClose()).toBe(true)
+  await vi.waitFor(() => expect(w.executeJavaScript).toHaveBeenCalledTimes(2))
+  w.contentsEvents.emit('did-navigate')
+  expect(w.requestClose()).toBe(true)
+  expect(saves(w.executeJavaScript.mock.calls)).toHaveLength(2)
+  await vi.waitFor(() => expect(w.destroyed()).toBe(true))
 })

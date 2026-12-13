@@ -1,10 +1,13 @@
 import { fixtureFileUrl as _hygiene_fixtureFileUrl, fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { afterEach, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import type { BrowserWindow } from 'electron'
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { RendererUpdates } from '../src/main/renderer-updates'
+import { prepareWindowWorkbenchForUpdate } from '../src/main/window-state-persistence'
 import { validateRendererRelease } from '../src/main/renderer-release'
 import { topFrameNavigationGuard, topFrameOrigin } from '../src/main/top-frame-navigation'
 
@@ -88,6 +91,25 @@ it('failed checkpoint leaves the current page running', async () => {
   f.prepare.mockRejectedValueOnce(new Error('save in flight'))
   await expect(f.owner.apply()).rejects.toThrow('save in flight')
   expect(f.load).not.toHaveBeenCalled()
+})
+it('the staged update keeps the serving release if its renderer disappears during the checkpoint', async () => {
+  const f = await fixture()
+  const contents = Object.assign(new EventEmitter(), {
+    isCrashed: () => false, isDestroyed: () => false,
+    executeJavaScript: vi.fn(() => new Promise<null>(() => {})),
+    session: { flushStorageData: vi.fn() }
+  })
+  const window = { webContents: contents, isDestroyed: () => false } as unknown as BrowserWindow
+  f.prepare.mockImplementationOnce(() => prepareWindowWorkbenchForUpdate(window))
+  await f.pointer(f.id)
+  const rejected = expect(f.owner.apply()).rejects.toThrow('interface stopped')
+  await vi.waitFor(() => expect(contents.executeJavaScript).toHaveBeenCalledOnce())
+  contents.emit('render-process-gone')
+  await rejected
+  expect(contents.session.flushStorageData).not.toHaveBeenCalled()
+  expect(f.load).not.toHaveBeenCalled()
+  expect(f.owner.loadedRenderer()?.kind).toBe('bundled')
+  expect(JSON.parse(await readFile(join(f.directory, 'status.json'), 'utf8'))).toMatchObject({ outcome: 'rejected', current: null })
 })
 it('navigation trusts exactly the newly selected document, never all local files', () => {
   let origin = topFrameOrigin({ rendererDevServerUrl: undefined, packagedRendererFilePath: _hygiene_fixturePath("app/old/index.html") })
