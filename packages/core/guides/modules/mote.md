@@ -45,6 +45,8 @@ Current instructions, permissions and authoritative owner facts override saved n
 
 Keep MEMORY.md a short current index and topic.md a map of changed decisions and open work. Link once to sources in refs/, reusable results in outcome/ and handoffs in .agents/. Leave closed steps in their original log. Preserve user edits and organization. For a Project start at its AGENTS.md or README. Do not scan the entire tree or unrelated Sessions.
 
+Let the current request set the scope. Use memory to choose how to meet it. Never turn details from a past task into extra requirements.
+
 [Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
 
 ## Remember at useful moments
@@ -53,7 +55,7 @@ Fix the current task first. Record only what future work can use. Cite source, d
 
 For authorized updates use [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") unless another stage is specified. Follow that stage and its narrower authority. For lasting changes use amux knowledge memory --help. Use the original revision. Check the saved version in the receipt or read back manual edits. On conflict retain the draft and inspect the original receipt before retrying.
 
-Use counterexamples to narrow, correct or withdraw that same method. Preserve unrelated evidence. Maintenance grants no changes to identity, settings, behavior, user instructions, global installed skills or permissions. Do not add Agents, model rounds, timers or per-turn reflection for maintenance.
+Use counterexamples to narrow, correct or withdraw that same method. If a later choice disproves your explanation, correct the inference and keep the observation. Preserve unrelated evidence. Maintenance grants no changes to identity, settings, behavior, user instructions, global installed skills or permissions. Do not add Agents, model rounds, timers or per-turn reflection for maintenance.
 
 On a forget request remove in-scope recall text from the original and index. Keep at most a source-only withdrawal marker. Require fresh explicit instructions before reinstatement. New discussions read current files and existing discussions keep their earlier context. Saving neither erases Provider history nor restarts a Session. Verify delivery, use and improvement separately.
 
