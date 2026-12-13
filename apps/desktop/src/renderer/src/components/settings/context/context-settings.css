@@ -95,3 +95,7 @@
 
 .source-hint { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .source-hint:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.personal-sources :is(.agent-button, .source-hint)[aria-describedby]:where(:hover, :focus-visible) {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}

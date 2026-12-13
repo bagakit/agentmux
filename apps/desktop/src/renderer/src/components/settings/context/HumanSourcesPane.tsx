@@ -10,7 +10,7 @@ import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { grantSelection } from './grantReview'
 import { SourceGuide } from './SourceGuide'
-import { SourceAction, SourceHint } from './SourceHint'
+import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
 import { ConversationTitle, sourceKey } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
@@ -139,7 +139,8 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
     : document ? 'Check the most recent edit. No document text is read.'
     : more ? 'Read the next page for the same period. A page can be empty even when more are available.'
     : 'Read one page. The first regular check starts 24 hours back. Later checks resume from saved progress.'
-  return <li data-personal-source={source.channelId} data-just-saved={!!receipt || undefined}>
+  return <SourceHintScope.Provider value={item.displayName || source.channelId}>
+    <li data-personal-source={source.channelId} data-just-saved={!!receipt || undefined}>
     {receipt && <p role="status" className="source-receipt">
       {receipt.existing ? 'Already saved' : 'Saved source'}
       {receipt.existing ? '. Settings and progress are unchanged.' :
@@ -239,7 +240,8 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
     {action.error && <p role="alert">{action.error}</p>}
     {action.saving && <p role="status">Waiting for the Host…</p>}
     {action.state === 'saved' && !issue && !check && <p role="status">Updated on this Host.</p>}
-  </li>
+    </li>
+  </SourceHintScope.Provider>
 }
 
 export function HumanSourcesPane({ active, onNavigate, navigationRequest }: SettingsPaneProps) {
