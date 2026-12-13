@@ -1040,6 +1040,7 @@
     "automation-mote-routing": "apps/desktop/test/automation-workspace-mote.test.tsx",
     "automation-directory": "apps/desktop/test/automation-workspace-ui.test.tsx",
     "automation-bridge": "apps/desktop/test/automation-workspace.test.ts",
+    "automation-remote-inspection": "apps/desktop/test/automation-workspace-remote.test.tsx",
     "automation-creation": "apps/desktop/test/automation-schedule-review.test.tsx",
     "automation-delivery": "apps/desktop/test/arrangement-ipc-input-cut.test.ts",
     "automation-session": "apps/desktop/test/continuous-progress-panel.test.tsx"
@@ -1694,5 +1695,5 @@
       "automation-bridge"
     ]
   },
-  "revision": "7941fe37f0405441943603ae489572a7997945f054024f75b4a1fb5a8e325f0a"
+  "revision": "c3c309e964fa452561c5a7a629b089659f0f15af12195e404d0c449da7c01fcd"
 }
