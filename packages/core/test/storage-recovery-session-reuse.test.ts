@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { chmod, lstat, mkdtemp, open, readdir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -17,7 +17,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-async function fixture(unrelatedBytes = 0) {
+async function fixture(unrelatedBytes = 0, retention = 5) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-session-reuse-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const store = new AgentMuxFileAgentSessionStore(join(root, 'agent-sessions.json'))
@@ -34,7 +34,7 @@ async function fixture(unrelatedBytes = 0) {
   })
   const source = sessionRecoverySource(store)
   const makeOwner = () => {
-    const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-namespace', [source], 5)
+    const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-namespace', [source], retention)
     cleanups.push(() => owner.dispose())
     return owner
   }
@@ -218,32 +218,99 @@ it('takes a fresh cut when a real commit races retained-object verification', as
   expect(f.captures).toHaveBeenCalledTimes(2)
 })
 
-it.each(['DELETE', 'WAL'] as const)('keeps a concurrent %s cut unmarked and retries even without a notification', async journal => {
+it.each(['DELETE', 'WAL', 'WAL-only', 'explicit', 'manual-only'] as const)('keeps a concurrent %s cut unmarked and retries even without a notification', async mode => {
   const f = await fixture()
   const full = f.captures.getMockImplementation()!
-  let writer: DatabaseSync | undefined
+  const writer = new DatabaseSync(f.store.path)
   try {
+    if (mode === 'WAL-only') writer.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; UPDATE original_history SET receipt = 'wal-ack'")
     f.captures.mockImplementationOnce(async output => {
       const captured = await full(output)
-      writer = new DatabaseSync(f.store.path)
-      writer.exec(`PRAGMA journal_mode=${journal}; UPDATE original_history SET receipt = 'committed-after-cut'`)
+      if (mode === 'WAL') writer.exec('PRAGMA journal_mode=WAL')
+      writer.exec("UPDATE original_history SET receipt = 'committed-after-cut'")
       return captured
     })
     enableAutomaticCapture()
-    f.owner.changed(f.source.id)
-    const original = await nextAutomatic(f.owner)
-    expect(original.gaps).toContainEqual({ sourceId: f.source.id, code: 'RECOVERY_SOURCE_CHANGED' })
+    // A dirty source without a subscription cannot notify on our second writer.
+    const manualOnly = mode === 'manual-only'
+    if (manualOnly) f.owner.start({ automatic: false })
+    else f.owner.changed(f.source.id)
+    const original = manualOnly || mode === 'explicit' ? await f.owner.capture() : await nextAutomatic(f.owner)
+    expect(original.gaps).toEqual([])
     expect((await f.database(original)).revision).toBeUndefined()
-    expect(await f.retainedReceipt(original)).toBe('original-ack')
+    expect(await f.retainedReceipt(original)).toBe(mode === 'WAL-only' ? 'wal-ack' : 'original-ack')
 
-    expect(f.owner.status().pending).toBe(true)
-    const converged = await nextAutomatic(f.owner)
+    expect(f.owner.status()).toMatchObject({ pending: !manualOnly, issue: null })
+    if (manualOnly) {
+      vi.advanceTimersByTime(300_000)
+      expect(f.captures).toHaveBeenCalledTimes(1)
+    }
+    const converged = manualOnly ? await f.owner.capture() : await nextAutomatic(f.owner)
     expect(converged.gaps).toEqual([])
     expect(await f.retainedReceipt(converged)).toBe('committed-after-cut')
+    vi.advanceTimersByTime(300_000)
     expect(f.captures).toHaveBeenCalledTimes(2)
-    expect(f.owner.status().pending).toBe(false)
-  } finally { writer?.close() }
+    expect(f.owner.status()).toMatchObject({ state: 'idle', pending: false, issue: null })
+  } finally { writer.close() }
 })
+
+it('advances the last complete Session cut under continuous writes and releases superseded objects', async () => {
+  const f = await fixture(0, 1)
+  enableAutomaticCapture()
+  let previous = await f.owner.capture()
+  const full = f.captures.getMockImplementation()!
+  const write = (value: number) => f.mutate(db => db.prepare('UPDATE original_history SET receipt = ?').run(String(value)))
+  write(1)
+  f.owner.changed(f.source.id)
+  for (let n = 1; n <= 3; n++) {
+    const old = await f.database(previous)
+    f.captures.mockImplementationOnce(async output => {
+      const cut = await full(output)
+      write(n + 1)
+      return cut
+    })
+    const next = await nextAutomatic(f.owner)
+    expect(next.gaps).toEqual([])
+    expect(await f.retainedReceipt(next)).toBe(String(n))
+    expect(f.owner.status()).toMatchObject({ pending: true, issue: null })
+    expect((await f.owner.list()).map(item => item.generationId)).toEqual([next.generationId])
+    await expect(lstat(f.owner.blobPath(old.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+    previous = next
+  }
+  expect(await f.retainedReceipt(await nextAutomatic(f.owner))).toBe('4')
+  expect(f.owner.status()).toMatchObject({ pending: false, issue: null })
+})
+
+it.each(['database', 'alias', 'missing', 'conflict', 'incarnation', 'unconfirmed'] as const)(
+  'keeps the previous complete point when the Session owner changes or becomes unknown during capture (%s)', async fault => {
+    const f = await fixture(0, 1)
+    const original = await f.owner.capture()
+    f.mutate(db => db.exec("UPDATE original_history SET receipt = 'before-race'"))
+    const full = f.captures.getMockImplementation()!
+    const path = f.store.path, database = await sessionDatabaseFile(path), marker = path + '.sqlite-identity.original'
+    f.captures.mockImplementationOnce(async output => {
+      const cut = await full(output)
+      if (fault === 'database') {
+        await copyFile(database, database + '.new')
+        await rename(database + '.new', database)
+      } else if (fault === 'alias') {
+        await symlink(basename(database), path + '.new')
+        await rename(path + '.new', path)
+      } else if (fault === 'missing') await unlink(marker)
+      else if (fault === 'conflict') await writeFile(marker, 'another-incarnation')
+      else if (fault === 'incarnation') f.mutate(db => db.exec("UPDATE identity SET incarnation = 'another-incarnation'"))
+      else vi.spyOn(f.store, 'recoveryDatabaseRevision').mockRejectedValueOnce(Object.assign(Error('unreadable'), { code: 'EIO' }))
+      return cut
+    })
+    enableAutomaticCapture()
+    f.owner.changed(f.source.id)
+    const raced = await nextAutomatic(f.owner)
+    expect(raced.gaps).toContainEqual({ sourceId: f.source.id, code: 'RECOVERY_SOURCE_CHANGED' })
+    expect(f.owner.status()).toMatchObject({ pending: true, issue: 'RECOVERY_COVERAGE_INCOMPLETE' })
+    expect((await f.database(raced)).revision).toBeUndefined()
+    expect(await f.retainedReceipt(raced)).toBe('before-race')
+    expect(await f.retainedReceipt(original)).toBe('original-ack')
+  })
 
 it('observes a WAL-only commit and captures its original SQLite contents', async () => {
   const f = await fixture()
