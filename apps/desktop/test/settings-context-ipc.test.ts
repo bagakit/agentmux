@@ -137,13 +137,22 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
   })
   const collect = vi.fn<UserContextChannel['collect']>(async (_source, _cursor, current) => {
     await current()
-    return { cursor: 'next', more: false, events: [{ id: 'signal', senderId: 'sender', kind: 'text', at: 1, text: 'private' }] }
+    return { cursor: 'next', more: false, events: [{ id: 'signal', senderId: 'sender', kind: 'text', at: 1, text: 'private', resources:['asset'] }] }
   })
   const send = vi.fn(async () => { throw new Error('No external action in Settings') })
   const agentAudience = vi.fn(async () => undefined)
   const host = createHostContext({ path: join(bridge.directory, 'user-context.sqlite'),
     configurationPath: join(bridge.directory, 'configuration.json'), agentAudience,
-    channels: [{ adapterId: source.adapterId, capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history'], account, discover, searchGroups, searchDirect, collect, send }],
+    channels: [{ adapterId: source.adapterId, capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history'], account, discover, searchGroups, searchDirect, collect, send,
+      messageParts: () => [{kind:'text',text:'private'}, {kind:'file',name:'attachment.txt',resourceId:'asset'}],
+      resource: async (original,event,key,current) => {
+        await current()
+        expect(original).toEqual(source)
+        expect(event.id).toBe('signal')
+        expect(key).toBe('asset')
+        return Buffer.from('attachment')
+      }
+    }],
     main: {
       readCurrentMoteMain: async () => ({ target, status: 'ready', identity: { hostId: 'local', moteId: 'mote' },
         resource: null, documentRevision: null, roleRevision: 'original', current: null, issue: null }),
@@ -221,6 +230,10 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       ] })
       expect(await call('context.history', { source, recent: true })).toMatchObject({ events: [{ sequence, text: 'private' }] })
       const item = await call('context.item', { source, sequence })
+      expect(item.parts?.at(-1)).toEqual({kind:'file',name:'attachment.txt',resourceId:'asset'})
+      expect((await call('context.history',{source,recent:true,bodies:true})).events[0]?.parts).toEqual(item.parts)
+      const file = {source,sequence,resourceId:'asset'}
+      expect(await call('context.resource',file)).toEqual({...file,mimeType:'application/octet-stream',base64:'YXR0YWNobWVudA=='})
       expect(item.event).toMatchObject({ id: 'signal', text: 'private' })
       const expectedPolicy = { enabled: true, retention: 'full' as const }
       const paused = { source, enabled: false, retention: 'metadata' as const }
@@ -228,6 +241,7 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       await expect(call('context.source', { ...settings, expectedPolicy })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
       expect(await call('context.sources', {})).toMatchObject({ sources: [paused] })
       expect(await call('context.item', { source, sequence })).toEqual(item)
+      await expect(call('context.resource',file)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
       expect(await call('context.ls', { target })).toEqual({ subscriptions: [], next: null })
       expect(collect).toHaveBeenCalledOnce()
       const grant = { ...ref, userId: 'local' as const, target, source }

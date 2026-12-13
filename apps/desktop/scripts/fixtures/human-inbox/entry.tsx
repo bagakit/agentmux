@@ -110,6 +110,9 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   } else if (method === 'context.resource' && 'resourceId' in input && input.resourceId === 'img_poster' &&
     input.source.channelId === details.channelId && input.sequence === 3) {
     data = { ...input, mimeType: 'image/png', base64: art.split(',')[1] }
+  } else if (method === 'context.resource' && 'resourceId' in input && input.resourceId === 'file_brief' &&
+    input.source.channelId === details.channelId && input.sequence === 3) {
+    data = { ...input, mimeType: 'application/octet-stream', base64: btoa('Synthetic brief') }
   } else if (method === 'context.source') data = other
   else if (method === 'context.collect') {
     collected = true

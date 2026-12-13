@@ -95,6 +95,21 @@ app.whenReady().then(async () => {
       await click(button('View image'))
       await until('document.querySelector(".hi-log img")?.naturalWidth === 760')
       await capture('restored')
+      // Destination is private to the probe. Exercise a real Electron download from the rendered file.
+      const destination = path.join(privateRoot, 'brief-' + width + '.pdf')
+      const saved = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(Error('Missing attachment download')), 10000)
+        win.webContents.session.once('will-download', (_, item) => {
+          item.setSavePath(destination)
+          item.once('done', (_, state) => {
+            clearTimeout(timeout)
+            resolve({ state, filename: item.getFilename() })
+          })
+        })
+      })
+      await click('button[aria-label="Save Brief.pdf"]')
+      assert.deepEqual(await saved, { state: 'completed', filename: 'Brief.pdf' })
+      assert.equal(fs.readFileSync(destination, 'utf8'), 'Synthetic brief')
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
       const before = await read('window.inboxProof.calls.length')
