@@ -82,8 +82,8 @@ it('shows Mote consistently in the real Space tree, creation menu and fixed navi
     container.querySelector('button[aria-label="Add Space"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   })
   const menuItems = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-  expect(menuItems.map(item => item.textContent)).toEqual(['Open Folder As a Project', 'New Topic in default project', 'Create Mote'])
-  await act(async () => { menuItems[2]!.click(); await Promise.resolve() })
+  expect(menuItems.map(item => item.textContent)).toEqual(['Open Folder As a Project', 'New Agent in Inbox', 'New Topic in Inbox', 'Create Mote'])
+  await act(async () => { menuItems[3]!.click(); await Promise.resolve() })
   expect(create).toHaveBeenCalledExactlyOnceWith('mote')
   expect(DEFAULT_MOTE_SOUL).toContain('this Mote')
   expect(MOTE_COORDINATION_ROLE).toContain('For Project/Goal coordination use amux mote playbook pmo')

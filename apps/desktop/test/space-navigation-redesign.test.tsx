@@ -157,7 +157,7 @@ it('creates each category through its existing owner without toggling or selecti
   await act(async () => button('[aria-label="Open Folder"]').click())
   await openSpaceCreateMenu()
   const createTopic = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find(node => node.textContent?.trim() === 'New Topic in default project')
+    .find(node => node.textContent?.trim() === 'New Topic in Inbox')
   expect(createTopic).not.toBeUndefined()
   await selectMenuItem(createTopic!)
   expect(create.mock.calls).toEqual([['mote'], []])
