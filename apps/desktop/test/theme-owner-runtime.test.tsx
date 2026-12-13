@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUILTIN_THEMES, THEME_FILE_MAX_BYTES, GRAPHITE_THEME, getThemeCatalog, mountThemeRuntime, observeResolvedTheme, previewTheme, readResolvedTheme, serializeThemeFile, parseThemeFile, themeValue, updateObservedTheme, updateThemeSelection, themeValueSchema } from '@agentmux/client-ui/theme'
+import { BUILTIN_THEMES, THEME_FILE_MAX_BYTES, GRAPHITE_THEME, getThemeCatalog, mountThemeRuntime, observeThemePalette, observeResolvedTheme, previewTheme, readResolvedTheme, serializeThemeFile, parseThemeFile, themeValue, updateObservedTheme, updateThemeSelection, themeValueSchema } from '@agentmux/client-ui/theme'
 import { SEMANTIC_ICON_IDS } from '@agentmux/client-ui/icons'
 import { AppearanceSettingsPane } from '../src/renderer/src/components/settings/AppearanceSettingsPane'
 import { applyConfigEdit } from '../src/shared/config-edit'
@@ -94,6 +94,29 @@ async function render(appearance: typeof composerConfig.appearance, save: (next:
     expect(previewTheme({ ...theme, version: 900 } as never).applied).toBe(false)
     expect(readResolvedTheme().id).toBe(theme.id)
     stop()
+  })
+  it('keeps palette consumers asleep during drawing previews and restores full observers on rollback', () => {
+    const full = vi.fn(), palette = vi.fn()
+    const stopAll = observeResolvedTheme(full), stopPalette = observeThemePalette(palette)
+    try {
+      const same = structuredClone(GRAPHITE_THEME)
+      const draft = { ...same, id: 'custom.drawings', icons: { 'action.close': { kind: 'glyph', glyph: 'circle' } } } as const
+      expect(previewTheme(draft).applied).toBe(true)
+      expect(readResolvedTheme().id).toBe('custom.preview')
+      expect(document.documentElement.dataset.theme).toBe('custom.preview')
+      expect(document.documentElement.hasAttribute('data-theme-changing')).toBe(false)
+      expect(previewTheme({ ...draft, iconStyle: { ...draft.iconStyle, strokeWidth: 2.5 } }).applied).toBe(true)
+      expect(document.documentElement.style.getPropertyValue('--icon-stroke-width')).toBe('2.5')
+      expect(previewTheme(undefined).applied).toBe(true)
+      expect(full).toHaveBeenCalledTimes(4)
+      expect(palette).toHaveBeenCalledTimes(1)
+      updateThemeSelection({ appAppearance: readResolvedTheme().mode === 'dark' ? 'light' : 'dark' })
+      expect(palette).toHaveBeenCalledTimes(2)
+      expect(palette.mock.lastCall?.[0].mode).toBe(document.documentElement.dataset.appearance)
+    } finally { stopAll(); stopPalette() }
+    const calls = palette.mock.calls.length
+    updateThemeSelection({ appAppearance: readResolvedTheme().mode === 'dark' ? 'light' : 'dark' })
+    expect(palette).toHaveBeenCalledTimes(calls)
   })
   it('applies one palette through the first paint, restores hover motion and releases pending frames on disposal', () => {
     let id = 0; const frames = new Map<number, FrameRequestCallback>()
