@@ -1,0 +1,99 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createFeishuCliContextChannel, createFeishuContextChannel } from '../src/human/index.js'
+import { feishuConversationAvatar } from '../src/human/feishu-avatar.js'
+
+const source = { adapterId: 'feishu', accountId: 'ou_user', channelId: 'oc_room' }
+const signal = new AbortController().signal
+const current = async () => {}
+const cdn = 'https://s1-imfile.feishucdn.com/static-resource/v1/fixture~'
+const avatar = cdn + '?image_size=noop&signature=private'
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const art = () => new Response(Buffer.from(png, 'base64'), { headers: { 'content-type':'image/png' } })
+const reply = (data: unknown) => Response.json({ code:0, data })
+const requests = vi.fn<typeof fetch>()
+let dir: string
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'amux-chat-avatar-'))
+  vi.stubGlobal('fetch', requests.mockReset())
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE', undefined)
+  writeFileSync(join(dir, 'feishu-user-token'), 'fixture', { mode:0o600 })
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  rmSync(dir, { recursive:true, force:true })
+})
+
+it('authenticates the selected user and fetches only a bounded anonymous thumbnail for this chat', async () => {
+  requests.mockResolvedValueOnce(reply({open_id:source.accountId}))
+    .mockResolvedValueOnce(reply({avatar})).mockResolvedValueOnce(art())
+  const channel = createFeishuContextChannel(dir)
+  const check = vi.fn(current)
+  expect(await channel.conversationAvatar!(source,check,signal)).toEqual('data:image/png;base64,' + png)
+  expect(check).toHaveBeenCalledTimes(2)
+  expect(requests.mock.calls.map(([url]) => String(url))).toEqual([
+    'https://open.feishu.cn/open-apis/authen/v1/user_info',
+    'https://open.feishu.cn/open-apis/im/v1/chats/oc_room',
+    cdn + '?image_size=96x96&quality=80&format=jpeg'
+  ])
+  expect(requests.mock.calls[2]![1]).toEqual({ redirect:'error', credentials:'omit', signal })
+})
+
+it('uses the selected CLI profile for chat metadata and sends no credentials to the CDN', async () => {
+  vi.stubEnv('LARKSUITE_CLI_CONFIG_DIR',dir)
+  vi.stubEnv('HOME',dir)
+  vi.stubEnv('PATH',dir)
+  writeFileSync(join(dir,'config.json'),'fixture')
+  writeFileSync(join(dir,'lark-cli'), `#!${process.execPath}
+const args = process.argv.slice(2)
+if (args[args.indexOf('--profile') + 1] !== 'work' || args[args.indexOf('--as') + 1] !== 'user') process.exit(2)
+if (args[0] === 'whoami') console.log(JSON.stringify({
+  brand:'feishu', profile:'work', appId:'cli_work', identity:'user', identitySource:'flag',
+  available:true, onBehalfOf:{openId:'ou_user'}
+}))
+else {
+  require('node:fs').readFileSync(0)
+  const data = args[2] === '/open-apis/authen/v1/user_info' ? {open_id:'ou_user'} :
+    args[2] === '/open-apis/im/v1/chats/oc_room' ? {avatar:'${avatar}'} : null
+  console.log(JSON.stringify({ok:true,identity:'user',data}))
+}
+`,{mode:0o700})
+  requests.mockResolvedValueOnce(art())
+  const channel = createFeishuCliContextChannel()
+  const cli = { ...source, adapterId:'feishu-cli',accountId:'feishu:work:cli_work:ou_user' }
+  expect(await channel.conversationAvatar!(cli,current,signal)).toBe('data:image/png;base64,' + png)
+  expect(requests).toHaveBeenCalledOnce()
+  expect(requests.mock.calls[0]![1]).toEqual({ redirect:'error',credentials:'omit',signal })
+  await expect(channel.conversationAvatar!({...cli,accountId:'feishu:work:cli_work:ou_other'},current,signal))
+    .rejects.toMatchObject({code:'FEISHU_CLI_ACCOUNT_MISMATCH'})
+  expect(requests).toHaveBeenCalledOnce()
+})
+
+it('rejects mismatched chat IDs, external origins, arbitrary paths and stale authority before downloading', async () => {
+  for (const chat of [{chat_id:'oc_other',avatar},{},...[
+    'http://s.feishucdn.com/static-resource/v1/abc','https://s.feishucdn.com.invalid/static-resource/v1/abc',
+    'https://s.feishucdn.com/open-apis/authen/v1/user_info', 'https://user@s.feishucdn.com/static-resource/v1/abc',
+    'https://s.feishucdn.com:8443/static-resource/v1/abc', 'not a url'
+  ].map(avatar => ({avatar}))]) expect(await feishuConversationAvatar(chat,'oc_room',current,signal)).toBeUndefined()
+  await expect(feishuConversationAvatar({avatar},'oc_room',async () => {throw Error('changed')},signal)).rejects.toThrow('changed')
+  expect(requests).not.toHaveBeenCalled()
+})
+
+it('cancels oversized streams and ignores SVG, HTTP failures and unexpected content types', async () => {
+  const cancel = vi.fn()
+  const stream = new ReadableStream({pull(controller) { controller.enqueue(new Uint8Array(7000)) },cancel})
+  for (const response of [
+    new Response(stream,{headers:{'content-type':'image/jpeg'}}),
+    new Response('<svg/>',{headers:{'content-type':'image/svg+xml'}}),
+    new Response('unknown',{headers:{'content-type':'image/jpeg'},status:403}),
+    new Response('text')
+  ]) {
+    requests.mockResolvedValueOnce(response)
+    expect(await feishuConversationAvatar({avatar},'oc_room',current,signal)).toBeUndefined()
+  }
+  expect(cancel).toHaveBeenCalledOnce()
+})
