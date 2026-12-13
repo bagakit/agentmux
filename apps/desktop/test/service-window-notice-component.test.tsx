@@ -118,3 +118,34 @@ it('local receipt survives diagnostics, unavailable projection, remount and dura
     useAppStore.persist.setOptions({ storage }); useAppStore.setState(initial, true); vi.unstubAllGlobals()
   }
 })
+
+it('copies the full service notice before expanding technical detail and never invokes recovery', async () => {
+  const { DesktopClientUiProvider } = await import('../src/renderer/src/components/DesktopClientUiProvider')
+  const { api } = await import('../src/renderer/src/lib/api')
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockRejectedValueOnce(Error('Clipboard denied')).mockResolvedValue(undefined)
+  const restore = vi.fn()
+  const panel = document.createElement('div'), root = createRoot(panel)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  try {
+    await act(async () => root.render(<DesktopClientUiProvider>
+      <ServiceWindowNotice notice={DEGRADED} summary={{ step: 'Disconnected', mode: 'Still running', restore: 'Reconnect' }}
+        actions={<button type="button" onClick={restore}>Reconnect</button>} />
+    </DesktopClientUiProvider>))
+    const button = panel.querySelector<HTMLButtonElement>('[aria-label="Copy diagnostics"]')!
+    expect(button.closest('details')).toBeNull()
+    await act(async () => button.click())
+    expect(button.dataset.copyState).toBe('failed')
+    await act(async () => button.click())
+    expect(button.dataset.copyState).toBe('copied')
+    const report = [DEGRADED.notice.step, DEGRADED.notice.mode, DEGRADED.notice.restore].join('\n')
+    expect(copy.mock.calls).toEqual([[report], [report]])
+    expect(restore).not.toHaveBeenCalled()
+    expect(panel.querySelector('details')!.open).toBe(false)
+    await act(async () => panel.querySelector('button')!.click())
+    expect(restore).toHaveBeenCalledOnce()
+  } finally {
+    await act(async () => root.unmount())
+    copy.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

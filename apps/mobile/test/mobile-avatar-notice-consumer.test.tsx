@@ -35,7 +35,7 @@ afterEach(async () => {
 function originalClient(kind: 'mote' | 'space', read: () => Promise<unknown>) {
   const f = fixture(), method = kind === 'mote' ? 'space.ls' : 'space.inspect'
   f.client.forwardRpc = vi.fn(async (name: string, params: any) => {
-    if (name === method && params?.target?.spaceId === spaceId && params.presentation === true) return read()
+    if (name === method && params?.target?.spaceId === spaceId && params.presentation === 'status') return read()
     if (name === 'goal.ls') return { goals: [], unavailable: [] }
     if (name === 'topic.category.ls') return { categories: [], unavailable: [] }
     if (name === 'topic.ls') return { topics: [], unavailable: [] }
@@ -69,10 +69,10 @@ async function reveal() {
 }
 async function open(kind: 'mote' | 'space', f: ReturnType<typeof originalClient>) {
   await getDeviceWorkface().updatePresentation({ selectedSessionId: sid, hostUrl: '', panel: 'conversation' }, presentation(kind))
-  const platform = createBrowserPlatform()
+  const writeText = vi.fn().mockResolvedValue(undefined), platform = createBrowserPlatform({ clipboard: { writeText } })
   const render = (client = f.client) => <MobileApp client={client} connection={connected} platform={platform} native />
   const view = await mount(render())
-  return { ...view, surface: render }
+  return { ...view, surface: render, writeText }
 }
 
 it.each(['mote', 'space'] as const)('%s original failure is readable, dismissible, restorable and retried at its own owner without altering a draft or Run', async kind => {
@@ -98,6 +98,11 @@ it.each(['mote', 'space'] as const)('%s original failure is readable, dismissibl
   let item = await reveal()
   expect(document.querySelector('[role=dialog]')).toBeNull()
   expect(item.textContent).toContain('原头像读取失败：连接被拒绝；完整原因必须可阅读。')
+  const technical = item.querySelector<HTMLDetailsElement>('.ui-notice-diagnostics details')!
+  expect(technical.open).toBe(false)
+  await click(button(item, '复制诊断'))
+  expect(view.writeText).toHaveBeenCalledExactlyOnceWith('原头像读取失败：连接被拒绝；完整原因必须可阅读。')
+  expect(technical.open).toBe(false)
   expect(document.querySelector('button button')).toBeNull()
   await click(button(item, '收起提醒'))
   expect([...document.querySelectorAll('summary')].some(node => node.textContent?.includes('头像外观未确认'))).toBe(false)
@@ -110,7 +115,7 @@ it.each(['mote', 'space'] as const)('%s original failure is readable, dismissibl
   failed = false
   await click(button(item, '重新读取头像'))
   await vi.waitFor(() => expect([...document.querySelectorAll('summary')].some(node => node.textContent?.includes('头像外观未确认'))).toBe(false))
-  expect(f.client.forwardRpc).toHaveBeenCalledWith(f.method, { target: { spaceId }, presentation: true })
+  expect(f.client.forwardRpc).toHaveBeenCalledWith(f.method, { target: { spaceId }, presentation: 'status' }, { signal: expect.any(AbortSignal) })
   expect(editor(view.element)).toBe(originalEditor)
   expect(originalEditor.textContent).toBe('原草稿完整保留')
   expect(f.client.agentSession(sid).run.runId).toBe(run)
@@ -135,7 +140,7 @@ it.each(['mote', 'space'] as const)('%s ignores a late old Host observation afte
   const next = originalClient(kind, async () => { throw Error('新 Host 的原对象读取失败') })
   next.sessions.set(sid, { ...next.sessions.get(sid)!, hostId: 'host-other', run: { runId: 'run-other' } })
   const view = await open(kind, old)
-  await vi.waitFor(() => expect(old.client.forwardRpc).toHaveBeenCalledWith(old.method, { target: { spaceId }, presentation: true }))
+  await vi.waitFor(() => expect(old.client.forwardRpc).toHaveBeenCalledWith(old.method, { target: { spaceId }, presentation: 'status' }, { signal: expect.any(AbortSignal) }))
   await view.render(view.surface(next.client))
   await waitForElement(document, '.mobile-avatar-notice')
   const item = await reveal()
@@ -145,7 +150,7 @@ it.each(['mote', 'space'] as const)('%s ignores a late old Host observation afte
   const oldReads = (old.client.forwardRpc as any).mock.calls.length
   await click(button(item, '重新读取头像'))
   expect((old.client.forwardRpc as any).mock.calls).toHaveLength(oldReads)
-  expect(next.client.forwardRpc).toHaveBeenCalledWith(next.method, { target: { spaceId }, presentation: true })
+  expect(next.client.forwardRpc).toHaveBeenCalledWith(next.method, { target: { spaceId }, presentation: 'status' }, { signal: expect.any(AbortSignal) })
   expect(next.client.agentSession(sid).run.runId).toBe('run-other')
   expect(next.submit).not.toHaveBeenCalled(); expect(old.submit).not.toHaveBeenCalled()
 })
@@ -153,7 +158,7 @@ it.each(['mote', 'space'] as const)('%s ignores a late old Host observation afte
 it.each(['mote', 'space'] as const)('%s healthy original appearance does not create a warning or require an extra retry', async kind => {
   const f = originalClient(kind, async () => ({ catalog: { ...emptyCatalog, appearance: [appearance] } }))
   await open(kind, f)
-  await vi.waitFor(() => expect(f.client.forwardRpc).toHaveBeenCalledWith(f.method, { target: { spaceId }, presentation: true }))
+  await vi.waitFor(() => expect(f.client.forwardRpc).toHaveBeenCalledWith(f.method, { target: { spaceId }, presentation: 'status' }, { signal: expect.any(AbortSignal) }))
   expect([...document.querySelectorAll('summary')].some(node => node.textContent?.includes('头像外观未确认'))).toBe(false)
   expect(document.querySelector('button button')).toBeNull()
 })
@@ -208,7 +213,7 @@ it('groups same-name Space failures into one notice and retries only the selecte
   await click(button(item('space-B'), '重新读取头像'))
   await vi.waitFor(() => expect(item('space-B')).toBeUndefined())
   const reads = (f.client.forwardRpc as any).mock.calls.slice(before).filter(([name]: any[]) => name === 'space.inspect')
-  expect(reads).toEqual([['space.inspect', { target: { spaceId: 'space-B' }, presentation: true }]])
+  expect(reads).toEqual([['space.inspect', { target: { spaceId: 'space-B' }, presentation: 'status' }, { signal: expect.any(AbortSignal) }]])
   expect(item('space-A')).toBeDefined()
   await click(button(document.querySelector<HTMLElement>('.mobile-avatar-notice')!, '收起提醒'))
   expect(summaries()).toHaveLength(0)
@@ -253,6 +258,7 @@ it('does not show the old Mote Host and Run failure while the new original obser
 
 it('does not carry an old Mote observation failure into a different selected Session on the same client', async () => {
   const f = fixture(), pending = deferred<unknown>()
+  Object.assign(f.client, { runtimeIdentity: () => ({ hostId: 'host-original' }) })
   let first = true
   const catalog = { ...emptyCatalog,
     spaces: [{ spaceId, name: '同名项目', kind: 'mote', hostId: 'host-original', directoryPath: fixturePath('project'), projectId: null }],
@@ -364,7 +370,7 @@ it('never shows one Host’s confirmed Mote image as the same-named original on 
   const image = () => view.element.querySelector<HTMLImageElement>('.mobile-session-toolbar .space-object-icon__avatar')
   await vi.waitFor(() => expect(image()?.getAttribute('src')).toBe(imageUrl))
   await view.render(view.surface(next.client))
-  await vi.waitFor(() => expect(next.client.forwardRpc).toHaveBeenCalledWith('space.ls', { target: { spaceId }, presentation: true }))
+  await vi.waitFor(() => expect(next.client.forwardRpc).toHaveBeenCalledWith('space.ls', { target: { spaceId }, presentation: 'status' }, { signal: expect.any(AbortSignal) }))
   expect(image()).toBeNull()
   await act(async () => pending.reject(Error('新 Host 头像观察未知')))
   await waitForElement(document, '.mobile-avatar-notice')
@@ -395,7 +401,7 @@ it('explicitly retries a Space appearance issue even when the original appearanc
   expect(item.textContent).toContain('原保存图标外观读取失败')
   expect((f.client.forwardRpc as any).mock.calls.filter(([name]: any[]) => name === 'space.inspect')).toHaveLength(0)
   await click(button(item, '重新读取头像'))
-  await vi.waitFor(() => expect(f.client.forwardRpc).toHaveBeenCalledWith('space.inspect', { target: { spaceId }, presentation: true }))
+  await vi.waitFor(() => expect(f.client.forwardRpc).toHaveBeenCalledWith('space.inspect', { target: { spaceId }, presentation: 'status' }, { signal: expect.any(AbortSignal) }))
   await vi.waitFor(() => expect([...document.querySelectorAll('summary')].some(node => node.textContent?.includes('头像外观未确认'))).toBe(false))
   expect(view.element.querySelector('[data-space-icon-source="manual"]')).not.toBeNull()
   expect(f.submit).not.toHaveBeenCalled()

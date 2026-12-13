@@ -29,7 +29,7 @@ function directoryFixture() {
     }
     throw Error('Unexpected read: ' + method)
   })
-  f.client.forwardRpc = rpc as typeof f.client.forwardRpc
+  f.client.forwardRpc = rpc as NonNullable<typeof f.client.forwardRpc>
   f.client.subscribeRpc = vi.fn().mockResolvedValue({ subscriptionId: 'original-appearance', dispose: async () => {} })
   return { ...f, rpc, catalog, fail: () => { failed = true }, resolve: () => { failed = false; resolved = true } }
 }
@@ -39,8 +39,14 @@ const directoryDialog = () => document.body.querySelector<HTMLElement>('.mobile-
 it.each(['focus', 'mote', 'space'] as const)('keeps %s issues in the actual App header and explicitly re-reads only the directory', async home => {
   await getDeviceWorkface().updatePresentation({ selectedSessionId: 'session-original', hostUrl: '', panel: 'conversation' },
     { primary: home, showSession: false, showGoalWork: false, identity: null, profile: null })
-  const f = directoryFixture(), view = await mount(<MobileApp client={f.client} connection={{ state: 'connected', message: '已连接' }} platform={createBrowserPlatform()} restoreWorkface />)
-  await vi.waitFor(() => expect(directoryEntry(view.element)).not.toBeNull(), { timeout: 4000 })
+  const f = directoryFixture(), writeText = vi.fn().mockResolvedValue(undefined)
+  const view = await mount(<MobileApp client={f.client} connection={{ state: 'connected', message: '已连接' }}
+    platform={createBrowserPlatform({ clipboard: { writeText } })} restoreWorkface />)
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(f.rpc).toHaveBeenCalled()
+    expect(directoryEntry(view.element)).not.toBeNull()
+  }, { timeout: 4000 })
   const entry = directoryEntry(view.element)
   expect(entry.closest('.mobile-page-header .mobile-section-actions')).not.toBeNull()
   expect(entry.getAttribute('aria-label')).toContain('项待确认')
@@ -50,6 +56,15 @@ it.each(['focus', 'mote', 'space'] as const)('keeps %s issues in the actual App 
   await click(entry)
   expect(directoryDialog().textContent).toContain(home === 'mote' ? '协作伙伴' : '当前项目')
   expect(directoryDialog().textContent).toContain(originalReason)
+  const first = directoryDialog().querySelector<HTMLElement>('.mobile-directory-issue-list section')!
+  const details = first.querySelector('details')!
+  expect(details.open).toBe(false)
+  expect(details.textContent).toContain(originalReason)
+  const copy = button(first, `复制${first.querySelector('h3')!.textContent}的诊断`)
+  await click(copy)
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(originalReason)
+  expect(copy.textContent).toContain('已复制')
+  expect(details.open).toBe(false)
   expect(f.rpc).toHaveBeenCalledTimes(before)
   await click(button(directoryDialog(), '关闭目录信息'))
   expect(directoryDialog()).toBeNull()
@@ -59,7 +74,7 @@ it.each(['focus', 'mote', 'space'] as const)('keeps %s issues in the actual App 
   f.fail()
   await click(button(directoryDialog(), '重新读取目录'))
   expect(f.rpc).toHaveBeenCalledTimes(before + 1)
-  expect(f.rpc.mock.calls.at(-1)).toEqual(['space.ls', { target: {}, presentation: true }])
+  expect(f.rpc.mock.calls.at(-1)).toEqual(['space.ls', { target: {}, presentation: home === 'focus' ? true : 'status' }, { signal: expect.any(AbortSignal) }])
   expect(directoryDialog(), 'The original directory sheet remains open after the failed reread').not.toBeNull()
   expect(directoryDialog().textContent).toContain('本次目录读取失败 [READ_FAILED]')
   expect(directoryDialog().textContent).toContain(originalReason)

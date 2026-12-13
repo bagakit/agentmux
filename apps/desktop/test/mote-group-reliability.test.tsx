@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core'
 import { ClientUiProvider, type ClientUiPlatform } from '../../../packages/client-ui/src/platform'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MoteGroupConversation, type MoteGroupCall } from '../../../packages/client-ui/src/components/MoteGroupConversation'
+import { MoteGroupConversation, useMoteGroups, type MoteGroupCall } from '../../../packages/client-ui/src/components/MoteGroupConversation'
 import { MoteGroupDetails } from '../../../packages/client-ui/src/components/MoteGroupSettings'
 import { MoteGroupFiles } from '../../../packages/client-ui/src/components/MoteGroupFiles'
 import { MoteDirectThreads, type ReadMoteConversationWork } from '../../../packages/client-ui/src/components/MoteDirectThreads'
@@ -250,7 +250,7 @@ it.each([
   await act(async () => root.render(<MoteGroupConversation initialGroup={group} groupId={group.id} call={rpc as MoteGroupCall} candidates={[]}
     draft={{ read: () => ({ body: 'Can anyone confirm the result?', recipientIds: [...recipientIds], ...(operationId ? { operationId } : {}) }), write() {} }}
     onOpen={() => {}} onClose={() => {}} />))
-  await act(async () => button(operationId ? '核对发送' : '发送')!.click())
+  await act(async () => button(operationId ? '继续原发送' : '发送')!.click())
   const sent = rpc.mock.calls.find(([method]) => method === 'space.mote.group.send')?.[1]
   expect(sent).toMatchObject({ body: 'Can anyone confirm the result?', recipientIds: [] })
   expect(sent?.participation).toBe(participation)
@@ -666,7 +666,7 @@ it('releases a definitively refused revision through the desktop error envelope 
   await act(async () => render(1))
   await act(async () => { button('移出')!.click() })
   expect(reload).toHaveBeenCalledOnce()
-  expect(button('核对原操作')).toBeUndefined()
+  expect(button('继续移出群聊')).toBeUndefined()
   expect(button('移出')!.disabled).toBe(true)
   await act(async () => render(2))
   expect(container.textContent).toContain('已读取新版本')
@@ -678,14 +678,19 @@ it('releases a definitively refused revision through the desktop error envelope 
 })
 
 it('keeps the original management request on unknown outcomes', async () => {
-  const { root, button } = mount()
+  const copy = vi.fn<ClientUiPlatform['copyText']>(async () => true)
+  const { root, button, container } = mount(undefined, copy)
   const reload = vi.fn()
   const rpc = vi.fn(async () => { throw new Error('connection lost') })
   await act(async () => root.render(<MoteGroupDetails group={group} candidates={[]} topicCandidates={[]} call={rpc as MoteGroupCall}
     onReload={reload} onUpdated={() => {}} onPerspective={() => {}} />))
   await act(async () => { button('移出')!.click() })
   expect(button('移出')!.disabled).toBe(true)
-  await act(async () => { button('核对原操作')!.click() })
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('移出群聊 · Original member · 结果未确认')
+  await act(async () => button('复制诊断')!.click())
+  expect(copy).toHaveBeenCalledWith('connection lost', expect.any(Function))
+  expect(rpc).toHaveBeenCalledOnce()
+  await act(async () => { button('继续移出群聊')!.click() })
   expect(rpc.mock.calls.length).toBe(2)
   expect(rpc.mock.calls[1]).toEqual(rpc.mock.calls[0])
   expect(reload).not.toHaveBeenCalled()
@@ -756,4 +761,124 @@ it('keeps the current avatar when a stale draft selects only an inactive Mote', 
   await act(async () => { button('保存群资料')!.click() })
   expect(rpc).toHaveBeenCalledExactlyOnceWith('space.mote.group.update', { groupId: group.id, expectedRevision: 2,
     operationId: expect.any(String), announcement: 'Keep this announcement' })
+})
+
+it('keeps a failed group directory page on its original cursor while the first page advances', async () => {
+  vi.useFakeTimers()
+  const { root, button, container } = mount()
+  let newest = 51, offline = true
+  const read = vi.fn(async (_method: string, input: { beforeSequence?: number }) => {
+    if (input.beforeSequence === undefined) return { groups: [group], nextBeforeSequence: newest }
+    if (offline) throw Error('directory page offline')
+    return { groups: [{ ...group, id: 'second' }], nextBeforeSequence: null }
+  })
+  function Directory() {
+    const groups = useMoteGroups(read as MoteGroupCall)
+    return <>{groups.error}{groups.groups.map(item => item.id).join(',')}
+      <button onClick={groups.loadMore}>更多群聊</button><button onClick={groups.refresh}>重读群聊</button></>
+  }
+  await act(async () => root.render(<Directory />))
+  await act(async () => button('更多群聊')!.click())
+  newest = 52
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(container.textContent).toContain('directory page offline')
+  offline = false
+  await act(async () => button('重读群聊')!.click())
+  expect(read.mock.calls.map(([, input]) => input.beforeSequence)).toEqual([undefined, 51, undefined, 51])
+  expect(container.textContent).toContain('room,second')
+  expect(container.textContent).not.toContain('directory page offline')
+})
+
+it.each(['directory', 'thread'])('retains the exact direct %s page across polls and leaves a separate latest error intact', async section => {
+  vi.useFakeTimers()
+  const { root, container, button } = mount()
+  const owner = group.members[0]!, peer = { kind: 'mote', moteId: 'other', name: 'Another member' }
+  const thread = { id: 'first', participants: [owner, peer] }
+  const message = { threadId: thread.id, createdAt: 1, author: peer, deliveries: [] }
+  const detail = section === 'thread'
+  let newest = 45, offline = true, latestOnline = true
+  const rpc = vi.fn(async (method: string, params: { beforeSequence?: number }) => {
+    const earlier = params.beforeSequence !== undefined
+    if (earlier && offline) throw Error('original page failed')
+    if (!earlier && !latestOnline) throw Error('latest failed')
+    const nextBeforeSequence = earlier ? null : newest
+    return method === 'space.mote.direct.list'
+      ? { threads: [{ ...thread, id: earlier ? 'second' : thread.id }], nextBeforeSequence }
+      : { thread, messages: [{ ...message, sequence: earlier ? 3 : 45, body: earlier ? 'Original reply' : 'Latest reply', id: earlier ? '3' : '45' }], nextBeforeSequence }
+  })
+  await act(async () => root.render(<MoteDirectThreads mote={owner.target!} active inline read={rpc as ReadMoteConversationWork} />))
+  if (detail) await act(async () => container.querySelector<HTMLButtonElement>('[data-direct-thread-id="first"]')!.click())
+  const label = detail ? '更早的消息' : '更多私聊'
+  await act(async () => button(label)!.click())
+  newest = 46
+  await act(async () => { await vi.advanceTimersByTimeAsync(detail ? 3500 : 8000) })
+  expect(container.textContent).toContain('original page failed')
+  latestOnline = false
+  await act(async () => { await vi.advanceTimersByTimeAsync(detail ? 3500 : 8000) })
+  expect(container.textContent).toContain('latest failed')
+  offline = false
+  await act(async () => button('重读' + label)!.click())
+  expect(rpc.mock.calls.filter(([, params]) => params.beforeSequence !== undefined).map(([, params]) => params.beforeSequence)).toEqual([45, 45])
+  expect(container.textContent).toContain('latest failed')
+  expect(container.textContent).not.toContain('original page failed')
+  expect(container.querySelectorAll(detail ? '[data-direct-message-id]' : '[data-direct-thread-id]')).toHaveLength(2)
+})
+
+it('retries only the original public page after quiet refresh and keeps the newest read failure', async () => {
+  vi.useFakeTimers()
+  const copy = vi.fn<ClientUiPlatform['copyText']>(async () => true)
+  const { root, container, button } = mount(undefined, copy)
+  const published = { groupId: group.id, createdAt: 1, author: { kind: 'human', id: 'viewer' }, deliveries: [] }
+  let latestOnline = true, earlierOnline = false
+  const rpc = vi.fn(async (_method: string, input: { beforeSequence?: number }) => {
+    const earlier = input.beforeSequence !== undefined
+    if (earlier && !earlierOnline) throw Error('older page unavailable')
+    if (!earlier && !latestOnline) throw Error('latest page unavailable')
+    return { group, viewerId: 'viewer', nextBeforeSequence: earlier ? null : 17,
+      messages: [{ ...published, id: earlier ? 'past' : 'now', body: earlier ? 'Earlier reply' : 'Newest reply', sequence: earlier ? 10 : 17 }] }
+  })
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    draft={{ read: () => ({ body: 'Keep my draft', recipientIds: [] }), write() {} }} onOpen={() => {}} onClose={() => {}} />))
+  await act(async () => button('更早的消息')!.click())
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(container.textContent).toContain('older page unavailable')
+  await act(async () => button('复制诊断')!.click())
+  expect(copy).toHaveBeenCalledWith('older page unavailable', expect.any(Function))
+  expect(rpc).toHaveBeenCalledTimes(3)
+  latestOnline = false
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  earlierOnline = true
+  await act(async () => button('重读更早的消息')!.click())
+  expect(rpc.mock.calls.at(-1)).toEqual(rpc.mock.calls[1])
+  expect(container.textContent).toContain('latest page unavailable')
+  expect(container.textContent).not.toContain('older page unavailable')
+  expect(container.querySelectorAll('[data-group-message-id]')).toHaveLength(2)
+  expect(container.querySelector('[aria-label="群消息"]')?.textContent).toBe('Keep my draft')
+})
+
+it('keeps a failed delivery retry at its member and checks that receipt without resending', async () => {
+  vi.useFakeTimers()
+  const { root, container, button } = mount()
+  const delivery = { moteId: 'member', operationId: 'original-action', status: 'failed' }
+  const message = { id: 'original-message', groupId: group.id, sequence: 1, createdAt: 1, body: 'Original body',
+    author: { kind: 'human', id: 'viewer' }, deliveries: [delivery] }
+  let accepted = false
+  const rpc = vi.fn(async (method: string, _input: unknown) => {
+    if (method === 'space.mote.group.retry') throw Error('same delivery lost')
+    if (method === 'space.mote.group.progress') return { groupId: group.id, messages: [{ id: message.id,
+      deliveries: [{ ...delivery, status: accepted ? 'accepted' : 'failed' }] }] }
+    return { group, viewerId: 'viewer', messages: [message], nextBeforeSequence: null }
+  })
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} />))
+  await act(async () => container.querySelector<HTMLButtonElement>('.mote-group__progress')!.click())
+  await act(async () => button('重试')!.click())
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(container.querySelector('.mote-group__receipt-popover')?.textContent).toContain('same delivery lost')
+  accepted = true
+  await act(async () => button('核对投递')!.click())
+  expect(rpc.mock.calls.at(-1)).toEqual(['space.mote.group.progress', { groupId: group.id, messageIds: [message.id] }])
+  expect(rpc.mock.calls.filter(([method]) => method === 'space.mote.group.retry')).toHaveLength(1)
+  expect(container.textContent).not.toContain('same delivery lost')
+  expect(container.querySelector('.mote-group__progress')?.getAttribute('aria-label')).toContain('已送达')
 })

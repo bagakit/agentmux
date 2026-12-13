@@ -46,7 +46,10 @@ it.each(['launch-carried', 'not-applied', 'unknown'] as const)('shows the origin
     expect(row.querySelector<HTMLButtonElement>('[aria-label="恢复为待发"]')?.disabled).toBe(true)
     expect(row.textContent).not.toContain('发送结果待核实')
   } else if (state === 'not-applied') {
-    expect(row.textContent).toContain('这条消息没有发出。原文已保留')
+    expect(row.textContent).toContain('恢复对话时消息未发出')
+    expect(row.textContent).toContain('原文已保留')
+    expect(row.textContent).toContain('追加原文并归档原记录')
+    expect(row.textContent).toContain('不会自动发送')
     expect(row.querySelector('[aria-label="移至草稿"]')).not.toBeNull()
     expect(row.querySelector('[aria-label="Send queued message"]')).toBeNull()
     expect(row.textContent).not.toContain('发送结果待核实')

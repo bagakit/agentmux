@@ -36,7 +36,7 @@ afterEach(async () => {
   } finally { vi.unstubAllEnvs() }
   if (failures.length) throw failures.length === 1 ? failures[0] : new AggregateError(failures, 'Original mailbox fixture cleanup failed')
 })
-const system = { available: true, notices: [], unread: [], acknowledge: vi.fn() }
+const system = { scope: 'original-input-mailbox', available: true, notices: [], unread: [], acknowledge: vi.fn() }
 async function inputs() {
   const f = await ingressFixture(false)
   // Hosted disposal closes the logical request, not this source Core operation.
@@ -636,7 +636,7 @@ it('retains an unknown result from an explicit check across the journal disclosu
   expect(f.stop).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled()
 })
 
-it('retains the original rejoin receipt when a newer generation arrives through the journal disclosure', async () => {
+it.each(['current', 'stale'] as const)('retains the original rejoin receipt across a %s mailbox refresh and a missing check', async refresh => {
   const f = await waitingController(), session = composerSession(f.session.agentSessionId, 'claude')
   useAppStore.setState({ sessions: [session] })
   const original = { ...f.receipt, observation: 'rejoin-needed' as const, continuation: 'rejoin-wait' as const }
@@ -663,15 +663,28 @@ it('retains the original rejoin receipt when a newer generation arrives through 
     expect(rejoin).toHaveBeenCalledExactlyOnceWith(
       { kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: original.key.expectedRun }, original.ref, 'wake-only')
   } finally {
-    observed = { ...f.receipt, ref, control: { ...original.control, ref }, observation: 'owned' }
-    await act(async () => reply?.(observed))
+    const next = { ...f.receipt, ref, control: { ...original.control, ref }, observation: 'owned' as const }
+    observed = refresh === 'current' ? next : { ...f.receipt, observation: 'owned' }
+    await act(async () => reply?.(next))
   }
   await toggleJournalDisclosure(disclosure, true)
+  const settled = () => flushUntil(() => expect(disclosure.querySelector<HTMLButtonElement>('[data-input-wait-action="check"]')?.disabled).toBe(false))
+  await settled()
   expect(disclosure.querySelector('[data-input-rejoin-outcome]')?.textContent ?? '').toContain('接回请求已有回执')
   expect(disclosure.querySelector('[data-input-wait-generation]')?.textContent ?? '').toContain('当前操作仍绑定原批次')
   expect(disclosure.querySelector('[data-input-wait-action="stop"]')).toBeNull()
   expect(rejoin).toHaveBeenCalledTimes(1)
   expect(f.inspect).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
+  f.inspect.mockResolvedValueOnce(null)
+  await dom.click('[data-input-wait-action="check"]')
+  await settled()
+  expect(f.inspect).toHaveBeenCalledExactlyOnceWith(
+    { kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: original.key.expectedRun }, original.key)
+  expect(disclosure.querySelector('[data-input-wait-generation]')).not.toBeNull()
+  expect(disclosure.querySelector('[data-input-wait-action="stop"]')).toBeNull()
+  expect(disclosure.querySelector('[data-input-wait-action="rejoin"]')).toBeNull()
+  expect(rejoin).toHaveBeenCalledTimes(1)
+  expect(f.stop).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
 })
 
 it('recovers a lost Core stop ACK only after another explicit click using the same ID after remount, and retains it when later reads fail', async () => {
@@ -771,6 +784,57 @@ it('checks the original key without rejoin or stop, retains unknown, and does no
     expect(dom.container.querySelector('[data-input-wait-action="stop"]')).toBeNull()
   }
   expect(stop).not.toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled()
+})
+
+it('retains the original dispatch across stale same-generation reads while preserving explicit inspection', async () => {
+  const receipt = waitingReceipt()
+  const dispatch: AgentInputSubmissionReceipt = { ...receipt, status: 'unknown', observation: 'closed',
+    control: { ref: receipt.ref, state: 'dispatch-authorized', gateId: 'original-dispatch', at: 2 } }
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValueOnce(dispatch).mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ ...dispatch, status: 'admitted' }).mockResolvedValueOnce(null)
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting'), stop = vi.spyOn(api.sessions, 'stopInputWaiting')
+  await dom.render(<OriginalInputWaitingControl hostId="local" receipt={receipt} />)
+  expect(dom.container.querySelector('[data-input-wait-action="rejoin"]')).not.toBeNull()
+  await dom.click('[data-input-wait-action="check"]')
+  expect(dom.container.querySelector('[data-input-wait-action="stop"]')).toBeNull()
+  await dom.render(<OriginalInputWaitingControl hostId="local" receipt={structuredClone(receipt)} />)
+  expect(dom.container.querySelector('[data-input-wait-action="rejoin"]')).toBeNull()
+  await dom.click('[data-input-wait-action="check"]')
+  expect(dom.container.querySelector('[data-input-wait-observation]')?.textContent).toContain('结果仍未确认')
+  expect(dom.container.querySelector('[data-input-wait-action="stop"]')).toBeNull()
+  await dom.click('[data-input-wait-action="check"]')
+  const target = { kind: 'agent', hostId: 'local', agentSessionId: receipt.key.agentSessionId, run: receipt.key.expectedRun }
+  expect(inspect.mock.calls).toEqual([[target, receipt.key], [target, receipt.key, true], [target, receipt.key, true]])
+  expect(dom.container.querySelector('[data-input-wait-observation]')?.textContent).toContain('已被 Agent 接收')
+  await dom.click('[data-input-wait-action="check"]')
+  expect(inspect).toHaveBeenLastCalledWith(target, receipt.key)
+  const retained = dom.container.querySelector('[data-input-wait-observation]')?.textContent
+  expect(retained).toContain('本次未读到回执')
+  expect(retained).toContain('已被 Agent 接收')
+  expect(dom.container.querySelector('[data-input-wait-action="rejoin"]')).toBeNull()
+  expect(rejoin).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled()
+})
+
+it('allows checking a conflicting journal and restores the original controls after matching evidence', async () => {
+  const receipt = { ...waitingReceipt(), controlPosition: { queueId: 'original', incarnation: 'first', sequence: 1 } }
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(receipt)
+  const stop = vi.spyOn(api.sessions, 'stopInputWaiting').mockImplementation(async (_target, ref, cancelOperationId) =>
+    ({ ref, cancelOperationId, outcome: 'stopped-before-dispatch', at: 3 }))
+  await dom.render(<OriginalInputWaitingControl hostId="local" receipt={receipt} />)
+  await dom.render(<OriginalInputWaitingControl hostId="local" receipt={{ ...receipt,
+    controlPosition: { ...receipt.controlPosition, incarnation: 'replacement' } }} />)
+  expect(dom.container.querySelector('[data-input-wait-error]')?.textContent).toContain('回执不一致')
+  expect(dom.container.querySelector('[data-input-wait-action="stop"]')).toBeNull()
+  expect(dom.container.querySelector('[data-input-wait-action="rejoin"]')).toBeNull()
+  await dom.click('[data-input-wait-action="check"]')
+  expect(inspect).toHaveBeenCalledTimes(1)
+  expect(dom.container.querySelector('[data-input-wait-error]')).toBeNull()
+  expect(dom.container.querySelector<HTMLButtonElement>('[data-input-wait-action="rejoin"]')?.disabled).toBe(false)
+  const button = dom.container.querySelector<HTMLButtonElement>('[data-input-wait-action="stop"]')!
+  await act(async () => { button.click(); button.click() })
+  expect(stop).toHaveBeenCalledTimes(1)
+  expect(stop.mock.calls[0]![1]).toEqual(receipt.ref)
+  expect(dom.container.querySelector('[data-input-stop-outcome]')?.getAttribute('data-input-stop-outcome')).toBe('stopped-before-dispatch')
 })
 
 it('keeps an in-flight original stop result when the parent reads a newer waiting generation without silently targeting it', async () => {

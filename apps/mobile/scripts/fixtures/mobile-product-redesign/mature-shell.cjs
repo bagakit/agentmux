@@ -339,7 +339,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await tap('.mobile-attention-notice .mobile-text-button', 'Open the original attention read explanation')
   await until('!!document.querySelector(".mobile-attention-details")')
   await read('Promise.all(document.querySelector(".mobile-attention-details").getAnimations().map(animation=>animation.finished))')
-  await tap('.mobile-attention-details .mobile-directory-technical > summary', 'Read the original attention failure')
+  await tap('.mobile-attention-details .mobile-directory-technical summary', 'Read the original attention failure')
   const attentionExpanded = await read(`(()=>{const sheet=document.querySelector('.mobile-attention-details'),retry=sheet.querySelector('.mobile-text-button'),close=sheet.querySelector('[aria-label="关闭需要你列表信息"]'),r=n=>n.getBoundingClientRect().toJSON();return {sheet:r(sheet),retry:r(retry),close:r(close),text:sheet.innerText,overflow:document.querySelector('.mobile-app').scrollWidth>innerWidth}})()`)
   assert.ok(attentionExpanded.text.includes('DIRECTORY_READ_FAILED'), 'Complete original failure is readable in its named technical details')
   assert.ok(attentionExpanded.sheet.top >= 0 && attentionExpanded.sheet.bottom <= 481, 'The original detail sheet fits the short phone')

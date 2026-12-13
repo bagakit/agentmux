@@ -14,17 +14,20 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, MAX_AGENT_STEER_QUEUE_ENTRIES, executorDetectionKey } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { isMacPlatform } from '../src/renderer/src/lib/host-platform'
+import { deferred } from './helpers/deferred'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 
 const dom = composerDOM()
 const failure = () => document.querySelector('.composer-mailbox .composer-notice, .composer-feedback')
-const retry = '.composer-mailbox .composer-notice__body button, .composer-feedback button:first-of-type'
+const retry = () => [...document.querySelectorAll<HTMLButtonElement>('.composer-feedback button')]
+  .find(button => button.textContent?.trim() === '重试此操作')
 const selectedFileReferences = (draft: string) => parseComposerDraft(draft).flatMap(part =>
   'reference' in part && part.reference.kind === 'file' ? [part.reference.reference] : [])
 async function retryFeedback() {
-  const button = document.querySelector<HTMLButtonElement>(retry)
-  expect(button).not.toBeNull(); await act(async () => button!.click())
+  const button = retry()
+  expect(button?.disabled).toBe(false)
+  await act(async () => button!.click())
 }
 
 async function pasteImage(bytes: Uint8Array<ArrayBuffer>) {
@@ -95,10 +98,10 @@ it.each(['send', 'queue'] as const)('keeps the current draft and its preparing i
   const runId = `run-${sid}`
   const bytes = new Uint8Array([1, 2, 3])
   const path = _hygiene_fixturePath('repo/preparing.png')
-  const save = Promise.withResolvers<string>()
+  const save = deferred<string>()
   const upload = { hostId: 'local', agentSessionId: sid, expectedRun: { runId },
     operationId: 'preparing-image', name: 'image', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
-  const retain = Promise.withResolvers<{ upload: typeof upload; observation: 'confirmed' }>()
+  const retain = deferred<{ upload: typeof upload; observation: 'confirmed' }>()
   const original = composerSession(sid)
   const session = action === 'send' ? original : { ...original, status: { ...original.status, state: 'working' as const } }
   useAppStore.setState({ sessions: [session], agentComposerDrafts: { [sid]: 'Keep my draft' } })
@@ -106,7 +109,7 @@ it.each(['send', 'queue'] as const)('keeps the current draft and its preparing i
   const uploaded = vi.spyOn(api.ui, 'retainInputImage').mockReturnValue(retain.promise)
   vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
   vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
-  const reply = Promise.withResolvers<ReturnType<typeof promptCarrierWaiting>>()
+  const reply = deferred<ReturnType<typeof promptCarrierWaiting>>()
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockReturnValue(reply.promise)
   const flush = vi.spyOn(useAppStore.getState(), 'flushAgentSteerQueue')
   await dom.render(<AgentSessionComposer sessionId={sid} />)
@@ -179,7 +182,7 @@ it('keeps a late preparing image upload out of the next Session and the reopened
   const original = composerSession(), neighbor = composerSession('agent-2')
   useAppStore.setState({ sessions: [original, neighbor], agentComposerDrafts: { 'agent-1': 'Original', 'agent-2': 'Other' } })
   const bytes = new Uint8Array([1, 2, 3])
-  const upload = Promise.withResolvers<Awaited<ReturnType<typeof api.ui.retainInputImage>>>()
+  const upload = deferred<Awaited<ReturnType<typeof api.ui.retainInputImage>>>()
   vi.spyOn(api.ui, 'savePastedImage').mockResolvedValue(_hygiene_fixturePath('repo/late.png'))
   const retain = vi.spyOn(api.ui, 'retainInputImage').mockReturnValue(upload.promise)
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
@@ -315,10 +318,10 @@ async function launcher() {
 it.each(['mouse', 'keyboard'])('keeps the Launcher draft with its preparing image on %s launch', async route => {
   const path = _hygiene_fixturePath('repo/launcher.png')
   const bytes = new Uint8Array([1, 2, 3])
-  const save = Promise.withResolvers<string>()
+  const save = deferred<string>()
   const saved = vi.spyOn(api.ui, 'savePastedImage').mockReturnValue(save.promise)
   const uploaded = vi.spyOn(api.ui, 'retainInputImage')
-  const creation = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.launchAgent>>>()
+  const creation = deferred<Awaited<ReturnType<typeof api.sessions.launchAgent>>>()
   const launch = vi.spyOn(api.sessions, 'launchAgent').mockReturnValue(creation.promise)
   useAppStore.setState({ layouts: { workspace: createWorkspaceLayout('group', ['launcher']) }, pendingAgentLaunches: {} })
   await launcher()
@@ -369,7 +372,7 @@ it('Launcher exposes usable tools without a dead layout toggle; multi-selection 
   expect(selectedFileReferences(draft)).toEqual(['@a.ts', '@b.ts'])
 })
 it('a late picker cannot attach files to a replacement Launcher draft', async () => {
-  const paths = Promise.withResolvers<string[]>()
+  const paths = deferred<string[]>()
   vi.spyOn(api.ui, 'chooseFiles').mockReturnValueOnce(paths.promise)
   await launcher()
   await dom.click('[aria-label="Reference files for the Agent"]')
@@ -401,7 +404,7 @@ it('success from the original Capture button clears the previous error', async (
   await dom.click('[aria-label="Reference files for the Agent to read"]')
   expect(choose).toHaveBeenCalledOnce()
   expect(failure()?.textContent).toContain('First capture failed')
-  expect(document.querySelector(retry)).not.toBeNull()
+  expect(retry()?.disabled).toBe(false)
   await dom.click('[aria-label="Capture a screen region"]')
   expect(failure()).toBeNull()
   expect(dom.draft()).toContain(("@" + _hygiene_fixturePath("repo/capture.png")))

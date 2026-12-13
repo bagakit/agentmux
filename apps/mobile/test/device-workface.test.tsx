@@ -7,7 +7,7 @@ import { MobileRecoveryPanel } from '../src/recovery/MobileRecoveryPanel'
 import { MobileApp } from '../src/MobileApp'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
 import { createBrowserPlatform } from '../src/platform/browser'
-import { button, click, editor, fixture, mount, mounted, openAppMenu } from './conversation-fixture'
+import { button, click, deferred, editor, fixture, mount, mounted, openAppMenu } from './conversation-fixture'
 import { retainObjectReference } from '../src/recovery/presentation-route'
 import { parseAgentMuxControlReceipt } from '../../../packages/core/src/control-codec'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
@@ -103,7 +103,7 @@ describe('one durable mobile workface owner', () => {
     await vi.waitFor(async () => {
       await act(async () => {})
       expect(view.element.querySelector('.mobile-region-content h1')?.textContent).toBe('准确长 ID 原文件')
-      expect(readDeviceWorkface().presentation[family]).toEqual(reference)
+      expect(readDeviceWorkface().presentation?.[family]).toEqual(reference)
     })
     const owner = new DeviceWorkfaceStore(() => localStorage), durable = owner.snapshot().record, raw = localStorage.getItem(DEVICE_WORKFACE_KEY)
     expect(owner.snapshot().issue).toBeNull(); expect(durable.conversation).toEqual(seeded.conversation)
@@ -324,6 +324,38 @@ describe('one durable mobile workface owner', () => {
     expect(localStorage.getItem(DEVICE_WORKFACE_KEY)).toBe(before); expect(restored).not.toHaveBeenCalled()
     await click(button(view.element, '恢复这份工作面'))
     expect(domain(owner.snapshot().record)).toEqual(original()); expect(restored).toHaveBeenCalledOnce()
+  })
+  it('reports a committed import once when two taps race and the following reload fails', async () => {
+    const owner = getDeviceWorkface(), release = deferred<void>()
+    const replace = owner.replaceBackup.bind(owner)
+    const save = vi.spyOn(owner, 'replaceBackup').mockImplementation(async candidate => { await release.promise; await replace(candidate) })
+    const reload = vi.fn(() => { throw new Error('Page reload unavailable') })
+    const exportDone = deferred<void>(), exportFile = vi.fn(() => exportDone.promise)
+    const view = await mount(<MobileRecoveryPanel onRestored={reload} exportFile={exportFile} />)
+    const input = view.element.querySelector<HTMLInputElement>('input[type="file"]')!
+    const file = new File([JSON.stringify({ schema: 'agentmux.mobile-workface.v1', workface: original() })], 'original.json')
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const adopt = button(view.element, '恢复这份工作面')
+    await act(async () => { adopt.click(); adopt.click() })
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(adopt.disabled).toBe(true)
+    const backup = button(view.element, '导出工作面文件')
+    expect(backup.disabled).toBe(false)
+    await act(async () => { backup.click(); backup.click() })
+    expect(exportFile).toHaveBeenCalledOnce()
+    expect(reload).not.toHaveBeenCalled()
+    await act(async () => { release.resolve(); await save.mock.results[0]!.value })
+    expect(domain(owner.snapshot().record)).toEqual(original())
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(view.element.textContent).toContain('工作面已保存，但本页未能重新载入')
+    expect(view.element.textContent).not.toContain('工作面没有恢复')
+    expect(view.element.querySelector('.mobile-workface-candidate')).toBeNull()
+    await act(async () => exportDone.resolve())
+    expect(view.element.textContent).toContain('请确认文件已保留')
+    expect(view.element.textContent).toContain('工作面已保存，但本页未能重新载入')
   })
   it('connects the recovery controls to the actual app connection dialog', async () => {
     const overlay = document.createElement('div'); document.body.appendChild(overlay)

@@ -43,7 +43,7 @@ describe('the real Launcher keeps and reconciles its original shell creation', (
     expect(held.creation?.issue).toMatchObject({ code: 'CTXMUX_IO', message: 'The original shell receipt was lost.',
       detail: 'start receipt unavailable', controlFailure: { disposition: 'unknown' } })
     expect(dom.container.querySelector('.launcher-terminal-pending')?.textContent).toContain('Shell connection needs checking')
-    expect(dom.container.querySelector('.service-window__original')?.textContent).toContain(held.creation!.request.createOperationId)
+    expect(dom.container.querySelector('.launcher-terminal-pending .service-window__original')?.textContent).toContain(held.creation!.request.createOperationId)
     await act(async () => useAppStore.setState({ agentNames: { unrelated: 'Healthy Agent' } }))
     expect(launch).toHaveBeenCalledOnce()
     launch.mockResolvedValue(shell() as never)
@@ -61,7 +61,7 @@ describe('the real Launcher keeps and reconciles its original shell creation', (
       code: 'CONTROL_REFUSED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
     }))
     await render()
-    const details = dom.container.querySelector('.service-window__original')?.textContent
+    const details = dom.container.querySelector('.launcher-terminal-pending .service-window__original')?.textContent
     expect(details).toContain('The Host confirmed this request was not applied.')
     expect(details).toContain('CONTROL_REFUSED')
     expect(details).not.toContain('may already be running')
@@ -228,6 +228,7 @@ describe('the real Launcher keeps and reconciles its original shell creation', (
     await render()
     const originalRequest = launch.mock.calls[0]![0]
     const restored = (hostId: string) => ({ type: 'core' as const, hostId, event: { type: 'connection-state' as const, state: 'restored' as const,
+      observationOrigin: { kind: 'runtime-connection' as const, boundary: 'core-ctxmux' as const },
       evidence: { source: 'run-process' as const, observedAt: _reshape_fixtureEpoch(0, 0, 10) } }, endpointWarning: null })
     await act(async () => {
       useAppStore.setState({ runtimeEndpointWarnings: [] })

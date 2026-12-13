@@ -21,7 +21,7 @@ function connectedFixture() {
   f.client.forwardRpc = vi.fn(async method => {
     if (method === 'space.ls') return { catalog: { spaces: [], zones: [], tabs: [], regions: [], bindings: [], locations: [], agentPresentation: [] } }
     throw new Error('Original observation unavailable: ' + method)
-  }) as typeof f.client.forwardRpc
+  }) as NonNullable<typeof f.client.forwardRpc>
   return f
 }
 
@@ -85,14 +85,15 @@ it('dismisses the actual unreadable device-storage warning while preserving orig
     connection={{ state: 'connected', message: '原 Host' }} platform={createBrowserPlatform()} /></MobileNoticeProvider>)
   await paste(view.element, '暂存于当前页的草稿')
   const originalEditor = editor(view.element)
-  const issue = [...view.element.querySelectorAll<HTMLElement>('.mobile-notice')].find(value => value.textContent?.includes('已存的记录尚未覆盖'))!
-  expect(issue).toBeDefined()
+  const issue = button(view.element, '复制当前草稿').closest<HTMLElement>('.mobile-notice')!
+  const warning = issue.textContent!
+  expect(warning).toMatch(/已存的记录尚未覆盖|没有覆盖已存的记录/u)
   const dismiss = button(issue, '收起提醒')
   expect(dismiss.textContent).toBe('收起')
   await click(dismiss)
-  expect(view.element.textContent).not.toContain('已存的记录尚未覆盖')
+  expect(view.element.textContent).not.toContain(warning)
   await click(button(view.element, '恢复已收起提醒'))
-  expect(view.element.textContent).toContain('已存的记录尚未覆盖')
+  expect(view.element.textContent).toContain(warning)
   expect(view.element.querySelector('.mobile-notice-settings button')).toBeNull()
   expect(editor(view.element)).toBe(originalEditor)
   expect(originalEditor.textContent).toBe('暂存于当前页的草稿')

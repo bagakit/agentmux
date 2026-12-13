@@ -76,6 +76,7 @@ const close = () => click(button(sheet(), '关闭面板'))
 it('opens an independent group from the Mobile Mote directory and the exact participant view from Threads', async () => {
   const f = fixture(), platform = createBrowserPlatform(), owner = getDeviceWorkface()
   const openWeb = vi.spyOn(window, 'open').mockReturnValue(null)
+  const copy = vi.spyOn(platform, 'copyText').mockResolvedValue(true)
   const group: MoteGroupSummary = { id: groupId, name: '研究与设计群', lastMessage: null, revision: 2,
     avatarMoteIds: [spaceId, secondId], announcement: { body: '先确认资料再做比较', updatedAt: fixtureEpoch(2), operationId: 'first-announcement' },
     topic: filesTarget, members: [{ moteId: spaceId, name: '研究', target, role: 'admin', state: 'active', thread: { hostId, agentSessionId: 'peer' } },
@@ -145,7 +146,8 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   }
   expect(sheet().querySelectorAll('.mote-group__selected li')).toHaveLength(2)
   await submit(await waitForElement(sheet(), '.mote-group__create'))
-  await vi.waitFor(() => expect(sheet().textContent).toContain('建群原回执暂不可用'))
+  await vi.waitFor(() => expect(queryButton(sheet(), '继续原建群请求')).toBeDefined())
+  expect(sheet().querySelector('details.ui-notice-details')?.textContent).toContain('建群原回执暂不可用')
   const createCalls = () => rpc.mock.calls.filter(([method]) => method === 'space.mote.group.create')
   expect(createCalls()[0]?.[1]).toMatchObject({ name: group.name, members: [target, second] })
   expect(owner.snapshot().record.conversation.drafts.some(([key]) => key.includes('mote-group-creation'))).toBe(true)
@@ -153,13 +155,18 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   await click(button(directory, '群聊'))
   await click(button(sheet(), '继续创建群聊'))
   expect((await waitForElement<HTMLInputElement>(sheet(), '.mote-group__field input')).value).toBe(group.name)
-  await submit(await waitForElement(sheet(), '.mote-group__create'))
+  await click(button(sheet(), '继续原建群请求'))
   await vi.waitFor(() => expect(createCalls()).toHaveLength(2))
   expect(createCalls()[1]?.[1]).toEqual(createCalls()[0]?.[1])
   await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__composer .composer'), '这条消息只请研究参与 @研究')
   await click(button(await waitForElement(document.body, '[aria-label="点名成员"]'), '研究'))
   await submit(await waitForElement(sheet(), '.mote-group__composer'))
-  await vi.waitFor(() => expect(sheet().textContent).toContain('原请求的回执暂不可用'))
+  await vi.waitFor(() => expect(queryButton(sheet(), '继续原发送')).toBeDefined())
+  const diagnostic = sheet().querySelector<HTMLDetailsElement>('.mote-group__composer details.ui-notice-details')!
+  expect(diagnostic.open).toBe(false)
+  expect(diagnostic.textContent).toContain('原请求的回执暂不可用')
+  await click(button(sheet(), '复制诊断'))
+  expect(copy).toHaveBeenCalledWith('原请求的回执暂不可用', expect.any(Function))
   const writes = () => rpc.mock.calls.filter(([method]) => method === 'space.mote.group.send')
   expect(writes()).toHaveLength(1)
   const originalRequest = writes()[0]?.[1]
@@ -202,7 +209,7 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   const restored = await waitForElement<HTMLElement>(sheet(), '[aria-label="群消息"]')
   expect(restored.textContent).toBe((originalRequest as { body: string }).body)
   expect(restored.querySelector('[data-tool-reference="mote"]')?.textContent).toBe('@研究')
-  await submit(await waitForElement(sheet(), '.mote-group__composer'))
+  await click(button(sheet(), '继续原发送'))
   await vi.waitFor(() => expect(writes()).toHaveLength(2))
   expect(writes()[1]?.[1]).toEqual(originalRequest)
   await vi.waitFor(() => expect(sheet().querySelector('.mote-group__message[data-own] .log-turn__who')?.textContent).toBe('我'))

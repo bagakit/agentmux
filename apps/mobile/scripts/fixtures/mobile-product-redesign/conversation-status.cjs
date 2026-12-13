@@ -160,7 +160,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     const status = '.mobile-session-diagnostic'
     const trigger = status + ' .ui-notice-details > summary'
     await until(`[...document.querySelectorAll(${JSON.stringify(trigger)})].some(node => node.textContent.includes("连接详情"))`)
-    const notice = '.mobile-session-diagnostic__source:has(> .mobile-text-button) > .ui-notice-details'
+    const notice = '.mobile-session-diagnostic__source:has(> .mobile-text-button) > .ui-notice-diagnostics > .ui-notice-details'
     const opened = `document.querySelector(${JSON.stringify(notice)})?.open`
     for (const appearance of ['dark', 'light']) {
       await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)

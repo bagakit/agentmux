@@ -182,6 +182,7 @@ it('keeps any sending request from competing Send and preserves exact archive/mo
 })
 
 it('keeps Notices concise and reveals the original full recovery and exact action in its own detail', async () => {
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
   const action=vi.fn(),restore='Reconnect using the original recovery action.'
   await dom.render(<SessionMailbox system={{...system,notices:[{id:'delivery',cause:'original',notice:{kind:'indeterminate',notice:{step:'Input delivery unknown',mode:longText,restore}},action:{label:'Retry exact delivery',run:action}}]}} queued={[]} />)
   await open();await choose('system');const row=panel().querySelector<HTMLButtonElement>('.composer-mailbox__row')!
@@ -190,8 +191,13 @@ it('keeps Notices concise and reveals the original full recovery and exact actio
   expect(action).not.toHaveBeenCalled();await act(async()=>row.click())
   expect(panel().querySelector('.service-window__mode')!.textContent).toBe(longText)
   expect(panel().querySelector('.service-window__restore')!.textContent).toBe(restore)
-  expect(panel().textContent).toContain('Retry exact delivery')
-  await dom.click('.composer-notice__body button');expect(action).toHaveBeenCalledOnce()
+  await dom.click('.composer-notice__body [aria-label="Copy diagnostics"]')
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith(['Input delivery unknown', longText, restore].join('\n'))
+  expect(action).not.toHaveBeenCalled()
+  expect(panel().querySelector('.composer-notice__action')?.textContent).toContain('Retry exact delivery')
+  await dom.click('.composer-notice__action')
+  expect(action).toHaveBeenCalledOnce()
+  expect(clipboard).toHaveBeenCalledOnce()
 })
 
 it('bounds the open native surface again when the original editor and Region resize', async () => {

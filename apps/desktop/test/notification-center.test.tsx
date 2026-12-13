@@ -77,6 +77,13 @@ it('shows one Browser journal issue and removes it after the original storage co
     await act(async () => project(failure))
     const matching = () => rows().filter(row => row.textContent?.includes('Browser activity history needs attention'))
     expect(matching()).toHaveLength(1)
+    expect(matching()[0]!.querySelector('.notification-group__heading')?.textContent).toContain('Browser history')
+    await act(async () => project({ kind: 'read', message: 'History reader unavailable' }))
+    expect(matching()[0]!.textContent).not.toContain('Retry saving')
+    await toggleNotificationDetails(matching()[0]!)
+    expect(matching()[0]!.textContent).toContain('History reader unavailable')
+    expect(read).not.toHaveBeenCalledWith(true)
+    await act(async () => project(failure))
     const retry = [...matching()[0]!.querySelectorAll('button')].find(button => button.textContent === 'Retry saving Browser history')
     expect(retry).toBeDefined()
     await act(async () => retry!.click())
@@ -387,7 +394,8 @@ it('connection category exposes the exact Host action independently of Agent and
   const openHost = vi.fn(), warnings = [{ hostId: 'local', step: 'Reading connection', code: 'CONTROL_PROTOCOL_ERROR',
     message: 'The original control receipt is unavailable.', recovery: 'Read this Host again.', availability: 'unverified' as const }]
   useAppStore.setState({ sessions: [agent('one')], runtimeEndpointWarnings: warnings })
-  await dom.render(<SettingsNavigation.Provider value={{ open: vi.fn(), openToolkit: vi.fn(), openHost }}><GlobalSystemNotices /></SettingsNavigation.Provider>)
+  await dom.render(<SettingsNavigation.Provider value={{ open: vi.fn(), openToolkit: vi.fn(), openHost, openChannel: vi.fn(),
+    channelEntries: [], channelPresentation: () => null, openMoteConnection: vi.fn(), chooseAgent: vi.fn() }}><GlobalSystemNotices /></SettingsNavigation.Provider>)
   await toggleNotificationCenter(dom.container, 'open'); await category('connections')
   expect(rows()).toHaveLength(1)
   expect(rows()[0]!.dataset.kind).toBe('indeterminate')
@@ -437,7 +445,12 @@ it('original lifecycle failures share local and global reads while retaining eac
   await toggleNotificationCenter(dom.container, 'open')
   expect(unread()).toBe(3)
   expect(rows()).toHaveLength(2)
-  await click('[data-local="resume"] .service-disclosure > .service-disclosure__close')
+  // Resume is a compact disclosure. Acknowledge the actual open reader, not a sibling shortcut.
+  const reader = dom.container.querySelector<HTMLElement>('[data-local="resume"] .service-disclosure__details')!
+  const open = new Event('toggle')
+  Object.defineProperty(open, 'newState', { value: 'open' })
+  await act(async () => reader.dispatchEvent(open))
+  await click('[data-local="resume"] .service-disclosure__details .service-disclosure__close')
   expect(unread()).toBe(2)
   expect(rows().find(row => row.dataset.noticeId === resume.id)!.dataset.unread).toBe('false')
   expect(useAppStore.getState().noticeReadReceipts['global:events']?.[resume.id]).toBe('read')

@@ -7,7 +7,7 @@ import { MobileConversationSurface } from '../src/conversation/MobileConversatio
 import { MobileMoteQuickEditor } from '../src/navigation/MobileMoteQuickEditor'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { button, click, editor, fixture, mount, mounted, paste } from './conversation-fixture'
+import { button, click, editor, fixture, mount, mounted, paste, plainEnter } from './conversation-fixture'
 
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => {
@@ -55,7 +55,7 @@ it('separates exact owner, object and operation while keeping hidden owners and 
   expect(view.element.textContent).toContain('同一说明')
 })
 
-it('restores original T1 mounted preferences, then preserves later dismissal across remount and neighboring consumers', async () => {
+it('restores queued delivery notices, then preserves later dismissal across remount and neighboring consumers', async () => {
   const f = fixture(), platform = createBrowserPlatform()
   f.submit.mockRejectedValue(new Error('原投递回执丢失'))
   const render = (show = true, other = false) => <MobileNoticeProvider><MobileNoticeRestore />
@@ -64,7 +64,7 @@ it('restores original T1 mounted preferences, then preserves later dismissal acr
   </MobileNoticeProvider>
   const view = await mount(render())
   await paste(view.element, '原投递正文')
-  await click(button(view.element, 'Send'))
+  await plainEnter(view.element)
   await act(async () => { await vi.waitFor(() => expect(view.element.querySelector('.mobile-send-status[data-phase=unknown]')).not.toBeNull()) })
   const packet = structuredClone(getDeviceWorkface().snapshot().record.conversation)
   const inspected = f.inspectInput.mock.calls.length
@@ -80,6 +80,28 @@ it('restores original T1 mounted preferences, then preserves later dismissal acr
   expect(view.element.querySelector('.mobile-send-status--collapsed')).not.toBeNull()
   expect(editor(view.element).textContent).toBe('原投递正文')
   expect(getDeviceWorkface().snapshot().record.conversation).toEqual(packet)
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(f.inspectInput).not.toHaveBeenCalled()
+})
+
+it('opens and closes an unconfirmed manual receipt without replay, then checks the original input once on remount', async () => {
+  const f = fixture(), platform = createBrowserPlatform()
+  f.submit.mockRejectedValue(new Error('原投递回执丢失'))
+  const render = (show: boolean) => <MobileNoticeProvider><MobileNoticeRestore />
+    {show && <MobileConversationSurface client={f.client} agentSessionId="session-original" connection={{ state: 'connected', message: '原 Host' }} platform={platform} />}
+  </MobileNoticeProvider>
+  const view = await mount(render(true))
+  await paste(view.element, '原投递正文')
+  await click(button(view.element, 'Send'))
+  const details = view.element.querySelector<HTMLDetailsElement>('.mobile-send-status[data-phase=unknown] .mobile-delivery-details')!
+  expect(details.open).toBe(false)
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  expect(button(details, '核对原输入')).toBeDefined()
+  await act(async () => { details.open = false; details.dispatchEvent(new Event('toggle')) })
+  expect(f.inspectInput).not.toHaveBeenCalled()
+  await view.render(render(false))
+  await view.render(render(true))
+  expect(editor(view.element).textContent).toBe('原投递正文')
   expect(f.submit).toHaveBeenCalledOnce()
   expect(f.inspectInput).toHaveBeenCalledExactlyOnceWith({ key: { kind: 'prompt', agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, submissionId: f.submit.mock.calls[0]![0].operationId } })
 })

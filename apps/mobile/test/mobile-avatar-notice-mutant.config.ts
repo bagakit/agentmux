@@ -2,9 +2,9 @@ import { mergeConfig } from 'vitest/config'
 import base from '../vitest.config'
 
 const mutants = {
-  notice: { file: '/src/notices/MobileNotice.tsx', marker: 'if (!target || !issue) return null', replacement: 'if (!target || !issue || true) return null' },
-  'retry-target': { file: '/src/navigation/MobileSpaceIcon.tsx', marker: "client.forwardRpc!('space.inspect', { target: { spaceId }, presentation: true })",
-    replacement: "client.forwardRpc!('space.inspect', { target: { spaceId: retryRevision ? 'wrong-original-space' : spaceId }, presentation: true })" },
+  notice: { file: '/src/notices/MobileNotice.tsx', marker: 'if (!register || !visible || !issue) return', replacement: 'if (!register || !visible || !issue || true) return' },
+  'retry-target': { file: '/src/navigation/MobileSpaceIcon.tsx', marker: "client.forwardRpc!('space.inspect', { target: { spaceId }, presentation: 'status' }, { signal: controller.signal })",
+    replacement: "client.forwardRpc!('space.inspect', { target: { spaceId: retryRevision ? 'wrong-original-space' : spaceId }, presentation: 'status' }, { signal: controller.signal })" },
   'image-run': { file: '/src/navigation/MobileIdentity.tsx', marker: 'const appearanceOwner = useMemo(() => ({}), [client, identity.mote?.spaceId])',
     replacement: 'const appearanceOwner = useMemo(() => ({}), [client, identity.mote?.spaceId, session?.run.runId])' },
   'image-host': { file: '/src/navigation/MobileIdentity.tsx', marker: 'const appearanceOwner = useMemo(() => ({}), [client, identity.mote?.spaceId])',

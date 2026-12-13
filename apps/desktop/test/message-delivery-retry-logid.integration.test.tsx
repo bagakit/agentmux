@@ -230,7 +230,10 @@ it.each(['stop', 'same wait', 'inspect', 'changed Run'] as const)('keeps tool re
   useAppStore.setState({ agentSteerQueues: { [sid]: [first] } })
   await dom.render(<AgentSessionComposer sessionId={sid} />)
   await click(action(card(), '查看原消息'))
-  await click(action(card(), stopping ? '停止等待' : '核对原投递'))
+  const recovery = action(card(), stopping ? '停止等待' : '核对原投递')
+  const originalBody = card().querySelector('.queued-message-body')!
+  expect(recovery.compareDocumentPosition(originalBody) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await click(recovery)
   expect(request).toHaveBeenCalledExactlyOnceWith(sid, originalOp)
   const feedback = document.querySelector('.composer-feedback')!
   expect(feedback.querySelector('strong')?.textContent).toContain(stopping ? '停止等待未确认' : '核对原投递未完成')

@@ -116,18 +116,32 @@ it('keeps explicit recovery available when an acknowledged rejoin still waits on
   expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
 }, 25_000)
 
-it('keeps automatic waiting quiet and preserves original check and stop without offering explicit rejoin', async () => {
-  const f = await originalWait(true)
+it.each(['inspect only', 'explicit wake'] as const)('keeps automatic waiting quiet and preserves the original check and stop under %s', async mode => {
+  const f = await originalWait(true), submit = vi.spyOn(f.client, 'submitAgentMessage')
+  expect(f.receipt).toMatchObject({ observation: 'owned', status: 'waiting', admission: null })
   await click('View original input')
   await wait(() => expect(dom.container.querySelector('[data-input-wait-action="stop"]')).not.toBeNull())
-  expect(dom.container.querySelector('[data-input-wait-action="rejoin"]')).toBeNull()
   await dom.click('[data-input-wait-action="check"]')
   await settled()
   expect(f.inspect.mock.calls[0]![1]).toEqual(f.receipt.key)
+  expect(f.rejoin).not.toHaveBeenCalled(); expect(f.coreRejoin).not.toHaveBeenCalled()
+  const wake = dom.container.querySelector<HTMLButtonElement>('[data-input-wait-action="rejoin"]')!
+  expect(wake?.disabled).toBe(false)
+  if (mode === 'explicit wake') {
+    await act(async () => { wake.click(); wake.click() })
+    await settled()
+    expect(f.rejoin).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', hostId: 'local',
+      agentSessionId: f.receipt.key.agentSessionId, run: f.receipt.key.expectedRun }, f.receipt.ref, 'wake-only')
+    expect(f.coreRejoin.mock.calls[0]![0]).toMatchObject({ ref: f.receipt.ref, scope: 'wake-only' })
+    expect(f.coreRejoin.mock.calls[0]![1]?.externalAuthor?.identity).toEqual(f.original.ingress!.input!.author)
+    expect(await f.client.inspectAgentInput({ key: f.receipt.key })).toMatchObject({ ref: f.receipt.ref, status: 'waiting', admission: null })
+  }
   await dom.click('[data-input-wait-action="stop"]')
   await wait(() => expect(dom.container.querySelector('[data-input-stop-outcome]')).not.toBeNull())
-  expect((await f.client.inspectAgentInput({ key: f.receipt.key }))?.status).toBe('stopped')
-  expect(f.rejoin).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  expect(await f.client.inspectAgentInput({ key: f.receipt.key })).toMatchObject({ ref: f.receipt.ref, status: 'stopped' })
+  expect(f.rejoin).toHaveBeenCalledTimes(mode === 'explicit wake' ? 1 : 0)
+  expect(f.coreRejoin).toHaveBeenCalledTimes(mode === 'explicit wake' ? 1 : 0)
+  expect(submit).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
 }, 25_000)
 
 it('rechecks the original external grant and preserves the saved input after a refused rejoin', async () => {
@@ -199,8 +213,8 @@ it('keeps the original target after a Session resumes onto a different Run and n
   await f.inner.registry.load('local')
   await dom.click('[data-input-wait-action="rejoin"]')
   await settled()
-  expect(f.rejoin.mock.calls[0]![0].run).toEqual(f.receipt.key.expectedRun)
-  expect(f.rejoin.mock.calls[0]![1]).toEqual(f.receipt.ref)
+  expect(f.rejoin).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', hostId: 'local',
+    agentSessionId: f.receipt.key.agentSessionId, run: f.receipt.key.expectedRun }, f.receipt.ref, 'wake-only')
   const observed = await f.client.inspectAgentInput({ key: f.receipt.key })
   expect(observed?.key).toEqual(f.receipt.key); expect(observed?.admission).toBeNull()
   expect(dom.container.textContent).not.toContain('Accepted by Agent')
