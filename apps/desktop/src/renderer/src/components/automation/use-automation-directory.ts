@@ -6,11 +6,10 @@ import type { AutomationHostView, AutomationReceipt } from '@agentmux/client-ui/
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
 import { desktopUserFragments } from '../../lib/desktop-user-state'
-import { createAutomationBatches, parseBatchJournal } from '../../lib/automation-batches'
+import { createAutomationBatches, desktopBatchJournal } from '../../lib/automation-batches'
 import { useAppStore } from '../../store'
 import type { AutomationConnection, SessionSnapshot } from '../../../../shared/contracts'
 
-const member = 'automationBatches'
 const changed = new Set<() => void>()
 // Presentation may replace a label. Only the original typed reference carries
 // the route of the page from which the user selected it.
@@ -25,13 +24,8 @@ function connectedRoute(id: string) {
   return host?.kind === 'ssh' && transport?.state === 'connected'
     ? { host, runtimeId: transport.runtimeId ?? host.runtimeId } : undefined
 }
-const batches = createAutomationBatches((...args) => api.automation.workspace(...args), {
-  load: async () => parseBatchJournal(await desktopUserFragments.load(member, parseBatchJournal)),
-  async save(entries) {
-    desktopUserFragments.write(member, JSON.stringify(entries))
-    await desktopUserFragments.checkpoint(member)
-  }
-}, () => { for (const refresh of changed) refresh() }, { current: connectedRoute, origin: automationOrigin })
+const batches = createAutomationBatches((...args) => api.automation.workspace(...args), desktopBatchJournal(desktopUserFragments),
+  () => { for (const refresh of changed) refresh() }, { current: connectedRoute, origin: automationOrigin })
 
 export function automationSession(sessions: readonly SessionSnapshot[], row: Row) {
   const hostId = row.targetHostId ?? row.ref.hostId
@@ -57,6 +51,7 @@ type Connection = { host: HostConfig; connected: boolean; runtimeId: string | un
 export function useAutomationDirectory() {
   const config = useAppStore(s => s.config?.hosts)
   const transports = useAppStore(s => s.hostTransports)
+  const generation = useRef(0)
   const connections = useRef(new Map<string, Connection>())
   const [hosts, setHosts] = useState<AutomationHostView[]>([])
   const [receipts, setReceipts] = useState<AutomationReceipt[]>([])
@@ -145,12 +140,13 @@ export function useAutomationDirectory() {
       verified.current.delete(id)
     }
     connections.current = next
+    const connectionKey = String(++generation.current)
     setHosts(previous => {
       const byId = new Map(previous.map(host => [host.hostId, host]))
       const views = [...next].map(([hostId, { host: { label }, connected }]) => {
         const view = retained.has(hostId) && byId.get(hostId)
         if (view) return view.label === label ? view : { ...view, label }
-        return connected ? { hostId, label, loading: true } : { hostId, label, issue: 'Not connected. No connection was started.' }
+        return connected ? { hostId, connectionKey, label, loading: true } : { hostId, connectionKey, label, issue: 'Not connected. No connection was started.' }
       })
       return previous.length === views.length && previous.every((view, i) => view === views[i]) ? previous : views
     })

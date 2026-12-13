@@ -3,6 +3,7 @@ import { automationRuleKey, parseAutomationParams, type BatchApply, type BatchPl
 import type { AutomationBatchAction, AutomationBatchController, AutomationPreview, AutomationReceipt } from '@agentmux/client-ui/automation'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import type { AgentMuxDesktopApi, AutomationConnection } from '../../../shared/contracts'
+import type { desktopUserFragments } from './desktop-user-state'
 
 type Call = AgentMuxDesktopApi['automation']['workspace']
 type Selection = BatchPreview['items'][number] & { target: Pick<Row['target'], 'kind' | 'id'> } &
@@ -12,11 +13,23 @@ type Routing = {
   origin(ref: Row['ref']): AutomationConnection | undefined
 }
 type Group = { hostId: string; runtimeId?: string; request?: BatchApply; selected: Selection[] }
-type Saved = { id: string; action: AutomationBatchAction; groups: Group[] }
-type Journal = { load(): Promise<Saved[]>; save(entries: Saved[]): Promise<void> }
+// Retention hint only. Cold reads still need the original Host for outcomes.
+type Saved = { id: string; action: AutomationBatchAction; groups: Group[]; settled?: true }
+type Journal = { load(): Promise<Saved[]>; save(entries: Saved[], mode: 'checkpoint' | 'stage'): Promise<void> }
 type Item = AutomationReceipt['items'][number]
 const routeArgs = (route?: AutomationConnection): [] | [AutomationConnection] => route ? [route] : []
 const undispatched = (reason: string) => Object.assign(new Error(reason), { undispatched: true })
+
+export function desktopBatchJournal(fragments: Pick<typeof desktopUserFragments, 'load' | 'write' | 'checkpoint'>): Journal {
+  const member = 'automationBatches'
+  return {
+    load: async () => parseBatchJournal(await fragments.load(member, parseBatchJournal)),
+    async save(entries, mode) {
+      fragments.write(member, JSON.stringify(entries))
+      if (mode === 'checkpoint') await fragments.checkpoint(member)
+    }
+  }
+}
 
 // Store only known exclusion codes. An RPC diagnostic can contain private
 // text, and an excluded item must never acquire an operation ID.
@@ -51,8 +64,8 @@ export function parseBatchJournal(raw: string | null): Saved[] {
   if (!Array.isArray(batches) || batches.some(batch => !Array.isArray(batch?.groups) || !batch.groups.length ||
       new Set(batch.groups.map((g: Group) => g.hostId)).size !== batch.groups.length) ||
       new Set(batches.map(batch => batch.id)).size !== batches.length) throw new Error('Invalid Automation batch history.')
-  return batches.map(({ id, action, groups }: Saved) => ({
-    id, action, groups: groups.map(({ hostId, runtimeId, request, selected }) => {
+  return batches.map(({ id, action, groups, settled }: Saved) => ({
+    id, action, ...(settled === true && { settled }), groups: groups.map(({ hostId, runtimeId, request, selected }) => {
       if (runtimeId !== undefined && (typeof runtimeId !== 'string' || !runtimeId.trim()))
         throw new Error('Invalid Automation batch Host.')
       const apply = request === undefined ? undefined : parseAutomationParams('automation.batch.apply', request)
@@ -87,14 +100,14 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
   // Keep full connection settings in memory only. Receipts survive reconnection
   // using the authenticated Runtime, not a mutable Host alias.
   function route(group: Group, selected?: readonly Pick<Row, 'ref'>[]): AutomationConnection | false | undefined {
-    if (!routing || group.hostId === 'local') return undefined
-    const current = routing.current(group.hostId)
-    if (!current || (group.runtimeId && current.runtimeId && group.runtimeId !== current.runtimeId)) return false
+    if (group.hostId === 'local') return undefined
+    const current = routing?.current(group.hostId)
+    if (!current || !group.runtimeId || (current.runtimeId && group.runtimeId !== current.runtimeId)) return false
     if (selected?.some(item => {
-      const source = routing.origin(item.ref)
+      const source = routing?.origin(item.ref)
       return !source || !sameHostConnectionConfiguration(source.host, current.host) || source.runtimeId !== group.runtimeId
     })) return false
-    return { host: current.host, runtimeId: group.runtimeId ?? current.runtimeId }
+    return { host: current.host, runtimeId: group.runtimeId }
   }
   const plans = new WeakMap<AutomationPreview, Saved>()
   const history = new Map<string, AutomationReceipt>()
@@ -103,8 +116,15 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
   let serial = Promise.resolve()
   // Keep this warning across view changes until a full journal save succeeds.
   const unsaved = new Set<string>()
-  async function checkpoint(entries: Saved[]) {
-    await journal.save(entries)
+  async function checkpoint(entries: Saved[], previous?: Saved[]) {
+    try {
+      await journal.save(entries, 'checkpoint')
+    } catch (error) {
+      // A failed checkpoint still lives in the shared writer's retry queue.
+      // Supersede just this unsent insertion, never a post-dispatch correction.
+      if (previous) await journal.save(previous, 'stage')
+      throw error
+    }
     unsaved.clear()
   }
   function exclusionReason(id: string, code: Exclusion) {
@@ -123,8 +143,8 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
     function restoreItem(group: Group, item: Selection): Item {
       const id = automationRuleKey(item.ref)
       const observed = current.get(id)
-      const candidate = !routing || group.hostId === 'local' ||
-        (observed && group.runtimeId && routing.origin(observed.ref)?.runtimeId === group.runtimeId) ? observed : undefined
+      const candidate = group.hostId === 'local' ||
+        (observed && group.runtimeId && routing?.origin(observed.ref)?.runtimeId === group.runtimeId) ? observed : undefined
       const row = candidate?.target.kind === item.target.kind && candidate.target.id === item.target.id ? candidate : undefined
       if (item.excluded) return { row: row ?? recovered(item), status: 'skipped', reason: exclusionReason(item.itemId, item.excluded) }
       const result = prior.get(id)
@@ -213,7 +233,8 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
         return
       }
       try {
-        if (source === false) issue = exclusions['host-changed']
+        if (source === false) issue = group.runtimeId ? exclusions['host-changed']
+          : 'This earlier batch has no original Runtime identity. Check its records on the original Host.'
         else receipt = apply ? await call(hostId, 'automation.batch.apply', request, ...routeArgs(source))
           : await call(hostId, 'automation.batch.inspect', { batchId: batch.id }, ...routeArgs(source))
         if (!receipt) issue ??= 'No receipt found. Check the original request again.'
@@ -256,6 +277,12 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
       return update && (item.status === 'unknown' || item.status === 'pending') ? { ...item, ...update } : item
     }) }
     history.set(batch.id, result)
+    if (!batch.settled && result.items.every(item => item.status !== 'pending' && item.status !== 'unknown')) {
+      // Coalesce this hint with ordinary document writes. A slow disk cannot
+      // delay a Host receipt, and a lost hint only retains history longer.
+      batch.settled = true
+      serial = serial.then(async () => journal.save(await load(), 'stage')).catch(() => { delete batch.settled })
+    }
     changed()
     return result
   }
@@ -278,13 +305,9 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
           if (group.request && route(group, group.selected) === false) excludeUnsent(group, retired)
         }
         // Limit recent settled history. Never drop an unconfirmed key for display capacity.
-        const recent = new Set(previous.slice(-19))
-        const entries = previous.filter(entry => {
-          const prior = history.get(entry.id)
-          return recent.has(entry) || !prior || prior.items.some(i => i.status === 'pending' || i.status === 'unknown')
-        })
+        const entries = previous.filter((entry, index) => !entry.settled || index >= previous.length - 19)
         entries.push(batch)
-        await checkpoint(entries)
+        await checkpoint(entries, previous)
         const keep = new Set(entries.map(entry => entry.id))
         for (const key of history.keys()) if (!keep.has(key)) history.delete(key)
         saved = entries
@@ -300,9 +323,11 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
     },
     async inspect(id) {
       if (flights.has(id)) return flights.get(id)!
-      const batch = (await load()).find(entry => entry.id === id)
-      if (!batch) throw new Error('The original batch keys are unavailable. No actions have been repeated.')
-      return track(id, readOrApply(batch, history.get(id) ?? snapshot(batch, new Map()), false))
+      return track(id, load().then(entries => {
+        const batch = entries.find(entry => entry.id === id)
+        if (!batch) throw new Error('The original batch keys are unavailable. No actions have been repeated.')
+        return readOrApply(batch, history.get(id) ?? snapshot(batch, new Map()), false)
+      }))
     }
   }
   return { controller, restore }
