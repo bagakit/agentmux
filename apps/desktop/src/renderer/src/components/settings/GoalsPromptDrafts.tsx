@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import type { AppConfig, ComposerShortcut, GoalsCommonActionRef } from '../../../../shared/contracts'
+import { promptLibrary } from '@agentmux/core/prompt-library'
 import { isPromptReactionCode } from '@agentmux/core/prompt-reaction'
 import { resolveComposerShortcuts } from '../../../../shared/composer-shortcut-library'
 import { configValuesEqual } from '../../../../shared/config-edit'
@@ -9,7 +10,7 @@ import { useResourceDrafts } from './use-resource-drafts'
 import { useSettingDraftRecord } from './use-setting-draft'
 import { useSettingsSave } from './SettingsSaveBar'
 
-export function promptProblems(prompts: readonly ComposerShortcut[]) {
+export function promptProblems(prompts: readonly ComposerShortcut[], links = promptLibrary(prompts)) {
   const counts = new Map<string, number>()
   for (const prompt of prompts) counts.set(prompt.keyword.trim(), (counts.get(prompt.keyword.trim()) ?? 0) + 1)
   return prompts.flatMap(prompt => {
@@ -19,6 +20,8 @@ export function promptProblems(prompts: readonly ComposerShortcut[]) {
     else if (counts.get(keyword)! > 1) errors.push({ id: prompt.id, field: 'Keyword', message: `“${keyword}” is already used by another prompt.` })
     if (prompt.reactionIcon && !isPromptReactionCode(keyword)) errors.push({ id: prompt.id, field: 'Keyword', message: 'Quick reply codes use up to 48 lowercase letters, digits or hyphens and start with a letter.' })
     if (!prompt.body.trim()) errors.push({ id: prompt.id, field: 'Prompt', message: 'Write the instruction this prompt will use.' })
+    const issue = links.problems.get(prompt.id)
+    if (issue) errors.push({ id: prompt.id, field: 'Prompt', message: issue })
     return errors
   })
 }

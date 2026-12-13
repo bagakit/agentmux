@@ -346,6 +346,10 @@
       "types": "./dist/notebook-store.d.ts",
       "import": "./dist/notebook-store.js"
     },
+    "./prompt-library": {
+      "types": "./dist/prompt-library.d.ts",
+      "import": "./dist/prompt-library.js"
+    },
     "./prompt-reaction": {
       "types": "./dist/prompt-reaction.d.ts",
       "import": "./dist/prompt-reaction.js"

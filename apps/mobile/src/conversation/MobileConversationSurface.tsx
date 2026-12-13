@@ -299,7 +299,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const [composerFocused, setComposerFocused] = useState(false)
   const mobileCommands = useMobileCommands({ client, agentSessionId, providerId: session?.providerId,
     commands: providerCapabilities.commands, visible, connected: connection.state === 'connected' && !reading.disconnected,
-    demand: commandMenuOpen || composerFocused })
+    // Opening the menu is a fresh library read even when the editor already has focus.
+    demand: commandMenuOpen ? 'menu' : composerFocused ? 'editor' : null })
   const commandSuggestions = mobileCommands.commands
   const [referenceRequested, requestReferences] = useState(false)
   const onCompletionQuery = useCallback((query: { kind: string } | null) => requestReferences(query?.kind === 'reference'), [])

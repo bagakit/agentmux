@@ -1,3 +1,4 @@
+import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './rpc-frame-budget.js'
 import { parseBrowserOpenMismatch } from './control-browser-targets.js'
 import { validateDeliveryLogId } from './delivery-attempt.js'
 import { JSONRPCErrorCode, createJSONRPCErrorResponse, type JSONRPCRequest, type JSONRPCResponse, type JSONRPCID } from 'json-rpc-2.0'
@@ -10,7 +11,7 @@ export { rpcRecord } from './rpc-data.js'
 export type { JSONRPCRequest, JSONRPCResponse, JSONRPCID } from 'json-rpc-2.0'
 
 export type AgentMuxRpcFrame = JSONRPCResponse | JSONRPCRequest
-export const AGENTMUX_RPC_MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+export { AGENTMUX_RPC_MAX_MESSAGE_BYTES }
 export class AgentMuxRpcError extends AgentMuxError {
   constructor(message: string, code: string, readonly rpcCode: number,
     readonly details?: unknown, readonly candidates?: unknown, detail?: string,

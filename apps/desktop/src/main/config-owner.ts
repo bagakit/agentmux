@@ -1,3 +1,4 @@
+import { promptLibrary } from '@agentmux/core/prompt-library'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AppConfig } from '../shared/contracts.js'
 import { validateThemeConfigEdit } from './theme-config.js'
@@ -81,6 +82,14 @@ export class ConfigOwner {
         }
         validateReservedWorkspaceConfigEdit(current, requested)
         validateThemeConfigEdit(current, requested)
+        // Validate the merged candidate under the same commit queue as GUI, CLI and Goals.
+        // An unreadable link on disk must not prevent opening Settings or saving unrelated preferences.
+        if (!configValuesEqual(current.composerShortcuts, requested.composerShortcuts)) {
+          const { problems } = promptLibrary(requested.composerShortcuts ?? [])
+          for (const [id, message] of problems) {
+            throw Object.assign(new Error(`Prompt “${id}”: ${message}`), { code: 'INVALID_SETTING_VALUE' })
+          }
+        }
         next = this.ports.prepare ? await this.ports.prepare(current, requested) : requested
         // Choices returning to their earlier value are still later publications. Keep deletion
         // tombstones, foreign keys and unchanged versions with this sole durable owner.

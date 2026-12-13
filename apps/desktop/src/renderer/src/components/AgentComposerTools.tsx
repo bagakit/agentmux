@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { composerChoiceReadingProps } from '@agentmux/client-ui/composer-choice-reading'
-import { matchingComposerCommandGroups } from '@agentmux/client-ui/composer-command-candidates'
+import { ComposerCommandPicker } from './ComposerCommandPicker'
 import { semanticReferenceKind } from '@agentmux/client-ui/composer-semantic-reference'
 import { composerSkillId, matchingComposerSkills } from '@agentmux/client-ui/composer-skill-candidates'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -123,23 +123,8 @@ export function AgentComposerTools({ active = true, completionConfig = DEFAULT_C
         </>
       }}
     </ComposerPicker>
-    {commands.length ? <ComposerPicker label="Commands" searchLabel="Find commands" clearLabel="Clear commands search" previewOnHover
-      presented={active}
-      icon="object.subcommand" action="Choose a command" purpose="Insert a command or saved prompt."
-      disabled={disabled} prefix={completionConfig.command}>
-      {(query, choose) => {
-        const groups = matchingComposerCommandGroups(commands, query)
-        return <>
-        {[...groups].map(([group, choices]) => <div className="composer__suggestion-group" role="group" aria-label={group || 'Commands'} key={group}>
-          {groups.size > 1 ? <h4>{group || 'Commands'}</h4> : null}
-          {choices.map(command => <SearchChoiceOption key={command.id ?? command.text} disabled={disabled} {...composerChoiceReadingProps(`${command.label ?? command.text}\n${command.description}`)} onClick={() => choose(() => { void runAction(() => onCommand(command.text, command)) })}>
-            <SemanticIcon name="object.subcommand" size={13} /><span><span data-choice-reading=""><span>{command.label ?? command.text}</span></span><small data-choice-reading=""><span>{command.description}</span></small></span>
-          </SearchChoiceOption>)}
-        </div>)}
-        {!groups.size ? <div className="search-choice__hint" role="status">No matching commands.</div> : null}
-        </>
-      }}
-    </ComposerPicker> : null}
+    <ComposerCommandPicker commands={commands} active={active} disabled={disabled} prefix={completionConfig.command}
+      onPick={command => { void runAction(() => onCommand(command.text, command)) }} />
     {materialPicker ? <>
       <ComposerMaterialsTool {...materialPicker} presented={active} disabled={disabled} />
       <span className="composer-file-shortcuts">{referenceTools}</span>

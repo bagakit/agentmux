@@ -37,6 +37,13 @@ export type ComposerCompletionProps = {
   onSuggestionApplied?: (selected: ComposerSuggestion, replaced: boolean) => void
 }
 export type ComposerCompletionEditorProps = Omit<InlineComposerProps, 'onKeyDown' | 'keywords'> & ComposerCompletionProps & {
+  /** Let a native editor retain its selection, IME and Undo while sharing choice UI and keys. */
+  renderEditor?: (bindings: {
+    onSelectionChange(caret: ComposerCaret): void
+    onValueChange(value: string): void
+    onKeyDown: InlineComposerProps['onKeyDown']
+    insertionRef(handle: ComposerInsertionHandle | null): void
+  }) => ReactNode
   /** An adjacent action row belongs to the input even when rendered outside its border. */
   completionFooter?: RefObject<HTMLElement | null>
   onKeyDown(event: KeyboardEvent, caret: number, selectionEmpty: boolean, suggestionsOpen: boolean): void
@@ -45,7 +52,7 @@ export type ComposerCompletionEditorProps = Omit<InlineComposerProps, 'onKeyDown
 const noSuggestions: ComposerSuggestion[] = []
 
 /** Shared editor completion; clients own discovery, the original editor owns selection and Undo. */
-export function ComposerCompletionEditor({ completionFooter, completionConfig, completionScope, onChoiceBlockedChange, commands = noSuggestions, skills = noSuggestions, references = noSuggestions, materials = noSuggestions, promptKeywords = noSuggestions,
+export function ComposerCompletionEditor({ renderEditor, completionFooter, completionConfig, completionScope, onChoiceBlockedChange, commands = noSuggestions, skills = noSuggestions, references = noSuggestions, materials = noSuggestions, promptKeywords = noSuggestions,
   onCompletionQuery, completionFeedback, suggestionListLabel, onSelectSuggestion, onSuggestionApplied, insertionRef, onKeyDown, onSelectionChange, ...editorProps }: ComposerCompletionEditorProps) {
   const platform = useClientUiPlatform()
   const overlayContainer = useModalOverlayContainer(platform.overlayContainer())
@@ -53,7 +60,8 @@ export function ComposerCompletionEditor({ completionFooter, completionConfig, c
   const browsing = editorProps.historyNavigation === 'browsing'
   const [selection, setSelection] = useState<(ComposerCaret & { preview: boolean }) | null>(null)
   // The host leaves history before the editor restores its selection. Never query the outgoing preview.
-  const caret = browsing || selection?.preview ? null : selection
+  const [selectionScope, setSelectionScope] = useState(completionScope)
+  const caret = browsing || selection?.preview || selectionScope !== completionScope ? null : selection
   const [dismissed, setDismissed] = useState<string | null>(null)
   const shell = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -112,12 +120,13 @@ export function ComposerCompletionEditor({ completionFooter, completionConfig, c
   }, [page?.listKey, query])
   useEffect(() => { onCompletionQuery?.(queryKind ? { kind: queryKind, query: queryText } : null) }, [onCompletionQuery, queryKind, queryText])
   function selectionChanged(next: ComposerCaret): void {
+    setSelectionScope(completionScope)
     setSelection(previous => previous && previous.preview === browsing &&
       previous.from === next.from && previous.to === next.to && previous.before === next.before &&
       previous.after === next.after && previous.composing === next.composing ? previous : { ...next, preview: browsing })
     onSelectionChange?.(next)
   }
-  function focusEditor(): void { shell.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus() }
+  function focusEditor(): void { shell.current?.querySelector<HTMLElement>('[role="textbox"], textarea')?.focus() }
   function choose(item: ComposerSuggestion, targetRange = range): boolean {
     return !!targetRange && choice.choose(item, targetRange)
   }
@@ -166,25 +175,29 @@ export function ComposerCompletionEditor({ completionFooter, completionConfig, c
     return true
   }
   const groups = useMemo(() => groupComposerSuggestions(suggestions), [suggestions])
+  const bindings = {
+    insertionRef: editorHandle,
+    onSelectionChange: selectionChanged,
+    onValueChange(value: string) {
+      // Escape dismisses this draft's query, not a later edit at the same position.
+      if (dismissed !== null) setDismissed(null)
+      editorProps.onValueChange(value)
+    },
+    onKeyDown(event: KeyboardEvent, position: number, empty: boolean) {
+      // The host decides which keys submit. Plain Enter still edits the Launcher.
+      if ((empty || choice.blocked) && suggestionKeyDown(event)) return
+      if (empty && config.keywords && caret && !caret.composing && matchComposerShortcut(event) === 'message-tool.expand-prompt' && !hasExplicitComposerTrigger(caret.before, caret.before.length, config)) {
+        const keyword = composerKeywordAtCaret(caret.before + (caret.after ?? ''), caret.before.length, keywordNames)
+        const original = promptKeywords.find(item => item.text === keyword)
+        const keywordRange = keyword ? { kind: 'keyword' as const, query: keyword, expected: keyword, from: caret.from - keyword.length, to: caret.to } : null
+        if (original && choose(original, keywordRange)) { event.preventDefault(); return }
+      }
+      onKeyDown(event, position, empty, open)
+    }
+  }
   return <div ref={shell} className="composer-completion-editor" data-completion-open={open || undefined}>
-    <InlineComposer {...editorProps} onActivateLink={platform.activateComposerLink} previewLinks completionConfig={config} insertionRef={editorHandle} onSelectionChange={selectionChanged}
-      onValueChange={value => {
-        // Escape dismisses this draft's query, not a later edit at the same position.
-        if (dismissed !== null) setDismissed(null)
-        editorProps.onValueChange(value)
-      }}
-      keywords={keywordNames}
-      onKeyDown={(event, position, empty) => {
-        // The host decides which keys submit. Plain Enter still edits the Launcher.
-        if ((empty || choice.blocked) && suggestionKeyDown(event)) return
-        if (empty && config.keywords && caret && !caret.composing && matchComposerShortcut(event) === 'message-tool.expand-prompt' && !hasExplicitComposerTrigger(caret.before, caret.before.length, config)) {
-          const keyword = composerKeywordAtCaret(caret.before + (caret.after ?? ''), caret.before.length, keywordNames)
-          const original = promptKeywords.find(item => item.text === keyword)
-          const keywordRange = keyword ? { kind: 'keyword' as const, query: keyword, expected: keyword, from: caret.from - keyword.length, to: caret.to } : null
-          if (original && choose(original, keywordRange)) { event.preventDefault(); return }
-        }
-        onKeyDown(event, position, empty, open)
-      }} />
+    {renderEditor ? renderEditor(bindings) : <InlineComposer {...editorProps} onActivateLink={platform.activateComposerLink} previewLinks
+      completionConfig={config} keywords={keywordNames} {...bindings} />}
     {open && overlayContainer ? createPortal(<DismissableLayer asChild
       onFocusOutside={event => event.preventDefault()}
       onPointerDownOutside={event => {

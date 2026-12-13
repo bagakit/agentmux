@@ -13,7 +13,9 @@ export async function savePromptLibrarySettings(input: {
   type Side = { directory: AppConfig['goalsCommonActions']; prompts?: ComposerShortcut[] | undefined }
   return await saveConfigSlice((current, side: Side) => {
     const { goalsCommonActions: _previous, ...rest } = current
-    return { ...rest, ...(side.directory ? { goalsCommonActions: side.directory } : {}), ...(side.prompts ? { composerShortcuts: side.prompts } : {}) }
+    // Older configurations may omit an empty library. Preserve that exact edit baseline.
+    const prompts = side.prompts?.length === 0 && current.composerShortcuts === undefined ? undefined : side.prompts
+    return { ...rest, ...(side.directory ? { goalsCommonActions: side.directory } : {}), ...(prompts ? { composerShortcuts: prompts } : {}) }
   }, { directory: input.directory, prompts: input.prompts?.value }, { directory: input.expectedDirectory, prompts: input.prompts?.expected })
 }
 

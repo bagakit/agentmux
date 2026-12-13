@@ -1,3 +1,4 @@
+import { promptLibrary } from '@agentmux/core/prompt-library'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AppConfig, ComposerShortcut, GoalsCommonActionRef, GoalsCommonActionsConfig } from '../../../shared/contracts'
 import { resolveComposerShortcuts } from '../../../shared/composer-shortcut-library'
@@ -23,7 +24,10 @@ export function resolveGoalsCommonAction(ref: GoalsCommonActionRef, config: AppC
     const action = GOAL_EXPLORATION_ACTIONS.find(action => action.id === ref.id)!
     return { ref, key, body: action.text, label: ref.id === 'understand' ? '了解我并给我建议' : '尝试一个项目', executor: primaryExecutor, initialExecutor }
   }
-  const prompt = resolveComposerShortcuts(config).find(prompt => prompt.id === ref.id)
+  const { resolved, problems } = promptLibrary(resolveComposerShortcuts(config))
+  const prompt = resolved.get(ref.id)
+  const issue = problems.get(ref.id)
+  if (issue) return { ref, key, label: ref.id, body: '', reason: issue }
   if (!prompt) return { ref, key, label: '指令已删除', body: '', reason: '原指令已从指令库删除，可以移出常用操作。' }
   const incompatible = prompt.providerId && primaryExecutor && primaryExecutor.providerId !== prompt.providerId
   return { ref, key, label: prompt.label, body: prompt.body, executor: incompatible ? undefined : primaryExecutor, initialExecutor,

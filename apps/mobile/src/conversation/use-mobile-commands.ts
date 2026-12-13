@@ -6,7 +6,7 @@ import { composerCommandCandidates, type ComposerPrompt } from '@agentmux/client
 export function useMobileCommands({ client, agentSessionId, providerId, commands, visible, connected, demand }: {
   client: MobileConversationClient | null; agentSessionId: string | null; providerId: string | undefined
   commands: readonly { text: string; description: string }[] | undefined
-  visible: boolean; connected: boolean; demand: boolean
+  visible: boolean; connected: boolean; demand: 'menu' | 'editor' | null
 }) {
   const scope = JSON.stringify([agentSessionId, providerId])
   const [revision, retry] = useState(0)

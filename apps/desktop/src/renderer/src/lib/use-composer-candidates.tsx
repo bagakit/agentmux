@@ -138,7 +138,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   const prompts = resolveComposerShortcuts(config)
   const candidates = useMemo(() => {
     const { shortcuts, commands: items, promptKeywords } = composerCommandCandidates(prompts, providerId, commands)
-    const withIcon = (item: ComposerSuggestion): ComposerSuggestion => ({ ...item, icon: <SemanticIcon name="object.subcommand" size={15} /> })
+    const withIcon = (item: ComposerSuggestion): ComposerSuggestion => Object.assign(item, { icon: <SemanticIcon name="object.subcommand" size={15} /> })
     return { prompts: shortcuts, commands: items.map(withIcon), promptKeywords: promptKeywords.map(withIcon) }
   }, [prompts, providerId, commands])
   const insertCandidate = useCallback((item: ComposerSuggestion) => {

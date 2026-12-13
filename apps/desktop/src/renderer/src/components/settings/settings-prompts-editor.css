@@ -14,3 +14,11 @@
 @container prompt-settings (max-width: 360px) {
   .prompt-editor__fields .prompt-state-settings:not(.prompt-reaction-settings) .prompt-state-settings__choices { grid-template-columns: minmax(0, 1fr); }
 }
+.prompt-editor__tools { display: flex; gap: var(--sp-2); align-items: center; }
+.prompt-editor__tools .composer-picker-trigger { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--text-2); font-size: var(--fs-meta); }
+.prompt-editor__tools .composer-tool__label { display: inline; }
+.prompt-editor__instruction .composer-completion-editor { width: 100%; }
+.prompt-editor__instruction [data-markdown-token="reference"] {
+  background: var(--green-bg); color: var(--green-text); border-radius: var(--radius-sm);
+  box-decoration-break: clone;
+}

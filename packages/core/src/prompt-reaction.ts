@@ -1,3 +1,4 @@
+import { promptLibrary } from './prompt-library.js'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
 import { formatAmuxReactionMarker, isAmuxReactionCode } from './amux-protocol-definition.js'
 
@@ -33,9 +34,10 @@ export function isPromptReactionCode(value: string): boolean {
 export function promptReactionDefinitions<T extends {
   id: string; keyword: string; label: string; body: string; reactionIcon?: PromptReactionIcon; providerId?: string
 }>(prompts: readonly T[], providerId?: string): PromptReactionDefinition[] {
-  return prompts.flatMap(prompt => prompt.reactionIcon &&
+  const { resolved } = promptLibrary(prompts)
+  return prompts.flatMap(prompt => prompt.reactionIcon && resolved.has(prompt.id) &&
     (prompt.providerId === undefined || prompt.providerId === providerId)
-    ? [{ id: prompt.id, keyword: prompt.keyword, label: prompt.label, body: prompt.body,
+    ? [{ id: prompt.id, keyword: prompt.keyword, label: prompt.label, body: resolved.get(prompt.id)!.body,
       reactionIcon: prompt.reactionIcon, ...(prompt.providerId === undefined ? {} : { providerId: prompt.providerId }) }]
     : [])
 }

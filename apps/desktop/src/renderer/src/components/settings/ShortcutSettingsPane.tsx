@@ -1,3 +1,11 @@
+import { promptLibrary } from '@agentmux/core/prompt-library'
+import { nestedPromptCandidates } from '@agentmux/client-ui/composer-command-candidates'
+import { ComposerCompletionEditor } from '@agentmux/client-ui/components/ComposerCompletionEditor'
+import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
+import { ComposerPickerGroup } from '../ComposerPicker'
+import { ComposerCommandPicker } from '../ComposerCommandPicker'
+import { useAppStore } from '../../store'
+import { PromptBodyEditor } from './PromptBodyEditor'
 import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { DocumentationNavigation } from '../documentation/DocumentationNavigation'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -5,7 +13,7 @@ import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { PROMPT_REACTION_ICONS, PROMPT_REACTION_STARTERS, type PromptReactionIcon } from '@agentmux/core/prompt-reaction'
 import { PromptReactionIconView } from '@agentmux/client-ui/components/ConversationReactionActions'
 import { resolveComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
-import { useContext, useEffect, useId, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { BUILT_IN_AGENT_PROVIDER_IDS } from '@agentmux/core/provider-id'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { AppConfig, ComposerShortcut } from '../../../../shared/contracts'
@@ -63,7 +71,9 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
 }) {
   const owner = useGoalsPrompts()
   const { resource, directory, saveState, update } = owner
-  const drafts = Object.values(resource.value)
+  const drafts = useMemo(() => Object.values(resource.value), [resource.value])
+  const links = useMemo(() => promptLibrary(drafts), [drafts])
+  const insertion = useRef<ComposerInsertionHandle | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(() => drafts[0]?.id ?? null)
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<PromptScope>({ kind: 'all' })
@@ -89,7 +99,17 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
     title: savedPrompt ? promptName(savedPrompt) : 'New prompt',
     backLabel: 'Prompts', onBack: () => showLibrary(selectedId)
   } : null)
-  const { command, keywords } = resolveComposerInputConfig(config.messageToolCompletion)
+  const inputConfig = resolveComposerInputConfig(config.messageToolCompletion)
+  const { command, keywords } = inputConfig
+  const editorActive = active && (!narrow || view === 'editor')
+  const native = useAppStore(state => prompt?.providerId
+    ? state.providerCatalog?.find(item => item.id === prompt.providerId)?.composer?.commands : undefined)
+  const choices = useMemo(() => {
+    if (!prompt) return { commands: [], promptKeywords: [] }
+    const items = nestedPromptCandidates(drafts, prompt, native ?? [], links)
+    const icon = <SemanticIcon name="object.subcommand" size={15} />
+    return { commands: items.commands.map(item => ({ ...item, icon })), promptKeywords: items.promptKeywords.map(item => ({ ...item, icon })) }
+  }, [drafts, prompt, native, links])
   const keyword = prompt?.keyword.trim() || 'keyword'
   const usageExamples = [command !== null ? `${command}${keyword}` : null, keywords ? keyword : null].filter(value => value !== null)
   const usageDescription = usageExamples.length
@@ -100,7 +120,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
     ...(scope.kind === 'provider' ? [scope.providerId] : [])])]
   const visible = drafts.filter((candidate) => scopeIncludes(scope, candidate) && [candidate.label, candidate.keyword, candidate.body, providerName(candidate), ...(candidate.states ?? [])]
     .join(' ').toLowerCase().includes(normalizedQuery))
-  const problems = promptProblems(drafts)
+  const problems = promptProblems(drafts, links)
   const problemsById = new Map<string, typeof problems>()
   for (const problem of problems) {
     const existing = problemsById.get(problem.id)
@@ -271,25 +291,38 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
             <div className="prompt-editor__instruction">
               <div className="prompt-editor__instruction-heading">
                 <label htmlFor={instructionId}><span>Prompt</span></label>
-                <Button type="button" className="prompt-editor__room" aria-controls={instructionId} aria-expanded={expanded}
-                  onMouseDown={event => {
-                    if (event.button === 0 && document.activeElement === instructionInput.current) event.preventDefault()
-                  }}
-                  onClick={() => setExpanded(value => !value)}>{expanded ? 'Less space' : 'More space'}</Button>
+                <span className="prompt-editor__tools">
+                  <ComposerPickerGroup>
+                    <ComposerCommandPicker key={prompt.id} commands={choices.commands} active={editorActive} disabled={false}
+                      prefix={command} onPick={item => insertion.current?.chooseSuggestion?.(item)} />
+                  </ComposerPickerGroup>
+                  <Button type="button" className="prompt-editor__room" aria-controls={instructionId} aria-expanded={expanded}
+                    onMouseDown={event => {
+                      if (event.button === 0 && document.activeElement === instructionInput.current) event.preventDefault()
+                    }}
+                    onClick={() => setExpanded(value => !value)}>{expanded ? 'Less space' : 'More space'}</Button>
+                </span>
               </div>
-              <ComposerTextarea variant="compact" expanded={expanded} syntax="markdown" ref={instructionInput} id={instructionId}
-                aria-invalid={errors.some((error) => error.field === 'Prompt')} aria-describedby={`${descriptionId}-body`}
-                aria-keyshortcuts="Meta+Enter Control+Enter" value={prompt.body}
-                onValueChange={value => update(prompt.id, { body: value })}
+              <ComposerCompletionEditor {...choices} completionConfig={inputConfig} completionScope={prompt.id}
+                active={editorActive} disabled={false} aria-label="Prompt" suggestionListLabel="Prompt commands"
+                placeholder="Explain what changed in plain words, then name the next useful step."
+                insertionRef={insertion} value={prompt.body} onValueChange={body => update(prompt.id, { body })}
                 onKeyDown={event => {
                   if (event.key !== 'Enter' || event.metaKey === event.ctrlKey || event.altKey || event.shiftKey || isImeOwnedKeyboardEvent(event)) return
                   event.preventDefault()
                   event.stopPropagation()
                   if (!event.repeat) saveButton.current?.click()
                 }}
-                placeholder="Explain what changed in plain words, then name the next useful step." />
+                renderEditor={bindings => <PromptBodyEditor bindings={bindings} input={instructionInput} prompt={prompt} library={resource.value}>
+                  {props => <ComposerTextarea variant="compact" expanded={expanded} syntax="markdown" ref={instructionInput} id={instructionId}
+                    aria-invalid={errors.some((error) => error.field === 'Prompt')} aria-describedby={`${descriptionId}-body`}
+                    aria-keyshortcuts="Meta+Enter Control+Enter" {...props}
+                    placeholder="Explain what changed in plain words, then name the next useful step." />}
+                </PromptBodyEditor>} />
               <small id={`${descriptionId}-body`} className={errors.some((error) => error.field === 'Prompt') ? 'settings-inline-error' : ''}>
-                {errors.find((error) => error.field === 'Prompt')?.message ?? 'Your instruction, exactly as it will be used.'}
+                {errors.find((error) => error.field === 'Prompt')?.message ?? (choices.commands.length
+                  ? (command ? `Type ${command} or choose Commands. Linked prompts use the latest saved text.` : 'Choose Commands to insert a prompt. Links use the latest saved text.')
+                  : 'Your instruction, exactly as it will be used.')}
               </small>
             </div>
             <div className="prompt-editor__reach">

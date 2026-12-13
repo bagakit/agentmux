@@ -4,11 +4,13 @@ import type { getMarkdownSourceHighlights } from '../lib/markdown-source-highlig
 export type TextareaProps = ComponentPropsWithRef<'textarea'> & {
   /** Colors Markdown source while the original textarea owns input, selection and undo. */
   syntax?: 'markdown'
+  /** Non-overlapping reference spans in the current controlled Markdown source. */
+  references?: readonly { start: number; end: number }[]
 }
 
-export function Textarea({ syntax, className = '', ...props }: TextareaProps) {
+export function Textarea({ syntax, references, className = '', ...props }: TextareaProps) {
   const inputClass = `ui-input ${className}`
-  return syntax === 'markdown' ? <MarkdownTextarea {...props} className={inputClass} /> : <textarea {...props} className={inputClass} />
+  return syntax === 'markdown' ? <MarkdownTextarea {...props} references={references} className={inputClass} /> : <textarea {...props} className={inputClass} />
 }
 
 const textLayoutProperties = [
@@ -18,7 +20,7 @@ const textLayoutProperties = [
   'padding-top', 'padding-right', 'padding-bottom', 'padding-left'
 ] as const
 
-function MarkdownTextarea({ ref, value, defaultValue, form, onInput, onScroll, onCompositionStart, onCompositionEnd, ...props }: ComponentPropsWithRef<'textarea'>) {
+function MarkdownTextarea({ ref, value, references, defaultValue, form, onInput, onScroll, onCompositionStart, onCompositionEnd, ...props }: ComponentPropsWithRef<'textarea'> & { references: TextareaProps['references'] }) {
   const field = useRef<HTMLTextAreaElement>(null)
   const preview = useRef<HTMLSpanElement>(null)
   const paintedSource = useRef<string | null>(null)
@@ -26,7 +28,17 @@ function MarkdownTextarea({ ref, value, defaultValue, form, onInput, onScroll, o
   const [source, setSource] = useState('')
   const [highlight, setHighlight] = useState<typeof getMarkdownSourceHighlights>()
   const deferredSource = useDeferredValue(source)
-  const ranges = useMemo(() => highlight?.(deferredSource) ?? [], [highlight, deferredSource])
+  const markdown = useMemo(() => highlight?.(deferredSource) ?? [], [highlight, deferredSource])
+  const ranges = useMemo(() => {
+    if (!references?.length || value !== deferredSource) return markdown
+    // Labels belong to the original links. Do not paint Markdown syntax inside a name.
+    let index = 0
+    const outside = markdown.filter(mark => {
+      while (references[index] && references[index]!.end <= mark.start) index++
+      return !references[index] || references[index]!.start >= mark.end
+    })
+    return [...outside, ...references.map(({ start, end }) => ({ start, end, kind: 'reference' }))].sort((a, b) => a.start - b.start)
+  }, [markdown, references, value, deferredSource])
   useImperativeHandle(ref, () => field.current!, [])
 
   useEffect(() => {

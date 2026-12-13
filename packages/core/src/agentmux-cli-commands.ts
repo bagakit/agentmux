@@ -381,9 +381,10 @@ function inspectTarget(f: Flags): Record<string, unknown> {
   if (selected === '--provider-native') return { kind: 'provider-native', providerId: id(f, '--provider'), sessionId: selectedId }
   return { kind: 'acp-native', adapterId: id(f, '--adapter'), sessionId: selectedId }
 }
+const PROMPT_LINK_HELP = 'Use {{amux:prompt:ID}} in body to include another saved Prompt by percent-encoded ID. Reads preserve this source. Clients expand the latest body when selected. Use shared or same-provider targets and remove links before deleting a target. Cycles are invalid.'
 const RESOURCE_INPUT = {
   executors: 'JSON {label,providerId,command,args,env,injectAgentMuxGuide,terminalOnly?,avatar?}. Supply string arguments, a string environment map and a boolean injectAgentMuxGuide. The positional ID names a saved template. It does not register software on another Host.',
-  prompts: 'JSON {keyword,label,body,providerId?,states?,reactionIcon?}. Use a unique keyword and a nonempty body. Keep the Prompt ID in the positional argument.',
+  prompts: 'JSON {keyword,label,body,providerId?,states?,reactionIcon?}. Use a unique keyword and a nonempty body. Keep the Prompt ID in the positional argument. ' + PROMPT_LINK_HELP,
   themes: 'JSON {format,version,name,description,variants:{dark,light},icons,iconStyle}. Supply the complete value or an exported theme document with the same ID from settings themes inspect --output. Built-in themes are read-only.'
 }
 const SSH_HOST_INPUT = 'JSON {id,kind:"ssh",label,hostname,user?,port?,identityFile?,remoteCommand?,remoteSocketPath?,transport?,tailcat?}. Include tailcat {address,keyFile} for ssh-tailcat or tailcat transport.'
@@ -2288,7 +2289,7 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
     settings(`settings.${resource}.ls`, '', resource === 'themes' ? 'List built-in and custom themes, retained-record issues, and the semantic icon catalog with meanings and default drawings.' : `List configured ${resource}, not active Sessions.`),
     { ...settings(`settings.${resource}.inspect`, resource === 'prompts' ? '<id>|--id <id>|--keyword <code>' : resource === 'themes' ? '<id> [--output FILE]' : '<id>',
       resource === 'prompts' ? 'Read an exact saved Prompt by ID or its explicit keyword; quick reply meaning is its saved body.' : resource === 'themes' ? 'Inspect a theme or export its exact document to a new file.' : 'Read a saved Executor template without checking availability.', 1,
-      resource === 'prompts' ? 'Named --keyword selects a saved Prompt keyword. Use --id for an exact literal ID, including one that looks like a named selector.' : undefined), ...(resource === 'themes' ? { documentOutput: true } : {}) },
+      resource === 'prompts' ? 'Named --keyword selects a saved Prompt keyword. Use --id for an exact literal ID, including one that looks like a named selector. ' + PROMPT_LINK_HELP : undefined), ...(resource === 'themes' ? { documentOutput: true } : {}) },
     settingsWrite(`settings.${resource}.create`, '<id> --input <file|->', {
       executors: 'Save a new Executor template without launching an Agent.',
       prompts: 'Create a saved Prompt with a unique keyword.',
@@ -2300,7 +2301,7 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
       themes: 'Replace a custom theme at its full original value.'
     }[resource], 1, resource === 'themes'
       ? 'JSON {changes,expected}. Use a complete theme value or matching document and the full original value or document from inspect.'
-      : 'JSON {changes,expected?}. Supply nonempty changes and optional original field values from inspect. Arrays and objects replace whole fields.'),
+      : 'JSON {changes,expected?}. Supply nonempty changes and optional original field values from inspect. Arrays and objects replace whole fields.' + (resource === 'prompts' ? ' ' + PROMPT_LINK_HELP : '')),
     settingsWrite(`settings.${resource}.delete`, resource === 'themes' ? '<id> --input <file|->' : '<id> [--input <file|->]', {
       executors: 'Delete a saved Executor template by ID.',
       prompts: 'Remove one saved Prompt and its keyword.',
