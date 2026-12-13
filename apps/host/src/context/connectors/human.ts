@@ -35,6 +35,10 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
         throw new AgentMuxError('Collect on demand. Only dated local history can be shared for this connector.', 'CONTROL_PERMISSION_DENIED')
       return channel
     },
+    canCollectTopic(adapterId: string) {
+      const channel = resolve(adapterId)
+      return !!channel?.collectTopic && channel.capabilities?.includes('topic-history')
+    },
     messageParts(adapterId: string, event: ContextSignal) {
       if (event.deleted || event.retained || event.kind === 'document') return
       return resolve(adapterId)?.messageParts?.(event)

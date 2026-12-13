@@ -13,6 +13,8 @@ export type HumanSource = {
   displayName?: string
   /** Match senderId only within this source when rendering locally. Never an authentication claim. */
   selfSenderId?: string
+  /** Explicit personal import for a verified saved topic. No network access on read. */
+  canCollectTopic?: true
   /** A separate connector to check for this conversation. No account, grant or collection is implied. */
   backgroundSource?: ContextSource
   /** Opaque equality token for this source's label, policy and page, never a credential or a platform cursor. */
@@ -51,7 +53,7 @@ export type HumanSourceParamsMap = {
   'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { previews?: true; order?: 'sent' }
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
-  'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
+  'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true; topic?: { anchor: number; restart?: true } }
   /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
   'context.history': { source: ContextSource; recent?: true; bodies?: true; order?: 'sent'; topicId?: string; anchor?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
@@ -68,7 +70,7 @@ export type HumanSourceResultMap = {
   'context.source': HumanSource & { existing?: true }
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
-  'context.collect': HumanSource & { page?: { received: number; written: number } }
+  'context.collect': HumanSource & { page?: { received: number; written: number }; topicPage?: { anchor:number; received:number; written:number; more:boolean } }
   'context.history': { source: ContextSource; events: (Preview & { parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal; parts?: ContextMessagePart[] }
   'context.resource': HumanSourceParamsMap['context.resource'] & { mimeType: string; base64: string }
@@ -90,7 +92,7 @@ const fields = {
   'context.sources': ['after', 'source', 'previews', 'order'],
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
-  'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
+  'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
   'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'order', 'beforeAt', 'topicId', 'anchor'],
   'context.item': ['source', 'sequence'],
   'context.resource': ['source', 'sequence', 'resourceId']
@@ -149,6 +151,12 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if (method === 'context.resource') id(p.resourceId, code)
       if (method === 'context.item' || method === 'context.resource') integer(p.sequence, code, 1)
       if ('restartWindow' in p && (p.restartWindow !== true || 'range' in p)) invalid(code)
+      if ('topic' in p) {
+        if (!('expectedRevision' in p) || 'range' in p || 'restartWindow' in p) invalid(code)
+        const topic = rpcRecord(p.topic, ['anchor','restart'], code)
+        integer(topic.anchor,code,1)
+        if ('restart' in topic && topic.restart !== true) invalid(code)
+      }
       if ('cancelRange' in p) parseContextRange(p.cancelRange, code)
       if ('range' in p) parseContextRange(p.range, code)
       if ('recent' in p && p.recent !== true) invalid(code)
@@ -175,10 +183,11 @@ function checkBackgroundSource(source: ContextSource, target: ContextSource) {
 }
 
 export function parseHumanSource(value: unknown): HumanSource {
-  const p = rpcRecord(value, ['source', 'displayName', 'selfSenderId', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'savedSpan', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
+  const p = rpcRecord(value, ['source', 'displayName', 'selfSenderId', 'canCollectTopic', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'savedSpan', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
   if ('displayName' in p && !isConversationName(p.displayName)) invalid()
   if ('selfSenderId' in p) id(p.selfSenderId)
+  if ('canCollectTopic' in p && p.canCollectTopic !== true) invalid()
   if ('backgroundSource' in p) checkBackgroundSource(source, parseContextSource(p.backgroundSource))
   id(p.revision)
   checkPolicy(p, protocol)
@@ -335,7 +344,15 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     let record = value
     if (method === 'context.collect') {
       const receipt = rpcRecord(value, undefined, protocol)
-      if ('page' in receipt) {
+      const request = input as HumanSourceParamsMap['context.collect']
+      if (request.topic) {
+        const { topicPage, ...source } = receipt
+        const page = rpcRecord(topicPage, ['anchor','received','written','more'],protocol)
+        const received = integer(page.received)
+        if (page.anchor !== request.topic.anchor || received > 50 || integer(page.written) > received ||
+            typeof page.more !== 'boolean' || !source.enabled || source.retention !== 'full' || !source.canCollectTopic) invalid()
+        record = source
+      } else if ('page' in receipt) {
         const { page, ...source } = receipt
         const counts = rpcRecord(page, ['received', 'written'], protocol)
         const received = integer(counts.received)

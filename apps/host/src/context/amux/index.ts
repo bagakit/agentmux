@@ -48,7 +48,7 @@ export class ContextMux implements UserContextPort {
   private describeSource<T extends HumanSource>(saved: T): T {
     const backgroundSource = this.adapters.backgroundSource(saved.source)
     const selfSenderId = this.adapters.selfSenderId(saved.source)
-    return { ...saved, ...(backgroundSource && { backgroundSource }), ...(selfSenderId && { selfSenderId }) }
+    return { ...saved, ...(this.adapters.canCollectTopic(saved.source.adapterId) && {canCollectTopic:true as const}), ...(backgroundSource && { backgroundSource }), ...(selfSenderId && { selfSenderId }) }
   }
 
   private saveSource(settings: UserContextParamsMap['context.source'], origin?: UserContextParamsMap['context.background-source']) {
@@ -151,7 +151,9 @@ export class ContextMux implements UserContextPort {
       case 'context.background-source':
         return this.createBackgroundSource(input as UserContextParamsMap['context.background-source'], caller)
       case 'context.collect': {
-        const saved = await this.human.personal(input as UserContextParamsMap['context.collect'], caller)
+        const request = input as UserContextParamsMap['context.collect']
+        const saved = await this.human.personal(request, caller)
+        if (request.topic) return this.describeSource(saved)
         // Only an explicit personal check may refresh a conversation image.
         await this.store.avatars.refresh(saved, this.adapters.channel(saved.source.adapterId), caller)
         return this.describeSource(saved)
