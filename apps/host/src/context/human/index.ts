@@ -10,6 +10,10 @@ export type HumanContextOptions = {
   profile(): Promise<Partial<UserProfile> | undefined>
 }
 
+type PersonalCheck = Pick<UserContextParamsMap['context.collect'], 'range' | 'expectedRevision'> & {
+  trigger: 'manual' | 'scheduled'
+}
+
 /** Concurrent readers share a page only when both the source and the collection authority match. */
 export class HumanContext {
   private readonly collecting = new Map<string, Promise<UserContextResultMap['context.collect'] | undefined>>()
@@ -21,7 +25,8 @@ export class HumanContext {
     return sharedOnly && shareWithAgents !== true ? null : { displayName, about }
   }
 
-  async personal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller): Promise<UserContextResultMap['context.collect']> {
+  async personal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller,
+    trigger: PersonalCheck['trigger']): Promise<UserContextResultMap['context.collect']> {
     if (input.topic) {
       if (!input.expectedRevision) sourceConflict()
       return this.collectTopic(input.source, input.topic, input.expectedRevision, caller)
@@ -31,7 +36,7 @@ export class HumanContext {
       await caller.assertCurrent()
       this.store.sources.access(input.source,access.generation)
     }
-    const receipt = await this.collect(access, !!input.restartWindow, current, caller.signal, input)
+    const receipt = await this.collect(access, !!input.restartWindow, current, caller.signal, { ...input, trigger })
     await current()
     // A joined check or unconfirmed page supplies source status only.
     return receipt ?? this.store.sources.info(input.source)
@@ -74,7 +79,7 @@ export class HumanContext {
   }
 
   async collect(access: Collection, restart: boolean, current: () => Promise<void>, signal?: AbortSignal,
-    request?: Pick<UserContextParamsMap['context.collect'], 'range' | 'expectedRevision'>) {
+    request?: PersonalCheck) {
     const { source } = access
     const range = request?.range
     const personal = 'generation' in access
@@ -102,7 +107,7 @@ export class HumanContext {
     }
     const prior = range ? start : cursor ?? start
     const window = range ?? state.range
-    const next = this.fetchPage(channel,access,start,prior,window,current,signal,personal && !!request)
+    const next = this.fetchPage(channel,access,start,prior,window,current,signal,request?.trigger === 'manual')
     this.collecting.set(key,next)
     try { return await next } finally { this.collecting.delete(key) }
   }
@@ -135,9 +140,10 @@ export class HumanContext {
     }
     await current()
     const saved = this.store.append(access,prior,page)
-    // Only an ordinary manual check may supplement an old archive from its
-    // latest messages. An empty backfill (including a continuation) has no authors.
-    if (explicit && saved && (page.events.length || !range)) void this.store.people.refresh(saved, page.events, channel, signal)
+    // Scheduled pages may reuse local signatures but have no directory authority.
+    // Only an ordinary manual empty page may supplement the recent archive.
+    if (saved && (page.events.length || explicit && !range))
+      void this.store.people.refresh(saved, page.events, explicit ? channel : undefined, signal)
     return saved
   }
 }

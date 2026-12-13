@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import type { ContextSource, HumanSource, UserContextChannel, UserContextCaller } from '@agentmux/core'
+import { observeRead, type ContextSource, type HumanSource, type UserContextChannel, type UserContextCaller } from '@agentmux/core'
 import { validProfileAvatar } from './profile.js'
 import { sourceKey, type PersonalSources } from './sources.js'
 
@@ -11,7 +11,8 @@ export class ConversationAvatars {
   private select?: StatementSync | null
   private readonly attempts = new Map<string, number>()
 
-  constructor(private readonly db: DatabaseSync, private readonly sources: PersonalSources, private readonly quota?: number) {}
+  constructor(private readonly db: DatabaseSync, private readonly sources: PersonalSources,
+    private readonly stopped: AbortSignal, private readonly quota?: number) {}
 
   private lookup(key: string) {
     if (this.select === undefined) {
@@ -32,7 +33,7 @@ export class ConversationAvatars {
 
   async refresh(saved: HumanSource, channel: UserContextChannel, caller: UserContextCaller) {
     // Under an explicit archive quota leave all capacity for messages and control writes.
-    if (!channel.conversationAvatar || this.quota !== undefined || caller.signal?.aborted) return
+    if (!channel.conversationAvatar || this.quota !== undefined || caller.signal?.aborted || this.stopped.aborted) return
     try {
       const key = sourceKey(saved.source)
       const now = Date.now()
@@ -43,18 +44,14 @@ export class ConversationAvatars {
       this.attempts.delete(key)
       this.attempts.set(key, now + 60_000)
       if (this.attempts.size > capacity) this.attempts.delete(this.attempts.keys().next().value!)
-      const deadline = AbortSignal.timeout(3000)
-      const signal = caller.signal ? AbortSignal.any([caller.signal, deadline]) : deadline
+      const signal = AbortSignal.any([this.stopped, AbortSignal.timeout(3000), ...(caller.signal ? [caller.signal] : [])])
       const current = async () => {
         await caller.assertCurrent()
         signal.throwIfAborted()
         this.sources.checkpoint(saved.source, { expectedRevision: saved.revision })
       }
       await current()
-      const image = await Promise.race([
-        channel.conversationAvatar({ ...saved.source }, current, signal),
-        new Promise<undefined>(resolve => signal.addEventListener('abort', () => resolve(undefined), { once:true }))
-      ])
+      const image = await observeRead(channel.conversationAvatar({ ...saved.source }, current, signal), signal)
       if (!image || image.length > maxLength || !validProfileAvatar(image)) return
       await current()
       if (!this.select) {

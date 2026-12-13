@@ -54,7 +54,7 @@ export class PersonalChecks {
     try {
       const result=await this.human.personal({source,expectedRevision:observed.revision},{
         signal,assertCurrent:async()=>this.stop.signal.throwIfAborted()
-      })
+      }, 'scheduled')
       if (result.more && !result.issue && !this.stop.signal.aborted) sources.delay(source,Date.now()+1000)
     } catch {
       // Authority or revision changed. Re-read on the next tick, never resubmit this stale page.

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { ContextSignal, ContextSource, HumanSource, UserContextChannel, UserContextResultMap } from '@agentmux/core'
+import { observeRead, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
 import { validProfileAvatar } from './profile.js'
 import { historyPage } from './signals.js'
 import { sourceKey, type PersonalSources } from './sources.js'
@@ -29,12 +29,10 @@ function image(value: unknown): value is string {
 // Personal display data only. No joining on names, aliases, or bot identities.
 // Deliberately separate from the archive version, grants and Hook cursors.
 export class PersonalPeople {
-  private readonly stop = new AbortController()
   private batches = 0
 
-  constructor(private readonly db: DatabaseSync, private readonly sources: PersonalSources, private readonly quota?: number) {}
-
-  close() { this.stop.abort() }
+  constructor(private readonly db: DatabaseSync, private readonly sources: PersonalSources,
+    private readonly stopped: AbortSignal, private readonly quota?: number) {}
 
   read(source: ContextSource, events: readonly Evidence[]): People {
     const local = authors(events)
@@ -62,12 +60,12 @@ export class PersonalPeople {
     return [...people.values()]
   }
 
-  async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel, caller?: AbortSignal) {
-    if (!saved.enabled || saved.retention !== 'full' || this.quota !== undefined || caller?.aborted || this.stop.signal.aborted) return
+  async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel | undefined, caller?: AbortSignal) {
+    if (!saved.enabled || saved.retention !== 'full' || this.quota !== undefined || caller?.aborted || this.stopped.aborted) return
     let started = false
     // A bare identifier is already present on the page. Without a directory
     // or a display name there is nothing to persist beyond the message.
-    if (!channel.senderProfiles && !events.some(event => event.senderName)) return
+    if (!channel?.senderProfiles && !events.some(event => event.senderName)) return
     try {
       const source = saved.source
       const key = sourceKey(source)
@@ -76,8 +74,8 @@ export class PersonalPeople {
       const stored = events.length ? this.db.prepare(`SELECT data FROM personal_signals
         WHERE source=? AND native IN (${events.map(() => '?').join(',')})`).all(key, ...events.map(row => row.id))
         .map(row => JSON.parse(String(row.data)) as ContextSignal)
-        : channel.senderProfiles ? historyPage(this.db,key,undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events : []
-      const authorsOnPage = authors(channel.senderProfiles ? stored : stored.filter(row => row.senderName))
+        : historyPage(this.db,key,undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events
+      const authorsOnPage = authors(channel?.senderProfiles ? stored : stored.filter(row => row.senderName))
       if (!authorsOnPage.size) return
       const account = accountKey(source)
       this.db.exec(`CREATE TABLE IF NOT EXISTS personal_people (
@@ -91,7 +89,7 @@ export class PersonalPeople {
         .run(...values.flatMap(row => [account, row.senderId, row.senderName ?? null, row.at]))
       // No backlog. A saturated Host still keeps local names and may try again
       // on a later explicit check. Profile requests never own the page receipt.
-      if (!channel.senderProfiles || this.batches >= 2) return
+      if (!channel?.senderProfiles || this.batches >= 2) return
       const now = Date.now()
       const ids = this.db.prepare(`SELECT sender FROM personal_people WHERE account=?
         AND sender IN (${Array(authorsOnPage.size).fill('?').join(',')})
@@ -104,17 +102,14 @@ export class PersonalPeople {
       // A successful one-shot Unix RPC closes its socket. The remaining cache
       // fill belongs to the Host and must still match the saved source policy.
       const { generation } = this.sources.access(source, undefined, saved.revision)
-      const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(4000)])
+      const signal = AbortSignal.any([this.stopped, AbortSignal.timeout(4000)])
       const check = () => {
         signal.throwIfAborted()
         this.sources.access(source, generation)
       }
       this.batches++
       started = true
-      const records = await Promise.race([
-        channel.senderProfiles({ ...source }, [...ids], async () => check(), signal),
-        new Promise<undefined>(resolve => signal.addEventListener('abort', () => resolve(undefined), { once:true }))
-      ])
+      const records = await observeRead(channel.senderProfiles({ ...source }, [...ids], async () => check(), signal), signal)
       if (!records || records.length > ids.length) return
       check()
       const write = this.db.prepare(`UPDATE personal_people SET name=coalesce(?,name),image=coalesce(?,image),observed=?
