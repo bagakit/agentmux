@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForConversation } from './helpers/wait-for-conversation'
 import { recordTotal, scanRecords, scrollRecords } from './helpers/focus-conversation-list'
 import { act, createElement } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -43,8 +44,7 @@ async function fixture(count: number, records = 1, nativePrefix = 'native-', rol
   }
   const client = new AgentMuxClient({ store })
   cleanup.push(() => client.dispose())
-  const wait = async (check: () => void) => { for (let i = 0; i < 120; i++) { await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) }); try { check(); return } catch (error) { if (i === 119) throw error } } }
-  return { client, store, root: { render: (node: React.ReactNode) => dom.render(node) }, get element() { return dom.container }, wait,
+  return { client, store, root: { render: (node: React.ReactNode) => dom.render(node) }, get element() { return dom.container }, wait: waitForConversation,
     markers: () => Array.from(dom.container.querySelectorAll<HTMLElement>('[data-message-id]')) }
 }
 

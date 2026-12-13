@@ -7,6 +7,7 @@ import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { collaborationAgents, type CollaborationAgent, type CollaborationArea } from '../src/renderer/src/lib/agent-collaboration'
 import { collaborationAgentNode } from '../src/renderer/src/lib/collaboration-presentation'
 import { agentInformationPreview } from '../src/renderer/src/lib/agent-information-preview'
+import { DEFAULT_FOCUS_RECENT_ACTIVITY_HOURS } from '../src/shared/focus-preferences'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { installCollaborationCanvasGeometry } from './helpers/collaboration-canvas-dom'
@@ -32,7 +33,7 @@ beforeEach(() => {
   captured.nodes = []; captured.store = null; selected.mockReset(); opened.mockReset()
   requests = installCollaborationLayoutLoopback()
   const config = useAppStore.getState().config!
-  useAppStore.setState({ config: { ...config, focus: { ...config.focus, mapMotion: 'off' } } })
+  useAppStore.setState({ config: { ...config, focus: { recentActivityHours: DEFAULT_FOCUS_RECENT_ACTIVITY_HOURS, ...config.focus, mapMotion: 'off' } } })
 })
 function scene() {
   const at = Date.now() - 72 * 3_600_000

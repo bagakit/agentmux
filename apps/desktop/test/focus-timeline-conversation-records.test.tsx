@@ -217,7 +217,7 @@ it.each(['workbench', 'map'] as const)('parks the interactive Timeline Portal an
     await act(async () => outside.dispatchEvent(escape))
     expect(escape.defaultPrevented).toBe(false)
     await act(async () => outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
-    await act(async () => useAppStore.setState({ mainSurface: 'agents', focusView: 'cards' }))
+    await act(async () => useAppStore.setState({ mainSurface: 'agents', focusView: 'list' }))
     expect(preview()).toBe(node)
     expect(node.hidden).toBe(false)
     expect(node.dataset.state).toBe('open')
