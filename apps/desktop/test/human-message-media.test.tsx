@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { HumanSource, UserContextResultMap } from '@agentmux/core'
 import { api } from '../src/renderer/src/lib/api'
 import { HumanMessage, messageLabel } from '../src/renderer/src/components/human-context/HumanMessage'
 import { MessageMediaSession, MessageMediaScope, mediaRevision, messageLinks } from '../src/renderer/src/components/human-context/MessageContent'
+import { MessageTimeline } from '../src/renderer/src/components/human-context/MessageTimeline'
 import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
 import { composerDOM } from './helpers/composer-dom-fixture'
 
+afterEach(() => { vi.unstubAllGlobals() })
 const dom = composerDOM()
 const source = { adapterId: 'example', accountId: 'member', channelId: 'room' }
 const photo = (sequence: number): Message => ({ id: 'image-' + sequence, at: sequence * 1000, senderId: 'author',
@@ -76,7 +78,7 @@ it('does not resurrect a withdrawn preview from an older in-flight read of the s
   const object = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:obsolete')
   let finish!: (resource: ReturnType<typeof data>) => void
   read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-    .mockRejectedValueOnce(Error('Attachment withdrawn'))
+    .mockRejectedValueOnce(Object.assign(Error('Attachment withdrawn'), { code: 'CONTROL_PERMISSION_DENIED' }))
   await render([photo(1), photo(1)])
   await dom.click('[data-index="0"] .hi-resource [aria-expanded]')
   await dom.click('[data-index="1"] [aria-label="Save photo.png"]')
@@ -90,7 +92,7 @@ it('keeps a healthy preview through collection, shares withdrawals across reader
   const issued = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo')
   const revoke = vi.spyOn(URL, 'revokeObjectURL')
   const event = photo(1)
-  read.mockResolvedValueOnce(data(1)).mockRejectedValueOnce(Error('Attachment withdrawn')).mockResolvedValueOnce(data(1))
+  read.mockResolvedValueOnce(data(1)).mockRejectedValueOnce(Object.assign(Error('Attachment withdrawn'), { code: 'CONTROL_PERMISSION_DENIED' })).mockResolvedValueOnce(data(1))
   const sourceItem: HumanSource = { source, revision: 'one', enabled: true, retention: 'full',
     coverage: 'unknown', issue: null, collectedAt: 1, more: false, range: null }
   async function update(item: HumanSource) {
@@ -117,4 +119,161 @@ it('keeps a healthy preview through collection, shares withdrawals across reader
   await update({ ...sourceItem, revision: 'three', enabled: false })
   expect(dom.container.querySelector('img')).toBeNull()
   expect(revoke).toHaveBeenCalledTimes(2)
+})
+
+// Simulate intersections, never user actions. Hidden mounted rows must not
+// queue work merely because the conversation or archive has been opened.
+function viewport() {
+  const observed = new Map<Element, IntersectionObserverCallback>()
+  class Observer {
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe(target: Element) { observed.set(target, this.callback) }
+    unobserve(target: Element) { observed.delete(target) }
+    disconnect() { for (const [key, fn] of observed) if (fn === this.callback) observed.delete(key) }
+  }
+  vi.stubGlobal('IntersectionObserver', Observer)
+  return {
+    observed,
+    async enter(visible = true, targets = [...observed.keys()]) {
+      await act(async () => {
+        for (const target of targets)
+          observed.get(target)?.([{ target, isIntersecting: visible } as IntersectionObserverEntry], {} as IntersectionObserver)
+      })
+    }
+  }
+}
+
+async function previewRows(rows: Message[], revision = 'full') {
+  await dom.render(<MessageMediaSession>{rows.map((event, index) =>
+    <MessageMediaScope key={index} rows={[event]} source={source} revision={revision} autoImages>
+      <HumanMessage source={source} event={event} revision={revision} self={undefined} continuation={false} />
+    </MessageMediaScope>)}</MessageMediaSession>)
+}
+
+it('automatically shares the exact visible thumbnail across views and reads the original only when enlarged', async () => {
+  const observer = viewport()
+  const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:small')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  read.mockResolvedValueOnce({ ...data(1), purpose: 'preview' }).mockResolvedValueOnce(data(1))
+  await previewRows([photo(1), photo(1), photo(2)])
+  expect(read).not.toHaveBeenCalled()
+  const visible = [...observer.observed.keys()].slice(0, 2)
+  await observer.enter(true, visible)
+  expect(vi.mocked(api.userContext.call).mock.calls).toEqual([['context.resource', { ...input(1), purpose: 'preview' }]])
+  expect(dom.container.querySelectorAll('[data-thumbnail] img')).toHaveLength(2)
+  expect(url.mock.calls[0]?.[0]).toBe(url.mock.calls[1]?.[0])
+  await observer.enter(true, visible)
+  expect(read).toHaveBeenCalledTimes(1)
+  await dom.click('.md-conversation-image')
+  expect(vi.mocked(api.userContext.call).mock.calls.at(-1)).toEqual(['context.resource', input(1)])
+  expect(document.querySelector('.md-conversation-image__full')?.getAttribute('src')).toBe('data:image/png;base64,AQ==')
+  await previewRows([])
+  expect(revoke).toHaveBeenCalledTimes(2)
+  expect(observer.observed.size).toBe(0)
+})
+
+it('bounds a 100-image burst and retires waiting rows when they leave the viewport', async () => {
+  const observer = viewport()
+  const finish: (() => void)[] = []
+  read.mockImplementation(() => new Promise((_, reject) => finish.push(() => reject(Error('offline')))))
+  await previewRows(Array.from({ length: 100 }, (_, index) => photo(index + 1)))
+  expect(observer.observed.size).toBe(100)
+  await observer.enter()
+  expect(read).toHaveBeenCalledTimes(3)
+  await observer.enter(false)
+  await act(async () => { for (const done of finish.splice(0)) done() })
+  expect(read).toHaveBeenCalledTimes(3)
+  await observer.enter(true, [...observer.observed.keys()].slice(-1))
+  expect(read).toHaveBeenCalledTimes(4)
+  expect(vi.mocked(api.userContext.call).mock.calls.at(-1)).toEqual(['context.resource', { ...input(100), purpose: 'preview' }])
+  await act(async () => { for (const done of finish.splice(0)) done() })
+})
+
+it('keeps already visible images on transient failures, but retires them when a resource is denied', async () => {
+  const observer = viewport()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:small')
+  read.mockResolvedValueOnce({ ...data(1), purpose: 'preview' })
+    .mockRejectedValueOnce(Object.assign(Error('Offline'), { code: 'CONTROL_UNAVAILABLE' }))
+    .mockRejectedValueOnce(Object.assign(Error('Denied'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  await previewRows([photo(1), photo(1)])
+  await observer.enter()
+  expect(dom.container.querySelectorAll('img')).toHaveLength(2)
+  await dom.click('[aria-label="Save photo.png"]')
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Offline')
+  expect(dom.container.querySelectorAll('img')).toHaveLength(2)
+  await dom.click('[aria-label="Save photo.png"]')
+  expect(dom.container.querySelectorAll('img')).toHaveLength(0)
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+it('keeps an explicit original available after a missing preview and does not preload other attachments', async () => {
+  const observer = viewport()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original')
+  read.mockRejectedValueOnce(Error('Preview unavailable')).mockResolvedValueOnce(data(1))
+  await previewRows([photo(1), { ...photo(2), parts: [
+    { kind: 'link', text: 'external image', href: 'https://example.invalid/private.jpg' },
+    { kind: 'file', resourceId: 'doc', name: 'brief.pdf' },
+    { kind: 'audio', resourceId: 'sound' },
+    { kind: 'video', resourceId: 'movie' }
+  ] }])
+  await observer.enter()
+  expect(observer.observed.size).toBe(1)
+  expect(read).toHaveBeenCalledTimes(1)
+  await dom.click('.hi-resource [aria-expanded]')
+  expect(dom.container.querySelector('img')?.src).toBe('blob:original')
+  expect(vi.mocked(api.userContext.call).mock.calls.at(-1)).toEqual(['context.resource', input(1)])
+})
+
+it('starts from the enabled full timeline, skips older Hosts and paused sources, and waits for the foreground', async () => {
+  const observer = viewport()
+  const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo')
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ source, events: [photo(1)], next: null })
+  read.mockResolvedValueOnce({ ...data(1), purpose: 'preview' })
+  const item: HumanSource = { source, revision: 'one', enabled: true, retention: 'full',
+    coverage: 'unknown', issue: null, collectedAt: null, more: false, range: null }
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(observer.observed.size).toBe(0)
+  await dom.render(<MessageTimeline item={{ ...item, canPreviewImages: true }} collected={false} />)
+  expect(observer.observed.size).toBe(1)
+  await observer.enter()
+  expect(read).not.toHaveBeenCalled()
+  visible.mockReturnValue('visible')
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(dom.container.querySelector('[data-thumbnail] img')).not.toBeNull()
+  expect(read).toHaveBeenCalledTimes(1)
+  await dom.render(<MessageTimeline item={{ ...item, canPreviewImages: true, enabled: false }} collected={false} />)
+  expect(observer.observed.size).toBe(0)
+  expect(dom.container.querySelector('[data-thumbnail] img')).toBeNull()
+})
+
+it('does not confuse a superseded version with a new photo that reuses the same resource ID', async () => {
+  const observer = viewport()
+  const issued = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:latest')
+  let finish!: (value: UserContextResultMap['context.resource']) => void
+  read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce({ ...data(2), purpose: 'preview' })
+  await previewRows([photo(1)])
+  await observer.enter()
+  await previewRows([photo(2)])
+  await observer.enter()
+  await act(async () => finish({ ...data(1), purpose: 'preview' }))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(issued).toHaveBeenCalledTimes(1)
+  expect(dom.container.querySelector('img')?.src).toBe('blob:latest')
+})
+
+it('shows the reason for an automatic denial and allows retrying the original explicitly', async () => {
+  const observer = viewport()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:allowed')
+  read.mockRejectedValueOnce(Object.assign(Error('Source access denied'), { code: 'CONTROL_PERMISSION_DENIED' }))
+    .mockResolvedValueOnce(data(1))
+  await previewRows([photo(1)])
+  await observer.enter()
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Source access denied')
+  await observer.enter()
+  expect(read).toHaveBeenCalledTimes(1)
+  await dom.click('.hi-resource [aria-expanded]')
+  expect(dom.container.querySelector('img')?.src).toBe('blob:allowed')
+  expect(dom.container.querySelector('[role=alert]')).toBeNull()
 })
