@@ -1,4 +1,4 @@
-import { preview } from './signals.js'
+import { preview, savedTime } from './signals.js'
 import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSource, type ContextRange, type ContextSource, type HumanSource, type UserContextParamsMap } from '@agentmux/core'
@@ -24,6 +24,10 @@ export type Collection = { source: ContextSource } & (
 )
 export function sourceConflict(): never {
   throw new AgentMuxError('Check the original source, collection setting and outstanding page before retrying.', 'INVALID_CONTROL_REQUEST')
+}
+
+function sourceChanged(): never {
+  throw new AgentMuxError('Refresh personal sources. The source, its policy or its page has changed.', 'INVALID_CONTROL_REQUEST')
 }
 
 type SourceRow = {
@@ -57,21 +61,32 @@ function describe(row: SourceRow): HumanSource {
 
 // Order inside the compound query so SQLite can merge the two source/sequence
 // indexes and stop at the first row, without sorting or scanning either archive.
-const latestVersion = `, (SELECT json_array(seq,data) FROM (
+const latestVersion = `, (SELECT CASE WHEN json_valid(data) THEN json_array(seq,data) END FROM (
     SELECT seq,data FROM signals WHERE source=p.source
     UNION ALL SELECT seq,data FROM personal_signals WHERE source=p.source
     ORDER BY seq DESC LIMIT 1
   )) AS latest`
+// Backfills and edits can move the latest sequence in either time direction.
+// Both endpoints merge two covering index seeks over current versions only.
+const boundary = (order: 'ASC' | 'DESC') => `(
+    SELECT ${savedTime} AS at FROM signals WHERE source=p.source
+    UNION ALL SELECT ${savedTime} AS at FROM personal_signals WHERE source=p.source
+    ORDER BY at ${order} LIMIT 1
+  )`
+const personalRow = 'SELECT p.*, EXISTS(SELECT 1 FROM personal_checks c WHERE c.source=p.source) AS continuous'
 function selectPersonal(previews = false) {
-  return `SELECT p.*, EXISTS(SELECT 1 FROM personal_checks c WHERE c.source=p.source) AS continuous
+  return `${personalRow}, ${boundary('ASC')} AS earliestAt, ${boundary('DESC')} AS latestAt
     ${previews ? latestVersion : ''} FROM personal_sources p`
 }
 
-type SourceEntry = SourceRow & { latest?: string | null }
+type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | null; latest?: string | null }
 
-function entry({ latest, ...row }: SourceEntry) {
-  // Exclude the optional message from the policy and collection revision.
+function entry({ earliestAt, latestAt, latest, ...row }: SourceEntry) {
+  // Shared writes can change both projections without changing the collection revision.
   const saved = describe(row)
+  if (earliestAt === null || latestAt === null) saved.savedSpan = null
+  else if (earliestAt >= 0 && Number.isSafeInteger(earliestAt) && Number.isSafeInteger(latestAt))
+    saved.savedSpan = { earliestAt, latestAt }
   if (!latest) return saved
   const [sequence, data] = JSON.parse(latest) as [number, string]
   const { resources: _, mentions: __, ...item } = preview(JSON.parse(data), 'full')
@@ -139,11 +154,11 @@ export class PersonalSources {
   }
 
   private row(source: ContextSource, expected?: Pick<UserContextParamsMap['context.source'], 'expectedPolicy' | 'expectedRevision'>) {
-    const row = this.db.prepare(selectPersonal()+' WHERE p.source=?').get(sourceKey(source)) as SourceRow | undefined
+    const row = this.db.prepare(personalRow+' FROM personal_sources p WHERE p.source=?').get(sourceKey(source)) as SourceRow | undefined
     const policy = expected?.expectedPolicy
     if ((policy && (!row || !!row.enabled !== policy.enabled || row.retention !== policy.retention)) ||
         (expected?.expectedRevision && (!row || revision(row) !== expected.expectedRevision)))
-      throw new AgentMuxError('Refresh personal sources. The source, its policy or its page has changed.', 'INVALID_CONTROL_REQUEST')
+      sourceChanged()
     if (!row) sourceConflict()
     return row
   }
@@ -153,7 +168,12 @@ export class PersonalSources {
     return row && entry(row)
   }
 
-  info(source: ContextSource, expected?: { expectedRevision: string }) { return describe(this.row(source, expected)) }
+  info(source: ContextSource, expected?: { expectedRevision: string }) {
+    const saved = this.find(source)
+    if (expected && saved?.revision !== expected.expectedRevision) sourceChanged()
+    if (!saved) sourceConflict()
+    return saved
+  }
 
   access(source: ContextSource, expected?: number) {
     const row = this.row(source)

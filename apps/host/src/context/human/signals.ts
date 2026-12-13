@@ -3,12 +3,18 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { ContextReadScope, ContextSignal } from '@agentmux/core'
 import type { Collection } from './sources.js'
 
+// An unreadable legacy record must not block index creation for every source.
+// Keep it in the index below valid times so its own span remains unknown.
+export const savedTime = "coalesce(CASE WHEN json_valid(data) THEN json_extract(data,'$.at') END,-1)"
+
 /** Keep shared lookups on the original index even when a personal archive grows by millions of items. */
 export const signalSchema = `
   CREATE TABLE IF NOT EXISTS personal_signals (
     seq INTEGER PRIMARY KEY, source TEXT NOT NULL REFERENCES channels(source), native TEXT NOT NULL,
     data TEXT NOT NULL, UNIQUE(source,native));
   CREATE INDEX IF NOT EXISTS by_personal ON personal_signals(source,seq);
+  CREATE INDEX IF NOT EXISTS by_personal_at ON personal_signals(source,${savedTime});
+  CREATE INDEX IF NOT EXISTS by_channel_at ON signals(source,${savedTime});
   CREATE TABLE IF NOT EXISTS past_signals (seq INTEGER PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS past_metadata_native ON past_signals(source,json_extract(data,'$.id'))
     WHERE json_extract(data,'$.retained')='metadata';`
