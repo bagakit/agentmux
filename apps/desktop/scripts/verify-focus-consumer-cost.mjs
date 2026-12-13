@@ -44,7 +44,7 @@ const sources = ['vitest.config.ts', 'vitest.setup.ts', 'test/fixture-values.mjs
   'apps/desktop/src/renderer/src/components/AgentMenuContent.tsx',
   'apps/desktop/src/renderer/src/components/AgentMenuIdentityActions.tsx',
   'apps/desktop/src/renderer/src/components/settings/FocusSettingsPreview.tsx',
-  'apps/desktop/src/renderer/src/components/TopicCategoryMenu.tsx',
+  'apps/desktop/src/renderer/src/components/ProjectMenu.tsx',
   'apps/desktop/src/renderer/src/components/TopicCategoryDialog.tsx',
   'apps/desktop/src/renderer/src/components/SpaceIconPicker.tsx',
   'apps/desktop/src/renderer/src/components/SpaceObjectIcon.tsx',

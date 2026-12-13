@@ -65,7 +65,7 @@ try {
   assert.deepEqual(s.actual.after.headingTransport.iconWrites, [feedback.configurationWrite])
   assert.ok(Object.keys(s.ownerSources).length > 0); assert.equal(s.frames.length, 32)
   assert.deepEqual([...s.requiredScenes].sort(), s.frames.map(frame => frame.file).sort())
-  const owners = ['FocusLaneHeadingMenu', 'FocusProjectLanes', 'TopicCategoryMenu', 'TopicCategoryDialog', 'SpaceIconPicker', 'WorkspaceRowContextMenu', 'SpaceObjectIcon', 'SpaceDirectoryImage']
+  const owners = ['FocusLaneHeadingMenu', 'FocusProjectLanes', 'ProjectMenu', 'TopicCategoryDialog', 'SpaceIconPicker', 'WorkspaceRowContextMenu', 'SpaceObjectIcon', 'SpaceDirectoryImage']
     .map(name => 'apps/desktop/src/renderer/src/components/' + name + '.tsx')
   for (const name of owners) {
     assert.equal(typeof s.ownerSources[name], 'string', 'Declared original owner: ' + name)

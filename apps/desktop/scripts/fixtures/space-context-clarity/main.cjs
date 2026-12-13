@@ -479,7 +479,7 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate(nodes('.topic-knowledge-row') + '.length'), 3)
   await frame('history-unavailable')
   if (mode !== 'knowledge-only') {
-  await click('[data-space-nav=' + JSON.stringify('topic-category:' + identities.category.categoryId) + ']')
+  await click('[data-project-entry-space=' + JSON.stringify(identities.category.spaceId) + ']')
   assert.equal((await facts()).selection.spaceId, identities.category.spaceId)
   await click('[aria-label="Show Topics"]')
   await frame('category-original-directory')

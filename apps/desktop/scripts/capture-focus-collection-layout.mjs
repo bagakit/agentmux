@@ -22,7 +22,7 @@ const evidence=resolve(process.argv[argument+1]),fixture=join(desktop,'scripts/f
 await mkdir(evidence,{recursive:true})
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 const owners=[...['GlobalFocusSurface','FocusProjectLanes','FocusScanLaneContent','FocusZoneLayoutToggle','FocusProjectPreferences','HostBadge','FocusContextCards','FocusContextCardBody','FocusContextRow','FocusContextMenu','AgentContextContent','FocusTopicLabel','FocusLaneGroups','WorkbenchNameTooltip','settings/FocusSettingsPane','settings/FocusSettingsPreview',
- 'FocusLaneHeadingMenu','TopicCategoryMenu','TopicCategoryDialog','SpaceIconPicker','WorkspaceRowContextMenu','SpaceObjectContextMenu','WorkbenchMenuSubmenu','WindowOverlayHost','SpaceObjectIcon','SpaceDirectoryImage'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`),
+ 'FocusLaneHeadingMenu','ProjectMenu','TopicCategoryDialog','SpaceIconPicker','WorkspaceRowContextMenu','SpaceObjectContextMenu','WorkbenchMenuSubmenu','WindowOverlayHost','SpaceObjectIcon','SpaceDirectoryImage'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`),
  ...['focus-collection-lanes','use-focus-collection-lanes','use-focus-project-order','focus-project-lanes','focus-context','focus-lane-origin','focus-lane-layout','focus-preferences'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
  ...['focus','focus-context','focus-context-card','focus-project-lanes','focus-project-menu','settings-focus','settings-workview-layout'].map(name=>`apps/desktop/src/renderer/src/styles/${name}.css`),
  'apps/desktop/src/shared/focus-preferences.ts','apps/desktop/src/shared/config-edit.ts','apps/desktop/src/renderer/src/store.ts',

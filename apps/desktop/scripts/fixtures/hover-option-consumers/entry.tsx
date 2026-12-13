@@ -9,7 +9,7 @@ import '../../../src/renderer/src/styles/recall.css'
 import {mountThemeRuntime} from '@agentmux/client-ui/theme'
 import {NotebookSelector} from '../../../src/renderer/src/components/NotebookSelector'
 import {SpaceCreateMenu} from '../../../src/renderer/src/components/SpaceCreateMenu'
-import {TopicCategoryActionsMenu,TopicCategoryContextMenu} from '../../../src/renderer/src/components/TopicCategoryMenu'
+import {ProjectActionsMenu,ProjectContextMenu} from '../../../src/renderer/src/components/ProjectMenu'
 import {TopicActionsMenu,TopicContextMenu} from '../../../src/renderer/src/components/TopicContextMenu'
 import {resolveOverlayContainer} from '../../../src/renderer/src/components/WindowOverlayHost'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../../../test/fixture-values.mjs'
@@ -28,16 +28,16 @@ function App(){
  const invoker=useRef<HTMLElement|null>(null),notebookTrigger=useRef<HTMLButtonElement>(null)
  const open=(name:string)=>{record(name);invoker.current=document.activeElement as HTMLElement;setDialog(name)}
  const topic={pinned:false,onCopyPath:()=>record('path'),onCopyLink:()=>record('topic-link'),onRename:()=>open('Rename Topic'),onReveal:()=>record('reveal'),onTogglePin:()=>record('pin'),onEditWiki:()=>open('Edit Wiki')}
- const categoryActions={target:category,onChangeIcon:()=>open('Change Category avatar'),onRename:()=>open('Rename Category'),onCopyLink:()=>record('category-link')}
+ const categoryActions={target:category,onChangeIcon:()=>open('Change Project avatar'),onRename:()=>open('Rename Project'),onCopyLink:()=>record('category-link')}
  return <main className="proof-page"><h1>Options stay one step away</h1><p>Original input and selection remain in place while these actual product menus are previewed.</p>
   <textarea aria-label="Original input" defaultValue="Original unsent draft stays here." />
   <div className="proof-options">
    <section className="proof-entry"><small>Recall · Notebook</small><NotebookSelector triggerRef={notebookTrigger} active={active} pending={false} notebooks={[{notebookId:'first',name:'Quick notes',createdAt:_historyFixtureEpoch(0, 0, 1)},{notebookId:'second',name:'Research notebook',createdAt:_historyFixtureEpoch(0, 0, 2)}]} selectedId={book} onSelect={id=>{record('select:'+id);setBook(id)}} onCreate={()=>open('Create Notebook')} /></section>
    <section className="proof-entry"><small>Space</small><SpaceCreateMenu onOpenFolder={async()=>{record('Open Folder')}} /></section>
-   <section className="proof-entry"><small>Topic category</small><TopicCategoryContextMenu {...categoryActions}><div className="proof-row space-category-heading" data-context="category">Research<TopicCategoryActionsMenu {...categoryActions} /></div></TopicCategoryContextMenu></section>
+   <section className="proof-entry"><small>Project</small><ProjectContextMenu {...categoryActions}><div className="proof-row project-rail-row-shell" data-context="category">Research<ProjectActionsMenu {...categoryActions} /></div></ProjectContextMenu></section>
    <section className="proof-entry"><small>Topic</small><TopicContextMenu {...topic}><div className="proof-row" data-context="topic">Original Topic<TopicActionsMenu title="Original Topic" {...topic} /></div></TopicContextMenu></section>
   </div>
-  <TopicCategoryDialog target={dialog==='Rename Category'?{categoryId:'original-category',hostId:'local',spaceId:'original-category',directoryPath:_historyFixturePath("private-fixture/category"),title:'Research',revision:'original-revision'}:null} onClose={()=>setDialog(null)} returnFocus={()=>invoker.current} />
+  <TopicCategoryDialog target={dialog==='Rename Project'?{categoryId:'original-category',hostId:'local',spaceId:'original-category',directoryPath:_historyFixturePath("private-fixture/category"),title:'Research',revision:'original-revision'}:null} onClose={()=>setDialog(null)} returnFocus={()=>invoker.current} />
   <NotebookCreateDialog active={active} open={dialog==='Create Notebook'} onClose={()=>setDialog(null)} onCreated={()=>{throw Error('No notebook write belongs to this presentation fixture')}} restoreFocus={()=>notebookTrigger.current?.focus()} />
   <ConfirmationDialog open={dialog==='Rename Topic'} title="Original Topic action" description="The existing shared dialog returns to this exact menu invoker." intent="neutral" confirmLabel="Continue" onCancel={()=>setDialog(null)} onConfirm={()=>{throw Error('No domain write belongs to this presentation fixture')}} />
  </main>
