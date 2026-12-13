@@ -13,7 +13,7 @@ import { act } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterAll, beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AgentMuxClient, AgentMuxMemoryAgentSessionStore, AgentMuxRpcService, type AgentMuxStoredAgentSession } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxCreationAuthority, AgentMuxMemoryAgentSessionStore, AgentMuxRpcService, type AgentMuxStoredAgentSession } from '@agentmux/core'
 import { createHostGoals } from '../../host/src/goals.js'
 import { expectedProgressNote } from './helpers/progress-guidance.js'
 import { composeAgentPrompt } from '@agentmux/core/agent-outbound-message'
@@ -49,11 +49,18 @@ vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: c
   onChange() { return () => {} }
   onEnvironmentApplicationChange() { return () => {} }
   listProfiles() { return [] }
-  async initialize() {} async dispose() {}
+  async initialize() {} async cleanupApprovedTrash() {} async dispose() {}
 } }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} async release() {} async flushProfileActivity() {} dispose() {} } }))
+vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class {
+  setPresentationWindowOwner() {}
+  resourceTargets() { return [] }
+  capsuleDocumentIds() { return [] }
+  async release() {}
+  async flushProfileActivity() {}
+  dispose() {}
+} }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 vi.mock('@agentmux/connectors', async actual => ({ ...await actual<typeof import('@agentmux/connectors')>(), createConnectionServices: async () => ({ connections: { list: async () => [] }, secrets: {}, close: async () => {} }) }))
 // Install the actual mocked Electron bridge before transitive renderer consumers load api.
@@ -68,13 +75,15 @@ import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { mintObjectId } from '@agentmux/core/object-id'
+import { AgentRegionHeader } from '../src/renderer/src/components/AgentRegionHeader'
+import { regionExecutionHost } from '../src/renderer/src/lib/region-execution-host'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { checkpointLauncherState, useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { privateTracker } from './helpers/continuous-progress-tracker'
 import { NotesStorageOwner } from '../src/main/notes-storage-owner'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 
-// Actual Composer → preload → registered Main IPC → public Core service → original Host
+// Actual AgentRegionHeader → session Automation → preload → registered Main IPC → public Core service → original Host
 // Goal/loop owner → original Core input ingress. Electron, Browser and Native I/O are
 // private controlled seams; the Desktop has no independent automatic-input owner.
 const initial = useAppStore.getState()
@@ -82,7 +91,7 @@ let directory: string, client: AgentMuxClient, runtime: RuntimeController, manag
 let hostGoals: ReturnType<typeof createHostGoals>
 let hostService: AgentMuxRpcService
 let disposeIpc: (() => Promise<void>) | undefined, disposeStore: (() => void) | undefined
-let root: Root, container: HTMLDivElement, config: AppConfig, session: AgentMuxStoredAgentSession
+let root: Root, surface: HTMLDivElement, container: HTMLElement, config: AppConfig, session: AgentMuxStoredAgentSession
 let writes: string[], cursor: number | null, requests: any[], observations: string[]
 let snapshot: Extract<SessionSnapshot, { kind: 'agent' }>, ended: boolean
 let notesReady: Promise<unknown>[]
@@ -94,6 +103,36 @@ beforeAll(async () => {
   userState = new WorkbenchUserStateStore(join(userStateRoot, 'user-state.json'))
 })
 afterAll(async () => { await rm(userStateRoot, { recursive: true, force: true }) })
+function conversation(current = snapshot, withComposer = false) {
+  return <>
+    <AgentRegionHeader name="Original Agent" executorLabel={current.executorId} sessionId={current.id} sessionKind="agent"
+      executionHost={regionExecutionHost(current)} regionId="original-region" readOnly={false} onHistory={undefined} nativeSession={current} />
+    {withComposer && <AgentSessionComposer sessionId={current.id} />}
+  </>
+}
+async function openSessionAutomation() {
+  const before = bridge.invoke.mock.calls.length
+  const reads = () => bridge.invoke.mock.calls.slice(before).flatMap(([channel], i) =>
+    channel === 'continuousProgress:list' || channel === 'schedule:list' ? [bridge.invoke.mock.results[before + i]!.value] : [])
+  await act(async () => root.render(conversation()))
+  const entry = surface.querySelector<HTMLButtonElement>('.agent-region-header button.agent-automation-entry')
+  expect(entry?.getAttribute('aria-label')).toBe('Automation for Original Agent')
+  expect(reads(), 'A closed header must not start per-session Automation reads').toHaveLength(0)
+  await act(async () => {
+    entry!.click()
+    // Flush the same lazy import the opener starts, including a cold source build.
+    await import('../src/renderer/src/components/automation/AutomationWindow')
+  })
+  // The dialog is portalled outside the header's React root.
+  container = await vi.waitFor(() => {
+    const dialog = document.querySelector<HTMLElement>('.automation-window[data-mode="session"]')
+    expect(dialog?.querySelector('.continuous-progress-control'), document.body.textContent).toBeTruthy()
+    return dialog!
+  })
+  expect(entry!.getAttribute('aria-expanded')).toBe('true')
+  // Finish initial Host reads before exercising the loaded editor or changing its target.
+  await act(async () => { await Promise.all(reads()) })
+}
 const initializeNotes = NotesStorageOwner.prototype.initialize
 beforeEach(async () => {
   notesReady = []
@@ -106,23 +145,27 @@ beforeEach(async () => {
   bridge.storagePath = join(directory, 'chromium')
   await mkdir(join(bridge.storagePath, 'Local Storage', 'leveldb'), { recursive: true })
   await mkdir(join(directory, 'home'))
+  const scratchRoot = join(directory, '.agentmux', 'topics')
+  await mkdir(scratchRoot, { recursive: true })
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', join(directory, 'r'))
   vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(directory, 'r', 'state')); vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(directory, 'messages.ndjson'))
   writes = []; requests = []; observations = []; cursor = 0; ended = false
   const store = new AgentMuxMemoryAgentSessionStore(), timestamp = Date.now()
   session = { kind: 'agent', agentSessionId: 'progress-agent', hostId: 'local', providerId: 'codex', executorId: 'codex',
-    workspacePath: directory, run: { runId: 'progress-run' }, retiredRuns: [], createdAt: timestamp, updatedAt: timestamp,
+    workspacePath: scratchRoot, run: { runId: 'progress-run' }, retiredRuns: [], createdAt: timestamp, updatedAt: timestamp,
     hookBindingId: 'owned-binding', hookToken: 'owned-token', semanticStatus: { state: 'done', source: 'native-hook',
       observedAt: timestamp, stateEnteredAt: timestamp } }
   await store.compareAndSwap(null, session)
-  client = new AgentMuxClient({ store }); const inner = client as any
+  const runtimeId = 'private-progress-runtime'
+  client = new AgentMuxClient({ store, creationAuthority: new AgentMuxCreationAuthority({ stateDirectory: join(directory, 'creation-authority'), runtimeId }) })
+  const inner = client as any
   inner.connected = true; await inner.registry.load('local')
   // The private Native substrate below is already connected; future-intent admission
   // must use this same Core rather than discover a physical Runtime process.
   vi.spyOn(client, 'connect').mockResolvedValue()
   vi.spyOn(client, 'connectRuntime').mockResolvedValue()
   const projection = () => ({ runId: session.run.runId, lifecycleOperationId: null, program: _hygiene_fixturePath("private/generic-input"), args: [],
-    workspacePath: directory, pid: 2345, state: ended ? { type: 'exited', code: 0, signal: null } : { type: 'running' },
+    workspacePath: scratchRoot, pid: 2345, state: ended ? { type: 'exited', code: 0, signal: null } : { type: 'running' },
     cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: cursor })
   inner.kernel.isConnected = () => true
   inner.kernel.identity = () => ({ daemonInstanceId: 'progress-native-seam', protocolVersion: 18, buildIdentity: 'controlled-I/O' })
@@ -145,19 +188,19 @@ beforeEach(async () => {
   vi.spyOn(client, 'statusAgent').mockImplementation(async (...args) => { observations.push(args[0]); return originalStatus(...args) })
   vi.spyOn(inner.screenEvidence, 'wait').mockResolvedValue(0)
   runtime = new RuntimeController(store, localRuntimeConnector)
-  runtime.commit({ hosts: [{ id: 'local', config: { id: 'local', name: 'Private local', kind: 'local' }, client, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
+  runtime.commit({ hosts: [{ id: 'local', config: { id: 'local', label: 'Private local', kind: 'local' }, client, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
     removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   vi.spyOn(runtime, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
-  config = { ...structuredClone(DEFAULT_CONFIG), toolkit: { tools: [] }, workspaces: [{ id: '__scratch__', name: 'Owned topics', hostId: 'local', path: directory, kind: 'folder' }] }
+  config = { ...structuredClone(DEFAULT_CONFIG), toolkit: { tools: [] }, workspaces: [{ id: '__scratch__', name: 'Owned topics', hostId: 'local', path: scratchRoot, kind: 'folder' }] }
   hostGoals = createHostGoals({ configurationPath: join(directory, 'config.json'), projects: async () => [],
-    runtime: () => ({ client, ownerIdentity: () => ({ ownerInstanceId: 'original-progress-owner' }) }) as never,
+    runtime: () => ({ client, ownerIdentity: () => ({ ownerInstanceId: 'original-progress-owner', runtimeId }) }) as never,
     coreCall: (hostId, method, params, context) => { expect(hostId).toBe('local'); return hostService.call(method, params, context) } })
   manager = hostGoals.schedules; await manager.start()
   hostService = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client }], goalControl: hostGoals.execute, goalChanges: hostGoals.goalChanges,
     progress: hostGoals.progress, schedules: hostGoals.schedules, automaticInput: hostGoals.automaticInput })
   const originalCore = runtime.callOriginalCore.bind(runtime)
   vi.spyOn(runtime, 'callOriginalCore').mockImplementation((hostId, method, params, context) => {
-    if (method === 'runtime.owner.identity') return Promise.resolve({ owner: { ownerInstanceId: 'original-progress-owner' } }) as never
+    if (method === 'runtime.owner.identity') return Promise.resolve({ owner: { ownerInstanceId: 'original-progress-owner', runtimeId } }) as never
     if (method.startsWith('goal.') || method.startsWith('schedule.') || method.startsWith('agent.progress.') || method.startsWith('agent.automation.')) return hostService.call(method, params, context)
     return originalCore(hostId, method, params, context)
   })
@@ -188,14 +231,11 @@ beforeEach(async () => {
   snapshot = useAppStore.getState().sessions.find(s => s.id === session.agentSessionId) as typeof snapshot
   expect(snapshot).toMatchObject({ kind: 'agent', processState: 'running', control: { run: session.run } })
   expect(useAppStore.getState().loading).toBe(false)
-  container = document.createElement('div'); document.body.append(container); root = createRoot(container)
-  await act(async () => root.render(<AgentSessionComposer sessionId={session.agentSessionId} />))
-  const mailbox = container.querySelector<HTMLElement>('.composer-mailbox')!, opened = new Event('toggle')
-  Object.defineProperty(opened, 'newState', { value: 'open' })
-  await act(async () => { mailbox.dispatchEvent(opened); mailbox.querySelector<HTMLButtonElement>('[aria-label="Automation"]')!.click() })
+  surface = document.createElement('div'); document.body.append(surface); root = createRoot(surface)
+  await openSessionAutomation()
 })
 afterEach(async () => {
-  await act(async () => root?.unmount()); container?.remove(); disposeStore?.(); disposeStore = undefined
+  await act(async () => root?.unmount()); surface?.remove(); disposeStore?.(); disposeStore = undefined
   await Promise.allSettled(notesReady)
   useAppStore.setState(initial, true)
   window.dispatchEvent(new Event('pagehide'))
@@ -312,10 +352,7 @@ it('retains the original create request after the actual Host response is lost a
   expect(creates).toHaveLength(1)
   expect(creates[0]![1]).toMatchObject({ operationId: request!.input.operationId })
   await act(async () => root.render(null))
-  await act(async () => root.render(<AgentSessionComposer sessionId={session.agentSessionId} />))
-  const mailbox = container.querySelector<HTMLElement>('.composer-mailbox')!, opened = new Event('toggle')
-  Object.defineProperty(opened, 'newState', { value: 'open' })
-  await act(async () => { mailbox.dispatchEvent(opened); mailbox.querySelector<HTMLButtonElement>('[aria-label="Automation"]')!.click() })
+  await openSessionAutomation()
   expect(originalProgressDraft()?.progressRequest).toEqual(request)
   const inspect = originalRequestAction('Check original request')
   expect(inspect).toBeDefined()
@@ -393,7 +430,8 @@ it.each(['prepared', 'started'] as const)('does not dispatch a create when retai
   await vi.waitFor(() => expect(manager.list()[0]?.prompt).toBe('A new explicit value after storage recovery'))
   expect(manager.list()[0]?.creationOperationId).not.toBe(retained.input.operationId)
   await vi.waitFor(() => expect(originalProgressDraft()?.progressRequest).toBeUndefined())
-  expect(container.querySelector('.continuous-progress-control')?.getAttribute('data-progress-state'), 'A retained proven-unsent request cannot make the current confirmed automation unknown.').toBe('active')
+  await vi.waitFor(() => expect(container.querySelector('.continuous-progress-control')?.getAttribute('data-progress-state'),
+    'A retained proven-unsent request cannot make the current confirmed automation unknown.').toBe('active'))
   expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'continuousProgress:create')).toHaveLength(1)
   expect(originalProgressDraft()?.unconfirmedProgressRequests).toEqual([retained])
   expect(writes).toEqual([])
@@ -517,11 +555,11 @@ it('does not confirm an original action from a stored receipt with another compl
   expect(writes).toEqual([])
 })
 
-it('mounts the existing Composer leaf and real create/pause/resume/check/stop routes, with no second target work', async () => {
-  const mailbox = container.querySelector<HTMLElement>('.composer-mailbox')!; expect(mailbox).not.toBeNull()
-  const page = mailbox.querySelector<HTMLElement>('[role="region"][aria-label="Automation settings"]')!; expect(page.hidden).toBe(false)
+it('opens session Automation without a Composer and uses real create/pause/resume/check/stop routes, with no second target work', async () => {
+  expect(surface.querySelector('.composer-mailbox, [contenteditable="true"]')).toBeNull()
+  expect(container.querySelector('.continuous-progress-control')!.closest('[hidden]')).toBeNull()
   await showProgressForm()
-  const form = page.querySelector('form[aria-label="Continuous progress setup"]'); expect(form).not.toBeNull()
+  const form = container.querySelector('form[aria-label="Continuous progress setup"]'); expect(form).not.toBeNull()
   const textarea = form!.querySelector<HTMLTextAreaElement>('textarea')!
   await act(async () => {
     textarea.focus()
@@ -537,7 +575,7 @@ it('mounts the existing Composer leaf and real create/pause/resume/check/stop ro
     await expect(created.mock.results[0]!.value).resolves.toMatchObject({ loop: { status: 'active', agentSessionId: session.agentSessionId } })
   })
   expect(manager.list()).toHaveLength(1)
-  await vi.waitFor(() => expect(page.querySelector('[data-progress-state="active"]')).not.toBeNull())
+  await vi.waitFor(() => expect(container.querySelector('[data-progress-state="active"]')).not.toBeNull())
   expect(manager.list()[0]).toMatchObject(target())
   await click('Pause continuous progress'); expect(manager.list()[0]!.status).toBe('paused')
   await vi.waitFor(() => expect(container.querySelector('[aria-label="Resume and check continuous progress"]')).not.toBeNull())
@@ -559,7 +597,7 @@ it('mounts the existing Composer leaf and real create/pause/resume/check/stop ro
   await vi.waitFor(() => expect(container.querySelector('[aria-label="Check continuous progress now"]')).toBeNull())
 })
 
-it('resumes from the Composer and reports a busy check without sending or replacing the original Agent', async () => {
+it('resumes from session Automation and reports a busy check without sending or replacing the original Agent', async () => {
   const original = await create()
   await api.continuousProgress.action(target(), original.loopId, 'pause', original, 'pause-before-busy-resume')
   const status = vi.mocked(client.statusAgent).getMockImplementation()!
@@ -577,14 +615,14 @@ it('resumes from the Composer and reports a busy check without sending or replac
   expect(manager.list()[0]).toMatchObject({ ...target(), loopId: original.loopId, status: 'active', lastOutcome: 'skipped', lastDecision: 'working', intervalMs: original.intervalMs })
   const panel = container.querySelector<HTMLElement>('.continuous-progress-panel')!
   expect(panel.closest('[hidden]')).toBeNull()
-  expect(panel.textContent).toMatch(/working|busy/i)
+  await vi.waitFor(() => expect(panel.textContent).toMatch(/working|busy/i))
   expect(writes).toEqual([])
   expect(client.agentSession(session.agentSessionId).run).toEqual(session.run)
   await click('Check continuous progress now')
   expect(writes).toEqual([]); expect(manager.list()[0]!.lastDecision).toBe('working')
 })
 
-it('saves an existing paused configuration through Composer, preload, IPC and the original Host without recreating or resuming it', async () => {
+it('saves an existing paused configuration through session Automation, preload, IPC and the original Host without recreating or resuming it', async () => {
   const original = await create()
   const { loop: paused } = await api.continuousProgress.action(target(), original.loopId, 'pause', original, 'pause-before-configuration-edit')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
@@ -616,7 +654,7 @@ it('saves an existing paused configuration through Composer, preload, IPC and th
     .rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   expect(manager.list()[0]!.prompt).toBe('检查最新成果并继续原任务')
 })
-it('saved defaults reach both original Composer creation routes and durable tasks without automatic input', async () => {
+it('saved defaults reach both session Automation creation routes and durable tasks without automatic input', async () => {
   await act(async () => root.unmount())
   await act(async () => {
     const before = useAppStore.getState().config!
@@ -624,12 +662,10 @@ it('saved defaults reach both original Composer creation routes and durable task
       calendarTimezone: 'Europe/Berlin', checkInSilenceMs: 7200000, checkInMinIntervalMs: 10800000, checkInDailyBudget: 2, checkInQuietStart: new Date(_batchFixtureEpoch(0, 23 * 60 * 60 + 15 * 60)).toISOString().slice(11, 16), checkInQuietEnd: new Date(_batchFixtureEpoch(0, 7 * 60 * 60 + 45 * 60)).toISOString().slice(11, 16) } }, before)
   })
   expect((await new ConfigStore(join(directory, 'config.json')).get()).automation?.progressIntervalMs).toBe(420000)
-  // This fixture mounts Composer directly; App normally installs the config-change reader.
+  // This fixture mounts the header directly; App normally installs the config-change reader.
   useAppStore.setState({ config: await api.config.get() })
-  root = createRoot(container); await act(async () => root.render(<AgentSessionComposer sessionId={session.agentSessionId} />))
-  const mailbox = container.querySelector<HTMLElement>('.composer-mailbox')!, opened = new Event('toggle')
-  Object.defineProperty(opened, 'newState', { value: 'open' }); await act(async () => mailbox.dispatchEvent(opened))
-  await act(async () => mailbox.querySelector<HTMLButtonElement>('[aria-label="Automation"]')!.click())
+  root = createRoot(surface)
+  await openSessionAutomation()
   await showProgressForm()
   const progress = container.querySelector<HTMLElement>('.calendar-schedules')!, form = progress.querySelector<HTMLFormElement>('form[aria-label="Continuous progress setup"]')!
   expect(form.querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe('7')
@@ -645,8 +681,16 @@ it('saved defaults reach both original Composer creation routes and durable task
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(topic, 'One explicit calendar question'); topic.dispatchEvent(new Event('input', { bubbles: true })); calendar.querySelector<HTMLInputElement>('[aria-label="Enable quiet follow-up"]')!.click() })
   expect(calendar.textContent).toContain('2h silence')
   const calendarCreate = vi.spyOn(api.schedule, 'create')
+  const submit = calendar.querySelector<HTMLButtonElement>('form.calendar-schedules__form button[type="submit"]')!
+  await act(async () => submit.click())
+  const review = calendar.querySelector('.automation-review')!
+  expect(review.querySelector('strong')?.textContent).toBe(['Agent', session.hostId, session.agentSessionId].join(' · '))
+  expect(review.textContent).toContain('One explicit calendar question')
+  expect(calendarCreate).not.toHaveBeenCalled()
+  expect(manager.list()).toHaveLength(1)
+  expect(submit.textContent).toBe('Create and enable')
   await act(async () => {
-    calendar.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+    submit.click()
     await vi.waitFor(() => expect(calendarCreate).toHaveBeenCalledOnce())
     await calendarCreate.mock.results[0]!.value
   })
@@ -670,6 +714,7 @@ it('saved defaults reach both original Composer creation routes and durable task
   expect(manager.list()).toHaveLength(2); expect(writes).toEqual([])
 })
 it('keeps an unconfirmed continuation composition through an independent loop notification and submits only the final text', async () => {
+  await act(async () => root.render(conversation(snapshot, true)))
   const existing = await create()
   await api.continuousProgress.action(target(), existing.loopId, 'stop', existing, 'stop-original-composition-loop')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
@@ -713,6 +758,7 @@ it('keeps an unconfirmed continuation composition through an independent loop no
   expect(writes).toEqual([])
 })
 it('reports the explicit-input signal without pausing the loop or moving the draft into a resumed prompt', async () => {
+  await act(async () => root.render(conversation(snapshot, true)))
   const loop = await create()
   const notify = vi.spyOn(api.sessions, 'notifyInputOccupation')
   await act(async () => useAppStore.getState().setAgentComposerDraft(session.agentSessionId, 'my draft'))
@@ -744,7 +790,7 @@ it('rejects a new automatic claim when real public raw input follows its observa
   expect(manager.list()[0]).toMatchObject({ lastOutcome: 'skipped' })
   expect(client.agentSession(session.agentSessionId).promptCompletionAdmission).toBeUndefined()
 })
-it('yields a pending Composer check to manual input and keeps its skipped result on refresh', async () => {
+it('yields a pending session Automation check to manual input and keeps its skipped result on refresh', async () => {
   const loop = await create()
   await api.continuousProgress.action(target(), loop.loopId, 'pause', loop, 'pause-before-cancelled-resume')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
@@ -772,7 +818,7 @@ it('yields a pending Composer check to manual input and keeps its skipped result
   } finally { release() }
   expect(writes).toEqual(['still healthy'])
   expect(client.agentSession(session.agentSessionId).run).toEqual(session.run)
-  const notices = () => [...container.querySelectorAll<HTMLElement>('[aria-label="Automation settings"] .continuous-progress-panel [role="status"]')].filter(node => !node.closest('[hidden]'))
+  const notices = () => [...container.querySelectorAll<HTMLElement>('.continuous-progress-panel [role="status"]')].filter(node => !node.closest('[hidden]'))
   await vi.waitFor(() => expect(notices().length).toBeGreaterThan(0))
   const skipped = 'No continuation prompt was sent.'
   await vi.waitFor(() => expect(notices().map(node => node.textContent).join(' ')).toContain(skipped))
@@ -792,7 +838,7 @@ it('an unknown original Native cursor admits no automatic input or false zero an
   expect(writes).toEqual(['manual after observation recovery']); expect(client.agentSession(session.agentSessionId).run).toEqual(session.run)
 })
 
-it('keeps a late create result on its original workspace while the same Session Composer target has an enabled, empty form', async () => {
+it('keeps a late create result on its original workspace while the same Session with a new workspace has an enabled, empty form', async () => {
   let release!: () => void
   const blocked = new Promise<void>(resolve => { release = resolve })
   const store = (manager as unknown as { store: ContinuousProgressLoopStore }).store
@@ -813,7 +859,7 @@ it('keeps a late create result on its original workspace while the same Session 
   const other = { ...snapshot, workspacePath: join(directory, 'second-workspace') }
   await act(async () => {
     useAppStore.setState({ sessions: [other] })
-    root.render(<AgentSessionComposer sessionId={other.id} />)
+    root.render(conversation(other))
   })
   const next = container.querySelector('form[aria-label="Continuous progress setup"]')!
   const nextText = next.querySelector<HTMLTextAreaElement>('textarea')!

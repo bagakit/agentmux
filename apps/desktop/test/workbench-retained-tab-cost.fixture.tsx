@@ -17,6 +17,7 @@ import type { RegionSwapMenuEntry } from '../src/renderer/src/lib/workbench-tab-
 import type { WorkbenchViewTargets } from '../src/renderer/src/lib/workbench-presentation'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
 import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
@@ -67,6 +68,8 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   Element.prototype.scrollIntoView = vi.fn()
   vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  vi.spyOn(api.automation, 'workspace').mockResolvedValue({ rows: [], coverage: [], asOf: 1 })
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   const sourceFor = (reference: { agentSessionId: string }) => ({ providerId: 'codex', nativeSessionId: `original-source-${reference.agentSessionId}` })
   vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async reference => ({ source: sourceFor(reference), dispose() {} }))
@@ -175,12 +178,17 @@ function zeroB(phase: string) {
   expect.soft(current.composerCommit[b] ?? 0, 'Unchanged B Composer commits').toBe(0)
 }
 function initialProgressCost(extraIds: readonly string[]) {
-  const controls = [...dom.container.querySelectorAll('.continuous-progress-control')]
+  const controls = document.querySelectorAll('.continuous-progress-control')
+  const reads = {
+    progress: vi.mocked(api.continuousProgress.list).mock.calls.length,
+    schedules: vi.mocked(api.schedule.list).mock.calls.length,
+    directory: vi.mocked(api.automation.workspace).mock.calls.length
+  }
   const extras = extraIds.map(id => {
     const node = dom.container.querySelector('[data-workbench-region-id="region-' + id + '"]')
     const control = node?.querySelector('.continuous-progress-control') ?? null
     return { id, nodeFound: node !== null, elements: node ? 1 + node.querySelectorAll('*').length : null,
-      progressRoot: control !== null, progressDescendants: control?.querySelectorAll('*').length ?? null,
+      progressRoot: control !== null, progressDescendants: control?.querySelectorAll('*').length ?? 0,
       prosemirror: node?.querySelectorAll('.ProseMirror').length ?? null,
       activity: node?.querySelectorAll('.activity-feed').length ?? null,
       terminal: node?.querySelector('[data-original-terminal]') ?? null }
@@ -188,13 +196,13 @@ function initialProgressCost(extraIds: readonly string[]) {
   if (process.env.AGENTMUX_RETAINED_TAB_SAMPLES) appendFileSync(process.env.AGENTMUX_RETAINED_TAB_SAMPLES,
     JSON.stringify({ phase: 'initial-progress-cost', extraCount: extraIds.length,
       totalElements: dom.container.querySelectorAll('*').length, controls: controls.length,
-      controlDescendants: controls.map(control => control.querySelectorAll('*').length),
+      reads, controlDescendants: Array.from(controls, control => control.querySelectorAll('*').length),
       extras: extras.map(({ terminal, ...row }) => ({ ...row, controlledTerminal: terminal !== null })) }) + '\n')
-  expect(controls.length, 'Original Progress controllers remain mounted').toBeGreaterThan(0)
-  for (const control of controls) expect(control.querySelectorAll('*'), 'Unopened Progress has no pure details DOM').toHaveLength(0)
+  expect(controls, 'A retained Tab owns an opener, without a hidden Automation controller').toHaveLength(0)
+  expect(reads).toEqual({ progress: 0, schedules: 0, directory: 0 })
   for (const row of extras) {
     expect(row.nodeFound, row.id).toBe(true)
-    expect(row.progressRoot, row.id).toBe(true)
+    expect(row.progressRoot, row.id).toBe(false)
     expect(row.progressDescendants, row.id).toBe(0)
     expect(row.prosemirror, row.id).toBe(0)
     expect(row.activity, row.id).toBe(0)
@@ -208,8 +216,12 @@ async function prepare(kind: 'browser' | 'agent') {
   expect(dom.container.querySelectorAll('.retained-workbench-region')).toHaveLength(2)
   expect(region('region-b').querySelector('.ProseMirror')!.textContent).toBe('Original B draft')
   await waitForAgentCardReading(() => expect(region('region-b').querySelector('.activity-feed')!.textContent).toContain('Original B reading'))
-  if (kind === 'browser') await waitForAgentCardReading(() =>
-    expect(region('region-a').querySelector<HTMLInputElement>('[aria-label="Browser address"]')?.value).toBe(browser.url))
+  if (kind === 'browser') {
+    // Wait for the real deferred renderer before measuring the original address and retained Tab.
+    await act(async () => { await import('../src/renderer/src/components/BrowserPane') })
+    await waitForAgentCardReading(() =>
+      expect(region('region-a').querySelector<HTMLInputElement>('[aria-label="Browser address"]')?.value).toBe(browser.url))
+  }
   for (const field of ['paneRender', 'paneCommit', 'composerRender', 'composerCommit'] as const) expect(counts()[field][b]).toBeGreaterThan(0)
   await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
   await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible={false} />); await settle()
@@ -218,36 +230,55 @@ async function prepare(kind: 'browser' | 'agent') {
   return { ...original, preserved }
 }
 
-it('opens Automation on demand and retains its original edited form when returning to messages', async () => {
+it('opens Automation on demand from the Session header and retains its editor through the global view', async () => {
   await fixture('agent')
   const createSchedule = vi.spyOn(api.schedule, 'create')
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
   useAppStore.setState({ initialize: vi.fn(async () => () => {}), projectRailOpen: false, toolsOpen: false })
   await dom.render(<App />); await settle()
   await waitForAgentCardReading(() => expect(region('region-b').querySelector('.activity-feed')!.textContent).toContain('Original B reading'))
-  const mailbox = region('region-b').querySelector<HTMLElement>('.composer-mailbox')!
-  const control = mailbox.querySelector<HTMLElement>('.continuous-progress-control')!
-  expect(control.querySelectorAll('*')).toHaveLength(0)
-  const opening = new Event('toggle'); Object.defineProperty(opening, 'newState', { value: 'open' })
-  await act(async () => { mailbox.dispatchEvent(opening); mailbox.querySelector<HTMLButtonElement>('[aria-label="Automation"]')!.click() })
-  await settle()
-  const create = [...mailbox.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('New automation'))!
-  expect(create).toBeDefined()
+  initialProgressCost([])
+  const header = document.querySelector<HTMLElement>(`.agent-region-header[data-agent-session-id="${b}"]`)!
+  const opener = header.querySelector<HTMLButtonElement>('[aria-label^="Automation for "]')!
+  await act(async () => {
+    opener.click()
+    await import('../src/renderer/src/components/automation/AutomationWindow')
+  })
+  const dialog = document.querySelector<HTMLElement>('.automation-window')!
+  const control = dialog.querySelector<HTMLElement>('.continuous-progress-control')!
+  expect(document.querySelectorAll('.continuous-progress-control')).toHaveLength(1)
+  const session = composerSession(b)
+  const target = { hostId: session.control.hostId, agentSessionId: session.control.agentSessionId,
+    providerId: session.providerId, workspacePath: session.workspacePath }
+  expect(api.continuousProgress.list).toHaveBeenCalledExactlyOnceWith(target)
+  expect(api.schedule.list).toHaveBeenCalledExactlyOnceWith({ target })
+  expect(api.automation.workspace).not.toHaveBeenCalled()
+
+  const create = [...control.querySelectorAll('button')].find(button => button.textContent?.includes('New automation'))!
   await act(async () => create.click())
-  const input = mailbox.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!
-  expect(input).not.toBeNull()
+  const message = () => dialog.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!
+  const input = message()
   await act(async () => {
     input.focus()
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '原来的' }))
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '原来的未保存日程草稿')
     input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', isComposing: true }))
+    input.setSelectionRange(1, 4, 'forward')
   })
-  await act(async () => mailbox.querySelector<HTMLButtonElement>('[aria-label="Back to messages"]')!.click())
-  expect(mailbox.querySelector('[aria-label="Arranged message"]')).toBe(input)
-  await act(async () => mailbox.querySelector<HTMLButtonElement>('[aria-label="Automation"]')!.click())
-  expect(mailbox.querySelector('[aria-label="Arranged message"]')).toBe(input)
+  const all = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'All automations')!
+  await act(async () => all.click())
+  expect(dialog.dataset.mode).toBe('global')
+  expect(message()).toBe(input)
+  expect(input.closest('[hidden]')).not.toBeNull()
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Back to session"]')!.click())
+  expect(dialog.dataset.mode).toBe('session')
+  expect(message()).toBe(input)
+  expect(input.closest('[hidden]')).toBeNull()
   expect(input.value).toBe('原来的未保存日程草稿')
+  expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([1, 4, 'forward'])
   await act(async () => input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: input.value })))
   expect(createSchedule).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts[b]).toBe('Original B draft')
 })
 
 it.each([0, 24])('switches actual App surfaces without rendering unchanged retained Tab consumers with %i additional Tabs', async extraCount => {

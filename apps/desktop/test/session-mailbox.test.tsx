@@ -6,6 +6,7 @@ import { act } from 'react'
 import { appendFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
+import { AutomationEntry } from '../src/renderer/src/components/automation/AutomationEntry'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -136,7 +137,7 @@ it.each(['status', 'live'] as const)('moves Timeline observation ownership from 
   }
 })
 
-it.each([0, 1, 9, 10, 12, 99, 100, 123])('shows %i Inbox unread separately from Notices attention, Inputs pending and Progress', async (count) => {
+it.each([0, 1, 9, 10, 12, 99, 100, 123])('shows %i Inbox unread separately from Notices attention and Inputs pending without loading Automation', async (count) => {
   vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [progressLoop()] })
   useAppStore.setState({ sessions: [session()], timelines: {
     'agent-1': { agentSessionId: 'agent-1', revision: 1, items: Array.from({ length: count }, (_, i) => delivered(`count-${i}`, 'peer')) }
@@ -155,8 +156,7 @@ it.each([0, 1, 9, 10, 12, 99, 100, 123])('shows %i Inbox unread separately from 
     }
     await toggle('closed'); await journal.publish(fresh)
   }
-  const progressStatus = count > 25 ? 'Running' : 'Checking…'
-  const label = `Mailbox: Agent messages ${count} unread in loaded messages, Inputs 2 pending, Notices 1 need attention. Automation: ${progressStatus}`
+  const label = `Mailbox: Agent messages ${count} unread in loaded messages, Inputs 2 pending, Notices 1 need attention`
   await vi.waitFor(() => {
     expect(trigger().getAttribute('aria-label')).toBe(label)
   })
@@ -165,7 +165,8 @@ it.each([0, 1, 9, 10, 12, 99, 100, 123])('shows %i Inbox unread separately from 
   else { expect(badge).not.toBeNull(); expect(badge!.textContent).toBe(count > 99 ? '99+' : String(count)) }
   expect(trigger().title).toBe(label)
   expect(Boolean(trigger().querySelector('.composer-mailbox__attention'))).toBe(count === 0)
-  expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
+  expect(api.continuousProgress.list).not.toHaveBeenCalled()
+  expect(api.schedule.list).not.toHaveBeenCalled()
   expect(trigger().querySelector(':scope > span:not([class])')).toBeNull()
   expect(mailbox().querySelector('[id$="-user-tab"]')!.getAttribute('aria-label')).toBe('Inputs: 2 pending')
   expect(mailbox().querySelector('[id$="-user-tab"] .composer-mailbox__count')!.textContent).toBe('2')
@@ -189,9 +190,7 @@ async function readRecord(key: string) {
   expect(row).toBeDefined(); await act(async () => row!.click())
 }
 async function backToRows() { const button = mailbox().querySelector<HTMLButtonElement>('.composer-mailbox__back button'); expect(button).not.toBeNull(); await act(async () => button!.click()) }
-async function folder(name: 'inbox' | 'outbox' | 'user' | 'system' | 'progress') {
-  if (mailbox().dataset.view === 'automation') await dom.click('[aria-label="Back to messages"]')
-  if (name === 'progress') { await dom.click('[aria-label="Automation"]'); return }
+async function folder(name: 'inbox' | 'outbox' | 'user' | 'system') {
   if (name === 'inbox' || name === 'outbox') await dom.click('[id$="-agents-tab"]')
   await dom.click(`[role="tab"][id$="-${name}-tab"]`)
 }
@@ -326,20 +325,44 @@ it('hover previews without reading or moving the current editor, allows crossing
   expect(methods.hide).toHaveBeenCalledTimes(2) // Closed Mailbox has no keyboard owner.
 })
 
+// The session opener owns a document-level dialog, outside the composer and its mailbox.
+function workface(current: ReturnType<typeof composerSession>, composer = true) {
+  return <>
+    <AutomationEntry key={current.id} session={current} name={current.label} />
+    {composer && <AgentSessionComposer sessionId={current.id} />}
+  </>
+}
+async function openAutomation() {
+  await act(async () => {
+    dom.container.querySelector<HTMLButtonElement>('[aria-label^="Automation for "]')!.click()
+    // Settle the lazy session dialog in this interaction, including a cold first open.
+    await import('../src/renderer/src/components/automation/AutomationWindow')
+  })
+  const control = document.querySelector<HTMLElement>('.automation-window .continuous-progress-control')
+  expect(control).not.toBeNull()
+  return control!
+}
+async function clickInAutomation(selector: string) {
+  const button = document.querySelector<HTMLButtonElement>('.automation-window ' + selector)
+  expect(button).not.toBeNull()
+  await act(async () => button!.click())
+}
+const closeAutomation = () => clickInAutomation('[aria-label="Close Automation"]')
+
 const progressFormSelector = 'form[aria-label="Continuous progress setup"]'
 async function startProgressForm(control: Element) {
   const create = [...control.querySelectorAll('button')].find(button => button.textContent === 'New automation')!
   expect(create).toBeDefined()
   expect(create.closest('[hidden]')).toBeNull()
   await act(async () => create.click())
-  await dom.click('[aria-label="Automation type"] input[value="progress"]')
+  await clickInAutomation('[aria-label="Automation type"] input[value="progress"]')
   const form = control.querySelector<HTMLFormElement>(progressFormSelector)!
   expect(form).not.toBeNull()
   expect(form.closest('[hidden]')).toBeNull()
   return form
 }
 
-// Count real reads over one polling period, including both an open and a suspended mailbox.
+// Count real reads over one polling period, including background and closed views.
 async function observeAutomation(active: boolean) {
   const counts = () => [vi.mocked(api.continuousProgress.list).mock.calls.length, vi.mocked(api.schedule.list).mock.calls.length]
   const before = counts()
@@ -349,13 +372,9 @@ async function observeAutomation(active: boolean) {
   return delta
 }
 
-it.each(['entry', 'content'] as const)('pins the hover preview through %s interaction and keeps the Progress form and observer', async (surface) => {
+it.each(['entry', 'content'] as const)('pins the hover preview through %s interaction without starting Automation', async (surface) => {
   const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  const control = mailbox().querySelector('.continuous-progress-control')!
-  expect(control).not.toBeNull()
-  expect(control.querySelector('.calendar-schedules')).toBeNull()
-  expect(control.querySelector(progressFormSelector)).toBeNull()
   const methods = popoverMethods()
   vi.useFakeTimers()
   await pointer(trigger(), 'pointerover')
@@ -364,37 +383,23 @@ it.each(['entry', 'content'] as const)('pins the hover preview through %s intera
     await act(async () => trigger().dispatchEvent(click))
     expect(click.defaultPrevented).toBe(true)
   } else {
-    await pointer(mailbox().querySelector('[aria-label="Automation"]')!, 'pointerdown')
+    await pointer(mailbox().querySelector('[id$="-user-tab"]')!, 'pointerdown')
   }
-  await folder('progress')
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
-  const form = await startProgressForm(control)
-  expect(list).toHaveBeenCalledTimes(1)
-  expect(api.schedule.list).toHaveBeenCalledTimes(1)
-  if (surface === 'content') {
-    const input = form.querySelector<HTMLInputElement>('input[type="number"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '17')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect(input.value).toBe('17')
-  }
+  await folder('user')
   await pointer(trigger(), 'pointerout'); await pointer(mailbox(), 'pointerout')
   await act(async () => vi.advanceTimersByTime(400))
   expect(methods.hide).not.toHaveBeenCalled()
   expect(mailbox().dataset.state).toBe('open')
+  expect(mailbox().querySelector('[id$="-user-tab"]')?.getAttribute('aria-selected')).toBe('true')
   await act(async () => mailbox().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })))
   expect(mailbox().dataset.state).toBe('closed')
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
   expect(document.activeElement).toBe(trigger())
   await observeAutomation(false)
-  await pointer(trigger(), 'pointerover'); await folder('progress')
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
-  expect(mailbox().querySelector(progressFormSelector)).toBe(form)
-  if (surface === 'content') expect(form.querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe('17')
-  expect(list).toHaveBeenCalledTimes(2)
-  expect(api.schedule.list).toHaveBeenCalledTimes(2)
-  await observeAutomation(true)
+  await pointer(trigger(), 'pointerover')
+  expect(mailbox().dataset.state).toBe('open')
+  await observeAutomation(false)
+  expect(list).not.toHaveBeenCalled()
+  expect(api.schedule.list).not.toHaveBeenCalled()
 })
 
 it('orders mixed recorded and captured history by original time, keeping equal/missing times stable and queue order untouched', async () => {
@@ -468,7 +473,7 @@ it('uses one right Session mailbox, clears Notices attention on read and keeps t
   expect(unread()).toBe('false')
   expect(trigger().querySelector('.composer-mailbox__unread')).toBeNull()
   expect(trigger().querySelector('.composer-mailbox__attention')).toBeNull()
-  expect(trigger().title).toBe('Mailbox: Agent messages 0 unread in loaded messages, Inputs 0 pending, Notices 0 need attention. Automation: Not set up')
+  expect(trigger().title).toBe('Mailbox: Agent messages 0 unread in loaded messages, Inputs 0 pending, Notices 0 need attention')
   expect(trigger().getAttribute('aria-label')).toBe(trigger().title)
   expect(mailbox().querySelectorAll('.composer-notice')).toHaveLength(1)
   expect(mailbox().textContent).toContain('screen confirmation')
@@ -881,7 +886,7 @@ it('keeps unconfirmed initial input visible and copyable without calling it Sent
   expect(copy).toHaveBeenCalledExactlyOnceWith('Body initial')
 })
 
-it('reads Automation on mailbox open and distinguishes pending, empty and failed sources', async () => {
+it('keeps pending inputs independent and reads Automation only on demand from the session', async () => {
   let resolveLoops!: (result: Awaited<ReturnType<typeof api.continuousProgress.list>>) => void
   let resolveSchedules!: (result: Awaited<ReturnType<typeof api.schedule.list>>) => void
   const list = vi.spyOn(api.continuousProgress, 'list').mockImplementation(() => new Promise(resolve => { resolveLoops = resolve }))
@@ -890,34 +895,37 @@ it('reads Automation on mailbox open and distinguishes pending, empty and failed
   useAppStore.setState({ sessions: [original], agentSteerQueues: { 'agent-1': [
     { operationId: 'manual', runId: 'run-agent-1', text: 'Manual pending', status: 'queued' }
   ] } })
-  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  expect(trigger().title).toContain('Automation: Checking…')
+  await dom.render(workface(original))
+  await toggle('open')
+  expect(trigger().title).toContain('Inputs 1 pending')
+  expect(trigger().title).not.toContain('Automation')
+  expect(mailbox().querySelector('[aria-selected="true"]')?.getAttribute('aria-label')).toBe('Inputs: 1 pending')
+  expect(mailbox().querySelector('[aria-label="Automation"], .continuous-progress-control')).toBeNull()
   expect(list).not.toHaveBeenCalled()
   expect(scheduled).not.toHaveBeenCalled()
-  await toggle('open')
-  const target = { hostId: original.hostId, agentSessionId: original.id, providerId: original.providerId, workspacePath: original.workspacePath }
+  await toggle('closed')
+
+  const control = await openAutomation()
+  const target = { hostId: original.control.hostId, agentSessionId: original.control.agentSessionId,
+    providerId: original.providerId, workspacePath: original.workspacePath }
   expect(list).toHaveBeenCalledExactlyOnceWith(target)
   expect(scheduled).toHaveBeenCalledExactlyOnceWith({ target })
+  expect(control.dataset.progressState).toBe('checking')
   await act(async () => resolveLoops({ loops: [] }))
-  expect(trigger().title).toContain('Automation: Checking…')
-  expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
+  expect(control.textContent).toContain('Reading arrangements')
   await act(async () => resolveSchedules({ schedules: [], executionScope: 'connected-host' }))
-  expect(trigger().title).toContain('Automation: Not set up')
+  expect(control.textContent).toContain('No automations yet')
   expect(trigger().title).toContain('Inputs 1 pending')
-  expect(mailbox().querySelector('[aria-selected="true"]')?.getAttribute('aria-label')).toBe('Inputs: 1 pending')
-  await folder('progress')
-  expect(mailbox().querySelector('[aria-label="Automation settings"]')?.hasAttribute('hidden')).toBe(false)
-  expect(list).toHaveBeenCalledTimes(1)
-  expect(scheduled).toHaveBeenCalledTimes(1)
-  await toggle('closed')
+  await closeAutomation()
   list.mockRejectedValueOnce(new Error('Original progress unavailable'))
   scheduled.mockResolvedValueOnce({ schedules: [], executionScope: 'connected-host' })
-  await toggle('open')
-  expect(trigger().title).toContain('Automation: Status unknown')
+  const reopened = await openAutomation()
+  expect(reopened.dataset.progressState).toBe('unconfirmed')
   expect(trigger().title).toContain('Inputs 1 pending')
+  expect(trigger().title).not.toContain('Automation')
 })
 
-it('scopes an original scheduled message save to its Session from the mailbox through reopening', async () => {
+it('scopes an original scheduled message save to its Session through reopening, even without an input', async () => {
   const original = composerSession()
   const other = composerSession('agent-2')
   const target = { hostId: original.control.hostId, agentSessionId: original.control.agentSessionId,
@@ -934,36 +942,30 @@ it('scopes an original scheduled message save to its Session from the mailbox th
   useLauncherState.getState().setScheduleDraft(key, { pending })
   const create = vi.spyOn(api.schedule, 'create')
   try {
-    await dom.render(<AgentSessionComposer sessionId={original.id} />)
-    expect(trigger().title).toContain('Automation: Save unconfirmed')
-    expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
-    expect(mailbox().querySelector('[data-automation-view="overview"]')).toBeNull()
-    await toggle('open')
-    expect(mailbox().querySelector('.composer-mailbox__automation-status')?.textContent).toBe('Save unconfirmed')
-    await folder('progress')
-    await vi.waitFor(() => expect(mailbox().querySelector('[data-schedule-id="other-saved-arrangement"]')).not.toBeNull())
-    expect(mailbox().querySelector('[data-automation-view="overview"]')?.textContent).toContain('Scheduled message save unconfirmed')
-    const review = [...mailbox().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Review original request')!
+    await dom.render(workface(original))
+    expect(trigger().title).not.toContain('Automation')
+    expect(document.querySelector('[data-automation-view="overview"]')).toBeNull()
+    const control = await openAutomation()
+    await vi.waitFor(() => expect(control.querySelector('[data-schedule-id="other-saved-arrangement"]')).not.toBeNull())
+    expect(control.querySelector('[data-automation-view="overview"]')?.textContent).toContain('Scheduled message save unconfirmed')
+    const review = [...control.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Review original request')!
     await act(async () => review.click())
-    const request = mailbox().querySelector('.calendar-schedules__original')
+    const request = control.querySelector('.calendar-schedules__original')
     expect(request?.textContent).toContain('Every 20 minutes')
     expect(request?.textContent).toContain(pending.params.prompt)
-    await dom.click('[aria-label="Back to automations"]')
-
-    await toggle('closed')
-    await toggle('open')
-    await folder('progress')
-    expect(mailbox().querySelector('[data-automation-view="overview"]:not([hidden])')?.textContent).toContain('Scheduled message save unconfirmed')
-    expect(trigger().title).toContain('Automation: Save unconfirmed')
+    await clickInAutomation('[aria-label="Back to automations"]')
+    await closeAutomation()
+    const reopened = await openAutomation()
+    expect(reopened.querySelector('[data-automation-view="overview"]:not([hidden])')?.textContent).toContain('Scheduled message save unconfirmed')
     expect(create).not.toHaveBeenCalled()
     expect(dom.draft()).toBe('Keep my draft')
+    await closeAutomation()
 
-    await dom.render(<AgentSessionComposer sessionId={other.id} />)
-    expect(trigger().title).not.toContain('Automation: Save unconfirmed')
-    await toggle('open')
-    await folder('progress')
+    await dom.render(workface(other, false))
+    expect(dom.container.querySelector('.composer')).toBeNull()
+    const second = await openAutomation()
     await vi.waitFor(() => expect(api.schedule.list).toHaveBeenCalledWith({ target: { ...target, agentSessionId: other.control.agentSessionId } }))
-    expect(mailbox().querySelector('[data-automation-view="overview"]')?.textContent).not.toContain('Scheduled message save unconfirmed')
+    expect(second.querySelector('[data-automation-view="overview"]')?.textContent).not.toContain('Scheduled message save unconfirmed')
     expect(useLauncherState.getState().drafts[key]?.schedule?.pending).toEqual(pending)
   } finally {
     await act(async () => useLauncherState.setState(state => {
@@ -975,20 +977,18 @@ it('scopes an original scheduled message save to its Session from the mailbox th
   }
 })
 
-it('retains every progress field and unconfirmed composition through page, close and Composer mode changes with one observer', async () => {
-  vi.useFakeTimers()
+it('retains every progress field and unconfirmed composition through mailbox close, same-target Run, hidden document and Composer changes with one observer', async () => {
   const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   const scheduleList = vi.spyOn(api.schedule, 'list')
   const create = vi.spyOn(api.continuousProgress, 'create')
   const action = vi.spyOn(api.continuousProgress, 'action')
-  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  const original = session()
+  await dom.render(workface(original))
   const mainDrafts = structuredClone(useAppStore.getState().agentComposerDrafts)
   const mainQueues = structuredClone(useAppStore.getState().agentSteerQueues)
-  const control = mailbox().querySelector('.continuous-progress-control')!
-  expect(control).not.toBeNull()
-  expect(control.querySelector('.calendar-schedules')).toBeNull()
-  expect(control.querySelector(progressFormSelector)).toBeNull()
-  await toggle('open'); await folder('progress')
+  expect(document.querySelector('.continuous-progress-control')).toBeNull()
+  vi.useFakeTimers()
+  const control = await openAutomation()
   expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
   const form = await startProgressForm(control)
   await act(async () => form.querySelector<HTMLElement>('[aria-label="Optional task source"] summary')!.click())
@@ -1020,34 +1020,36 @@ it('retains every progress field and unconfirmed composition through page, close
         loopLists: list.mock.calls.length, loopObservers,
         scheduleLists: scheduleList.mock.calls.length, scheduleObservers }) + '\n')
   }
-  await folder('inbox'); await toggle('closed'); await toggle('open'); await folder('progress')
+  await toggle('open'); await folder('inbox'); await toggle('closed')
   await recordForm('page-close')
   expect(control.querySelector(progressFormSelector)).toBe(form)
   const replacement = session()
   replacement.control = { ...replacement.control, run: { runId: 'run-replacement' } }
   await act(async () => useAppStore.setState({ sessions: [replacement] }))
+  await dom.render(workface(replacement, false))
   await recordForm('same-target-run')
-  expect(mailbox().querySelector(progressFormSelector)).toBe(form)
-  await toggle('closed')
-  await dom.render(<AgentSessionComposer sessionId="agent-1" visible={false} />)
-  await recordForm('hidden', false)
-  expect(mailbox().querySelector('.continuous-progress-control')).toBe(control)
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
   expect(control.querySelector(progressFormSelector)).toBe(form)
-  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  await toggle('open'); await folder('progress')
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+  await recordForm('hidden', false)
+  expect(control.querySelector(progressFormSelector)).toBe(form)
+  hidden.mockRestore()
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+  await dom.render(workface(replacement))
   for (let index = 0; index < 3; index++) await dom.click('.composer-tool--mode')
   await recordForm('complete')
   expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
-  expect(mailbox().querySelector(progressFormSelector)).toBe(form)
+  expect(control.querySelector(progressFormSelector)).toBe(form)
   expect(form.querySelector('textarea')).toBe(textarea)
   expect(textarea.value).toBe('未确认续行候选')
   expect([textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection]).toEqual(selection)
   expect(fields.map(field => field.value)).toEqual(values)
   expect(form.querySelector<HTMLInputElement>('[type="checkbox"]')!.checked).toBe(true)
-  // Initial open, two explicit reopens and three visible timer ticks.
-  expect(list).toHaveBeenCalledTimes(6)
-  expect(scheduleList).toHaveBeenCalledTimes(6)
+  // Initial open, one foreground refresh and three visible timer ticks.
+  expect(list).toHaveBeenCalledTimes(5)
+  expect(scheduleList).toHaveBeenCalledTimes(5)
+  await closeAutomation()
+  await observeAutomation(false)
   const target = { hostId: replacement.control.hostId, agentSessionId: replacement.control.agentSessionId,
     providerId: replacement.providerId, workspacePath: replacement.workspacePath }
   for (const call of list.mock.calls) expect(call).toEqual([target])

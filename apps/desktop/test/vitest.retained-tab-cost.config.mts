@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import source from './vitest.mote-context.config.mts'
+import source from './vitest.automation.config.mts'
 
 const root = source.root!
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')

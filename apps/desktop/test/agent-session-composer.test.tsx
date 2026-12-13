@@ -94,6 +94,7 @@ vi.mock('../src/renderer/src/lib/api.js', () => ({
     schedule: { list: vi.fn(async () => ({ schedules: [], executionScope: 'connected-host' })), create: vi.fn() } }
 }))
 
+import { renderScheduleCopy } from '../src/renderer/src/components/automation/AutomationEntry'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer.js'
 import type { AgentComposerProps, ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
@@ -234,12 +235,22 @@ describe('Schedule a copy from the Session Composer', () => {
   const options = 'button[aria-label="Send options"]'
   const idle = () => agentSession({ status: { state: 'running', source: 'run-process', observedAt: 1 } })
 
+  it('renders a nonempty standalone Composer without any scheduling or management control', () => {
+    fixture.state.sessions = [idle()]
+    fixture.state.agentComposerDrafts = { 'agent-1': 'Keep this draft' }
+    const container = document.createElement('div')
+    container.innerHTML = renderToStaticMarkup(<AgentSessionComposer sessionId="agent-1" />)
+    expect(container.querySelector(send)).not.toBeNull()
+    expect(container.querySelector(action)).toBeNull()
+    expect(container.querySelector('.agent-automation-entry, .continuous-progress-control')).toBeNull()
+  })
+
   it.each(['idle', 'working'])('shows one Schedule action beside Send only for a nonempty %s draft', state => {
     fixture.state.sessions = [state === 'working' ? agentSession() : idle()]
     const container = document.createElement('div')
     function render(text: string, readOnly = false) {
       fixture.state.agentComposerDrafts = { 'agent-1': text }
-      container.innerHTML = renderToStaticMarkup(<AgentSessionComposer sessionId="agent-1" readOnly={readOnly} />)
+      container.innerHTML = renderToStaticMarkup(<AgentSessionComposer renderDraftAction={renderScheduleCopy} sessionId="agent-1" readOnly={readOnly} />)
     }
     render('  ')
     expect(container.querySelector(action)).toBeNull()
@@ -281,7 +292,7 @@ describe('Schedule a copy from the Session Composer', () => {
     // Keep the real Composer and its delivery controls, without mounting the unrelated Runtime mailbox.
     async function renderDraft(text: string) {
       fixture.state.agentComposerDrafts = { [session.id]: text }
-      const composer = renderComponentBoundary(AgentSessionComposer, { sessionId: session.id })
+      const composer = renderComponentBoundary(AgentSessionComposer, { sessionId: session.id, renderDraftAction: renderScheduleCopy })
       await act(async () => root.render(<AgentComposer {...composer.props} mailbox={null} aboveInput={null} />))
     }
     await renderDraft('')

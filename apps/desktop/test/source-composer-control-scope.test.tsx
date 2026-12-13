@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { OriginalAutomationEntry } from '../src/renderer/src/components/automation/OriginalAutomationEntry'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox'
 import { api } from '../src/renderer/src/lib/api'
@@ -37,26 +38,34 @@ it('keeps Source editing and queue tools without querying observer-local mail, h
   const mailbox = vi.spyOn(api.sessions, 'inputMailbox')
   const messages = vi.spyOn(api.sessions, 'listMessages')
   const history = vi.spyOn(api.sessions, 'readHistory')
-  const automation = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  const automation = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   const skills = vi.spyOn(api.ui, 'listAgentSkills').mockResolvedValue([])
   const refreshOriginal = vi.fn()
-  await dom.render(<AgentSessionComposer sessionId={owner} source={{ target, session: original, onRefreshTools: refreshOriginal }} />)
+  await dom.render(<>
+    <OriginalAutomationEntry member={target} metadata={undefined} onRefresh={refreshOriginal} />
+    <AgentSessionComposer sessionId={owner} source={{ target, session: original, onRefreshTools: refreshOriginal }} />
+  </>)
   expect(dom.container.querySelector('[aria-label="Message Agent"]')?.getAttribute('contenteditable')).toBe('true')
   await openMailbox('user')
   expect(panel().textContent).toContain('Keep this original queue item')
   await openMailbox('system')
   expect(panel().textContent).toContain('Some message tools are unavailable on this connection')
-  const automationEntry = dom.container.querySelector<HTMLButtonElement>('[aria-label="Automation"]')
-  if (automationEntry) await act(async () => automationEntry.click())
-  expect(automationEntry).not.toBeNull()
-  const disclosure = panel().querySelector<HTMLButtonElement>('[aria-label="View service notice: Automation details unconfirmed"]')
+  expect(panel().querySelector('.agent-automation-entry')).toBeNull()
+  await act(async () => {
+    dom.container.querySelector<HTMLButtonElement>('.agent-automation-entry')!.click()
+    await import('../src/renderer/src/components/automation/AutomationWindow')
+  })
+  const dialog = document.querySelector<HTMLElement>('.automation-window')!
+  expect(dialog.textContent).not.toContain('All automations')
+  const disclosure = dialog.querySelector<HTMLButtonElement>('[aria-label="View service notice: Automation details unconfirmed"]')
   expect(disclosure?.getAttribute('aria-expanded')).toBe('false')
-  const refresh = panel().querySelector<HTMLButtonElement>('.service-disclosure__inline-actions button')
+  const refresh = dialog.querySelector<HTMLButtonElement>('.service-disclosure__inline-actions button')
   expect(refresh?.textContent).toBe('Refresh')
   expect(refresh?.getAttribute('aria-label')).toBe('Refresh original Session')
   await act(async () => refresh!.click())
   expect(refreshOriginal).toHaveBeenCalledOnce()
-  expect(panel().textContent).toContain('Original automation target unconfirmed')
+  expect(dialog.textContent).toContain('Original automation target unconfirmed')
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Close Automation"]')!.click())
   const skill = dom.container.querySelector<HTMLElement>('[aria-label="Choose a skill"]')!
   await act(async () => skill.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
   await vi.waitFor(() => expect(document.body.textContent).toContain('original Skills reader is unconfirmed'))

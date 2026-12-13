@@ -10,6 +10,7 @@ await vi.hoisted(async () => {
   await import('../src/renderer/src/lib/api')
   vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
 })
+import { AutomationEntry } from '../src/renderer/src/components/automation/AutomationEntry'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -107,14 +108,19 @@ it('the real Source Automation entry uses the shared control and original Sessio
     expect(retainedBeforeDispatch).toMatchObject({ kind: 'create', dispatch: 'started', input })
     return await create(input)
   })
-  await dom.render(<AgentSessionComposer sessionId={f.owner} source={{ target: f.target, originalProgress }} visible />)
-  const mailbox = dom.container.querySelector<HTMLElement>('.composer-mailbox')!, opened = new Event('toggle')
-  Object.defineProperty(opened, 'newState', { value: 'open' })
-  await act(async () => mailbox.dispatchEvent(opened))
-  const entry = mailbox.querySelector<HTMLButtonElement>('[aria-label="Automation"]')
-  expect(entry, 'The original Source retains its shared Automation entry without borrowing an observer Session.').not.toBeNull()
-  await act(async () => entry!.click())
-  const form = dom.container.querySelector<HTMLFormElement>('form[aria-label="Continuous progress setup"]')!
+  const read = vi.spyOn(originalProgress.port, 'list')
+  await dom.render(<>
+    <AutomationEntry name={originalProgress.label ?? originalProgress.target.agentSessionId} source={{ scope: f.owner, original: originalProgress }} />
+    <AgentSessionComposer sessionId={f.owner} source={{ target: f.target }} visible />
+  </>)
+  expect(read).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.composer-mailbox .agent-automation-entry')).toBeNull()
+  await act(async () => {
+    dom.container.querySelector<HTMLButtonElement>('.agent-automation-entry')!.click()
+    await import('../src/renderer/src/components/automation/AutomationWindow')
+  })
+  const form = document.querySelector<HTMLFormElement>('.automation-window form[aria-label="Continuous progress setup"]')!
+  expect(document.querySelector('.automation-window')!.textContent).not.toContain('All automations')
   expect(form).not.toBeNull()
   await act(async () => {
     const prompt = form.querySelector<HTMLTextAreaElement>('textarea')!

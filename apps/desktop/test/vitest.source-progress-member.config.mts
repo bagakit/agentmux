@@ -10,7 +10,7 @@ const mutations: Record<string, [string, string, string]> = {
   'main-ack-tail': ['apps/desktop/src/main/space-mount-ipc.ts', 'if (spaceMountMemberCallHasReceipt(original, result))', 'if (false)'],
   'renderer-ack-tail': ['apps/desktop/src/renderer/src/lib/space-mount-api.ts', 'if (!spaceMountMemberCallHasReceipt(method, reply)) requestSignal?.throwIfAborted()', 'requestSignal?.throwIfAborted()'],
   'carrier-ack-tail': ['apps/desktop/src/main/space-member-surface.ts', 'const rpc = isSpaceMemberNativeWrite(method) ? ports.retainedRpc ?? ports.rpc : ports.rpc', 'const rpc = ports.rpc'],
-  'drop-original-progress': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'originalProgress={!readOnly ? source?.originalProgress : undefined}', 'originalProgress={undefined}'],
+  'drop-original-progress': ['apps/desktop/src/renderer/src/components/automation/AutomationWindow.tsx', 'return original ? <ContinuousProgressControl', 'return false ? <ContinuousProgressControl'],
   'drop-original-image': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'retainImage: source.retainImage ?? originalImageRetentionUnavailable', 'retainImage: originalImageRetentionUnavailable'],
   'drop-original-image-scope': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', '...(source ? [source.target] : [])', '...[]'],
   'drop-original-mail': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'originalMail={source?.originalMail}', 'originalMail={undefined}'],

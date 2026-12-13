@@ -4,6 +4,7 @@ import './helpers/mailbox-note-execution-fence'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { parseAgentInputMailboxPage } from '@agentmux/core/agent-input-mailbox'
+import { AutomationEntry } from '../src/renderer/src/components/automation/AutomationEntry'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -35,8 +36,20 @@ async function search(value: string) {
   await act(async () => query().closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
   await flush()
 }
-async function open() {
-  await dom.render(<AgentSessionComposer sessionId={session.id} />)
+const automation = () => document.querySelector<HTMLElement>('.automation-window')!
+async function openAutomation() {
+  const entry = dom.container.querySelector<HTMLButtonElement>('.agent-automation-entry')!
+  await act(async () => {
+    entry.click()
+    await import('../src/renderer/src/components/automation/AutomationWindow')
+  })
+  await flush()
+  return entry
+}
+const showOverview = () => click(automation().querySelector('.automation-window__target > header .automation-button'))
+const showSession = () => click(automation().querySelector('[aria-label="Back to session"]'))
+async function open(withHeader = false) {
+  await dom.render(<>{withHeader && <AutomationEntry session={session} />}<AgentSessionComposer sessionId={session.id} /></>)
   const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: 'open' })
   await act(async () => panel().dispatchEvent(event))
   await flush()
@@ -52,7 +65,7 @@ beforeEach(() => {
   vi.spyOn(api.sessions, 'messageEvents').mockImplementation(async (reference, query) => notificationEvents(reference, query))
   vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('Reading must not dispatch input'))
   vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
   useAppStore.setState({ timelines: {}, noticeReadReceipts: {}, agentComposerHistory: {}, agentSteerQueues: {},
     agentComposerDrafts: { [session.id]: 'Keep my draft' }, agentSteerInFlight: {}, mailboxNotificationIntents: {}, mailboxNotificationFeedback: {}, mailboxNotificationHistory: {} })
@@ -247,10 +260,10 @@ it('keeps journal detail selected while editing its original local pending item'
 })
 
 it('keeps the three message paths distinct from Automation and retains its unsaved form on return', async () => {
-  const progressRead = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  const progressRead = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   const create = vi.spyOn(api.continuousProgress, 'create'), action = vi.spyOn(api.continuousProgress, 'action')
   vi.spyOn(api.schedule, 'list').mockRejectedValue(new Error('Calendar source unavailable'))
-  await open()
+  await open(true)
   const labels = () => [...panel().querySelectorAll('.composer-mailbox__folder-label')].map(node => node.textContent)
   expect(labels()).toEqual(['Inputs', 'Agent messages', 'Notices'])
   await click(panel().querySelector('[id$="-agents-tab"]'))
@@ -261,50 +274,52 @@ it('keeps the three message paths distinct from Automation and retains its unsav
   expect(panel().querySelector('[role="tablist"]')).toBeNull()
   await click(panel().querySelector('[aria-label="Back to Agent messages"]'))
   await click(panel().querySelector('[id$="-outbox-tab"]'))
-  expect(panel().querySelector('[aria-label="Automation"] [data-semantic-icon="object.automation"]')?.getAttribute('data-semantic-icon')).toBe('object.automation')
-  await click(panel().querySelector('[aria-label="Automation"]'))
-  expect(panel().querySelector('[role="tablist"]')).toBeNull()
-  expect(panel().textContent).not.toContain('Personal calendar')
-  expect(panel().textContent).toContain('Calendar source unavailable')
-  expect(panel().textContent).toContain('Retry arrangements')
-  expect(panel().textContent).not.toContain('Reading arrangements…')
-  await click(panel().querySelector('.calendar-schedules__heading button'))
-  await click(panel().querySelector('input[type="radio"][value="progress"]'))
-  const interval = panel().querySelector<HTMLInputElement>('[aria-label="Continuous progress setup"] input[type="number"]')!
+  expect(panel().querySelector('.agent-automation-entry, .continuous-progress-control')).toBeNull()
+  expect(progressRead).not.toHaveBeenCalled()
+  expect(api.schedule.list).not.toHaveBeenCalled()
+  await openAutomation()
+  expect(automation().textContent).not.toContain('Personal calendar')
+  expect(automation().textContent).toContain('Calendar source unavailable')
+  expect(automation().textContent).toContain('Retry arrangements')
+  expect(automation().textContent).not.toContain('Reading arrangements…')
+  await click(automation().querySelector('.calendar-schedules__heading button'))
+  await click(automation().querySelector('input[type="radio"][value="progress"]'))
+  const interval = automation().querySelector<HTMLInputElement>('[aria-label="Continuous progress setup"] input[type="number"]')!
   await type(interval, '23')
   const count = progressRead.mock.calls.length
-  await click(panel().querySelector('[aria-label="Back to messages"]'))
+  await showOverview()
+  expect(document.activeElement).toBe(automation().querySelector('[aria-label="Back to session"]'))
   expect(panel().querySelector('[id$="-outbox-tab"]')?.getAttribute('aria-selected')).toBe('true')
-  await click(panel().querySelector('[id$="-user-tab"]'))
-  await click(panel().querySelector('[aria-label="Automation"]'))
-  expect(panel().querySelector('[aria-label="Continuous progress setup"] input[type="number"]')).toBe(interval)
+  await showSession()
+  expect(document.activeElement).toBe(automation().querySelector('.automation-window__target > header .automation-button'))
+  expect(automation().querySelector('[aria-label="Continuous progress setup"] input[type="number"]')).toBe(interval)
   expect(interval.value).toBe('23')
-  expect(progressRead).toHaveBeenCalledTimes(count)
+  expect(progressRead).toHaveBeenCalledTimes(count + 1)
   expect(create).not.toHaveBeenCalled(); expect(action).not.toHaveBeenCalled()
   expect(dom.draft()).toBe('Keep my draft')
 })
 
 it('keeps the static Automation object distinct from its observed progress status', async () => {
-  const progressRead = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  const progressRead = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
-  await open()
-  const entry = panel().querySelector<HTMLButtonElement>('[aria-label="Automation"]')!
+  await open(true)
+  const entry = await openAutomation()
   const icon = entry.querySelector('svg')!
   expect(icon.getAttribute('data-semantic-icon')).toBe('object.automation')
   expect(icon.getAttribute('width')).toBe('14'); expect(icon.getAttribute('height')).toBe('14')
   expect(icon.getAttribute('aria-hidden')).toBe('true'); expect(entry.querySelector('[data-icon-animation]')).toBeNull()
-  const status = document.getElementById(entry.getAttribute('aria-describedby')!)!
+  const status = automation().querySelector('.automation-window__status')!
   expect(status.textContent).toBe('Not set up')
   for (const [state, label] of [['active', 'Running'], ['paused', 'Paused'], ['unconfirmed', 'Status unknown']] as const) {
-    progressRead.mockResolvedValue([{ loopId: 'observed-loop', hostId: session.hostId, agentSessionId: session.id,
+    progressRead.mockResolvedValue({ loops: [{ loopId: 'observed-loop', hostId: session.hostId, agentSessionId: session.id,
       providerId: session.providerId, workspacePath: session.workspacePath, intervalMs: 60_000, prompt: 'Keep the original task.', nextCheckAt: 60_000,
-      status: state === 'active' ? 'active' : 'paused', ...(state === 'unconfirmed' ? { lastOutcome: 'unknown' as const } : {}) }])
+      status: state === 'active' ? 'active' : 'paused', ...(state === 'unconfirmed' ? { lastOutcome: 'unknown' as const } : {}) }] })
     await act(async () => document.dispatchEvent(new Event('visibilitychange')))
     await flush()
     expect(entry.querySelector('svg')).toBe(icon)
     expect(status.textContent).toBe(label); expect(status.getAttribute('data-status')).toBe(state)
     const trigger = dom.container.querySelector('.composer__mailbox')!
-    expect(trigger.getAttribute('aria-label')).toContain('Automation: ' + label)
+    expect(trigger.getAttribute('aria-label')).not.toContain('Automation')
     expect(trigger.querySelector('.composer-mailbox__progress')).toBeNull()
   }
   expect(dom.draft()).toBe('Keep my draft'); expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
@@ -316,50 +331,33 @@ it('stops the calendar display clock when Automation is hidden while retaining b
   const activeClocks = () => displayClocks().filter(timer => !cleared.mock.calls.some(([stopped]) => stopped === timer))
   const scheduleRead = vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
   const create = vi.spyOn(api.schedule, 'create'), startProgress = vi.spyOn(api.continuousProgress, 'create')
-  await open()
+  await open(true)
   expect(activeClocks()).toHaveLength(0)
-  await click(panel().querySelector('[aria-label="Automation"]'))
+  await openAutomation()
   expect(activeClocks()).toHaveLength(1)
   const firstClock = activeClocks()[0], initialReads = scheduleRead.mock.calls.length
   expect(initialReads).toBeGreaterThan(0)
-  await click(panel().querySelector('.calendar-schedules__heading button'))
-  const message = panel().querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!
+  await click(automation().querySelector('.calendar-schedules__heading button'))
+  const message = automation().querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!
   await type(message, 'Retain this unsaved calendar message')
-  const progress = panel().querySelector<HTMLInputElement>('input[type="radio"][value="progress"]')!
+  const progress = automation().querySelector<HTMLInputElement>('input[type="radio"][value="progress"]')!
   await click(progress)
-  const interval = panel().querySelector<HTMLInputElement>('[aria-label="Continuous progress setup"] input[type="number"]')!
+  const interval = automation().querySelector<HTMLInputElement>('[aria-label="Continuous progress setup"] input[type="number"]')!
   await type(interval, '23')
   const retained = () => {
-    expect(panel().querySelector('[aria-label="Continuous progress setup"] input[type="number"]')).toBe(interval)
-    expect(panel().querySelector('[aria-label="Arranged message"]')).toBe(message)
+    expect(automation().querySelector('[aria-label="Continuous progress setup"] input[type="number"]')).toBe(interval)
+    expect(automation().querySelector('[aria-label="Arranged message"]')).toBe(message)
     expect(interval.value).toBe('23'); expect(message.value).toBe('Retain this unsaved calendar message')
     expect(progress.checked).toBe(true)
   }
-  await click(panel().querySelector('[aria-label="Back to messages"]'))
+  await showOverview()
   expect(cleared).toHaveBeenCalledWith(firstClock)
   expect(activeClocks()).toHaveLength(0); retained()
-  await click(panel().querySelector('[aria-label="Automation"]'))
-  expect(activeClocks()).toHaveLength(1); retained()
-  expect(scheduleRead).toHaveBeenCalledTimes(initialReads)
-  const reopenedClock = activeClocks()[0]
-  const toggle = async (state: string) => {
-    await act(async () => {
-      for (const type of ['beforetoggle', 'toggle']) {
-        const event = new Event(type)
-        Object.defineProperty(event, 'newState', { value: state })
-        panel().dispatchEvent(event)
-      }
-    })
-    await flush()
-  }
-  await toggle('closed')
-  expect(cleared).toHaveBeenCalledWith(reopenedClock)
-  expect(activeClocks()).toHaveLength(0); retained()
-  await toggle('open')
-  expect(activeClocks()).toHaveLength(0)
-  await click(panel().querySelector('[aria-label="Automation"]'))
+  await showSession()
   expect(activeClocks()).toHaveLength(1); retained()
   expect(scheduleRead).toHaveBeenCalledTimes(initialReads + 1)
+  await click(automation().querySelector('[aria-label="Close Automation"]'))
+  expect(activeClocks()).toHaveLength(0)
   expect(create).not.toHaveBeenCalled(); expect(startProgress).not.toHaveBeenCalled()
   expect(dom.draft()).toBe('Keep my draft')
 })
@@ -379,18 +377,15 @@ it('lets IME own Escape and returns ordinary mailbox Escape to its original trig
 })
 
 it('returns from Automation to the original journal detail and reading position with a usable focus path', async () => {
-  await open(); await click(rows().find(row => row.textContent?.includes('Mercury · 核对')))
+  await open(true); await click(rows().find(row => row.textContent?.includes('Mercury · 核对')))
   const key = panel().querySelector<HTMLElement>('.composer-mailbox__detail[data-record-key]')!.dataset.recordKey
   content().scrollTop = 47
-  const entry = panel().querySelector<HTMLButtonElement>('[aria-label="Automation"]')!
-  await act(async () => entry.focus()); await click(entry)
-  const back = panel().querySelector<HTMLButtonElement>('[aria-label="Back to messages"]')!
-  expect(document.activeElement).toBe(back)
-  await click(back)
+  const entry = await openAutomation()
+  await click(automation().querySelector('[aria-label="Close Automation"]'))
+  await vi.waitFor(() => expect(document.activeElement).toBe(entry))
   expect(panel().querySelector<HTMLElement>('.composer-mailbox__detail[data-record-key]')?.dataset.recordKey).toBe(key)
   expect(panel().querySelector('.log-turn__body')?.textContent).toContain('原文末尾仍然可读。')
   expect(content().scrollTop).toBe(47)
-  expect(document.activeElement).toBe(panel().querySelector('[aria-label="Automation"]'))
   expect(dom.draft()).toBe('Keep my draft')
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
 })
