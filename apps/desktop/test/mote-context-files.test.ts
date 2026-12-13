@@ -122,6 +122,11 @@ it('creates distinct short Topic and Mote entry points and delivers them even wh
     await h.owner.setWikiEnabled(h.workspace, topic.id, false)
     const prepared = await h.owner.prepareAgent(h.workspace, topic.id, { providerId: 'codex', sessionId: 'new-' + mote })
     expect(preparedContext(prepared)).toContain(expected)
+    if (mote) {
+      expect(preparedContext(prepared).split('mote --skill')).toHaveLength(2)
+      expect(expected).toContain('"$AGENTMUX_CLI" --skill')
+      expect(expected).toContain('[MEMORY.md](./MEMORY.md)')
+    }
     expect(preparedContext(prepared)).toMatch(/Original AGENTS.md \(version [0-9a-f]{16}; loaded for this new Session only\)/)
     expect(preparedContext(prepared)).toContain('Topic Wiki injection is disabled')
     expect(prepared.prompt).toContain('Inspect .agents/ to discover collaborators.')
@@ -214,7 +219,8 @@ it.each([
     expect(text).not.toContain(goalRoleGuidanceContract())
     expect(text).not.toContain('## Executor responsibilities')
     expect(text).not.toContain('## Management responsibilities')
-    expect(text).toContain('"$AGENTMUX_CLI" ' + kind + ' --skill')
+    // The standalone Mote file points at discovery. The launch below supplies its exact module.
+    expect(text).toContain(kind === 'mote' ? '"$AGENTMUX_CLI" --skill' : '"$AGENTMUX_CLI" topic --skill')
   }
   const originalTopic = await readFile(join(topic.physicalDirectoryPath!, 'topic.md'))
   const originalWiki = await readFile(join(topic.physicalDirectoryPath!, '.agentmux/topic-wiki.md'))
@@ -251,7 +257,7 @@ it.each([
       expect(system).toContain('mote playbook pmo')
       expect(system).toContain('Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope')
       expect(system).toContain('Check the original and later decisions. Skip withdrawn methods. Hold conflicts.')
-      if (!custom) expect(system).toContain('for environment understanding, identity and task consistency, main-Agent/member responsibilities, active memory and method improvement, ideas and own-task reminders.')
+      if (!custom) expect(system.split('mote --skill')).toHaveLength(2)
       expect(system).not.toContain('"$AGENTMUX_CLI" topic --skill')
     } else {
       expect(system).not.toContain('Knowledge for Mote')
@@ -478,7 +484,7 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(blank.system).toContain('mote --skill'); expect(blank.system).toContain('mote playbook pmo')
       expect(blank.system).toContain('Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope')
       expect(blank.system).toContain('Check the original and later decisions. Skip withdrawn methods. Hold conflicts.')
-      expect(blank.system).toContain('for environment understanding, identity and task consistency, main-Agent/member responsibilities, active memory and method improvement, ideas and own-task reminders.')
+      expect(blank.system.split('mote --skill')).toHaveLength(2)
       expect(blank.system).not.toContain('## Remember at useful moments')
       expect(blank.system).not.toContain('## Agree on the work')
       expect(blank.system).not.toContain(goalRoleGuidanceContract())

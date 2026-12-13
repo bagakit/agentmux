@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process'
+import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { mkdtemp, readFile, realpath, rename, rm, unlink, mkdir, lstat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   AgentMuxClient,
@@ -35,7 +35,7 @@ type Internals = {
     list(): Promise<CtxmuxAdapterRun[]>
     status(runId: string): Promise<CtxmuxAdapterRun>
     prepareStop(runId: string): Promise<{ daemonInstance: string; operationKey: string; runId: string }>
-    stop(input: { runId: string }): Promise<void>
+    stop(input: { runId: string }): Promise<{ disposition: 'graceful'; run: CtxmuxAdapterRun }>
   }
 }
 
@@ -56,8 +56,11 @@ async function fixture() {
   const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', path, kind: 'folder' }
   const topics = new ScratchTopics()
   const template = new AgentProviderRegistry().get('codex')
+  // This fixture delivers launch and resume arguments through the terminal only.
+  const { providerFork: _fork, nativeConversationInput: _nativeInput, asyncQuestionReply: _questionReply,
+    followUpPrompts: _followUpPrompts, ...capabilities } = template.catalog.capabilities
   const providers = ['soul-fixture-a', 'soul-fixture-b'].map(id => defineAgentProvider({
-    catalog: { ...template.catalog, id, label: id, executable: id, expectedProcess: id,
+    catalog: { ...template.catalog, capabilities: { ...capabilities, permission: 'observe' }, id, label: id, executable: id, expectedProcess: id,
       hookStrategy: { kind: 'none' }, readySignal: { kind: 'foreground-process', expectedProcess: id } },
     hook: { rules: [], eventNameSource: { kind: 'payload', payloadKey: 'hook_event_name' } },
     buildArgs: (prompt, args) => [...args, prompt],
@@ -84,6 +87,10 @@ async function fixture() {
     runs.set(run.runId, run)
     return run
   }
+  Object.assign(inner.kernel, {
+    creationRuntimeIdentity: () => ({ runtimeId: 'isolated-soul-runtime', instanceId: 'isolated-soul-adapter', buildIdentity: 'fixture', protocolVersion: 1 }),
+    startPrepared: (input: StartInput, operationKey: string) => inner.kernel.start({ ...input, operationKey })
+  })
   inner.kernel.list = async () => [...runs.values()]
   inner.kernel.status = async id => {
     const run = runs.get(id)
@@ -91,7 +98,11 @@ async function fixture() {
     return run
   }
   inner.kernel.prepareStop = async runId => ({ daemonInstance: 'isolated-soul-adapter', operationKey: `stop-${runId}`, runId })
-  inner.kernel.stop = async operation => { runs.delete(operation.runId) }
+  inner.kernel.stop = async operation => {
+    const run = runs.get(operation.runId)!
+    runs.delete(operation.runId)
+    return { disposition: 'graceful', run: { ...run, state: { type: 'exited', code: 0, signal: null } } }
+  }
   const stop = vi.spyOn(core, 'stopAgent')
   const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Isolated fixture' }],
     executors: Object.fromEntries(providers.map(provider => [provider.id, { label: provider.label, providerId: provider.id,
@@ -124,7 +135,7 @@ it('delivers the new primary knowledge defaults once through RuntimeController a
   expect(h.starts[0]!.cwd).toBe(primary.physicalDirectoryPath!)
   expect(delivered).toContain(DEFAULT_MOTE_SOUL)
   expect(delivered).toContain(DEFAULT_PMO_TEAMS_TOPIC_WIKI)
-  expect(delivered).toContain('Read back a saved change before saying it is remembered.')
+  expect(delivered).toContain('Use finish receipts for the save')
   expect(delivered.split(MOTE_COORDINATION_ROLE)).toHaveLength(2)
   const boundary = delivered.indexOf('</amux>')
   expect(boundary).toBeGreaterThan(-1)
@@ -148,13 +159,13 @@ it('delivers saved SOUL through the product controller and actual Core envelope 
   expect(h.starts).toHaveLength(1)
   expect(h.starts[0]!.cwd).toBe(directory)
   const delivered = h.starts[0]!.args.at(-1)!
-  expect(delivered).toContain(`<amux from="amux">`)
-  expect(delivered).toContain(`Mote personality from SOUL.md (version ${current.soul!.version})`)
+  expect(parseAgentMuxMessagePrefix(delivered)?.body).toContain('Coordinate Project A and its delivery Topic.')
+  expect(delivered).toContain(`Mote personality from SOUL.md (version ${current.soul!.version}; loaded for this new Session only)`)
   expect(delivered).toContain(`Your persistent Mote identity is ${moteId}`)
   expect(delivered).toContain('across Projects and Topics through the available AgentMux capabilities')
   expect(delivered).toContain(soulOne)
   expect(delivered).toContain('Current user instructions, authorization, actual capabilities')
-  expect(delivered).toContain('Choose how to organize your knowledge and durable notes')
+  expect(delivered).toContain('Preserve existing files, references, outcomes and collaborator notes')
   expect(delivered.indexOf('</amux>')).toBeGreaterThan(-1)
   expect(delivered.slice(delivered.indexOf('</amux>'))).toContain('Coordinate Project A and its delivery Topic.')
 
@@ -202,7 +213,8 @@ it('recovers the same native Session and home without pretending the edited SOUL
   expect(resumed).toMatchObject({ kind: 'resumed', session: { id: first.session.id, workspacePath: firstStart.cwd } })
   expect(h.core.agentSession(first.session.id).nativeHandle).toEqual({ kind: 'provider', providerId: stored.providerId, sessionId: 'original-native-session' })
   expect(h.starts).toHaveLength(2)
-  expect(h.starts[1]).toMatchObject({ cwd: firstStart.cwd, args: ['--resume', 'original-native-session'] })
+  expect(h.starts[1]!.cwd).toBe(firstStart.cwd)
+  expect(h.starts[1]!.args.slice(-2)).toEqual(['--resume', 'original-native-session'])
   expect(read).not.toHaveBeenCalled()
   expect(h.starts[0]).toEqual(firstStart)
   expect(await h.topics.read(h.workspace, moteId)).toMatchObject({ id: moteId,
@@ -215,7 +227,9 @@ it('migrates the original Mote while actual Core recovery keeps its saved cwd an
   const created = await h.topics.ensureMote(h.workspace, moteId)
   const canonical = created.physicalDirectoryPath!
   const original = join(h.workspace.path, created.directoryPath)
-  // Prepare an actual legacy filesystem home before the first product launch.
+  // Moving the working directory must retain its already published identity.
+  const identityDirectoryPath = created.identityDirectoryPath!
+  expect(identityDirectoryPath).toBe(canonical)
   await rename(canonical, original)
   const soul = await readFile(join(original, MOTE_SOUL_PATH), 'utf8')
   const first = await h.launch(moteId, 'pre-migration-session', 'Keep my original Mote and execution context.')
@@ -226,18 +240,14 @@ it('migrates the original Mote while actual Core recovery keeps its saved cwd an
   const nativeHandle = { kind: 'provider' as const, providerId: stored.providerId, sessionId: 'pre-migration-native-session' }
   await h.inner.registry.put({ ...stored, nativeHandle }, stored.run)
 
-  // Exercise the original native implementation without requiring packaged App resources.
-  const helperPath = join(h.root, 'workspace-move')
-  execFileSync('xcrun', ['clang', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-    resolve(import.meta.dirname, '../native/workspace-move.c'), '-o', helperPath])
-  const migrated = await migrateTopicDirectories({ home: h.root, execute: true, helperPath })
+  const migrated = await migrateTopicDirectories({ home: h.root, execute: true })
   expect(migrated).toMatchObject({ success: true, objects: [{
-    id: moteId, state: 'migrated', sourcePath: original, destinationPath: canonical, identityDirectoryPath: original
+    id: moteId, state: 'migrated', sourcePath: original, destinationPath: canonical, identityDirectoryPath
   }] })
   expect((await lstat(original)).isSymbolicLink()).toBe(true)
   expect(await readFile(join(original, MOTE_SOUL_PATH), 'utf8')).toBe(soul)
   expect(await h.topics.read(h.workspace, moteId)).toMatchObject({
-    id: moteId, physicalDirectoryPath: canonical, identityDirectoryPath: original
+    id: moteId, physicalDirectoryPath: canonical, identityDirectoryPath
   })
   expect(h.core.agentSession(first.session.id).workspacePath).toBe(original)
   const prepare = vi.spyOn(h.topics, 'prepareAgent')
@@ -254,7 +264,8 @@ it('migrates the original Mote while actual Core recovery keeps its saved cwd an
   const recovery = h.controller.recoverSession(first.session.control, h.config, undefined, 'resume-original-directory')
   await expect(recovery).resolves.toMatchObject({ kind: 'resumed', session: { id: first.session.id, workspacePath: original } })
   expect(h.starts).toHaveLength(2)
-  expect(h.starts[1]).toMatchObject({ cwd: original, args: ['--resume', nativeHandle.sessionId] })
+  expect(h.starts[1]!.cwd).toBe(original)
+  expect(h.starts[1]!.args.slice(-2)).toEqual(['--resume', nativeHandle.sessionId])
   expect(h.core.agentSession(first.session.id).nativeHandle).toEqual(nativeHandle)
   expect(prepare).not.toHaveBeenCalled()
   expect(h.stop).not.toHaveBeenCalled()
@@ -290,14 +301,20 @@ it('isolates personalities and exposes a new-launch file failure while preservin
   expect(h.starts[2]!.args.at(-1)).not.toContain('Mote personality')
   expect(h.starts[2]!.args.at(-1)).not.toContain(soulA)
   expect(h.starts[2]!.args.at(-1)).not.toContain(soulB)
-  // A path exists but cannot be read as a regular SOUL file. This fails before any new Run starts.
+  // An unreadable SOUL is reported on launch. Neither persona can be substituted.
   const damagedPath = join(moteA.physicalDirectoryPath!, MOTE_SOUL_PATH)
   await unlink(damagedPath); await mkdir(damagedPath)
-  await expect(h.launch(moteA.id, 'not-created', 'New launch.')).rejects.toThrow(/SOUL\.md/)
-  expect(h.starts).toHaveLength(3)
+  const partial = await h.launch(moteA.id, 'partial-context', 'New launch.')
+  expect(h.starts).toHaveLength(4)
+  const wire = h.starts[3]!.args.at(-1)!
+  expect(wire).toContain('SOUL.md:')
+  expect(wire).not.toContain(soulA)
+  expect(wire).not.toContain(soulB)
+  expect(wire).not.toContain(MOTE_COORDINATION_ROLE)
+  expect(partial.session.workspacePath).toBe(moteA.physicalDirectoryPath)
   expect(h.stop).not.toHaveBeenCalled()
   expect((await h.core.statusAgent(healthy.session.id)).run).toMatchObject({ runId: healthy.session.control.run.runId, state: 'running' })
-  expect(h.core.agentSessions().map(session => session.agentSessionId)).toEqual(['healthy-a', 'healthy-b', 'ordinary-session'])
+  expect(h.core.agentSessions().map(session => session.agentSessionId)).toEqual(['healthy-a', 'healthy-b', 'ordinary-session', 'partial-context'])
   expect(await h.controller.recoverSession(healthy.session.control, h.config, undefined, 'healthy-despite-soul-load-failure'))
     .toMatchObject({ kind: 'reattachable', session: { id: healthy.session.id, control: healthy.session.control } })
   expect(h.stop).not.toHaveBeenCalled()

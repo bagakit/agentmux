@@ -26,11 +26,11 @@ describe('PMO teams topic role contract', () => {
 
     expect(prepared.snapshot.wiki?.content).toBe(DEFAULT_PMO_TEAMS_TOPIC_WIKI)
     expect(prepared.prompt).toContain(MOTE_COORDINATION_ROLE)
-    expect(prepared.prompt).toContain('original MOTE.md main conversation binding')
-    expect(prepared.prompt).toContain('Members carry out their authorized assignments')
+    expect(prepared.prompt).toMatch(/whoami.*exact workface.*saved Main binding in MOTE\.md/u)
+    expect(prepared.prompt).toContain('Members report through their original assignments')
     expect(prepared.prompt).toContain('mote --skill')
     expect(prepared.prompt).toContain('mote playbook pmo')
-    expect(prepared.prompt).toContain('never supply human goal confirmation or result acceptance')
+    expect(prepared.prompt).toContain('Never confirm or accept for the user')
   })
 
   it('injects the same role discovery for a fresh custom Mote without appointing every member', async () => {
@@ -44,9 +44,9 @@ describe('PMO teams topic role contract', () => {
     expect(prepared.prompt).toContain(MOTE_COORDINATION_ROLE)
     expect(prepared.prompt).toContain('mote playbook pmo')
     expect(prepared.prompt).toContain('goal --skill')
-    expect(prepared.prompt).toContain('An unknown binding does not appoint a main Agent')
-    expect(prepared.prompt).toContain('Follow authorized work through delivery')
-    expect(prepared.prompt).toContain('never blindly create or resend')
+    expect(prepared.prompt).toContain('An unknown binding or shared identity grants no role')
+    expect(prepared.prompt).toContain('proactively reuse a suitable member')
+    expect(prepared.prompt).toContain('Check uncertain receipts before retrying')
     // The methods live in the local playbook, rather than every fresh discussion.
     expect(prepared.prompt).not.toContain('agent rename --derived')
     expect(prepared.prompt).not.toContain('initial-instruction path')

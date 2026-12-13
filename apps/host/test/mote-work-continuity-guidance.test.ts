@@ -91,7 +91,7 @@ it('the original managed FutureIntent freezes one actionable sentence and the ex
   expect(userContent).not.toContain('\n')
   expect(systemContext).toContain(MOTE_SUPERVISION_GUIDANCE)
   expect(systemContext).toContain('space mote dialogue supervision read --help')
-  expect(systemContext).toContain('amux mote playbook team')
+  expect(systemContext!.split('amux mote playbook team')).toHaveLength(2)
   const { hostId, workspaceId, workspacePath } = f.target.expectedResource
   expect(systemContext).toContain('Original Mote Space: ' + f.target.spaceId)
   expect(systemContext).toContain('Original Zone: ' + f.target.zoneId)
