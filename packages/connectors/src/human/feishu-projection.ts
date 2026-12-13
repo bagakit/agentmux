@@ -50,6 +50,7 @@ export function nativeMarks(value: unknown, inherited?: FeishuStyle['marks']) {
   const marks = new Set<NonNullable<FeishuStyle['marks']>[number]>(inherited)
   if (Array.isArray(value)) for (const mark of value) {
     if (mark === 'bold' || mark === 'italic' || mark === 'underline' || mark === 'code') marks.add(mark)
+    if (mark === 'inline_code') marks.add('code')
     if (mark === 'lineThrough' || mark === 'strikethrough' || mark === 'strike') marks.add('strike')
   }
   return marks

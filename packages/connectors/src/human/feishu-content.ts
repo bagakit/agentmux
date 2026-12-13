@@ -72,9 +72,20 @@ function postContent(value: unknown) {
   return Array.isArray(value) && value.some(row => Array.isArray(row) ? row.some(postLeaf) : postLeaf(row))
 }
 
+function postBody(value: unknown) {
+  if (!object(value)) return value
+  if (postContent(value.content_v2)) return value.content_v2
+  if (postContent(value.content) || !nonblank(value.text)) return value.content
+  return value.text
+}
+
+function postFiles(value: unknown) {
+  return object(value) && Array.isArray(value.file_attachments) ? value.file_attachments.filter(object) : []
+}
+
 function postVariant(value: unknown): value is Node | unknown[] | string {
-  return object(value) ? nonblank(value.title) || postContent(value.content_v2) || postContent(value.content)
-    : postContent(value)
+  return postContent(postBody(value)) || object(value) && (nonblank(value.title) ||
+    postFiles(value).some(file => resourceKey(file.file_key ?? file.key)))
 }
 
 function attachment(node: Node, kind: MediaKind, out: FeishuProjection) {
@@ -87,9 +98,7 @@ function attachment(node: Node, kind: MediaKind, out: FeishuProjection) {
 function projectPost(body: Node, out: FeishuProjection) {
   const root = object(body.post) ? body.post : body
   const post = localized(root, postVariant) ?? root
-  const content = object(post)
-    ? postContent(post.content_v2) ? post.content_v2 : post.content
-    : post
+  const content = postBody(post)
   if (object(post) && nonblank(post.title)) {
     out.text(post.title, { role: 'title' })
     if (postContent(content)) out.separate()
@@ -108,7 +117,7 @@ function projectPost(body: Node, out: FeishuProjection) {
       case 'at': {
         const key = line(value.user_id ?? value.id)
         const name = line(value.user_name ?? value.name) || out.labels.get(key) || key
-        if (name) out.text(mention(name), style)
+        if (name) out.text(mention(name), out.rich === 'styled' ? { ...style, role: 'mention' } : undefined)
         return
       }
       case 'md': case 'markdown': case 'lark_md': return projectFeishuMarkdown(caption, out, style)
@@ -123,16 +132,23 @@ function projectPost(body: Node, out: FeishuProjection) {
       default: out.text(value.un_escape === true && !out.collecting ? cardEntities(caption) : caption, style)
     }
   }
-  if (object(post) && post.tag === 'table') return projectFeishuCard(post, out)
-  if (!Array.isArray(content)) inline(content)
+  if (object(post) && post.tag === 'table') projectFeishuCard(post, out)
+  else if (!Array.isArray(content)) inline(content)
   else content.forEach((row, i) => {
     if (i) out.text('\n')
     if (Array.isArray(row)) row.forEach(inline)
     else inline(row)
   })
-  if (object(post) && Array.isArray(post.file_attachments)) {
-    for (const file of post.file_attachments) if (object(file))
-      out.media(file.file_key ?? file.key, 'file', line(file.file_name ?? file.name))
+  // The selected translation and its wrappers can each carry standalone
+  // attachments. A key repeated on the wrapper still names one file.
+  const files = new Set<string>()
+  for (const owner of new Set([post, root, body])) {
+    for (const file of postFiles(owner)) {
+      const key = file.file_key ?? file.key
+      if (!resourceKey(key) || files.has(key)) continue
+      files.add(key)
+      out.media(key, 'file', line(file.file_name ?? file.name))
+    }
   }
 }
 
