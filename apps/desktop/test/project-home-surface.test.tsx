@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { createWorkbenchViewLayout } from '@agentmux/layout'
+import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
+import { directoryIdentity } from '../src/shared/space-addresses'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WindowSidebarLayoutContext } from '../src/renderer/src/components/TopRowChrome'
 import { AllTopicsHome, ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
@@ -662,4 +665,35 @@ it.each(['Session', 'Run'])('isolates pending recovery feedback when the selecte
   expect(dom.container.textContent).toContain('Restoring the original workface')
   await act(async () => resolveASecond?.(undefined))
   expect(dom.container.textContent).toContain('The original workface is kept. Recovery is not confirmed yet.')
+})
+
+it('opens the exact original Inbox Agent tab, without inferring ownership from shared directories', async () => {
+  const inbox = { ...category, title: 'Personal', categoryId: INBOX_CATEGORY_ID }
+  const workspaceId = scratch.id, spaceId = directoryIdentity(scratch.hostId, scratch.path)
+  const zoneId = 'original', regionId = 'thread', tabId = 'discussion'
+  const binding = { spaceId, workspaceId, workspacePath: scratch.path, relations: { [inbox.spaceId]: true } }
+  const tab = { id: tabId, name: 'Research notes', titleRegionId: regionId, workspaceId, space: { spaceId, zoneId },
+    layout: createWorkbenchViewLayout(regionId), regions: { [regionId]: {
+      regionId, workspaceId, kind: 'agent' as const, phase: 'attached' as const, sessionId: 'original-session'
+    } } }
+  const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
+  execute.mockRejectedValueOnce(new Error('Original workface unavailable'))
+  const reportError = vi.fn()
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [scratch] }, topicCategories: [inbox],
+    spaceZoneBindings: { [zoneId]: binding, unrelated: { ...binding, relations: {} } },
+    tabs: { [tabId]: tab, other: { ...tab, id: 'other', name: 'Do not include', space: { spaceId, zoneId: 'unrelated' } } },
+    sessions: [], reportError, recoveryCandidates: [], scratchTopicSnapshots: { [workspaceId]: {
+      scope: scratchTopicsScope(scratch), revision: 1, topics: [], error: null, reading: false } } })
+  await dom.render(<ProjectHomeSurface category={inbox} scratchWorkspace={scratch} />)
+  const buttons = dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Unfiled work"] button')
+  expect(buttons).toHaveLength(1)
+  expect(buttons[0]!.textContent).toContain('Research notes')
+  await act(async () => { buttons[0]!.click() })
+  expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+    operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', spaceId: inbox.spaceId, zoneId, tabId, regionId }
+  }))
+  expect(reportError).toHaveBeenCalled()
+  expect(useAppStore.getState().tabs[tabId]).toBe(tab)
+  await act(async () => useAppStore.setState({ spaceZoneBindings: { [zoneId]: { ...binding, relations: {} } } }))
+  expect(dom.container.querySelector('[aria-label="Unfiled work"]')).toBeNull()
 })
