@@ -549,11 +549,12 @@ it('groups AgentMux output by original Host and excludes only disputed sources f
   const recent = Date.now(), base = composerSession()
   const agent = (hostId: string, id: string, native: string, executorId: string, updatedAt = recent) => ({
     ...base, id, hostId, executorId, updatedAt, agentSessionUpdatedAt: updatedAt,
+    semanticStatus: { state: 'done' as const, observedAt: updatedAt, source: 'native-hook' as const },
     nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: native },
     control: { ...base.control, hostId, agentSessionId: id }
   })
   const sessions = [agent('local', 'left', 'same', 'work'), agent('local', 'alias', 'same', 'work'),
-    agent('remote', 'right', 'same', 'work'), agent('local', 'a', 'shared', 'work'), agent('local', 'b', 'shared', 'play'),
+    agent('remote', 'right', 'same', 'work', recent - 11 * 60000), agent('local', 'a', 'shared', 'work'), agent('local', 'b', 'shared', 'play'),
     agent('remote', 'other', 'other', 'play')]
   const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation(async ({ hostId, agentSessionId }) => {
     const native = sessions.find(s => s.id === agentSessionId)!.nativeHandle.sessionId
@@ -575,4 +576,30 @@ it('groups AgentMux output by original Host and excludes only disputed sources f
   } } }))
   expect(value()).toBe('Fleet≥20 tok/s')
   expect(read.mock.calls.map(([ref]) => ref.agentSessionId)).toEqual(['left', 'right'])
+})
+
+it('keeps a disconnected single-session Fleet unknown and resumes on the original source', async () => {
+  vi.useFakeTimers()
+  try {
+    const session = nativeSession('live')
+    const page = usagePage(session.id)
+    const dispose = vi.fn()
+    const watch = vi.spyOn(api.sessions, 'observeHistory').mockResolvedValueOnce({ source: page.nativeSource!, dispose })
+      .mockRejectedValueOnce(new Error('temporarily offline')).mockResolvedValue({ source: page.nativeSource!, dispose })
+    vi.spyOn(api.sessions, 'readHistory').mockResolvedValue(page)
+    useAppStore.setState({ sessions: [session], config: { ...composerConfig, toolkit: { agentObservation: {
+      metric: 'fleet', scope: { kind: 'session', hostId: 'local', agentSessionId: session.id }
+    } } } })
+    await dom.render(footer)
+    const value = () => metricIn(AGENT_OBSERVATION_TOOL_ID, 'throughput')?.textContent
+    expect(value()).toBe('Fleet1.33 tok/s')
+    await act(async () => watch.mock.calls[0]![1]({ agentSessionId: session.id, kind: 'unavailable', code: 'HOST_DISCONNECTED', message: 'Host unavailable', source: page.nativeSource! }))
+    expect(value()).toBe('Fleet—')
+    await act(async () => vi.advanceTimersByTimeAsync(10000))
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(value()).toBe('Fleet—')
+    await act(async () => vi.advanceTimersByTimeAsync(10000))
+    expect(value()).toBe('Fleet1.33 tok/s')
+    expect(watch).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
 })
