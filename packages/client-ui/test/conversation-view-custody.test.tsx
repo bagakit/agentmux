@@ -374,6 +374,76 @@ it('does not resample a completed parked batch on a quiet view', async () => {
   expect(changes.mock.calls.map(([input]) => input.refreshSources)).toEqual([undefined, undefined])
 })
 
+it.each(['read first', 'watch first', 'notified'] as const)('continues the pending native read after an empty joint refresh, prioritizing queued writes (%s)', async order => {
+  const { f, idle, parked } = await parkedReader(), { agentSessionId } = f.ref
+  await f.appendNative('pending-native')
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id: 'first', agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+    content: 'First captured reply.', status: 'complete', createdAt: 2, updatedAt: 2 } })
+  const slow = gate(), first = gate(), deliver = gate()
+  const provider = f.client.providers.get('claude'), native = provider.readConversationChanges!.bind(provider)
+  const reads = vi.spyOn(provider as Required<Pick<typeof provider, 'readConversationChanges'>>, 'readConversationChanges')
+    .mockImplementation(async context => { await slow.promise; return native(context) })
+  const read = f.client.readConversationChanges.bind(f.client), observe = f.client.observeConversation.bind(f.client)
+  vi.spyOn(f.client, 'observeConversation').mockImplementationOnce(async (...args) => {
+    if (order !== 'watch first') await first.promise
+    const handle = await observe(...args)
+    first.release()
+    return handle
+  })
+  let refresh: Awaited<ReturnType<typeof read>> | undefined
+  const changes = vi.spyOn(f.client, 'readConversationChanges').mockImplementation(async (...args) => {
+    if (order === 'watch first') await first.promise
+    const page = await read(...args)
+    first.release()
+    if (args[0].refreshSources) { refresh = page; await deliver.promise }
+    return page
+  })
+  try {
+    await f.render()
+    await until(() => Boolean(refresh))
+    expect(f.host.textContent).toContain('First captured reply.')
+    expect(refresh).toMatchObject({ update: 'unchanged', more: true, checkpoint: f.view().snapshot!.window.checkpoint })
+    if (order === 'notified') {
+      await act(async () => {
+        await f.client['persistAndPublishTimeline']({ type: 'append', agentSessionId, item: {
+          id: 'during-refresh', agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+          content: 'New captured reply.', status: 'complete', createdAt: 3, updatedAt: 3 } }, { source: 'agentmux', observedAt: 3 }, 'local')
+      })
+      await until(() => f.view().inspect().watch.invalidations > 0)
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => { deliver.release(); await changes.mock.results[1]!.value })
+    if (order === 'notified') await act(async () => vi.advanceTimersByTimeAsync(50))
+    vi.useRealTimers()
+    const continuation = order === 'notified' ? 3 : 2
+    if (order === 'notified') {
+      expect(changes.mock.calls[2]![0].source?.kind).toBe('captured')
+      await until(() => Boolean(f.host.textContent?.includes('New captured reply.')))
+    }
+    expect(changes).toHaveBeenCalledTimes(continuation + 1)
+    expect(changes.mock.calls[2]![0]).toMatchObject({ checkpoint: refresh!.checkpoint, view: requestRelativeConversationView(refresh!.window.view!) })
+    const accepted = order === 'notified' ? await changes.mock.results[2]!.value : refresh!
+    const request = changes.mock.calls[continuation]![0]
+    expect(request.checkpoint).toEqual(accepted.checkpoint)
+    expect(request.source).toBeUndefined()
+    expect(request.refreshSources).toBeUndefined()
+    expect(reads.mock.calls.filter(([context]) => !context.signal?.aborted)).toHaveLength(1)
+    slow.release()
+    await until(idle)
+    expect(f.view().snapshot!.window.id).toBe(parked.window.id)
+    expect(f.host.textContent).toContain('pending-native')
+    // Only a native read retained across the refresh owes another check of its advanced cut.
+    const advanced = await changes.mock.results[continuation]!.value
+    expect(advanced.more).toBe(order === 'watch first')
+    expect(advanced.checkpoint).not.toEqual(refresh!.checkpoint)
+    if (advanced.more) expect(changes.mock.calls[continuation + 1]![0].checkpoint).toEqual(advanced.checkpoint)
+    expect(reads).toHaveBeenCalledTimes(2)
+    expect(changes).toHaveBeenCalledTimes(continuation + 1 + Number(advanced.more))
+    expect(changes.mock.calls.filter(([input]) => input.refreshSources)).toHaveLength(1)
+  } finally { vi.useRealTimers(); slow.release(); first.release(); deliver.release() }
+})
+
 it('coalesces both live cuts into one joint sample after reactivation', async () => {
   const { f, idle, parked } = await parkedReader()
   const watch = vi.spyOn(f.client, 'observeConversation')
