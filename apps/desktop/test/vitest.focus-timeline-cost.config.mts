@@ -24,7 +24,8 @@ const mutants = {
     'const localTimeline = useAppStore(state => localIdentity ? focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) : undefined); const timeline = context?.access?.timeline ?? localTimeline'],
   'repeat-track-observation': ['RecentFocusTimeline.tsx', 'if (agent === previous) return facts', ''],
   'whole-record-projection': ['focus-context.ts', 'if (!subjectsChanged) {', 'if (!subjectsChanged && sameNames && sameTimelines) {'],
-  'unchanged-card-reranking': ['use-focus-card-order.ts', 'if (!reset && old?.bucket === row.bucket) continue', '']
+  'unchanged-card-reranking': ['use-focus-card-order.ts', 'if (!reset && old?.bucket === row.bucket && old.at === at) continue', ''],
+  'empty-root-branches': ['focus-agent-creations.ts', 'if (depth || childCount) rows.set(key,', 'rows.set(key,']
 } as const
 const mutant = process.env.AGENTMUX_FOCUS_TIMELINE_COST_MUTANT as keyof typeof mutants | undefined
 if (mutant) assert(Object.hasOwn(mutants, mutant), 'Known Focus cost mutation')

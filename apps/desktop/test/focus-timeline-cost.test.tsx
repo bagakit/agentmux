@@ -13,6 +13,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { observeFocusCardCommits } from './helpers/focus-card-commits'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -260,6 +261,63 @@ it.each([4, 40])('updates a working detail without rebuilding directories for %i
   }] }))
   expect(renders.focusCreationDirectory).toBeGreaterThan(0)
   expect(host.querySelector('[data-session-id="new-child"].focus-context')?.getAttribute('aria-description')).toContain('Created by Focus task 0')
+})
+
+it.each([4, 40])('keeps %i retained root cards quiet while the creator updates and folds its child', async count => {
+  const placements: string[] = []
+  observeFocusCardCommits(key => placements.push(JSON.parse(key)[1]))
+  // Visit the list, then leave only the creator and its child in view.
+  const slots = new Set<Element>()
+  let notify: IntersectionObserverCallback
+  vi.stubGlobal('IntersectionObserver', class extends IntersectionObserver {
+    constructor(private readonly callback: IntersectionObserverCallback, options?: IntersectionObserverInit) { super(callback, options) }
+    override observe(element: Element) {
+      if (element.hasAttribute('data-focus-card-key')) {
+        slots.add(element)
+        notify = this.callback
+      }
+    }
+    override unobserve(element: Element) { slots.delete(element) }
+  })
+  const parent = composerSession('focus-0'), child = composerSession('focus-1')
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ warnings: [], sources: [{
+    hostId: child.hostId, agentSessionId: child.id, state: 'active', history: { providerId: child.providerId,
+      executorId: child.executorId, workspacePath: child.workspacePath, createdAt: child.createdAt,
+      creation: { createOperationId: 'create-child', initialPrompt: 'not-requested',
+        createdBy: { agentSessionId: parent.id, owner: { kind: 'local' }, run: parent.control.run } } }
+  }] })
+  await scene(count + 2)
+  await act(async () => useAppStore.setState({ focusTaskLayout: 'list' }))
+  const inBranch = (id: string) => id === parent.id || id === child.id
+  const visit = (all: boolean) => act(async () => notify([...slots].map(target => ({
+    target, time: window.performance.now(), isIntersecting: all || inBranch(target.getAttribute('data-focus-presentation-session')!)
+  } as IntersectionObserverEntry)), {} as IntersectionObserver))
+  expect(slots.size).toBe(count + 2)
+  await visit(true)
+  placements.length = 0
+  await visit(false)
+  expect(new Set(placements).size).toBe(count)
+  const card = (id: string) => host.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${id}"]`)
+  const original = card(parent.id)!, peer = card('focus-2')!
+  expect(peer).not.toBeNull()
+  const toggle = original.closest('[data-focus-card-key]')!.querySelector<HTMLButtonElement>('.focus-creation-disclosure')!
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(card(child.id)?.closest('[data-focus-card-key]')?.getAttribute('data-focus-creation-depth')).toBe('1')
+  placements.length = 0
+  const detail = (index: number) => 'Inspecting changes ' + index
+  await updates(index => useAppStore.getState().applyEvent({ type: 'core', hostId: parent.hostId, event: {
+    type: 'agent-status', agentSessionId: parent.id, state: 'working', detail: detail(index),
+    evidence: { run: parent.control.run, source: 'native-hook', observedAt: Date.now() + index + 1 }
+  } }), 3, index => expect(original.querySelector('.focus-task-list__summary')?.textContent).toBe(detail(index)))
+  expect(placements.filter(id => id === parent.id)).toHaveLength(3)
+  expect.soft(placements.filter(id => !inBranch(id))).toHaveLength(0)
+  await act(async () => toggle.click())
+  expect(card(child.id)).toBeNull()
+  expect(card('focus-2')).toBe(peer)
+  await act(async () => toggle.click())
+  expect(card(child.id)?.getAttribute('aria-description')).toContain('Created by Focus task 0')
+  expect(card(parent.id)).toBe(original)
+  expect(useAppStore.getState().agentComposerDrafts[parent.id]).toBe('Original unsent draft')
 })
 
 it.each([4, 40])('keeps unrelated timeline and name publications out of %i mounted Focus projections', async size => {
