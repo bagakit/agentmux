@@ -752,6 +752,7 @@ it('limits one search to five pages and resumes a failed Hook search at exactly 
   await dom.click('.hi-stream [role="alert"] button')
   expect(history.mock.calls.slice(-2).map(([r]) => r.after)).toEqual([3,3])
   expect(messages()).toEqual(['message hit'])
+  expect(dom.container.querySelector('.hi-log [data-selected=true]')?.getAttribute('data-message-id')).toBe('hit')
   expect(dom.container.querySelector('[aria-label="Search earlier messages"]')).toBeNull()
 })
 
@@ -766,4 +767,28 @@ it('stops an earlier search on an edit and never advances from the stale term', 
   await act(async () => finish({ source, events: [row('other', 9)], next: 9 }))
   expect(messages()).toEqual(['message current'])
   expect(history).toHaveBeenCalledTimes(2)
+})
+
+it('shows only available text, preserving link targets and metadata-only Hook records when revealing context', async () => {
+  const hit = { receiptId: 3, at: 9000, event: 'group', status: 'completed', subscriptionId: 'team' } as const
+  history.mockResolvedValueOnce({ source, next: null, events: [
+    row('link', 7, { parts: [{ kind: 'link', href: 'https://example.org/a?b=1', text: 'Final report' }] }),
+    row('missing', 6, { ...details, hooks: [hit] })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await write('REPORT')
+  expect(dom.container.querySelector('[role=link] mark')?.textContent).toBe('report')
+  expect(dom.container.querySelector('[role=link]')?.getAttribute('title')).toBe('https://example.org/a?b=1')
+  expect(dom.container.textContent).toContain('Partial text')
+  await write('example.org')
+  expect(messages()).toEqual(['Final report'])
+  await write('')
+  await dom.click('.hi-toolbar [aria-pressed="false"]')
+  await dom.click('[aria-label="Show in chat"]')
+  expect(dom.container.querySelector('.hi-log [data-selected=true] .hi-hook')).not.toBeNull()
+  expect(messages()).toContain('Final report')
+  await searchKey('Escape')
+  expect(dom.container.querySelector('.hi-toolbar [aria-pressed="true"]')).not.toBeNull()
+  expect(dom.container.querySelectorAll('.hi-log [role=article]')).toHaveLength(1)
+  expect(methods).toEqual(['context.history'])
 })
