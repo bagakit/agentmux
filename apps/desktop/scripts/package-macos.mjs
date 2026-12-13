@@ -34,6 +34,7 @@ import {
 } from './package-identity.mjs'
 
 import { PRODUCT_NAME, BUNDLE_ID, MAP_LOCATION_USAGE, applicationBranding } from './macos-application-brand.mjs'
+import { shareElectronFramework } from './package-framework-sharing.mjs'
 import { inspectElectronApplication } from './electron-application.mjs'
 const desktopRoot = resolve(import.meta.dirname, '..')
 // Waiting for a packaged GUI to answer is a hang guard, not a speed requirement. On a loaded machine a
@@ -1037,6 +1038,14 @@ export async function installApplication(appPath, { intent = installIntent, home
       ownedStage = { identity: await lstat(next).catch(() => null) }
       const sameVolume = (await stat(appPath)).dev === (await stat(applicationsRoot)).dev
       await run(sameVolume ? 'cp' : 'ditto', sameVolume ? ['-cRp', `${appPath}/.`, next] : [appPath, next], { capture: true })
+      if (process.platform === 'darwin' && previouslyInstalled && sameVolume && resolve(appPath) !== resolve(destination)) {
+        try {
+          const shared = await shareElectronFramework(destination, next, ownedStage.identity)
+          if (shared) process.stdout.write(`Electron framework clone: ${shared.bytes} bytes, ${shared.written} bytes rewritten\n`)
+        } catch (error) {
+          process.stderr.write(`Electron framework sharing unavailable: ${error.message}\n`)
+        }
+      }
     } else {
       // Explicit adoption requalifies the retained object; it never copies or removes it.
       const prefix = `.${PRODUCT_NAME}.install-`, stageName = basename(next)

@@ -1,0 +1,96 @@
+import { constants } from 'node:fs'
+import { lstat, mkdtemp, open, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { basename, dirname, join } from 'node:path'
+
+// The installation is private. The live bundle only supplies reusable data
+// blocks. The selected signed image supplies every byte and all metadata.
+const framework = 'Contents/Frameworks/Electron Framework.framework/Versions/A'
+const noLinks = 0x20000000 // Darwin O_NOFOLLOW_ANY
+const metadata = 7 // COPYFILE_STAT | COPYFILE_ACL | COPYFILE_XATTR
+const page = 64 * 1024
+
+async function readPart(file, buffer, position) {
+  if ((await file.read(buffer, 0, buffer.length, position)).bytesRead !== buffer.length)
+    throw new Error('Incomplete framework read')
+}
+
+function sameFile(a, b) {
+  return a.dev === b.dev && a.ino === b.ino
+}
+
+async function shareBinary(original, target, scratch, stage) {
+  const readOnly = constants.O_RDONLY | constants.O_NONBLOCK | noLinks
+  await using source = await open(original, readOnly)
+  await using candidate = await open(target, readOnly)
+  const before = await source.stat(), selected = await candidate.stat()
+  if (!before.isFile() || !selected.isFile() || before.dev !== selected.dev || sameFile(before, selected) ||
+      before.size !== selected.size || before.nlink !== 1 || selected.nlink !== 1) return
+  const path = join(scratch.directory, 'copy')
+  if (scratch.clone(source.fd, scratch.fd, 'copy', 0) !== 0) throw new Error('Framework clone unavailable')
+  let unpublished = await lstat(path)
+  try {
+    await using copy = await open(path, constants.O_RDWR | noLinks)
+    if (!sameFile(await copy.stat(), unpublished)) throw new Error('Private clone changed')
+    const expected = Buffer.allocUnsafe(1024 * 1024), actual = Buffer.allocUnsafe(expected.length)
+    let written = 0
+    for (let pos = 0; pos < selected.size; pos += expected.length) {
+      const length = Math.min(expected.length, selected.size - pos)
+      const bytes = expected.subarray(0, length), retained = actual.subarray(0, length)
+      await Promise.all([readPart(candidate, bytes, pos), readPart(copy, retained, pos)])
+      if (bytes.equals(retained)) continue
+      // Different Electron builds need not have a useful common body.
+      for (let i = 0; i < length; i += page) {
+        const part = bytes.subarray(i, i + page)
+        if (part.equals(retained.subarray(i, i + page))) continue
+        written += part.length
+        if (written > selected.size / 2) return
+        if ((await copy.write(part, 0, part.length, pos + i)).bytesWritten !== part.length) throw new Error('Incomplete framework write')
+      }
+      await readPart(copy, retained, pos)
+      if (!bytes.equals(retained)) throw new Error('Framework readback differs')
+    }
+    if (scratch.copyMetadata(candidate.fd, copy.fd, null, metadata) !== 0) throw new Error('Framework metadata unavailable')
+    const current = await lstat(target)
+    const result = await copy.stat()
+    if (!sameFile(current, selected) || current.ctimeMs !== selected.ctimeMs ||
+        !sameFile(await lstat(path), result) || result.size !== selected.size || result.mode !== selected.mode ||
+        result.uid !== selected.uid || result.gid !== selected.gid ||
+        !sameFile(await lstat(stage.path), stage.identity)) throw new Error('Framework stage changed')
+    await rename(path, target)
+    unpublished = null
+    return { bytes: selected.size, written }
+  } finally {
+    if (unpublished && sameFile(unpublished, await lstat(path))) await rm(path)
+  }
+}
+
+export async function shareElectronFramework(previous, stage, identity) {
+  if (!identity?.isDirectory() || !sameFile(await lstat(stage), identity)) return
+  const applications = await realpath(dirname(stage))
+  const from = join(await realpath(dirname(previous)), basename(previous), framework)
+  const to = join(applications, basename(stage), framework)
+  if (!(await lstat(to).catch(() => null))?.isDirectory()) return
+  const system = createRequire(import.meta.url)('koffi').load('/usr/lib/libSystem.B.dylib')
+  const clone = system.func('int fclonefileat(int, int, const char *, unsigned int)')
+  const copyMetadata = system.func('int fcopyfile(int, int, void *, unsigned int)')
+  const directory = await mkdtemp(join(applications, '.framework-'))
+  try {
+    await using folderHandle = await open(directory, constants.O_RDONLY | noLinks)
+    const scratch = { directory, fd: folderHandle.fd, clone, copyMetadata }
+    const binaries = ['Electron Framework']
+    for (const folder of ['Libraries', 'Helpers']) {
+      const entries = await readdir(join(to, folder), { withFileTypes: true }).catch(error => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      })
+      for (const entry of entries) if (entry.isFile() && (folder === 'Helpers' || entry.name.endsWith('.dylib'))) binaries.push(join(folder, entry.name))
+    }
+    let bytes = 0, written = 0
+    for (const file of binaries) {
+      const result = await shareBinary(join(from, file), join(to, file), scratch, { path: stage, identity })
+      if (result) { bytes += result.bytes; written += result.written }
+    }
+    return { bytes, written }
+  } finally { await rmdir(directory) }
+}
