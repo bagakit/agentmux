@@ -1,3 +1,4 @@
+import { usageSample } from './usage-sample'
 import { createRoot } from 'react-dom/client'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import type { ToolkitConfirmedResult, ToolkitInlineToolConfiguration } from '@agentmux/core/control'
@@ -53,18 +54,17 @@ api.deviceManagement.ls = async () => ({ hostId: 'local', mobileAccess: { state:
   { deviceId: 'phone', name: 'Test phone', createdAt: now, online: true }
 ] })
 let showUsage = false
+const responses = usageSample(now)
+const sampledAt = responses.at(-1)!.at + 12 * 3_600_000
 api.sessions.observeHistory = async () => ({ source: { providerId: 'codex', nativeSessionId: 'native-source' }, dispose() {} })
 api.sessions.readHistory = async reference => ({
   ...reference, source: 'native', revision: 'test-version', availability: 'available', order: 'chronological-page', budgetBytes: 131072,
   nativeSource: { providerId: 'codex', nativeSessionId: 'native-source' }, nextCursor: null, items: [],
   kind: 'model-usage', modelUsage: {
-    observedAt: now, truncated: true,
-    responses: Array.from({ length: 40 }, (_, i) => ({
-      at: now - (39 - i) * 5000, model: i % 7 === 2 ? 'gpt-5-mini' : i % 3 === 0 ? 'gpt-5.4' : 'gpt-5.5',
-      outputTokens: Math.round(20 + 680 * Math.abs(Math.sin(i * 2.2) * Math.sin(i / 6))) })),
+    observedAt: sampledAt, truncated: true, responses,
     ...(showUsage ? { turn: { id: 'active', outputTokens: 1740, measuredMs: 36000, measuredTokens: 1740, ended: false, waiting: false,
-      samples: [26, 35, 39, 42, 39, 46, 42, 37, 32, 34, 43, 55, 59, 53, 51, 58, 62, 57].map((rate, i) => ({ at: now - (17 - i) * 2000, rate })) } } : {}),
-    completed: { id: 'turn', outputTokens: 42, durationMs: 2000, at: now - 60000 }
+      samples: [26, 35, 39, 42, 39, 46, 42, 37, 32, 34, 43, 55, 59, 53, 51, 58, 62, 57].map((rate, i) => ({ at: sampledAt - (17 - i) * 2000, rate })) } } : {}),
+    completed: { id: 'turn', outputTokens: 42, durationMs: 2000, at: sampledAt - 60000 }
   }
 })
 const extraTools = ['Notes backup', 'Workspace report', 'Disk check', 'Release status'].map((name, index) => ({
