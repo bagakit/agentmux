@@ -913,6 +913,8 @@
     "human-inbox": "apps/desktop/test/settings-human-inbox.test.tsx",
     "human-inbox-discovery": "apps/desktop/test/human-inbox-discovery.test.tsx",
     "human-message-timeline": "apps/desktop/test/human-message-timeline.test.tsx",
+    "human-message-media": "apps/desktop/test/human-message-media.test.tsx",
+    "human-inbox-frames": "apps/desktop/scripts/fixtures/human-inbox/main.cjs",
     "settings-profile-draft": "apps/desktop/test/settings-profile-draft.test.tsx",
     "settings-context-consumption": "apps/desktop/test/settings-context.test.tsx",
     "settings-private-chat": "apps/desktop/test/settings-private-chat.test.tsx",
@@ -1416,6 +1418,8 @@
       "human-inbox",
       "human-inbox-discovery",
       "human-message-timeline",
+      "human-message-media",
+      "human-inbox-frames",
       "settings-context-consumption",
       "topic-directory-access",
       "mote-hover-ownership",
@@ -1714,5 +1718,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "84d2882101a1375365a2f205f269dd37b3021d4f015fcf02c8ba2a2e7331ea12"
+  "revision": "036b8dc2b4c5d1da9ff30215a0430f316ef7ee51976374effa998eebcf357d6f"
 }
