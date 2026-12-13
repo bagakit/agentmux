@@ -1,3 +1,4 @@
+import { AGENT_OBSERVATION_TOOL_ID, parseMachineOutput, type MachineOutputSnapshot } from './output-throughput.js'
 import { AgentMuxError } from './errors.js'
 import { parseMetricsObservation, type MetricsObservation } from './metrics.js'
 import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, AGENTMUX_CONTROL_SCHEMA_VERSION } from './control.js'
@@ -106,8 +107,15 @@ export type ToolkitPackageUnavailableSnapshot = {
   schema: 'agentmux.toolkit.v1'; kind: 'package-unavailable'; toolId: string
   configuration: ToolkitPackageConfiguration; reason: string; retained: ToolkitScriptSnapshot | null
 }
-export type ToolkitSnapshot = ToolkitMetricsSnapshot | ToolkitScriptSnapshot | ToolkitPackageUnavailableSnapshot
+export type ToolkitOutputSnapshot = {
+  schema: 'agentmux.toolkit.v1'
+  kind: 'throughput'
+  toolId: typeof AGENT_OBSERVATION_TOOL_ID
+  observation: MachineOutputSnapshot
+}
+export type ToolkitSnapshot = ToolkitOutputSnapshot | ToolkitMetricsSnapshot | ToolkitScriptSnapshot | ToolkitPackageUnavailableSnapshot
 export type ToolkitDescriptor =
+  | { kind: 'throughput'; toolId: typeof AGENT_OBSERVATION_TOOL_ID; name: string; readonly: true }
   | { kind: 'metrics'; toolId: 'performance'; name: string; readonly: true }
   | { kind: 'script'; toolId: string; name: string; readonly: boolean; revision: string
       icon: string; enabled: boolean; statusBar: 'icon' | 'label'; autoStart?: boolean; showStatusMetric?: boolean; display?: boolean; mode?: 'script' | 'tui' }
@@ -374,6 +382,12 @@ export function parseToolkitSnapshot(value: unknown): ToolkitSnapshot {
     'definition', 'state', 'admission', 'latestConfirmed', 'consumerCount', 'sequence', 'display', 'pendingLaunch', 'releasedLaunch',
     'executionId', 'run', 'startedAt', 'observedAt', 'observation', 'document', 'manual', 'trend', 'diagnostics', 'previousUnknownExecutionId'], 'CONTROL_PROTOCOL_ERROR')
   if (source.schema !== 'agentmux.toolkit.v1') invalid()
+  if (source.kind === 'throughput') {
+    const r = record(source, ['schema', 'kind', 'toolId', 'observation'])
+    if (r.toolId !== AGENT_OBSERVATION_TOOL_ID) invalid()
+    return { schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId: AGENT_OBSERVATION_TOOL_ID, observation: parseMachineOutput(r.observation) }
+  }
+  if (source.toolId === AGENT_OBSERVATION_TOOL_ID) invalid()
   if (source.kind === 'package-unavailable') {
     const r = record(source, ['schema', 'kind', 'toolId', 'configuration', 'reason', 'retained'])
     identity(r.toolId)
@@ -463,7 +477,9 @@ export function parseToolkitResult(operation: ToolkitOperation, value: unknown):
       if (tool.kind === 'package') nullable(tool.name, value => field('name', value, 'CONTROL_PROTOCOL_ERROR'))
       else field('name', tool.name, 'CONTROL_PROTOCOL_ERROR')
       if (ids.has(tool.toolId as string)) invalid(); ids.add(tool.toolId as string)
-      if (tool.kind === 'metrics') {
+      if (tool.kind === 'throughput' || tool.toolId === AGENT_OBSERVATION_TOOL_ID) {
+        if (tool.kind !== 'throughput' || tool.toolId !== AGENT_OBSERVATION_TOOL_ID || tool.readonly !== true || Object.keys(tool).length !== 4) invalid()
+      } else if (tool.kind === 'metrics') {
         if (tool.toolId !== 'performance' || tool.readonly !== true || Object.keys(tool).length !== 4) invalid()
         builtin++
       } else if (tool.kind === 'script') {
@@ -504,6 +520,7 @@ export function parseToolkitResult(operation: ToolkitOperation, value: unknown):
   if (operation === 'toolkit.watch') { record(value, []); return { operation } }
   const r = envelope(value, ['snapshot'])
   const snapshot = parseToolkitSnapshot(r.snapshot)
+  if (snapshot.kind === 'throughput' && operation !== 'toolkit.get') invalid()
   // The exact typed snapshot already validated its children; a generic wrapper walk
   // would reject retained package/display facts solely for their schema nesting.
   settingsResourceBudget(r, 'CONTROL_PROTOCOL_ERROR')
