@@ -827,7 +827,7 @@ export function NewTabSurface({
         onSelect={path => { void attachments.referencePaths([path]) }} onClose={() => setFileReferencesScope(null)} /> : null}
       {regionId ? <AgentLifecycleFeedback owner={{ regionId }} visible={visible} busy={busyKind !== null} retry={launchFromLauncher} /> : null}
       {error ? <div className="surface-inline-error" role="alert">{error}</div> : null}
-      {!pendingProject ? <LauncherSecondarySurfaces workspace={workspace} workspacePath={effectiveWorkspacePath ?? undefined} tabGroupId={tabGroupId} launcherRef={launcherRef} launcherId={launcherId}
+      {!pendingProject ? <LauncherSecondarySurfaces workspace={workspace} locationName={location?.name} workspacePath={effectiveWorkspacePath ?? undefined} tabGroupId={tabGroupId} launcherRef={launcherRef} launcherId={launcherId}
         materializeLauncher={creationTarget || focusProject ? materializeLauncher : undefined}
         sections={sections} onSectionChange={setSection} warmPreview={warmPreview}
         terminalThemeId={terminalThemeId} terminalFontSize={terminalFontSize} visible={visible} busy={busyKind}

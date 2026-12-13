@@ -27,9 +27,10 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
 type UtilityKind = 'terminal' | 'browser' | 'note'
-export function LauncherSecondarySurfaces({ workspace, workspacePath: renderPath, tabGroupId, launcherRef, launcherId, materializeLauncher, sections, onSectionChange, warmPreview, terminalThemeId, terminalFontSize, visible, busy, onRun, projectTools }: {
+export function LauncherSecondarySurfaces({ workspace, locationName, workspacePath: renderPath, tabGroupId, launcherRef, launcherId, materializeLauncher, sections, onSectionChange, warmPreview, terminalThemeId, terminalFontSize, visible, busy, onRun, projectTools }: {
   projectTools: LauncherProjectTools
   workspace: WorkspaceRecord | undefined
+  locationName?: string | undefined
   workspacePath?: string | undefined
   tabGroupId: string
   launcherRef: { tabId: string; regionId: string } | undefined
@@ -190,7 +191,7 @@ export function LauncherSecondarySurfaces({ workspace, workspacePath: renderPath
             {inputHistoryNotice ? <p className="launcher-persistence-notice" role="status">{inputHistoryNotice}</p> : null}
           </section> : null}
           {sections.note !== 'hidden' ? <section className="launcher-utility" data-section="note" data-mode={sections.note}>{header('note')}
-            {sections.note === 'expanded' ? <><div className="composer launcher-note-composer"><InlineComposer aria-label="Note draft" value={draft.note} onValueChange={value => setDraft('note', value)} disabled={false} autoFocus={false} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing && !noteDisabled) { event.preventDefault(); openNote(draft.note) } }} placeholder="Capture a thought…" /></div><footer className="launcher-note-actions"><span>Note · {workspace?.name ?? 'Current workspace'}</span><Button type="button" disabled={noteDisabled} onClick={actions.note}>{busy === 'note' ? 'Saving…' : hasNoteDraft ? 'Save & open note' : 'Create blank note'}</Button></footer></> : null}
+            {sections.note === 'expanded' ? <><div className="composer launcher-note-composer"><InlineComposer aria-label="Note draft" value={draft.note} onValueChange={value => setDraft('note', value)} disabled={false} autoFocus={false} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing && !noteDisabled) { event.preventDefault(); openNote(draft.note) } }} placeholder="Capture a thought…" /></div><footer className="launcher-note-actions"><span>Note · {locationName ?? workspace?.name ?? 'Current workspace'}</span><Button type="button" disabled={noteDisabled} onClick={actions.note}>{busy === 'note' ? 'Saving…' : hasNoteDraft ? 'Save & open note' : 'Create blank note'}</Button></footer></> : null}
             {!projectTools.note && sections.note === 'expanded' ? <p className="launcher-persistence-notice" role="status">Save Notes on the project device. Your draft is kept here.</p> : null}
             {draft.noteCreation && !draft.noteCreation.revealed ? <div role="status" className="launcher-persistence-notice"><span>{draft.noteCreation.issue ?? 'The Note creation result is awaiting confirmation. Its original identity and draft remain retained.'}</span>{draft.noteCreation.status === 'error' ? <Button type="button" disabled={noteDisabled} onClick={() => recoverNote(true)}>Retry same Note</Button> : draft.noteCreation.path ? <Button type="button" disabled={noteDisabled} onClick={() => recoverNote(false)}>Check / open same Note</Button> : null}</div> : null}
             {draft.noteCreation?.legacyConversion ? <details className="launcher-persistence-notice"><summary>Original Note creation before Markdown conversion</summary><code>{draft.noteCreation.legacyConversion.path}</code>
