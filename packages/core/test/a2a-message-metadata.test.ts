@@ -142,7 +142,9 @@ it('records pre-input retirement time and returns the exact not-applied notifica
   now.mockRestore()
   const message = (await f.rpc.call('message.read', { messageId: 'retired', notificationId: notice.notificationId })).message!
   expect(message.notification).toMatchObject({ state: 'not-applied', mode: 'idle', preparedAt: notice.preparedAt, resultRecordedAt: notice.preparedAt! + 50 })
-  expect((await f.rpc.call('message.read', { messageId: 'retired' })).message?.notification).toEqual({ state: 'pending', automatic: 'idle-queue' })
+  expect((await f.rpc.call('message.read', { messageId: 'retired' })).message?.notification).toEqual({
+    state: 'pending', automatic: 'idle-queue', reason: 'The last automatic notification was not applied. Original input absent'
+  })
 })
 
 it('strict public decoding rejects notification substitution, batch metadata leakage and fabricated journal times', async () => {
@@ -163,7 +165,7 @@ it('strict public decoding rejects notification substitution, batch metadata lea
 })
 
 it('forwards the original notification selector to the exact remote semantic owner', async () => {
-  const f = await fixture(); await f.append('remote')
+  const f = await fixture(); await f.queue.append({ ...input('remote'), body: 'original'.repeat(2000) }, { deliveryMode: 'reference' })
   const notice = (await f.queue.prepareNotification({ notificationId: 'remote-captured', agentSessionId: 'recipient', condition, idle, messageIds: ['remote'] }))!
   await f.queue.recordNotificationResult(notice.notificationId, 'submitted')
   await f.queue.prepareNotification({ notificationId: 'remote-later', agentSessionId: 'recipient', condition, messageIds: ['remote'] })
@@ -192,4 +194,12 @@ it('forwards the original notification selector to the exact remote semantic own
   const throughIngress = await reader.call('message.read', { hostId: 'local', operationId: 'send-remote', notificationId: notice.notificationId })
   expect(throughIngress.message?.notification?.notificationId).toBe(notice.notificationId)
   expect(forwarded.at(-1)).toEqual({ method: 'message.read', params: { hostId: 'local', operationId: 'send-remote', notificationId: notice.notificationId } })
+  const field = { hostId: 'local', operationId: 'send-remote', field: 'body' as const, maxBytes: 4096 }
+  const first = (await reader.call('message.read', field)).field!
+  expect(first.nextCursor).toBeTruthy()
+  const next = { ...field, cursor: first.nextCursor! }
+  const second = (await reader.call('message.read', next)).field!
+  expect(second.envelope.messageId).toBe('remote')
+  expect(second.entry.kind === 'fragment' && second.entry.offsetBytes).toBeGreaterThan(0)
+  expect(forwarded.at(-1)).toEqual({ method: 'message.read', params: next })
 })
