@@ -72,12 +72,37 @@ describe('Recent Focus timeline', () => {
     expect(container.querySelector('[data-focus-timeline-id="two"] .recent-focus__working')).toBeNull()
   })
 
+  const ago = (hours: number) => NOW - HOUR_MS * hours
+  const activity = (id: string, hours: number, state: 'working' | 'done', previousObservationId?: string): AgentTimelineItem => ({
+    ...message(id, 'one', ago(hours), 'lifecycle'), source: 'acp', updatedAt: ago(hours),
+    activityState: { run: { runId: 'one' }, state, stateEnteredAt: ago(hours), ...(previousObservationId ? { previousObservationId } : {}) }
+  })
+
+  it('keeps plain work clips free of source icons and filler while preserving their addresses and focus visits', async () => {
+    const items: AgentTimelineItem[] = [
+      activity('start', 2.75, 'working'),
+      { ...message('setup', 'one', ago(2.6)), authorHuman: true },
+      { ...message('recap', 'one', ago(2.25), 'assistant_message'), source: 'native-hook', authorAgentSessionId: 'one', updatedAt: ago(2.25) },
+      activity('done', 1.75, 'done', 'start'),
+      activity('silent', 1.5, 'working', 'done'), activity('stop', .75, 'done', 'silent')
+    ]
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    const onSelect = vi.fn()
+    await render(onSelect)
+    const row = container.querySelector<HTMLElement>('[data-focus-timeline-id="one"]')!
+    const clips = [...row.querySelectorAll<HTMLButtonElement>('.recent-focus__working')]
+    expect(clips).toHaveLength(2)
+    const { dateClock } = createFocusTimeFormatters('system')
+    expect(clips[0]!.getAttribute('aria-label')).toContain('Reply during this interval, Original message recap')
+    expect(clips[1]!.getAttribute('aria-label')).toContain(`started ${dateClock(ago(1.5))}, through ${dateClock(ago(.75))}`)
+    expect(row.querySelector('.recent-focus__segment')?.getAttribute('aria-label')).toContain(`focused at ${dateClock(ago(2))}`)
+    expect(clips.map(clip => clip.textContent)).toEqual(['Original message recap', ''])
+    for (const clip of clips) expect(clip.querySelector('svg, [data-semantic-icon], time')).toBeNull()
+    await act(async () => clips[1]!.click())
+    expect(onSelect).toHaveBeenCalledWith('one')
+  })
+
   it('shows each original query in its own work clip, including a clipped start on an unopened track', async () => {
-    const ago = (hours: number) => NOW - HOUR_MS * hours
-    const activity = (id: string, hours: number, state: 'working' | 'done', previousObservationId?: string): AgentTimelineItem => ({
-      ...message(id, 'one', ago(hours), 'lifecycle'), source: 'acp', updatedAt: ago(hours),
-      activityState: { run: { runId: 'one' }, state, stateEnteredAt: ago(hours), ...(previousObservationId ? { previousObservationId } : {}) }
-    })
     const prompt = (id: string, hours: number) => ({ ...message(id, 'one', ago(hours)), authorHuman: true as const })
     const items = [
       activity('start', 5, 'working'), prompt('offscreen query', 4), prompt('later prompt', 2.8),
@@ -91,6 +116,7 @@ describe('Recent Focus timeline', () => {
     const titles = () => clips().map(clip => clip.querySelector('.recent-focus__clip-body')?.textContent)
     expect(titles()).toEqual(['Original message offscreen query', 'Original message second query'])
     expect(clips()[0]!.style.left).toBe('0%')
+    expect(clips()[1]!.querySelector('svg, [data-semantic-icon]')).toBeNull()
     expect(clips()[1]!.getAttribute('aria-label')).toContain('Query during this interval, Original message second query')
     await act(async () => {
       const select = container.querySelector<HTMLSelectElement>('[aria-label="Focus window size"]')!
@@ -372,6 +398,8 @@ describe('Recent Focus timeline', () => {
     await waitForConversation(() => expect(markers().length).toBe(2))
     const before = history.mock.calls.length, second = markers()[1]!
     expect(markers().map(m => m.dataset.messageRawId)).toEqual(['before', 'after'])
+    expect(second.querySelector('.recent-focus__image-cut .timeline-film-still')).not.toBeNull()
+    expect(second.querySelector('.recent-focus__voice-icon')).not.toBeNull()
     await act(async () => second.focus())
     const preview = document.querySelector('[role="tooltip"].recent-focus__event-preview')!
     expect(preview.querySelector('[data-cue-source="Query"] p')?.textContent).toBe('after')

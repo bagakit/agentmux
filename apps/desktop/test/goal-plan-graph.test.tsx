@@ -1190,6 +1190,9 @@ describe('plan graph projection helpers', () => {
     expect(planned.textContent).toBe(goal(demand).title)
     expect(planned.getAttribute('aria-label')).toContain('Planned · 10.0s')
     expect(planned.querySelector('.goal-execution-time__clip-copy')?.textContent).toBe(goal(demand).title)
+    for (const clip of [bar, planned]) {
+      expect(clip.querySelector('svg, img, [role="img"]')).toBeNull()
+    }
     expect(goalExecutionRows({ ...demand, delegations: [attempt('api', { preparedAt: 1_000, linkedAt: 2_000 })] })[0]?.active?.request).toBe('task')
     expect(timeline.querySelector('[data-goal-time-row="d-ui"] [data-goal-time-event="Report recorded"]')).not.toBeNull()
     const group = timeline.querySelector<HTMLButtonElement>('[data-goal-time-row="d-docs"] [data-goal-time-group]')!

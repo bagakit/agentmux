@@ -768,20 +768,29 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const tab = () => key('Tab', 9)
     await evaluate(`${query('[data-goal-execution-time]')}.scrollIntoView({block:'center'})`)
     await paint()
-    const summary = bar + ' .goal-execution-time__clip-heading'
     const focusSummary = observed + ' .goal-execution-time__activity-focus'
-    const barEvidence = await evaluate(`(() => { const bar = ${query(bar)}, label = ${query(summary)};
+    const barEvidence = await evaluate(`(() => { const bar = ${query(bar)};
       const request = ${query(width === 1260 ? bar + ' .goal-execution-time__clip-copy' : observed + ' .goal-execution-time__short-request')};
       const recap = ${query(point + ' .goal-execution-time__recap')}, track = recap.closest('.goal-execution-time__track');
       const box = recap.closest('.goal-execution-time__milestone').getBoundingClientRect(), bounds = track.getBoundingClientRect();
       const plan = ${query('[data-goal-planned-period]')};
+      const boxOfText = node => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        return range.getBoundingClientRect()
+      }
+      const caption = boxOfText(request), area = bar.getBoundingClientRect();
+      const planCaption = boxOfText(plan.querySelector('.goal-execution-time__clip-copy'))
+      const inset = parseFloat(getComputedStyle(bar).getPropertyValue('--clip-inset'))
       return { text: bar.textContent, title: bar.title, accessible: bar.getAttribute('aria-label'), planTitle: plan.title,
         planText: plan.textContent, planCopy: plan.querySelector('.goal-execution-time__clip-copy').textContent,
         planVisible: plan.querySelector('.goal-execution-time__clip-copy').clientWidth > 80,
         requestOutside: Boolean(bar.dataset.outside),
         request: request.textContent, requestVisible: request.clientWidth > 60 && request.clientHeight > 0,
-        sameLine: Math.abs(label.getBoundingClientRect().y - request.getBoundingClientRect().y) < 4 &&
-          label.getBoundingClientRect().right <= request.getBoundingClientRect().left,
+        sameLine: Math.abs(caption.y + caption.height / 2 - area.y - area.height / 2) < 3,
+        requestPadding: caption.left - (bar.dataset.outside ? area.right : area.left + inset),
+        planPadding: planCaption.left - plan.getBoundingClientRect().left,
+        barBorder: getComputedStyle(bar).borderTopStyle, planSide: getComputedStyle(plan).borderLeftStyle,
         recap: recap.textContent, recapFits: box.width > 60 && box.left >= bounds.left - 1 && box.right <= bounds.right + 1 &&
           box.bottom <= bounds.bottom + 1 && [...track.querySelectorAll('[data-goal-time-event]')].every(point => {
             const rect = point.getBoundingClientRect()
@@ -799,7 +808,12 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     assert.equal(barEvidence.requestOutside, width === 620)
     assert.equal(barEvidence.request, 'Restore tabs, splits and the original selection.')
     assert.equal(barEvidence.requestVisible, true, JSON.stringify(barEvidence))
-    if (width === 1260) assert.equal(barEvidence.sameLine, true, JSON.stringify(barEvidence))
+    assert.equal(barEvidence.sameLine, true, JSON.stringify(barEvidence))
+    for (const padding of [barEvidence.requestPadding, barEvidence.planPadding]) {
+      assert.ok(padding >= 0 && padding <= 8, JSON.stringify(barEvidence))
+    }
+    assert.equal(barEvidence.barBorder, 'none')
+    assert.equal(barEvidence.planSide, 'none')
     assert.match(barEvidence.recap, /^The original identities/u)
     assert.equal(barEvidence.recapFits, true, JSON.stringify(barEvidence))
     assert.ok(Math.abs(barEvidence.fraction - duration / 180_000) < 0.001, JSON.stringify(barEvidence))
@@ -846,7 +860,11 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     assert.equal(await evaluate(`Boolean(${query(focusSummary)}.getClientRects().length) && ${query(focusSummary)}.textContent`), durationText + ' observed')
     if (width === 620) await capture(`${width}-${theme}-${scene}-short-focus`, width)
     const preview = '[role="tooltip"]'
-    const hoverPreview = `[...document.querySelectorAll(${JSON.stringify(preview)})].find(element => element.textContent.includes('Worker report saved'))`
+    // Several reports have the same note. Moving the track can briefly leave
+    // the previous tooltip mounted, so wait for the event under the pointer.
+    const hoverPreview = `[...document.querySelectorAll(${JSON.stringify(preview)})].find(element =>
+      element.textContent.includes('Worker report saved') &&
+      Date.parse(element.querySelector('.goal-time-reading time')?.dateTime) === Number(${query(point)}.dataset.timelineAt))`
     await evaluate(`${query(point)}.scrollIntoView({block: 'center'})`)
     await paint()
     await hover(point)

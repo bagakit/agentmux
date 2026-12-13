@@ -322,6 +322,41 @@ it('limits neighbouring excerpts to a single track, ignores private records and 
   ])
 })
 
+async function searchRecords(value: string) {
+  const search = overlay().querySelector<HTMLInputElement>('[aria-label="Search loaded records"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+it('keeps the latest answer reachable behind a long system tail and all notices searchable in the list', async () => {
+  const notices = Array.from({ length: 6 }, (_, index) => ({
+    ...native('notice-' + index, 'user', 'Runtime notice ' + index, NOW - HOUR / 2 + index), promptSource: 'system'
+  }))
+  await writeFile(fixture.path, jsonl([native('answer', 'assistant', 'Most recent answer', NOW - HOUR), ...notices]))
+  await render()
+  await wait(() => expect(rawIds()).toContain('answer'))
+  await records()
+  await wait(() => expect(recordTotal()).toBe(notices.length + 1))
+  expect(await scanRecords(row => [row.dataset.recordRawId, row.dataset.recordKind])).toEqual([
+    ['answer', 'assistant-message'], ...notices.map(item => [item.uuid, 'system-message'])
+  ])
+  const answerId = (await scrollRecords(0)).dataset.conversationRecordId
+  const links = () => [...overlay().querySelectorAll<HTMLButtonElement>('.recent-focus__record-empty [data-link-id]')]
+  expect(links().map(link => link.dataset.linkId)).toEqual([answerId])
+  expect(links()[0]!.textContent).toContain('Most recent answer')
+  await searchRecords('Runtime notice 4')
+  expect(await scanRecords(row => row.dataset.recordRawId)).toEqual(['notice-4'])
+  expect(links()).toHaveLength(0)
+  await searchRecords('')
+  expect(recordTotal()).toBe(notices.length + 1)
+  expect(links().map(link => link.dataset.linkId)).toEqual([answerId])
+  await act(async () => links()[0]!.click())
+  expect(overlay().querySelector('.recent-focus__message-body')?.textContent).toContain('Most recent answer')
+  healthy()
+})
+
 it('newly observed other-Agent input is visible before the slow UI now clock ticks', async () => {
   await render(); await wait(() => expect(rawIds()).toEqual(['u', 'a']))
   const before = Number(host.querySelector<HTMLElement>('.recent-focus__playhead')!.dataset.now)
@@ -349,16 +384,11 @@ it('newly observed other-Agent input is visible before the slow UI now clock tic
   await textButton('Other agents')
   const rows = () => [...overlay().querySelectorAll<HTMLElement>('.recent-focus__input-list button')].map(row => row.dataset.recordRawId)
   expect(rows()).toEqual([rawId])
-  const search = overlay().querySelector<HTMLInputElement>('[aria-label="Search loaded records"]')!
-  const filter = (value: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
-    search.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-  await filter('unrelated phrase')
+  await searchRecords('unrelated phrase')
   expect(rows()).toEqual([])
-  await filter('other-agent')
+  await searchRecords('other-agent')
   expect(rows()).toEqual([rawId])
-  await filter('')
+  await searchRecords('')
   await textButton('Other agents')
   expect(rows()).toEqual(expect.arrayContaining(['u', 'a', rawId]))
   const openPeer = overlay().querySelector<HTMLButtonElement>('.recent-focus__record-empty [data-link-id]')!
