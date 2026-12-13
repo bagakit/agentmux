@@ -1,0 +1,90 @@
+/* Authored images stay attached to their own message on the time scale.
+   The work cover can move to the input edge without moving the message. */
+.recent-focus__work-label [data-film-source='Query'] {
+  order: -1;
+  border-inline-end: 2px solid var(--blue);
+}
+.recent-focus__work-label [data-film-source='Reply'] { border-inline-start: 2px solid var(--green); }
+.recent-focus__message[data-image-source] { --image-tint: var(--blue); }
+.recent-focus__message[data-image-source='Reply'] { --image-tint: var(--green); }
+.recent-focus__image-cut {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  background: var(--surface-1);
+  border: 1px solid var(--image-tint);
+  border-radius: 4px;
+  color: var(--image-tint);
+  overflow: hidden;
+}
+.recent-focus__image-cut .timeline-film-strip { width: 18px; height: 18px; }
+.recent-focus__image-cut .timeline-film-reel { padding: 1px; }
+.recent-focus__image-cut .timeline-film-total { display: none; }
+.recent-focus__message[data-image-source] .recent-focus__message-count {
+  box-shadow: inset 0 0 0 1px var(--image-tint);
+  background: color-mix(in srgb, var(--image-tint) 15%, var(--surface-2));
+}
+.recent-focus__message[data-voice='user'] { --voice: var(--blue); }
+.recent-focus__message[data-voice='agent'] { --voice: var(--green); }
+.recent-focus__message[data-voice='a2a'] { --voice: light-dark(#8950bf, #c39af5); }
+.recent-focus__voice-icon {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--voice) 14%, var(--surface-1));
+  color: color-mix(in srgb, var(--voice) 82%, var(--text));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--voice) 38%, transparent);
+}
+.recent-focus__message[data-image-source] .recent-focus__voice-icon {
+  position: absolute;
+  right: 0;
+  bottom: 3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--surface-1);
+}
+.recent-focus__message[data-image-source='Query'] .recent-focus__voice-icon { left: 0; right: auto; }
+.recent-focus__message[data-voice]:not([data-voice='mixed']) .recent-focus__message-count { color: var(--voice); }
+.recent-focus__message[data-voice='mixed'] .recent-focus__message-count { border-bottom: 2px solid var(--blue); }
+.recent-focus__message:is(:hover, :focus-visible) .recent-focus__image-cut { box-shadow: 0 0 0 2px var(--surface-1), var(--focus-ring); }
+.recent-focus__event-preview[data-story] {
+  background: var(--surface-1);
+  border-radius: 12px;
+  padding: 12px;
+}
+.recent-focus__story-line {
+  --cue-tone: var(--blue);
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cue-tone) 8%, var(--surface-2));
+}
+.recent-focus__story-line[data-cue-source='Reply'] { --cue-tone: var(--green); }
+.recent-focus__story-line > div { display: flex; align-items: baseline; gap: 6px; }
+.recent-focus__story-line strong { font-weight: 620; color: color-mix(in srgb, var(--cue-tone) 68%, var(--text)); }
+.recent-focus__story-line time { margin-inline-start: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.recent-focus__story-line .recent-focus__event-excerpt { margin: 2px 0 0; font-size: var(--fs-meta); line-height: 1.4; color: var(--text); }
+.recent-focus__event-preview[data-story] .recent-focus__event-time { margin: 8px 0 2px; color: var(--text-2); text-wrap: balance; }
+.recent-focus__event-preview[data-story] .recent-focus__event-project { margin: 0 0 3px; }
+.recent-focus__event-preview[data-story] .timeline-film-screen { height: clamp(80px, 22vh, 162px); }
+@media (max-height: 680px) {
+  .recent-focus__event-preview[data-story] .timeline-film-screen { height: clamp(72px, 17vh, 115px); }
+  .recent-focus__story-line .recent-focus__event-excerpt { -webkit-line-clamp: 2; }
+}
+
+.recent-focus__ruler > .recent-focus__gutter { container: focus-scale / inline-size; }
+.recent-focus__ruler .recent-focus__axis-title { margin-inline-end: auto; }
+.recent-focus__ruler .timeline-scale { height: 19px; }
+@container focus-scale (width < 144px) {
+  .recent-focus__axis-title { display: none; }
+}
+@container focus-scale (width < 108px) {
+  .timeline-scale > svg:first-child { display: none; }
+  .recent-focus__ruler small { display: none; }
+  .recent-focus__ruler .timeline-scale { width: 100%; }
+}

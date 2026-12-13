@@ -31,7 +31,8 @@
 .model-usage__rows i { width: 8px; height: 8px; border-radius: 2px; }
 .model-usage__rows b { white-space: nowrap; text-align: right; font-weight: 500; color: var(--text-2); }
 .model-usage__rows button:hover { background: var(--surface-2); }
-.model-usage__rows button[aria-pressed=true] { background: var(--surface-3); box-shadow: inset 2px 0 var(--focus-line); }
+.model-usage__rows button[aria-pressed=true] { background: var(--surface-3); }
+.model-usage__rows button[aria-pressed=true] > span:first-of-type { font-weight: 600; }
 .model-usage__rows button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 
 .model-usage__views { width: 100%; }

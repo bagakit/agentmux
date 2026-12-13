@@ -51,10 +51,8 @@
 .hi-kind { font-weight: 400; }
 .hi-kind::first-letter { text-transform: uppercase; }
 .human-inbox .hi-message:hover { background: color-mix(in srgb, var(--surface-2) 62%, transparent); }
-.hi-timeline [data-selected='true'] > .hi-message.log-turn {
-  background: var(--green-bg);
-  box-shadow: inset 2px 0 var(--green);
-}
+.hi-timeline [data-selected='true'] > .hi-message.log-turn { background: var(--green-bg); }
+.hi-timeline [data-selected='true'] > .hi-message .log-turn__identity > time { opacity: 1; font-weight: 600; }
 .hi-message .log-turn__title { padding: 0; min-height: 18px; line-height: 18px; font-size: var(--fs-prose); font-weight: 600; }
 .hi-message .log-turn__sender { display: flex; min-width: 0; }
 /* The profile popover shares the sender slot. Truncate only the inline name. */

@@ -4,6 +4,14 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 
+// Bind the entry and both imported surfaces, including CSS that Vite loads through PostCSS.
+export const recentFocusTimelineStyle = 'apps/desktop/src/renderer/src/styles/recent-focus-timeline.css'
+export const recentFocusStylePaths = [
+  'apps/desktop/src/renderer/src/styles/recent-focus.css',
+  recentFocusTimelineStyle,
+  'apps/desktop/src/renderer/src/styles/recent-focus-events.css'
+]
+
 /** Explicit, reviewed Timeline CSS scope; every other scene input stays exact. */
 export function assertFocusTimelineSceneInputs({ root, sceneBytes, paths, expectedInputs, styleScopeFile, acceptedMainCssBytes }) {
   const hash = value => createHash('sha256').update(value).digest('hex')
@@ -47,7 +55,7 @@ export function qualifyFocusReading(kind) {
   const output = resolve(root, (".tmp/focus-timeline-" + (kind) + "-qualification-" + (globalThis.crypto.randomUUID()) + ""))
   mkdirSync(output, { recursive: true })
   const hash = value => createHash('sha256').update(value).digest('hex')
-  const product = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts', 'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/styles/recent-focus.css', 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx']
+  const product = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts', 'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx', ...recentFocusStylePaths]
   const config = `apps/desktop/scripts/fixtures/focus-project-history/vitest.${kind}.config.mts`
   const paths = [...product, `apps/desktop/test/focus-timeline-${kind}.test.tsx`, 'apps/desktop/test/fixtures/focus-history-public.tsx', config]
   const binding = () => Object.fromEntries(paths.map(file => [file, hash(readFileSync(resolve(root, file)))]))

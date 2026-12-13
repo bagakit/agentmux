@@ -1,0 +1,375 @@
+/* Recorded-receipt connector rail: visually distinct from confirmed observed-activity bars. */
+.goal-execution-time__span {
+  position: absolute;
+  top: calc(50% - 1px);
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-3) 44%, var(--line));
+  pointer-events: none;
+}
+.goal-execution-time__span[data-goal-time-outcome='pass'] {
+  background: color-mix(in srgb, var(--green) 60%, var(--line));
+}
+.goal-execution-time__span[data-goal-time-outcome='changes'] {
+  background: color-mix(in srgb, var(--amber) 66%, var(--line));
+}
+.goal-execution-time__span[data-goal-time-outcome='report'] {
+  background: color-mix(in srgb, var(--blue) 54%, var(--line));
+}
+.goal-execution-time__span[data-goal-time-outcome='confirmation'] {
+  background: color-mix(in srgb, var(--text-2) 52%, var(--line));
+}
+.goal-execution-time__point {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 1px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  scroll-margin-block-start: calc(var(--goal-time-ruler-size) + 4px);
+  transition: background-color var(--dur-fast);
+}
+.goal-execution-time__point::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 2px solid var(--text-3);
+  border-radius: 50%;
+  background: var(--goal-time-row-surface);
+  box-shadow: 0 0 0 2px var(--goal-time-row-surface);
+  transition: transform var(--dur-fast), box-shadow var(--dur-fast), background-color var(--dur-fast);
+}
+.goal-execution-time__point:not([data-goal-time-kind='receipt'])::after,
+.goal-execution-time__point[data-goal-time-participant]::after { border: 0; }
+.goal-execution-time__point[data-goal-time-kind='pass']::after {
+  width: 9px;
+  height: 9px;
+  background: var(--green);
+}
+.goal-execution-time__point[data-goal-time-kind='changes']::after {
+  width: 9px;
+  height: 9px;
+  background: var(--amber);
+}
+.goal-execution-time__point[data-goal-time-kind='report']::after {
+  background: var(--blue);
+}
+.goal-execution-time__point[data-goal-time-kind='confirmation']::after {
+  background: var(--text);
+}
+.goal-execution-time__point[data-goal-time-participant]::after {
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: var(--text);
+  transform: rotate(45deg);
+}
+.goal-execution-time__point:is(:hover, :focus-visible, [aria-expanded='true'])::after {
+  box-shadow: 0 0 0 2px var(--surface-0), 0 0 0 4px color-mix(in srgb, var(--blue) 36%, transparent);
+  transform: scale(1.18);
+}
+.goal-execution-time__point[data-goal-time-participant]:is(:hover, :focus-visible, [aria-expanded='true'])::after {
+  transform: rotate(45deg) scale(1.18);
+}
+.goal-execution-time__point[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+}
+.goal-execution-time__milestone {
+  position: absolute;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  box-sizing: border-box;
+  overflow: hidden;
+  padding-inline: 4px;
+  background: var(--goal-time-row-surface);
+  color: var(--text-2);
+  font: 480 var(--fs-meta)/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goal-execution-time__milestone[data-goal-time-side='left'] { right: 100%; }
+.goal-execution-time__milestone[data-goal-time-side='right'] { left: 100%; }
+.goal-execution-time__tag { font-weight: 590; color: var(--text); }
+.goal-execution-time__milestone[data-goal-time-kind='pass'] { color: var(--green-text); }
+.goal-execution-time__milestone[data-goal-time-kind='changes'] { color: var(--amber-text); }
+.goal-execution-time__milestone[data-goal-time-kind='report'] { color: color-mix(in srgb, var(--blue) 75%, var(--text)); }
+.goal-execution-time__point:is(:hover, :focus-visible, [aria-expanded='true']) :is(.goal-execution-time__milestone, .goal-execution-time__recap) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.goal-execution-time__point[data-beside-group] { pointer-events: none; }
+.goal-execution-time__point[data-beside-group] .goal-execution-time__milestone { pointer-events: auto; }
+.goal-execution-time__point[data-beside-group]::after,
+.goal-execution-time__point.goal-execution-time__group::after { display: none; }
+.goal-execution-time__point[data-beside-group]:focus-visible { outline: 0; }
+.goal-execution-time__point[data-beside-group]:focus-visible .goal-execution-time__milestone { outline: 2px solid var(--blue); }
+.goal-execution-time__group-ticks {
+  position: absolute;
+  top: 9px;
+  width: 100%;
+  height: 8px;
+  stroke: var(--text-3);
+  pointer-events: none;
+}
+.goal-execution-time__group > span {
+  min-width: 19px;
+  padding-inline: 2px;
+  border: 1px solid color-mix(in srgb, var(--blue) 42%, var(--line));
+  border-radius: 7px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--blue) 14%, var(--goal-time-row-surface));
+  font: 650 var(--fs-micro)/17px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  transition: transform var(--dur-fast), border-color var(--dur-fast);
+}
+.goal-execution-time__group:is(:hover, :focus-visible, [aria-expanded='true']) > span {
+  transform: scale(1.08);
+  border-color: var(--blue);
+}
+/* Same reading order for a plain event and a report's film popup. */
+.workbench-tab-name-tooltip.goal-execution-time__preview {
+  width: 360px;
+  gap: 5px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  background: var(--surface-1);
+}
+.timeline-film-popup[data-captioned]:has(.goal-time-film-reading) .timeline-film-screen {
+  height: clamp(72px, 50dvh - 255px, 185px);
+}
+.goal-time-film-reading {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 8px 6px 4px;
+  text-align: start;
+}
+.goal-time-film-reading > strong,
+.goal-execution-time__preview > strong,
+.goal-time-menu-heading > strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font: 640 var(--fs-body)/1.36 var(--font-sans);
+}
+.goal-time-reading, .goal-time-menu-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  font: 480 var(--fs-meta)/1.35 var(--font-sans);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.goal-time-reading__meta,
+.goal-time-reading__byline,
+.goal-time-reading__facts,
+.goal-time-menu-heading > span {
+  display: flex;
+  align-items: center;
+  gap: 3px 7px;
+  min-width: 0;
+}
+.goal-time-reading__meta, .goal-time-reading__facts { flex-wrap: wrap; justify-content: space-between; }
+.goal-time-reading__kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-weight: 575;
+}
+.goal-time-reading__kind::before {
+  content: '';
+  flex: 0 0 6px;
+  height: 6px;
+  margin-inline: 2px;
+  border-radius: 50%;
+  background: var(--event-tint, var(--text-3));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--event-tint, var(--text-3)) 16%, transparent);
+}
+:is(.goal-time-reading, .goal-execution-time__menu [role='menuitem'])[data-kind='report'] { --event-tint: var(--blue); }
+:is(.goal-time-reading, .goal-execution-time__menu [role='menuitem'])[data-kind='pass'] { --event-tint: var(--green); }
+:is(.goal-time-reading, .goal-execution-time__menu [role='menuitem'])[data-kind='changes'] { --event-tint: var(--amber); }
+.goal-time-reading__note {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font: 450 var(--fs-body)/1.42 var(--font-sans);
+}
+.goal-time-film-reading .goal-time-reading__note { -webkit-line-clamp: 2; padding-block: 1px; }
+@media (height < 660px) {
+  .goal-time-film-reading .goal-time-reading__note { -webkit-line-clamp: 1; }
+}
+.goal-time-reading__byline {
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--line-soft);
+}
+.goal-time-reading__byline :is(bdi, .goal-execution-time__assignee),
+.goal-time-menu-heading .goal-execution-time__assignee {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.goal-time-reading__byline .goal-execution-time__assignee { max-width: 38%; color: var(--text); font-weight: 600; }
+.goal-time-reading__byline svg { flex: none; }
+.goal-time-reading__byline:has(.goal-time-route) { flex-wrap: wrap; }
+.goal-time-reading__byline .goal-time-route { order: 1; flex: 1 0 100%; font-size: var(--fs-micro); }
+.goal-time-reading__byline > span:last-child:not(.goal-time-route),
+.goal-time-menu-heading > span > span:last-child { margin-inline-start: auto; flex: none; }
+.goal-time-reading__facts { overflow-wrap: anywhere; }
+.goal-time-reading__facts > span:first-child {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.goal-time-reading__facts > span + span { font-weight: 560; color: var(--text); }
+@media (prefers-reduced-motion: no-preference) {
+  .goal-execution-time__preview { animation: goal-time-preview 120ms var(--ease-enter); }
+}
+@keyframes goal-time-preview { from { opacity: 0; transform: translateY(3px); } }
+.goal-execution-time__menu { width: min(360px, calc(100vw - 16px)); }
+.goal-time-menu-heading {
+  margin: 2px 7px 4px;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.goal-execution-time__menu .tab-context-menu__item { align-items: flex-start; gap: 12px; padding: 8px; }
+.goal-execution-time__menu time { font: 500 var(--fs-meta)/1.5 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text-2); }
+.goal-execution-time__menu .tab-context-menu__item > span { display: grid; gap: 3px; white-space: normal; }
+.goal-execution-time__menu small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font: 460 var(--fs-body)/1.36 var(--font-sans);
+}
+.goal-execution-time__menu bdi {
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.goal-time-route {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  direction: ltr;
+}
+.goal-time-route bdi {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.goal-execution-time__detail .goal-time-route { flex-wrap: wrap; }
+.goal-execution-time__detail .goal-time-route bdi { overflow-wrap: anywhere; white-space: normal; }
+.goal-time-transfer {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 29px;
+  margin-inline-end: 4px;
+  vertical-align: middle;
+}
+.goal-time-transfer .focus-relation-key { width: 100%; }
+.goal-time-transfer[data-direction='reply'] { transform: scaleX(-1); }
+.goal-execution-time__recap { color: var(--text-2); }
+.goal-execution-time__recap::before { content: '“'; color: var(--blue); font-size: 15px; font-weight: 650; }
+.goal-execution-time__recap::after { content: '”'; }
+/* The report and its film share one hit target, immediately beside the event. */
+.goal-execution-time__film {
+  display: flex;
+  width: max-content;
+  height: 26px;
+  padding: 1px;
+  align-items: center;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--blue) 8%, var(--goal-time-row-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent);
+}
+.goal-execution-time__film .timeline-film-strip {
+  flex: 0 0 min(100%, min(3, var(--goal-frame-count)) * 42px);
+  margin-inline-start: auto;
+  height: 24px;
+}
+.goal-execution-time__film[data-short-film] { width: min(128px, calc(2px + var(--goal-frame-count) * 42px)); }
+.goal-execution-time__film[data-short-film] .goal-execution-time__recap { display: none; }
+.goal-execution-time__film .goal-execution-time__recap {
+  padding-inline: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.goal-execution-time__film .goal-execution-time__recap::before,
+.goal-execution-time__film .goal-execution-time__recap::after { content: none; }
+.goal-execution-time__point:is(:hover, :focus-visible, [aria-expanded='true']) .goal-execution-time__film {
+  text-decoration: none;
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.goal-execution-time__clip {
+  --clip-tint: color-mix(in srgb, var(--green) 82%, var(--blue));
+  position: absolute;
+  display: flex;
+  align-items: center;
+  inset-block-start: 0;
+  height: var(--goal-clip-height);
+  container: goal-clip / inline-size;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--clip-tint) 20%, var(--goal-time-row-surface));
+  color: var(--text);
+  font: 480 var(--fs-meta)/17px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.goal-execution-time__track-open .goal-execution-time__clip {
+  transition: background-color var(--dur-fast);
+}
+.goal-execution-time__track-open:is(:hover, :focus-visible) .goal-execution-time__clip,
+.goal-execution-time__row:has(.goal-execution-time__task:is(:hover, :focus-visible)) .goal-execution-time__clip {
+  background: color-mix(in srgb, var(--clip-tint) 30%, var(--goal-time-row-surface));
+}
+.goal-execution-time__planned {
+  --clip-tint: color-mix(in srgb, var(--blue) 66%, var(--text-3));
+  background: color-mix(in srgb, var(--clip-tint) 12%, var(--goal-time-row-surface));
+  border-top: 1px dashed color-mix(in srgb, var(--clip-tint) 72%, transparent);
+}
+.goal-execution-time__clip:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.goal-execution-time__clip-copy {
+  display: block;
+  overflow: hidden;
+  padding-inline: calc(var(--clip-inset) + 7px) 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goal-execution-time__clip[data-outside] .goal-execution-time__clip-copy { display: none; }
+@container goal-clip (width < 72px) {
+  .goal-execution-time__clip-copy { padding-inline: calc(var(--clip-inset) + 3px) 3px; }
+}
+@container goal-clip (width < 32px) {
+  .goal-execution-time__clip-copy { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .goal-plan__assignments button,
+  .goal-execution-time__point,
+  .goal-execution-time__point::after,
+  .goal-execution-time__group > span,
+  .goal-execution-time__track-open .goal-execution-time__clip { transition: none; }
+  .goal-execution-time__menu[data-state='open'] { animation: none; }
+}

@@ -5,61 +5,7 @@
  * 层叠顺序即 index.css 里的 @import 顺序，不靠特异性打架决定胜负。
  */
 
-.browser-tools-panel { min-width: 0; display: flex; flex-direction: column; gap:var(--sp-5); padding:var(--sp-3) 0; }
-.browser-tools-panel > * { flex: none; }
-.browser-tools-panel > section + section { padding-top:var(--sp-5); border-top: 1px solid var(--line-soft); }
-.browser-tools-preferences { width: 100%; display: grid; gap:var(--sp-3); }
-.browser-tools-preferences summary { min-height: 28px; display: flex; align-items: center; gap:var(--sp-3); color: var(--text-2); cursor: pointer; list-style: none; }
-.browser-tools-preferences summary::-webkit-details-marker { display: none; }
-.browser-tools-preferences summary:focus-visible { border-radius: var(--radius-sm); box-shadow: var(--focus-ring); }
-.browser-tools-preferences summary > svg:first-child { color: var(--green-2); }
-.browser-tools-preferences summary strong { flex: 1; font-size: var(--fs-meta); }
-.browser-tools-preferences summary small { color: var(--text-3); font-size: var(--fs-micro); }
-.browser-tools-preferences details[open] summary > svg:last-child { transform: rotate(90deg); }
-.browser-tools-preferences__body { display: grid; gap:var(--sp-3); padding-top:var(--sp-2); }
-.browser-tools-preferences__body > p { margin: 0; color: var(--text-3); font-size: var(--fs-micro); }
-.browser-tools-preferences__items { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap:1px; }
-.browser-tools-preferences label { min-height: 28px; display: flex; align-items: center; gap:var(--sp-4); padding:0 var(--sp-2); border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--fs-micro); }
-.browser-tools-preferences label:hover { background: var(--surface-3); }
-.browser-tools-preferences input { accent-color: var(--green-2); }
-.browser-tools-preferences__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
-@media (prefers-reduced-motion: no-preference) {
-  .browser-management-rail .browser-tools-preferences summary > svg:last-child { transition: transform var(--dur-fast) var(--ease-enter); }
-  .browser-toolbar[data-browser-bar-edited] > .browser-toolbar__secondary > svg { transition: opacity var(--dur-fast) var(--ease-enter); }
-  @starting-style {
-    .browser-toolbar[data-browser-bar-edited] > .browser-toolbar__secondary > svg { opacity: .5; }
-  }
-}
-.browser-profiles { width: 100%; display: grid; gap: var(--sp-3); }
-.browser-profiles > header { display: flex; align-items: baseline; gap: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
-.browser-profiles > header strong { font-weight: 600; }
-.browser-profiles > header span { color: var(--text-3); font-variant-numeric: tabular-nums; }
-.browser-profiles__marks { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
-.browser-profiles__note { margin: 0; color: var(--text-3); font-size: var(--fs-micro); }
-.browser-profiles__manage { justify-self: start; }
-.browser-annotations { width: 100%; display: grid; gap:var(--sp-3); }
-.browser-annotations > header { display: flex; align-items: center; gap:var(--sp-3); color: var(--text-2); }
-.browser-annotations > header > svg { flex: none; color: var(--green-2); }
-.browser-annotations > header > span { min-width: 0; display: grid; gap:var(--sp-1); }
-.browser-annotations > header strong { font-size: var(--fs-meta); }
-.browser-annotations > header small,
-.browser-annotations > p { margin:0; color: var(--text-3); font-size: var(--fs-micro); line-height: 1.45; }
-.browser-annotations__list { display: grid; gap:var(--sp-2); }
-.browser-annotations__list article { min-width: 0; display: grid; grid-template-columns: 22px minmax(0, 1fr) 24px; align-items: center; gap:var(--sp-3); padding:var(--sp-3) 0; }
-.browser-annotations__list article.stale { opacity: .58; }
-.browser-annotations__list article > b { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: var(--bg); background: var(--green); font-size: var(--fs-micro); }
-.browser-annotations__list article > span { min-width: 0; display: grid; gap:var(--sp-1); }
-.browser-annotations__list article strong,
-.browser-annotations__list article small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.browser-annotations__list article strong { color: var(--text-2); font-size: var(--fs-micro); }
-.browser-annotations__list article small { color: var(--text-3); font-size: var(--fs-micro); }
-.browser-annotations__list article > button { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; cursor: pointer; }
-.browser-annotations__list article > button:hover { color: var(--red); background: var(--surface-3); }
-.browser-annotations__handoff { display: grid; gap:var(--sp-4); padding-top:var(--sp-4); border-top: 1px solid var(--line-soft); }
-.browser-annotations__handoff label { display: grid; gap:var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
-.browser-annotations__handoff select { min-width: 0; height: 28px; padding:0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text-2); background: var(--bg); font-size: var(--fs-micro); }
-.browser-annotations__handoff > div { display: flex; justify-content: flex-end; gap:var(--sp-2); }
-
+@import './browser-tools.css';
 .browser-surface { height: 100%; min-height: 0; display: flex; flex-direction: column; container: browser-pane / inline-size; background: var(--surface-0); }
 .browser-toolbar { --browser-tool-size: 27px; min-width: 0; display: flex; align-items: center; gap:var(--sp-1); padding:var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); background: var(--surface-1); }
 .browser-surface > .browser-toolbar { flex: 0 0 38px; }
