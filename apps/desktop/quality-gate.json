@@ -902,6 +902,9 @@
     "settings-connector-identity": "apps/desktop/test/settings-connector-groups.test.tsx",
     "settings-human-connectors": "apps/desktop/test/settings-human-connectors.test.tsx",
     "settings-human-sources": "apps/desktop/test/settings-human-sources.test.tsx",
+    "human-inbox": "apps/desktop/test/settings-human-inbox.test.tsx",
+    "human-inbox-discovery": "apps/desktop/test/human-inbox-discovery.test.tsx",
+    "human-message-timeline": "apps/desktop/test/human-message-timeline.test.tsx",
     "settings-profile-draft": "apps/desktop/test/settings-profile-draft.test.tsx",
     "settings-context-consumption": "apps/desktop/test/settings-context.test.tsx",
     "settings-private-chat": "apps/desktop/test/settings-private-chat.test.tsx",
@@ -1371,6 +1374,9 @@
       "settings-human-connectors",
       "settings-profile-draft",
       "settings-human-sources",
+      "human-inbox",
+      "human-inbox-discovery",
+      "human-message-timeline",
       "settings-context-consumption",
       "topic-directory-access",
       "mote-hover-ownership",
@@ -1650,5 +1656,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "1bdb0d28fbd8f84a16c251446191c00af2f3e5c7ea4f5c2fc0cfda119e3d50ac"
+  "revision": "4051a4a3b000e9e134d215c2379fe6eb27ff7419ff0ef2496a6c88b07bd71419"
 }
