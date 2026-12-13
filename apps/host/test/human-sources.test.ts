@@ -35,7 +35,7 @@ function fixture() {
     cleanup.push(() => owner.close())
     return owner
   }
-  return { root,path,authorize,collect,open }
+  return { root,path,authorize,collect,channel,open }
 }
 
 async function startCli(root: string, userContext: ContextMux) {
@@ -848,9 +848,14 @@ it('projects an archived post through the requested connector after reopening wi
   fetch.mockClear()
   const reopened = f.open(true)
   const cli = await startCli(f.root,reopened)
-  const lookup = await cli('sources',{source,rich:'styled'})
+  const lookup = await cli('sources',{source,previews:true,rich:'styled'})
   const [saved] = lookup.sources
   expect(saved.canReadRichHistory).toBe('styled')
+  expect(saved.latest).toMatchObject({text:'Update Review by Friday', truncated:false})
+  const directory = await reopened.call('context.sources',{previews:true,rich:'styled'},person)
+  expect(directory.sources[0]?.latest).toEqual(saved.latest)
+  const older = await reopened.call('context.sources',{previews:true,rich:true},person)
+  expect(older.sources[0]?.latest?.text).toBe(content.slice(0,240))
   const read = {source,recent:true,bodies:true,order:'sent'} as const
   const {events:[message]} = await cli('history',{...read,rich:saved.canReadRichHistory})
   expect(message.text).toBe(content)
@@ -863,4 +868,28 @@ it('projects an archived post through the requested connector after reopening wi
     expect(event!.parts!.every(part => !('style' in part))).toBe(true)
   }
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('only projects the latest small message per conversation on styled directory reads', async () => {
+  const f = fixture()
+  const project = vi.fn<NonNullable<UserContextChannel['messageParts']>>(() => [
+    {kind:'text',text:'Release\n'}, {kind:'link',text:'note',href:'https://example.org'}
+  ])
+  f.channel.messageParts = project
+  const owner = f.open()
+  for (const [i, size] of [8192,8193].entries()) {
+    const saved = {...source,channelId:String(i)}
+    await owner.call('context.source',{...settings,source:saved},person)
+    f.collect.mockResolvedValueOnce(page('last', [event('first'), {
+      ...event('current'+i,3000),kind:'card',text:'x'.repeat(size)
+    }]))
+    await owner.call('context.collect',{source:saved},person)
+  }
+  await owner.call('context.sources',{rich:'styled'},person)
+  await owner.call('context.sources',{previews:true,rich:true},person)
+  expect(project).not.toHaveBeenCalled()
+  const {sources} = await owner.call('context.sources',{previews:true,order:'sent',rich:'styled'},person)
+  expect(sources.map(row => row.latest?.text)).toEqual(['Release note','x'.repeat(240)])
+  expect(project).toHaveBeenCalledTimes(1)
+  expect(project.mock.calls[0]?.[0].id).toBe('current0')
 })
