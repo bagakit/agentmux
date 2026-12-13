@@ -45,6 +45,14 @@ export type FocusMessageReader = {
   windowFrozen?: boolean
 })
 
+// Give the virtual list its final viewport before the first measurement.
+// React owns these properties while expanded and removes them on return
+// to an anchored preview, even when the same portal is kept mounted.
+const readerBounds = {
+  width: 'min(968px, 100vw - 32px)', height: 'min(704px, 100vh - 48px)', maxHeight: 'none',
+  inset: 0, margin: 'auto'
+}
+
 const readPastedImage = (path: string) => api.ui.readPastedImage(path)
 
 // Selecting the recipient can remount the track before the preview opens.
@@ -132,23 +140,26 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
     anchor.setAttribute('aria-describedby', previewId)
     returnFocus.current = 'previous'
     let disposed = false
-    let positioned = false
     const header = headerRef?.current ?? anchor.closest('.recent-focus')!.querySelector<HTMLElement>('.recent-focus__header')!
-    let markerBounds = initialBounds ?? anchor.getBoundingClientRect()
-    const reference: VirtualElement = {
-      contextElement: header,
-      getBoundingClientRect() {
-        if (anchor.isConnected) markerBounds = anchor.getBoundingClientRect()
-        return new DOMRect(markerBounds.left, header.getBoundingClientRect().top, markerBounds.width, 0)
-      }
+    let positioned = false
+    const revealPosition = () => {
+      surface.style.visibility = 'visible'
+      if (positioned) return
+      positioned = true
+      if (interactive && focusIntent.current && (document.activeElement === previous || document.activeElement === document.body)) surface.focus()
     }
-    const update = async () => {
-      if (expanded) {
-        const width = Math.min(968, Math.max(0, window.innerWidth - 32))
-        const height = Math.min(704, Math.max(0, window.innerHeight - 48))
-        Object.assign(surface.style, { width: `${width}px`, height: `${height}px`, maxHeight: 'none',
-          left: `${(window.innerWidth - width) / 2}px`, top: `${(window.innerHeight - height) / 2}px`, visibility: 'visible' })
-      } else {
+    let stopPosition: (() => void) | undefined
+    if (expanded) revealPosition()
+    else {
+      let markerBounds = initialBounds ?? anchor.getBoundingClientRect()
+      const reference: VirtualElement = {
+        contextElement: header,
+        getBoundingClientRect() {
+          if (anchor.isConnected) markerBounds = anchor.getBoundingClientRect()
+          return new DOMRect(markerBounds.left, header.getBoundingClientRect().top, markerBounds.width, 0)
+        }
+      }
+      const update = async () => {
         const { x, y } = await computePosition(reference, surface, {
           strategy: 'fixed', placement: 'top', middleware: [offset(6), shift({ padding: 8 }), size({ padding: 8,
             apply({ availableWidth, availableHeight }) {
@@ -159,14 +170,11 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
           })]
         })
         if (disposed) return
-        Object.assign(surface.style, { left: `${x}px`, top: `${y}px`, visibility: 'visible' })
+        Object.assign(surface.style, { left: `${x}px`, top: `${y}px` })
+        revealPosition()
       }
-      if (!positioned) {
-        positioned = true
-        if (interactive && focusIntent.current && (document.activeElement === previous || document.activeElement === document.body)) surface.focus()
-      }
+      stopPosition = autoUpdate(reference, surface, () => { void update() })
     }
-    const stopPosition = autoUpdate(reference, surface, () => { void update() })
     const dismiss = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         event.preventDefault(); event.stopPropagation()
@@ -182,7 +190,7 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
     document.addEventListener('pointerdown', outside)
     return () => {
       disposed = true
-      stopPosition()
+      stopPosition?.()
       document.removeEventListener('keydown', dismiss)
       document.removeEventListener('pointerdown', outside)
       if (anchor.getAttribute('aria-describedby') === previewId) {
@@ -228,7 +236,7 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
   return <WindowOverlayPortal layer={interactive ? 'popover' : 'tooltip'}><div ref={element} id={previewId} tabIndex={interactive ? -1 : undefined} className="recent-focus__message-preview" data-interactive={interactive}
     hidden={!active} inert={!active} data-state={active ? 'open' : 'closed'}
     data-with-context={hasContext || undefined}
-    data-expanded-reader={expanded || undefined}
+    data-expanded-reader={expanded || undefined} style={expanded ? readerBounds : undefined}
     data-record-list={reader && reader.messages.length > 1 ? '' : undefined}
     data-preview-message-id={message?.id} data-message-author={speaker?.role}
     onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave} onPointerDownCapture={event => { insidePointer.current = event.nativeEvent }} role={interactive ? 'dialog' : 'tooltip'} aria-label="Message">
