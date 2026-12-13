@@ -1,3 +1,4 @@
+import type { AgentExecutorConfig } from './types.js'
 import { outputProviders, type OutputSource } from '@agentmux/providers/machine-output'
 import { NativeJsonlHistoryReader } from './native-jsonl-history-reader.js'
 import { selectOutputFiles, watchOutputRoot, type OutputFile } from './machine-output-sources.js'
@@ -29,7 +30,8 @@ function accept(reading: Reading, fact: Fact, now: number) {
   if (responseId !== undefined) {
     if (at <= now - OUTPUT_WINDOW_MS) return
     const previous = reading.responses.get(responseId)
-    if (previous?.outputTokens === outputTokens) return
+    // One report per response. Keep the latest receipt, including its bucket,
+    // so a replay and an incrementally observed file project the same window.
     if (!previous && reading.responses.size >= MAX_REPORTS) { reading.uncertainAt = now; return }
     reading.responses.set(responseId, { at, outputTokens })
     return
@@ -82,15 +84,34 @@ async function readFile(file: OutputFile, old: Reading | undefined, signal: Abor
   } finally { await reader.close() }
 }
 
-function subscription(signal: AbortSignal) {
-  const roots = outputProviders.flatMap(provider =>
-    provider.roots(process.env).map(root => watchOutputRoot(provider, root, signal)))
+type Executors = () => readonly Pick<AgentExecutorConfig, 'providerId' | 'env'>[]
+function subscription(signal: AbortSignal, executors: Executors) {
+  const roots = new Map<string, { controller: AbortController; discover: ReturnType<typeof watchOutputRoot> }>()
   let cache = new Map<string, Reading>()
-  signal.addEventListener('abort', () => cache.clear(), { once: true })
+  signal.addEventListener('abort', () => {
+    for (const root of roots.values()) root.controller.abort()
+    roots.clear()
+    cache.clear()
+  }, { once: true })
 
   return async (): Promise<MachineOutputSnapshot> => {
     const now = Date.now(), since = now - OUTPUT_WINDOW_MS
-    const catalogs = await Promise.all(roots.map(recent => recent(since)))
+    const configured = executors()
+    const wanted = new Set<string>()
+    // Keep external defaults alongside the distinct native directories of
+    // local Executor templates. Editing an unrelated setting preserves cursors.
+    for (const provider of outputProviders) {
+      const environments = [process.env, ...configured.filter(e => e.providerId === provider.id).map(e => e.env)]
+      for (const env of environments) for (const path of provider.roots(env)) {
+        const key = JSON.stringify([provider.id, path])
+        wanted.add(key)
+        if (roots.has(key)) continue
+        const controller = new AbortController()
+        roots.set(key, { controller, discover: watchOutputRoot(provider, path, controller.signal) })
+      }
+    }
+    for (const [key, root] of roots) if (!wanted.has(key)) { root.controller.abort(); roots.delete(key) }
+    const catalogs = await Promise.all([...roots.values()].map(root => root.discover(since)))
     signal.throwIfAborted()
     const selected = selectOutputFiles(catalogs)
     let partial = selected.partial
@@ -129,13 +150,13 @@ function subscription(signal: AbortSignal) {
 }
 
 /** One lease per signal. No process-wide scans, timers, Session adoption or durable cache. */
-export function createMachineOutputReader(): (signal: AbortSignal) => Promise<MachineOutputSnapshot> {
+export function createMachineOutputReader(executors: Executors = () => []): (signal: AbortSignal) => Promise<MachineOutputSnapshot> {
   const leases = new WeakMap<AbortSignal, { sample: () => Promise<MachineOutputSnapshot>; pending?: Promise<MachineOutputSnapshot> }>()
   return async signal => {
     signal.throwIfAborted()
     let lease = leases.get(signal)
     if (!lease) {
-      lease = { sample: subscription(signal) }
+      lease = { sample: subscription(signal, executors) }
       leases.set(signal, lease)
       signal.addEventListener('abort', () => leases.delete(signal), { once: true })
     }

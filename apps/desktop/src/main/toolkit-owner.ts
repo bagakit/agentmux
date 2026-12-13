@@ -5,7 +5,7 @@ import { parseToolkitResultDocument } from '@agentmux/core/toolkit-result-docume
 import { openToolkitResultChannel } from '@agentmux/core/toolkit-result-channel'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { dirname, join } from 'node:path'
-import { AgentMuxError, DurableWriteError, type AgentMuxClientEvent, type AgentMuxPreparedTerminal, type AgentMuxRunRef, type TerminalCreationInspection } from '@agentmux/core'
+import { AgentMuxError, createMachineOutputReader, DurableWriteError, type AgentMuxClientEvent, type AgentMuxPreparedTerminal, type AgentMuxRunRef, type TerminalCreationInspection } from '@agentmux/core'
 import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, parseMetricsObservation, AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS, type AgentMuxToolkitPort,
   type AgentMuxNameContext, type ToolkitRequest, type ToolkitResult, type ToolkitSnapshot, type ToolkitMetricsSnapshot,
 } from '@agentmux/core/control'
@@ -751,13 +751,14 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
 
 /** Read-only observations and executable tools share the public Toolkit port. */
 export class ToolkitOwner implements AgentMuxToolkitPort {
-  private readonly output = new MachineOutputObservation()
+  private readonly output: MachineOutputObservation
   private readonly performance: PerformanceToolkitOwner
   private readonly custom: CustomToolkitOwner
   constructor(private readonly args: { openRunPort(): Promise<ToolkitRunPort>; launch(): PerformanceLaunch
     inspectCreation?(prepared: ToolkitCreationTarget, includeRetirementBlocker?: true): Promise<TerminalCreationInspection>
     retireTuiCreation?(prepared: AgentMuxPreparedTerminal, runtimeId: string): Promise<TerminalCreationInspection>
     enabled(): boolean; config: ConfigOwner; receiptPath: string; mainPid?: number; now?: () => number }) {
+    this.output = new MachineOutputObservation(createMachineOutputReader(() => Object.values(args.config.current.executors)))
     const receipts = new ToolkitReceiptStore(args.receiptPath, () => ['performance', ...bundledToolkitIds, ...toolkitTools(args.config.current).map(tool => tool.id)])
     this.performance = new PerformanceToolkitOwner({ ...args, receipts, failures: new PerformanceFailureStore(join(dirname(args.receiptPath), 'toolkit-performance-failure.json')) })
     const launch = args.launch()
