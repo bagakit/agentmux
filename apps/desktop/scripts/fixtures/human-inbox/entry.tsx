@@ -28,9 +28,11 @@ const details = { adapterId: 'feishu-cli', accountId: 'tenant:project-studio:res
   channelId: 'oc_design_123456789abcdef123456789abcdef' }
 const savedSpan = { earliestAt: now - 1800000, latestAt: now - 600000 }
 const design = { ...base, selfSenderId: 'ou_11111111111111111111111111111111', source: details, collectedAt: now, displayName: '设计共创 · Design studio',
-  savedSpan: { earliestAt: events[0]!.at, latestAt: events[0]!.at } }
+  savedSpan: { earliestAt: events[0]!.at - 60000, latestAt: events[0]!.at } }
 const original = { ...events[0]!, senderId: design.selfSenderId, text: '上周讨论的海报已经定稿，今晚可以看成品。', sequence: 4 }
 const withheld = { ...original, retained: 'metadata' as const, text: '' }
+const previous = [1, 2].map(index => ({ ...withheld, id: 'design-' + index,
+  sequence: withheld.sequence - index, at: withheld.at - 30000 * index }))
 let full = false
 let imported = false
 const rows: UserContextResultMap['context.sources']['sources'] = [
@@ -55,7 +57,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
   }
   else if (method === 'context.history' && 'source' in input && input.source) data = { source: input.source, next: null,
-    events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId ? [imported ? original : withheld] : collected && input.source.channelId === 'oc_new' ? [second] : [] }
+    events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId ? [imported ? original : withheld, ...previous] : collected && input.source.channelId === 'oc_new' ? [second] : [] }
   else if (method === 'context.accounts' && 'adapterId' in input) {
     if (input.adapterId !== account.adapterId)
       return new Promise<UserContextResultMap[M]>(() => {})
