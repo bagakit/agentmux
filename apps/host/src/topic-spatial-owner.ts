@@ -392,8 +392,9 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     }
   }
   async upgradeImplicitOwners(execute: boolean, expectedRevision?: number,
-    survey?: { read(): Promise<ReadonlySet<string>>; workfacesOnly?: boolean }): Promise<OwnerUpgrade> {
-    const state = await this.ports.state.read()
+    survey?: { read(): Promise<ReadonlySet<string>>; workfacesOnly?: boolean },
+    preview?: AgentMuxSpatialState | null): Promise<OwnerUpgrade> {
+    const state = execute || preview === undefined ? await this.ports.state.read() : preview
     if (expectedRevision !== undefined && (state?.revision ?? 0) !== expectedRevision)
       error('Spatial state changed after preview. Inspect the original Topic owners again.', 'SPATIAL_STATE_CONFLICT')
     const result: OwnerUpgrade = { upgraded: [], pending: [], issues: [] }

@@ -42,11 +42,13 @@ export async function upgradeTopicStorage({ state, workspace, execute, expectedR
   const spatial = new TopicSpatialOwner({ state, workspace: () => workspace, inbox: topics,
     topics: () => topics.listTopicSnapshots(), categories: () => topics.listCategories(),
     ensureDefaultCategory: () => topics.ensureDefaultCategoryContent() })
+  // Keep the plan, index membership and revision on one observation, including an absent graph.
+  const preview = execute ? undefined : await state.read()
   // A completed creation or move already wrote the owner. Refresh only affected projects.
   const owners: Awaited<ReturnType<typeof spatial.upgradeImplicitOwners>> = affected
     ? { upgraded: [], pending: [], issues: [] }
-    : await spatial.upgradeImplicitOwners(execute, expectedRevision, surveyZoneIds && { read: async () => surveyZoneIds })
-  const current = await state.read()
+    : await spatial.upgradeImplicitOwners(execute, expectedRevision, surveyZoneIds && { read: async () => surveyZoneIds }, preview)
+  const current = preview === undefined ? await state.read() : preview
   const indexes: IndexResult[] = []
   const result = { ...owners, revision: current?.revision ?? 0, indexes }
   if (!current) return result
