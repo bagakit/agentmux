@@ -12,8 +12,11 @@ const MeshIcon = semanticIconComponent('object.network')
 const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 
 
+export type PendingProject = { name: string; hostId?: string | undefined; choice: 'topic' | 'location' }
+
 /** The project and its device come from the Space entry; the start page only reads them. */
-export function LauncherEnvironment({ workspace, host, check, displayPath, executionControl, projectDeviceName, inboxName }: {
+export function LauncherEnvironment({ pendingProject, workspace, host, check, displayPath, executionControl, projectDeviceName, inboxName }: {
+  pendingProject?: PendingProject | undefined
   workspace: WorkspaceRecord | undefined
   host: HostConfig | undefined
   check: HostCheckState | undefined
@@ -22,17 +25,18 @@ export function LauncherEnvironment({ workspace, host, check, displayPath, execu
   projectDeviceName?: string | undefined
   executionControl?: ReactNode
 }) {
-  const identity = hostIdentityProjection(workspace?.hostId, host)
+  const identity = hostIdentityProjection(pendingProject?.hostId ?? workspace?.hostId, host)
   const label = projectDeviceName ?? identity.label
   const connection = useHostConnectionHint(identity.id, label)
-  const target = inboxName ? 'Launch creates a separate Topic for this Agent' : displayPath
+  const target = pendingProject ? `Choose a ${pendingProject.choice === 'topic' ? 'Topic' : 'location'} to use files and launch.`
+    : inboxName ? 'Launch creates a separate Topic for this Agent' : displayPath
   const path = inboxName ? target : workspace?.path && workspace.path !== displayPath ? workspace.path : displayPath
   // The home affordance belongs to the Space device entry, not to this read-only label.
   const channel = connection.detail.split('\n').filter(line => !line.startsWith('~ opens')).join('\n')
   const detail = [path || 'No working directory selected', channel, check ? `Last check: ${hostCheckLabel(check)}${check.detail ? ` · ${check.detail}` : ''}` : '']
     .filter(Boolean).join('\n')
   const tooltip = useWorkbenchNameTooltip(connection.name, detail, false, { pointerPassThrough: true })
-  const name = inboxName ?? workspace?.name ?? 'Choose a workspace'
+  const name = pendingProject?.name ?? inboxName ?? workspace?.name ?? 'Choose a workspace'
   return <header className="launcher-environment">
     <div className="launcher-environment__project">
       <div className="launcher-environment__title">

@@ -44,7 +44,7 @@ import { LauncherMoteAction } from './LauncherMoteAction'
 import { LauncherResumePicker } from './LauncherResumePicker'
 import { isInboxLauncher, prepareInboxAgent } from '../lib/inbox-agent-launcher'
 import { defaultTopicProjectName } from '../lib/topic-creation-authorization'
-import { LauncherEnvironment } from './LauncherEnvironment'
+import { LauncherEnvironment, type PendingProject } from './LauncherEnvironment'
 import { LauncherAgentDevice } from './LauncherAgentDevice'
 import type { LauncherExecutionSelection } from '../store'
 import { ComposerFileReferences } from './ComposerFileReferences'
@@ -85,15 +85,20 @@ function shouldFocusLauncherPrompt(input: HTMLElement): boolean {
   return !input.closest('.launch-surface')?.querySelector('.launcher-tools button[aria-haspopup="dialog"][aria-expanded="true"]')
 }
 
-export function NewTabSurface({
-  tabGroupId,
-  tabId,
-  regionId,
-  emptyGroupWorkspaceId,
-  creationTarget,
-  focusProject,
-  visible = true
-}: {
+type NewTabSurfaceProps = {
+  /** Hidden Workbench slots stay mounted, but only the visible launcher may own the warm PTY. */
+  visible?: boolean
+} & ({
+  /** A project can own an unsent task before the user chooses a Zone and Group. */
+  pendingProject: PendingProject & { draftId: string }
+  tabGroupId?: never
+  tabId?: never
+  regionId?: never
+  emptyGroupWorkspaceId?: never
+  creationTarget?: never
+  focusProject?: never
+} | {
+  pendingProject?: never
   tabGroupId: string
   tabId?: string
   regionId?: string
@@ -107,16 +112,27 @@ export function NewTabSurface({
     valid(): boolean
     onMaterialized(reference: WorkbenchProjectionSelection): void
   }
-  /** Hidden Workbench slots stay mounted, but only the visible launcher may own the warm PTY. */
-  visible?: boolean
-}) {
+})
+
+export function NewTabSurface({
+  tabGroupId,
+  tabId,
+  regionId,
+  emptyGroupWorkspaceId,
+  creationTarget,
+  focusProject,
+  pendingProject,
+  visible = true
+}: NewTabSurfaceProps) {
   const presentationActive = useWorkbenchPresentationActive()
   const presentation = useWorkbenchBrowserPresentation()
   const originalInputReady = useLauncherInputReady()
   const projection = useContext(WorkbenchProjectionContext)
   const emptyWorkspaceId = !tabId && !regionId ? emptyGroupWorkspaceId : undefined
   const ordinaryEmptyGroup = emptyWorkspaceId !== undefined && !isOriginalSourceWorkspaceProjection(emptyWorkspaceId)
-  const projectScopedLauncher = focusProject !== undefined || ordinaryEmptyGroup
+  const virtualProject = focusProject !== undefined || pendingProject !== undefined
+  const projectScopedLauncher = virtualProject || ordinaryEmptyGroup
+  const pendingRead = Boolean(pendingProject && !originalInputReady)
   const settings = useContext(SettingsNavigation)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const launcherActions = useRef<HTMLDivElement>(null)
@@ -164,11 +180,11 @@ export function NewTabSurface({
   const [manualChoice, setManualChoice] = useState<{ regionId: string | undefined; executorId: string; moteId?: string | undefined } | null>(null)
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   // Every Launcher has an input owner, including a Workspace's first empty Tab Group.
-  const launcherId = focusProject ? focusLauncherId(focusProject.target) : creationTarget && !regionId
+  const launcherId = pendingProject ? pendingProject.draftId : focusProject ? focusLauncherId(focusProject.target) : creationTarget && !regionId
     ? `zone:${JSON.stringify([creationTarget.zoneId, creationTarget.displayWorkspaceId, tabGroupId])}`
     : warmLauncherId({ tabGroupId, regionId })
-  const sourceValue = useLauncherState(state => state.drafts[launcherId]?.sourceExecution)
-  const focusArrangement = useLauncherState(state => focusProject ? state.drafts[launcherId]?.focusProject : undefined)
+  const sourceValue = useLauncherState(state => pendingProject ? undefined : state.drafts[launcherId]?.sourceExecution)
+  const focusArrangement = useLauncherState(state => virtualProject ? state.drafts[launcherId]?.focusProject : undefined)
   const sourceInputs = useAppStore(state => state.mountedSpaceInputs)
   const rawSourceSelection = useAppStore(state => !projectScopedLauncher && Boolean(state.workbenchSpaceSelection?.sourceRuntimeId &&
     !isOriginalSourceWorkspaceProjection(state.workbenchSpaceSelection.workspaceId)))
@@ -204,7 +220,7 @@ export function NewTabSurface({
   const config = useAppStore((state) => state.config)
   // One resolver owns hero art; the stylesheet only places whatever image this surface is given.
   const launcherHero = resolveBrandHero('banner', config?.appearance.appIcon, config !== null).art
-  const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId)
+  const activeWorkspaceId = useAppStore(state => pendingProject ? null : state.activeWorkspaceId)
   const tabWorkspaceId = useAppStore((state) => tabId ? state.tabs[tabId]?.workspaceId : undefined)
   const launcherWorkspaceId = useAppStore(state => {
     const surface = tabId && regionId ? state.tabs[tabId]?.regions[regionId] : undefined
@@ -224,12 +240,12 @@ export function NewTabSurface({
   const launchAgent = useAppStore((state) => state.launchAgent)
   const prewarmTerminal = useAppStore((state) => state.prewarmTerminal)
   const releaseWarmTerminal = useAppStore(state => state.releaseWarmTerminal)
-  const controlNavigation = useAppStore(state => !focusProject && (state.workbenchNavigationInputPolicy !== null ||
+  const controlNavigation = useAppStore(state => !virtualProject && (state.workbenchNavigationInputPolicy !== null ||
     state.workbenchSpaceSelection !== null && state.workbenchSpaceSelection.tabId === null))
   // A visible Tab can contain an unselected Launcher created by Control. Only its
   // selected Region may acquire input; the original empty-group Launcher has no Region.
   const inputRegionActive = useAppStore(state => {
-    if (focusProject) return true
+    if (virtualProject) return true
     if (ordinaryEmptyGroup) return state.layouts[creationTarget?.displayWorkspaceId ?? emptyWorkspaceId!]?.activeGroupId === tabGroupId
     if (!tabId || !regionId) return tabId === undefined && regionId === undefined
     if (state.tabs[tabId]?.regions[regionId]?.kind !== 'launcher') return false
@@ -254,18 +270,20 @@ export function NewTabSurface({
       resolvedWorkspaceId, currentCoreSpatialGraph())
   }, [projectScopedLauncher, resolvedWorkspaceId, config, sourceInputs, implicitSourceObservation, rawSourceUnknown])
   const projectDeviceName = useAppStore(state => sourceMode && workspace ? state.meshSourceNames.get(workspace.hostId) : undefined)
-  const host = workspace ? config?.hosts.find((candidate) => candidate.id === workspace.hostId) : undefined
-  const explicitAgentWorkspaceId = focusArrangement?.agentWorkspaceId ?? agentTarget?.agentWorkspaceId ?? undefined
+  const projectHostId = pendingProject?.hostId ?? workspace?.hostId
+  const host = config?.hosts.find(candidate => candidate.id === projectHostId)
+  const explicitAgentWorkspaceId = pendingProject ? undefined : focusArrangement?.agentWorkspaceId ?? agentTarget?.agentWorkspaceId ?? undefined
   const splitExecution = explicitAgentWorkspaceId !== undefined
   const agentWorkspace = splitExecution ? config?.workspaces.find(item => item.id === explicitAgentWorkspaceId) : workspace
   const splitWorkspaceSupported = Boolean(workspace && agentWorkspace && !isScratchWorkspaceId(workspace.id) && !isScratchWorkspaceId(agentWorkspace.id))
   const splitProjectUnsupported = Boolean(workspace && isScratchWorkspaceId(workspace.id) || agentWorkspace && isScratchWorkspaceId(agentWorkspace.id))
-  const agentHost = agentWorkspace ? config?.hosts.find(candidate => candidate.id === agentWorkspace.hostId) : undefined
+  const agentHostId = pendingProject ? host?.id : agentWorkspace?.hostId
+  const agentHost = config?.hosts.find(candidate => candidate.id === agentHostId)
   const providerCatalog = useAppStore(state => agentHost ? state.providerCatalogsByHost?.[agentHost.id] : undefined)
   const usesHostInventory = !sourceMode && (splitExecution || agentHost?.kind === 'ssh')
-  const inventory = useAppStore(state => agentWorkspace ? state.hostExecutorInventories[agentWorkspace.hostId] : undefined)
+  const inventory = useAppStore(state => agentHostId ? state.hostExecutorInventories[agentHostId] : undefined)
   const displayedExecutorId = sourceMode ? sourceLauncher.executorId ?? ''
-    : focusProject ? focusArrangement?.executorId || ordinaryExecutorId
+    : virtualProject ? focusArrangement?.executorId || ordinaryExecutorId
       : splitExecution ? agentTarget?.agentExecutor?.executorId ?? '' : ordinaryExecutorId
   const checkAgents = (hostId: string, options?: { onlyUnconfirmed?: boolean }) => sourceMode ? sourceLauncher.refresh() : detectExecutors(hostId, { ...options, ...(splitExecution ? { source: 'host' as const } : {}) })
   const localHome = useAppStore(state => state.localHome)
@@ -282,7 +300,7 @@ export function NewTabSurface({
   const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : undefined)
   const topics = useAppStore(state => topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) : null)
   const topic = topics?.find(item => item.id === topicId)
-  const inboxSurface = !focusProject && !sourceMode && !mote && !splitExecution &&
+  const inboxSurface = !virtualProject && !sourceMode && !mote && !splitExecution &&
     !presentation.survey && (!presentation.surface || presentation.surface === 'space') &&
     (!projection || projection.presentationId === 'workbench-tab')
   const inbox = useAppStore(state => inboxSurface &&
@@ -290,7 +308,7 @@ export function NewTabSurface({
   const inboxName = useAppStore(state => inbox ? defaultTopicProjectName(state) : undefined)
   // Preparing a Topic can remount its Launcher before the Agent consumes it.
   // Keep the Shell opt-in through that transition, including a retry after restart.
-  const autoWarmTerminal = originalInputReady && !inbox && !agentTarget?.inboxTopicId && focusProject === undefined && presentation.surface !== 'focus'
+  const autoWarmTerminal = originalInputReady && !inbox && !agentTarget?.inboxTopicId && !virtualProject && presentation.surface !== 'focus'
   const effectiveWorkspacePath = focusTopic
     ? focusTopicConfirmed ? focusTopic.path : null
     : workspace ? launcherWorkspacePath(useAppStore.getState(), workspace, topicId) : null
@@ -330,9 +348,9 @@ export function NewTabSurface({
   const { slotHeld: warmSlotHeld } = warmPreview
   const allowedExecutorIds = agentTarget?.allowedExecutorIds
   const executors = useMemo(() => {
-    const choices = sourceMode ? sourceLauncher.executors : executorsForHost(config, agentWorkspace?.hostId, detections, inventory, splitExecution ? 'host' : undefined)
+    const choices = sourceMode ? sourceLauncher.executors : executorsForHost(config, agentHostId, detections, inventory, splitExecution ? 'host' : undefined)
     return allowedExecutorIds === undefined ? choices : choices.filter(executor => allowsAgentDerivedExecutor({ allowedExecutorIds }, executor.id))
-  }, [sourceMode, sourceLauncher.executors, config?.executors, config?.hosts, detections, agentWorkspace, inventory, splitExecution, allowedExecutorIds])
+  }, [sourceMode, sourceLauncher.executors, config?.executors, config?.hosts, detections, agentHostId, inventory, splitExecution, allowedExecutorIds])
   const detecting = sourceMode ? sourceLauncher.inventoryState === 'pending'
     : inventory?.state === 'checking' || executors.some((executor) => executor.detection?.state === 'checking')
   const savedSections = useLauncherState(state => workspace ? state.sections[workspace.id] : undefined)
@@ -367,7 +385,7 @@ export function NewTabSurface({
   }, [sections.agents, motionActive])
   function chooseExecutor(id: string) {
     if (sourceMode) { if (sourceExecution) useLauncherState.getState().setSourceExecution(launcherId, { ...sourceExecution, executorId: id }); return }
-    if (focusProject) {
+    if (virtualProject) {
       useLauncherState.getState().setFocusProject(launcherId, { ...focusArrangement, executorId: id })
       return
     }
@@ -415,7 +433,7 @@ export function NewTabSurface({
       executorId: displayedExecutorId, providerId: selectedProviderId, ...(executorRevision ? { executorRevision } : {}),
       ...(executionRuntimeId ? { expectedRuntimeId: executionRuntimeId } : {}) })
   }, [agentWorkspace, skillTopicId, effectiveWorkspacePath, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
-  const completion = useComposerCandidates({ scope: toolsScope, active: motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: composerResourceWorkspace, runtimeWorkspace: agentWorkspace, resourceDirectory: executionTopicDirectory,
+  const completion = useComposerCandidates({ scope: toolsScope, active: !pendingProject && motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: composerResourceWorkspace, runtimeWorkspace: agentWorkspace, resourceDirectory: executionTopicDirectory,
     originalSkills: readLaunchSkills, projectMount,
     providerId: selectedProviderId, commands: sourceMode ? undefined : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands, insertion: insertionRef })
   const onCompletionQuery = completion.onCompletionQuery
@@ -452,14 +470,14 @@ export function NewTabSurface({
 
   useEffect(() => {
     if (sourceMode || sections.agents === 'hidden') return
-    if (!agentWorkspace || (splitExecution || agentHost?.kind === 'ssh' ? hostExecutorInventoryMatches(inventory, agentHost) : executors.every((executor) => executor.detection))) return
+    if (!agentHostId || (splitExecution || agentHost?.kind === 'ssh' ? hostExecutorInventoryMatches(inventory, agentHost) : executors.every((executor) => executor.detection))) return
     if (!visible || !presentationActive || !inputRegionActive || controlNavigation) return
-    void checkAgents(agentWorkspace.hostId)
-  }, [executors, inventory, agentHost, detectExecutors, visible, presentationActive, inputRegionActive, controlNavigation, agentWorkspace, splitExecution, sourceMode, sections.agents])
+    void checkAgents(agentHostId)
+  }, [executors, inventory, agentHost, detectExecutors, visible, presentationActive, inputRegionActive, controlNavigation, agentHostId, splitExecution, sourceMode, sections.agents])
 
   useEffect(() => {
     if (sourceMode) return
-    if (focusProject) {
+    if (virtualProject) {
       const fallback = defaultExecutorChoice(executors, splitExecution ? undefined : savedExecutor)
       if (fallback) setExecutorId(fallback.id)
       return
@@ -474,7 +492,7 @@ export function NewTabSurface({
     if (explicitSavedExecutor || explicitExecutorChoice || executors.some(item => item.id === executorId && item.detection?.state !== 'missing')) return
     const fallback = defaultExecutorChoice(executors, savedExecutor)
     if (fallback) setExecutorId(fallback.id)
-  }, [executorId, executors, explicitExecutorChoice, savedExecutor, moteId, explicitSavedExecutor, moteExecutor, manualChoice, splitExecution, sourceMode, agentTarget?.agentExecutor, focusProject])
+  }, [executorId, executors, explicitExecutorChoice, savedExecutor, moteId, explicitSavedExecutor, moteExecutor, manualChoice, splitExecution, sourceMode, agentTarget?.agentExecutor, virtualProject])
 
   async function run<T>(kind: 'agent' | 'terminal' | 'browser' | 'note', action: () => Promise<T>): Promise<void> {
     const owner = operationKey
@@ -507,7 +525,7 @@ export function NewTabSurface({
   const attachmentResourceProps = attachmentFileResource === undefined ? {} : { fileResource: attachmentFileResource }
   const attachments = useComposerAttachments({ scope: toolsScope, hostId: workspace?.hostId, workspacePath: effectiveWorkspacePath ?? undefined, defaultPath: effectiveWorkspacePath ?? undefined,
     logicalDirectory: executionTopicDirectory, referenceWorkspacePath: effectiveWorkspacePath ?? undefined, ...attachmentResourceProps,
-    disabled: false, insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: visible && presentationActive && sections.agents === 'expanded',
+    disabled: Boolean(pendingProject), insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: !pendingProject && visible && presentationActive && sections.agents === 'expanded',
     onRemoteFiles: () => setFileReferencesScope(resourceScope) })
 
   // 「现在能不能启动」判一次，主按钮的 disabled 与 Cmd/Ctrl+Enter 那条路共用它。手抄两份时两条路会对
@@ -526,7 +544,7 @@ export function NewTabSurface({
   // 启动这一件事也只写一次：按钮的 onClick 与键盘那条路调的是同一个函数。抄两遍时任何一处漏掉
   // launchOptionSelection 或那两个名字，就变成「用鼠标点带着精调启动、用键盘发就丢掉精调」。
   function launchFromLauncher(): void {
-    if (!canLaunchDraft) return
+    if (!canLaunchDraft || pendingProject) return
     void run('agent', async () => {
       if (agentTarget?.inboxTopicId && (!inboxSurface || !workspace))
         throw new Error('Return to the original Inbox Launcher to retry this draft.')
@@ -553,7 +571,7 @@ export function NewTabSurface({
   }
 
   async function launchAtSource(slot: MountedAgentOpenInput['slot'] | undefined) {
-    if (!slot || !sourceExecution || !launcherSourceMatches(sourceExecution, workspace)) {
+    if (pendingProject || !slot || !sourceExecution || !launcherSourceMatches(sourceExecution, workspace)) {
       throw Error('The original project or launch destination changed. Your draft is kept.')
     }
     const source = sourceExecution, selected = sourceLauncher.selected
@@ -582,6 +600,7 @@ export function NewTabSurface({
   }
 
   function materializeLauncher() {
+    if (pendingProject) return
     if (launcherRef) return launcherRef
     if (!workspace) return undefined
     assertFocusProject()
@@ -616,14 +635,14 @@ export function NewTabSurface({
 
   function getTakeoverOrigin() {
     const target = materializeLauncher()
-    if (!target || !workspace) return undefined
+    if (pendingProject || !target || !workspace) return undefined
     const displayWorkspaceId = focusProject?.target.displayWorkspaceId ?? projection?.displayWorkspaceId ?? creationTarget?.displayWorkspaceId ??
       workbenchTabDisplayWorkspaceId(useAppStore.getState().layouts, target.tabId, tabGroupId)
     return displayWorkspaceId ? { workspaceId: displayWorkspaceId, tabGroupId, ...target } : undefined
   }
 
   function chooseArrangement(selection: LauncherExecutionSelection): boolean {
-    if (busyKind || !workspace) return false
+    if (pendingProject || busyKind || !workspace) return false
     try {
       if (sourceValue !== undefined && !sourceExecution) throw Error('The original arrangement is unreadable. Its complete input is retained; no replacement has been applied.')
       if (selection.source) {
@@ -671,26 +690,26 @@ export function NewTabSurface({
       ? 'Reading the original Agent device configurations.' : 'The original Agent configuration list is unconfirmed.')} Your draft and saved selection are kept.`
       : `${agentHost?.label ?? agentWorkspace?.hostId ?? 'Agent environment'}: ${inventory?.detail ?? (inventory?.state === 'checking' ? 'Reading the original Host configuration.' : 'The original Host inventory has not been confirmed.')} Your draft and saved selection are kept.`,
     restore: sourceMode ? 'Check the original Agent device again to read its configurations.'
-      : agentWorkspace ? 'Check this Host again to read its configurations, or choose another Agent environment.' : 'Choose the registered Agent environment to read its configurations.'
-  } }} actions={sourceMode || agentWorkspace ? <Button type="button" disabled={detecting}
-    onClick={() => sourceMode ? sourceLauncher.refresh() : agentWorkspace && void checkAgents(agentWorkspace.hostId)}>{detecting ? 'Checking…' : 'Check again'}</Button> : undefined} />
+      : agentHostId ? 'Check this Host again to read its configurations, or choose another Agent environment.' : 'Choose the registered Agent environment to read its configurations.'
+  } }} actions={sourceMode || agentHostId ? <Button type="button" disabled={detecting}
+    onClick={() => sourceMode ? sourceLauncher.refresh() : agentHostId && void checkAgents(agentHostId)}>{detecting ? 'Checking…' : 'Check again'}</Button> : undefined} />
 
   const useAgentField = compact
   const deviceName = sourceExecution?.kind === 'source-coordinator' ? config?.hosts.find(h => h.id === sourceExecution.coordinator.hostId)?.label
     : sourceExecution && sourceExecution.agentTarget.runtimeId === sourceExecution.target.reference.runtimeId ? projectDeviceName ?? host?.label : sourceExecution?.agentTarget.hostId
   const checkedExecutor = sourceMode ? sourceLauncher.selected : undefined
-  const executorPicker = allowedExecutorIds && confirmedEmptyExecutors
+  const executorPicker = pendingProject && !agentHost ? null : allowedExecutorIds && confirmedEmptyExecutors
     ? <p role="status">No allowed Executor is configured on this Host. Review the Derived Action’s range or choose another Agent location.</p>
     : <AgentExecutorPicker executors={executors} selected={selectedExecutor?.id ?? null}
     {...(useAgentField ? { presentation: 'field' as const, appearance: 'compact' as const, label: 'Agent configuration', unsetLabel: 'Choose Agent' } : { presentation: 'catalog' as const })}
-    active={visible && presentationActive} onSelect={chooseExecutor}
-    onConfigure={usesHostInventory && agentWorkspace && settings ? () => settings.openHostExecutors
-      ? settings.openHostExecutors(agentWorkspace.hostId) : settings.openHost(agentWorkspace.hostId) : undefined} />
+    disabled={pendingRead} active={visible && presentationActive} onSelect={chooseExecutor}
+    onConfigure={usesHostInventory && agentHostId && settings ? () => settings.openHostExecutors
+      ? settings.openHostExecutors(agentHostId) : settings.openHost(agentHostId) : undefined} />
   return (
     <SurfaceState ref={surfaceRef} className="launch-surface" data-agent-section={sections.agents} data-motion-active={motionActive}
       data-density={compact ? 'compact' : 'normal'} data-short={regionHeight !== null && regionHeight < 240 || undefined}
       style={{ '--launcher-hero': `url("${launcherHero}")`, ...(regionHeight === null ? {} : { '--launcher-region-height': `${regionHeight}px` }) } as CSSProperties} body={<>
-      <LauncherEnvironment inboxName={inboxName} workspace={location} projectDeviceName={projectDeviceName} host={host} check={hostCheck} displayPath={displayPath}
+      <LauncherEnvironment pendingProject={pendingProject} inboxName={inboxName} workspace={location} projectDeviceName={projectDeviceName} host={host} check={hostCheck} displayPath={displayPath}
         executionControl={workspace && sections.agents === 'expanded' ? <LauncherAgentDevice key={launcherId} projectDeviceName={projectDeviceName} hosts={config?.hosts ?? []} workspace={workspace} agentWorkspace={agentWorkspace}
           explicitAgentWorkspaceId={explicitAgentWorkspaceId} sourceExecution={sourceExecution} disabled={busyKind !== null} active={motionActive}
           onSelect={chooseArrangement} onPreparingChange={setExecutionPreparing}
@@ -704,7 +723,7 @@ export function NewTabSurface({
         actions={<><Button type="button" disabled={detecting} onClick={sourceLauncher.refresh}>Check Source</Button>
           {settings && workspace ? <Button type="button" onClick={() => settings.openHost(workspace.hostId)}>Project device settings</Button> : null}</>} /> : null}
       {retainedSourceRequests.inputs.map(input => <SourceLauncherRequest key={`${mountedAgentOpenKey(input.target, input.slot)}:${input.request.operationId}`} input={input} busy={busyKind !== null} active={motionActive && !moteId}
-        onNewTab={tabWorkspaceId && tabId && !focusProject && !moteId && !projection ? () => {
+        onNewTab={tabWorkspaceId && tabId && !virtualProject && !moteId && !projection ? () => {
           const store = useAppStore.getState()
           if (isOriginalSourceWorkspaceProjection(tabWorkspaceId)) store.openOriginalSpaceLauncher(tabWorkspaceId, tabGroupId)
           else store.openLauncher({ workspaceId: tabWorkspaceId, tabGroupId, reveal: true })
@@ -743,12 +762,12 @@ export function NewTabSurface({
         {sections.agents === 'collapsed' ? <button type="button" className="launcher-agent-entry" aria-label="Expand Agents" onClick={() => setSection('agents', 'expanded')}>
           <AgentAvatar executorId={displayedExecutorId} providerId={selectedProviderId} label={selectedExecutor?.label ?? 'Choose Agent'} size={17} /><span><strong>{selectedExecutor?.label ?? 'Choose Agent'}</strong><small title={promptDisplayText}>{prompt ? promptDisplayText.split('\n')[0] : 'Start a task'}</small></span><ThemeNavigationDisclosureIcon size={14} />
         </button> : <span className="launcher-agents-head__identity">{useAgentField && executors.length ? executorPicker : <strong>Agent</strong>}</span>}
-        <span className="launcher-section-actions">
+        {!pendingProject ? <span className="launcher-section-actions">
           {sections.agents === 'collapsed' ? <LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} /> : null}
           <IconButton type="button" aria-label="Refresh agents on this device" title="Refresh agents on this device" disabled={!agentWorkspace || detecting} onClick={() => agentWorkspace && void checkAgents(agentWorkspace.hostId)}>{detecting ? <ThemeStatusLoadingIcon size={13} animation="spin" /> : <ThemeActionRefreshIcon size={13} />}</IconButton>
           {sections.agents === 'expanded' ? <IconButton type="button" aria-label="Collapse Agents" title="Collapse" onClick={() => setSection('agents', 'collapsed')}><ThemeActionCollapseIcon size={13} /></IconButton> : null}
           <IconButton type="button" aria-label="Close Agents" title="Close Agents" onClick={() => setSection('agents', 'hidden')}><ThemeActionCloseIcon size={13} /></IconButton>
-        </span>
+        </span> : null}
       </div> : null}
 
       {sections.agents === 'expanded' ? <>
@@ -756,14 +775,14 @@ export function NewTabSurface({
         {sourceMode && sourceLauncher.inventoryIssue && !emptyHostInventoryUnconfirmed ? unconfirmedConfigurations : null}
         {emptyHostInventoryUnconfirmed ? unconfirmedConfigurations : sourceMode && confirmedEmptyExecutors
           ? <div className="agent-catalog__empty">No Agent is configured on the original Agent device. Refresh its configurations after adding an Agent there.</div>
-          : useAgentField ? null : <div className="launcher-agent-catalog" key={agentWorkspace?.hostId ?? 'none'} data-host-id={agentWorkspace?.hostId}>{executorPicker}</div>}
+          : useAgentField ? null : <div className="launcher-agent-catalog" key={agentHostId ?? 'none'} data-host-id={agentHostId}>{executorPicker}</div>}
 
         {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
           checking={sourceLauncher.checking} alternatives={sourceLauncher.hasAlternative} onCheck={sourceLauncher.checkAgain} /> : null}
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionFooter={launcherActions} onChoiceBlockedChange={setChoosing} completionScope={completion.scope} completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
           references={completion.references} materials={completion.materials} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
-          completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
+          completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={pendingRead} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
           onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles} preparingImage={attachments.preparingImage}
           autoFocus={visible && presentationActive && inputRegionActive && !controlNavigation && shouldFocusLauncherPrompt} value={prompt} onValueChange={setPrompt}
           onKeyDown={event => {
@@ -778,21 +797,21 @@ export function NewTabSurface({
             onChooseSkill={skill => completion.insertCandidate(skillComposerSuggestion(skill))}
             onCommand={(_command, candidate) => completion.insertCandidate(candidate)}
             referenceTools={<ComposerReferenceTool disabled={busyKind !== null || !workspace} onSelect={() => { void attachments.chooseFiles() }} label="Reference files for the Agent" />}
-            {...(host?.kind === 'local' ? { onCapture: attachments.capture } : {})} runAction={feedback.run} />
+            {...(host?.kind === 'local' && workspace ? { onCapture: attachments.capture } : {})} runAction={feedback.run} />
         </div><LaunchRefine options={launchOptions} selection={launchOptionSelection} expanded={optionsExpanded} active={motionActive}
-          onToggle={() => setOptionsExpanded(value => !value)} disabled={busyKind !== null} names={names} onNameChange={setName}
+          onToggle={() => setOptionsExpanded(value => !value)} disabled={pendingRead || busyKind !== null} names={names} onNameChange={setName}
           onReset={() => { if (selectedProviderId) for (const optionId of Object.keys(launchOptionSelection)) selectOption(selectedProviderId, optionId, null) }}
           onSelect={(optionId, choiceId) => { if (selectedProviderId) selectOption(selectedProviderId, optionId, choiceId) }} /></div>
         <ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />
       </> : null}
       {sections.agents === 'expanded' ? <div ref={launcherActions} className="launch-surface__footer">
-        {!projectTools.mote ? <div className="launcher-mote launcher-mote--unavailable">
+        {pendingProject ? null : !projectTools.mote ? <div className="launcher-mote launcher-mote--unavailable">
           <button className="launcher-mote__create" type="button" disabled>Mote</button>
           <small>Open on the project device</small>
         </div> : <LauncherMoteAction workspace={location} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId}
           {...(focusTopic ? { assertSource: assertFocusProject } : {})}
           disabled={!originalInputReady || choosing || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
-        <div className="launcher-primary-actions"><LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} />
+        <div className="launcher-primary-actions">{!pendingProject ? <LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} /> : null}
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>
       </div> : null}
@@ -802,18 +821,18 @@ export function NewTabSurface({
           : retryingAvailability ? 'Rechecking automatically. You can keep writing or check again now.'
             : 'Check again to refresh this host. Existing configurations and your draft are kept.'
       } }} actions={<Button type="button" disabled={inventory.state === 'checking'}
-        onClick={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }}>{inventory.state === 'checking' ? 'Checking…' : 'Check again'}</Button>} /> : sections.agents !== 'hidden' ? <LauncherAvailabilityNotice executor={selectedExecutor}
+        onClick={() => { if (agentHostId) void checkAgents(agentHostId) }}>{inventory.state === 'checking' ? 'Checking…' : 'Check again'}</Button>} /> : !pendingProject && sections.agents !== 'hidden' ? <LauncherAvailabilityNotice executor={selectedExecutor}
         checking={selectedExecutor?.detection?.state === 'checking'} retrying={retryingAvailability} onCheck={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }} /> : null}
       {fileReferencesScope === resourceScope && workspace && motionActive ? <ComposerFileReferences key={resourceScope} workspace={workspace} initialDirectory={executionTopicDirectory} mount={projectMount} hostLabel={projectDeviceName ?? host?.label}
         onSelect={path => { void attachments.referencePaths([path]) }} onClose={() => setFileReferencesScope(null)} /> : null}
       {regionId ? <AgentLifecycleFeedback owner={{ regionId }} visible={visible} busy={busyKind !== null} retry={launchFromLauncher} /> : null}
       {error ? <div className="surface-inline-error" role="alert">{error}</div> : null}
-      <LauncherSecondarySurfaces workspace={workspace} workspacePath={effectiveWorkspacePath ?? undefined} tabGroupId={tabGroupId} launcherRef={launcherRef} launcherId={launcherId}
+      {!pendingProject ? <LauncherSecondarySurfaces workspace={workspace} workspacePath={effectiveWorkspacePath ?? undefined} tabGroupId={tabGroupId} launcherRef={launcherRef} launcherId={launcherId}
         materializeLauncher={creationTarget || focusProject ? materializeLauncher : undefined}
         sections={sections} onSectionChange={setSection} warmPreview={warmPreview}
         terminalThemeId={terminalThemeId} terminalFontSize={terminalFontSize} visible={visible} busy={busyKind}
         projectTools={projectTools}
-        onRun={run} />
+        onRun={run} /> : null}
       {sections.agents === 'hidden' ? <div className="launcher-restores"><button type="button" className="launcher-restore" aria-label="Restore Agents" onClick={() => setSection('agents', 'expanded')}><AgentAvatar executorId={executorId} label={selectedExecutor?.label ?? executorId} providerId={selectedProviderId} size={15} />Agents · {selectedExecutor?.label ?? executorId}<ThemeNavigationDownIcon size={12} /></button></div> : null}
     </>} />
   )
