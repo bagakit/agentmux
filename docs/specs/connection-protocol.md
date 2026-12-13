@@ -38,6 +38,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - 聊天流使用 `context.history` 的 `recent:true` 和 `order: "sent"` 按原发送时间、序号倒序读取。首读不传游标。若 `next` 非空，将最后一项的毫秒时间 `at` 传给 `beforeAt`，将 `next` 传给 `after`，二者须同时出现。该读取可以配合 `bodies:true`。
 - 在发送时间倒序下，可加 `topicId` 筛选[本机话题](../architecture/context/human.md#按变化查阅)，续页保留同一条件。也可在首读把当前版本的本机序号作为 `anchor`，读取含该消息的前后文。定位不能同时传话题、日期或游标。续读更早消息时去掉 `anchor`，沿用双字段游标。原版本已失效时返回 `INVALID_CONTROL_REQUEST`。这两种读取均不访问平台。
 - 本人可在 `recent:true` 时加 `bodies:true` 读取预算内的正文。超出预算仍可用 `context.item` 精读。完整版本可带 `parts`，在历史行或单项结果根部按顺序给出文字、HTTP(S) 链接、图片、音视频和文件引用。个人预览列表可带已缓存的 `avatarDataUrl`。
+- 本人给 `context.sources` 加 `rich:true` 查询来源能力。返回 `canReadRichHistory:true` 时，`context.history` 的倒序正文和 `context.item` 可加 `rich:true` 读取含 Markdown、代码和表格的部件。历史页可另带去重的 `people`，按当前页的 `senderId` 关联姓名、头像和观察时间，头像数据地址合计不超过 256 KiB。旧客户端省略参数，继续得到原有部件类型。
+- 返回 `canPreviewImages:true` 时，本人可在 `context.resource` 加 `purpose:"preview"`。只有当前全文版本中明确的图片部件可用。响应回显用途并返回最多 256 KiB 的预览。省略用途取得原件，授权检查相同。
 - 本人调用 `context.resource` 须传入原 `source`、正整数 `sequence` 和原资源列表中的 `resourceId`，返回三者及 `mimeType`、`base64`，二进制上限 8 MiB。该操作使用原账号向平台取件，不接受目标 URL 或本地路径。Mote 订阅不能调用。
 - 倒序模式下，每条当前版本可带 `hooks` 数组，按回执 ID 倒序最多返回五项 `{receiptId,subscriptionId,at,event,status}`，还有更多时附 `moreHooks:true`。`event` 与 `status` 沿用 [Hook 执行回执](#human-context-事件规则)。`at` 是该批次的记录时间，同批后续命中的消息可能更晚。该时间不能证明消息何时提交、执行或送达。缺少记录只表示本机未查到该版本的命中证据。旧版 Host 不识别新参数时仍可按原接口读取，不得用消息时间补造关联。
 - 本人调用 `context.background-source`（`amux context background-source --input FILE`）传已保存的 `source` 和 `expectedRevision`。候选 `backgroundSource` 由 Host 根据连接器身份映射产生，调用者不能指定另一个目标。Host 复核原账号与目标账号后按原修订创建独立后台来源，已有目标返回 `existing: true`。Mote 无权调用。
