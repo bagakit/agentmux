@@ -5,15 +5,21 @@
     "journal-consumer": "packages/core/test/session-input-recovery.test.ts",
     "sqlite-conformance": "packages/core/test/agent-global-message-queue.test.ts",
     "adapter-contracts": "packages/message-engine/test/adapters.test.mjs",
-    "transport-restart": "packages/core/test/controlled-input-retry-restart.test.ts"
+    "transport-restart": "packages/core/test/controlled-input-retry-restart.test.ts",
+    "scheduler-cost": "packages/message-engine/test/scheduler-cost.test.mjs",
+    "recipient-wake-cost": "packages/core/test/controlled-input-retry.test.ts"
   },
   "coverage": {
     "performance": [
       "control-recovery",
-      "adapter-contracts"
+      "adapter-contracts",
+      "scheduler-cost",
+      "recipient-wake-cost"
     ],
     "fluency": [
-      "adapter-contracts"
+      "adapter-contracts",
+      "scheduler-cost",
+      "recipient-wake-cost"
     ],
     "disk": [
       "journal-consumer",
@@ -22,7 +28,8 @@
     ],
     "memory": [
       "control-recovery",
-      "adapter-contracts"
+      "adapter-contracts",
+      "scheduler-cost"
     ]
   },
   "revision": "d8e33de3466680c72f51336d8f109f935c517029081d68709e705b89527b7eb4"

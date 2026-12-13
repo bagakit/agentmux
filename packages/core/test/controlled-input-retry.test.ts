@@ -9,6 +9,7 @@ import { consumeConversationWindowPage, conversationSubmissionAdoption, projectC
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { originalInputCanRejoin, projectInputReceipt } from '../src/input-receipt-projection.js'
 import { AgentMuxClient } from '../src/client.js'
+import type { AgentMuxClientEventPublisher } from '../src/client-event-publisher.js'
 import { AgentMuxError } from '../src/errors.js'
 import { parseAgentInputMailboxPage } from '../src/agent-input-mailbox-codec.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
@@ -611,6 +612,70 @@ it.each(['queue', 'native'] as const)('reads an external conversation message af
   await h.wireMailboxes(receipt)
   expect(h.nativeWrites).toHaveBeenCalledTimes(1)
   expect(h.writes).not.toHaveBeenCalled()
+})
+
+it('bounds recipient visits across repeated same-target events and native admissions without parked listeners', async () => {
+  const h = await fixture('queue')
+  h.disconnect()
+  h.inner.kernel.isConnected = () => false
+  const keys = Array.from({ length: 10 }, (_, i) => ({ kind: 'prompt' as const, agentSessionId: 'recipient',
+    expectedRun: h.old.run, submissionId: 'burst-' + i }))
+  const submit = async (key: (typeof keys)[number]) => {
+    await h.client.submitAgentPrompt({ agentSessionId: key.agentSessionId, operationId: key.submissionId, expectedRun: key.expectedRun,
+      prompt: key.submissionId, authorHuman: true, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+    await h.settled()
+  }
+  await submit(keys[0]!)
+  expect(await h.client.inspectAgentInput({ key: keys[0]! })).toMatchObject({ status: 'waiting', observation: 'owned' })
+  const ids = (Reflect.get(h.client, 'inputWaitingByRecipient') as Map<string, Set<string>>).get('recipient')!
+  const publisher = Reflect.get(h.client, 'publisher') as AgentMuxClientEventPublisher
+  const session = h.client.agentSession('recipient')
+  const notify = () => publisher.publish({ type: 'agent-session', session })
+  // Prime the target before adding more observers for that same recipient.
+  notify()
+  await h.settled()
+  const iterate = ids[Symbol.iterator].bind(ids)
+  let visits = 0
+  Object.defineProperty(ids, Symbol.iterator, { configurable: true, *value() {
+    for (const id of iterate()) { visits++; yield id }
+  } })
+  try {
+    for (const key of keys.slice(1)) await submit(key)
+    // Each submission started a distinct drain. Previously it re-read all older sleepers.
+    expect(visits).toBe(0)
+    expect([...ids]).toHaveLength(keys.length)
+    expect(visits).toBe(keys.length)
+    visits = 0
+    const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+    const waits = vi.spyOn(queue, 'recordInputWaiting')
+    for (let i = 0; i < keys.length; i++) notify()
+    await h.settled()
+    // Newly registered waits must still observe this target once.
+    expect(waits.mock.calls.map(([ref]) => ref.key)).toEqual(keys.slice(1))
+    expect(h.nativeWrites).not.toHaveBeenCalled()
+    expect.soft(visits).toBeLessThanOrEqual(keys.length)
+    visits = 0
+    h.nativeWrites.mockImplementation(async () => {
+      notify()
+      return { outcome: 'admitted', queuedSubmissionId: 'queued-' + h.nativeWrites.mock.calls.length }
+    })
+    h.inner.connected = true
+    h.inner.kernel.isConnected = () => true
+    publisher.publish({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
+      evidence: { source: 'run-process', observedAt: 1 } })
+    await Reflect.get(h.client, 'inputWaitingRestore')
+    await h.settled()
+    expect(h.nativeWrites).toHaveBeenCalledTimes(keys.length)
+    expect(h.writes).not.toHaveBeenCalled()
+    expect(ids.size).toBe(0)
+    // Allow whole-queue passes for reconnect, initial ordering and final reconciliation.
+    // Scanning just the remaining siblings on every native ACK costs 45 visits alone.
+    expect.soft(visits).toBeLessThanOrEqual(4 * keys.length)
+    for (const [i, key] of keys.entries()) {
+      expect(await h.client.inspectAgentInput({ key })).toMatchObject({ key, status: 'admitted',
+        admission: { admission: { transport: 'native', native: { queuedSubmissionId: 'queued-' + (i + 1) } } } })
+    }
+  } finally { Reflect.deleteProperty(ids, Symbol.iterator) }
 })
 
 it.each(['parked', 'stopped'] as const)('bounds native checks and lets a real admission wake only an eligible %s wait', async mode => {
