@@ -68,7 +68,7 @@ test('linear clips share one moving origin and preserve clipped endpoints', () =
   }
 })
 
-test('single pass over custom records, bounded overscan and no grouping on a curved axis', () => {
+test('single pass over custom records, bounded overscan and no grouping without a join on a curved axis', () => {
   const clips = [{ a: -9000, b: 10 }, { a: 20, b: 50 }, { a: 70, b: 120 }]
   const window = { start: 0, end: 100 }
   let starts = 0, ends = 0
@@ -97,4 +97,55 @@ test('panning through the right edge keeps interior clips fixed and clips the ta
     assert.ok(Math.abs(x - 100) < 1e-8)
   }
   assert.equal(timelineRowBounds(clips, { start: -100, end: 11 }), undefined)
+})
+
+test('anchored pans keep historical CSS stable and project clipped and linear endpoints to their true times', () => {
+  for (const compression of [2, 3, 4, 5]) {
+    for (const [join, tail] of [[0, 16], [2 ** 40 + 0.25, 450_000], [-100_000_000, 43_200_000]]) {
+      const history = 3 * compression * tail
+      const clips = [
+        [join - history - tail / 4, join - history + tail / 2],
+        [join - history / 2, join - history / 3],
+        [join - tail, join + tail / 2],
+        [join, join],
+        [join + tail / 2, join + tail * 1.25]
+      ]
+      let fixed
+      for (let step = -8; step <= 8; step++) {
+        const anchor = join + step * tail / 64
+        const view = { start: anchor - history, anchor, end: anchor + tail, compression }
+        const row = timelineRowBounds(clips, view, clip => clip[0], clip => clip[1])
+        const origin = parseFloat(row.style.left), scale = parseFloat(row.style.width) / 100
+        assert.ok(origin < 0 && scale > 1 && scale <= 2)
+        const interior = row.place(...clips[1])
+        const crossing = row.place(...clips[2])
+        fixed ??= { parent: row.style, interior, left: crossing.left }
+        if (step > -8) assert.notDeepEqual(row.style, fixed.parent)
+        assert.deepEqual(interior, fixed.interior)
+        assert.equal(crossing.left, fixed.left)
+        for (const [from, to] of clips) {
+          const style = row.place(from, to)
+          const x = origin + scale * parseFloat(style.left)
+          const y = x + scale * parseFloat(style.width)
+          for (const [position, time] of [[x, Math.max(from, view.start)], [y, Math.min(to, view.end)]]) {
+            assert.ok(Math.abs(position - timePosition(time, view)) < 1e-10)
+            assert.ok(Math.abs(timeAtPosition(position, view) - time) < 0.001)
+          }
+        }
+      }
+    }
+  }
+})
+
+test('compressed rows decline unsupported joins and unsafe boxes', () => {
+  const view = { start: 0, anchor: 600, end: 700, compression: 2 }
+  const clips = [{ start: 60, end: 90 }, { start: 120, end: 250 }, { start: 420, end: 480 }]
+  assert.ok(timelineRowBounds(clips, view))
+  for (const anchor of [undefined, 0, 601, 700, NaN]) {
+    assert.equal(timelineRowBounds(clips, { ...view, anchor }), undefined)
+  }
+  for (const [start, end] of [[0, 1e-10], [601, 620], [-1000, 400], [40, 1300], [40, Infinity], [NaN, 600]]) {
+    const clip = { start, end }
+    assert.equal(timelineRowBounds([clip, clip, clip], view), undefined)
+  }
 })

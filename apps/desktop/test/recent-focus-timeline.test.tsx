@@ -106,7 +106,7 @@ describe('Recent Focus timeline', () => {
     expect(onSelect).toHaveBeenCalledWith('one')
   })
 
-  it.each(['same', 'text', 'source', 'image', 'gap', 'prefix'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
+  it.each(['same', 'text', 'source', 'image', 'gap', 'prefix', 'acronym'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
     let measure: (width: number) => void
     vi.stubGlobal('ResizeObserver', class {
       private targets = new Set<Element>()
@@ -136,7 +136,7 @@ describe('Recent Focus timeline', () => {
             ...(variant === 'image' && alternate && { displayHasImage: true as const }) }
       return [
         activity('run' + i, start, 'working', i ? 'done' + (i - 1) : undefined),
-        { ...record, updatedAt: at, content: variant === 'prefix' && alternate ? '已完成草稿修复' : variant === 'text' && alternate ? '检查历史' : text },
+        { ...record, updatedAt: at, content: variant === 'acronym' ? (alternate ? 'Check CSS' : 'Fix PNG') : variant === 'prefix' && alternate ? '已完成草稿修复' : variant === 'text' && alternate ? '检查历史' : text },
         activity('done' + i, start - .3125, 'done', 'run' + i)
       ]
     })
@@ -150,6 +150,13 @@ describe('Recent Focus timeline', () => {
     expect(clips).toHaveLength(4)
     expect(shared().map(node => node.textContent)).toEqual(variant === 'same' ? [text + '×4'] : [])
     if (variant !== 'same') {
+      if (variant === 'acronym') {
+        await act(async () => measure(180))
+        expect(clips.map(clip => clip.textContent)).toEqual(['PNG', 'CSS', 'PNG', 'CSS'])
+        expect(clips[0]!.getAttribute('aria-label')).toContain('Fix PNG')
+        await act(async () => measure(1600))
+        expect(clips[0]!.textContent).toBe('Fix PNG')
+      }
       if (variant === 'prefix') {
         expect(clips.map(clip => clip.textContent)).toEqual(['索引检查', '草稿修复', '索引检查', '草稿修复'])
         expect(clips[1]!.getAttribute('aria-label')).toContain('已完成草稿修复')
@@ -226,7 +233,14 @@ describe('Recent Focus timeline', () => {
       picker.value = '3'
       picker.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect(row.style.width).toBe('')
+    verify(3)
+    expect(clips[0]!.textContent).toBe('Activity')
+    const offset = row.style.left, curved = relative()
+    const move = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: -10 })
+    await act(async () => { clips[0]!.dispatchEvent(move) })
+    expect(move.defaultPrevented).toBe(true)
+    expect(row.style.left).not.toBe(offset)
+    expect(relative()).toEqual(curved)
     verify(3)
   })
 
@@ -434,6 +448,22 @@ describe('Recent Focus timeline', () => {
     expect(range()).toEqual([NOW - 3 * HOUR_MS, NOW + HOUR_MS])
     expect(entry()).toBeNull()
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('saves only the final window of a mixed zoom and pan, including on pagehide', async () => {
+    const save = vi.spyOn(useAppStore.getState(), 'setFocusTimelineWindow')
+    await render()
+    const ruler = container.querySelector<HTMLElement>('.recent-focus__time-scale')!
+    vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 24))
+    await click('Zoom out Focus timeline')
+    const summary = container.querySelector<HTMLElement>('.recent-focus__project-summary')!
+    await act(async () => { summary.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: -100 })) })
+    await click('Zoom in Focus timeline')
+    expect(range()).toEqual([NOW - 3.75 * HOUR_MS, NOW + .25 * HOUR_MS])
+    expect(save).not.toHaveBeenCalled()
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    await act(async () => vi.advanceTimersByTime(250))
+    expect(save.mock.calls).toEqual([[{ hours: 4, anchor: NOW - .75 * HOUR_MS }]])
   })
 
   it('commits a pan once on settle, lets Now cancel a pending pan, and never persists live ticks', async () => {

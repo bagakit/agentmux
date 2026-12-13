@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { focusTimelineBranches, type FocusTimelineTrack } from '../src/renderer/src/lib/focus-history-timeline'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -238,6 +239,25 @@ const creationSources: Parameters<typeof focusCreationDirectory>[0] = [{
   } }
 }]
 const routes = new Map([['child-host', 'child-runtime']])
+
+it('keeps each derived timeline branch on its original visible parent and refuses ambiguous history', () => {
+  const parent = sourceContext('parent-runtime', 'creator', 'Original')
+  const child = sourceContext('child-runtime', 'child', 'Result')
+  const creation = focusAgentCreations(focusCreationDirectory(creationSources, [], routes), [parent, child])
+  const row = (current: typeof parent): FocusTimelineTrack => ({
+    key: current.id, sessionId: current.id, current, identity: undefined, segments: []
+  })
+  const original = row(parent), result = row(child)
+  const present = new Set([result.key, original.key])
+  const tree = focusTimelineBranches([result, original], present, creation)!
+  expect(tree.ordered).toEqual([original, result])
+  expect(tree.branches.get(result.key)).toMatchObject({ depth: 1, path: { kind: 'creation' } })
+  expect(focusTimelineBranches([result, original], new Set([result.key]), creation)).toBeUndefined()
+  const other = { ...result, key: 'different-host', current: sourceContext('different-runtime', 'child', 'Result') }
+  expect(focusTimelineBranches([other, original], new Set([other.key, original.key]), creation)).toBeUndefined()
+  const duplicate = { ...result, key: 'retained', current: undefined, inputReference: { hostId: 'child-host', agentSessionId: 'child' } }
+  expect(focusTimelineBranches([original, result, duplicate], new Set([...present, duplicate.key]), creation)).toBeUndefined()
+})
 
 it.each([4, 40])('indexes only the creation endpoints when one recap changes among %i unrelated Sources', async count => {
   const parent = sourceContext('parent-runtime', 'creator', 'Original')
