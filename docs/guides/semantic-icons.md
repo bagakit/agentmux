@@ -56,6 +56,10 @@ container.append(node)
 
 静态 native 调用返回 SVG；显式动画可能返回包含同一 SVG 的 HTML 载体，应保留返回节点，不假定动画节点是 SVG。新宿主在应用根挂载一次[主题运行时](../../packages/client-ui/src/theme/runtime.ts)。需要 CSS 遮罩或原生控件图像时，在[原生映射表](../../packages/client-ui/src/theme/icon-native.ts)关联 CSS 变量与语义 ID。窗口渲染和工作台从这里读取同一份映射。
 
+普通图标直接引用窗口的 SVG，不逐项订阅主题。终端、文档和图表只依赖当前明暗模式及配色、字体等外观属性，用 `observeThemePalette`。子窗口或外部编辑器需要读图形时才用 `observeResolvedTheme`。两者订阅时都会立即通知一次，卸载时调用订阅返回的清理函数。
+
+编辑器用原控件映射确定依赖的语义 ID。只有这些图形、笔画或写入图像的具体颜色变更时，才重新生成样式。验收时分别改一个有关和无关的图形，再撤销。核对真实图形变化和未受影响的 DOM 节点，也要保留原终端的滚动位置、选择和输入目标。
+
 参数以 [SemanticIconPresentation](../../packages/client-ui/src/theme/icon-presentation.ts) 为准，支持尺寸、颜色、线宽、端点、连接及有限动画预设。明确参数优先于 inline style，再继承主题笔触和上下文颜色。默认静态；标题、历史与未知状态按呈现合同处理。图标按钮的名称写在按钮上。独立的状态图形可用 `aria-label` 或 `aria-labelledby` 命名，已有等价文字时保留默认装饰图形。
 
 由调用方为每个实例选择动作。自绘条目里的 `design.rest` 和 `design.motion` 描述设计，工具从这些条目派生 `AUTHORED_ICON_DESIGNS`。工作台演示是模拟，不能据此推断运行、权限或成功。
@@ -99,7 +103,8 @@ pnpm icons:build
 | 可选 SVG 几何 | `icon-glyphs.ts` |
 | 项目自绘几何、静止与动态设计及其派生投影 | `icon-authored.ts` |
 | Settings、公共发现和工具的目录投影 | `icon-catalog-metadata.ts` |
-| React 与原生 sprite 投影 | `icons.tsx`、`icon-sprite.ts` |
+| React、原生节点与共享 SVG | `semantic-icon.tsx`、`icon-sprite.ts` |
+| CSS 遮罩与原生图像的语义映射 | `icon-native.ts` |
 | 实例呈现参数与共享动效 | `icon-presentation.ts`、`styles/semantic-icons.css` |
 | 用户主题资产及校验 | `schema.ts`、原 theme runtime |
 
