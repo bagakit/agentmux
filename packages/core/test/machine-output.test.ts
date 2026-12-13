@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMachineOutputReader } from '../src/machine-output.js'
 import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
+import { SESSION_HISTORY_TIMEOUT_MS } from '../src/session-history.js'
 import { fixtureEpoch } from './helpers/fixture-values.js'
 
 const now = fixtureEpoch(20000)
@@ -204,4 +205,14 @@ it('keeps only one contribution for a conflicting copy of the same native thread
   await utimes(copy, new Date(now - 1000), new Date(now - 1000))
   await writeFile(join(codex, 'rollout-current.jsonl'), jsonl(header('shared'), response(0, 'latest', 7)))
   await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, activeSessions: 1, outputTokens: 7, partial: true })
+})
+
+it('gives each physical read its own stall budget even when discovery runs longer than that budget', async () => {
+  await writeFile(join(codex, 'rollout-delayed.jsonl'), jsonl(header('source'), response(-500, 'a', 5)))
+  // The first clock read sets the discovery cutoff. Time advances before any file is opened.
+  const afterDiscovery = now + SESSION_HISTORY_TIMEOUT_MS + 1
+  vi.mocked(Date.now).mockReturnValueOnce(now).mockReturnValue(afterDiscovery)
+  await expect(sample(lease.signal)).resolves.toMatchObject({
+    observedAt: afterDiscovery, sources: 1, activeSessions: 1, outputTokens: 5, partial: false
+  })
 })
