@@ -99,16 +99,15 @@ it('invalidates for another original Store writer and for same revision, inode a
   const updated = (await store.get('goal-0'))!
   expect(updated.title).toBe('After!')
   expect(updated.activities.at(-1)?.nameChange?.operationId).toBe('external-original-write')
-  const raw = JSON.parse(await fs.readFile(store.storePath, 'utf8')) as DemandStoreSnapshot
+  const revision = (await store.snapshot()).revision
+  const raw = await fs.readFile(store.storePath, 'utf8')
   const before = await fs.stat(store.storePath, { bigint: true })
-  raw.demands[0]!.description = 'External description'
-  // Equal-length text keeps the persisted version, inode and size unchanged.
-  expect(raw.demands[0]!.description.length).toBe('Original description'.length)
-  await fs.writeFile(store.storePath, JSON.stringify(raw, null, 2) + '\n')
+  // Edit the existing bytes without reformatting the surrounding snapshot.
+  await fs.writeFile(store.storePath, raw.replace('"Original description"', '"External description"'))
   const after = await fs.stat(store.storePath, { bigint: true })
   expect(after.ino).toBe(before.ino); expect(after.size).toBe(before.size)
   expect((await store.get('goal-0'))?.description).toBe('External description')
-  expect((await store.snapshot()).revision).toBe(raw.revision)
+  expect((await store.snapshot()).revision).toBe(revision)
 })
 
 it('isolates returned records, projections and failed mutable transactions from retained file facts', async () => {
