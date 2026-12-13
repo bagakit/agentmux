@@ -541,8 +541,16 @@ else if (command==='im' && method==='+chat-search') {
   vi.stubEnv('LARKSUITE_CLI_CONFIG_DIR',f.root)
   vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE',undefined)
   writeFileSync(join(f.root,'feishu-user-token'),'test-user-secret',{mode:0o600})
-  const fetch = vi.fn(async (url: string) => Response.json({code:0,data:url.endsWith('/user_info')
-    ? {open_id:id} : {items:[item],has_more:false}}))
+  const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const fetch = vi.fn(async (url: string | URL) => {
+    const { pathname } = new URL(url)
+    if (pathname === '/static-resource/v1/example')
+      return new Response(Buffer.from(image,'base64'), { headers:{'content-type':'image/png'} })
+    const data = pathname.endsWith('/user_info') ? {open_id:id}
+      : pathname.endsWith('/chats/oc_private') ? {avatar:'https://s1-imfile.feishucdn.com/static-resource/v1/example'}
+      : {items:[item],has_more:false}
+    return Response.json({code:0,data})
+  })
   vi.stubGlobal('fetch',fetch)
   const owner = f.open(true)
   const cli = await startCli(f.root,owner)
@@ -578,14 +586,20 @@ else if (command==='im' && method==='+chat-search') {
   expect(f.authorize).not.toHaveBeenCalled()
   await owner.call('context.source',{...policy,source:direct,displayName:'OpenAPI copy'},person)
   expect((await owner.call('context.collect',{source:direct,range},person)).page).toEqual({received:1,written:1})
-  expect(fetch).toHaveBeenCalledTimes(2)
+  // One authenticated page, one separately authenticated avatar observation. Browsing stays local.
+  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    '/open-apis/authen/v1/user_info','/open-apis/im/v1/messages',
+    '/open-apis/authen/v1/user_info','/open-apis/im/v1/chats/oc_private','/static-resource/v1/example'
+  ])
   const reopened = f.open(true)
   expect((await reopened.call('context.sources',{source},person)).sources[0]).toMatchObject({source,displayName:'陈',selfSenderId:id})
   const previews = await cli('sources', { previews: true })
   expect(previews.sources).toHaveLength(2)
+  expect(previews.sources).toContainEqual(expect.objectContaining({source:direct,avatarDataUrl:'data:image/png;base64,'+image}))
+  expect(previews.sources).not.toContainEqual(expect.objectContaining({source,avatarDataUrl:expect.anything()}))
   for (const saved of [source, direct])
     expect(previews.sources).toContainEqual(expect.objectContaining({ source:saved,selfSenderId:id,latest:expect.objectContaining({ senderId:id }) }))
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenCalledTimes(5)
   expect((await reopened.call('context.history',{source},person)).events[0]).toMatchObject({text:'Shared original'})
   const sources = [direct,source]
   const first = await cli('query',{sources,limit:1})
@@ -601,9 +615,9 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.background-source',proposed,agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   await expect(owner.call('context.background-source',{...proposed,expectedRevision:originalPolicy.revision},person))
     .rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenCalledTimes(5)
   expect(await cli('background-source',proposed)).toEqual({...independent,existing:true})
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch).toHaveBeenCalledTimes(6)
   expect((await owner.call('context.sources',{source},person)).sources).toEqual([archive])
   const target = {spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'homes',workspacePath:'/home'}}
   f.authorize.mockResolvedValue('mote')
@@ -619,7 +633,7 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.send',op,person)).rejects.toThrow()
   await owner.call('context.sync',{subscriptionId:'share'},person)
   expect((await owner.call('context.read',{subscriptionId:'share',sequence:1},person)).source).toEqual(source)
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch).toHaveBeenCalledTimes(6)
 },90000)
 
 it('creates only absent sources through the CLI and returns the original policy, progress and revision on a competing add', async () => {
