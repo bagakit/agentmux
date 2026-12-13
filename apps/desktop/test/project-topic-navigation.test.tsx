@@ -78,7 +78,22 @@ it('restores the same Home from Focus and public selection even with other Proje
   expect(extra).toHaveLength(1)
   const directory = focusWorkfaceDirectory({ ...catalog, spaces: [...catalog.spaces, mote], locations: [...catalog.locations, ...extra] },
     observed.config!.workspaces, { bindings: observed.spaceZoneBindings, categories: observed.topicCategories })
-  expect(directory.projects.find(item => item.key === spaceId)?.rows.map(row => row.occurrence.tabId)).toEqual([reference.tabId])
+  const shared = directory.projects.filter(item => item.rows.some(row => row.occurrence.tabId === reference.tabId))
+  expect(shared).toHaveLength(1)
+  expect(shared[0]?.spaceIds).toEqual([spaceId, topicCategory.spaceId].sort())
+  expect(shared[0]?.rows.map(row => row.occurrence.tabId)).toEqual([reference.tabId])
+
+  // A real second display in a registered Workspace stays in that physical project.
+  const display = { ...observed, layouts: { ...observed.layouts,
+    [folder.id]: createWorkspaceLayout('index-group', [reference.tabId]) } }
+  const placements = focusWorkfaceDirectory(workbenchSelectionCatalog(display), display.config!.workspaces,
+    { bindings: display.spaceZoneBindings, categories: display.topicCategories })
+  const physical = placements.projects.find(item => item.key === spaceId)!
+  expect(physical.spaceIds).toEqual([spaceId])
+  expect(physical.rows.map(row => row.occurrence)).toEqual([
+    { displayWorkspaceId: folder.id, groupId: 'index-group', tabId: reference.tabId }
+  ])
+  expect(placements.projects.find(item => item.key === shared[0]!.key)?.rows).toEqual(shared[0]?.rows)
 })
 
 it('keeps every original display and no inferred owner across category reordering, selection and save', async () => {
