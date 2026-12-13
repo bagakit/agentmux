@@ -85,3 +85,15 @@ it('parses an original native message once across highlighting, copying and link
   expect(container.textContent).toBe('New')
   expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(2)
 })
+
+it('keeps inert image labels and formulas readable without mounting a Capsule or fetching an image', async () => {
+  const part = { format:'markdown' as const, text:'![report](amux://capsule/123456789ABC)\n\n![chart](https://example.org/pixel) with $x+y$' }
+  const open = vi.fn(async () => {})
+  await render(<ConversationFormattedText part={part} openLink={open} decorateText={text => <mark>{text}</mark>} />)
+  expect(container.querySelector('img,[role=link],[data-capsule-embed]')).toBeNull()
+  expect([...container.querySelectorAll('.md-image-attachment mark')].map(node => node.textContent)).toEqual(['report', 'chart'])
+  expect(container.querySelector('.md-math')?.textContent).toBe('$x+y$')
+  expect(readConversationMarkdown(part).text).toBe('report\nchart with $x+y$')
+  expect(readConversationMarkdown(part).links).toEqual([])
+  expect(open).not.toHaveBeenCalled()
+})
