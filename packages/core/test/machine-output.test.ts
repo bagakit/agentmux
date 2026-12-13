@@ -1,3 +1,4 @@
+import * as fs from 'node:fs'
 import { appendFile, link, mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -6,6 +7,11 @@ import { createMachineOutputReader } from '../src/machine-output.js'
 import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
 import { SESSION_HISTORY_TIMEOUT_MS } from '../src/session-history.js'
 import { fixtureEpoch } from './helpers/fixture-values.js'
+
+vi.mock('node:fs', async original => {
+  const native = await original<typeof import('node:fs')>()
+  return { ...native, watch: vi.fn(native.watch) }
+})
 
 const now = fixtureEpoch(20000)
 const jsonl = (...rows: object[]) => rows.map(row => JSON.stringify(row) + '\n').join('')
@@ -247,4 +253,18 @@ it('keeps the latest receipt for one response in the same bucket across warm and
   const fresh = new AbortController()
   try { expect(await sample(fresh.signal)).toEqual(next) }
   finally { fresh.abort() }
+})
+
+it('reconciles a newly written source after a directory watch closes unexpectedly', async () => {
+  const watch = vi.mocked(fs.watch).mockClear()
+  await writeFile(join(codex, 'rollout-one.jsonl'), jsonl(header('one'), response(-6000, 'a', 5)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 5 })
+  const first = watch.mock.calls.findIndex(([path]) => String(path).endsWith('sessions'))
+  expect(first).toBeGreaterThanOrEqual(0)
+  const lost = watch.mock.results[first]!.value as fs.FSWatcher
+  const closed = new Promise<void>(resolve => lost.once('close', resolve))
+  lost.close()
+  await closed
+  await writeFile(join(codex, 'rollout-two.jsonl'), jsonl(header('two'), response(-2000, 'b', 9)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 14, sources: 2, partial: false })
 })
