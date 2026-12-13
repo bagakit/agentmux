@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { queuedMessageState, type ComposerQueuedMessage } from '../src/renderer/src/components/ComposerOutbox'
+import { queuedMessageState, type ComposerQueuedMessage } from '../src/renderer/src/lib/queued-message'
 
 // While an Agent request is pending, only an entry the queue will wake by itself may say it sends after
 // the request ends. Rows that wait for a manual Send, have an unknown result, cannot be delivered, belong

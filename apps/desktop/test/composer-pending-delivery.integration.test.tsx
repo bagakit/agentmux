@@ -22,16 +22,16 @@ async function pendingClick(selector: string) {
 const editor = () => dom.container.querySelector('[role="textbox"]')!
 async function mount(visible = true) { await dom.render(<AgentSessionComposer sessionId="agent-1" visible={visible} />) }
 beforeEach(() => {
-  vi.spyOn(api.continuousProgress,'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress,'list').mockResolvedValue({ loops: [] })
   useAppStore.setState({agentSteerInFlight:{},agentSteerInFlightPhase:{},timelines:{},noticeReadReceipts:{}})
   Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value(){}})
   const originalClick = HTMLButtonElement.prototype.click
-  vi.spyOn(HTMLButtonElement.prototype, 'click').mockImplementation(function () {
+  vi.spyOn(HTMLButtonElement.prototype, 'click').mockImplementation(function (this: HTMLButtonElement) {
     originalClick.call(this)
     if (this.getAttribute('popovertargetaction') === 'hide') (document.getElementById(this.getAttribute('popovertarget') ?? '') as HTMLElement | null)?.hidePopover()
   })
   const nativeOpen = new WeakSet<HTMLElement>(), originalMatches = HTMLElement.prototype.matches
-  vi.spyOn(HTMLElement.prototype, 'matches').mockImplementation(function (selector) { return selector === ':popover-open' ? nativeOpen.has(this) : originalMatches.call(this, selector) })
+  vi.spyOn(HTMLElement.prototype, 'matches').mockImplementation(function (this: HTMLElement, selector) { return selector === ':popover-open' ? nativeOpen.has(this) : originalMatches.call(this, selector) })
   Object.defineProperty(HTMLElement.prototype,'showPopover',{configurable:true,value(){ nativeOpen.add(this);const event=new Event('toggle');Object.defineProperty(event,'newState',{value:'open'});this.dispatchEvent(event) }})
   Object.defineProperty(HTMLElement.prototype,'hidePopover',{configurable:true,value(){ nativeOpen.delete(this);const event=new Event('toggle');Object.defineProperty(event,'newState',{value:'closed'});this.dispatchEvent(event) }})
 })
@@ -40,11 +40,11 @@ it('retained pending appears outside the original input; empty, confirmed and hi
   await act(async()=>useAppStore.setState({agentSteerQueues:{'agent-1':[queued('a')]}}))
   expect(strip()).not.toBeNull();expect(strip()!.closest('.composer')).toBeNull();expect(pendingStatus()).toContain('排队中');expect(editor()).toBe(original);expect(dom.draft()).toBe('Keep my draft')
   await mount(false);expect(strip()).toBeNull();await mount();expect(strip()).not.toBeNull()
-  await act(async()=>useAppStore.setState({timelines:{'agent-1':{agentSessionId:'agent-1',revision:1,items:[{id:'prompt:a',agentSessionId:'agent-1',kind:'user_message',status:'complete',source:'user',content:'Original a',createdAt:1,updatedAt:1}]}}}))
+  await act(async()=>useAppStore.setState({timelines:{'agent-1':{agentSessionId:'agent-1',revision:1,items:[{id:'prompt:a',agentSessionId:'agent-1',kind:'user_message',title:'User message',status:'complete',source:'user',content:'Original a',createdAt:1,updatedAt:1}]}}}))
   expect(strip()).toBeNull();expect(editor()).toBe(original)
 })
 it('direct icon sends the same first actually deliverable operation, never an older Run or the current draft',async()=>{
-  const send=vi.spyOn(useAppStore.getState(),'sendQueuedAgentSteer').mockResolvedValue()
+  const send=vi.spyOn(useAppStore.getState(),'sendQueuedAgentSteer').mockResolvedValue('submitted')
   useAppStore.setState({agentSteerQueues:{'agent-1':[queued('old','old-run'),queued('next'),queued('tail')]}})
   await mount();expect(strip()!.dataset.operationId).toBe('next');expect(strip()!.textContent).toContain('Original next');await pendingClick('[aria-label="发送这条待发消息"]')
   expect(send).toHaveBeenCalledTimes(1);expect(send).toHaveBeenLastCalledWith('agent-1','next');expect(dom.draft()).toBe('Keep my draft')
@@ -73,7 +73,7 @@ it('keeps diagnostic reading keys inside the original pending item in a detached
   document.body.append(frame)
   try {
     const detached = frame.contentDocument!
-    const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue()
+    const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
     useAppStore.setState({ agentSteerQueues: { 'agent-1': [
       { ...queued('first'), status: 'deferred', error: 'Original diagnostic' }, queued('second')
     ] } })
@@ -161,7 +161,7 @@ it('unknown delivery is retained and never gets a fabricated successful state',a
   expect(detail.textContent).toContain('Original unknown')
 })
 it('a confirmed captured record explains submission separately from CLI acceptance or reply',async()=>{
-  useAppStore.setState({timelines:{'agent-1':{agentSessionId:'agent-1',revision:1,items:[{id:'sent',agentSessionId:'agent-1',kind:'user_message',status:'complete',source:'user',content:'Recorded original',createdAt:1,updatedAt:1}]}}})
+  useAppStore.setState({timelines:{'agent-1':{agentSessionId:'agent-1',revision:1,items:[{id:'sent',agentSessionId:'agent-1',kind:'user_message',title:'User message',status:'complete',source:'user',content:'Recorded original',createdAt:1,updatedAt:1}]}}})
   await mount();const panel=dom.container.querySelector('.composer-mailbox')!;await act(async()=>{const e=new Event('toggle');Object.defineProperty(e,'newState',{value:'open'});panel.dispatchEvent(e)})
   await dom.click('[id$="-user-tab"]');await dom.click('[data-record-key="timeline:sent"].composer-mailbox__row');await dom.click('[aria-label="Message details"]')
   expect(panel.textContent).toContain('Submission confirmed · CLI acceptance and reply are separate')
@@ -183,7 +183,7 @@ it.each([['AGENT_EXECUTION_NOT_REQUESTED','待手动发送'],['AGENT_TURN_END_UN
 
 it('100 distinct cards are discoverable and middle/tail hover, copy, send and More retain their original identity', async () => {
   const entries = Array.from({ length: 100 }, (_, index) => ({ ...queued('message-' + index), text: 'Unique body ' + index + '\nFull original line ' + index }))
-  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue()
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
   const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
   useAppStore.setState({ agentSteerQueues: { 'agent-1': entries } })
   await mount()
@@ -208,7 +208,7 @@ it('100 distinct cards are discoverable and middle/tail hover, copy, send and Mo
 })
 
 it('keyboard reaches a long queue tail and returns from its original mailbox without submitting', async () => {
-  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue()
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
   useAppStore.setState({ agentSteerQueues: { 'agent-1': Array.from({ length: 25 }, (_, index) => queued('key-' + index)) } })
   await mount()
   await act(async () => { selectedCard().focus(); selectedCard().dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
@@ -223,7 +223,7 @@ it('keyboard reaches a long queue tail and returns from its original mailbox wit
 })
 
 it('moves from the focused pending card despite hover and opens that original full text', async () => {
-  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue()
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
   const entries = [queued('keyboard-first'), queued('keyboard-middle'), queued('keyboard-last')]
   useAppStore.setState({ agentSteerQueues: { 'agent-1': entries } })
   await mount()
@@ -370,4 +370,68 @@ it('a late clipboard result cannot mark a changed original body or supersede the
   expect(selectedCard().querySelector('.composer-pending__copy')!.getAttribute('data-copy-state')).toBe('copied')
   expect(write).toHaveBeenLastCalledWith('Original copy-next')
   expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('opens an editable failed original for reading and changes only its queued text after explicit Edit and Save', async () => {
+  const entry = { ...queued('editable-failure'), text: 'First line\n  Original 第二行', status: 'failed' as const,
+    promptCondition: null, awaitingExplicitSend: true as const, error: 'Session restoration failed before intake' }
+  const save = vi.spyOn(useAppStore.getState(), 'editQueuedAgentSteer')
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue()
+  useAppStore.setState({ agentSteerQueues: { 'agent-1': [entry] } })
+  await mount()
+  await pendingClick('[aria-label="查看原消息"]')
+  expect(selectedCard().querySelector('.queued-message-body')?.textContent).toContain(entry.text)
+  expect(selectedCard().querySelector('textarea')).toBeNull()
+  await pendingClick('[aria-label="编辑这条待发消息"]')
+  expect(selectedCard().querySelector('textarea')?.value).toBe(entry.text)
+  const revised = 'Revised first line\n  保留缩进'
+  await setEditText(revised)
+  expect(save).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentSteerQueues['agent-1']).toEqual([entry])
+  await pendingClick('[aria-label="保存待发消息"]')
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save).toHaveBeenCalledWith('agent-1', entry.operationId, entry.text, revised)
+  expect(useAppStore.getState().agentSteerQueues['agent-1']).toEqual([{ ...entry, text: revised }])
+  expect(selectedCard().querySelector('textarea')).toBeNull()
+  expect(dom.draft()).toBe('Keep my draft')
+  expect(send).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('opens a frozen failed original from its preview and inserts a separate draft without sending or changing the original', async () => {
+  const entry = { ...queued('retained', 'old-run'), text: 'First line\n\n  Indented original 文本', status: 'failed' as const,
+    inputIntakeStarted: true as const, awaitingExplicitSend: true as const, error: 'Original unavailable' }
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
+  useAppStore.setState({agentSteerQueues:{'agent-1':[entry]}})
+  await mount()
+  expect(selectedCard().querySelector('.queued-message-body')).toBeNull()
+  await pendingClick('.composer-pending__preview')
+  const detail = selectedCard().querySelector<HTMLElement>('.composer-pending__details')!
+  expect(detail?.querySelector('.queued-message-body')?.textContent).toContain(entry.text)
+  expect(detail.querySelector<HTMLButtonElement>('[aria-label="编辑这条待发消息"]')?.disabled).toBe(true)
+  expect(detail.querySelector('details')?.open).toBe(false)
+  await pendingClick('[aria-label="填入草稿"]')
+  await vi.waitFor(() => expect(dom.draft()).toContain('Indented original 文本'))
+  expect(dom.draft()).toContain('Keep my draft')
+  expect(useAppStore.getState().agentSteerQueues['agent-1']).toEqual([entry])
+  expect(send).not.toHaveBeenCalled()
+})
+
+it.each(['local', 'remote'])('preserves the %s image boundary through the pending card to Mail', async hostId => {
+  const imagePath = ['', 'fixture', '.agentmux', 'pasted', 'mail-image.png'].join('/')
+  const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a2QAAAAASUVORK5CYII='
+  const read = vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue({ dataUrl })
+  const entry = { operationId: 'mail-image', text: '图示\n@' + imagePath, status: 'failed' as const,
+    directInputControl: { ...composerSession().control, hostId }, error: 'Interrupted', awaitingExplicitSend: true as const }
+  useAppStore.setState({ agentSteerQueues: { 'agent-1': [entry] } })
+  await mount()
+  expect(read).not.toHaveBeenCalled()
+  await pendingClick(fullText)
+  const record = dom.container.querySelector('[data-record-key="queue:mail-image"]')
+  expect(record?.textContent).toContain('图示')
+  if (hostId === 'local') {
+    expect(read).toHaveBeenCalledExactlyOnceWith(imagePath)
+    expect(record?.querySelector('img')).not.toBeNull()
+  } else expect(read).not.toHaveBeenCalled()
 })

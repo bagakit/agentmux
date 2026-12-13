@@ -1053,7 +1053,10 @@
     "focus-timeline-hover": "apps/desktop/test/focus-timeline-current-hover.test.tsx",
     "goals-prompt-expansion": "apps/desktop/test/goals-common-actions.test.tsx",
     "message-tool-ordered-input": "apps/desktop/test/message-tool-ordered-input.test.ts",
-    "timeline-scale": "apps/desktop/test/timeline-scale.test.ts"
+    "timeline-scale": "apps/desktop/test/timeline-scale.test.ts",
+    "queued-message-body": "apps/desktop/test/queued-message-body.test.tsx",
+    "failed-queue-actions": "apps/desktop/test/composer-pending-delivery.integration.test.tsx",
+    "launch-input-receipt": "apps/desktop/test/session-continuity-launch-consumer.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1281,7 +1284,8 @@
       "automation-bridge",
       "nested-prompts",
       "goals-prompt-expansion",
-      "message-tool-ordered-input"
+      "message-tool-ordered-input",
+      "queued-message-body"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1651,7 +1655,10 @@
       "automation-session",
       "nested-prompts",
       "mobile-prompt-commands",
-      "message-tool-ordered-input"
+      "message-tool-ordered-input",
+      "queued-message-body",
+      "failed-queue-actions",
+      "launch-input-receipt"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1720,5 +1727,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "05b6b838184234f7266d5fba6434e9ec6bb9399c38252efde32bffc3487f0223"
+  "revision": "410c2b7a113b76897aa713b1d9df0b3021afe2116818271c91f8cd48ef8213ed"
 }

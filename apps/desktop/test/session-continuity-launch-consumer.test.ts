@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
-import type { AgentMuxAgentSession } from '@agentmux/core'
-import type { AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
+import type { DesktopAgentSessionDisplay, DesktopContinuityOperation } from '../src/shared/contracts'
 import { composeAgentPrompt } from '../../../packages/core/src/agent-outbound-message'
 import { api } from '../src/renderer/src/lib/api'
+import { messageDeliveryDiagnostics } from '../src/renderer/src/lib/message-delivery-diagnostics'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { pendingSteerInput } from '../src/renderer/src/lib/steer-queue-delivery'
 import { useAppStore } from '../src/renderer/src/store'
@@ -19,7 +19,7 @@ const old = { ...composerSession('launch-consumer'), processState: 'exited' as c
 const fresh = { ...old, processState: 'running' as const, control: { ...old.control, run: { runId: 'launch-consumer-resumed' } } }
 function launched(operationId: string, input: NonNullable<Parameters<typeof api.sessions.recover>[3]>['input']) {
   if (!input) throw new Error('The original frozen input is required')
-  const op: AgentMuxContinuityOperation = { operationId, agentSessionId: old.id, trigger: 'input', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY },
+  const op: DesktopContinuityOperation = { operationId, agentSessionId: old.id, trigger: 'input', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY },
     previousRun: old.control.run, newRun: fresh.control.run, admittedAt: _historyFixtureEpoch(0, 0, 1), observedAt: _historyFixtureEpoch(0, 0, 2), rechecks: 0, kind: 'resumed', reason: 'explicit-request',
     evidence: { kind: 'run-ended', state: 'exited', observedAt: _historyFixtureEpoch(0, 0, 1) },
     launchInput: { input: structuredClone(input), prompt: composeAgentPrompt(input.prompt, input.agentMuxNote).text, digest: 'fixture-source-digest',
@@ -117,7 +117,7 @@ it.each(['launch-carried', 'native-admitted', 'historical native-admitted', 'cac
     operation.reason = 'session-run-changed'
   }
   if (delivery === 'different delivery Run') receipt.key!.expectedRun = { runId: 'different-delivery-run' }
-  const core: AgentMuxAgentSession = { kind: 'agent', agentSessionId: old.id, providerId: old.providerId, executorId: old.executorId,
+  const core: DesktopAgentSessionDisplay = { kind: 'agent', agentSessionId: old.id, providerId: old.providerId, executorId: old.executorId,
     hostId: 'local', workspacePath: old.workspacePath, run: currentRun, retiredRuns: [old.control.run], createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 2),
     continuity: restored.continuity, continuityOperations: restored.continuityOperations }
   if (delivery === 'cached historical native-admitted') {
@@ -201,7 +201,7 @@ function admittedRecovery() {
   restored.continuity.launchInput!.delivery = 'post-launch'
   delete restored.continuity.launchInput!.receipt
   const run = { runId: 'after-another-restart' }
-  const session: AgentMuxAgentSession = { kind: 'agent', agentSessionId: old.id, providerId: old.providerId, executorId: old.executorId,
+  const session: DesktopAgentSessionDisplay = { kind: 'agent', agentSessionId: old.id, providerId: old.providerId, executorId: old.executorId,
     hostId: 'local', workspacePath: old.workspacePath, run, retiredRuns: [old.control.run, fresh.control.run], createdAt: 1, updatedAt: 2,
     continuity: restored.continuity, continuityOperations: restored.continuityOperations }
   return { entry, session, snapshot: { ...restored, control: { ...restored.control, run } } }
@@ -237,7 +237,7 @@ it.each(['snapshot', 'buffered event'] as const)('settles the receipt from a rec
   const contents = { sessions: source === 'snapshot' ? [snapshot] : [], timelines: {}, recoveryCandidates: [] }
   let finish!: () => void
   const read = vi.spyOn(api.sessions, 'snapshot').mockImplementation(() => new Promise(resolve => { finish = () => resolve(contents) }))
-  vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
   useAppStore.setState({ tabs: {}, layouts: {} })
   useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'connection-state', state: 'restored',
     observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'run-process', observedAt: 2 } } })
@@ -268,4 +268,165 @@ it('returns the accepted input when the in-flight recovery reply later reports a
     reason: 'session-run-changed', evidence: { kind: 'agent-session-store' } })
   expect(await outcome).toMatchObject({ value: { disposition: 'submitted', message: { delivery: 'confirmed', archived: true } } })
   expect(submit).not.toHaveBeenCalled()
+})
+
+it.each(['not-applied', 'unknown', 'foreign body', 'pending'] as const)(
+  'keeps the exact recovery decision when a newer Run owns the view (%s)', async state => {
+    const current = { ...fresh, status: { ...fresh.status, detail: 'A different operation on the current Run' } }
+    const recover = vi.spyOn(api.sessions, 'recover').mockRejectedValueOnce(new Error('Initial RPC observation was lost'))
+    const submit = vi.spyOn(api.sessions, 'submitPrompt')
+    useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })
+    const row = () => useAppStore.getState().agentSteerQueues[old.id]![0]!
+    await vi.waitFor(() => expect(row().logId).toBeDefined())
+    const first = row(), operationId = first.operationId
+    const decision = launched(operationId, first.resumeInputIntent!.input).continuity
+    decision.kind = state === 'pending' ? 'pending' : 'conflict'
+    decision.reason = state === 'pending' ? 'runtime-unverified' : 'session-run-changed'
+    delete decision.newRun
+    decision.launchInput!.state = state === 'unknown' || state === 'pending' ? 'unknown' : 'not-applied'
+    delete decision.launchInput!.key
+    delete decision.launchInput!.receipt
+    if (state === 'foreign body') decision.launchInput!.input.prompt = 'Another authored input'
+    const ids = { agentSessionId: old.id, previousRun: old.control.run, continuity: decision }
+    recover.mockResolvedValueOnce(state === 'pending'
+      ? { ...ids, kind: 'pending', reason: 'runtime-unverified', evidence: { kind: 'run-unknown', observedAt: 2, message: 'Observation unavailable' } }
+      : { ...ids, kind: 'conflict', currentRun: fresh.control.run, reason: 'session-run-changed', evidence: { kind: 'agent-session-store' } })
+    useAppStore.setState({ sessions: [current] })
+    const result = await useAppStore.getState().sendQueuedAgentSteer(old.id, operationId).catch((error: unknown) => error)
+    expect(recover.mock.calls[1]).toEqual(recover.mock.calls[0])
+    expect(submit).not.toHaveBeenCalled()
+    expect(row().resumeInputIntent).toEqual(first.resumeInputIntent)
+    expect(row().archived).not.toBe(true)
+    expect(useAppStore.getState().sessions[0]).toEqual(current)
+    expect(row().error).not.toContain(current.status.detail)
+    expect(row().logId).toBeDefined()
+    expect(row().logId).not.toBe(first.logId)
+    const log = messageDeliveryDiagnostics.get(row().logId!)!.record
+    expect(log).toMatchObject({ stage: 'session-recovery', operationId, expectedRunId: old.control.run.runId })
+    const detail = JSON.parse(log.error.detail!)
+    expect(detail).toMatchObject({ kind: decision.kind, reason: decision.reason, previousRunId: old.control.run.runId, operationId })
+    expect(log.error.detail).not.toContain(body)
+    if (state !== 'pending') expect(detail.currentRunId).toEqual(current.control.run.runId)
+    if (state === 'not-applied') {
+      expect(detail.launchInputState).toBe('not-applied')
+      expect(row()).toMatchObject({ errorCode: 'AGENT_PROMPT_CONDITION_CHANGED', resumeInputReceipt: { state: 'not-applied' } })
+      expect(result).toBe('unconfirmed')
+      await useAppStore.getState().moveQueuedAgentSteerToDraft(old.id, operationId, body, fresh.control.run.runId)
+      expect(useAppStore.getState().agentComposerDrafts[old.id]).toBe('Independent unsent draft\n\n' + body)
+    } else {
+      expect(result).toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+      expect((result as Error).message).not.toContain('等待上传')
+      expect(row().resumeInputReceipt).toBeUndefined()
+      expect(detail.launchInputState).not.toBe('not-applied')
+      expect(log.error.controlFailure?.disposition).not.toBe('not_applied')
+    }
+  })
+
+it('settles a matching original launch receipt even when its view closed before the reply', async () => {
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  vi.spyOn(api.sessions, 'recover').mockImplementation(async (_control, _cwd, operationId, request) => {
+    useAppStore.setState({ tabs: {} })
+    return { kind: 'resumed', session: launched(operationId!, request?.input) }
+  })
+  useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[old.id]?.[0]?.archived).toBe(true))
+  expect(useAppStore.getState().sessions[0]).toEqual(old)
+  expect(useAppStore.getState().tabs).toEqual({})
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it.each(['retired', 'resumed'] as const)('never replaces a newer view with an older %s reply', async kind => {
+  const current = { ...fresh, control: { ...fresh.control, run: { runId: 'newest-run' } } }
+  const recover = vi.spyOn(api.sessions, 'recover').mockRejectedValueOnce(new Error('Initial RPC observation was lost'))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })
+  const row = () => useAppStore.getState().agentSteerQueues[old.id]?.[0]
+  await vi.waitFor(() => expect(row()?.logId).toBeDefined())
+  const first = row()!
+  recover.mockResolvedValueOnce(kind === 'retired'
+    ? { kind, agentSessionId: old.id, previousRun: old.control.run, evidence: { kind: 'user-retired', observedAt: 2 } }
+    : { kind, session: launched(first.operationId, first.resumeInputIntent!.input) })
+  useAppStore.setState({ sessions: [current] })
+  const result = await useAppStore.getState().sendQueuedAgentSteer(old.id, first.operationId).catch((error: unknown) => error)
+  expect(recover.mock.calls[1]).toEqual(recover.mock.calls[0])
+  expect(submit).not.toHaveBeenCalled()
+  expect(useAppStore.getState().sessions).toEqual([current])
+  expect(row()?.resumeInputIntent).toEqual(first.resumeInputIntent)
+  if (kind === 'resumed') {
+    expect(result).toBe('submitted')
+    expect(row()).toMatchObject({ archived: true, runId: fresh.control.run.runId })
+  } else {
+    expect(result).toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+    expect(row()?.archived).not.toBe(true)
+    expect(row()?.resumeInputReceipt).toBeUndefined()
+  }
+})
+
+it('uses the exact cached not-applied receipt on manual retry without a second recovery call', async () => {
+  const recover = vi.spyOn(api.sessions, 'recover').mockRejectedValue(new Error('Initial observation was lost'))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })
+  const row = () => useAppStore.getState().agentSteerQueues[old.id]![0]!
+  await vi.waitFor(() => expect(row().logId).toBeDefined())
+  const first = row()
+  const operation = launched(first.operationId, first.resumeInputIntent!.input).continuity
+  operation.kind = 'conflict'
+  operation.reason = 'session-run-changed'
+  delete operation.newRun
+  operation.launchInput!.state = 'not-applied'
+  delete operation.launchInput!.receipt
+  delete operation.launchInput!.key
+  useAppStore.setState({ sessions: [{ ...fresh, continuityOperations: { [first.operationId]: operation } }] })
+  await expect(useAppStore.getState().sendQueuedAgentSteer(old.id, first.operationId)).resolves.toBe('unconfirmed')
+  expect(recover).toHaveBeenCalledOnce()
+  expect(submit).not.toHaveBeenCalled()
+  expect(row()).toMatchObject({ errorCode: 'AGENT_PROMPT_CONDITION_CHANGED', resumeInputReceipt: { state: 'not-applied' },
+    resumeInputIntent: first.resumeInputIntent, awaitingExplicitSend: true })
+  await useAppStore.getState().moveQueuedAgentSteerToDraft(old.id, first.operationId, body, fresh.control.run.runId)
+  expect(useAppStore.getState().agentComposerDrafts[old.id]).toBe('Independent unsent draft\n\n' + body)
+})
+
+it('moves an unapplied original after another restart without retargeting its receipt, even after journal rotation', async () => {
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(async (_control, _cwd, operationId, request) => {
+    const session = launched(operationId!, request?.input), operation = session.continuity
+    operation.kind = 'conflict'; operation.reason = 'session-run-changed'; delete operation.newRun
+    operation.launchInput!.state = 'not-applied'; delete operation.launchInput!.key; delete operation.launchInput!.receipt
+    return { kind: 'reattachable', session }
+  })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })
+  const row = () => useAppStore.getState().agentSteerQueues[old.id]![0]!
+  await vi.waitFor(() => expect(row().resumeInputReceipt?.state).toBe('not-applied'))
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerInFlight[old.id]).toBeUndefined())
+  const original = structuredClone(row()), run = { runId: 'another-restart' }
+  const latest = { ...fresh, control: { ...fresh.control, run } }
+  const move = (runId = run.runId) => useAppStore.getState().moveQueuedAgentSteerToDraft(old.id, original.operationId, body, runId)
+  const saved = original.resumeInputReceipt!
+  useAppStore.setState({ sessions: [latest] })
+  await expect(move(fresh.control.run.runId)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION',
+    detail: expect.stringContaining('destination-run-changed') })
+  useAppStore.setState({ sessions: [latest, latest] })
+  await expect(move()).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION', detail: expect.stringContaining('session-changed') })
+  useAppStore.setState({ sessions: [latest] })
+  for (const altered of [
+    { ...original, resumeInputReceipt: { ...saved, state: 'unknown' as const } },
+    { ...original, resumeInputReceipt: { ...saved, input: { ...saved.input, submissionId: 'different' } } },
+    { ...original, resumeInputReceipt: { ...saved, input: { ...saved.input, prompt: 'different' } } },
+    { ...original, resumeInputIntent: { ...original.resumeInputIntent!, control: { ...old.control, hostId: 'other' } } },
+    { ...original, resumeInputIntent: { ...original.resumeInputIntent!, control: { ...old.control, agentSessionId: 'other' } } },
+  ]) {
+    useAppStore.setState({ agentSteerQueues: { [old.id]: [altered] } })
+    await expect(move()).rejects.toHaveProperty('code')
+    expect(row()).toEqual(altered)
+    expect(useAppStore.getState().agentComposerDrafts[old.id]).toBe('Independent unsent draft')
+  }
+  const newer = launched(original.operationId, original.resumeInputIntent!.input)
+  useAppStore.setState({ sessions: [{ ...latest, continuityOperations: newer.continuityOperations }], agentSteerQueues: { [old.id]: [original] } })
+  await expect(move()).rejects.toHaveProperty('code')
+  useAppStore.setState({ sessions: [latest] })
+  await move(); await move()
+  expect(row()).toEqual({ ...original, archived: true, movedToDraft: true })
+  expect(useAppStore.getState().agentComposerDrafts[old.id]).toBe('Independent unsent draft\n\n' + body)
+  expect(submit).not.toHaveBeenCalled()
+  expect(recover).toHaveBeenCalledOnce()
 })

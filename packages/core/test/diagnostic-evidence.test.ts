@@ -109,6 +109,23 @@ describe('original domain owners → typed public RPC → compiled CLI', () => {
     const safe = projectDeliveryEvidence(record, false)
     expect(safe.error).toMatchObject({ code: null, causeCodes: [] }); expect(safe.stage).toBe('core-submit')
   })
+  it('keeps newer stages and codes out of the legacy RPC summary while returning the requested original', async () => {
+    const root = await directory(), store = await journal(join(root, 'reports')), socketPath = join(root, 'owner.sock')
+    const server = new AgentMuxControlServer({ socketPath, coreClients: () => [], deliveryAttempts: { hostId: 'local', store } })
+    await server.start(); close.push(() => server.stop())
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } }); close.push(() => rpc.dispose())
+    for (const stage of ['session-recovery', 'queue-persistence', 'condition-refresh', 'receipt-confirmation', 'private-stage']) {
+      const record = { ...original(), stage }
+      record.error.code = 'AGENT_PROMPT_CONDITION_CHANGED'
+      await rpc.call('message.delivery.report', { hostId: 'local', record })
+      const target = { domain: 'delivery.client' as const, hostId: 'local', logId: record.logId }
+      const summary = { stage: null, error: { code: null, causeCodes: [] } }
+      const safe = await rpc.call('system.diagnostics.inspect', { target })
+      expect(safe.reads[0]).toMatchObject({ raw: { returned: 'withheld' }, data: { ...summary, original: null } })
+      const raw = await rpc.call('system.diagnostics.inspect', { target, includeRaw: true })
+      expect(raw.reads[0]).toMatchObject({ raw: { returned: 'included' }, data: { ...summary, original: record } })
+    }
+  })
   it('retains the original disk-read slots even after finite caller observations return', async () => {
     const store = new DeliveryAttemptStore(await directory())
     const source = store as unknown as { readDisk(logId: string): Promise<import('../src/delivery-attempt.js').DeliveryAttemptLookup> }

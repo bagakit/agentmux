@@ -12,6 +12,7 @@ export default defineConfig({
       'apps/desktop/test/message-tool-ordered-input.test.ts',
       'apps/desktop/test/composer-pending-delivery.integration.test.tsx',
       'apps/desktop/test/session-continuity-launch-consumer.test.ts',
+      'apps/desktop/test/queued-message-body.test.tsx',
     ],
   },
 })

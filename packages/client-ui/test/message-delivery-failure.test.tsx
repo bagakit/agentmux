@@ -503,3 +503,23 @@ it('distinguishes a recoverable observation gap from an explicit rejoin', () => 
   inputReceipt.observation = 'rejoin-needed'
   expect(presentMessageDeliveryFailure({ error: null, inputReceipt }).state).not.toContain('连接或会话恢复后')
 })
+
+it('retains the failing session recovery stage and elapsed time in the copyable report', () => {
+  const trace = log()
+  trace.record = { ...trace.record, stage: 'session-recovery', failedAt: trace.record.startedAt + 36244 }
+  const report = messageDeliveryDiagnosticReport({ log: trace, error: trace.record.error })
+  expect(report).toContain('"stage":"session-recovery"')
+  expect(report).toContain('"durationMs":36244')
+})
+
+it('distinguishes a confirmed recovery refusal from a missing ordinary input receipt', () => {
+  const refusal = { error: null, errorCode: 'AGENT_PROMPT_CONDITION_CHANGED',
+    unappliedRecovery: { submissionId: 'frozen-original', lifecycleOperationId: 'original-recovery' } }
+  expect(presentMessageDeliveryFailure(refusal).state).toContain('Core 已确认')
+  const report = messageDeliveryDiagnosticReport(refusal)
+  expect(report).toContain('frozen-original')
+  expect(report).toContain('launchInput.state=not-applied')
+  expect(report).not.toContain('未知')
+  expect(messageDeliveryDiagnosticReport({ ...refusal, inputReceipt: savedInput() })).not.toContain('launchInput.state')
+  expect(messageDeliveryDiagnosticReport({ error: null, errorCode: refusal.errorCode })).toContain('未收到 Core 输入回执')
+})
