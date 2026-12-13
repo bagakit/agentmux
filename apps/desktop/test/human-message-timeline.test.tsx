@@ -290,7 +290,7 @@ it('keeps the details visible when the source is paused and no import is availab
 it('offers review of an unfinished page instead of promising a new date range', async () => {
   const onImport = vi.fn()
   history.mockResolvedValue({ source, events: [row('partial', 1, details)], next: null })
-  await dom.render(<MessageTimeline item={{ ...metadata, coverage: 'partial' }} collected={false} onImport={onImport} />)
+  await dom.render(<MessageTimeline item={{ ...metadata, coverage: 'partial', more:true }} collected={false} onImport={onImport} />)
   expect(reviewButton()).toBeUndefined()
   expect(dom.container.textContent).toContain('Review pending import')
   expect(onImport).not.toHaveBeenCalled()
@@ -837,4 +837,74 @@ it('locates a newly read match even when a legacy Host paginates by change time'
   expect(messages()).toEqual(['message old-hit', 'message new-hit'])
   expect(dom.container.querySelector('.hi-log [data-selected=true]')?.getAttribute('data-message-id')).toBe('new-hit')
   expect(history).toHaveBeenLastCalledWith({ source, recent: true, limit: 20, after: 10 })
+})
+
+it('checks older saved links by sender, reads a truncated version, and returns to the same results', async () => {
+  const version = row('deep', 9, {senderName:'Jules', text:'link', truncated:true})
+  const url = 'https://example.org/notes'
+  history.mockImplementation(async request => request.anchor ? {
+    source,events:[row('next',10),version,row('previous',8)],next:null
+  } : request.after ? {source,events:[version],next:null} : {source,events:[row('latest',21)],next:21})
+  body.mockReturnValue({source,sequence:9,event:{
+    id:version.id,senderId:'reader',senderName:'Jules',text:'Notes '+url,kind:'text',at:9000
+  }})
+  await dom.render(<MessageTimeline item={item} collected={false}/>)
+  await dom.click('.hi-open-archive')
+  const field = dom.container.querySelector<HTMLInputElement>('[aria-label="From sender"]')!
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field, 'JULES')
+    field.dispatchEvent(new Event('input',{bubbles:true}))
+  })
+  await dom.click('.hi-archive-tabs button:nth-child(4)')
+  expect(dom.container.querySelector('.hi-archive-results')?.textContent).toContain('example.org')
+  expect(dom.container.querySelector('.hi-archive-results')?.textContent).not.toContain('latest')
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({after:21,beforeAt:21000})
+  await dom.click('.hi-archive-results .hi-show-chat')
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({anchor:9,source})
+  expect(dom.container.querySelector('.hi-context-reader')?.textContent).toContain('previous')
+  await dom.click('.hi-context-reader .hi-search-summary button')
+  expect(field.value).toBe('JULES')
+  expect(dom.container.querySelector('.hi-archive-results')?.textContent).toContain('example.org')
+  expect(methods.every(method => method === 'context.history' || method === 'context.item')).toBe(true)
+})
+
+it('reads independent thread pages without changing the room cursor or calling a platform', async () => {
+  const reply = row('reply',45,{parentId:'root',threadId:'root'})
+  history.mockImplementation(async request=> request.topicId ?
+    request.after ? {source,events:[row('root',1)],next:null} :
+      {source,events:[reply,row('middle',22,{threadId:'root'})],next:22} :
+    {source,events:[reply,row('unrelated',44)],next:44})
+  await dom.render(<MessageTimeline item={item} collected={false}/>)
+  await dom.click('.hi-open-thread')
+  await dom.click('.hi-topic-lookup button')
+  expect(messages('.hi-thread')).toContain('message middle')
+  await dom.click('.hi-topic-lookup button')
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({source,topicId:'root',after:22,beforeAt:22000})
+  expect(messages('.hi-thread')).toEqual(['message root','message middle','message reply'])
+  expect(messages()).toEqual(['message unrelated','message reply'])
+  expect(methods).toEqual(['context.history','context.history','context.history'])
+})
+
+it('requires an explicit import for a verified thread, preserves the original page after failure, then rereads locally',async()=>{
+  const known = row('known',11,{threadId:'opaque'})
+  const collect = vi.fn<(input:UserContextParamsMap['context.collect'])=>Promise<UserContextResultMap['context.collect']>>()
+    .mockRejectedValueOnce(Error('Topic page unavailable'))
+    .mockResolvedValueOnce({...item,canCollectTopic:true,topicPage:{anchor:11,received:2,written:1,more:false}})
+  vi.spyOn(api.userContext,'call').mockImplementation(async <M extends DesktopContextMethod,>(method:M,input:UserContextParamsMap[M])=>{
+    if (method==='context.collect') return await collect(input as UserContextParamsMap['context.collect']) as UserContextResultMap[M]
+    if (method!=='context.history') throw Error('Unexpected action '+method)
+    const extra = row('extra',20,{threadId:'opaque'})
+    return { source,events:'topicId' in input ? [extra,known] : [known],next:null } as UserContextResultMap[M]
+  })
+  await dom.render(<MessageTimeline item={{...item,canCollectTopic:true}} collected={false}/>)
+  await dom.click('.hi-open-thread')
+  expect(collect).not.toHaveBeenCalled()
+  await dom.click('.hi-topic-lookup button')
+  expect(thread()?.querySelector('[role=alert]')?.textContent).toContain('Topic page unavailable')
+  expect(messages('.hi-thread')).toEqual(['message known'])
+  await dom.click('.hi-topic-lookup button')
+  expect(collect).toHaveBeenCalledTimes(2)
+  for (const [request] of collect.mock.calls) expect(request).toEqual({source,expectedRevision:item.revision,topic:{anchor:11}})
+  expect(thread()?.textContent).toContain('2 received')
+  expect(messages('.hi-thread')).toEqual(['message known','message extra'])
 })
