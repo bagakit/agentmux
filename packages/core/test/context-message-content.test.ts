@@ -1,7 +1,40 @@
-import { expect, it } from 'vitest'
+import { it, expect } from 'vitest'
+import { parseUserContextParams, parseUserContextResult, requiresLocalContextUser } from '../src/context/amux.js'
+
 import { checkParts, legacyContextParts, type ContextMessagePart } from '../src/context/message-content.js'
 
-const event = { id:'row', at:7, senderId:'sender', kind:'post' as const, text:'original' }
+const source = { adapterId:'local', accountId:'owner', channelId:'channel' }
+const request = { source, recent:true, bodies:true } as const
+const image = { kind:'image', resourceId:'img_1' }
+const event = { id:'id', kind:'post', at:12, senderId:'person', senderName:'J', text:'x'.repeat(300), resources:['img_1'] }
+const item = { source, sequence:7 }
+const row = { ...event, sequence:7, truncated:false, parts:[image] }
+const result = { source, events:[row], next:null }
+
+it('limits personal bodies to requested recent versions and binds media to the saved resource list', () => {
+  expect(parseUserContextParams('context.history',request)).toEqual(request)
+  expect(() => parseUserContextParams('context.history',{source,bodies:true})).toThrow()
+  expect(parseUserContextResult('context.history',result,request)).toEqual(result)
+  expect(() => parseUserContextResult('context.history',result,{source,recent:true})).toThrow()
+  for (const patch of [{truncated:true}, {resources:[]}, {senderName:'\0'}, { parts:[{kind:'link',text:'open',href:'file:///tmp/private'}] }])
+    expect(() => parseUserContextResult('context.history',{...result,events:[{...row,...patch}]},request)).toThrow()
+  const detail = { ...item,event,parts:[image] }
+  expect(parseUserContextResult('context.item',detail,item)).toEqual(detail)
+  expect(() => parseUserContextResult('context.item',{ ...detail,event:{...event,resources:[]} },item)).toThrow()
+})
+
+it('only accepts a bounded binary response to the original local user request', () => {
+  const params = { ...item, resourceId:image.resourceId }
+  const file = { ...params, base64:'YQ==', mimeType:'application/octet-stream' }
+  expect(requiresLocalContextUser('context.resource')).toBe(true)
+  expect(parseUserContextParams('context.resource',params)).toEqual(params)
+  expect(() => parseUserContextParams('context.resource',{...params,path:'./out'})).toThrow()
+  expect(parseUserContextResult('context.resource',file,params)).toEqual(file)
+  for (const patch of [{sequence:6},{source:{...source,channelId:'wrong'}},{resourceId:'wrong'},{base64:'no'},{mimeType:'image/svg+xml'}])
+    expect(() => parseUserContextResult('context.resource',{...file,...patch},params)).toThrow()
+})
+
+const savedPost = { id:'row', at:7, senderId:'sender', kind:'post' as const, text:'original' }
 const table = { kind:'table' as const, header:['A','B'], rows:[['a\tb',''],['1','2']] }
 
 it('projects literal data to clients that did not request formatting, preserving the original version', () => {
@@ -9,9 +42,9 @@ it('projects literal data to clients that did not request formatting, preserving
     {kind:'text',format:'markdown',text:'**Review**'},
     table, {kind:'text',format:'code',text:'1 < 2'}, {kind:'link',text:'Open',href:'https://example.org'}
   ]
-  checkParts(parts, event)
+  checkParts(parts, savedPost)
   const plain = legacyContextParts(parts)
-  checkParts(plain, event)
+  checkParts(plain, savedPost)
   expect(plain).toEqual([
     {kind:'text',text:'**Review**'}, {kind:'text',text:'A\tB\na\tb\t\n1\t2'},
     {kind:'text',text:'1 < 2'}, {kind:'link',text:'Open',href:'https://example.org'}
@@ -26,7 +59,7 @@ it('rejects malformed or actionable formatting and only permits readable current
     {...table,rows:[['narrow']]}, {...table,rows:[['ok',{}]]}, {...table,header:[],rows:[]},
     {...table,rows:Array(1025).fill(['',''])}, {...table,rows:[['x'.repeat(65537),'b']]},
     {...table,hidden:true}, {...table,header:[1,2]}
-  ]) expect(() => checkParts([part], event)).toThrow()
-  expect(() => checkParts([table], {...event, deleted:true})).toThrow()
-  expect(() => checkParts([table], {...event, retained:'metadata'})).toThrow()
+  ]) expect(() => checkParts([part], savedPost)).toThrow()
+  expect(() => checkParts([table], {...savedPost, deleted:true})).toThrow()
+  expect(() => checkParts([table], {...savedPost, retained:'metadata'})).toThrow()
 })
