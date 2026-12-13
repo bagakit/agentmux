@@ -427,13 +427,21 @@ function recoveryMutexIdentity(db: DatabaseSync): string {
   return rows[0]!.incarnation
 }
 
+// SQLite data_version compares commits on the same open reader only. An
+// unavailable observation asks for another cut, never invalidates this one.
+function journalDataVersion(db: DatabaseSync) {
+  try { return db.prepare('PRAGMA data_version').get()?.data_version }
+  catch { return undefined }
+}
+
 /** Complete owner cuts, including unknown private tables. No original writer mutex or read transaction crosses backup I/O. */
 export async function captureMessageJournalRecovery(path: string, directory: string,
   betweenWrites: (mutexIdentity: string, action: () => Promise<void>) => Promise<void>): Promise<{
-  revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[]; archives: string[]
+  revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[]; archives: string[]; recapture?: boolean
 }> {
   const { DatabaseSync } = await import('node:sqlite'), sourceId = 'core.message-intents'
   const { backupRecoverySqlite, cloneRecoverySqlite, snapshotRecoveryFile, verifyRecoverySqlite } = await import('./storage-snapshot.js')
+  let recapture = false
   const members: RecoverySourceMember[] = [], gaps: RecoveryGap[] = [], archives: string[] = []
   const unavailable = (id: string, error?: unknown) => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code
@@ -467,6 +475,7 @@ export async function captureMessageJournalRecovery(path: string, directory: str
         const file = join(directory, id + '.sqlite')
         try {
           if (db.isTransaction) throw new Error('Recovery cannot retain a read transaction across backup.')
+          const before = id === 'journal' ? journalDataVersion(db) : undefined
           const cloned = id === 'journal' && original && mutex && mutexIdentity &&
             await cloneRecoverySqlite(db, target, original, file, action => betweenWrites(mutexIdentity!, action))
           if (!cloned) await backupRecoverySqlite(db, file)
@@ -483,6 +492,7 @@ export async function captureMessageJournalRecovery(path: string, directory: str
             } finally { verified.close() }
           })
           members.push({ id, file, target, kind: 'file', capturedAt: Date.now() })
+          if (id === 'journal') recapture = before === undefined || before !== journalDataVersion(db)
         } catch (error) { unavailable(id, error) }
       }
     }
@@ -501,7 +511,7 @@ export async function captureMessageJournalRecovery(path: string, directory: str
       } catch (error) { unavailable('original-' + hash, error) }
     }
   } catch (error) { unavailable('originals', error) }
-  return { revision: JSON.stringify([incarnation ?? null, acknowledged ?? null]), members, gaps, archives }
+  return { revision: JSON.stringify([incarnation ?? null, acknowledged ?? null]), members, gaps, archives, recapture }
 }
 
 /** Open only while holding the original writer mutex; a reader must not race a DELETE-mode commit. */
