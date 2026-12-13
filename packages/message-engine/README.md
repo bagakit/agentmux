@@ -1,55 +1,78 @@
 # @agentmux/message-engine
 
-Delivery control for recoverable queues. This ESM package has no runtime dependencies. Use the pure decisions alone or connect your own persistence, scheduling and transport adapters. Each scheduler and transport attempt owns its own live state. Treat journal snapshots, commands and returned records as immutable. Scheduled jobs are mutable and process-local.
+A TypeScript delivery state machine for recoverable queues. The ESM runtime has no package dependencies. It supplies deterministic control decisions, receipt ordering, a transactional journal, a per-recipient scheduler and a single-use transport attempt.
 
-## Example
+The host owns intake, durable storage, permissions, clocks, identifiers, leases and physical effects. A lost acknowledgment is an unknown outcome. Reconcile it through the original writer. Exactly-once effects require the writer's own idempotency protocol.
+
+## Model an application key
+
+The engine never reads fields of an application key. Keep the original body and original key together. A delivery can select another target with independent continuity evidence. A retry preserves the logical producer and allocates a fresh physical attempt.
 
 ```ts
-import { decide, type Control } from '@agentmux/message-engine'
+import { decide, type Control, type KeyCodec } from '@agentmux/message-engine'
 
-const control: Control = {
+type Order = { shop: string; order: number; destination: string; delivery?: string }
+const keys: KeyCodec<Order> = {
+  parts: k => ({
+    scope: k.shop, producer: 'sales', id: String(k.order), target: k.destination,
+    ...(k.delivery === undefined ? {} : { attemptId: k.delivery })
+  }),
+  withAttempt: (key, delivery) => ({ ...key, delivery })
+}
+
+const current: Control<Order> = {
   state: 'enabled', at: 1,
-  ref: {
-    key: { kind: 'message', agentSessionId: 'inbox', expectedRun: { runId: 'r' }, messageId: 'm' },
-    waitGeneration: 1
-  }
+  ref: { key: { shop: 'shop', order: 42, destination: 'depot' }, waitGeneration: 1 }
 }
-const step = decide(control, { kind: 'dispatch', ref: control.ref, at: 2, gateId: 'g' })
-if (step.kind === 'append') {
-  // Commit step.control against the exact snapshot before allowing a writer.
-}
+const proposal = decide(keys, current, {
+  kind: 'dispatch', ref: current.ref, at: 2, gateId: 'gate-1'
+})
 ```
 
-## Adapters
+A proposal has no effect until committed under serialization. Keep snapshots, keys and commands immutable. Map keys deterministically. Include every part of the logical owner in scope, producer and id. The original has no attempt id. The codec must preserve the original target when creating an attempt. Never recycle operation, gate, cancellation or attempt identifiers.
 
-| API | Engine responsibility | Host responsibility |
-| --- | --- | --- |
-| `DeliveryJournal<W, H, E>` | Compare the saved generation and apply wait, stop, resume, dispatch or retry in one transaction. Return the original receipt on a duplicate stop. | Implement `PersistenceAdapter` with atomic commit, rollback, a clock and unique IDs. Supply a validated intake, typed diagnostics `W`, handoff `H` and optionally a richer entry `E`. |
-| `RecipientScheduler<J>` | Serialize work per recipient, coalesce wakes, order priority jobs within barriers and revisit an active rejoin. | Implement `SchedulerAdapter` over a live recipient index. Start timers, signal cancellation and decide which failures warrant a new observation. |
-| `TransportAttempt` | Give one submission a single opportunity to authorize the exact dispatch. Verify any retained gate and close the callback when submission ends. | Implement `TransportAdapter` for the selected carrier. Hold the writer lease through the durable claim, validate the plan, perform I/O and reconcile the actual ACK. |
-| `canClaim`, `matchesClaim` | Match the physical key, original producer, generation and gate before accepting a predecessor. | Supply a `ClaimAdapter` with authoritative absence or refusal evidence. An unreadable claim must throw. |
+## Public API
 
-The scheduler reads only jobs returned for the selected recipient. Mark a job requested before scheduling. A blocked storage retry fences later jobs until released. A parked target observation can remain unrequested without blocking its peers. A host failure handler should park, cancel or release the failed job. A second call to `schedule` during a drain joins its promise. Set `rejoinRequested` to repeat the active job once after a stale observation.
+| Entry | Responsibility |
+| --- | --- |
+| `decide`, `canAppend` | Propose a command against the latest validated state. Verify adjacent journal steps on append and replay. |
+| `sameInputKey`, `sameWait`, `belongsTo`, `isDeliveryBinding`, `deliveryKey` | Compare full identities and generations, check structural ownership, resolve the physical key. |
+| `DeliveryJournal<K,W,H,E>` | Run wait, stop, resume, dispatch and retry against an existing intake. The host supplies key K, waiting diagnostic W, handoff H and optionally a richer entry E. |
+| `RecipientScheduler<J>` | Serialize each recipient, preserve barriers, coalesce wakes, consume active rejoin requests and expose `waitForIdle()` for live work. |
+| `TransportAttempt<K>`, `matchesClaim`, `canClaim` | Check producer, scope, logical identity, target, attempt, generation and gate. Authorize a submission at most once. |
+| `orderReceipts` | Compare host-projected evidence. Map outcomes to waiting, stopped, delivered, not-applied or unknown. Use an opaque outcome label to distinguish incompatible terminal results. |
+| `@agentmux/message-engine/conformance` | Exercise disposable storage, scheduler and transport fixtures with portable assertions. |
 
-### Typical writer
+## Persistence
+
+A `PersistenceAdapter` provides `now`, `newId` and `transaction`. Serialize conflicting transactions, invoke each callback exactly once and reject failed or ambiguous commits. Inside the callback, return validated detached snapshots. Run local checks under the lock. Do remote preparation before entering the transaction.
+
+| Operation | Storage contract |
+| --- | --- |
+| `read` | Resolve the exact original key. Reject a collision with another producer. |
+| `occupied` | Check the host's physical uniqueness domain across original intake and historical attempts, including other producers that share a writer. |
+| `appendControl` | Compare and append one legal step. Atomically reserve the physical slot for a new binding and update the original-owner index. Preserve old bindings. |
+| `readStop`, `appendStop` | Address the exact original, generation and cancellation id. Commit the receipt with the control change. A duplicate resolves to its original outcome. |
+
+Do not infer global uniqueness from logical key equality. For example, two producers may be distinct but share one writer's operation namespace. An unavailable store must throw. After a lost commit acknowledgment reopen the same store and inspect the original record before taking further action.
+
+## Writer contract
 
 ```ts
-import { DeliveryJournal, TransportAttempt, type WaitRef, type PersistenceAdapter } from '@agentmux/message-engine'
+import { DeliveryJournal, TransportAttempt, type KeyCodec, type PersistenceAdapter, type WaitRef } from '@agentmux/message-engine'
 
-async function firstDelivery(
-  store: PersistenceAdapter<string, string>,
-  ref: WaitRef,
+async function send<K>(
+  keys: KeyCodec<K>, store: PersistenceAdapter<K, string, string>, ref: WaitRef<K>,
   carrier: {
     prepareUnderLease(): Promise<string>
     checkTargetAndClaim(plan: string): Promise<void>
     claimAndWriteOnce(gateId: string, plan: string): Promise<void>
   }
 ) {
-  // The caller holds the original writer lease for this first delivery.
-  const journal = new DeliveryJournal(store)
-  const attempt = new TransportAttempt(ref, ref.key)
-  return attempt.run({
-    authorize: async (plan: string) => {
+  const journal = new DeliveryJournal(keys, store)
+  // First delivery only. The host holds the writer lease through durable claim.
+  return new TransportAttempt(keys, ref, ref.key).run<string, void>({
+    authorize: async plan => {
       const result = await journal.dispatch(ref, {
         prepare: async () => {
           await carrier.checkTargetAndClaim(plan)
@@ -62,33 +85,33 @@ async function firstDelivery(
       const plan = await carrier.prepareUnderLease()
       const link = await authorize(plan)
       if (link) await carrier.claimAndWriteOnce(link.gateId, plan)
-      return link
     }
   })
 }
 ```
 
-The store invokes the transaction callback once, resolves after durable commit and rejects if durability is uncertain. Keep the transaction local. Do remote preparation outside it. A failed commit acknowledgement may follow a successful append. Reopen the journal before deciding what to do. A prepared handoff without a claim can continue only with the exact saved carrier and gate after a fresh lease and target check. An existing claim must be reconciled through its original owner.
+Continue a prepared, unclaimed handoff with `dispatch(ref, { gateId, key, confirm })`. Pass the retained gate to the transport attempt as well. Confirm the exact saved carrier, current authorization, target, writer lease and claim absence. Continuation cannot replace the gate or plan. A claimed effect requires reconciliation by its owner. Only a proven whole refusal of the exact previous attempt permits `retry`. A partial, unreadable or unknown effect cannot justify replay. A recipient can continue an enabled wait. Reopening a stopped wait requires author authority.
 
-## Host contract
+## Scheduling and observations
 
-1. Validate wire data, scope and the original content. Keep the original key and body together. Never recycle a message, attempt, gate or cancellation ID. A new Run requires independent evidence of continuity. A matching delivery binding only establishes structural identity.
-2. Check live authority outside shared storage locks. Serialize updates per original key. Inside the transaction read the latest state and compare the full reference. Call `decide` with explicit time and IDs. Commit the returned control and any stop receipt atomically. A duplicate stop must resolve to the receipt for that same input, generation and operation. A stale request never adopts a newer generation.
-3. A durable gate identifies a physical attempt. Recheck authority and target at the writer. Use a single writer, a durable claim and transport idempotency. After a crash or lost ACK, reconcile by the same key and gate. An unknown or partial write can be inspected. Only a verified whole refusal can produce a retry proof. The host supplies this proof from the authoritative claim under the original gate.
-4. Replay adjacent records through `canAppend`. The host validates stored data and opaque waiting and handoff payloads. Use `orderReceipts` on validated snapshots from the same journal. For `same-attempt`, reconcile transport-specific evidence such as byte ranges and ACKs. Order distinct waiting diagnostics by the journal sequence when available. Clock time cannot establish causal order.
+The adapter indexes stable, live job objects by recipient. Mark a job requested before scheduling. A blocked storage retry fences later jobs. Priority moves only within an unprotected segment. A parked target can stay unrequested without blocking peers. A second schedule joins the running drain.
 
-| Command | Allowed effect |
-| --- | --- |
-| `wait` | Refresh a reason while enabled. |
-| `dispatch` | Freeze the gate and optional physical binding once. |
-| `stop` | Stop an unclaimed wait or report the existing claim, final outcome or stale generation. |
-| `resume` | An author can reopen a stopped wait. A recipient can only continue an enabled wait. |
-| `retry` | Advance one generation with a fresh attempt and a matching refusal proof. |
+Use `requestRejoin(job)` during an active observation. When the probe fails, check `hasRejoin(job)` before retiring the observer or parking a timer. Preserve the request for one fresh pass. Cancel on explicit stop, revoked authority or replacement. Use `clearRejoin` when changing generations. The scheduler never persists credentials or transfers requests to replacement jobs. A failure handler must park, cancel or release its job. Diagnostic failures do not drop joined work. A failed diagnostic sink rejects the drain after eligible work completes. Parked timers are outside `waitForIdle()`.
 
-A pure decision returns a proposal. The adapters provide the effect boundaries. Exactly-once physical delivery depends on the underlying writer and its idempotency protocol. The engine has no built-in database, clock, timers, credentials or transport driver.
+Order receipts only for validated snapshots of one original. Different explicit journal instances conflict. Sequence numbers order control updates only. For `same-attempt`, reconcile the writer evidence and observer lifetime separately. A process-local observer change can occur at an unchanged durable position. Wall time cannot establish causal order.
 
-## Development
+## Adapter conformance
 
-Use Node.js 22 or newer and npm. Run `npm install`, `npm test`, and `npm run typecheck` in this directory. Tests exercise the adapters with fault injection, build a detached copy and install its tarball in an offline TypeScript consumer. The workspace build additionally records artifact identity when run in the AgentMux repository.
+Import the checks from `@agentmux/message-engine/conformance`. Each returns a promise and throws on a failed invariant. Use **disposable fixtures only**. The suite writes controls, forces rollback, races writers and simulates a lost authorization.
 
-This package is private and unlicensed. Public distribution requires a license decision and a separate release review.
+- `verifyPersistence({ keys, ref, waiting, sameWaiting, open })` needs a fresh enabled intake. Each open returns independent access to the same store. The check covers rollback of both records, read-after-commit, duplicate stop after reopen, stale generation, competing gates, racing retries and recovery of a retry binding.
+- `verifyScheduler(adapter, recipient)` needs two live requested jobs in order. Fail and release the first, allow the second to succeed and record diagnostics. The check injects another failure after the wake joins.
+- `verifyTransport({ keys, ref, key, open })` needs a fresh adapter and physical write counter per case. The check exercises declined, uncertain and authorized submissions. Use a simulated sink.
+
+See [executable fixtures](test/adapters.test.mjs) and the [independent TypeScript consumer](test/standalone.test.mjs). Also test actual process death, storage durability, permission changes and writer idempotency in the host.
+
+## Development and release status
+
+Use Node.js 22 or newer. Run `npm install`, `npm test` and `npm run typecheck`. Tests install an offline tarball in a separate consumer. The workspace additionally attests its local build when the verifier is present.
+
+The pre-release API now requires a key codec, explicit storage occupancy and exact continuation evidence. Applications map their domain outcomes at the boundary. The package remains private and unlicensed pending a license decision and separate release review.
