@@ -4,7 +4,7 @@ import '@agentmux/client-ui/automation/styles.css'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { Row } from '@agentmux/automation'
-import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import { automationHomeRef, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { api } from '../../lib/api'
@@ -26,7 +26,7 @@ function OriginalSchedule({ row, scheduleId }: { row: Row; scheduleId: string })
       if (!live) return
       if (!schedule || schedule.loopId !== scheduleId ||
         (row.target.kind === 'agent' && row.target.id !== schedule.targetAgentId) ||
-        (row.target.kind === 'mote' && row.target.id !== schedule.moteWork?.mote.spaceId)) fail('The original schedule is unconfirmed. Refresh the original Host.')
+        (row.target.kind === 'mote' && (!schedule.moteWork || row.target.id !== automationHomeRef(schedule.moteWork.mote.spaceId)))) fail('The original schedule is unconfirmed. Refresh the original Host.')
       else set(schedule)
     }, error => { if (live) fail(presentError(error)) })
     return () => { live = false }
@@ -42,14 +42,23 @@ function OriginalSchedule({ row, scheduleId }: { row: Row; scheduleId: string })
 }
 
 type Home = ReturnType<typeof useLocalMoteHomes>['homes'][number]
-function exactHome(homes: readonly Home[], row: Row) {
+type HomeIndex = ReadonlyMap<string, Home | undefined>
+function indexHomes(homes: readonly Home[]): HomeIndex {
+  const index = new Map<string, Home | undefined>()
+  for (const home of homes) {
+    const key = automationHomeRef(home.target.spaceId)
+    index.set(key, index.has(key) ? undefined : home)
+  }
+  return index
+}
+
+function exactHome(homes: HomeIndex, row: Row) {
   if (row.ref.hostId !== 'local' || !row.homeRef) return
-  const candidates = homes.filter(home => home.target.spaceId === row.homeRef)
-  return candidates.length === 1 ? candidates[0] : undefined
+  return homes.get(row.homeRef)
 }
 
 function Original({ row, homes, onOpenHooks, onExit }: {
-  row: Row; homes: readonly Home[]; onOpenHooks(field: string): void; onExit(): void
+  row: Row; homes: HomeIndex; onOpenHooks(field: string): void; onExit(): void
 }) {
   const session = useAppStore(s => automationSession(s.sessions, row))
   const [issue, fail] = useState('')
@@ -87,7 +96,8 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory()
   const [saved, showSaved] = useState(false)
   const [editor, open] = useState<Row | 'create'>()
-  const { homes } = useLocalMoteHomes(hosts.some(h => h.hostId === 'local' && h.page?.rows.some(row => row.homeRef)))
+  const { homes: localHomes } = useLocalMoteHomes(hosts.some(h => h.hostId === 'local' && h.page?.rows.some(row => row.homeRef)))
+  const homes = useMemo(() => indexHomes(localHomes), [localHomes])
   const names = useAppStore(s => s.agentNames)
   const views = useMemo(() => {
     const sessions = useAppStore.getState().sessions

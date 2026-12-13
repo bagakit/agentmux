@@ -1,6 +1,6 @@
 import { agentSessionPresentationIndex } from '../../lib/session-presentation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { automationRuleKey, type Page, type Row } from '@agentmux/automation'
+import { AUTOMATION_PAGE_LIMIT, automationRuleKey, type Page, type Row } from '@agentmux/automation'
 import type { AutomationHostView, AutomationReceipt } from '@agentmux/client-ui/automation'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
@@ -27,15 +27,14 @@ export function automationSession(sessions: readonly SessionSnapshot[], row: Row
 }
 
 /** The Host-local reference is translated only at the connection boundary. */
-export function mergeAutomationPage(hostId: string, page: Page, previous?: Page): Page {
-  const rows = new Map(previous?.rows.map(row => [automationRuleKey(row.ref), row]))
+export function mergeAutomationPage(hostId: string, page: Page, rows = new Map<string, Row>()) {
   for (const row of page.rows) {
     if (row.ref.hostId !== 'local') throw new Error('Unexpected Automation owner. Refresh the original Host.')
     const routed = { ...row, ref: { ...row.ref, hostId },
       targetHostId: row.targetHostId === 'local' ? hostId : row.targetHostId }
     rows.set(automationRuleKey(routed.ref), routed)
   }
-  return { ...page, rows: [...rows.values()] }
+  return rows
 }
 
 export function useAutomationDirectory() {
@@ -49,6 +48,7 @@ export function useAutomationDirectory() {
   const [receipts, setReceipts] = useState<AutomationReceipt[]>([])
   const [historyIssue, setHistoryIssue] = useState('')
   const requests = useRef(new Map<string, object>())
+  const depth = useRef(new Map<string, number>())
   const fetch = useCallback(async (hostId: string, previous?: Page) => {
     const token = {}
     requests.current.set(hostId, token)
@@ -58,17 +58,34 @@ export function useAutomationDirectory() {
     }
     patch({ loading: true, issue: undefined })
     try {
-      const page = await api.automation.workspace(hostId, 'automation.list', {
-        scope: { kind: 'authorized' }, view: 'all', limit: 100, cursor: previous?.nextCursor
-      })
-      patch({ page: mergeAutomationPage(hostId, page, previous), loading: false })
+      // Refresh exactly the pages the user opened. Publish them together so
+      // a failed second page cannot erase the selected rule on that page.
+      const prior = depth.current.get(hostId) ?? 1
+      const limit = previous ? prior + 1 : prior
+      let count = previous ? prior : 0
+      let cursor = previous?.nextCursor
+      const rows = new Map(previous?.rows.map(row => [automationRuleKey(row.ref), row]))
+      let page: Page
+      do {
+        page = await api.automation.workspace(hostId, 'automation.list', {
+          scope: { kind: 'authorized' }, view: 'all', limit: AUTOMATION_PAGE_LIMIT, cursor
+        })
+        if (requests.current.get(hostId) !== token) return
+        mergeAutomationPage(hostId, page, rows)
+        cursor = page.nextCursor
+        count++
+      } while (cursor && count < limit)
+      depth.current.set(hostId, count)
+      patch({ page: { ...page, rows: [...rows.values()] }, loading: false })
     } catch (error) {
       const denied = error instanceof Error && 'code' in error && error.code === 'CONTROL_PERMISSION_DENIED'
+      if (denied && requests.current.get(hostId) === token) depth.current.delete(hostId)
       patch({ issue: presentError(error), loading: false, ...(denied ? { page: undefined } : {}) })
     }
   }, [])
   const reload = useCallback((retain: boolean) => {
     requests.current.clear()
+    if (!retain) depth.current.clear()
     setHosts(previous => connections.map(({ hostId, label, connected }) => connected
       ? { hostId, label, loading: true, page: retain ? previous.find(entry => entry.hostId === hostId)?.page : undefined } :
       { hostId, label, issue: 'Not connected. No connection was started.' }))
