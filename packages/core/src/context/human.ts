@@ -110,15 +110,22 @@ export function parseContextSignal(value: unknown): ContextSignal {
 }
 
 /** Both personal and subscribed previews use the same bounded, strictly advancing cursor. */
-export function checkContextPreviews(events: unknown, next: unknown, after: number | undefined, limit = 10, range?: ContextRange, descending = false, bodies = false): void {
+export function checkContextPreviews(events: unknown, next: unknown, after: number | undefined, limit = 10,
+  range?: ContextRange, recent?: { bodies?: true; order?: 'sent'; beforeAt?: number }): void {
   if (!Array.isArray(events) || events.length > limit) invalid()
   let last = after
+  let lastAt = recent?.beforeAt
+  const sent = recent?.order === 'sent' ? new Set(after === undefined ? [] : [after]) : undefined
   for (const row of events) {
     const { sequence, truncated, ...event } = rpcRecord(row, undefined, protocol)
     const signal = parseContextSignal(event)
     const position = integer(sequence, protocol, 1)
-    if (typeof truncated !== 'boolean' || ((!bodies || truncated) && signal.text.length > 240)) invalid()
-    if (last !== undefined && (descending ? position >= last : position <= last)) invalid()
+    if (typeof truncated !== 'boolean' || ((!recent?.bodies || truncated) && signal.text.length > 240)) invalid()
+    if (sent) {
+      if (sent.has(position) || lastAt !== undefined && (signal.at > lastAt || signal.at === lastAt && position >= last!)) invalid()
+      sent.add(position)
+      lastAt = signal.at
+    } else if (last !== undefined && (recent ? position >= last : position <= last)) invalid()
     if (range && (signal.at < range.from || signal.at >= range.to)) invalid()
     if ((signal.deleted || signal.retained) && truncated) invalid()
     last = position

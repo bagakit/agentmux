@@ -61,11 +61,14 @@ function describe(row: SourceRow): HumanSource {
 
 // Order inside the compound query so SQLite can merge the two source/sequence
 // indexes and stop at the first row, without sorting or scanning either archive.
-const latestVersion = `, (SELECT CASE WHEN json_valid(data) THEN json_array(seq,data) END FROM (
-    SELECT seq,data FROM signals WHERE source=p.source
-    UNION ALL SELECT seq,data FROM personal_signals WHERE source=p.source
-    ORDER BY seq DESC LIMIT 1
+function latestVersion(order?: 'sent') {
+  const time = order === 'sent' ? `,${savedTime} AS at` : ''
+  return `, (SELECT CASE WHEN json_valid(data) THEN json_array(seq,data) END FROM (
+    SELECT seq,data${time} FROM signals WHERE source=p.source
+    UNION ALL SELECT seq,data${time} FROM personal_signals WHERE source=p.source
+    ORDER BY ${time ? 'at DESC,' : ''}seq DESC LIMIT 1
   )) AS latest`
+}
 // Backfills and edits can move the latest sequence in either time direction.
 // Both endpoints merge two covering index seeks over current versions only.
 const boundary = (order: 'ASC' | 'DESC') => `(
@@ -74,9 +77,9 @@ const boundary = (order: 'ASC' | 'DESC') => `(
     ORDER BY at ${order} LIMIT 1
   )`
 const personalRow = 'SELECT p.*, EXISTS(SELECT 1 FROM personal_checks c WHERE c.source=p.source) AS continuous'
-function selectPersonal(previews = false) {
+function selectPersonal(previews = false, order?: 'sent') {
   return `${personalRow}, ${boundary('ASC')} AS earliestAt, ${boundary('DESC')} AS latestAt
-    ${previews ? latestVersion : ''} FROM personal_sources p`
+    ${previews ? latestVersion(order) : ''} FROM personal_sources p`
 }
 
 type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | null; latest?: string | null }
@@ -96,8 +99,8 @@ function entry({ earliestAt, latestAt, latest, ...row }: SourceEntry) {
 export class PersonalSources {
   constructor(private readonly db: DatabaseSync, private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T) {}
 
-  list(after?: ContextSource, previews = false) {
-    const rows = this.db.prepare(selectPersonal(previews)+' WHERE p.source>? ORDER BY p.source LIMIT 51')
+  list(after?: ContextSource, previews = false, order?: 'sent') {
+    const rows = this.db.prepare(selectPersonal(previews, order)+' WHERE p.source>? ORDER BY p.source LIMIT 51')
       .all(after ? sourceKey(after) : '') as SourceEntry[]
     const sources = rows.slice(0,50).map(entry)
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
@@ -163,8 +166,8 @@ export class PersonalSources {
     return row
   }
 
-  find(source: ContextSource, previews = false) {
-    const row = this.db.prepare(selectPersonal(previews)+' WHERE p.source=?').get(sourceKey(source)) as SourceEntry | undefined
+  find(source: ContextSource, previews = false, order?: 'sent') {
+    const row = this.db.prepare(selectPersonal(previews, order)+' WHERE p.source=?').get(sourceKey(source)) as SourceEntry | undefined
     return row && entry(row)
   }
 

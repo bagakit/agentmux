@@ -421,10 +421,11 @@ export class ContextStore {
     this.sources.info(input.ref.source)
     return around(this.db,input)
   }
-  history({ source, range, after, limit = 10, recent, bodies }: UserContextParamsMap['context.history']) {
+  history(request: UserContextParamsMap['context.history']) {
+    const { source, range, after, limit = 10, recent } = request
     this.sources.info(source)
     const key = sourceKey(source)
-    const page = historyPage(this.db, key, recent ? after : after ?? 0, limit, range ? { read:'full', range } : undefined, true, recent, bodies)
+    const page = historyPage(this.db, key, recent ? after : after ?? 0, limit, range ? { read:'full', range } : undefined, request)
     if (recent) describeRecordedHooks(this.db, key, page.events)
     return { source, ...page }
   }

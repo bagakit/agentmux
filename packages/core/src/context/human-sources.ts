@@ -48,11 +48,12 @@ export type HumanSourceParamsMap = {
   'context.accounts': { adapterId: string }
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
-  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { previews?: true }
+  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { previews?: true; order?: 'sent' }
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true }
-  'context.history': { source: ContextSource; recent?: true; bodies?: true; after?: number; limit?: number; range?: ContextRange }
+  /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
+  'context.history': { source: ContextSource; recent?: true; bodies?: true; order?: 'sent'; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number }
   'context.resource': { source: ContextSource; sequence: number; resourceId: string }
 }
@@ -86,11 +87,11 @@ const fields = {
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
-  'context.sources': ['after', 'source', 'previews'],
+  'context.sources': ['after', 'source', 'previews', 'order'],
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision'],
-  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies'],
+  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'order', 'beforeAt'],
   'context.item': ['source', 'sequence'],
   'context.resource': ['source', 'sequence', 'resourceId']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.query'|'context.around'>, readonly string[]>
@@ -126,6 +127,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       break
     case 'context.sources':
       if ('previews' in p && p.previews !== true) invalid(code)
+      if ('order' in p && (p.order !== 'sent' || !p.previews)) invalid(code)
       if ('source' in p) {
         if ('after' in p) invalid(code)
         parseContextSource(p.source, code)
@@ -150,6 +152,10 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('cancelRange' in p) parseContextRange(p.cancelRange, code)
       if ('range' in p) parseContextRange(p.range, code)
       if ('recent' in p && p.recent !== true) invalid(code)
+      if ('order' in p) {
+        if (p.order !== 'sent' || !p.recent || ('beforeAt' in p) !== ('after' in p)) invalid(code)
+        if ('beforeAt' in p) integer(p.beforeAt, code)
+      } else if ('beforeAt' in p) invalid(code)
       if ('after' in p) integer(p.after, code, p.recent ? 1 : 0)
       if ('limit' in p && integer(p.limit, code, 1) > 20) invalid(code)
   }
@@ -257,7 +263,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   } else if (method === 'context.sources') {
     const p = rpcRecord(value, ['sources', 'next'], protocol)
     if (!Array.isArray(p.sources) || p.sources.length > 50) invalid()
-    const { after, source, previews } = input as HumanSourceParamsMap['context.sources']
+    const { after, source, previews, order } = input as HumanSourceParamsMap['context.sources']
     if (source && (p.sources.length > 1 || p.next !== null)) invalid()
     const seen = new Set<string>()
     let last: ContextSource | undefined
@@ -268,11 +274,13 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       if ('avatarDataUrl' in entry && (!previews || typeof avatarDataUrl !== 'string' || avatarDataUrl.length > 16_384 ||
         !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u.test(avatarDataUrl))) invalid()
       if (typeof avatarDataUrl === 'string' && (avatarBytes += avatarDataUrl.length) > 256 * 1024) invalid()
+      const saved = parseHumanSource(metadata)
       if ('latest' in entry) {
         if (!previews) invalid()
         checkContextPreviews([latest], null, 0)
+        if (order === 'sent' && saved.savedSpan !== undefined && (latest as Preview).at !== saved.savedSpan?.latestAt) invalid()
       }
-      last = parseHumanSource(metadata).source
+      last = saved.source
       const key = JSON.stringify(last)
       if (seen.has(key) || after && sameSource(after, last) || source && !sameSource(source, last)) invalid()
       seen.add(key)
@@ -291,7 +299,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if (!sameSource(parseContextSource(p.source), request.source)) invalid()
     if (request.recent) {
       if (!Array.isArray(p.events) || p.events.length > (request.limit ?? 10)) invalid()
-      checkContextPreviews(p.events.map(row => recentPreview(row, request.bodies)), p.next, request.after, request.limit, request.range, true, request.bodies)
+      checkContextPreviews(p.events.map(row => recentPreview(row, request.bodies)), p.next, request.after, request.limit, request.range, request)
     } else checkContextPreviews(p.events, p.next, request.after ?? 0, request.limit, request.range)
   } else if (method === 'context.item') {
     const p = rpcRecord(value, ['source', 'sequence', 'event', 'parts'], protocol)

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import { parseContextSignal, type ContextReadScope, type ContextSignal } from '@agentmux/core'
+import { parseContextSignal, type ContextReadScope, type ContextSignal, type UserContextParamsMap } from '@agentmux/core'
 import type { Collection } from './sources.js'
 
 // An unreadable legacy record must not block index creation for every source.
@@ -110,17 +110,39 @@ export function visibility(scope?: ContextReadScope, personal = false) {
     args: range ? [range.from,range.to] : [] }
 }
 
+type PersonalHistory = UserContextParamsMap['context.history']
+
+// seq is the rowid suffix of both (source, savedTime) indexes. SQLite does not
+// seek a tuple bound on an expression index. Seek the remaining ties by rowid
+// first, then seek earlier times only if the page still needs more records.
+function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range }: PersonalHistory, count: number) {
+  function read(where: string, values: number[], take: number, ties = false) {
+    return db.prepare(`SELECT seq,data,${savedTime} AS at FROM signals WHERE source=?${where}
+      UNION ALL SELECT seq,data,${savedTime} AS at FROM personal_signals WHERE source=?${where}
+      ORDER BY ${ties ? '' : 'at DESC,'}seq DESC LIMIT ?`)
+      .all(key,...values,key,...values,take)
+  }
+  const rows = beforeAt !== undefined && after !== undefined && (!range || beforeAt >= range.from && beforeAt < range.to)
+    ? read(` AND ${savedTime}=? AND seq<?`, [beforeAt, after], count, true) : []
+  if (rows.length === count) return rows
+  const end = range && (beforeAt === undefined || range.to < beforeAt) ? range.to : beforeAt
+  const lower = range ? ` AND ${savedTime}>=?` : ''
+  const upper = end === undefined ? '' : ` AND ${savedTime}<?`
+  return rows.concat(read(lower+upper, [...(range ? [range.from] : []), ...(end === undefined ? [] : [end])], count-rows.length))
+}
+
 export function historyPage(db: DatabaseSync, key: string, after: number | undefined, limit: number, scope?: ContextReadScope,
-  personal = false, recent = false, bodies = false) {
-  const { table,condition,args } = visibility(scope,personal)
-  const cursor = after === undefined ? '' : recent ? ' AND seq<?' : ' AND seq>?'
-  const rows = db.prepare(`SELECT seq,data FROM ${table} WHERE source=?${cursor}${condition}
-    ORDER BY seq ${recent ? 'DESC' : 'ASC'} LIMIT ?`)
-    .all(key,...(after === undefined ? [] : [after]),...args,limit+1)
+  personal?: PersonalHistory) {
+  const { table,condition,args } = visibility(scope,!!personal)
+  const cursor = after === undefined ? '' : personal?.recent ? ' AND seq<?' : ' AND seq>?'
+  const rows = personal?.order === 'sent' ? sentRows(db,key,personal,limit+1) :
+    db.prepare(`SELECT seq,data FROM ${table} WHERE source=?${cursor}${condition}
+      ORDER BY seq ${personal?.recent ? 'DESC' : 'ASC'} LIMIT ?`)
+      .all(key,...(after === undefined ? [] : [after]),...args,limit+1)
   let remaining = 512 * 1024
   const events = rows.slice(0,limit).map(row => {
     const event = JSON.parse(String(row.data)) as ContextSignal
-    if (personal && recent && bodies && (remaining -= Buffer.byteLength(String(row.data))) >= 0)
+    if (personal?.recent && personal.bodies && (remaining -= Buffer.byteLength(String(row.data))) >= 0)
       return { ...publicSignal(event), truncated: false, sequence: Number(row.seq) }
     return { ...preview(event,scope?.read ?? 'full'), sequence:Number(row.seq) }
   })
