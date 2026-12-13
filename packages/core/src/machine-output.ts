@@ -2,11 +2,12 @@ import { outputProviders, type OutputSource } from '@agentmux/providers/machine-
 import { NativeJsonlHistoryReader } from './native-jsonl-history-reader.js'
 import { selectOutputFiles, watchOutputRoot, type OutputFile } from './machine-output-sources.js'
 import { OUTPUT_WINDOW_MS, outputThroughput, type MachineOutputSnapshot } from './output-throughput.js'
+import { SESSION_HISTORY_MAX_PAGE_BYTES } from './session-history.js'
 
-const TAIL_BYTES = 512 * 1024
 const MAX_REPORTS = 2048
 
 type Amount = { at: number; outputTokens: number }
+type Fact = Exclude<ReturnType<OutputSource['project']>, undefined>
 type Reading = {
   file: OutputFile
   source: OutputSource
@@ -22,9 +23,7 @@ function expire(reading: Reading, since: number) {
   reading.deltas = reading.deltas.filter(row => row.at > since)
 }
 
-function accept(reading: Reading, row: Record<string, unknown>, now: number) {
-  const fact = reading.source.project(row)
-  if (fact === undefined) return
+function accept(reading: Reading, fact: Fact, now: number) {
   if (!fact || fact.at > Date.now()) { reading.uncertainAt = now; delete reading.baseline; return }
   const { responseId, at, outputTokens } = fact
   if (responseId !== undefined) {
@@ -48,11 +47,11 @@ async function readFile(file: OutputFile, old: Reading | undefined, signal: Abor
   const { dev, ino, path, size, provider } = file
   const same = old && old.file.dev === dev && old.file.ino === ino
   if (same && old.file.size === size && old.file.mtimeMs === file.mtimeMs) return old
-  const append = same && old.file.size < size && size - old.file.size <= TAIL_BYTES
+  const append = same && old.file.size < size && size - old.file.size <= SESSION_HISTORY_MAX_PAGE_BYTES
   const reader = await NativeJsonlHistoryReader.open({
     source: { providerId: provider.id, nativeSessionId: 'machine-output' },
     transcriptPath: path, command: '', args: [], env: {}, workspacePath: '', limit: 1, signal
-  }, { startedAt: now, bytesRead: 0, maxBytes: 4 * TAIL_BYTES })
+  }, { startedAt: now, bytesRead: 0, maxBytes: 2 * SESSION_HISTORY_MAX_PAGE_BYTES })
   try {
     if (reader.sourceIdentity.dev !== dev || reader.sourceIdentity.ino !== ino) return
     let reading: Reading
@@ -62,11 +61,22 @@ async function readFile(file: OutputFile, old: Reading | undefined, signal: Abor
     } else {
       const source = await provider.open(path, () => reader.readFirst())
       if (!source) return
-      const clipped = await reader.seekRecentChanges(TAIL_BYTES)
-      reading = { file, source, cursor: '', responses: new Map(), deltas: [], uncertainAt: clipped || old ? now : -Infinity }
+      reading = { file, source, cursor: '', responses: new Map(), deltas: [], uncertainAt: old ? now : -Infinity }
     }
-    expire(reading, now - OUTPUT_WINDOW_MS)
-    for (let record = await reader.readNext(); record; record = await reader.readNext()) accept(reading, record.value, now)
+    const since = now - OUTPUT_WINDOW_MS
+    expire(reading, since)
+    const facts: Fact[] = []
+    let clipped = !append && reader.sourceSizeBytes > SESSION_HISTORY_MAX_PAGE_BYTES
+    for await (const row of reader.recentChanges(provider.markers)) {
+      const fact = row && reading.source.project(row)
+      if (fact === undefined) continue
+      facts.push(fact)
+      // Keep one preceding report so a cumulative counter has its original baseline.
+      if (!append && fact && fact.at <= since) { clipped = false; break }
+      if (facts.length >= MAX_REPORTS * 2) { clipped = true; break }
+    }
+    if (clipped) { reading.uncertainAt = now; delete reading.baseline }
+    for (const fact of facts.reverse()) accept(reading, fact, now)
     reading.cursor = await reader.changesCursor()
     return reading
   } finally { await reader.close() }

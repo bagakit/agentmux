@@ -680,18 +680,41 @@ export class NativeJsonlHistoryReader {
     return null
   }
 
-  /** Bootstrap a bounded observer at a complete line boundary. The ordinary
-   * changes cursor then follows only committed appends, including a split EOF. */
-  async seekRecentChanges(maxBytes: number): Promise<boolean> {
-    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) return failure('INVALID_CURSOR', 'Invalid history tail size.')
-    if (this.cut <= maxBytes) { this.forwardPosition = 0; return false }
-    let position = this.cut - maxBytes - 1
-    while (position < this.cut) {
-      const block = await this.blockStartingAt(position), newline = block.indexOf(10)
-      if (newline >= 0) { this.forwardPosition = position + newline + 1; return true }
-      position += block.length
+  /** Recent complete lines, newest first. Only for observers that need plain JSON
+   * without content ranges. Match ASCII hints conservatively (including escaped
+   * keys), then let the Provider validate each parsed record. A split EOF remains
+   * beyond the committed changes cursor until its newline is appended. */
+  async *recentChanges(markers: readonly string[]): AsyncGenerator<Record<string, unknown> | null> {
+    const after = this.forwardPosition, floor = Math.max(after, this.cut - SESSION_HISTORY_MAX_PAGE_BYTES)
+    let carry: Buffer = Buffer.alloc(0)
+    let end = this.cut, committed = false, chunk = 128 * 1024
+    while (end > floor) {
+      const start = Math.max(floor, end - chunk)
+      const part = await this.read(start, end - start)
+      const bytes = carry.length ? Buffer.concat([part, carry]) : part
+      end = start
+      chunk *= 2
+      let stop = bytes.length
+      if (!committed) {
+        stop = bytes.lastIndexOf(10)
+        if (stop < 0) { carry = bytes; continue }
+        this.forwardPosition = start + stop + 1
+        committed = true
+      }
+      while (stop > 0) {
+        const from = bytes.lastIndexOf(10, stop - 1) + 1
+        if (!from && start !== after) break
+        const line = bytes.subarray(from, stop)
+        stop = from - 1
+        if (!line.includes('\\u00') && !markers.some(marker => line.includes(marker))) continue
+        this.check()
+        let record: unknown
+        try { record = JSON.parse(line.toString('utf8')) } catch { record = null }
+        yield record && typeof record === 'object' && !Array.isArray(record) ? record as Record<string, unknown> : null
+      }
+      carry = bytes.subarray(0, Math.max(0, stop))
     }
-    return failure('TOO_LARGE', 'The recent history has no complete record boundary.')
+    if (!committed && floor > after) return failure('TOO_LARGE', 'The recent history has no complete record boundary.')
   }
 
   /** Reuse the physical source boundary for durable append reads, independently of UI page cursors. */
