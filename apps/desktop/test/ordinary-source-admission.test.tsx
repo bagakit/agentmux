@@ -182,12 +182,15 @@ test.each([false, true])('ordinary Source Start crosses the real Main, signed pu
   for(const [id,originalTab] of Object.entries(observerTabs)) expect(useAppStore.getState().tabs[id]).toBe(originalTab)
   for(const [id,originalLayout] of Object.entries(observerLayouts)) expect(useAppStore.getState().layouts[id]).toBe(originalLayout)
   await dom.render(<WorkspaceSidebar />)
-  const originalRow = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-workspace-id]')].find(row => row.dataset.workspaceId === projectionWorkspaceId)!
-  expect(originalRow).toBeDefined()
-  expect(originalRow.getAttribute('data-original-source-space')).toBe(target.reference.spaceId)
+  const rows = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-workspace-id]')]
+  const originalRows = rows.filter(row => row.dataset.originalSourceSpace === target.reference.spaceId)
+  expect(originalRows).toHaveLength(1)
+  const originalRow = originalRows[0]!
+  expect(originalRow.dataset.workspaceId).toBe(originalProject.id)
+  expect(rows.some(row => row.dataset.workspaceId === projectionWorkspaceId)).toBe(false)
   const openOriginalAction = vi.spyOn(useAppStore.getState(),'openOriginalSpaceLocation')
   await act(async () => originalRow.click())
-  expect(openOriginalAction).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ hostId: target.hostId }) }))
+  expect(openOriginalAction).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining(target) }))
   expect(input).not.toHaveBeenCalled()
   const evidence = process.env.ADMISSION_EVIDENCE_DIR
   if (evidence) {

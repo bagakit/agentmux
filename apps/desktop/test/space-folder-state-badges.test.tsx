@@ -8,7 +8,7 @@ import type { SessionSnapshot } from '../src/shared/contracts'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
-import { allStyleRules } from './helpers/styles'
+import { readStyleSheet } from './helpers/styles'
 
 const initial = useAppStore.getState()
 let mounted: ReturnType<typeof createRoot> | undefined
@@ -22,11 +22,16 @@ afterEach(async () => {
 function agent(id: string, state: SessionSnapshot['status']['state'], workspacePath = _hygiene_fixturePath("projects/alpha")): SessionSnapshot {
   return {
     id, kind: 'agent', providerId: 'codex', executorId: 'codex', hostId: 'local',
-    workspacePath, label: id, createdAt: 1, updatedAt: 1, processState: 'running', latestOutputBytes: 0,
-    status: { state, source: 'native-hook', observedAt: 1 },
-    capabilities: { terminal: true, timeline: 'complete-events', permission: 'respond', providerResume: true, replyCorrelation: 'none' },
+    workspacePath, label: id, createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, processState: 'running', latestOutputBytes: 0,
+    status: { state, source: 'native-hook', observedAt: Date.now() },
+    ...(state === 'running' ? { currentActivity: {
+      state: 'idle', source: 'native-hook', run: { runId: `run-${id}` },
+      sourceId: 'original-source', nativeSessionId: id, nativeTurnId: `turn-${id}`,
+      hookReceiptId: `receipt-${id}`, sequence: 1, observedAt: Date.now()
+    } } : {}),
+    capabilities: { terminal: true, timeline: 'streaming', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
     control: { kind: 'agent', hostId: 'local', agentSessionId: id, run: { runId: `run-${id}` } }
-  } as SessionSnapshot
+  }
 }
 async function renderFolders(sessions: SessionSnapshot[]) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -45,29 +50,6 @@ async function renderFolders(sessions: SessionSnapshot[]) {
   expect(entry).not.toBeNull()
   return { container, entry }
 }
-function cssRule(selector: string): string {
-  const rules = allStyleRules()
-  expect(rules.length).toBeGreaterThan(1000)
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const found = new RegExp(`(?:^|})\\s*${escaped}\\s*\\{([^}]*)\\}`, 'm').exec(rules)
-  expect(found, `Missing rule for ${selector}`).not.toBeNull()
-  expect(found![1]!.trim().length).toBeGreaterThan(0)
-  return found![1]!
-}
-function declaration(rule: string, property: string): string {
-  const found = new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+)`).exec(rule)
-  expect(found, `Missing ${property}`).not.toBeNull()
-  return found![1]!.trim()
-}
-function px(value: string): number {
-  const token = /^var\((--[\w-]+)\)$/.exec(value)?.[1]
-  const declarations = token ? [...allStyleRules().matchAll(new RegExp(`${token}:\\s*([\\d.]+)px`, 'g'))] : []
-  if (token) expect(declarations.length, `Unresolved ${token}`).toBeGreaterThan(0)
-  const result = Number(token ? declarations[0]![1] : value.replace(/px$/, ''))
-  expect(Number.isFinite(result)).toBe(true)
-  return result
-}
-
 it('renders exact existing state totals on the Folder row and keeps full accessible labels', async () => {
   const states = [['waiting', 2], ['blocked', 1], ['error', 1], ['working', 12], ['running', 3], ['done', 4]] as const
   const sessions = states.flatMap(([state, count]) => Array.from({ length: count }, (_, i) => agent(`${state}-${i}`, state)))
@@ -101,21 +83,29 @@ it('removes zero-count decorations when the existing Session projection changes'
 
 it('overlaps count and icon in the same grid cell with a tighter inter-status gap', async () => {
   const { entry } = await renderFolders([agent('live', 'working')])
-  expect(entry.querySelectorAll('.project-activity__metrics')).toHaveLength(1)
-  expect(entry.querySelectorAll('.project-activity__metric > svg')).toHaveLength(1)
-  expect(entry.querySelectorAll('.project-activity__metric > strong')).toHaveLength(1)
-  const metric = cssRule('.project-activity__metric')
-  const icon = cssRule('.project-activity__metric > svg')
-  const badge = cssRule('.project-activity__metric > strong')
-  expect(declaration(metric, 'display')).toBe('inline-grid')
-  expect(declaration(badge, 'grid-area')).toBe(declaration(icon, 'grid-area'))
-  expect(declaration(badge, 'align-self')).toBe('start')
-  expect(declaration(badge, 'justify-self')).toBe('end')
-  expect(declaration(badge, 'font-size')).toBe('var(--fs-micro)')
-  expect(declaration(badge, 'min-width')).toBe('1em')
-  const gap = px(declaration(cssRule('.project-activity__metrics'), 'gap'))
-  const iconWidth = Number(entry.querySelector('.project-activity__metric > svg')?.getAttribute('width'))
+  const sheet = document.createElement('style')
+  sheet.textContent = readStyleSheet('./tokens.css') + readStyleSheet('./chrome.css')
+  document.body.append(sheet)
+  const metrics = entry.querySelector('.project-activity__metrics')!
+  const metric = metrics.querySelector('.project-activity__metric')!
+  const glyph = metric.firstElementChild!
+  const count = metric.querySelector('strong')!
+  expect(glyph).not.toBe(count)
+  const iconWidth = Number(metric.querySelector('svg')!.getAttribute('width'))
+  const badge = getComputedStyle(count)
+  const cell = getComputedStyle(metric)
+  expect(metrics.children).toHaveLength(1)
+  expect(metric.children).toHaveLength(2)
+  expect(cell.display).toBe('inline-grid')
+  expect(getComputedStyle(glyph).gridArea).toBe('1 / 1')
+  expect(badge.gridArea).toBe(getComputedStyle(glyph).gridArea)
+  expect(badge.alignSelf).toBe('start')
+  expect(badge.justifySelf).toBe('end')
+  expect(badge.fontSize).toBe(getComputedStyle(document.documentElement).getPropertyValue('--fs-micro').trim())
+  // Keep the badge relative to its text. Computed styles resolve em to pixels.
+  expect([...sheet.sheet!.cssRules].some(rule => rule instanceof CSSStyleRule &&
+    rule.style.minWidth === '1em' && count.matches(rule.selectorText))).toBe(true)
   expect(iconWidth).toBeGreaterThan(0)
-  expect(gap).toBeLessThan(iconWidth / 3)
-  expect(px(declaration(metric, 'min-width'))).toBeLessThan(22)
+  expect(parseFloat(getComputedStyle(metrics).gap)).toBeLessThan(iconWidth / 3)
+  expect(parseFloat(cell.minWidth)).toBeLessThan(22)
 })
