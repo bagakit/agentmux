@@ -18,6 +18,7 @@ const message = (id: number, senderId = 'same'): ContextSignal => ({
 })
 const cleanup = new Set<() => void>()
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   for (const action of [...cleanup].reverse()) action()
   cleanup.clear()
@@ -49,6 +50,37 @@ function fixture(events: ContextSignal[], quota?: number, capabilities?: UserCon
   first.store.sources.configure({source,enabled:true,retention:'full'})
   return {...first,path,open,senderProfiles,channel}
 }
+
+it.each([false, true])('keeps scheduled checks out of the directory, including empty pages (empty=%s)', async empty => {
+  vi.useFakeTimers()
+  const events = [{ ...message(1), senderName: 'Local' }]
+  const { owner, store, channel, senderProfiles } = fixture(events)
+  const collect = vi.spyOn(channel, 'collect')
+  channel.conversationAvatar = vi.fn(async () => avatarDataUrl)
+  if (empty) {
+    store.append(store.sources.access(source), null, { cursor: 'initial', events, more: false })
+    events.length = 0
+  }
+  await owner.call('context.source', { source, enabled: true, retention: 'full', continuous: true }, caller)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(collect).toHaveBeenCalledOnce()
+  expect(senderProfiles).not.toHaveBeenCalled()
+  expect(channel.conversationAvatar).not.toHaveBeenCalled()
+  const local = [{ senderId: 'same', observedAt: 1, name: 'Local' }]
+  expect((await owner.call('context.history', read, caller)).people).toEqual(local)
+  if (!empty) {
+    const chat = { ...source, channelId: 'second' }
+    store.sources.configure({ source: chat, enabled: true, retention: 'full' })
+    store.append(store.sources.access(chat), null, { cursor: 'prior', events: [message(0)], more: false })
+    expect((await owner.call('context.history', { ...read, source: chat }, caller)).people).toEqual(local)
+  }
+
+  const saved = await owner.call('context.collect', { source }, caller)
+  expect(saved.page?.received).toBe(events.length)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  expect(channel.conversationAvatar).toHaveBeenCalledOnce()
+  expect((await owner.call('context.history', read, caller)).people?.[0]).toMatchObject({ name: 'Ada', avatarDataUrl })
+})
 
 it('deduplicates authors and stores a thumbnail once; ordinary history and another account never receive it',async () => {
   const events = Array.from({length:20},(_,i) => message(i+1))

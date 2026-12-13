@@ -43,8 +43,38 @@ function setup(observe: NonNullable<UserContextChannel['conversationAvatar']> = 
   }
   const fixture = open()
   fixture.store.sources.configure({source,enabled:true,retention:'full'})
-  return { ...fixture, conversationAvatar,open }
+  return { ...fixture, conversationAvatar, channel, open }
 }
+
+it('only requests conversation artwork after a confirmed page, without throttling the retry', async () => {
+  const { channel, collect, conversationAvatar, previews } = setup()
+  vi.spyOn(channel, 'collect').mockRejectedValueOnce(Error('no page'))
+  expect((await collect()).issue).toBeTruthy()
+  expect(conversationAvatar).not.toHaveBeenCalled()
+  expect((await collect()).page?.written).toBe(1)
+  expect(conversationAvatar).toHaveBeenCalledOnce()
+  expect((await previews()).sources[0]?.avatarDataUrl).toBe(avatar)
+})
+
+it('cancels outstanding artwork on Host close and retains only the committed message', async () => {
+  const started = Promise.withResolvers<AbortSignal>()
+  const image = Promise.withResolvers<string>()
+  const { close, open, collect } = setup(async (_, current, signal) => {
+    await current()
+    started.resolve(signal)
+    return image.promise
+  })
+  const check = collect()
+  const signal = await started.promise
+  expect(signal.aborted).toBe(false)
+  close()
+  image.resolve(avatar)
+  expect((await check).page?.written).toBe(1)
+  expect(signal.aborted).toBe(true)
+  const page = (await open().previews()).sources[0]!
+  expect(page.latest?.text).toBe('body')
+  expect(page).not.toHaveProperty('avatarDataUrl')
+})
 
 it('hydrates pre-existing sources only on explicit collection and never sends an image to another account or Mote', async () => {
   const { owner,store,open,collect,previews,conversationAvatar,close } = setup()
