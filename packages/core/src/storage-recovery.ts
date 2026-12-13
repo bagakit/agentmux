@@ -97,7 +97,7 @@ export class AgentMuxStorageRecovery {
   private readonly sources = new Map<string, RecoverySource>()
   private scheduler: BackupScheduler | undefined
   private manualOnly = false
-  private cleanupDue: 'startup' | 'interrupted' | undefined = 'startup'
+  private startupMaintenance = true
   private capturing: Promise<RecoveryGeneration> | undefined
   private latest: RecoveryGeneration | null = null
   private failure: string | null = null
@@ -300,28 +300,28 @@ export class AgentMuxStorageRecovery {
       const original = await realpath(importSource).catch(error => { if (absent(error)) return null; throw error })
       if (original) selected.add(relative(await realpath(staging), original).split(sep)[0]!)
     }
+    let interrupted = false
     for (const entry of entries) {
       if (!entry.isDirectory() || !isObjectId(entry.name) || selected.has(entry.name)) continue
       const path = join(staging, entry.name)
       const attributes = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
-      if (attributes?.isDirectory() && (attributes.mode & 0o077) === 0) {
-        // Earlier sources can already have linked objects without a manifest.
-        this.cleanupDue = 'interrupted'
-        await this.releaseCaptureStage(path)
-      }
+      if (attributes?.isDirectory() && (attributes.mode & 0o077) === 0 && await this.releaseCaptureStage(path)) interrupted = true
     }
+    // A completed source may already have linked objects. The next writer
+    // can be a short-lived restore owner, so finish this sweep under its lock.
+    if (interrupted) await this.reclaimUnusedStorage('check', importSource)
   }
 
-  private async releaseCaptureStage(path: string): Promise<void> {
-    try { await rm(path, { recursive: true, force: true }) }
-    catch (error) { this.stagingIssue ??= issueCode(error) }
+  private async releaseCaptureStage(path: string): Promise<boolean> {
+    try { await rm(path, { recursive: true, force: true }); return true }
+    catch (error) { this.stagingIssue ??= issueCode(error); return false }
   }
   private async requireCaptureSpace({ selected, importSource }: { selected?: ReadonlySet<string> | undefined; importSource?: string }): Promise<void> {
     // A snapshot can exceed the available space even above the reserve.
     // Only a capacity check or SQLITE_FULL proves this. A watch can also report ENOSPC.
-    const reclaimFirst = !importSource && (this.cleanupDue === 'interrupted' || this.latest?.gaps.some(({ sourceId, code }) =>
-      code === 'RECOVERY_SPACE_UNAVAILABLE' && (!selected || selected.has(sourceId))))
-    if (!reclaimFirst) {
+    const retry = !importSource && this.latest?.gaps.some(({ sourceId, code }) =>
+      code === 'RECOVERY_SPACE_UNAVAILABLE' && (!selected || selected.has(sourceId)))
+    if (!retry) {
       try { await requireRecoverySpace(this.directory, 0n); return }
       catch (error) { if (issueCode(error) !== 'RECOVERY_SPACE_UNAVAILABLE') throw error }
     }
@@ -334,7 +334,7 @@ export class AgentMuxStorageRecovery {
       catch (error) { this.maintenanceIssue ??= issueCode(error) }
     }
     if (!importSource) {
-      this.cleanupDue = undefined
+      this.startupMaintenance = false
       this.restoreCleanupIssue = null
       try { await this.restoreOperations.reclaimUnusedPreparations() }
       catch (error) { this.restoreCleanupIssue ??= issueCode(error) }
@@ -526,7 +526,7 @@ export class AgentMuxStorageRecovery {
       for (const [digest, checked] of acknowledged) if (this.objectChecks.get(digest) === checked) checked.published = true
       // Publication already collects unreferenced objects. An unchanged first
       // observation has no publication, but may inherit a crashed writer's files.
-      const firstObservation = automatic && this.cleanupDue === 'startup'
+      const firstObservation = automatic && this.startupMaintenance
       if (firstObservation || (!same && this.restoreCleanupIssue)) await this.reclaimUnusedStorage(same ? 'check' : 'prune-on-publication')
       if (same) return verified
       this.maintenanceIssue = null
