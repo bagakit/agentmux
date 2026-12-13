@@ -1485,6 +1485,7 @@ export class AgentMuxClient {
   private readonly inputWaitingContexts = new InputObserverIndex()
   private readonly inputWaitingByRecipient = new Map<string, InputWaitingRecipient>()
   private inputWaitingRestore: Promise<void> | undefined
+  private inputWaitingRestoreRequested = false
   private inputWaitingRestored = false
   private inputWaitingRestoreAfter = 0
   private inputWaitingRestoreRetries = 0
@@ -1711,7 +1712,8 @@ export class AgentMuxClient {
       if (this.inputWaitingDisposed) return
       if (event.type === 'connection-state' && event.state === 'restored') {
         for (const recipient of this.inputStartupReads.keys()) this.clearInputStartupRead(recipient)
-        void this.restoreInputWaiting()
+        if (this.inputWaitingRestore) this.inputWaitingRestoreRequested = true
+        else void this.restoreInputWaiting()
         for (const ids of this.inputWaitingByRecipient.values()) {
           for (const id of ids) {
             const value = this.inputWaitingContexts.get(id)
@@ -9584,6 +9586,8 @@ export class AgentMuxClient {
           }
         }
         if (!page.length) break
+        // Only consecutive read failures at the same cut spend the budget.
+        this.inputWaitingRestoreRetries = 0
       }
       this.inputWaitingRestored = complete
     }).catch(error => {
@@ -9593,6 +9597,8 @@ export class AgentMuxClient {
         failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now() } })
     }).finally(() => {
       if (this.inputWaitingRestore === work) this.inputWaitingRestore = undefined
+      const requested = this.inputWaitingRestoreRequested
+      this.inputWaitingRestoreRequested = false
       const delay = inputStorageRetryDelay(storageError, this.inputWaitingRestoreRetries)
       if (delay !== undefined && !this.inputWaitingDisposed) {
         this.inputWaitingRestoreRetries++
@@ -9600,6 +9606,10 @@ export class AgentMuxClient {
           this.inputWaitingRestoreRetry = undefined
           void this.restoreInputWaiting()
         }, delay).unref()
+      } else if (requested && storageError !== undefined && !this.inputWaitingDisposed) {
+        // No timer remains to cover a reconnect received during the stale read.
+        // Recheck once without replenishing the exhausted automatic budget.
+        void this.restoreInputWaiting()
       } else {
         this.inputWaitingRestoreRetries = 0
       }
