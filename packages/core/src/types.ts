@@ -2225,6 +2225,8 @@ export type AgentActivityCommit = {
   latest: AgentActivityObservation
   latestCommitted: boolean
   pending?: AgentActivityObservation
+  /** At most two prior accepted observations for display. Never queued for replay. */
+  priorTasks?: AgentActivityObservation[]
 }
 
 export type AgentActivityHistoryProjection = {

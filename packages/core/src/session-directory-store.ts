@@ -1,54 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { AgentMuxRetiredAgentSession } from './agent-session-store.js'
 import type { AgentMuxStoredAgentSession, AgentTimelineItem } from './types.js'
-import { runRef, string, MAX_PATH_BYTES } from './agent-session-codec.js'
+import { string, MAX_PATH_BYTES } from './agent-session-codec.js'
 import { deriveNameFromPrompt, directoryPromptText, type AgentSessionDirectoryEntry } from './session-directory.js'
-import { agentTaskStateTime } from './agent-time.js'
-import { nativeActivitySourceConflicted } from './agent-native-source.js'
-
-type ActivityEvidence = Pick<AgentMuxStoredAgentSession, 'agentSessionId' | 'run' | 'retiredRuns' | 'semanticStatus' |
-  'activityCommit' | 'nativeHandle' | 'nativeBinding' | 'nativeSourceObservation'>
-
-type DirectoryTime = Pick<AgentSessionDirectoryEntry, 'retainedTaskActivityAt'>
-
-/** A prior Run can contribute its original entry time, never a current task status. */
-function retainedTime(session: ActivityEvidence, now: number): DirectoryTime {
-  const run = runRef(session.run)
-  if (nativeActivitySourceConflicted(session)) return {}
-  const status = session.semanticStatus
-  let at = 0
-  if (status && Number.isSafeInteger(status.observedAt) && status.observedAt >= 0) {
-    const { source, state, stateEnteredAt } = status
-    at = agentTaskStateTime({ source, state, stateEnteredAt }, now) ?? 0
-  }
-  const commit = session.activityCommit
-  // The Session owns both accepted observations. The ACK concerns persistence
-  // to the Timeline and does not change the original task's time.
-  if (typeof commit?.latestCommitted === 'boolean' && commit.latest && commit.pending?.id !== commit.latest.id) {
-    for (const observation of [commit.latest, commit.pending]) {
-      if (typeof observation?.id !== 'string' || !observation.id.trim() ||
-        !Number.isSafeInteger(observation.createdAt) || observation.createdAt < 0) continue
-      const activity = observation.activityState
-      if (!activity || typeof activity !== 'object' || !('state' in activity) || 'boundary' in activity) continue
-      const id = runRef(activity.run).runId
-      if (id !== run.runId && !session.retiredRuns?.some(prior => runRef(prior).runId === id)) continue
-      at = Math.max(at, agentTaskStateTime({ source: observation.source, state: activity.state,
-        stateEnteredAt: activity.stateEnteredAt }, now) ?? 0)
-    }
-  }
-  return at ? { retainedTaskActivityAt: at } : {}
-}
-
-function directoryTime(id: string, activity: unknown, now: number) {
-  if (typeof activity !== 'string') return {}
-  try {
-    const facts: ActivityEvidence = JSON.parse(activity)
-    return facts.agentSessionId === id ? retainedTime(facts, now) : {}
-  } catch {
-    // An unconfirmed optional observation cannot hide the original directory row.
-    return {}
-  }
-}
+import { activityLookup, directoryTime, retainedTime, type ActivityLookup, type DirectoryTime } from './session-directory-time.js'
 
 /** Store the compact display value alongside the exact captured version that supplied it.
  * Both share one write, one committed revision and one record lifetime. */
@@ -69,7 +24,7 @@ export function directoryPromptTitle(item: AgentTimelineItem): string | null {
 
 export function readDirectoryRows(db: DatabaseSync, hostId: string): AgentSessionDirectoryEntry[] {
   const captured = Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='captured_record_heads'").get())
-  const now = Date.now()
+  const now = Date.now(), lookup = captured ? activityLookup(db) : undefined
   // A store predating the title projection can seek its first input by the same
   // index. Only that original record contributes; reading never rewrites user data.
   const titleJoin = captured ? `
@@ -101,7 +56,7 @@ export function readDirectoryRows(db: DatabaseSync, hostId: string): AgentSessio
     const promptTitle = typeof row.title === 'string' ? row.title : typeof row.firstPrompt === 'string' ? deriveNameFromPrompt(row.firstPrompt) : null
     const agentSessionId = string(row.id, 'agentSessionId')
     result.push({ agentSessionId, hostId, providerId: string(row.providerId, 'providerId'),
-      ...directoryTime(agentSessionId, row.activity, now),
+      ...directoryTime(agentSessionId, row.activity, now, lookup),
       executorId: string(row.executorId, 'executorId'), workspacePath: string(row.workspacePath, 'workspacePath', MAX_PATH_BYTES),
       state: row.state === 'active' ? 'active' : 'retired', ...(promptTitle ? { promptTitle } : {}) })
   }
@@ -109,7 +64,8 @@ export function readDirectoryRows(db: DatabaseSync, hostId: string): AgentSessio
 }
 
 export function projectDirectoryRows(hostId: string, active: Iterable<AgentMuxStoredAgentSession>,
-  retired: Iterable<AgentMuxRetiredAgentSession>, titleFor?: (id: string) => string | null): AgentSessionDirectoryEntry[] {
+  retired: Iterable<AgentMuxRetiredAgentSession>, titleFor?: (id: string) => string | null,
+  lookup?: ActivityLookup): AgentSessionDirectoryEntry[] {
   const entries: AgentSessionDirectoryEntry[] = [], activeIds = new Set<string>()
   const now = Date.now()
   const add = (agentSessionId: string, state: AgentSessionDirectoryEntry['state'],
@@ -120,7 +76,7 @@ export function projectDirectoryRows(hostId: string, active: Iterable<AgentMuxSt
   }
   for (const session of active) {
     activeIds.add(session.agentSessionId)
-    if (session.hostId === hostId) add(session.agentSessionId, 'active', session, retainedTime(session, now))
+    if (session.hostId === hostId) add(session.agentSessionId, 'active', session, retainedTime(session, now, lookup))
   }
   for (const session of retired) {
     if (session.hostId === hostId && !activeIds.has(session.agentSessionId) && !session.recordDeletion && session.history)

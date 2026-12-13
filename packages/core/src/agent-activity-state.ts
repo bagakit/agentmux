@@ -1,8 +1,25 @@
 import type {
   AgentActivityCommit, AgentActivityObservation, AgentMuxRunRef, AgentStatus, AgentTimelineItem
 } from './types.js'
+import { agentTaskCompletionTime, agentTaskStateTime } from './agent-time.js'
 
-/** A transition keeps only the latest observation and the first uncommitted predecessor. */
+/** Compact accepted facts independently of delivery to the history writer. */
+export function priorTaskObservations(observations: Iterable<AgentActivityObservation | undefined>, now = Date.now()) {
+  let task: AgentActivityObservation | undefined, completed: AgentActivityObservation | undefined
+  let lastTask = 0, lastDone = 0
+  for (const observation of observations) {
+    if (!observation || !('state' in observation.activityState)) continue
+    const { state, stateEnteredAt } = observation.activityState
+    const evidence = { source: observation.source, state, stateEnteredAt }
+    const at = agentTaskStateTime(evidence, now) ?? 0
+    const done = agentTaskCompletionTime(evidence, now) ?? 0
+    if (at > lastTask) { task = observation; lastTask = at }
+    if (done > lastDone) { completed = observation; lastDone = done }
+  }
+  return [...(task && lastTask > lastDone ? [task] : []), ...(completed ? [completed] : [])]
+}
+
+/** Only the latest and first uncommitted predecessor participate in retries. */
 export function advanceAgentActivityCommit(
   previous: AgentActivityCommit | undefined,
   observation: AgentActivityObservation
@@ -17,16 +34,18 @@ export function advanceAgentActivityCommit(
       }
     },
     latestCommitted: false,
-    ...(pending ? { pending } : {})
+    ...(pending ? { pending } : {}),
+    ...(previous ? { priorTasks: priorTaskObservations([previous.latest, previous.pending, ...previous.priorTasks ?? []]) } : {})
   }
 }
 
-/** Repeated tool, byte and same-state observations do not create or read history. */
+/** A submission consumes idle evidence. The next task can enter done without an intervening working event. */
 export function acceptsAgentActivityState(
   previous: AgentActivityCommit | undefined, run: AgentMuxRunRef, status: AgentStatus
 ): boolean {
   const latest = previous?.latest.activityState
-  return !latest || latest.run.runId !== run.runId || !('state' in latest) || latest.state !== status.state
+  return !latest || latest.run.runId !== run.runId || !('state' in latest) || latest.state !== status.state ||
+    (status.state === 'done' && status.stateEnteredAt !== undefined && status.stateEnteredAt !== latest.stateEnteredAt)
 }
 
 export function agentActivityTimelineItem(

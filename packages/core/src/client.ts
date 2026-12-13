@@ -15043,7 +15043,8 @@ export class AgentMuxClient {
     // A tool end reports that one call finished and never starts work, so it cannot retire an accepted
     // native idle, live or durable. Only a start can; a late end still settles its exact request.
     const retiresNativeIdle = normalized.lifecycleEvent !== 'tool-use-end'
-    if (updatesSemanticStatus && acceptsAgentActivityState(session.activityCommit, session.run, normalized.status)) {
+    if (updatesSemanticStatus && acceptsAgentActivityState(session.activityCommit, session.run,
+      transitionAgentSemanticStatus(session.semanticStatus, normalized.status))) {
       // A replay can outlive the recent display window. Only inspect its original activity.
       try {
         if (await this.store.hasCapturedActivity(session.agentSessionId, activityId)) {

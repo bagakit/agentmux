@@ -1,3 +1,4 @@
+import { activityLookup, retainLegacyTasks } from './session-directory-time.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { parseRecoveryInformation } from './agent-information.js'
@@ -1102,7 +1103,12 @@ function activityCommit(value: unknown, agentSessionId: string): AgentActivityCo
   if (pending?.id === latest.id) {
     throw new AgentMuxError('Activity commit duplicates its pending observation.', 'INVALID_AGENT_SESSION_STORE')
   }
-  return { latest, latestCommitted: source.latestCommitted, ...(pending ? { pending } : {}) }
+  const commit: AgentActivityCommit = { latest, latestCommitted: source.latestCommitted, ...(pending ? { pending } : {}) }
+  if (Array.isArray(source.priorTasks) && source.priorTasks.length <= 2) {
+    try { commit.priorTasks = source.priorTasks.map(value => activityObservation(value, agentSessionId)) }
+    catch { /* A damaged display fact must not prevent recovery of the original Session. */ }
+  }
+  return commit
 }
 
 /** Retirement may race an already accepted append; only that exact persisted observation is authorized. */
@@ -2485,7 +2491,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
         if (head.item.kind === 'user_message') return directoryPromptTitle(head.item)
       }
       return null
-    })
+    }, (id, key) => this.timelines.get(id)?.heads.get(key)?.item)
   }
 
   async loadMetadata(signal?: AbortSignal): Promise<readonly AgentMuxStoredAgentSession[]> {
@@ -2555,17 +2561,17 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
       next = terminalMetadataUpdate(scope, current, expected, next)
       expected = current
     }
-    this.stageMetadataSwap(expected, next, signal, future, author)()
+    this.stageMetadataSwap(expected, next, signal, scope ? undefined : committed, future, author)()
     if (scope && next) committed?.(next)
   }
 
   async compareAndSwapMetadataWithTimeline(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession,
-    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only'): Promise<AgentMuxMetadataTimelineResult> {
+    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only', committed?: SessionMetadataCommitted): Promise<AgentMuxMetadataTimelineResult> {
     if (scope === 'timeline-only')
       return { timeline: await this.writeTimelineMutation(mutation, signal, timelineOnlyRun(expected, next, mutation)) }
     if (expected.agentSessionId !== next.agentSessionId || expected.run.runId !== next.run.runId || !isDeepStrictEqual(expected.nativeHandle, next.nativeHandle))
       throw new AgentMuxError('A Tool history write must retain its original Session, Run and native target.', 'INVALID_AGENT_SESSION_STORE')
-    const writeMetadata = this.stageMetadataSwap(expected, next, signal)
+    const writeMetadata = this.stageMetadataSwap(expected, next, signal, committed)
     let history: ReturnType<AgentMuxMemoryAgentSessionStore['stageTimelineMutation']>
     try {
       const canonical = normalizeAgentTimelineMutation(mutation)
@@ -2583,7 +2589,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   }
 
   private stageMetadataSwap(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
-    signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>): () => void {
+    signal?: AbortSignal, committed?: SessionMetadataCommitted, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>): () => void {
     signal?.throwIfAborted()
     if (author) {
       const currentAuthor = this.sessions.get(author.agentSessionId)
@@ -2601,7 +2607,8 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     if (reservation && (!next || !expected || next.run.runId !== expected.run.runId)) throw new AgentMuxError('Agent Session has a lifecycle operation in progress.', 'AGENT_SESSION_BUSY')
     assertLifecycleReceiptFence(reservation, current, next)
     if (!next) return this.stageSession(id, null)
-    const normalized = normalizeStoredAgentSession(ordinaryInputEpoch(current, ordinaryNativeCreationKeys(current,agentSessionMetadata(next))))
+    const proposed = normalizeStoredAgentSession(ordinaryInputEpoch(current, ordinaryNativeCreationKeys(current,agentSessionMetadata(next))))
+    const normalized = committed ? retainLegacyTasks(current, proposed, (id, key) => this.timelines.get(id)?.heads.get(key)?.item) : proposed
     assertInitialInputWrite(current, normalized)
     const values = [...this.sessions.values()].filter(session => session.agentSessionId !== id).map(agentSessionMetadata)
     const all = normalizeAgentSessions([...values, normalized])
@@ -2622,6 +2629,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
         else intents![future.intentId] = futureValue
       }
       write()
+      if (normalized !== proposed) committed?.(normalized)
     }
   }
 
@@ -4153,7 +4161,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const migrated = this.startupHistory.migrated
     let stored: AgentMuxStoredAgentSession | null = null
     await this.withRunBindingWrites(sessionRuns(expected, next), () => this.enqueue(async () => {
-      stored = await this.swapSession(expected, next, false, signal, future, author, scope)
+      stored = await this.swapSession(expected, next, false, signal, committed, future, author, scope)
     }, signal, expected?.agentSessionId ?? next?.agentSessionId))
     await this.publishCommittedMetadata(stored, migrated, committed)
   }
@@ -4186,7 +4194,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         const migrated = this.startupHistory.migrated
         let stored: AgentMuxStoredAgentSession | null = null
         await this.enqueue(async afterCommit => {
-          stored = await this.swapSession(expected, next, false, signal)
+          stored = await this.swapSession(expected, next, false, signal, committed)
           try {
             this.db.exec('SAVEPOINT hook_history')
             if (!await this.timelineMutationAllowed(canonical, signal))
@@ -4369,8 +4377,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   private async swapSession(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
-    complete: boolean, signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>,
-    scope?: TerminalMetadataWrite): Promise<AgentMuxStoredAgentSession | null> {
+    complete: boolean, signal?: AbortSignal, committed?: SessionMetadataCommitted, future?: AgentMuxSessionFutureChange,
+    author?: Readonly<AgentCapabilityBinding>, scope?: TerminalMetadataWrite): Promise<AgentMuxStoredAgentSession | null> {
     signal?.throwIfAborted()
     const id = expected?.agentSessionId ?? next?.agentSessionId
     let row: SessionWriteRow | undefined
@@ -4397,7 +4405,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     if (scope === 'terminal-readiness' && next === current && !future) return current
     let stored: AgentMuxStoredAgentSession | null = null
     if (next) {
-      const normalized = normalizeStoredAgentSession(ordinaryInputEpoch(current, ordinaryNativeCreationKeys(current,complete ? next : agentSessionMetadata(next))))
+      const proposed = normalizeStoredAgentSession(ordinaryInputEpoch(current, ordinaryNativeCreationKeys(current,complete ? next : agentSessionMetadata(next))))
+      const normalized = committed ? retainLegacyTasks(current, proposed, activityLookup(this.db)) : proposed
       assertInitialInputWrite(current, normalized)
       stored = this.saveSession(this.db, normalized, complete, { row })
     }

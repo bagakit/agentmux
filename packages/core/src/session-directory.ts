@@ -7,6 +7,8 @@ export type AgentSessionDirectoryEntry = Pick<AgentMuxStoredAgentSession, 'agent
   promptTitle?: string
   /** Lower bound from accepted task evidence in the same Session, including its prior Runs. */
   retainedTaskActivityAt?: number
+  /** Last confirmed entry into done, even when a later task is in progress. */
+  retainedTaskCompletedAt?: number
 }
 
 const PROMPT_DERIVED_MAX_LENGTH = 48

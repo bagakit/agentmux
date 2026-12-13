@@ -28,6 +28,12 @@ export function agentTaskStateTime(activity: TaskState | undefined, now = Date.n
   return Math.max(entry, aggregate) || undefined
 }
 
+/** Only a native task entering done is a delivery. A later aggregate covers activity across tasks. */
+export function agentTaskCompletionTime(activity: TaskState | undefined, now = Date.now(), onFuture?: FutureTime): number | undefined {
+  return activity?.state === 'done' && isAgentActivityStatusSource(activity.source) &&
+    isKnownAgentTime(activity.stateEnteredAt, now, onFuture) ? activity.stateEnteredAt : undefined
+}
+
 const taskTimelineEvidence = {
   assistant_message: 'event',
   user_message: 'event',
@@ -59,14 +65,19 @@ function confirmedHumanInput(item: AgentTimelineItem): boolean {
 /** One bounded projection from the original owner's accepted records. Policy never uses updatedAt or observedAt. */
 export function projectAgentTimelineTimes(target: Target, timeline: Timeline | undefined, activity?: TaskState, now = Date.now(), onFutureActivity?: FutureTime) {
   let lastActivityAt = agentTaskStateTime(activity, now, onFutureActivity) ?? 0
+  let lastCompletedAt = agentTaskCompletionTime(activity, now) ?? 0
   let lastHumanInputAt = 0
   if (timeline?.agentSessionId === target.agentSessionId && (timeline.sourceHostId === undefined || timeline.sourceHostId === target.hostId)) {
     for (const item of timeline.items) {
       if (item.agentSessionId !== target.agentSessionId) continue
       const taskAt = nativeTaskTime(item, now, onFutureActivity)
       if (isKnownAgentTime(taskAt, now, onFutureActivity)) lastActivityAt = Math.max(lastActivityAt, taskAt)
+      if (item.kind === 'lifecycle' && item.activityState && 'state' in item.activityState && item.activityState.state === 'done') {
+        lastCompletedAt = Math.max(lastCompletedAt, agentTaskCompletionTime({ source: item.source, ...item.activityState }, now) ?? 0)
+      }
       if (isKnownAgentTime(item.createdAt, now) && confirmedHumanInput(item)) lastHumanInputAt = Math.max(lastHumanInputAt, item.createdAt)
     }
   }
-  return { lastActivityAt: lastActivityAt || null, lastHumanInputAt: lastHumanInputAt || undefined }
+  return { lastActivityAt: lastActivityAt || null, lastHumanInputAt: lastHumanInputAt || undefined,
+    ...(lastCompletedAt ? { lastCompletedAt } : {}) }
 }
