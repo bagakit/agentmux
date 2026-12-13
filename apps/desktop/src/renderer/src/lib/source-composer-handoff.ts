@@ -1,3 +1,4 @@
+import { appendSteer, findSteer, projectSteer } from './agent-steer-index'
 import { validateAgentPromptInputBinding } from '@agentmux/core/prompt-condition'
 import { parseAgentInputSubmissionReceipt } from '@agentmux/core/agent-input-receipt'
 import { parseSpaceMemberTarget } from '@agentmux/core/space-member-codec'
@@ -95,7 +96,7 @@ export function copySourceComposerInputs(state: HandoffState, rows: SourceInputR
     const candidate = inputEntry(row)
     if (!candidate?.originalMember) continue
     const owner = originalSourceInputOwnerKey(candidate.originalMember.target.runtimeId, candidate.originalMember.target.agentSessionId)
-    const queue = queues[owner] ?? [], existing = queue.find(item => item.operationId === candidate.operationId)
+    const queue = queues[owner] ?? [], existing = findSteer(queue, candidate.operationId)
     if (existing && !sameIntent(existing, candidate)) continue
     if (existing?.recoveredSourceInput !== undefined && !configValuesEqual(existing.recoveredSourceInput, row.raw)) continue
     let merged = candidate
@@ -108,7 +109,7 @@ export function copySourceComposerInputs(state: HandoffState, rows: SourceInputR
           ...(['admitted', 'terminal-confirmed', 'launch-carried'].includes(receipt.status) ? { archived: true as const } : {}) } : {}) }
       if (configValuesEqual(existing, merged)) continue
     }
-    queues = { ...queues, [owner]: existing ? queue.map(item => item === existing ? merged : item) : [...queue, merged] }
+    queues = { ...queues, [owner]: existing ? projectSteer(queue, candidate.operationId, item => item === existing ? merged : item) : appendSteer(queue, merged) }
   }
   return queues === state.agentSteerQueues ? {} : { agentSteerQueues: queues }
 }

@@ -1,3 +1,4 @@
+import { filterSteers } from './agent-steer-index'
 import type { AgentInputSubmissionReceipt, AgentPromptCondition, AgentPromptInputBinding, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentSessionControl, SessionSnapshot } from '../../../shared/contracts'
 import { uniqueSessionPresentation } from './session-presentation'
@@ -69,7 +70,7 @@ export function reconcileDeliveredSteers<State extends {
   // arrival can precede the terminal ACK and cannot replace that outcome.
   // Original input confirmation does not confirm the first Goal source write. Keep its
   // exact existing queue reference until the caller reconciles that owner without input.
-  const pending = queue.filter(entry => !needsCapturedDelivery(entry) || !delivered.has(`prompt:${entry.operationId}`))
+  const pending = filterSteers(queue, entry => !needsCapturedDelivery(entry) || !delivered.has(`prompt:${entry.operationId}`))
   if (pending.length === queue.length) return state
   const agentSteerQueues = { ...state.agentSteerQueues }
   if (pending.length) agentSteerQueues[sessionId] = pending
