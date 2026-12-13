@@ -32,7 +32,7 @@ export function focusInteractionTime(row: FocusContext, visits: ReadonlyMap<stri
 }
 
 /** A refinement of the original neutral group, never an inferred Run or task state. */
-export function focusMatchesState(row: FocusContext, states: readonly FocusStateFilter[]): boolean {
+export function focusMatchesState(row: Pick<FocusContext, 'bucket' | 'runUnobserved' | 'processState' | 'activitySemantic' | 'recovery'>, states: readonly FocusStateFilter[]): boolean {
   return states.length === 0 || states.some(state => state === 'unknown'
     ? row.bucket === 'idle' && (row.runUnobserved === true || row.processState === 'running' && (row.activitySemantic === 'unknown' || row.activitySemantic === 'unsupported'))
     : state === 'recovery'
