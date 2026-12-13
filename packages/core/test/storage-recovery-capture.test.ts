@@ -2100,14 +2100,21 @@ it('the Session source observes another valid Store writer rather than only its 
 
 it('reclaims a killed capture through the real Unix backup owner while retaining published and prepared bytes', async () => {
   const path = await root(), original = join(path, 'original')
-  const source = { ...fileSource('owner', original), async prepareRestore(members, output) {
+  const base = fileSource('owner', original)
+  let orphanAtAllocation: boolean | undefined
+  const source = { ...base, async capture(output) {
+    orphanAtAllocation = existsSync(orphan)
+    return base.capture(output)
+  }, async prepareRestore(members, output) {
     await mkdir(output, { mode: 0o700 })
     const file = join(output, 'prepared')
     await snapshotRecoveryFile(members[0]!.file, file)
     return { state: 'prepared' as const, members: [{ ...members[0]!, file }] }
   }, restoreMissing: member => restoreMissingRecoveryFile(member.file, member.target, member.sha256) } satisfies RecoverySource
   await writeFile(original, 'original-bytes')
-  const recovery = owner(path, [source]), published = await recovery.capture()
+  const recovery = owner(path, [source]), orphan = recovery.blobPath(recoveryDigest('interrupted'))
+  const published = await recovery.capture()
+  orphanAtAllocation = undefined
   await unlink(original)
   const restore = { generationId: published.generationId, manifestHash: published.manifestHash, operationId: 'prepared-original' }
   await expect(recovery.restorePreflight(restore)).resolves.toMatchObject({ state: 'prepared' })
@@ -2124,6 +2131,9 @@ it('reclaims a killed capture through the real Unix backup owner while retaining
       once(child, 'message').then(([name]) => String(name)),
       exited.then(([code]) => { throw new Error('Capture exited before staging: ' + code) })
     ])
+    // A previous source in the same capture already published its content,
+    // but the writer has not yet published a generation.
+    await writeFile(orphan, 'interrupted', { mode: 0o600 })
     const pending = join(recovery.directory, 'pending')
     const unrelated = join(pending, 'operator-notes')
     const alias = join(pending, mintObjectId())
@@ -2141,7 +2151,9 @@ it('reclaims a killed capture through the real Unix backup owner while retaining
     const inspected = await client.call('storage.backup.inspect', { generationId: published.generationId })
     expect(inspected.generation.manifestHash).toBe(published.manifestHash)
     expect(await readdir(pending)).toContain(basename(dirname(stage)))
+    expect(existsSync(orphan)).toBe(true)
     await client.call('storage.backup.create', {})
+    expect(orphanAtAllocation).toBe(false)
     expect((await readdir(pending)).sort()).toEqual([unrelated, alias, unconfirmed].map(file => basename(file)).sort())
     expect(await readFile(join(alias, 'notes'), 'utf8')).toBe('retained')
     await expect(client.call('storage.restore.apply', { operationId: restore.operationId })).resolves.toMatchObject({ operation: { state: 'complete' } })

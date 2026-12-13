@@ -112,6 +112,7 @@ try {
     ['backup-consumes-reserve', 'before backup yields to low headroom'], ['retain-source-staging-until-publication', 'before starting the next'],
     ['forget-capacity-gapped-source', 'resumes a capacity-gapped original source'],
     ['reclaim-selected-import', 'offline original selected through an alias'], ['follow-replaced-staging-root', 'substituted staging root'],
+    ['defer-interrupted-reclamation', 'reclaims a killed capture'],
     ['skip-cold-recovery-maintenance', 'cold automatic maintenance'], ['sweep-every-notification', 'cold automatic maintenance'],
     ['forget-deferred-cleanup', 'cold automatic maintenance'],
     ['skip-empty-inventory-sync', 'empty generation directory'],
