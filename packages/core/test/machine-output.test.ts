@@ -1,0 +1,171 @@
+import { appendFile, link, mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createMachineOutputReader } from '../src/machine-output.js'
+import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
+import { fixtureEpoch } from './helpers/fixture-values.js'
+
+const now = fixtureEpoch(20000)
+const jsonl = (...rows: object[]) => rows.map(row => JSON.stringify(row) + '\n').join('')
+const stamp = (ms: number) => new Date(now + ms).toISOString()
+const header = (id: string, extra = {}) => ({ type: 'session_meta', payload: { id, ...extra } })
+const response = (ms: number, id: string, count: number, extra = {}) => ({
+  type: 'token_usage_record', timestamp: stamp(ms),
+  payload: { response_id: id, usage: { output_tokens: count }, turn_token_usage: { output_tokens: count + 99 }, ...extra }
+})
+const legacy = (ms: number, output: number) => ({ type: 'event_msg', timestamp: stamp(ms),
+  payload: { type: 'token_count', info: { total_token_usage: { output_tokens: output }, last_token_usage: { output_tokens: 900 } } } })
+const assistant = (ms: number, id: string, output: number, extra = {}) => ({
+  type: 'assistant', timestamp: stamp(ms), sessionId: 'local', isSidechain: false, ...extra,
+  message: { id, usage: { output_tokens: output, input_tokens: 300 }, content: 'private message' }
+})
+
+let root: string, codex: string, claude: string, lease: AbortController, sample: ReturnType<typeof createMachineOutputReader>
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'machine-output-'))
+  vi.stubEnv('CODEX_HOME', root)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', root)
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+  codex = join(root, 'sessions')
+  claude = join(root, 'projects', 'private-project')
+  for (const dir of [codex, claude]) await mkdir(dir, { recursive: true })
+  lease = new AbortController()
+  sample = createMachineOutputReader()
+})
+afterEach(async () => {
+  lease.abort()
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  await rm(root, { recursive: true, force: true })
+})
+
+it('counts external responses once across both native trees, including only the original child interval', async () => {
+  const inherited = { thread_id: 'child', session_id: 'parent' }
+  const side = join(claude, 'local', 'subagents')
+  await mkdir(side, { recursive: true })
+  await writeFile(join(side, 'agent-nested.jsonl'), jsonl(assistant(-100, 'nested', 5, { isSidechain: true, agentId: 'nested' })))
+  await writeFile(join(claude, 'local.jsonl'), jsonl(assistant(-300000, 'excluded', 500), assistant(-299999, 'a', 2),
+    assistant(-11000, 'b', 8), assistant(-10000, 'b', 9), assistant(-9000, 'b', 9), assistant(-1, 's', 200, { isSynthetic: true })))
+  await writeFile(join(codex, 'rollout-active.jsonl'), jsonl(header('parent'), legacy(-3000, 250), legacy(-2000, 265),
+    response(-1000, 'primary', 10), response(0, 'primary', 10)))
+  await writeFile(join(codex, 'rollout-fork.jsonl'), jsonl(header('child', { session_id: 'parent', subagent_history_start_ordinal: 2 }),
+    { ...response(-2000, 'old', 100, inherited), ordinal: 1 }, { ...response(0, 'new', 3, inherited), ordinal: 2 }))
+  const result = await sample(lease.signal)
+  expect(result).toEqual({ observedAt: now, windowMs: 300000, outputTokens: 29, activeSessions: 4, sources: 4,
+    partial: false, providers: ['claude', 'codex'], samples: Array.from({ length: 30 }, (_, i) => ({
+      at: now - (29 - i) * 10000, outputTokens: i === 0 ? 2 : i === 28 ? 9 : i === 29 ? 18 : 0 })) })
+})
+
+it('requires a matching native origin and exact response, preserving healthy coverage on a bad sibling', async () => {
+  await writeFile(join(codex, 'rollout-wrong.jsonl'), jsonl(header('thread', { session_id: 'session' }),
+    response(0, 'other', 900, { thread_id: 'other', session_id: 'session' }), response(0, 'unknown', 900)))
+  const main = join(claude, 'local.jsonl')
+  await writeFile(main, jsonl(assistant(-100, 'good', 4), assistant(-10, 'no-count', -1),
+    assistant(0, 'moved', 333, { sessionId: 'another' })))
+  await symlink(main, join(claude, 'alias.jsonl'))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 4, sources: 1, activeSessions: 1, partial: true })
+})
+
+it('keeps legacy counter baselines separate from response evidence across resets, idle readings and large gaps', async () => {
+  const path = join(codex, 'rollout-counter.jsonl')
+  await writeFile(path, jsonl(header('counter'), legacy(-250000, 810)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, outputTokens: 0 })
+  await appendFile(path, jsonl(legacy(-240000, 810)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, activeSessions: 0, outputTokens: 0, partial: false })
+  await appendFile(path, jsonl(legacy(-230000, 817), legacy(-220000, 3), legacy(-210000, 5)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, activeSessions: 1, outputTokens: 9, partial: true })
+  vi.mocked(Date.now).mockReturnValue(now + 130000)
+  await appendFile(path, jsonl(legacy(130000, 1200)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, outputTokens: 0, partial: true })
+})
+
+it('only commits complete appends, reopens replacement files and releases every directory lease', async () => {
+  const path = join(codex, 'rollout-live.jsonl'), other = join(root, 'replacement')
+  await writeFile(path, jsonl(header('source'), response(-2000, 'a', 10)) + jsonl(response(-1000, 'b', 8)).slice(0, -1))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 10 })
+  await appendFile(path, '\n')
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 18 })
+  await writeFile(other, jsonl(header('other'), response(0, 'c', 12)))
+  await rename(other, path)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 12, partial: true })
+  lease.abort()
+  await expect(sample(lease.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  lease = new AbortController()
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 12, partial: false })
+})
+
+it('never counts one native source twice through multiple aliases', async () => {
+  const path = join(codex, 'rollout-original.jsonl')
+  await writeFile(path, jsonl(header('thread'), response(0, 'a', 7)))
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await link(path, join(codex, 'rollout-mirror.jsonl'))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 7, sources: 1, activeSessions: 1 })
+  expect(reads).toHaveBeenCalledTimes(1)
+})
+
+it.each([0, 48])('bounds bootstrap and append reads beside %i unrelated transcripts', async count => {
+  const path = join(codex, 'rollout-live.jsonl')
+  const inactive = Array.from({ length: count }, (_, n) => join(codex, 'rollout-idle-' + n + '.jsonl'))
+  await Promise.all(inactive.map(async file => {
+    await writeFile(file, jsonl(header(file), response(-300001, 'old', 400)))
+    await utimes(file, new Date(now - 400000), new Date(now - 400000))
+  }))
+  await writeFile(path, jsonl(header('active'), { type: 'unrelated', content: 'x'.repeat(8 * 1024 * 1024) }, response(-100, 'a', 4)))
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  const [a, b] = await Promise.all([sample(lease.signal), sample(lease.signal)])
+  expect(a).toEqual(b)
+  expect(a).toMatchObject({ outputTokens: 4, partial: true })
+  expect(reads).toHaveBeenCalledTimes(1)
+  expect(reads.mock.calls[0]![1]!.bytesRead).toBeLessThan(1024 * 1024)
+  await sample(lease.signal)
+  expect(reads).toHaveBeenCalledTimes(1)
+  await appendFile(path, jsonl(response(0, 'b', 8)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 12 })
+  expect(reads).toHaveBeenCalledTimes(2)
+  expect(reads.mock.calls[1]![1]!.bytesRead).toBeLessThan(4096)
+})
+
+it('discovers a resumed older directory through the live lease without rescanning its neighbors', async () => {
+  const nested = join(codex, 'previous-period')
+  await mkdir(nested)
+  const path = join(nested, 'rollout-resumed.jsonl')
+  await writeFile(path, jsonl(header('older'), response(-400000, 'old', 400)))
+  await utimes(path, new Date(now - 400000), new Date(now - 400000))
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0 })
+  expect(reads).not.toHaveBeenCalled()
+  await appendFile(path, jsonl(response(0, 'new', 6)))
+  await vi.waitFor(async () => {
+    await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 6 })
+  }, { timeout: 3000 })
+  expect(reads).toHaveBeenCalledTimes(1)
+})
+
+it('shares the read budget fairly with a quieter provider despite discovery overflow', async () => {
+  const quiet = join(claude, 'local.jsonl')
+  await writeFile(quiet, jsonl(assistant(-100000, 'quiet', 10)))
+  await utimes(quiet, new Date(now - 100000), new Date(now - 100000))
+  await Promise.all(Array.from({ length: 70 }, (_, i) =>
+    writeFile(join(codex, 'rollout-' + i + '.jsonl'), jsonl(header('source-' + i), response(0, 'event-' + i, 1)))))
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 64, activeSessions: 64, outputTokens: 73, providers: ['claude', 'codex'], partial: true })
+  await sample(lease.signal)
+  expect(reads).toHaveBeenCalledTimes(64)
+})
+
+it('rejects a cancelled in-flight read, then reopens the same input with a fresh lease', async () => {
+  const path = join(codex, 'rollout-close.jsonl')
+  await writeFile(path, jsonl(header('source'), response(-1000, 'a', 11)))
+  const open = NativeJsonlHistoryReader.open.bind(NativeJsonlHistoryReader)
+  vi.spyOn(NativeJsonlHistoryReader, 'open').mockImplementationOnce(async (...args) => {
+    const reader = await open(...args)
+    lease.abort()
+    return reader
+  })
+  await expect(sample(lease.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  lease = new AbortController()
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, activeSessions: 1, outputTokens: 11 })
+  vi.mocked(Date.now).mockReturnValue(now + 300000)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, activeSessions: 0, outputTokens: 0 })
+})
