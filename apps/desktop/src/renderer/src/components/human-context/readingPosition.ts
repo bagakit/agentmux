@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { useMessageWindow } from './messageWindow'
 import type { Message } from './inboxPages'
 
 export type Anchor = { id: string; offset: number }
@@ -51,6 +52,8 @@ type Jump = 'Latest' | 'New messages'
 export function useReadingPosition(rows: Message[], scope: string | undefined, saved: Anchor | undefined, thread = false, landing?: Anchor) {
   const log = useRef<HTMLDivElement>(null)
   const entries = useRef<HTMLDivElement>(null)
+  const window = useMessageWindow(log,rows)
+  const virtual = window.virtual
   const anchor = useRef(saved)
   const previousScope = useRef(scope)
   const previousLanding = useRef<Anchor | undefined>(undefined)
@@ -102,13 +105,24 @@ export function useReadingPosition(rows: Message[], scope: string | undefined, s
       current.at === previous.at && current.sequence > previous.sequence)
     let openAtRoot = thread && !previous
 
+    let frame = 0
     function restore() {
       if (!view || !list || !view.clientHeight) return
       const target = anchor.current
       if (target) {
         const index = rows.findIndex(row => row.id === target.id)
-        const body = list.children[index]?.lastElementChild
-        if (!body) return // Still seeking the saved row.
+        if (index < 0) return // Still seeking the saved row.
+        const body = (virtual ? list.querySelector('[data-index="' + index + '"]') : list.children[index])?.lastElementChild
+        if (!body) {
+          // A prepend or a search jump can move the anchor outside the mounted
+          // interval. Seek by version once, then correct its measured offset.
+          if (virtual && !frame) {
+            virtual.scrollToIndex(index,{align:'center'})
+            top.current = view.scrollTop
+            frame = requestAnimationFrame(restore)
+          }
+          return
+        }
         view.scrollTop += body.getBoundingClientRect().top - view.getBoundingClientRect().top - target.offset
       } else if (!openAtRoot) {
         view.scrollTop = view.scrollHeight
@@ -130,8 +144,8 @@ export function useReadingPosition(rows: Message[], scope: string | undefined, s
     const observer = new ResizeObserver(restore)
     observer.observe(view)
     observer.observe(list.parentElement!)
-    return () => observer.disconnect()
-  }, [rows, scope, thread, landing])
+    return () => { observer.disconnect(); if (frame) cancelAnimationFrame(frame) }
+  }, [rows, scope, thread, landing, virtual])
 
-  return { log, entries, anchor, scroll, latest, jump }
+  return { log, entries, anchor, scroll, latest, jump, window }
 }

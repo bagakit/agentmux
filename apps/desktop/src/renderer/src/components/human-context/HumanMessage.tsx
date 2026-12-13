@@ -129,7 +129,8 @@ function ThreadLink({ thread, event, account, parent, selected, open }: OpenThre
   </button>
 }
 
-export function HumanMessage({ event, source, revision, self, parent, topic, continuation, showInChat }: {
+export function HumanMessage({ event, source, revision, self, parent, topic, continuation, showInChat, children }: {
+  children?: React.ReactNode
   showInChat?: ((button: HTMLButtonElement) => void) | undefined
   revision: string
   event: Message; source: ContextSource; self: string | undefined; continuation: boolean; parent?: Message | undefined; topic?: OpenThread | undefined
@@ -150,7 +151,7 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
           onClick={e => showInChat(e.currentTarget)}>Show in chat<SemanticIcon name="navigation.forward" size={12} /></button>} metadata={null} details={null}
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}
-        {!missing && <MessageText source={source} event={event} revision={revision} />}
+        {children ?? (!missing && <MessageText source={source} event={event} revision={revision} />)}
         <HookActivity event={event} />
         {!event.parentId && link}
       </ConversationMessageBody>} />

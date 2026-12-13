@@ -94,9 +94,6 @@
   max-width: 100%; padding: 2px 0; margin: 0 0 3px; text-align: left;
   flex-wrap: nowrap; color: var(--hi-muted); font-weight: 400;
 }
-.hi-quote svg { flex: none; opacity: .75; transform: rotate(180deg); }
-.hi-quote span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hi-quote bdi { font-weight: 550; }
 .human-inbox .hi-open-thread.hi-quote:hover { color: var(--green); text-decoration: none; }
 .hi-open-thread .avatar-group { --avatar-group-size: 20px; margin-right: 2px; }
 .hi-open-thread .hi-sender-avatar { width: 100%; height: 100%; border-radius: 50%; font-size: 9px; }
@@ -139,21 +136,7 @@
 }
 .hi-details > div { flex: 1 1 235px; }
 .hi-details strong { font-size: 13px; color: var(--text); }
-.hi-thread > header .hi-link, .hi-details .hi-link, .hi-resource .hi-link { display: inline-flex; align-items: center; gap: 4px; }
-.human-inbox button.hi-url {
-  display: inline; max-width: 100%; font: inherit; text-align: inherit; white-space: inherit; overflow-wrap: anywhere;
-  background: transparent; border: 0; padding: 0; color: var(--blue); cursor: pointer; user-select: text;
-}
-.hi-url:hover { text-decoration: underline; }
-.hi-resource {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 9px; max-width: 100%; width: fit-content;
-  padding: 1px 9px; margin-block: 4px; font-size: 12px; border-radius: 6px;
-  border: 1px solid var(--line-soft); background: var(--surface-2);
-}
-.hi-resource:has(> :is(img, audio, video)) { width: min(100%, 400px); box-sizing: border-box; }
-.hi-resource > bdi { flex: 1; overflow-wrap: anywhere; }
-.hi-resource > :is(img, audio, video) { flex-basis: 100%; min-width: 0; width: 100%; max-width: 380px; max-height: 270px; object-fit: contain; margin-block: 4px; }
-.hi-resource button:disabled { cursor: wait; opacity: .6; }
+.hi-thread > header .hi-link, .hi-details .hi-link { display: inline-flex; align-items: center; gap: 4px; }
 .hi-message small[role="alert"] { display: block; color: var(--red-text); }
 
 .hi-search-summary {

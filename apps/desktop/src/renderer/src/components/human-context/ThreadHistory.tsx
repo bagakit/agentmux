@@ -1,0 +1,62 @@
+import { useRef, useState } from 'react'
+import type { HumanSource, UserContextResultMap } from '@agentmux/core'
+import { presentError } from '@agentmux/client-ui/error-presentation'
+import { api } from '../../lib/api'
+import type { Message } from './inboxPages'
+import type { useSavedTopic } from './savedTopic'
+
+type Topic = ReturnType<typeof useSavedTopic>
+type Receipt = UserContextResultMap['context.collect']['topicPage']
+
+/** Browsing saved replies stays offline. Each explicit import asks for one
+ * platform page and has its own receipt, separate from normal collection. */
+function ImportReplies({ item, row, reload }: {item: HumanSource;row:Message;reload():void}) {
+  const [page, save] = useState<Receipt>()
+  const [busy, wait] = useState(false)
+  const [error, fail] = useState('')
+  const running = useRef(false)
+  async function collect(restart = false) {
+    if (running.current) return
+    running.current = true
+    wait(true)
+    fail('')
+    try {
+      const result = await api.userContext.call('context.collect',{
+        source:item.source,expectedRevision:item.revision,topic:{anchor:row.sequence,...(restart && {restart:true})}
+      })
+      if (!result.topicPage) throw Error('Could not confirm the thread import. Refresh saved replies.')
+      save(result.topicPage)
+      reload()
+    } catch (cause) {
+      fail(presentError(cause) || 'Could not import the thread. Check the source and try again.')
+    } finally { wait(false);running.current = false }
+  }
+  return <>
+    <button className="hi-link" disabled={busy} onClick={()=>void collect()}
+      title="Save one page of replies from this account. Regular collection keeps its place.">
+      {busy ? 'Importing replies…' : error ? 'Retry import' : page?.more ? 'Import next replies' : 'Import replies'}
+    </button>
+    {error ? <span role="alert">{error} <button className="hi-link" onClick={()=>void collect(true)}>Restart thread import</button></span>
+      : page && <span role="status">{page.received} received · {page.written} new or updated</span>}
+  </>
+}
+
+export function ThreadHistory({ item, lookup, selected, canBrowse, stop }: {
+  item:HumanSource;lookup:Topic;selected:string | undefined;canBrowse:boolean;stop():void
+}) {
+  const { topic, current, topicId, read, reload } = lookup
+  if (!topicId || !topic) return null
+  const anchor = topic.rows.find(row=>row.id === selected && row.threadId === topicId) ??
+    topic.rows.find(row=>row.threadId === topicId && !row.deleted)
+  const canImport = item.enabled && item.retention === 'full' && item.canCollectTopic && anchor && !anchor.deleted
+  if (!canBrowse && !canImport && !current) return null
+  return <div className="hi-topic-lookup">
+    {current?.error && <span role="alert">{current.error}</span>}
+    {(current || canBrowse) && (!current || current.cursor || current.error || current.busy ?
+      <button className="hi-link" disabled={current?.busy} onClick={() => {stop();read()}}>
+        {current?.busy ? 'Reading thread…' : current?.error ? 'Retry thread' :
+          current ? 'Earlier thread messages' : 'Browse saved thread'}
+      </button> : <span>End of saved thread</span>)}
+    {canImport && anchor && <ImportReplies key={anchor.sequence} item={item} row={anchor} reload={reload}/>}
+  </div>
+}

@@ -6,11 +6,14 @@ import { ConversationLatestButton } from '@agentmux/client-ui/components/Convers
 import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { sourceKey } from '../settings/context/ContextConversation'
 import { HumanMessage, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
-import { MatchTerm, PreviewRevocations } from './MessageContent'
+import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from './MessageContent'
 import { type Message, readMessages, useInboxPages } from './inboxPages'
 import { messageTimeline } from './messageThreads'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
 import { createReadingMemory, useReadingPosition } from './readingPosition'
+import { ArchiveBrowser } from './ArchiveBrowser'
+import { ThreadHistory } from './ThreadHistory'
+import { useSavedTopic } from './savedTopic'
 import './MessageTimeline.css'
 
 export { createReadingMemory }
@@ -65,27 +68,67 @@ function EarlierReplies({ page, scan }: { page: HistoryPage; scan: ReturnType<ty
   </>
 }
 
-export function MessageTimeline({ item, collected, onImport, collecting = false, memory, refreshKey = 0 }: {
+type TimelineProps = {
   item: HumanSource; collected: boolean; onImport?: (() => void) | undefined; collecting?: boolean | undefined
   memory?: ReturnType<typeof createReadingMemory>
+  progressKey?: number | undefined
   refreshKey?: number
+}
+
+export function MessageTimeline(props: TimelineProps) {
+  const [archive, browse] = useState<{ query:string; hooks:boolean }>()
+  const [target, jump] = useState<Message>()
+  const archiveButton = useRef<HTMLButtonElement>(null)
+  const origin = useRef<HTMLElement | null>(null)
+  function backToArchive() {
+    jump(undefined)
+    requestAnimationFrame(()=>origin.current?.focus({preventScroll:true}))
+  }
+  function close() {
+    browse(undefined)
+    requestAnimationFrame(()=>archiveButton.current?.focus({preventScroll:true}))
+  }
+  return <MessageMediaSession>
+    <div className="hi-reader" hidden={!!archive}>
+      <Reader {...props} browse={browse} archiveButton={archiveButton}/>
+    </div>
+    {archive && <ArchiveBrowser item={props.item} initial={archive} visible={!target}
+      close={close} open={row => { origin.current = document.activeElement as HTMLElement; jump(row) }}/>}
+    {target && <div className="hi-reader hi-context-reader" onKeyDown={e=>{
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) { e.stopPropagation();backToArchive() }
+    }}>
+      <div className="hi-search-summary">
+        <button className="hi-link" autoFocus onClick={backToArchive}>
+          <SemanticIcon name="navigation.back" size={14}/>Back to saved results
+        </button>
+        <button className="hi-link" onClick={()=>{ jump(undefined);close() }}>Latest</button>
+      </div>
+      <Reader item={props.item} collected={props.collected} anchor={target}/>
+    </div>}
+  </MessageMediaSession>
+}
+
+function Reader({ item, collected, onImport, collecting = false, memory, progressKey, refreshKey = 0, anchor, browse, archiveButton }: TimelineProps & {
+  anchor?: Message
+  archiveButton?: React.RefObject<HTMLButtonElement | null>
+  browse?(value:{query:string;hooks:boolean}):void
 }) {
   const { adapterId, accountId, channelId } = item.source
   const key = sourceKey(item.source)
   const [saved] = useState(() => memory?.restore(key, item.revision))
-  const [revocations] = useState(() => new EventTarget())
   // Only the connector can map a composite account to its native sender.
   const self = item.selfSenderId
   const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean) =>
-    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy),
-    [adapterId, accountId, channelId])
+    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence),
+    [adapterId, accountId, channelId, anchor])
   const page = useInboxPages(load)
   const { refresh } = page
-  const previous = useRef({ collected, refreshKey })
+  const previous = useRef({ collected, refreshKey, progressKey })
   useEffect(() => {
-    if ((collected && !previous.current.collected) || refreshKey !== previous.current.refreshKey) refresh()
-    previous.current = { collected, refreshKey }
-  }, [collected, refreshKey, refresh])
+    if ((collected && !previous.current.collected) || refreshKey !== previous.current.refreshKey ||
+      progressKey !== undefined && progressKey !== previous.current.progressKey) refresh()
+    previous.current = { collected, refreshKey, progressKey }
+  }, [collected, refreshKey, progressKey, refresh])
   const [expanded, expand] = useState(saved?.expanded ?? false)
   const [selected, select] = useState(saved?.selected)
   const back = useRef<HTMLButtonElement>(null)
@@ -93,18 +136,21 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
   const { rows, byMessage, byId } = useMemo(() => messageTimeline(page.items), [page.items])
   const search = useMessageSearch(rows, saved)
   const { query, hooks, term, filtering, inResults, messages, landing } = search
-  const active = selected && byId.has(selected) ? byMessage.get(selected) : undefined
+  const opened = selected && byId.has(selected) ? byMessage.get(selected) : undefined
+  const savedTopic = useSavedTopic(item, opened, selected)
+  const active = savedTopic.topic
   // Viewing a Hook hit in context must keep even a metadata-only row visible.
   const details = useMemo(() => rows.filter(missingBody), [rows])
   const withText = useMemo(() => details.length ? rows.filter(hasSavedText).length : 0, [rows, details])
   const unavailable = !filtering ? details : []
+  const pendingImport = item.more || item.coverage === 'partial' && !!item.range
   const allMissing = unavailable.length > 0 && unavailable.length === rows.length
-  const folded = allMissing && !expanded && !active
+  const folded = allMissing && !expanded && !active && !anchor
   const parent = (event: Message) => event.parentId ? byId.get(event.parentId) : undefined
 
-  const stream = useReadingPosition(folded ? emptyRows : messages, search.scope, saved?.stream, false, landing)
-  // One conversation owns the cursor. A thread and a message filter cannot
-  // independently advance it, even when the same query stays in the toolbar.
+  const exact = useMemo(() => anchor && { id:anchor.id,offset:80 },[anchor])
+  const stream = useReadingPosition(folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, false, landing)
+  // A neighborhood scan borrows the stream cursor. Indexed thread reads own a separate one.
   const scan = useEarlierPages(page, active
     ? { scope: 'thread:' + selected, count: active.rows.length, limit: threadPageLimit }
     : search.earlier)
@@ -141,7 +187,7 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
     if (page.busy || page.error || scan.running) return
     const pending = mainAnchor.current && !byId.has(mainAnchor.current.id) ||
       filteredHit.current && !byId.has(filteredHit.current) ||
-      selected && (!active || threadAnchor.current && !byId.has(threadAnchor.current.id))
+      selected && (!active || threadAnchor.current && !active.rows.some(row => row.id === threadAnchor.current?.id))
     if (!pending || page.next === null) {
       filteredHit.current = undefined
       seek.current = undefined
@@ -177,7 +223,7 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
     if (!inResults && !page.busy && !page.error && page.next !== null && !folded && view.scrollTop < 72) page.more()
   }
 
-  return <PreviewRevocations.Provider value={revocations}><div className="hi-timeline" data-thread={!!active}>
+  return <MessageMediaScope source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active}>
     <div className="hi-stream" onKeyDown={e => {
       if (e.nativeEvent.isComposing || e.defaultPrevented || e.key !== 'Escape' || (!filtering && !active)) return
       e.preventDefault()
@@ -191,7 +237,11 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
     }}>
       <MessageSearchBar search={search} page={page} scan={scan} threadOpen={!!active}
         filter={filter} backToResults={backToResults}>
-        {!folded && stream.jump && <ConversationLatestButton label={stream.jump} onClick={stream.latest} />}
+        {browse && <button className="hi-open-archive" ref={archiveButton} aria-label="Search saved history"
+          title="Search by sender, date, media, files or links" onClick={() => { scan.stop(); browse({query,hooks}) }}>
+          <SemanticIcon name="action.filter" size={15}/><span>History</span>
+        </button>}
+        {!anchor && !folded && stream.jump && <ConversationLatestButton label={stream.jump} onClick={stream.latest} />}
       </MessageSearchBar>
       <div className="hi-log" data-folded={folded} ref={stream.log} tabIndex={0} aria-label="Saved messages" role="region"
         onScroll={({ currentTarget }) => { if (stream.scroll(currentTarget)) earlierAtTop(currentTarget) }}
@@ -199,20 +249,20 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
         <div>
           {!inResults && earlier}
           {!messages.length && !page.error && !page.busy && !scan.running && <p className="hi-info">{hooks ? 'No matching Hook receipts on the loaded versions.'
-            : term ? 'No matches in the loaded messages.' : 'No saved messages yet.'}
-            {!hooks && !term && onImport && <Button disabled={collecting} onClick={onImport}>
-              {item.coverage === 'partial' ? 'Review pending import' : 'Choose dates to import'}
+            : term ? 'No matches in the loaded messages.' : collecting ? 'Collecting messages…' : 'No saved messages yet.'}
+            {!collecting && !hooks && !term && onImport && <Button disabled={collecting} onClick={onImport}>
+              {pendingImport ? 'Review pending import' : 'Choose dates to import'}
             </Button>}
           </p>}
-          {unavailable.length > 0 && <DetailsOverview rows={unavailable} withText={withText} onImport={onImport} pending={item.coverage === 'partial'}
+          {unavailable.length > 0 && <DetailsOverview rows={unavailable} withText={withText} onImport={onImport} pending={pendingImport}
             collecting={collecting} folded={folded}
             toggle={allMissing ? () => { select(undefined); expand(folded) } : undefined} />}
-          <MatchTerm.Provider value={term}><div ref={stream.entries}>{!folded && messages.map((event, index) => {
+          <MatchTerm.Provider value={term}><div ref={stream.entries} style={stream.window.style}>{!folded && stream.window.map((event, index, layout) => {
             const thread = byMessage.get(event.id)
             const prior = messages[index - 1]
-            return <div key={event.sequence} data-selected={event.id === (selected ?? landing?.id)} data-message-id={event.id}>
+            return <div key={event.sequence} {...layout} data-selected={event.id === (selected ?? landing?.id ?? anchor?.id)} data-message-id={event.id}>
               {dateBreak(event, prior)}
-              <HumanMessage source={item.source} revision={item.revision} self={self} event={event} parent={parent(event)}
+              <HumanMessage source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={parent(event)}
                 showInChat={inResults ? button => {
                   scan.stop()
                   select(undefined)
@@ -220,7 +270,7 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
                 } : undefined}
                 continuation={!term && !hooks && !thread && !!prior && !byMessage.has(prior.id) && continues(event, prior)}
                 topic={thread && {
-                  thread, selected: active === thread, open(button) { scan.stop(); trigger.current = button; select(event.id) }
+                  thread, selected: opened === thread, open(button) { scan.stop(); trigger.current = button; select(event.id) }
                 }} />
             </div>
           })}</div></MatchTerm.Provider>
@@ -239,16 +289,20 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
       <div className="hi-thread-log" tabIndex={0} role="region" aria-label="Thread messages" ref={thread.log}
         onScroll={({ currentTarget }) => thread.scroll(currentTarget)}>
         <div>
-          <EarlierReplies page={page} scan={scan} />
+          {!page.legacy && <ThreadHistory item={item} lookup={savedTopic} selected={selected}
+            stop={scan.stop} canBrowse={page.next !== null || !!anchor} />}
+          {(!savedTopic.current || !active.root) && <EarlierReplies page={page} scan={scan} />}
           {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
-          <div ref={thread.entries}>{active.rows.map((event, index) => <div key={event.sequence} data-reply={event !== active.root}
+          <MessageMediaScope source={item.source} revision={mediaRevision(item)} rows={active.rows}>
+          <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
             data-selected={event.id === selected} data-message-id={event.id}>
             {dateBreak(event, active.rows[index - 1])}
-            <HumanMessage source={item.source} revision={item.revision} self={self} event={event}
+            <HumanMessage source={item.source} revision={mediaRevision(item)} self={self} event={event}
               continuation={active.rows[index - 1] !== active.root && continues(event, active.rows[index - 1])} />
           </div>)}</div>
+          </MessageMediaScope>
         </div>
       </div>
     </aside>}
-  </div></PreviewRevocations.Provider>
+  </div></MessageMediaScope>
 }

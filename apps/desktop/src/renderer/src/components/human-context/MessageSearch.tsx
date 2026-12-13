@@ -7,7 +7,7 @@ import type { HistoryPage, useEarlierPages } from './earlierPages'
 import type { Message } from './inboxPages'
 import type { Anchor } from './readingPosition'
 
-function matches(row: Message, term: string, hooks: boolean) {
+export function matchesMessage(row: Message, term: string, hooks: boolean) {
   if (hooks && !row.hooks?.length) return false
   if (!term) return true
   return [messageLabel(row), row.senderId, row.senderName, row.id].some(text => text?.toLowerCase().includes(term)) ||
@@ -26,7 +26,7 @@ export function useMessageSearch(rows: Message[], saved?: { query: string; hooks
   const term = query.toLowerCase().trim()
   const filtering = !!term || hooks
   const scope = reveal ? 'context' : JSON.stringify([term, hooks])
-  const results = useMemo(() => filtering ? rows.filter(row => matches(row, term, hooks)) : rows,
+  const results = useMemo(() => filtering ? rows.filter(row => matchesMessage(row, term, hooks)) : rows,
     [rows, filtering, hooks, term])
 
   function change(value: string, only: boolean, position?: Anchor) {
@@ -55,7 +55,7 @@ export function useMessageSearch(rows: Message[], saved?: { query: string; hooks
     found(appended: Message[]) {
       // An older Host may page by change time. Choose from this read, not
       // by position in the timeline, which always displays by sent time.
-      const closest = appended.find(row => matches(row, term, hooks))
+      const closest = appended.find(row => matchesMessage(row, term, hooks))
       if (closest) land({ id: closest.id, offset: 36 })
     }
   }

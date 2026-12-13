@@ -35,16 +35,16 @@ export async function readConversation(source: ContextSource) {
 
 // A rolling upgrade can leave the local Host one protocol behind. Negotiate only
 // the first read. A continuation always uses the order and cursor of that page.
-export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false): Promise<Page<Message, number>> {
+export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number): Promise<Page<Message, number>> {
   try {
     const { events, next } = await api.userContext.call('context.history', {
-      source, recent: true, limit: 20, ...(!legacy && { bodies: true as const, order: 'sent' as const }),
+      source, recent: true, limit: 20, ...(anchor !== undefined && after === undefined && {anchor}), ...(!legacy && { bodies: true as const, order: 'sent' as const }),
       ...(after !== undefined && { after, ...(!legacy && beforeAt !== undefined && { beforeAt }) })
     })
     const last = events.at(-1)
     return { items: events, next, legacy, ...(!legacy && last && { beforeAt: last.at }) }
   } catch (error) {
-    if (legacy || after !== undefined || !unsupportedRead(error)) throw error
+    if (anchor !== undefined || legacy || after !== undefined || !unsupportedRead(error)) throw error
     return readMessages(source, undefined, undefined, true)
   }
 }
