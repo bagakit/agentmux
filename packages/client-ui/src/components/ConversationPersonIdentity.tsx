@@ -22,18 +22,29 @@ function ProfileCopy({ value, label }: { value: string; label: string }) {
   </button> : null
 }
 
-/** An unattributed input can share the reading layout without acquiring a person's profile. */
-export function ConversationPersonIdentity({ avatar, name, identified, sessionId }: { avatar: ReactNode; name: string; identified: boolean; sessionId?: string | undefined }) {
+/** Speaker details share the same keyboard, dismissal and positioning behavior.
+ * The host supplies presentation only, including the scope of the identity. */
+export function ConversationProfileTrigger({ className, label, title, children, profile }: {
+  className: string; label: string; title: string; children: ReactNode; profile: ReactNode
+}) {
   const id = useId()
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
-  const identity = <><span className="conversation-person__face" aria-hidden="true">{avatar}</span><span className="log-turn__who">{name}</span></>
-  if (!identified) return <span className="conversation-person">{identity}</span>
   return <>
-    <button type="button" className="conversation-person" title={`查看${name}的资料`} aria-label={`查看${name}的资料`}
+    <button type="button" className={className} title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined}
-      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>{identity}</button>
-    {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title="发言人" onClose={() => setAnchor(null)}>
-      <PersonProfile avatar={avatar} name={name} sessionId={sessionId} />
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>{children}</button>
+    {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title={title} onClose={() => setAnchor(null)}>
+      {profile}
     </ConversationDetailPopover> : null}
   </>
+}
+
+/** An unattributed input can share the reading layout without acquiring a person's profile. */
+export function ConversationPersonIdentity({ avatar, name, identified, sessionId }: { avatar: ReactNode; name: string; identified: boolean; sessionId?: string | undefined }) {
+  const identity = <><span className="conversation-person__face" aria-hidden="true">{avatar}</span><span className="log-turn__who">{name}</span></>
+  if (!identified) return <span className="conversation-person">{identity}</span>
+  return <ConversationProfileTrigger className="conversation-person" label={`查看${name}的资料`} title="发言人"
+    profile={<PersonProfile avatar={avatar} name={name} sessionId={sessionId} />}>
+    {identity}
+  </ConversationProfileTrigger>
 }

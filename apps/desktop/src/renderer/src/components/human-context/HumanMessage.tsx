@@ -2,11 +2,12 @@ import { useState } from 'react'
 import './HumanMessage.css'
 import type { ContextSource } from '@agentmux/core'
 import '@agentmux/client-ui/styles/avatar-group.css'
+import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
 import { AvatarGroup } from '@agentmux/client-ui/components/AvatarGroup'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationMessageBody, ConversationMessageSurface, ConversationMessageText,
-  ConversationSpeechCard, ConversationQuote } from '@agentmux/client-ui/components/ConversationMessageCard'
+  ConversationSpeechCard, ConversationQuote, ConversationProfileTrigger } from '@agentmux/client-ui/components/ConversationMessageCard'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { hookLabels, hookStatus } from '../../lib/mote-automation'
 import { useContextRead } from '../settings/context/useContextRead'
@@ -22,7 +23,7 @@ export function missingBody(row: Message) {
 
 export function hasSavedText(row: Message) {
   if (row.retained || row.deleted || row.kind === 'document') return false
-  return row.parts?.length ? row.parts.some(part => 'text' in part && part.text) : !!row.text && !structured(row)
+  return row.parts?.length ? row.parts.some(part => part.kind === 'table' || 'text' in part && part.text) : !!row.text && !structured(row)
 }
 
 export function messageLabel(event: Message) {
@@ -37,7 +38,7 @@ export function editedMessage(event: Message) {
 
 function MessageText({ source, event, revision }: { source: ContextSource; event: Message; revision: string }) {
   const [expanded, expand] = useState(false)
-  const { page, error, reload } = useContextRead(expanded, 'context.item', { source, sequence: event.sequence })
+  const { page, error, reload } = useContextRead(expanded, 'context.item', { source, sequence: event.sequence, ...(event.rich && { rich:true as const }) })
   const full = expanded ? page : undefined
   const item = full?.event ?? event
   const shortened = !full && event.truncated
@@ -77,23 +78,41 @@ function HookActivity({ event }: { event: Message }) {
   </>
 }
 
-function senderLabel({ senderId, senderName }: Message, self: string | undefined) {
+function senderLabel({ senderId, senderName, person }: Message, self: string | undefined) {
   if (senderId === self) return 'You'
   if (senderName?.trim()) return senderName.trim()
+  if (person?.name) return person.name
   const chars = Array.from(senderId)
   return chars.length <= 16 ? senderId : chars.slice(0, 5).join('') + '…' + chars.slice(-5).join('')
 }
 
 function Avatar({ event, self }: { event: Message; self: string | undefined }) {
-  const sender = event.senderName?.trim() || event.senderId.trim()
+  const name = event.senderName?.trim() || event.person?.name
+  const sender = name || event.senderId.trim()
   const chars = Array.from(sender)
   const words = sender.split(/\s+/u, 2)
   const initials = event.senderId === self ? 'Me' : words.length > 1 ? words.map(word => Array.from(word)[0]).join('')
-    : !event.senderName && /[_\d]/u.test(sender) ? chars.slice(-2).join('') : chars.slice(0, 2).join('')
+    : !name && /[_\d]/u.test(sender) ? chars.slice(-2).join('') : chars.slice(0, 2).join('')
   const hash = Array.from(event.senderId).reduce((value, char) => (value * 31 + char.codePointAt(0)!) | 0, 0)
   return <span className="hi-sender-avatar" aria-hidden="true" data-tone={event.senderId === self ? 'own' : Math.abs(hash) % 5}>
-    {initials.toUpperCase()}
+    <ChannelProfileAvatar url={event.person?.avatarDataUrl} size={28}>{initials.toUpperCase()}</ChannelProfileAvatar>
   </span>
+}
+
+function Sender({ event, self, source }: { event: Message; self: string | undefined; source: ContextSource }) {
+  const label = senderLabel(event, self)
+  const caption = <bdi title={event.senderId}><MatchText text={label} /></bdi>
+  if (!event.person) return caption
+  const { name, observedAt } = event.person
+  return <ConversationProfileTrigger className="hi-profile-trigger" label={'View profile · ' + label} title="Sender profile"
+    profile={<div className="hi-profile-card">
+      <div><Avatar event={event} self={self} /><strong><bdi>{name ?? event.senderName ?? label}</bdi></strong></div>
+      {name && event.senderName && name !== event.senderName && <span>On this message · <bdi>{event.senderName}</bdi></span>}
+      <span>{source.adapterId} · <code>{event.senderId}</code></span>
+      <span>Last observed · {new Date(observedAt).toLocaleString()}</span>
+    </div>}>
+    {caption}
+  </ConversationProfileTrigger>
 }
 
 export function threadCount(thread: MessageThread) {
@@ -141,7 +160,7 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
     data-missing={missing} data-kind={event.kind} className="hi-message" role="article">
     <ConversationSpeechCard
       avatar={<Avatar event={event} self={self} />}
-      sender={<bdi title={event.senderId}><MatchText text={senderLabel(event, self)} /></bdi>}
+      sender={continuation ? <bdi>{senderLabel(event, self)}</bdi> : <Sender event={event} self={self} source={source} />}
       time={<time title={new Date(event.at).toLocaleString()}>{continuation ? minute.format(event.at) : timeLabel(event.at)}</time>}
       badges={<>
         {editedMessage(event) && <small title={event.updatedAt ? new Date(event.updatedAt).toLocaleString() : undefined}>Edited</small>}
