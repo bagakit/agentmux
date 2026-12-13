@@ -277,7 +277,10 @@ it('uses the original effective source, saves an empty local override and explic
   await click(groupRow().querySelector<HTMLElement>('[data-member-save]')!)
   await wait(() => expect(groupRow().textContent).toContain('Bot settings changed'))
   expect(choices(groupRow()).map(input => input.checked)).toEqual([false, true, false])
-  expect(f.calls.some(call => call.method === 'connection.binding.member.inherit')).toBe(false)
+  const stale = f.calls.find(call => call.method === 'connection.binding.member.inherit')!
+  expect(stale.input).toMatchObject({ expectedApplication: { connectionRevision: 1, grant: { grantId: 'application-creator', revision: 1 } } })
+  expect((await f.forward('connection.binding.inspect', { operationId: stale.input.operationId }, f.hostingTarget)).operation)
+    .toMatchObject({ state: 'refused', code: 'ROOM_APPLICATION_REVISION_CONFLICT' })
   await click(groupRow().querySelector<HTMLElement>('[data-member-save]')!)
   await wait(() => {
     expect(groupRow().dataset.memberState).toBe('saved')
@@ -289,7 +292,7 @@ it('uses the original effective source, saves an empty local override and explic
   expect(inherited.access?.find(item => item.actor.userId === creatorId)).toMatchObject({ local: { kind: 'none', previousDecision: true }, effective: { capabilities: ['answer'], source: { kind: 'application' } } })
   expect(applicationWrites()).toHaveLength(2)
   expect(f.calls.filter(call => call.method === 'connection.grant')).toHaveLength(1)
-  expect(f.calls.filter(call => call.method === 'connection.binding.member.inherit')).toHaveLength(1)
+  expect(f.calls.filter(call => call.method === 'connection.binding.member.inherit')).toHaveLength(2)
   facts.inheritance = { local: local.access, inherited: inherited.access, appWrites: applicationWrites().length }
 })
 
@@ -324,7 +327,7 @@ it('reviews the bot rule before continuing the original undispatched inheritance
   })
   await click(groupRow().querySelector<HTMLElement>('[data-member-edit]')!)
   expect(groupRow().querySelector('select')?.value).toBe('application')
-  expect(inheritance().map(call => call.input)).toEqual([input])
+  expect(inheritance().map(call => call.input)).toEqual([{ ...input, expectedApplication: { connectionRevision: 1, grant: { grantId: 'application-creator', revision: 1 } } }])
   const result = await f.forward('connection.binding.inspect', { bindingId: binding.bindingId }, f.hostingTarget)
   expect(result.access?.find(item => item.actor.userId === creatorId)?.effective?.source.kind).toBe('application')
 })

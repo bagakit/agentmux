@@ -4,11 +4,22 @@ import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import original from '../../../vitest.config.ts'
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.AGENTMUX_TEST_APPLICATION_ACCESS_MUTATION
-if (mutation && !['ignore-local-override', 'revive-inherited-request'].includes(mutation)) throw Error('Unknown application access mutation')
+const edits = {
+  'allow-stale-local': ['if (current && (current.grantId !== head?.grantId', 'if (false && current && (current.grantId !== head?.grantId'],
+  'ignore-application-preview': ['if (preview) {', 'if (false && preview) {'],
+  'reuse-old-inheritance': ['!head && inheritanceId(this.database, binding.bindingId, input.actor)', 'false && !head && inheritanceId(this.database, binding.bindingId, input.actor)'],
+  'lose-saved-receipt': ["if (operation?.state !== 'applied') throw error", 'throw error']
+}
+if (mutation && !['ignore-local-override', 'revive-inherited-request', ...Object.keys(edits)].includes(mutation)) throw Error('Unknown application access mutation')
 export default defineConfig({ ...original, root, cacheDir: resolve(root, '.cache/application-access'), plugins: [{ name: 'actual-application-access', enforce: 'pre', transform(source, id) {
   const path = relative(root, id.split('?')[0]!)
   if (!/^packages\/((core|connectors)\/(src|dist))\//u.test(path)) return
   let code = source
+  if (mutation && Object.hasOwn(edits, mutation) && path === 'packages/connectors/src/room-binding.ts') {
+    const [before, after] = edits[mutation as keyof typeof edits]!
+    if (source.split(before!).length !== 2) throw Error('Member edit seam missing')
+    code = source.replace(before!, after!)
+  }
   if (mutation === 'ignore-local-override' && path === 'packages/connectors/src/room-binding.ts') {
     const anchor = 'if (local) return this.localAccess(binding, local).effective'
     if (source.split(anchor).length !== 2) throw Error('Original local precedence seam missing')

@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError } from '@agentmux/core'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
+import { MoteChatHost } from '../src/mote-chat.js'
 import { ConnectionSecrets } from '../src/connection-secrets.js'
 import { createConnectionServices } from '../src/connection-services.js'
 import type { PublicationConversationPort } from '../src/publication-host.js'
@@ -136,4 +138,101 @@ it('reads original delivery receipts without a healthy ingress runtime', async (
   await expect(services.connections.delivery!.list({ connectionId: 'original', bindingId: 'absent', bindingRevision: 1 })).rejects.toMatchObject({ code: 'PUBLICATION_SOURCE_CONFLICT' })
   expect(services.ingress).toBeNull()
   expect(unused).not.toHaveBeenCalled()
+})
+
+async function originalRoom(fault: 'ingress' | 'provisioning' | 'mote' | 'alias' | 'sibling' | 'retirement') {
+  const { roomBindingFixture, config, context } = await import('./fixtures/room-binding.js')
+  const f = await roomBindingFixture(true)
+  cleanup.push(f.close)
+  const db = f.connections.database
+  const { bindingId, agentSessionId } = f.input
+  expect((await f.bindings.bind(f.input, context)).state).toBe('applied')
+  const actor = { application: config.application, idType: 'user', userId: 'alice' }
+  const grant = { operationId: 'allow', bindingId, expectedBindingRevision: 1, grantId: 'local', expectedRevision: null,
+    actor, state: 'active' as const, capabilities: ['input' as const, 'permission' as const] }
+  expect((await f.bindings.grant(grant, context)).state).toBe('applied')
+  if (fault === 'ingress') db.exec('CREATE TABLE connection_ingress_message (retained TEXT)')
+  if (fault === 'mote') db.exec('CREATE TABLE mote_chat_generation (retained TEXT)')
+  if (fault === 'provisioning') db.exec('CREATE TABLE room_provisioning_operation (retained TEXT)')
+  if (fault === 'alias' || fault === 'sibling') {
+    await f.connections.configure({ operationId: 'alias', expectedRevision: null, connection: { ...config, connectionId: 'alias' } })
+    expect((await f.bindings.bind({ ...f.input, operationId: 'other-bind', bindingId: 'other', connectionId: 'alias',
+      externalConversationId: 'other-group' }, context)).state).toBe('applied')
+    if (fault === 'sibling') db.prepare('UPDATE room_binding_revision SET snapshot_json=? WHERE binding_id=?').run('{}', 'other')
+  }
+  const unexpected = vi.fn(async () => { throw Error('No native request or Agent action expected') })
+  const chat = { agents: { prepare: unexpected, create: unexpected, inspect: unexpected,
+    prepareInput: unexpected, activity: unexpected }, assertTarget: unexpected }
+  const services = await createConnectionServices({ directory: f.root, bindings: { spatial: f.spatial, checkpoint: f.checkpoint },
+    adapters: [{ adapterId: config.adapterId, test: unexpected, api: { description: { documentationUrl: 'https://chat.example/api',
+      requestFormats: ['json'], responseFormats: ['json'] }, validate: unexpected, request: unexpected } }],
+    ingress: { core: () => undefined }, publication: { checkpoint: unexpected, changes: unexpected, inspect: unexpected,
+      observe: unexpected, notification: unexpected, message: unexpected },
+    ...(fault === 'mote' ? { moteChat: chat } : {}) })
+  cleanup.push(() => services.close())
+  const c = services.connections
+  const identities = () => c.api!.identities({ agentSessionId }, { actor: { kind: 'agent', id: agentSessionId }, session: { hostId: 'local', agentSessionId } })
+  return { c, services, context, grant, config, db, bindingId, identities, unexpected,
+    mote: () => new MoteChatHost({ connections: f.connections, ...chat }) }
+}
+
+it('preserves ordinary public speech even when it contains an exact quiet frame and chat storage is unavailable', async () => {
+  const { mote, bindingId, unexpected } = await originalRoom('mote')
+  const chat = mote()
+  const marker = renderAmuxProtocol('channel-input', 'mote-group-quiet', { ingress: 'original123' })
+  expect(chat.quietGroupResponse(bindingId, marker)).toBeUndefined()
+  expect(() => chat.store).toThrow(expect.objectContaining({ code: 'MOTE_CHAT_STORAGE_UNCONFIRMED' }))
+  expect(unexpected).not.toHaveBeenCalled()
+})
+
+it.each(['ingress', 'provisioning', 'mote'] as const)('retains original revocation, pause and detach when %s storage cannot initialize', async fault => {
+  const { c, context, grant, bindingId, identities, unexpected } = await originalRoom(fault)
+  expect((await identities()).identities).toHaveLength(1)
+  const room = c.bindings!
+  expect((await room.inspect({ bindingId })).current?.state).toBe('active')
+  const revoke = await room.grant({ ...grant, operationId: 'revoke', expectedRevision: 1, state: 'revoked', capabilities: [] }, context)
+  expect(revoke).toMatchObject({ state: 'applied', grant: { state: 'revoked' } })
+  expect((await room.inspect({ operationId: 'revoke' })).operation).toEqual(revoke)
+  expect(await room.pause({ operationId: 'pause', bindingId, expectedRevision: 1 }, context)).toMatchObject({ state: 'applied', binding: { state: 'paused' } })
+  // Pausing synchronization preserves on-demand use, but never the previous revision.
+  expect((await identities()).identities).toMatchObject([{ bindingId, bindingRevision: 2 }])
+  expect(await room.detach({ operationId: 'detach', bindingId, expectedRevision: 2 }, context)).toMatchObject({ state: 'applied' })
+  expect((await room.inspect({ bindingId })).current?.state).toBe('detached')
+  expect((await identities()).identities).toHaveLength(0)
+  expect(unexpected).not.toHaveBeenCalled()
+})
+
+it('keeps an independent publication and marks the incomplete binding page when a sibling cannot be read', async () => {
+  const { c, bindingId, config, identities } = await originalRoom('sibling')
+  expect(await c.bindings!.list({})).toMatchObject({ bindings: [{ bindingId }], bindingsUnconfirmed: true })
+  expect(await identities()).toMatchObject({ identities: [{ bindingId }], bindingsUnconfirmed: true })
+  const delivery = await c.delivery!.list({ connectionId: config.connectionId, bindingId, bindingRevision: 1 })
+  expect(delivery.observation).toEqual({ state: 'unavailable', reason: 'adapter-unavailable' })
+})
+
+it('does not turn a committed application revoke into failure when a sibling alias fails during refresh', async () => {
+  const { c, db, grant, context, config } = await originalRoom('alias')
+  const access = c.applicationAccess!
+  const app = { connectionId: config.connectionId, expectedConnectionRevision: 1, actor: grant.actor, state: 'active' as const,
+    capabilities: grant.capabilities, operationId: 'app-allow', grantId: 'app-member', expectedRevision: null }
+  expect((await access.configure(app, context)).state).toBe('applied')
+  db.prepare('UPDATE connection_configuration SET config_json=? WHERE connection_id=?').run('{}', 'alias')
+  const revoke = { ...app, operationId: 'app-stop', expectedRevision: 1, state: 'revoked' as const, capabilities: [] }
+  const saved = await access.configure(revoke, context)
+  expect(saved).toMatchObject({ state: 'applied', grant: { state: 'revoked' } })
+  expect((await access.inspect({ operationId: revoke.operationId })).operation).toEqual(saved)
+  expect(await access.configure(revoke, context)).toEqual(saved)
+  expect((await access.get({ connectionId: config.connectionId, actor: grant.actor })).grants[0]?.state).toBe('revoked')
+})
+
+it('rolls back the pause if required retirement fails, then completes the same retained operation', async () => {
+  const { services, c, context, bindingId } = await originalRoom('retirement')
+  const failure = vi.spyOn(services.publication!.store, 'retireBindingPending').mockImplementationOnce(() => { throw Error('retirement unavailable') })
+  const input = { operationId: 'pause-original', bindingId, expectedRevision: 1 }
+  const room = c.bindings!
+  await expect(room.pause(input, context)).rejects.toMatchObject({ code: 'ROOM_BINDING_OPERATION_UNCONFIRMED' })
+  expect((await room.inspect({ bindingId })).current?.state).toBe('active')
+  expect((await room.inspect({ operationId: input.operationId })).operation?.state).toBe('preparing')
+  expect(await room.pause(input, context)).toMatchObject({ state: 'applied', binding: { revision: 2, state: 'paused' } })
+  expect(failure).toHaveBeenCalledTimes(2)
 })

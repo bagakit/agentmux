@@ -228,6 +228,7 @@
     }
   },
   "checks": {
+    "control-listener-recovery": "packages/core/test/control-endpoint-publication.integration.test.ts",
     "main-native-identity": "packages/connectors/test/connection-api-consumer.test.ts",
     "native-collaboration-reading": "packages/core/test/codex-native-collaboration.test.ts",
     "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
@@ -531,6 +532,7 @@
       "recovery-dispatch-ownership"
     ],
     "disk": [
+      "control-listener-recovery",
       "message-journal-contract",
       "terminal-readiness",
       "terminal-input-receipt",
@@ -605,5 +607,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "c2d5d691214a0a56980d88a3a79f6a094709665d9c781d7a5412ca18bf2cf1fb"
+  "revision": "aba94357949afa8b158a6571ee2bc8f89c52cda4727b6c1226dac06f5bfa004c"
 }

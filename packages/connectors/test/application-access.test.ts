@@ -57,7 +57,7 @@ it('application access public SDK and compiled CLI preserve app identity, origin
   const inherited = await f.cli(['binding', 'member', 'inherit'], { operationId: 'inherit-original', bindingId: f.input.bindingId, expectedBindingRevision: 1, actor: f.actor, expectedGrant: { grantId: 'local-member', revision: 2 } })
   expect(inherited).toMatchObject({ action: 'inherit', state: 'applied', inherited: { actor: f.actor, grants: [{ grantId: 'local-member', revision: 2 }] } })
   const current = await f.sdk.call('connection.binding.inspect', { bindingId: f.input.bindingId })
-  expect(current.access![0]!.local).toEqual({ kind: 'none', previousDecision: true })
+  expect(current.access![0]!.local).toEqual({ kind: 'none', previousDecision: true, inheritanceId: 'inherit-original' })
   expect(current.access![0]!.effective?.source).toEqual({ kind: 'application', grantId: 'app-member', revision: 1 })
   expect((await f.sdk.call('connection.binding.inspect', { operationId: 'local-revoke' })).operation).toEqual(revoked)
   expect((await f.sdk.call('connection.binding.inspect', { operationId: 'inherit-original' })).operation).toEqual(inherited)
@@ -104,7 +104,7 @@ it.each(['active', 'revoked'] as const)('application access preserves stale same
   expect((await f.sdk.call('connection.binding.member.inherit', { operationId: 'old-inherit', bindingId: f.input.bindingId, expectedBindingRevision: 1, actor: f.actor, expectedGrant: { grantId: 'old-member', revision: 1 } })).state).toBe('refused')
   expect((await f.sdk.call('connection.binding.member.inherit', { operationId: 'now-inherit', bindingId: f.input.bindingId, expectedBindingRevision: 2, actor: f.actor, expectedGrant: { grantId: 'old-member', revision: 1 } })).state).toBe('applied')
   const inherited = await f.sdk.call('connection.binding.inspect', { bindingId: f.input.bindingId })
-  expect(inherited.access![0]!.local).toEqual({ kind: 'none', previousDecision: true })
+  expect(inherited.access![0]!.local).toEqual({ kind: 'none', previousDecision: true, inheritanceId: 'now-inherit' })
   expect(inherited.access![0]!.effective?.source.kind).toBe('application')
   expect((await f.sdk.call('connection.binding.inspect', { operationId: 'old-local' })).operation).toEqual(local)
 })
@@ -166,3 +166,83 @@ it('application access reaches original durable message admission and rejects a 
   expect(submit).toHaveBeenCalledTimes(2)
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 20_000)
+
+it('application access binds the edit to the member decision and the exact application preview', async () => {
+  const f = await fixture(), target = { bindingId: f.input.bindingId, expectedBindingRevision: 1, actor: f.actor }
+  await f.sdk.call('connection.bind', f.input)
+  await f.sdk.call('connection.application.access.configure', { ...f.intent, capabilities: ['input'] })
+  const grant = { ...target, operationId: 'local', grantId: 'local', expectedRevision: null, capabilities: [], state: 'revoked' as const }
+  expect((await f.sdk.call('connection.grant', grant)).state).toBe('applied')
+  const follow = { ...target, expectedGrant: { grantId: 'local', revision: 1 }, operationId: 'follow',
+    expectedApplication: { connectionRevision: 1, grant: { grantId: f.intent.grantId, revision: 1 } } }
+  await f.sdk.call('connection.application.access.configure', { ...f.intent, operationId: 'other', expectedRevision: 1 })
+  const read = async () => (await f.sdk.call('connection.binding.inspect', { bindingId: target.bindingId })).access![0]!
+  const absent = { ...follow, operationId: 'previously-empty', expectedApplication: { connectionRevision: 1, grant: null } }
+  expect(await f.sdk.call('connection.binding.member.inherit', absent)).toMatchObject({ state: 'refused', code: 'ROOM_APPLICATION_REVISION_CONFLICT' })
+  expect(await f.sdk.call('connection.binding.member.inherit', follow)).toMatchObject({ state: 'refused', code: 'ROOM_APPLICATION_REVISION_CONFLICT' })
+  expect((await read()).effective?.state).toBe('revoked')
+  const current = { ...follow, operationId: 'current', expectedApplication: { connectionRevision: 1, grant: { grantId: f.intent.grantId, revision: 2 } } }
+  expect(await f.cli(['binding', 'member', 'inherit'], current)).toMatchObject({ state: 'applied' })
+  const stale = { ...grant, operationId: 'stale', state: 'active' as const, capabilities: ['permission' as const], expectedRevision: 1 }
+  expect(await f.sdk.call('connection.grant', stale)).toMatchObject({ state: 'refused', code: 'ROOM_GRANT_REVISION_CONFLICT' })
+  expect((await read()).effective?.source.kind).toBe('application')
+  const fresh = { ...stale, operationId: 'brand-new', grantId: 'new', expectedRevision: null }
+  expect((await f.sdk.call('connection.grant', fresh)).state).toBe('refused')
+  const previous = (await read()).local
+  expect(previous).toMatchObject({ kind: 'none', inheritanceId: 'current' })
+  expect((await f.sdk.call('connection.grant', { ...fresh, operationId: 'reviewed', expectedInheritanceId: 'current' })).state).toBe('applied')
+  expect((await f.sdk.call('connection.binding.member.inherit', current)).state).toBe('applied')
+  expect((await read()).effective?.source.kind).toBe('room')
+  const again = { ...current, operationId: 'again', expectedGrant: { grantId: 'new', revision: 1 } }
+  expect((await f.sdk.call('connection.binding.member.inherit', again)).state).toBe('applied')
+  const delayed = { ...fresh, grantId: 'delayed', operationId: 'delayed', expectedInheritanceId: 'current' }
+  expect(await f.sdk.call('connection.grant', delayed)).toMatchObject({ state: 'refused', code: 'ROOM_GRANT_REVISION_CONFLICT' })
+  expect((await read()).local).toMatchObject({ kind: 'none', inheritanceId: 'again' })
+})
+
+it('application access retains the operation receipt when the current grant observation fails', async () => {
+  const f = await fixture()
+  await f.sdk.call('connection.bind', f.input)
+  const input = { operationId: 'local', bindingId: f.input.bindingId, expectedBindingRevision: 1, actor: f.actor,
+    grantId: 'member-local', expectedRevision: null, capabilities: [], state: 'revoked' as const }
+  const saved = await f.sdk.call('connection.grant', input)
+  const database = f.connections.database, prepare = database.prepare.bind(database)
+  const fault = vi.spyOn(database, 'prepare').mockImplementation(sql => {
+    if (sql.startsWith('SELECT grant_id FROM room_grant_head WHERE connection_id=')) throw Error('list unavailable')
+    return prepare(sql)
+  })
+  const query = () => f.sdk.call('connection.binding.inspect', { operationId: input.operationId })
+  expect(await query()).toMatchObject({ operation: saved, observationUnconfirmed: true })
+  fault.mockRestore()
+  expect((await query()).grants).toHaveLength(1)
+})
+
+it('application access reads the managed binding once without requesting unrelated defaults or exposing their status', async () => {
+  const { core } = await import('./fixtures/room-binding.js')
+  const f = await roomBindingFixture(true, { retired: false })
+  cleanup.push(f.close)
+  const agentSessionId = f.input.agentSessionId, capability = core.issueAgentCapability()
+  await f.store.compareAndSwap(f.session, { ...f.session, capabilityHash: core.hashAgentCapability(capability) })
+  const owner = vi.spyOn(f.connections, 'ownsEnrollmentConnection').mockImplementation(async (connection, session, host) =>
+    connection === config.connectionId && session === agentSessionId && host === 'local')
+  const endpoint = { transport: 'unix' as const, path: join(f.root, 'owned.sock') }
+  const server = new AgentMuxControlServer({ socketPath: endpoint.path, connections: f.connections, spatialState: f.spatial,
+    coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start()
+  cleanup.push(() => server.stop())
+  const managed = await connectAgentMuxRpc({ endpoint, credentials: { agentSessionId, capability } })
+  cleanup.push(() => managed.dispose())
+  expect((await f.bindings.bind(f.input, { actor: { kind: 'agent', id: agentSessionId } })).state).toBe('applied')
+  const defaults = vi.spyOn(f.connections.applicationAccess, 'grants').mockImplementation(() => { throw Error('defaults unavailable') })
+  const reads = vi.spyOn(f.bindings, 'inspect')
+  const input = { bindingId: f.input.bindingId }
+  const result = await managed.call('connection.binding.inspect', input)
+  expect(result.binding?.bindingId).toBe(input.bindingId)
+  expect(result.access).toBeUndefined()
+  expect(result.accessIssue).toBeUndefined()
+  expect(reads).toHaveBeenCalledOnce()
+  expect(defaults).not.toHaveBeenCalled()
+  expect((await f.bindings.inspect(input)).accessIssue).toBe('application-unconfirmed')
+  owner.mockResolvedValue(false)
+  await expect(managed.call('connection.binding.inspect', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+})

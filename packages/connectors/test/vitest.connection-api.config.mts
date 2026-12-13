@@ -14,6 +14,10 @@ const coreSourceAliases = Object.entries(JSON.parse(readFileSync(new URL('packag
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.CONNECTION_API_HOST_MUTANT
 const mutations = {
+  'require-live-pause': { path: 'packages/connectors/src/connection-services.ts', before: '(await policyServices()).bindings!.pause', after: '(await ensure()).connections.bindings!.pause' },
+  'require-live-revoke': { path: 'packages/connectors/src/connection-services.ts', before: '(await policyServices()).bindings!.grant', after: '(await ensure()).connections.bindings!.grant' },
+  'mix-alias-results': { path: 'packages/connectors/src/publication-host.ts', before: "if (config?.adapterId === adapterId) this.wake(lane)\n      } catch { lane.observation", after: "if (config?.adapterId === adapterId) this.wake(lane)\n      } catch (error) { throw error; lane.observation" },
+  'drop-independent-bindings': { path: 'packages/connectors/src/publication-host.ts', before: 'partial = !!page?.bindingsUnconfirmed', after: 'if (page?.bindingsUnconfirmed) return' },
   'copy-grant-on-filter': { path: 'packages/connectors/src/room-binding.ts', before: 'this.writeBinding(binding)\n        if (!original)', after: 'this.writeBinding(binding)\n        if (original) this.carryGrants(current, binding)\n        if (!original)' },
   'ignore-main-role': { path: 'packages/connectors/src/mote-chat.ts', before: 'spaceId, source.roleRevision, current.hostId', after: 'spaceId, current.hostId' },
   'trust-inbound': { path: 'packages/connectors/src/mote-chat.ts', before: 'input.confirmMainBot && (actual?.revision ?? 0) + 1', after: '(actual?.revision ?? 0) + 1' },

@@ -18,7 +18,9 @@ fs.promises.rm = async (path, ...args) => {
   return await originalRm(path, ...args)
 }
 fs.promises.link = async (...args) => {
-  if (existsSync(join(process.env.AGENTMUX_STATE_DIRECTORY, 'publication-pressure'))) {
+  // Other background owners can also link files. Count only this listener's publication attempts.
+  if (args[1] === join(process.env.AGENTMUX_STATE_DIRECTORY, '../c', 'headless.sock') &&
+      existsSync(join(process.env.AGENTMUX_STATE_DIRECTORY, 'publication-pressure'))) {
     appendFileSync(join(process.env.AGENTMUX_STATE_DIRECTORY, 'publication-pressure-attempts'), 'link\n')
     throw Object.assign(new Error('Private fixture filesystem cannot publish while resource pressure persists.'), { code: 'ENOSPC' })
   }

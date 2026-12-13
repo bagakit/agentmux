@@ -1,3 +1,4 @@
+import { useFixturePtyInput } from './pty-input.js'
 import { vi, expect } from 'vitest'
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
@@ -16,19 +17,7 @@ export async function ingressFixture(running = false, config: ConnectionConfig =
   const transcript = join(h.root, 'native.jsonl')
   await writeFile(transcript, JSON.stringify({ type: 'user', sessionId: 'ingress-native', uuid: 'native-before-binding', message: { role: 'user', content: 'Existing original work' } }) + '\n')
   if (!running) { h.inner.connected = false; h.inner.kernel.isConnected = () => false }
-  else {
-    // This known-started source has only the fixture's PTY port. Do not advertise a
-    // native input transport whose actor/channel this journal fixture never supplies.
-    const provider = h.client.providers.get('claude')
-    const { nativeConversationInput: _native, asyncQuestionReply: _reply, ...capabilities } = provider.catalog.capabilities
-    const { prepareNativeInput: _prepare, ...terminal } = provider
-    h.client.providers.replace({ ...terminal, catalog: { ...provider.catalog, capabilities },
-      planPromptInput: text => ({ kind: 'single-phase', data: text + '\r' }) })
-    const current = (await h.store.readMetadata('original-agent'))!
-    await h.store.compareAndSwapMetadata(current, { ...current,
-      nativeBinding: { source: 'native-hook', run: current.run, observedAt: current.updatedAt } })
-    await (h.client as any).registry.refresh(current.agentSessionId, current.run)
-  }
+  else await useFixturePtyInput(h)
   const spatial = new core.AgentMuxSpatialStateStore(join(h.root, 'spatial.json'))
   await spatial.commit({ expectedRevision: 0, graph: {
     spaces: [{ spaceId: 'space', kind: 'topic', name: 'Team', hostId: 'local', directoryPath: h.root, projectId: 'project' }],

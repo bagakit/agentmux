@@ -1,5 +1,8 @@
 {
   "checks": {
+    "binding-read-cost": "packages/connectors/test/connector-related-read-cost.test.ts",
+    "independent-audiences": "packages/connectors/test/cross-channel-conversation-consumer.test.ts",
+    "independent-notices": "packages/connectors/test/publication-isolation-consumer.test.ts",
     "independent-identity-sources": "packages/connectors/test/connection-api-host.test.ts",
     "paused-member-subset": "packages/connectors/test/room-binding.test.ts",
     "restored-inheritance": "packages/connectors/test/application-access.test.ts",
@@ -25,6 +28,9 @@
   },
   "coverage": {
     "performance": [
+      "binding-read-cost",
+      "independent-audiences",
+      "independent-notices",
       "main-bot-role",
       "agent-identity-loading",
       "user-context-channel",
@@ -48,5 +54,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "1f26dfee1e6918ae2e5053db4901bbb6f881c4457e4ac4d007a104701b480946"
+  "revision": "c238ed8c181ae431e8d367941a2d0639fb05992e4000f9dcd0b9dfb44e400a10"
 }

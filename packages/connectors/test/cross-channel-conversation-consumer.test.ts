@@ -10,6 +10,7 @@ import { rpcOwnerFixture } from '../../core/test/helpers/public-rpc-owner.js'
 import { createConnectionServices } from '../src/connection-services.js'
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
 import { ChannelStorage } from '../src/channel-storage.js'
+import { useFixturePtyInput } from './fixtures/pty-input.js'
 import { context } from './fixtures/room-binding.js'
 import { botOpenId, feishuConfig, feishuPayload, feishuSdkTransport } from './fixtures/feishu.js'
 import { feishuPublicationHttp } from './fixtures/feishu-publication.js'
@@ -19,7 +20,14 @@ const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 it('one original session broadcasts public human and Agent speech to Feishu and Discord, relays each native origin once, and never echoes deliveries', async () => {
-  const feishu = feishuSdkTransport(), feishuHttp = await feishuPublicationHttp(); cleanup.push(feishuHttp.close)
+  const feishu = feishuSdkTransport(), feishuHttp = await feishuPublicationHttp(call => {
+    // A native query also produces a feedback receipt. Keep the real adapter and confirm that effect at the HTTP boundary.
+    if (call.method === 'POST' && call.path.endsWith('/reactions')) {
+      return { status: 200, body: { code: 0, data: { reaction_id: 'join-received',
+        operator: { operator_type: 'app', operator_id: feishuConfig.application.appId }, reaction_type: JSON.parse(call.body).reaction_type } } }
+    }
+  })
+  cleanup.push(feishuHttp.close)
   vi.spyOn(defaultHttpInstance, 'request').mockImplementation(feishuHttp.http.request)
   const discord = await discordTransport(); cleanup.push(discord.close)
   vi.spyOn(DefaultRestOptions, 'makeRequest').mockImplementation(discord.http.makeRequest)
@@ -31,7 +39,7 @@ it('one original session broadcasts public human and Agent speech to Feishu and 
   const native = (id: string, text: string) => JSON.stringify({ type: 'assistant', sessionId: 'original-native', uuid: id,
     message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\n'
   await writeFile(transcript, native('before-sharing', 'Earlier unshared Agent reply'))
-  vi.spyOn(f.client.providers.get('claude'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
+  await useFixturePtyInput(f)
   const spatial = new core.AgentMuxSpatialStateStore(join(f.root, 'spatial.json'))
   await spatial.commit({ expectedRevision: 0, graph: {
     spaces: [{ spaceId: 'space', kind: 'topic', name: 'Team', hostId: 'local', directoryPath: f.root, projectId: 'project' }],
@@ -41,9 +49,17 @@ it('one original session broadcasts public human and Agent speech to Feishu and 
     bindings: [{ zoneId: 'zone', spaceId: 'space' }], layouts: { resource: createWorkspaceLayout('group', ['tab']) },
     tabLayouts: { tab: { root: { type: 'leaf', regionId: 'region' }, activeRegionId: 'region' } }, resources: {}
   } })
-  const services = await createConnectionServices({ directory: join(f.root, 'connections'), bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input) },
-  ingress: { core: host => host === 'local' ? f.client : undefined }, publication: createPublicationConversationPort(f.coreClients) })
+  const options: Parameters<typeof createConnectionServices>[0] = {
+    directory: join(f.root, 'connections'), bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input) }
+  }
+  let services = await createConnectionServices(options)
   cleanup.push(() => services.close())
+  // A third room cannot be decoded at discovery time. Both healthy rooms must still start and deliver.
+  services.database!.exec(`
+    INSERT INTO room_binding_head(binding_id,revision,connection_id,domain,app_id,room_id,host_id,session_id)
+      VALUES ('missing-snapshot',1,'independent','chat.example','independent','other-room','local','other-agent');
+    INSERT INTO room_binding_revision(binding_id,revision,snapshot_json) VALUES ('missing-snapshot',1,'{}');
+  `)
   const bindings: RoomBinding[] = []
   for (const config of [feishuConfig, discordConfig]) {
     const credential = await services.secrets.store({ operationId: config.adapterId + '-credential', secret: 'fixture-' + config.adapterId + '-credential' })
@@ -60,7 +76,14 @@ it('one original session broadcasts public human and Agent speech to Feishu and 
       actor: { application: config.application, idType: config.adapterId === 'feishu' ? 'open_id' : 'snowflake', userId: config.adapterId === 'feishu' ? 'original-external-user' : '400' },
       capabilities: ['input'], state: 'active' }, context)
   }
+  // Cold startup must discover both rooms at once, without relying on notifications from their creation.
+  services.close()
+  services = await createConnectionServices({ ...options, ingress: { core: host => host === 'local' ? f.client : undefined },
+    publication: createPublicationConversationPort(f.coreClients) })
   await vi.waitFor(() => { expect(feishu.sockets).toHaveLength(1); expect(discord.sessions).toHaveLength(1) })
+  const page = await services.connections.bindings!.list({})
+  expect(page.bindingsUnconfirmed).toBe(true)
+  expect(page.bindings.map(b => b.bindingId).sort()).toEqual(bindings.map(b => b.bindingId).sort())
   const posts = () => ({ feishu: feishuHttp.messageCalls().filter(call => call.method === 'POST').map(call => call.body),
     discord: discord.calls.filter(call => call.method === 'POST' && call.path === '/channels/300/messages').map(call => call.body) })
   const copies = (text: string) => Object.fromEntries(Object.entries(posts()).map(([audience, bodies]) => [audience, bodies.filter(body => body.includes(text)).length]))
@@ -122,6 +145,7 @@ it('one original session broadcasts public human and Agent speech to Feishu and 
   expect(JSON.stringify(posts())).not.toContain('PRIVATE generated context'); expect(JSON.stringify(posts())).not.toContain('Earlier unshared Agent reply')
   expect((await f.client.readAgentSessions()).map(session => session.agentSessionId)).toEqual(['original-agent'])
   expect(f.client.agentSession('original-agent').run).toEqual(originalRun)
-  expect(f.inner.kernel.input).toHaveBeenCalledTimes(3)
+  // Publication and input have independent receipts. Wait for the last original PTY write too.
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledTimes(3), { timeout: 10_000 })
   expect(f.inner.kernel.stop).not.toHaveBeenCalled(); expect(f.inner.kernel.attach).not.toHaveBeenCalled()
 }, 30_000)

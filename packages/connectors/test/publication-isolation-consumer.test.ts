@@ -8,7 +8,7 @@ import { rpcOwnerFixture } from '../../core/test/helpers/public-rpc-owner.js'
 import { createConnectionServices } from '../src/connection-services.js'
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
 import { feishuConfig } from './fixtures/feishu.js'
-import { feishuPublicationHttp } from './fixtures/feishu-publication.js'
+import { feishuCardElements, feishuPublicationHttp } from './fixtures/feishu-publication.js'
 import { context } from './fixtures/room-binding.js'
 import { permissionActionsFixture } from './fixtures/permission-actions.js'
 import type { ConnectionHost } from '../src/connection-host.js'
@@ -50,21 +50,30 @@ it.each([false, true])('independent public final follows progress without replay
   let services = await createConnectionServices(options); cleanup.push(() => services.close())
   const credential = await services.secrets.store({ operationId: 'fixture-credential', secret: 'fixture-credential' })
   await services.connections.configure({ operationId: 'fixture-configure', expectedRevision: null, connection: { ...feishuConfig, credentialRef: credential.credentialRef } })
+  // A broken independent queue cannot cancel, suppress or replay the room lifecycle notice.
+  const pending = vi.spyOn(services.publication!.store, lost ? 'pendingMoteReplies' : 'pendingInputOnlyFeedback')
+    .mockImplementation(() => { throw Error('Independent queue unavailable') })
   const bound = await services.connections.bindings!.bind({ operationId: 'fixture-bind', bindingId: 'fixture-binding', connectionId: feishuConfig.connectionId,
     expectedConnectionRevision: 1, executionHostId: 'local', agentSessionId: 'original-agent', regionAnchor: { regionId: 'region' }, externalConversationId: 'original-room',
-    expectedSource: { providerId: 'codex', nativeSessionId: 'original-native' }, scope: { input: 'all-messages', publication: 'future-native-user-facing' } }, context)
+    expectedSource: { providerId: 'codex', nativeSessionId: 'original-native' }, scope: { input: 'all-messages', publication: 'future-shared-conversation' } }, context)
   expect(bound.state).toBe('applied'); if (bound.state !== 'applied') throw Error('Fixture Binding was not applied')
   await vi.waitFor(() => expect(services.publication!.store.list(bound.binding).some(op => op.payload.kind === 'binding-lifecycle' && op.state === 'confirmed')).toBe(true))
+  expect(pending).toHaveBeenCalled()
+  pending.mockRestore()
   const operations = () => services.publication!.store.list(bound.binding).filter(op => op.payload.kind === 'speech')
   const posts = () => remote.messageCalls().filter(call => call.method === 'POST' && call.body.includes('Controlled'))
   await appendFile(transcript, native('original-progress', 'commentary', progress)); services.publication!.refresh()
   await vi.waitFor(() => expect(operations()[0]?.state).toBe(lost ? 'unknown' : 'confirmed'))
   const original = operations()[0]!
   expect(original.presentationTime).toBe(60_000)
-  expect(JSON.parse(JSON.parse(posts()[0]!.body).content).config.summary.content).toBe(([0, 1].map(value => String(value).padStart(2, '0')).join(':') + " · Agent progress · ") + progress)
+  const card = JSON.parse(JSON.parse(posts()[0]!.body).content)
+  const at = new Date(60_000)
+  const time = [at.getHours(), at.getMinutes()].map(value => String(value).padStart(2, '0')).join(':')
+  expect(card.config.summary.content).toBe(Array.from(`${time} · Agent · Progress · ${progress}`).slice(0, 60).join(''))
   expect([...remote.records.values()].some(message => JSON.stringify(message).includes(progress))).toBe(true)
-  expect(JSON.parse(JSON.parse(posts()[0]!.body).content)).toMatchObject({ schema: '2.0', body: { elements: [{ tag: 'div', text_size: 'notation', text: { tag: 'plain_text', content: progress } }] } })
-  expect(JSON.parse(JSON.parse(posts()[0]!.body).content).header).toBeUndefined()
+  expect(card.schema).toBe('2.0')
+  expect(feishuCardElements(card)[1]).toEqual({ tag: 'markdown', text_size: 'notation', content: progress })
+  expect(card.header).toBeUndefined()
   await appendFile(transcript, native('independent-final', 'final_answer', final)); services.publication!.refresh()
   await vi.waitFor(() => expect(operations()).toHaveLength(2))
   const next = operations()[1]!

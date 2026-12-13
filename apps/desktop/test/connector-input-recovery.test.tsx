@@ -158,7 +158,7 @@ it('reconciles a lost rejoin ACK by inspecting the original input instead of rep
   await dom.click('[data-input-wait-action="check"]')
   await settled()
   // Connector details show the full receipt. Only the compact mailbox renders a separate observation line.
-  expect(await f.inspect.mock.results[0]!.value).toMatchObject({ ref: f.receipt.ref, status: 'waiting' })
+  expect(await f.inspect.mock.results[0]!.value).toMatchObject({ ref: f.receipt.ref, key: f.receipt.key, status: 'waiting', control: { waiting: { wake: 'explicit-rejoin' } } })
   const details = dom.container.querySelector('[data-original-input-waiting][data-show-receipt]')!
   expect(details.querySelector('small')?.textContent).toContain('explicit resume')
   expect(details.querySelector<HTMLButtonElement>('[data-input-wait-action="rejoin"]')?.disabled).toBe(false)
@@ -194,8 +194,8 @@ it('keeps the original target after a Session resumes onto a different Run and n
   await wait(() => expect(dom.container.querySelector('[data-input-wait-action="rejoin"]')).not.toBeNull())
   const saved = await f.store.readMetadata(f.receipt.key.agentSessionId)
   if (!saved) throw Error('Original fixture Session required')
-  const { nativeBinding: _priorRunBinding, ...resumed } = saved
-  await f.store.compareAndSwap(saved, { ...resumed, run: { runId: 'another-current-run' } })
+  const { nativeBinding: _previousRunEvidence, ...resumed } = saved
+  await f.store.compareAndSwap(saved, { ...resumed, run: { runId: 'another-current-run' }, retiredRuns: [...saved.retiredRuns, saved.run] })
   await f.inner.registry.load('local')
   await dom.click('[data-input-wait-action="rejoin"]')
   await settled()

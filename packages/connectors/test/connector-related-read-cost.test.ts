@@ -55,7 +55,7 @@ async function fixture() {
   }
   const clear = () => { for (const spy of Object.values(metrics)) spy.mockClear() }
   async function growSessions(first: number, count: number) {
-    const { nativeHandle: _native, continuity: _continuity, ...seed } = unrelatedSeed
+    const { nativeHandle: _native, nativeBinding: _binding, continuity: _continuity, ...seed } = unrelatedSeed
     for (let index = first; index < first + count; index++) await f.store.compareAndSwap(null, {
       ...seed, agentSessionId: `unrelated-session-${index}`, run: { runId: `unrelated-run-${index}` }, retiredRuns: []
     })
@@ -92,7 +92,8 @@ it('reads newer durable facts without adopting them or substituting the older Ho
   const retained = f.hosted.agentSessions(), events: unknown[] = []
   const release = f.hosted.onEvent(event => { if (event.type === 'agent-session') events.push(event) })
   cleanup.push(async () => { release() })
-  const next = { ...original, run: { runId: 'newer-durable-run' }, retiredRuns: [...original.retiredRuns, original.run], updatedAt: original.updatedAt + 1 }
+  const { nativeBinding: _previousRunEvidence, ...resumed } = original
+  const next = { ...resumed, run: { runId: 'newer-durable-run' }, retiredRuns: [...original.retiredRuns, original.run], updatedAt: original.updatedAt + 1 }
   await f.store.compareAndSwap(original, next)
   expect(f.hosted.agentSession(f.input.agentSessionId).run).toEqual(original.run)
   expect((await f.hosted.readAgentSession(f.input.agentSessionId))?.run).toEqual(next.run)
@@ -111,7 +112,7 @@ it('reads newer durable facts without adopting them or substituting the older Ho
 
 it('keeps only an actual unconfirmed started creation when its durable metadata is absent', async () => {
   const f = await fixture(), original = (await f.store.readMetadata(f.input.agentSessionId))!
-  const { nativeHandle: _native, ...seed } = original
+  const { nativeHandle: _native, nativeBinding: _previousRunEvidence, ...seed } = original
   const started = { ...seed, agentSessionId: 'started-unconfirmed-session', run: { runId: 'started-unconfirmed-run' },
     creation: { createOperationId: 'original-creation', intentDigest: 'c'.repeat(64), executorRevision: 'e'.repeat(64),
       initialPrompt: 'unknown' as const, agentMuxContext: 'unknown' as const, persistence: 'unconfirmed' as const } }
@@ -181,7 +182,7 @@ it('the original grant and permission projection queries use related audience ke
   const plans: Array<{ sql: string; parameters: unknown[]; details: string[] }> = []
   vi.spyOn(database, 'prepare').mockImplementation(sql => {
     const statement = prepare(sql)
-    if (/^SELECT grant_id FROM room_grant_head WHERE /u.test(sql)) {
+    if (/ FROM room_grant_head (?:WHERE |h JOIN )/u.test(sql)) {
       const all = statement.all.bind(statement)
       vi.spyOn(statement, 'all').mockImplementation((...parameters) => {
         plans.push({ sql, parameters, details: prepare('EXPLAIN QUERY PLAN ' + sql).all(...parameters).map(row => String(row.detail)) })
@@ -196,10 +197,14 @@ it('the original grant and permission projection queries use related audience ke
     const grants = f.bindings.grants(binding.bindingId, binding.revision)
     f.ingress.permissions.project(binding, new PublicationStore(database))
     expect(grants).toHaveLength(1); expect(grants[0]!.revision).toBe(2)
-    expect(plans.length).toBeGreaterThanOrEqual(2)
+    // Original grant inspection and effective permission projection use different indexes.
+    expect(plans.map(p => p.parameters)).toContainEqual([binding.connectionId, binding.externalConversationId, binding.bindingId])
+    expect(plans.map(p => p.parameters)).toContainEqual([binding.bindingId])
     for (const plan of plans) {
-      expect(plan.details.join(' ')).toMatch(/SEARCH room_grant_head .*connection_id=\? AND room_id=\?/u)
-      expect(plan.details.join(' ')).not.toMatch(/SCAN room_grant_head/u)
+      const details = plan.details.join(' ')
+      expect(details).toMatch(plan.parameters.length === 1
+        ? /SEARCH h .*binding_id=\?/u : /SEARCH room_grant_head .*(?:binding_id=\?|connection_id=\? AND room_id=\?)/u)
+      expect(details).not.toMatch(/SCAN (?:room_grant_head|h|r)\b/u)
     }
     return { grants, plans: structuredClone(plans) }
   }
